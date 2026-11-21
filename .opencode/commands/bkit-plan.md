@@ -264,7 +264,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
 
 1. `QUERY` = 3-6 keywords from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` (touched surfaces and feature nouns, no stopwords), separated by spaces. Keep only letters, digits, `_`, `.` and `-` in each keyword, because sub-step 3 passes `QUERY` inside a quoted shell argument.
 2. `{QUERY_NL}` = one natural-language sentence describing change, from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`; never a keyword list → `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "{QUERY_NL}", perPage: 15, fields: ["number", "title", "state"] })`; pass no sort parameter, never re-sort, drop any whose `number` == `{ISSUE_ID}`, keep first 10 in rank order → write the kept hits' `number` values in rank order as a JSON list to `{OUTBOX}/related-hits.json`; on call error / timeout → write `Search unavailable.` to `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` → skip the fetch below.
-   Fetch each hit and write the file (`None.` when there are none):
+   Fetch each hit and write the file (`Search inconclusive.` with no hits):
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/related-issues.md" --issue="{ISSUE_ID}"
    ```

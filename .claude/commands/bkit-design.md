@@ -299,7 +299,7 @@ description: "Design Feature — Autonomous design phase"
 ## 🧠 Step 4 — Brainstorm & Ideate
 
 1. `{QUERY_NL}` = one natural-language sentence describing change, from `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`; never a keyword list → `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "{QUERY_NL}", perPage: 15, fields: ["number", "title", "state"] })`; pass no sort parameter, never re-sort, drop any whose `number` == `{ISSUE_ID}`, keep first 10 in rank order → write the kept hits' `number` values in rank order as a JSON list to `{OUTBOX}/related-hits.json`; on call error / timeout → write `Search unavailable.` to `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` → skip the fetch below.
-   Fetch each hit and write the file (`None.` when there are none):
+   Fetch each hit and write the file (`Search inconclusive.` with no hits):
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/related-issues.md" --issue="{ISSUE_ID}"
    ```

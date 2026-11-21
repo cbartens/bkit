@@ -26,7 +26,8 @@
 set -euo pipefail
 
 # Consume stdin so the writing process doesn't block.
-# Claude SessionStart payload: { session_id, transcript_path, cwd, permission_mode } — unused here.
+# Claude SessionStart payload: { session_id, transcript_path, cwd, permission_mode, source } —
+# the rules-read advisory reads `source` (`compact` after a context compaction).
 INPUT=$(cat)
 
 # emit_context — Claude SessionStart expects ONE JSON document
@@ -74,11 +75,20 @@ trap bkit_write_document EXIT
 # --- Rules-read advisory: the one session-start nudge (bkit renders it from this one
 # source into each SessionStart host's hook). Advisory only: it names `.agents/rules.md`
 # and no other file, never blocks a session and never changes the exit code. Needs
-# `emit_context`, which the host's own code above defines.
+# `emit_context` and the hook payload in `INPUT`, which the host's own code above defines.
 
 BKIT_RULES_ADVISORY='[bkit] Required reading before any other action: read `.agents/rules.md` and follow every rule in it.'
 
-emit_context "$BKIT_RULES_ADVISORY"
+# A session start whose payload carries `"source": "compact"` follows a context
+# compaction: the summary replaced the earlier read of the rules, so the nudge says so.
+BKIT_RULES_COMPACT_ADVISORY='[bkit] Your context was just summarised, so your earlier read of `.agents/rules.md` is gone. Read it again now, before your next action, and follow every rule in it.'
+BKIT_COMPACT_SOURCE='"source"[[:space:]]*:[[:space:]]*"compact"'
+
+if [[ "${INPUT:-}" =~ $BKIT_COMPACT_SOURCE ]]; then
+  emit_context "$BKIT_RULES_COMPACT_ADVISORY"
+else
+  emit_context "$BKIT_RULES_ADVISORY"
+fi
 
 # IDE session detection — the advisory above already fired; nothing else runs here.
 # Claude has no native is-background flag, so we use the issue env vars as the proxy.

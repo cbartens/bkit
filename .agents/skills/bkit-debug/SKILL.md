@@ -464,7 +464,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    - **If** `docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md` is non-empty → narrate `[bkit-debug] local test output CHECKED — captured by Step 3`.
    - **Else** → narrate `[bkit-debug] local test output MISSING — Step 3 captured nothing; treat local-test evidence as unavailable, never as clean`.
 4. `{QUERY_NL}` = one natural-language sentence describing failure (error class, failing-test name, exception terms in sentence); never a keyword list → `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "{QUERY_NL}", perPage: 15, fields: ["number", "title", "state"] })`; pass no sort parameter, never re-sort, drop any whose `number` == `{ISSUE_ID}`, keep first 10 in rank order → write the kept hits' `number` values in rank order as a JSON list to `{OUTBOX}/related-hits.json`; on call error / timeout → write `Search unavailable.` to `docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md` → skip the fetch below.
-   Fetch each hit and write the file (`None.` when there are none):
+   Fetch each hit and write the file (`Search inconclusive.` with no hits):
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md" --issue="{ISSUE_ID}"
    ```

@@ -174,6 +174,37 @@ describe("preflight.sh — the rules-read advisory", () => {
       expect(fs.readFileSync(hook, "utf-8"), hook).not.toContain("AGENTS.md");
     }
   });
+
+  it("a Claude session that restarts after a compaction is told to read the rules again", () => {
+    const startup = emittedContext(runPreflight(CLAUDE_HOOK, {}).stdout);
+    const result = runPreflight(
+      CLAUDE_HOOK,
+      {},
+      '{"session_id":"s","hook_event_name":"SessionStart","source": "compact"}',
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split("\n")).toHaveLength(1);
+    const compact = emittedContext(result.stdout);
+    expect(compact).toContain("Your context was just summarised");
+    expect(compact).toContain("Read it again now");
+    expect(compact).toContain(".agents/rules.md");
+    expect(compact).not.toContain("AGENTS.md");
+    expect(compact).not.toContain(startup);
+  });
+
+  it("every other session start keeps the startup advisory, word for word", () => {
+    const startup = emittedContext(runPreflight(CLAUDE_HOOK, {}).stdout);
+    const inputs = [
+      ...["startup", "resume", "clear"].map((source) => JSON.stringify({ source })),
+      // The words quoted inside another field's value are not the `source` field.
+      JSON.stringify({ source: "startup", cwd: '/w/"source":"compact"' }),
+    ];
+    for (const input of inputs) {
+      const result = runPreflight(CLAUDE_HOOK, {}, input);
+      expect(result.status, input).toBe(0);
+      expect(emittedContext(result.stdout), input).toBe(startup);
+    }
+  });
 });
 
 describe("preflight.sh — generated from one tracker guard", () => {
