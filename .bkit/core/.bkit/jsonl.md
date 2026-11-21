@@ -22,6 +22,7 @@
 - **Identity:** Group by § Identity / Dedup. A bare `key` suffices only within one keyed kind and one repo.
 - **Winner:** Keep the highest numeric `ts` per identity; the later line wins a tie.
 - **Filters:** Apply status and query filters after folding, so superseded rows stay superseded. A row with no `status` reads as `OPEN` on `friction` / `deferral` / `failure` and as `ACTIVE` on `decision` / `knowledge`, so `bkit ledgers query --status=` finds it; open failures / deferrals include `TRIAGED` and exclude `CLOSED` (§ Updating a Row).
+- **Brief listing:** `bkit ledgers query --brief` prints each winner as its `key`, `status` and `summary` only. Pick the rows that bear on the task from that list, then read each one whole with `bkit ledgers query --key=<key>`.
 - **History:** Retain the rows needed for the requested time range instead of reducing them to current state.
 - **Workflow logs:** Read `status.jsonl` through the workflow's status commands. These are event histories with their own replay rules, outside this fold.
 

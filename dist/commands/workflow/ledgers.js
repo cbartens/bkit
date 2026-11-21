@@ -836,6 +836,11 @@ export const ledgersCommand = {
                 { name: "key", type: "string", help: "only the winner with this key" },
                 { name: "status", type: "string", help: "only winners whose status is this (e.g. ACTIVE)" },
                 {
+                    name: "brief",
+                    type: "boolean",
+                    help: "print each row as its key, status and summary only; read one whole row with --key",
+                },
+                {
                     name: "limit",
                     type: "string",
                     help: `rows per page (default ${QUERY_PAGE}, at least 1)`,
@@ -849,7 +854,7 @@ export const ledgersCommand = {
             output: {
                 ledger: "the ledger read",
                 file: "its path, relative to --root",
-                rows: "this page of fold winners, oldest ts first (equal ts by identity)",
+                rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries",
                 nextCursor: "pass as --cursor for the next page, or null on the last page",
                 snapshot: "digest of the bytes read; every page of one scan shares it",
                 total: "winners that pass the filter, across all pages",
@@ -1775,6 +1780,12 @@ function decodeCursor(text) {
         ? { s: v["s"], f: v["f"], o: v["o"] }
         : null;
 }
+const BRIEF_FIELDS = ["key", "status", "summary"];
+/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole. */
+function briefRow(row) {
+    const stored = (row ?? {});
+    return Object.fromEntries(BRIEF_FIELDS.filter((f) => stored[f] !== undefined).map((f) => [f, stored[f]]));
+}
 function query(ctx) {
     const root = rootOf(ctx);
     const ledger = String(ctx.flags.ledger);
@@ -1798,7 +1809,8 @@ function query(ctx) {
         throw new CommandError(EXIT.USAGE, "stale cursor: the ledger or the filter changed since this scan began; start again without --cursor");
     const result = queryLedger(raw, filter);
     const offset = cursor?.o ?? 0;
-    const page = result.rows.slice(offset, offset + limit);
+    const whole = result.rows.slice(offset, offset + limit);
+    const page = ctx.flags.brief === true ? whole.map(briefRow) : whole;
     const next = offset + limit < result.rows.length ? offset + limit : null;
     const status = missing
         ? "missing"

@@ -2616,6 +2616,47 @@ describe("bkit ledgers query", () => {
     expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
   });
 
+  it("query --brief lists each winner as key, status and summary only; --key still prints the whole row", async () => {
+    const r = fixture();
+    const whole = await q(r, "--status=ACTIVE");
+    const brief = await q(r, "--status=ACTIVE", "--brief");
+    expect(brief.code).toBe(0);
+    expect(brief.json.total).toBe(whole.json.total);
+    expect(brief.json.rows).toEqual(
+      whole.json.rows.map((x: { key: string; status: string; summary: string }) => ({
+        key: x.key,
+        status: x.status,
+        summary: x.summary,
+      })),
+    );
+    // The paging, the diagnostics and the coverage are those of the whole-row scan.
+    expect(brief.json.diagnostics).toEqual(whole.json.diagnostics);
+    expect(brief.json.coverage).toEqual(whole.json.coverage);
+    expect(brief.json.snapshot).toBe(whole.json.snapshot);
+
+    const one = await q(r, "--key=k1");
+    expect(one.json.rows).toHaveLength(1);
+    expect(Object.keys(one.json.rows[0]).length).toBeGreaterThan(3);
+  });
+
+  it("query --brief leaves out a field the stored row does not carry", async () => {
+    const r = repo();
+    put(
+      r,
+      "docs/deferrals.jsonl",
+      `${JSON.stringify({ schema: 3, ts: 1001, kind: "deferral", key: "701-old", repo: "o/r", summary: "old" })}\n`,
+    );
+    const res = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=deferrals",
+      "--status=OPEN",
+      "--brief",
+    ]);
+    expect(res.code).toBe(0);
+    expect(res.json.rows).toEqual([{ key: "701-old", summary: "old" }]);
+  });
+
   it("query --status=OPEN returns a deferral winner that has no status, printed as stored", async () => {
     const r = repo();
     const stored = JSON.stringify({
