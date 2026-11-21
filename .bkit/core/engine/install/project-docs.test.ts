@@ -98,6 +98,54 @@ describe("syncProjectDocs", () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it("registers documents in the adoption table's order, including within each wave", () => {
+    const guide = fs.readFileSync(path.join(getPkgRoot(), ".bkit/core/.bkit/templates.md"), "utf8");
+    const section = guide.split(ADOPTION_HEADING + "\n")[1]!.split("\n## ")[0]!;
+    const expected = Array.from(
+      section.matchAll(/^\| \d+ \| `(docs\/[\w-]+\.md)`/gm),
+      (m) => m[1]!,
+    ).filter((doc) => PROJECT_DOC_TOPICS.some((topic) => doc === `docs/${topic}.md`));
+    expect(expected).toHaveLength(PROJECT_DOC_TOPICS.length);
+    for (const doc of expected) fs.writeFileSync(path.join(root, doc), "# Adopted\n");
+
+    syncProjectDocs(root, { dryRun: false });
+    const index = fs.readFileSync(path.join(root, ".agents/docs.md"), "utf8");
+    expect(Array.from(index.matchAll(/^\| `([^`]+)`/gm), (m) => m[1])).toEqual(expected);
+  });
+
+  it("inserts later adoptions around existing topics, equivalents and project-specific rows", () => {
+    const indexPath = path.join(root, ".agents/docs.md");
+    const header = fs.readFileSync(indexPath, "utf8").replaceAll("\n", "\r\n");
+    const rows = [
+      "| `docs/components.md` | Our components |",
+      "| `docs/local.md` | Project notes |",
+      "| [System](guide/system.md) | Equivalent to docs/architecture.md |",
+      "| `docs/testing.md` | Project test strategy |",
+      "| `docs/capabilities.md` | Generated |",
+    ];
+    fs.writeFileSync(indexPath, header + rows.join("\r\n"));
+    for (const topic of ["noise", "design", "security", "technology"]) {
+      fs.writeFileSync(path.join(root, `docs/${topic}.md`), "# Adopted\n");
+    }
+    const expected =
+      header +
+      [
+        rows[0],
+        rows[1],
+        projectDocRow("technology"),
+        projectDocRow("design"),
+        rows[2],
+        projectDocRow("security"),
+        rows[3],
+        projectDocRow("noise"),
+        rows[4],
+      ].join("\r\n");
+    syncProjectDocs(root, { dryRun: false });
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(expected);
+    syncProjectDocs(root, { dryRun: false });
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(expected);
+  });
+
   it("migrates the wrapper and registers a row, then repeats as a no-op", () => {
     fs.writeFileSync(path.join(root, "docs/noise.md"), WRAPPED);
     const first = syncProjectDocs(root, { dryRun: false });

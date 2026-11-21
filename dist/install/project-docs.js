@@ -15,18 +15,18 @@ import { findLineAnchoredMarkers, stripManagedWrapper } from "./managed-block.js
 // ---------------------------------------------------------------------------
 // Topic catalog
 // ---------------------------------------------------------------------------
-/** The ten topics, in index order. */
+/** Automatically registered topics, in the adoption order from .bkit/templates.md. */
 export const PROJECT_DOC_TOPICS = [
-    "architecture",
     "technology",
-    "security",
-    "data-schema",
-    "testing",
-    "deployments",
-    "observability",
     "design",
-    "noise",
+    "architecture",
     "setup",
+    "security",
+    "testing",
+    "observability",
+    "data-schema",
+    "deployments",
+    "noise",
 ];
 const TOPIC_INFO = {
     architecture: {
@@ -352,7 +352,7 @@ export function readProjectIndex(root) {
                         unparsed.push(bare);
                     else {
                         const rest = cells.slice(1).filter((c) => c !== "");
-                        rows.push({ path: rowPath, scope: rest[rest.length - 1] ?? "" });
+                        rows.push({ path: rowPath, scope: rest[rest.length - 1] ?? "", offset });
                     }
                 }
                 needsEol = !line.endsWith("\n");
@@ -383,6 +383,28 @@ export function readProjectIndex(root) {
 export function projectDocRow(topic) {
     const info = TOPIC_INFO[topic];
     return `| \`${projectDocPath(topic)}\` | ${info.phases.join(" | ")} | ${info.scope} |`;
+}
+/** Insert new topics before the first later topic, keeping existing rows and their text intact. */
+function insertProjectDocRows(index, topics) {
+    const anchors = index.rows.map((row) => {
+        // Components precedes every automatic topic. Capabilities follows them all.
+        if (row.path === "docs/capabilities.md")
+            return { offset: row.offset, rank: PROJECT_DOC_TOPICS.length };
+        const topic = topicOfPath(row.path) ?? PROJECT_DOC_TOPICS.find((t) => findIndexedEquivalent([row], t));
+        return { offset: row.offset, rank: topic ? PROJECT_DOC_TOPICS.indexOf(topic) : -1 };
+    });
+    let result = "";
+    let cursor = 0;
+    for (const topic of topics) {
+        const rank = PROJECT_DOC_TOPICS.indexOf(topic);
+        const offset = anchors.find((anchor) => anchor.rank > rank)?.offset ?? index.insertAt;
+        result += index.text.slice(cursor, offset);
+        if (offset === index.insertAt && cursor !== offset && index.needsEol)
+            result += index.eol;
+        result += projectDocRow(topic) + index.eol;
+        cursor = offset;
+    }
+    return result + index.text.slice(cursor);
 }
 /**
  * The indexed document that already covers `topic` at another path: a same-basename row, or a
@@ -483,7 +505,7 @@ export function syncProjectDocs(root, opts) {
             });
         }
     }
-    let index = readProjectIndex(root);
+    const index = readProjectIndex(root);
     const edits = [];
     const migrated = new Set(report.migrated);
     for (const topic of present) {
@@ -499,7 +521,7 @@ export function syncProjectDocs(root, opts) {
                 continue;
             }
         }
-        edits.push(rel);
+        edits.push(topic);
     }
     if (edits.length > 0) {
         if (index.status !== "ok") {
@@ -512,14 +534,11 @@ export function syncProjectDocs(root, opts) {
             report.indexProblem = `${PROJECT_INDEX_PATH} has a Project Documents row bkit cannot read (${(index.unparsed ?? [])[0].slice(0, 80)}), so it may already list the document`;
         }
         else {
-            const rows = edits.map((rel) => projectDocRow(topicOfPath(rel)));
-            const insertion = (index.needsEol ? index.eol : "") + rows.join(index.eol) + index.eol;
-            const next = index.text.slice(0, index.insertAt) + insertion + index.text.slice(index.insertAt);
+            const next = insertProjectDocRows(index, edits);
             try {
                 if (!opts.dryRun)
                     fs.writeFileSync(path.join(root, PROJECT_INDEX_PATH), next, "utf-8");
-                report.registered.push(...edits);
-                index = { ...index, text: next };
+                report.registered.push(...edits.map(projectDocPath));
             }
             catch (error) {
                 report.indexProblem = `${PROJECT_INDEX_PATH} could not be written (${errorReason(error)})`;

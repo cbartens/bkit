@@ -19,18 +19,18 @@ import type { WrapperProblem } from "./managed-block.js";
 // Topic catalog
 // ---------------------------------------------------------------------------
 
-/** The ten topics, in index order. */
+/** Automatically registered topics, in the adoption order from .bkit/templates.md. */
 export const PROJECT_DOC_TOPICS = [
-  "architecture",
   "technology",
-  "security",
-  "data-schema",
-  "testing",
-  "deployments",
-  "observability",
   "design",
-  "noise",
+  "architecture",
   "setup",
+  "security",
+  "testing",
+  "observability",
+  "data-schema",
+  "deployments",
+  "noise",
 ] as const;
 
 export type ProjectDocTopic = (typeof PROJECT_DOC_TOPICS)[number];
@@ -335,7 +335,7 @@ export type ProjectIndex =
       status: "ok";
       text: string;
       eol: string;
-      rows: IndexRow[];
+      rows: (IndexRow & { offset: number })[];
       /** Table rows whose first cell holds no readable path (backticked, a Markdown link or a bare path). */
       unparsed?: string[];
       /** Offset just past the last table line (including its terminator, when it has one). */
@@ -389,7 +389,7 @@ export function readProjectIndex(root: string): ProjectIndex {
   let tableStart = -1;
   let tableEnd = -1;
   let needsEol = false;
-  const rows: IndexRow[] = [];
+  const rows: (IndexRow & { offset: number })[] = [];
   const unparsed: string[] = [];
   for (const line of lines) {
     const bare = line.replace(/\r?\n$/, "");
@@ -408,7 +408,7 @@ export function readProjectIndex(root: string): ProjectIndex {
           if (rowPath === null) unparsed.push(bare);
           else {
             const rest = cells.slice(1).filter((c) => c !== "");
-            rows.push({ path: rowPath, scope: rest[rest.length - 1] ?? "" });
+            rows.push({ path: rowPath, scope: rest[rest.length - 1] ?? "", offset });
           }
         }
         needsEol = !line.endsWith("\n");
@@ -437,6 +437,33 @@ export function readProjectIndex(root: string): ProjectIndex {
 export function projectDocRow(topic: ProjectDocTopic): string {
   const info = TOPIC_INFO[topic];
   return `| \`${projectDocPath(topic)}\` | ${info.phases.join(" | ")} | ${info.scope} |`;
+}
+
+/** Insert new topics before the first later topic, keeping existing rows and their text intact. */
+function insertProjectDocRows(
+  index: Extract<ProjectIndex, { status: "ok" }>,
+  topics: ProjectDocTopic[],
+): string {
+  const anchors = index.rows.map((row) => {
+    // Components precedes every automatic topic. Capabilities follows them all.
+    if (row.path === "docs/capabilities.md")
+      return { offset: row.offset, rank: PROJECT_DOC_TOPICS.length };
+    const topic =
+      topicOfPath(row.path) ?? PROJECT_DOC_TOPICS.find((t) => findIndexedEquivalent([row], t));
+    return { offset: row.offset, rank: topic ? PROJECT_DOC_TOPICS.indexOf(topic) : -1 };
+  });
+
+  let result = "";
+  let cursor = 0;
+  for (const topic of topics) {
+    const rank = PROJECT_DOC_TOPICS.indexOf(topic);
+    const offset = anchors.find((anchor) => anchor.rank > rank)?.offset ?? index.insertAt;
+    result += index.text.slice(cursor, offset);
+    if (offset === index.insertAt && cursor !== offset && index.needsEol) result += index.eol;
+    result += projectDocRow(topic) + index.eol;
+    cursor = offset;
+  }
+  return result + index.text.slice(cursor);
 }
 
 /**
@@ -568,8 +595,8 @@ export function syncProjectDocs(root: string, opts: { dryRun: boolean }): Projec
     }
   }
 
-  let index = readProjectIndex(root);
-  const edits: string[] = [];
+  const index = readProjectIndex(root);
+  const edits: ProjectDocTopic[] = [];
   const migrated = new Set(report.migrated);
   for (const topic of present) {
     const rel = projectDocPath(topic);
@@ -586,7 +613,7 @@ export function syncProjectDocs(root: string, opts: { dryRun: boolean }): Projec
         continue;
       }
     }
-    edits.push(rel);
+    edits.push(topic);
   }
 
   if (edits.length > 0) {
@@ -598,14 +625,10 @@ export function syncProjectDocs(root: string, opts: { dryRun: boolean }): Projec
     } else if ((index.unparsed ?? []).length > 0) {
       report.indexProblem = `${PROJECT_INDEX_PATH} has a Project Documents row bkit cannot read (${(index.unparsed ?? [])[0]!.slice(0, 80)}), so it may already list the document`;
     } else {
-      const rows = edits.map((rel) => projectDocRow(topicOfPath(rel)!));
-      const insertion = (index.needsEol ? index.eol : "") + rows.join(index.eol) + index.eol;
-      const next =
-        index.text.slice(0, index.insertAt) + insertion + index.text.slice(index.insertAt);
+      const next = insertProjectDocRows(index, edits);
       try {
         if (!opts.dryRun) fs.writeFileSync(path.join(root, PROJECT_INDEX_PATH), next, "utf-8");
-        report.registered.push(...edits);
-        index = { ...index, text: next };
+        report.registered.push(...edits.map(projectDocPath));
       } catch (error) {
         report.indexProblem = `${PROJECT_INDEX_PATH} could not be written (${errorReason(error)})`;
       }
