@@ -6971,6 +6971,10 @@ on call error / timeout → write `Search unavailable.` to `{{out}}` → skip th
 - carriers: workflow `bkit-debug`, `bkit-design`, `bkit-plan`
 
 ```text
+Fetch each hit and write the file (`Search inconclusive.` with no hits):
+```
+
+```retired
 Fetch each hit and write the file (`None.` when there are none):
 ```
 

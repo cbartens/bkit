@@ -1502,12 +1502,16 @@ describe("bkit issues related", () => {
     );
   });
 
-  it("GitHub headings carry #N; no hits writes None.", async () => {
+  it("no hits is written as an inconclusive search, never as no related issues", async () => {
     const cwd = dir({ tracker: { default: "linear" } });
     write(cwd, "hits.json", "[]");
     const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
     expect(r.json.hits).toBe(0);
-    expect(fs.readFileSync(path.join(cwd, "r.md"), "utf-8")).toBe("None.\n");
+    const written = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(written).toBe(
+      "Search inconclusive. The tracker search returned no hits, which does not prove that no related issue exists.\n",
+    );
+    expect(written).not.toContain("None.");
   });
 
   it("a hit that cannot be fetched exits 80 and writes nothing", async () => {

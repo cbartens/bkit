@@ -790,6 +790,11 @@ function readHits(cwd: string, file: string): string[] {
   });
 }
 
+/** What `issues related` writes for an empty hit list: a search that returns nothing has not
+ * shown that it works, so the file never says there are no related issues. */
+const RELATED_INCONCLUSIVE =
+  "Search inconclusive. The tracker search returned no hits, which does not prove that no related issue exists.\n";
+
 async function relatedVerb(ctx: RunContext): Promise<number> {
   const hitsFile = String(ctx.flags.hitsFile);
   const outFile = String(ctx.flags.out);
@@ -812,7 +817,7 @@ async function relatedVerb(ctx: RunContext): Promise<number> {
     const { text } = issueText(issue.body, sortOldestFirst(issue.comments).comments);
     sections.push(`## ${ref} — ${issue.title} (${issue.state})${text ? `\n\n${text}` : ""}\n`);
   }
-  const body = sections.length === 0 ? "None.\n" : sections.join("\n");
+  const body = sections.length === 0 ? RELATED_INCONCLUSIVE : sections.join("\n");
   const abs = path.resolve(ctx.cwd, outFile);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, body);
@@ -921,7 +926,7 @@ export const issuesCommand: CommandSpec = {
         { name: "issue", type: "string", help: "the run's issue id (instead of --fid)" },
       ],
       output: {
-        path: "the file written: one `## {ref} — {title} ({state})` section per hit, else `None.`",
+        path: "the file written: one `## {ref} — {title} ({state})` section per hit, else `Search inconclusive.` and why",
         bytes: "its size in bytes",
         hits: "hits fetched",
         reason: "exit 80: why a hit could not be read; nothing was written",

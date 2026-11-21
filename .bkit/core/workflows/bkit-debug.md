@@ -515,7 +515,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    `{QUERY_KW}` = 2-4 distinctive terms describing the failure (error class, failing-test name, exception terms); one `text ~` clause per term → `mcp__jira__searchJiraIssuesUsingJql({ cloudId: "{TRACKER_SITE}", jql: "project = {TRACKER_PROJECT} AND (text ~ '<term 1>' OR text ~ '<term 2>' …) AND key != {ISSUE_ID} ORDER BY updated DESC", maxResults: 10, fields: ["summary", "status"] })` (drop `project = {TRACKER_PROJECT} AND` when `{TRACKER_PROJECT}` null; drop `AND key != {ISSUE_ID}` when `ISSUE_ID` empty) → write the kept hits' `key` values in rank order as a JSON list to `{OUTBOX}/related-hits.json`; on call error / timeout → write `Search unavailable.` to `docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md` → skip the fetch below.
    <!-- bkit:tracker jira end -->
    <!-- bkit:tracker true start -->
-   Fetch each hit and write the file (`None.` when there are none):
+   Fetch each hit and write the file (`Search inconclusive.` with no hits):
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md" --issue="{ISSUE_ID}"
    ```
