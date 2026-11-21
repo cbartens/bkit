@@ -93,7 +93,7 @@ The failure this audit targets is a claim the code has left behind. Examples: a 
   - **Index accuracy:** a present file with no `Project Documents` row, and a row whose file is missing, are findings.
   - **Project content:** compare each file with `.bkit/templates/docs/{topic}.md`. An empty file or one that still matches the starter is a finding. A file that differs is a candidate: read it against the code and name the undercovered topics. Never call a topic covered from a mechanical comparison alone.
   - **Not applicable:** a topic the project does not need (for example `docs/design.md` for a project with no UI) is irrelevant and recorded as not applicable with the reason. Absence, incomplete coverage and an irrelevant topic are three different outcomes; report each one apart.
-  - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip the topic silently. Never report the surface as clean.
+  - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never report the surface as clean.
   - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
 
     ```jsonl

@@ -233,7 +233,7 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Two docs covering one topic is a bug. Pick one home, and link to it from the other.
 
 - **Index:** Give each new doc one row in `.agents/docs.md`, with the phases that read it and a one-line scope, and copy no text from the doc into it.
-  - Why: The index is how agents find docs. Every prompt's Process starts by reading `.agents/docs.md` and loading the docs it lists for the task.
+  - Why: The index is how agents find docs. Every prompt's Process starts by reading `.agents/docs.md` and loading the documents its phase or task needs.
 
 - **Mermaid for diagrams:** Draw every diagram of flow, order, dependency or relationship as Mermaid; directory trees and command output stay plain text.
   - Why: Mermaid renders on GitHub and reads as text to an agent, while ASCII art breaks when edited and misreads in a diff. A doc needs no chart, but a chart it has follows this rule.
@@ -288,6 +288,10 @@ Every prompt and workflow has the same parts, in this order:
   - Protocol holds a line only if it would read the same in a file with a different job. Prompts order it `**Rules file:**`, `**Order:**`, `**No improv:**`. Workflows add `**Narrate:**`, ``**`Failures`:**``, `**Placeholders:**`, `**Commands:**`, `**Timeouts:**` and `**CI wait turn-loop:**`.
   - Contract is the deal between the agent and whoever runs it: the orchestrator for a prompt, and for a workflow the person who started it plus the bkit engine. It opens with `**Read / Update / Create:**`, `**Mandate:**` and `**No commits:**`, then holds every line specific to this agent's job. A workflow's tracker groups sit inside it.
   - Rules holds bkit rules from `.agents/rules.md`, word for word and in `rules.md` order, and nothing else.
+  - Rules leaves out a rule that the prompt already states elsewhere, or that its agent cannot act on:
+    - A Process step that states the whole rule carries it: the docs step carries `**Review docs first:**`.
+    - `**No commits:**` stands in for `**Pushes:**`, and for `**Commits:**` unless the line permits `git add`.
+    - A prompt without `Bash` leaves out `**Edit tools:**`.
   - Which block a line goes in — first match wins:
     - **If** it says what a bkit rule says, in any words → it is that rule. Carry the rule word for word in Rules, and delete the paraphrase.
     - **If** it is about this agent's job → Contract.

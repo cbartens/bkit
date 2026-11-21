@@ -37,7 +37,7 @@
 #### Code Changes
 
 - **Skills:** Select skills through `.agents/skills.md` § Activation Rules before loading them, and invoke them through the host's skill mechanism. Apply their guidance within the authorized task and the repository's workflow, testing and approval rules.
-- **Review docs first:** Before editing, read the `.agents/docs.md` index and load the docs its phase matrix lists for the task; pull extra docs from the catalog as warranted.
+- **Review docs first:** Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task before any edit.
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
 - **Verify changes first:** Before touching a symbol, signature or contract, check what the change could break: callers and importers, DB schemas, APIs and SDKs.
 - **Verify symbols first:** Before using an API, SDK, flag, config or import, confirm that it exists as written: search the code, read the docs or check the live endpoint. Do not invent one.

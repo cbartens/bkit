@@ -35,7 +35,7 @@ Rule section lines:
 | `- rule: {section} › {group}` | Where the rule sits in `.agents/rules.md`; entries follow its bullet order, and the `### {name}` heading is the rule's ID, unique across `## Rules` and `## Project Rules` |
 | `- clause: {name}` | `## Clauses` entry carrying the rule's text |
 | `- refs:` | Docs and sections the rule points to |
-| `- carry: {prompts}` | Prompts whose agent acts on the rule; each holds the whole bullet in its `**Rules:**` block, in `.agents/rules.md` order; a prompt holding a bkit rule must be named; sync rewrites a copy still in a `retired` wording |
+| `- carry: {prompts}` | Prompts that hold the whole bullet in their `**Rules:**` block, in `.agents/rules.md` order; a prompt is left out when one of its Process steps states the whole rule, or its Contract forbids what the rule governs; a prompt holding a bkit rule must be named; sync rewrites a copy still in a `retired` wording |
 | `- {surface}:` | Carriers on that surface, one `- {relation}: {files}` line per relation |
 | `- drift:` | Carriers that contradict or weaken the rule: one `` `{file}:{line}`: "{excerpt}" {what differs} `` item per file, the excerpt copied from that line (sync renumbers a moved line); `hook` / `permission` `` `{name}` `` items name a `## Hook Text` / `## Permissions` entry; `    - kept: {reason}` under an item records why it stays |
 | `- distinct-from: {names}` | Rules or clauses reviewed as 0.8+ alike on purpose |
@@ -66,7 +66,7 @@ Rule section lines:
 
 A `verbatim` or `partial` carrier holds the rule text or its `- clause:` text; every other relation needs a `## Local Instructions` line in that file tagged with the rule's name.
 
-A prompt agent sees only the bkit rules its prompt's `- carry:` lines name; workflows and the `utility-*` agents read all of `.agents/rules.md` at run time.
+A prompt agent sees only the bkit rules its prompt's `- carry:` lines name, and the ones a Process step or Contract line of its prompt states; workflows and the `utility-*` agents read all of `.agents/rules.md` at run time.
 
 Clause rules:
 
@@ -137,7 +137,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:51`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 53 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
+  - `bkit-design-brainstorm-ideate-1:49`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 52 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -161,9 +161,9 @@ Clause section lines:
 - hook:
   - specialised: `gateguard-new-file`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:54`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 50 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:52`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
-  - `bkit-design-brainstorm-ideate-2:51`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
+  - `bkit-design-brainstorm-ideate-2:49`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -231,7 +231,7 @@ Clause section lines:
   - condensed: `bkit-design-brainstorm-ideate-1`
   - applies: `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:54`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 50 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:52`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -331,7 +331,7 @@ Clause section lines:
   - specialised: all except `bkit-audit-adoption`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-security`, `bkit-audit-slop`
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
-  - `bkit-ship-conflict-resolve:109`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
+  - `bkit-ship-conflict-resolve:108`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: `/bkit-*` steps run their own gates) and the pre-push hook runs the push gate
 
 ```text
@@ -387,26 +387,23 @@ Clause section lines:
 ### review-docs-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-audit-generate`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-build-install-skills`, `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-debug-abort-handover`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-documentation`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
+- clause: `load-docs`
 - refs:
   - `.agents/docs.md`
 - prompt:
-  - condensed: `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
-  - specialised: `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-audit-generate`, `bkit-build-challenge-2`, `bkit-build-install-skills`, `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-debug-abort-handover`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-utility-update-documentation`
+  - verbatim: all except `bkit-utility-compress-markdown`
   - applies: `bkit-build-challenge-1`, `bkit-build-challenge-2`
 - repo-agent:
-  - condensed: all
+  - verbatim: all
 - hook:
   - partial: `gateguard-docs`
-- drift:
-  - `bkit-utility-update-documentation:56`: "index as the catalog of docs to check" Reads docs.md as a full catalog to check, not lazy-load by phase matrix (fits a full-sync task)
-    - kept: a full docs sync checks every doc the index lists, so it reads the whole catalog
 
 ```text
-**Review docs first:** Before editing, read the `.agents/docs.md` index and load the docs its phase matrix lists for the task; pull extra docs from the catalog as warranted.
+**Review docs first:** Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task before any edit.
 ```
 
 ```retired
+**Review docs first:** Before editing, read the `.agents/docs.md` index and load the docs its phase matrix lists for the task; pull extra docs from the catalog as warranted.
 **Review docs first:** ALWAYS read the `.agents/docs.md` index and lazy-load docs by its phase matrix before edits; pull extra docs from the catalog as warranted.
 **Review docs first:** ALWAYS read index `.agents/docs.md` and lazy-load docs by phase matrix before edits; pull extra docs from catalog as warranted.
 ```
@@ -590,7 +587,7 @@ Clause section lines:
 ### edit-tools-only
 
 - rule: Universal Rules › Code Changes
-- carry: all except `bkit-build-install-skills`, `bkit-utility-update-tracker`
+- carry: all except `bkit-design-brainstorm-*`, `bkit-plan-review-*`, `bkit-build-install-skills`, `bkit-plan-scope-check`, `bkit-utility-compress-markdown`, `bkit-utility-update-tracker`
 - prompt:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-utility-update-roadmap`
@@ -888,7 +885,7 @@ Clause section lines:
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
   - `bkit-build-plan-gaps-remediate:33`: "NEVER append to `docs/deferrals.jsonl`" Says never append to docs/deferrals.jsonl; consistent with `finish-over-deferrals` (blocked in-scope work is not a deferral) but reads as the inverse of `deferred-work`'s ALWAYS-append
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
-  - `bkit-ship-update-docs:72`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
+  - `bkit-ship-update-docs:70`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
@@ -1144,12 +1141,12 @@ Clause section lines:
 ### commits
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-design-review-*`, `bkit-utility-update-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`
+- carry: `bkit-debug-failure-remediate`, `bkit-ship-conflict-resolve`
 - workflow:
   - specialised: `bkit-build`, `bkit-ship`
   - applies: all except `bkit-auto`, `bkit-design`
 - prompt:
-  - specialised: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-design-review-*`, `bkit-utility-update-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`
+  - specialised: all except `bkit-design-brainstorm-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`, `bkit-utility-compress-markdown`
 - repo-agent:
   - specialised: all
 - audit:
@@ -1242,11 +1239,10 @@ Clause section lines:
 ### pushes
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-build-challenge-*`, `bkit-design-review-*`, `bkit-build-install-skills`, `bkit-build-plan-current`, `bkit-build-plan-verify`, `bkit-debug-abort-handover`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`
 - workflow:
   - specialised: `bkit-debug`, `bkit-plan`
 - prompt:
-  - specialised: `bkit-build-challenge-*`, `bkit-design-review-*`, `bkit-build-install-skills`, `bkit-build-plan-current`, `bkit-build-plan-verify`, `bkit-debug-abort-handover`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`
+  - specialised: all except `bkit-design-brainstorm-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`, `bkit-utility-compress-markdown`
 - repo-agent:
   - specialised: `utility-new-release`
 - audit:
@@ -1587,7 +1583,7 @@ Clause section lines:
 ### check-gotchas-first
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-plan-review-1`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-build-plan-tests`
 - clause: `ledger-fold`
 - refs:
   - `docs/knowledge.jsonl`
@@ -1597,7 +1593,7 @@ Clause section lines:
   - specialised: `bkit-utility-update-decisions`
   - applies: `bkit-plan-review-1`
 - drift:
-  - `bkit-utility-update-decisions:62`: "Fold `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:60`: "Fold `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
@@ -1674,7 +1670,7 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
   - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - drift:
-  - `bkit-build-plan-gaps-remediate:108`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:106`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: `/bkit-*` steps run their own gates) and the pre-push hook runs the push gate
 
 ```text
@@ -1830,7 +1826,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:88`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:86`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: `/bkit-*` steps run their own gates) and the pre-push hook runs the push gate
 
 ```text
@@ -3472,16 +3468,20 @@ Re-read all supplied inputs ONCE at session start; do NOT trust session memory.
 
 ### load-docs
 
-- prompt: where-used
+- prompt: required
+- repo-agent: required
+- rules: where-used
 - audit: forbidden
-- tags: review-docs-first
-- carriers: prompt `bkit-build-challenge-*`, `bkit-debug-*`, `bkit-design-*`, `bkit-plan-review-*`, `bkit-build-install-skills`, `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-plan-scope-check`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`; repo-agent all
+- except: bkit-utility-compress-markdown
+- rule: review-docs-first
+- carriers: prompt all except `bkit-utility-compress-markdown`; repo-agent all; rules
 
 ```text
-Read `.agents/docs.md`, and load the docs it lists for this task{{focus?}}. If the index or a listed doc is missing, empty or still the starter, warn and continue; never skip it silently
+Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task
 ```
 
 ```retired
+Read `.agents/docs.md`, and load the docs it lists for this task
 Read `.agents/docs.md`, and load the docs it lists for this task{{focus?}}. Skip any listed doc that does not exist
 Read `.agents/docs.md` → load docs for workflow / step / task{{focus?}}; skip missing
 ```
@@ -3500,12 +3500,28 @@ Write each gap as one JSON object per line in a fenced `jsonl` block under `## D
 ### doc-gap-continue
 
 - prompt: where-used
+- repo-agent: where-used
 - audit: where-used
 - tags: review-docs-first
-- carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-update-docs`, `bkit-utility-update-documentation`; audit `bkit-audit-adoption`, `bkit-audit-documentation`
+- carriers: prompt all except `bkit-utility-compress-markdown`; repo-agent all; audit `bkit-audit-adoption`, `bkit-audit-documentation`
 
 ```text
-**If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip the topic silently.
+**If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently
+```
+
+```retired
+**If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip the topic silently
+If the index or a listed doc is missing, empty or still the starter, warn and continue; never skip it silently
+```
+
+### doc-no-clean-sync
+
+- prompt: where-used
+- tags: review-docs-first
+- carriers: prompt `bkit-ship-update-docs`, `bkit-utility-update-documentation`
+
+```text
+Never report a clean sync while a relevant topic is absent or incomplete.
 ```
 
 ### doc-topic-not-applicable
@@ -9699,7 +9715,7 @@ Two bullets in the `**Rules:**` block, identical in every file: the `external-in
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` → `File edits`, `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. A leaf sees only the bkit rules its carry lines name. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
+`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` → `File edits`, plus `Edit tools` when the prompt also has `Bash`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
 ```
 
 ### agents-docs-md-read-exemption
@@ -11036,7 +11052,6 @@ Post the comment:
 `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`). **If** the body is over 32,767 characters → post consecutive comments split at line breaks, in order.
 [verify-tools] **If** it still fails → `Issue` = `{ISSUE_ID} failed`.
 **Else** → `Issue` = `{ISSUE_ID} posted`.
-Read the `.agents/docs.md` index, and load the project documents the audit's surface needs, with or without a plan: `docs/architecture.md` for structure and boundaries, `docs/technology.md` for stack choices, `docs/security.md` for trust boundaries, `docs/testing.md` for test and gate rules, plus `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/deployments.md`, `docs/noise.md` or `docs/setup.md` when the audit's surface touches them.
 Safeguards that need genuine evidence stay in force (secrets, permissions, untrusted input).
 Write ledger entries to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom).
 Run `bkit ledgers findings --report=<Create>` and append its printed `ledgerRows`. The engine reads the `Findings` table, so the rows match the report. **If** it exits non-zero → fix the table row it names and run it again.
@@ -11132,7 +11147,6 @@ For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the 
 **If** it exits 0 → stop.
 **If** it exits non-zero on the third run → stop, and leave the plan as it stands. The caller runs the same check and handles the problems that are left.
 **If** it exits non-zero → fix each problem its report lists, and run it again.
-Read the `.agents/docs.md` index, and consult the project documents the converted tasks need: always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`; add `docs/data-schema.md` when a task changes the database, `docs/design.md` for UI work, `docs/observability.md` for logging, `docs/deployments.md` for release or CI work, and `docs/noise.md` or `docs/setup.md` when a task touches them.
 Record each topic, the path and section used, coverage, gap and action in the plan's `Documentation Consultation`, and put each `READ` / `UPDATE` line for these documents in the task that needs it.
 **If** the plan file exists → keep every section except `Agent Execution Runbook` as written (add or refresh `Documentation Consultation` and `Documentation Warnings` from step 1), and rewrite the runbook.
 **Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Documentation Consultation`, `## Documentation Warnings`, `## Reuse Inventory` and `## Agent Execution Runbook`.
@@ -11729,7 +11743,6 @@ Keep each group and task within the plan caps your Context names (`bkit.workflow
 Put the groups in build order: a group's `DEPENDS ON` names only tasks in earlier groups or in its own group.
 `READ` / `UPDATE` / `DELETE` name only symbols and files you opened this session. Open an unopened one first, or leave it out.
 `Verification Plan` from Test Matrix and Execution Runbook.
-Read the `.agents/docs.md` index, and consult the project documents the plan needs. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant.
 Record each topic, the path and section actually used, coverage, gap, action, alternative evidence and remaining uncertainty in `Documentation Consultation`.
 `Documentation Consultation` and `Documentation Warnings`, from step 3.
 Give each task that touches an assessed topic a `READ` line for its recommended document (or the indexed equivalent), and an `UPDATE` line for each document the task changes. A gap that the task cannot close stays in `Documentation Warnings`.
@@ -11833,7 +11846,6 @@ Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` l
 **If** applied findings add or reword questions under `Open Questions & Assumptions` → shape each per **Open questions** above.
 Remove the answered question from `Open Questions & Assumptions`.
 **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
-Read the `.agents/docs.md` index, and load the docs it lists for this task. Keep the plan's `Documentation Consultation` and `Documentation Warnings` sources as recorded.
 **If** a finding changes a topic the plan covers (architecture, technology, security, testing, data schema, UI, logging, release or setup) → re-consult its recommended document or indexed equivalent, update that topic's source, coverage, gap and action, and carry any new `READ` / `UPDATE` line into the task it touches.
 Never drop an earlier warning the review did not resolve.
 ```
@@ -11959,7 +11971,6 @@ Read the history shipped this cycle:
 Run `git log --oneline --stat origin/dev..HEAD` for the files shipped this cycle.
 [deferred-work] Fill `Pending Items` from the `ship-pending-items.md` deferral scan supplied in your Read paths, one entry per line.
 [deferred-work] Do not write `docs/deferrals.jsonl`.
-Read `.agents/docs.md`, and load the docs it lists for this task.
 Check coverage before editing, for each of the ten recommended topics (`docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/data-schema.md`, `docs/testing.md`, `docs/deployments.md`, `docs/observability.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md`) the shipped files touch: presence (absent or missing file), index accuracy (a row without a file, a file without a row, an `Equivalent to docs/{topic}.md` Scope cell), and project content (empty, or still the `.bkit/templates/docs/{topic}.md` starter).
 Populate a relevant absent or starter-only document only within the ship's scope and from facts verified in the shipped files; otherwise report the gap.
 ```
@@ -12053,7 +12064,6 @@ Report to the caller, never into the file: the original vs new line / word count
 
 ```text
 **Role:** Senior tech writer syncing project docs with system state after multiple plans.
-Read the `.agents/docs.md` index as the catalog of docs to check, then check project documentation coverage before editing:
 **Presence:** for each of the ten recommended topics (`docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/data-schema.md`, `docs/testing.md`, `docs/deployments.md`, `docs/observability.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md`), decide whether the change touched it (relevant) or not (not applicable, with the reason). Review every relevant topic, including one the index does not list and one whose file is absent or missing.
 **Index accuracy:** compare each `Project Documents` row with the repository. Report a row whose file is missing, a present file with no row, and an equivalent document (an indexed file whose Scope cell reads `Equivalent to docs/{topic}.md`).
 **Project content:** report a document that is empty or still the shipped starter (compare it with `.bkit/templates/docs/{topic}.md`); an irrelevant topic is not a gap. A document that differs from the starter is a candidate: assess its coverage against the code, and never call it complete from a mechanical check.
