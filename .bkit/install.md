@@ -34,7 +34,8 @@ Install the latest `@cbartens/bkit` in this repo and finish setup.
 3. Read `.bkit/advisories.md` end-to-end. For every `[advisory]`/`[blocker]`: apply its **Action** unless truly N/A. If you skip, state advisory id and why. Then § Setup tips: follow each tip's **Agent steps** unless the person declines it.
 4. Read `.bkit/templates.md`, then compare each template in `.bkit/templates/` (CI workflows, git hooks, lint and Vale configs, Cursor config, dependency updaters, etc.) with this repo. bkit never applies templates, so adoption is your job: adopt unless adoption would break existing functionality. For any template not adopted, state which and why.
 5. Reconcile every permanent skill through `.agents/skills.md` § Install / Update, including the project's own rows. Verify each skill file and installer-generated lock entry, and review its activation boundaries.
-6. Re-run `bkit check` (or `pnpm bkit check`). Fix remaining drift/advisories you can. End with: resolved version, advisories applied, advisories skipped (with reasons), templates adopted/skipped (with reasons), skills reconciled or incomplete (with errors).
+6. Re-run `bkit check` (or `pnpm bkit check`). Fix any remaining drift or advisories you can.
+7. Print the summary only in the current chat or terminal. Include the resolved version, which advisories you applied or skipped (with reasons for skips), which templates you adopted or skipped (with reasons), and which skills you reconciled or could not reconcile (with errors). Keep the summary out of `docs/` and its index, `.agents/docs.md`.
 ````
 
 ### Upgrade — already installed
@@ -51,7 +52,8 @@ Upgrade `@cbartens/bkit` to the latest version in this repo and finish the resyn
 2. Read `.bkit/advisories.md` end-to-end. For every `[advisory]`/`[blocker]`: apply its **Action** unless truly N/A. If you skip, state advisory id and why. Then § Setup tips: follow each tip's **Agent steps** unless the person declines it.
 3. Read the template changes `bkit upgrade` printed (or `git diff .bkit/templates`), then `.bkit/templates.md`. bkit never applies templates, so adoption is your job: adopt each change unless it would break existing functionality. For any change not adopted, state which and why.
 4. Reconcile every permanent skill through `.agents/skills.md` § Install / Update, including the project's own rows. Verify each skill file and installer-generated lock entry, and review its activation boundaries.
-5. Re-run `bkit check` (or `pnpm bkit check`). Fix remaining drift/advisories you can. End with: resolved version, advisories applied, advisories skipped (with reasons), templates adopted/skipped (with reasons), skills reconciled or incomplete (with errors).
+5. Re-run `bkit check` (or `pnpm bkit check`). Fix any remaining drift or advisories you can.
+6. Print the summary only in the current chat or terminal. Include the resolved version, which advisories you applied or skipped (with reasons for skips), which templates you adopted or skipped (with reasons), and which skills you reconciled or could not reconcile (with errors). Keep the summary out of `docs/` and its index, `.agents/docs.md`.
 ````
 
 ## Install
