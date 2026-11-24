@@ -42,6 +42,27 @@ type Entry =
 
 const identical: Entry = { status: "adopted", edits: [] };
 
+function localIssueForm(role: "Feature" | "Task" | "Bug", edits: Edit[] = []): Entry {
+  return {
+    status: "adopted",
+    edits: [
+      {
+        kind: "adapt",
+        what: "pair this repository's native delivery type and role label",
+        fill: `labels: ["${role === "Bug" ? "bug" : "enhancement"}"]`,
+        with: `type: ${role}\nlabels: ["${role.toLowerCase()}"]`,
+      },
+      {
+        kind: "adapt",
+        what: "link the local filing guide before the first input",
+        fill: "      value: |\n",
+        with: "      value: |\n        Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).\n\n",
+      },
+      ...edits,
+    ],
+  };
+}
+
 const CI_UNIT_HEADER_TEMPLATE = `  # Unit lane. Parallel sibling of bkit-tests-static. Integration, E2E, deploy-await,
   # and remote db push move out of this job when you adopt the scaffold below.
   bkit-tests-unit:
@@ -272,9 +293,22 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   ".github/dependabot.yml": { status: "not-adopted", what: "this repo uses Renovate" },
-  ".github/ISSUE_TEMPLATE/bkit-idea.yml": identical,
-  ".github/ISSUE_TEMPLATE/bkit-change.yml": identical,
-  ".github/ISSUE_TEMPLATE/bkit-bug.yml": identical,
+  ".github/ISSUE_TEMPLATE/bkit-idea.yml": localIssueForm("Feature", [
+    {
+      kind: "adapt",
+      what: "route to design when material questions remain",
+      fill: "Starts with a design.",
+      with: "Use design when material questions remain.",
+    },
+    {
+      kind: "adapt",
+      what: "make the design command conditional",
+      fill: "Next step: `/bkit-design #<issue number>`.",
+      with: "If material questions remain, run `/bkit-design #<issue number>`.",
+    },
+  ]),
+  ".github/ISSUE_TEMPLATE/bkit-change.yml": localIssueForm("Task"),
+  ".github/ISSUE_TEMPLATE/bkit-bug.yml": localIssueForm("Bug"),
   ".husky/pre-commit": {
     status: "adopted",
     edits: [
