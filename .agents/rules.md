@@ -181,7 +181,7 @@
 
 #### Workflows & Process
 
-- Before creating, moving, prioritising or closing tracker work in this repository, apply [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). Its local role, estimate and audit-parent rules govern filing and tracker reviews.
+Before creating, moving, prioritising or closing tracker work in this repository, apply [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). Its local role, estimate and audit-parent rules govern filing and tracker reviews.
 
 #### Communication
 
