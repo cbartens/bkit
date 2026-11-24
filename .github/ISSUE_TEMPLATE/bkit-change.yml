@@ -3,11 +3,14 @@
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
 name: Well-defined change
 description: You know what to build and how to tell it is done. This issue is the plan.
-labels: ["enhancement"]
+type: Task
+labels: ["task"]
 body:
   - type: markdown
     attributes:
       value: |
+        Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
         Write this issue as the plan. A build with no plan converts this issue into one.
         - `/bkit-plan #<issue number>` turns this issue into a checked plan. The build then proves each **TEST FIRST** test fails before its code exists.
         - `/bkit-build #<issue number>` converts this issue into a plan, then builds it. It proves each **TEST FIRST** test fails before its code exists.

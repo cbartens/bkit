@@ -179,6 +179,10 @@
 
 ### Universal Rules
 
+#### Workflows & Process
+
+- Before creating, moving, prioritising or closing tracker work in this repository, apply [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080). Its local role, estimate and audit-parent rules govern filing and tracker reviews.
+
 #### Communication
 
 - **Plain English answers:** Reply to users in plain English, and name each term and say what it means the first time it appears. Keep identifiers exactly as written: make the sentences plain, not the nouns.

@@ -13,7 +13,7 @@
 <!-- bkit:roadmap-notes-pre start -->
 ## Notes
 
-_(above the bkit list — yours, never overwritten)_
+Apply [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080) when ranking or moving tracker work.
 <!-- bkit:roadmap-notes-pre end -->
 
 <!-- bkit:roadmap-status start -->

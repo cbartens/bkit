@@ -3,11 +3,14 @@
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
 name: Bug
 description: Something that worked, or should work, does not.
+type: Bug
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
+        Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
         Next step:
         - **If** a test or CI run already fails → run `/bkit-debug #<issue number>` on the branch the fix should land on. Debug commits to the branch it runs on.
         - **If** nothing fails yet → run `/bkit-debug #<issue number> [repro]`. It writes a test that fails the way this report describes, then fixes the code until the test passes. **If** no test fails → it stops and says so.
