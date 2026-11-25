@@ -147,12 +147,12 @@ function whichSectionsApplyRows(): string[][] {
     .map((m) => m[1]!.split(", ").map((s) => s.replace(/^§ /, "")));
 }
 
-/** `.agents/rules.md` § Repo Authoring, from its heading to the next `####` heading. */
+/** `.agents/rules.md` § Repo Authoring, up to the next heading of equal or higher level. */
 function repoAuthoringSection(): string {
   const rules = fs.readFileSync(".agents/rules.md", "utf-8");
-  const at = rules.indexOf("#### Repo Authoring");
-  const next = rules.indexOf("\n#### ", at + 1);
-  return rules.slice(at, next < 0 ? undefined : next);
+  const start = rules.search(/^#### Repo Authoring$/m);
+  expect(start, "Repo Authoring heading").toBeGreaterThanOrEqual(0);
+  return rules.slice(start).split(/\n#{1,4} /, 1)[0]!;
 }
 
 const SECTIONS = [
@@ -393,8 +393,15 @@ describe("dogfood advisories — .agents/rules.md § Repo Authoring", () => {
       expect(section).toContain(`§ ${heading}`);
       expect(authoring).toContain(`\n## ${heading}\n`);
     }
-    for (const index of [".bkit/workflows.md", ".bkit/prompts.md"]) {
-      expect(section).toContain(`\`${index}\``);
+    const indexUpdates = section
+      .split("\n")
+      .find((line) => line.startsWith("- **Index updates:** "));
+    for (const index of [
+      ".bkit/core/.bkit/workflows.md",
+      ".bkit/core/.bkit/prompts.md",
+      ".bkit/core/.bkit/templates.md",
+    ]) {
+      expect(indexUpdates, "Index updates rule").toContain(`\`${index}\``);
       expect(fs.existsSync(index), index).toBe(true);
     }
   });
