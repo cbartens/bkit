@@ -119,7 +119,7 @@ Tracking decays quietly: an event renamed on one side only, funnel steps that st
   **Done when:** `Consent` holds one row per item: met / finding / not applicable.
 
 - [ ] **Step 10 — Consent Mode:** Run this step only when the tag platform has a consent mode (e.g., Google tags).
-  - **If** there is none → skip with evidence.
+  - **If** there is no consent mode → skip with evidence.
   - (a) Check that the signals (e.g., `analytics_storage`, `ad_storage`, `ad_user_data`, `ad_personalization`) default to denied before the snippet runs, and update on the user's choice.
     - **If** defaults differ by region → record the regions, and check each.
   - (b) Check for basic mode only: nothing loads or sends to the vendor before consent is granted.

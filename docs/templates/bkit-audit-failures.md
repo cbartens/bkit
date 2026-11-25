@@ -136,7 +136,7 @@ Row text awaiting confirmation is UNCONFIRMED until the bug is reproduced or rea
 | A ledger, migration, workflow, SQL, config, or string literal | Text search. A language server reads one language |
 | FIXED, or the reach of CONFIRMED | Error tracker and platform logs. Events after the fix commit mean not fixed. Counts and flows are the reach |
 
-Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. An empty result is inconclusive, not proof of absence. Packages and files outside the project graph, and mock-factory keys, are invisible to the language server, so use text search for them.
+Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. Packages and files outside the project graph, and mock-factory keys, are invisible to the language server, so use text search for them.
 
 Incident rows (seen on production or preview, not in review) need their follow-ups checked. The remediation usually names more than the code fix: a regression test, a monitor, an alert or a doc change. Check that each one landed. **If** the fix landed **and** the test or monitor did not → the row is not FIXED. `Expected` names each missing follow-up and the issue to open.
 

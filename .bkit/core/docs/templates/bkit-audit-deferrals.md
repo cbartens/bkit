@@ -151,7 +151,7 @@ When you repair a missing or illegal `reason`, use one of the first four enum va
 | "The guard is missing at N sites" | Text search for the literal signature. Counting sites is a pattern question |
 | Migrations, workflows, SQL, docs, or other ledgers | Text search. A language server reads one language |
 
-Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. An empty result is inconclusive, not proof of absence. **Done when:** every row verified this pass has its evidence and the tool on its finding. Unverified rows stay counted in `Trend`, and are not passed.
+Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. **Done when:** every row verified this pass has its evidence and the tool on its finding. Unverified rows stay counted in `Trend`, and are not passed.
 
 - [ ] **Step 6 — Reasons:** `reason` records why the row was deferred, and each value implies a check. Re-test the enum value that Step 4 assigned in the same way. UNJUSTIFIED replaces a value only when Step 9's four tests hold.
 

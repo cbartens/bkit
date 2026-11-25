@@ -33,8 +33,8 @@ Reading files cannot show whether the package graph is acyclic, which modules ar
 - Product quality model, nine characteristics (e.g., ISO/IEC 25010:2023).
 - Quality-attribute scenarios (e.g., ATAM utility tree).
 - Package metrics: afferent coupling (Ca), efferent coupling (Ce), instability, abstractness, Stable Dependencies Principle (e.g., Robert C. Martin).
-- Compiler-resolving dependency linter (e.g., dependency-cruiser, import-linter); record version.
-- Workspace boundary checker (e.g., `turbo boundaries`, Nx module boundaries); record version.
+- Compiler-resolving dependency linter (e.g., dependency-cruiser, import-linter); record the version.
+- Workspace boundary checker (e.g., `turbo boundaries`, Nx module boundaries); record the version.
 - Layer-boundary linter (e.g., eslint-plugin-boundaries, ArchUnit).
 - Well-architected pillars as a lens (e.g., AWS Well-Architected, Azure Well-Architected).
 - Server and client component boundary, including a build-failing server-only guard (e.g., Next.js Server and Client Components, `server-only`).

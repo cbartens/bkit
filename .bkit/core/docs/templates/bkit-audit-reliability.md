@@ -70,7 +70,7 @@ Failure paths are the least tested. The happy path is tested, while a vendor out
 #### Core
 
 - [ ] **Permissions:** every blocked call is recorded.
-- [ ] **Code Search:** Steps 2-12, 14, 16 — text search, and a language server for callers (e.g., ripgrep, Serena, `tsserver`). Language-server hits under-report, and an empty result is inconclusive, so corroborate with text search and name the tool. Fallback: text search only, and name the tool for each claim.
+- [ ] **Code Search:** Steps 2-12, 14, 16 — text search, and a language server for callers (e.g., ripgrep, Serena, `tsserver`). Language-server hits under-report. **If** a result is empty → treat it as inconclusive, corroborate it with text search, and name the tool. Fallback: text search only, and name the tool for each claim.
 - [ ] **Web:** Step 15 — fetch the anchor standards. Fallback: record the versions as unread.
 
 #### Conditional

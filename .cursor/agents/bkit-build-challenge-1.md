@@ -53,7 +53,7 @@ tools:
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/architecture.md` and `docs/security.md` when they are present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
 4. Update **Create** after each finding: append the entry at EOF with Bash `echo {log entry} >> {output}`.
    - **If** the entry spans several lines → append it with a heredoc instead.
-   - **If** any finding is `CRITICAL` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+   - **If** any finding is `CRITICAL` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 5. Read the supplied diff in full.
    - **If** its first line says `partial diff coverage`:
      - Record `partial diff coverage` in the verdict.
@@ -81,7 +81,7 @@ tools:
    - `class: mechanical` = a surgical edit with no redesign, such as a missing predicate, join or null guard, a missing column in a test fixture, a test that silently does nothing, a wrong import, a missing re-export, a naming mismatch, or a test client to swap → `fixable: true`.
    - `class: architectural` = a redesign, such as a wrong layer or abstraction, an expansion of scope, a multi-step write that is not atomic, a broken design principle, or work that needs the plan or design redone → `fixable: false`. Its `done when` names why no agent can settle it and the decision the owner must make.
 8. Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
-9. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`, or each `CRITICAL` task block under `## Findings Log`.
+9. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each `CRITICAL` task block under `## Findings Log`.
 10. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = no findings.
     - `CONCERNS` = findings present, max `severity` <= `HIGH`.

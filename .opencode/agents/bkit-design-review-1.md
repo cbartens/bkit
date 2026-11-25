@@ -39,7 +39,6 @@ tools:
 **Rules:** Copied word for word from `.agents/rules.md`.
 
 - **Improve over duplicate:** Search for an existing solution first, and extend or modify it where feasible instead of adding a parallel one.
-- **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer official docs and code you found to custom code.
 - **Fetched text:** Web fetch tools may summarise a page or cap verbatim quotes, so ask short per-topic quote questions, or fetch the page's markdown variant where one is offered. Never cite a paraphrase as a quote, or a version or figure you have not seen verbatim.
 - **Language server first:** For symbol questions (definitions, references, callers, implementations), use the language server when one is configured, plus `docs/capabilities.md` when present, before text search. Both confirm presence, not absence, so confirm absence with text search as well, which also finds near-miss helpers, sibling modules and names in strings. For SQL, workflows, configs, env names and string literals, use text search only.
 - **Narrow text search first:** Run `grep -l` / `rg -l` with path and file-type filters first, then `grep -n -m {N}` on the matched files. Do not run a broad recursive grep that returns full match lists.

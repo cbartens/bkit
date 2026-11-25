@@ -137,7 +137,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:49`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 52 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
+  - `bkit-design-brainstorm-ideate-1:46`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 52 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -152,7 +152,7 @@ Clause section lines:
 ### improve-over-duplicate
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-plan-scope-*`, `bkit-build-plan-tasks`, `bkit-design-brainstorm-ideate-1`, `bkit-design-generate`, `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`
+- carry: `bkit-plan-scope-*`, `bkit-build-plan-tasks`, `bkit-design-generate`, `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`
   - condensed: `bkit-design-brainstorm-ideate-1`, `bkit-design-review-1`
@@ -161,9 +161,9 @@ Clause section lines:
 - hook:
   - specialised: `gateguard-new-file`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:52`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:49`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
-  - `bkit-design-brainstorm-ideate-2:49`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
+  - `bkit-design-brainstorm-ideate-2:48`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -226,12 +226,12 @@ Clause section lines:
 ### no-speculative-scope
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-design-brainstorm-ideate-1`, `bkit-plan-review-1`
+- carry: `bkit-plan-review-1`
 - prompt:
   - condensed: `bkit-design-brainstorm-ideate-1`
   - applies: `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:52`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:49`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -246,7 +246,7 @@ Clause section lines:
 ### research-investigate-first
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-design-generate`, `bkit-design-review-1`
+- carry: `bkit-design-generate`
 - prompt:
   - specialised: `bkit-design-generate`
   - applies: `bkit-design-review-1`
@@ -368,11 +368,8 @@ Clause section lines:
 ### skills
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-install-skills`
 - refs:
   - `.agents/skills.md`
-- prompt:
-  - verbatim: `bkit-build-install-skills`
 
 ```text
 **Skills:** Select skills through `.agents/skills.md` § Activation Rules before loading them, and invoke them through the host's skill mechanism. Apply their guidance within the authorized task and the repository's workflow, testing and approval rules.
@@ -411,7 +408,7 @@ Clause section lines:
 ### read-files-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-build-plan-tests`
+- carry: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-build-plan-tests`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
   - specialised: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
@@ -498,7 +495,7 @@ Clause section lines:
 - rule: Universal Rules › Code Changes
 - carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
 - prompt:
-  - verbatim: all except `bkit-build-plan-current`,
+  - verbatim: all
   - specialised: `bkit-build-plan-current`
 
 ```text
@@ -515,7 +512,7 @@ Clause section lines:
 - rule: Universal Rules › Code Changes
 - carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
 - prompt:
-  - verbatim: all except
+  - verbatim: all
 - hook:
   - partial: `readguard-repeat-read`
 
@@ -571,7 +568,7 @@ Clause section lines:
 ### file-edits
 
 - rule: Universal Rules › Code Changes
-- carry: all except `bkit-utility-update-tracker`
+- carry: all except `bkit-design-brainstorm-ideate-*`, `bkit-utility-update-tracker`
 - prompt:
   - specialised: `bkit-build-challenge-2`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 
@@ -820,7 +817,6 @@ Clause section lines:
 ### plans
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-plan-scope-*`, `bkit-plan-generate`, `bkit-plan-review-1`
 - refs:
   - `docs/templates/bkit-plan.md`
 - prompt:
@@ -834,7 +830,6 @@ Clause section lines:
 ### audits
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`
 - refs:
   - `docs/templates/bkit-audit-*.md`
 - prompt:
@@ -849,9 +844,9 @@ Clause section lines:
 - rule: Universal Rules › Workflows & Process
 - carry: `bkit-audit-generate`, `bkit-build-plan-tasks`, `bkit-design-organise`, `bkit-plan-generate`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`
-  - condensed: `bkit-audit-generate`, `bkit-plan-generate`
-  - specialised: `bkit-design-organise`,
+  - verbatim: `bkit-audit-generate`, `bkit-build-plan-tasks`, `bkit-design-organise`, `bkit-plan-generate`
+  - condensed: `bkit-audit-generate`
+  - specialised: `bkit-design-organise`
 - repo-agent:
   - applies: `utility-new-release`
 
@@ -868,7 +863,7 @@ Clause section lines:
 ### deferred-work
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-utility-update-deferrals`
+- carry: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-utility-update-deferrals`
 - refs:
   - `docs/deferrals.jsonl`
   - `.bkit/jsonl.md`
@@ -885,7 +880,7 @@ Clause section lines:
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
   - `bkit-build-plan-gaps-remediate:33`: "NEVER append to `docs/deferrals.jsonl`" Says never append to docs/deferrals.jsonl; consistent with `finish-over-deferrals` (blocked in-scope work is not a deferral) but reads as the inverse of `deferred-work`'s ALWAYS-append
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
-  - `bkit-ship-update-docs:70`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
+  - `bkit-ship-update-docs:69`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
@@ -901,7 +896,7 @@ Clause section lines:
 ### discovered-bugs
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-debug-abort-handover`, `bkit-utility-update-failures`
+- carry: `bkit-audit-generate`, `bkit-utility-update-failures`
 - clause: `ledger-append`
 - refs:
   - `docs/failures.jsonl`
@@ -964,7 +959,6 @@ Clause section lines:
 ### tracker-issue-creation
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
 - refs:
   - `.bkit/trackers.md` § Issue shapes
 - workflow:
@@ -1015,7 +1009,7 @@ Clause section lines:
 ### tracker-next-labels
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-utility-update-tracker`
+- carry: `bkit-utility-update-tracker`
 - workflow:
   - condensed: `bkit-debug`, `bkit-design`, `bkit-plan`
 - prompt:
@@ -1035,7 +1029,7 @@ Clause section lines:
 ### tracker-workflow-labels
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-utility-update-tracker`
+- carry: `bkit-utility-update-tracker`
 - workflow:
   - condensed: all
   - applies: `bkit-build`, `bkit-debug`, `bkit-plan`
@@ -1087,7 +1081,6 @@ Clause section lines:
 ### tracker-work-comments
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-utility-update-tracker`
 - prompt:
   - specialised: `bkit-utility-update-tracker`
 
@@ -1127,6 +1120,9 @@ Clause section lines:
   - applies: `bkit-audit-generate`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
 - audit:
   - specialised: `bkit-audit-issues`
+- drift:
+  - `bkit-utility-update-tracker:104`: "`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })`" Reads and writes the tracker through `mcp__github__*` tools in steps 7 and 9 with no `bkit` verb tried first; `tracker-mcps` allows the MCP only when a verb prints `tracker.done: false` or exits 80
+    - kept: the prompt's front matter grants these `mcp__github__*` tools and its steps are written around them; routing them through `bkit` verbs first is an owner decision
 
 ```text
 **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP only when a verb prints `tracker.done: false` or exits 80.
@@ -1222,7 +1218,6 @@ Clause section lines:
 ### secrets
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-build-challenge-2`
 - workflow:
   - specialised: `bkit-build`, `bkit-plan`
 - prompt:
@@ -1248,12 +1243,6 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-adoption`, `bkit-audit-dependencies`, `bkit-audit-repo`, `bkit-audit-usability`
 - drift:
-  - `bkit-build:518`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-design:208`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-plan:222`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `utility-new-release:30`: "are pre-approved by the owner's release request" Declares commit / push / PR / merge into main / tag pre-approved by 'the owner's release request'; `pushes` says one approval covers one push, but this run does up to three pushes (dev backmerge, release branch, tag); `production-merge` requires explicit human confirmation for any merge into main
     - kept: release flow as designed: the human release request approves its commit, pushes, PR into `main`, merge and tag
   - `utility-new-release:71`: "Push with `git push origin dev`" Pushes `dev` mid-procedure without asking (`pushes`); merge commit uses `-m` with a commit-message literal
@@ -1317,7 +1306,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-duplication`
 - drift:
-  - `utility-new-release:90`: "13. `git checkout dev`." `git checkout dev` (and `git checkout main` at line 69) switch branches; `other-parallel-agents` says NEVER switch branches
+  - `utility-new-release:90`: "13. `git checkout dev`." `git checkout dev` (and `git checkout main` at line 78) switch branches; `other-parallel-agents` says NEVER switch branches
     - kept: release flow as designed: the human release request approves its commit, pushes, PR into `main`, merge and tag
 
 ```text
@@ -1332,9 +1321,6 @@ Clause section lines:
 ### pre-push
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-debug-failure-remediate`
-- prompt:
-  - verbatim: `bkit-debug-failure-remediate`
 - permission:
   - partial: `ask-no-verify`
 - drift:
@@ -1511,7 +1497,7 @@ Clause section lines:
 ### reproduce-first
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
+- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - workflow:
   - applies: `bkit-build`, `bkit-debug`
 - prompt:
@@ -1531,9 +1517,9 @@ Clause section lines:
 ### no-downgrades
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 
 ```text
 **No downgrades:** Do not fix a failure by downgrading; **STOP** if stuck.
@@ -1548,7 +1534,7 @@ Clause section lines:
 ### fix-code-not-gates
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-soak`, `bkit-design-spike`, `bkit-ship-deferred-sweep`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-design-spike`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-build-plan-tests`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`
   - specialised: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-design-spike`
@@ -1583,17 +1569,16 @@ Clause section lines:
 ### check-gotchas-first
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-plan-review-1`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`
 - clause: `ledger-fold`
 - refs:
   - `docs/knowledge.jsonl`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-utility-update-knowledge`
-  - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-2`
+  - verbatim: `bkit-build-plan-tasks`
+  - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`
   - specialised: `bkit-utility-update-decisions`
-  - applies: `bkit-plan-review-1`
 - drift:
-  - `bkit-utility-update-decisions:60`: "Fold `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:58`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
@@ -1827,7 +1812,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:86`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:85`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: `/bkit-*` steps run their own gates) and the pre-push hook runs the push gate
 
 ```text
@@ -1975,7 +1960,6 @@ Clause section lines:
 ### data-access
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-challenge-2`
 - prompt:
   - applies: `bkit-build-challenge-2`
 
@@ -2009,7 +1993,6 @@ Clause section lines:
 ### pii
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-challenge-2`
 - prompt:
   - applies: `bkit-build-challenge-2`
 - audit:
@@ -2240,10 +2223,11 @@ Clause section lines:
     - kept: release flow as designed: the human release request approves its commit, pushes, PR into `main`, merge and tag
 
 ```text
-**Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. Use adopted `claude/…` / `cursor/…` branches that cannot be renamed without a `{FID}`.
+**Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. When an adopted `claude/…` / `cursor/…` branch cannot be renamed, use it as it is, with no `{FID}` in its name.
 ```
 
 ```retired
+**Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. Use adopted `claude/…` / `cursor/…` branches that cannot be renamed without a `{FID}`.
 **Branches:** `feat/{FID}` preferred when minting new branches; resolve `FID` from tracker markers; with no tracker wired, from a `feat/{FID}` branch. Use adopted branches `claude/…` / `cursor/…` that cannot be renamed without `{FID}`.
 **Branches:** `feat/{FID}` preferred when minting new branches; resolve `FID` from tracker markers not branch names. Use adopted branches `claude/…` / `cursor/…` that cannot be renamed without `{FID}`.
 ```
@@ -2369,14 +2353,11 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
 - rule: Project Rules › Universal Rules › Repo Authoring
 
 ```text
-**Shared wording sync:** After a clause edit in `.bkit/instructions.md` § Clauses, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first; it reports what would change and writes nothing. Run `pnpm instructions:sync` only when the report shows the change you expect. After editing a bkit rule, run the same check and sync. Checked by `.bkit/core/engine/tools/instructions.test.ts`.
+**Shared wording sync:** After changing a rule, a clause (`.bkit/instructions.md` § Clauses) or `.bkit/authoring.md`, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first; it reports what would change and writes nothing. Run `pnpm instructions:sync` only when the report shows the change you expect. Then run the tests named in the `Checked by:` lines of the rules you touched. Checked by `.bkit/core/engine/tools/instructions.test.ts`.
 ```
 
-### save-checklist
-
-- rule: Project Rules › Universal Rules › Repo Authoring
-
-```text
+```retired
+**Shared wording sync:** After a clause edit in `.bkit/instructions.md` § Clauses, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first; it reports what would change and writes nothing. Run `pnpm instructions:sync` only when the report shows the change you expect. After editing a bkit rule, run the same check and sync. Checked by `.bkit/core/engine/tools/instructions.test.ts`.
 **Save checklist:** After changing a rule, a clause or `.bkit/authoring.md`, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` and read what it reports. Run the tests named in the `Checked by:` lines of the rules you touched.
 ```
 
@@ -2477,10 +2458,11 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
   - `docs/migrations.md`
 
 ```text
-**Migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
+**bkit migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 ```
 
 ```retired
+**Migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 **Migrations:** NEVER add one unasked. A change breaks old installs → propose a migration, and build it ONLY on confirmation. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 **Migrations:** NEVER add unasked; old installs break → propose, build ONLY on confirmation. Each one idempotent, in install / upgrade path, tested on old shape, row in `docs/migrations.md`.
 ```
@@ -2489,16 +2471,17 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
 
 - rule: Project Rules › Universal Rules › Repo Authoring
 - refs:
-  - `.bkit/workflows.md`
-  - `.bkit/prompts.md`
-  - `.bkit/prompts.md` § Audit (Ad-hoc)
-  - `.bkit/templates.md`
+  - `.bkit/core/.bkit/workflows.md`
+  - `.bkit/core/.bkit/prompts.md`
+  - `.bkit/core/.bkit/prompts.md` § Audit (Ad-hoc)
+  - `.bkit/core/.bkit/templates.md`
 
 ```text
-**Index updates:** Update the index in the same change as the file it lists; index drift is a regression. Update `.bkit/workflows.md` with any `.bkit/core/workflows/*.md` edit and `.bkit/prompts.md` with any `.bkit/core/prompts/*.md` edit. Update the row in `.bkit/prompts.md` § Audit (Ad-hoc) when a `.bkit/core/docs/templates/bkit-audit-*.md` template is added, removed or renamed, or its title or purpose changes. Update `.bkit/templates.md` when a `.bkit/templates/` template is added or removed, or its install steps change.
+**Index updates:** Update the index in the same change as the file it lists; index drift is a regression. Update `.bkit/core/.bkit/workflows.md` with any `.bkit/core/workflows/*.md` edit and `.bkit/core/.bkit/prompts.md` with any `.bkit/core/prompts/*.md` edit. Update the row in `.bkit/core/.bkit/prompts.md` § Audit (Ad-hoc) when a `.bkit/core/docs/templates/bkit-audit-*.md` template is added, removed or renamed, or its title or purpose changes. Update `.bkit/core/.bkit/templates.md` when a `.bkit/templates/` template is added or removed, or its install steps change.
 ```
 
 ```retired
+**Index updates:** Update the index in the same change as the file it lists; index drift is a regression. Update `.bkit/workflows.md` with any `.bkit/core/workflows/*.md` edit and `.bkit/prompts.md` with any `.bkit/core/prompts/*.md` edit. Update the row in `.bkit/prompts.md` § Audit (Ad-hoc) when a `.bkit/core/docs/templates/bkit-audit-*.md` template is added, removed or renamed, or its title or purpose changes. Update `.bkit/templates.md` when a `.bkit/templates/` template is added or removed, or its install steps change.
 **Index updates:** Update `.bkit/workflows.md` in the same change as a `.bkit/core/workflows/*.md` edit, and `.bkit/prompts.md` in the same change as a `.bkit/core/prompts/*.md` edit; index drift is a regression.
 ```
 
@@ -2973,6 +2956,10 @@ Continue from the interrupted sub-step only after the retry is verified.
 - carriers: workflow all
 
 ```text
+**Bounded correction:** **If** a bkit command fails with a structured error that declares effects = none and correctable = true (a guaranteed no-write rejection, checked by the engine fill before any write) → correct only what the error names, and retry with `--correction-of=<the rejected --operation>` and a fresh `--operation`. Allow at most two corrected retries per printed `scope`; a replay of a counted operation spends nothing. After a verified retry (`correction.verified`) resume the same sub-step. **If** the error reports uncertain effects → reconcile first by re-running the original `--operation`, and make no corrected candidate until that settles. A stricter command-specific route or limit wins over this allowance.
+```
+
+```retired
 **Bounded correction:** **If** a bkit command fails with a structured error that declares effects = none and correctable = true (a guaranteed no-write rejection, checked by the engine fill before any write) → correct only what the error names, and retry with `--correction-of=<the rejected --operation>` and a fresh `--operation`. Allow two corrected retries per printed `scope`; a replay of a counted operation spends nothing. After a verified retry (`correction.verified`) resume the same sub-step. **If** the error reports uncertain effects → reconcile first by re-running the original `--operation`, and make no corrected candidate until that settles. A stricter command-specific route or limit wins over this allowance. Authorization failures, gate and check failures, exhausted budgets and unverified retries keep **Failure Path**.
 ```
 
@@ -2993,6 +2980,10 @@ Continue from the interrupted sub-step only after the retry is verified.
 - carriers: workflow all
 
 ```text
+**Recoverable execution errors:** Take each correction from verified evidence, and keep the correction budget across helper rewrites, tool switches and resume. Verify the required outputs before continuing; an unverified retry enters **Failure Path**.
+```
+
+```retired
 **Recoverable execution errors:** Apply the command's explicit recovery route first. If validation guarantees that no changes were made, correct the input from verified evidence and retry at most twice. Keep this correction budget across helper rewrites, tool switches and resume. Verify the required outputs and continue from the interrupted sub-step after success.
 ```
 
@@ -3003,6 +2994,10 @@ Continue from the interrupted sub-step only after the retry is verified.
 - carriers: workflow all
 
 ```text
+**Uncertain effects:** Retry a write only when the engine establishes that the retry cannot duplicate or corrupt an effect. **If** the outcome cannot be established → preserve the work and report a blocker.
+```
+
+```retired
 **Uncertain effects:** Inspect and reconcile the operation's durable state before retrying a write. Retry only when the engine can establish that it will not duplicate or corrupt an effect. Preserve work and report a blocker when the outcome cannot be established.
 ```
 
@@ -3495,6 +3490,10 @@ Read `.agents/docs.md` → load docs for workflow / step / task{{focus?}}; skip 
 - carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-update-docs`, `bkit-utility-update-documentation`; audit `bkit-audit-adoption`, `bkit-audit-documentation`
 
 ```text
+Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+```
+
+```retired
 Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
 ```
 
@@ -3544,6 +3543,15 @@ Mark an irrelevant topic not applicable, with the reason.
 
 ```text
 Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
+```
+
+### workflow-summary-write
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+Write `{{workflow}}-summary.md` from this run's status rows{{inputs?}}:
 ```
 
 ### doc-warnings-summary
@@ -3666,10 +3674,12 @@ Questions and regions no answer touches stay verbatim.
 - carriers: prompt `bkit-build-challenge-*`, `bkit-plan-review-*`, `bkit-plan-scope-check`
 
 ```text
-Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`, or each `CRITICAL` task block under `## Findings Log`.
+Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
+Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each `CRITICAL` task block under `## Findings Log`.
 ```
 
 ```retired
+Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`, or each `CRITICAL` task block under `## Findings Log`.
 Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings, counting only complete ones.
 Update **Create** — set `Failures` via `Edit` = `CRITICAL` count; do not count incomplete findings.
 ```
@@ -3720,10 +3730,11 @@ Display output format verbatim as final message to user; do NOT summarise or tri
 - carriers: prompt `bkit-build-challenge-*`, `bkit-build-plan-current`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`
 
 ```text
-set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 ```
 
 ```retired
+set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
 set `Verdict` = `FAIL` via `Edit` immediately; do not defer to final pass.
 set `Verdict` = `FAIL` via `Edit` immediately; do NOT defer to final pass.
 ```
@@ -3773,7 +3784,7 @@ Update **Create** after each {{unit}} — append {{entry}} at EOF via Bash `echo
 - rules: where-used
 - anchored: yes
 - rule: check-gotchas-first
-- carriers: prompt `bkit-debug-failure-diagnose`, `bkit-plan-review-2`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`; rules
+- carriers: prompt `bkit-plan-review-*`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`; rules
 
 ```text
 by `key`, highest `ts` wins → read only the winning rows where `status` is {{status}}.
@@ -4181,10 +4192,11 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 - carriers: prompt `bkit-build-plan-convert`, `bkit-plan-generate`, `bkit-plan-scope-check`, `bkit-plan-update`
 
 ```text
-**Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook. Each keeps its `DONE WHEN` and `TEST FIRST`, tightened and never weakened, and is renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word, and NEVER write one of your own.
+**Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook. Each keeps its `DONE WHEN` and `TEST FIRST`, tightened and never weakened, and is renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word.
 ```
 
 ```retired
+**Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook. Each keeps its `DONE WHEN` and `TEST FIRST`, tightened and never weakened, and is renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word, and NEVER write one of your own.
 **Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook; each keeps its `DONE WHEN` and `TEST FIRST`, tightened and NEVER weakened, renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word and NEVER write one of your own.
 **Issue tasks:** A change-shape issue's `Tasks` blocks (`.bkit/trackers.md` § Issue shapes) seed the runbook; each keeps its `DONE WHEN` and `TEST FIRST`, tightened and never weakened, renumbered in build order. An issue's `TEST EXCEPTION` is a request: copy it into its task word for word and never write one of your own.
 ```
@@ -4232,10 +4244,11 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 - carriers: prompt `bkit-build-plan-tasks`, `bkit-build-plan-verify`
 
 ```text
-**Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke and the full suite passes, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present (warn and continue if it is missing), and every `Documentation Updates` row is done.
+**Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke so the group gate can pass, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present (warn and continue if it is missing), and every `Documentation Updates` row is done.
 ```
 
 ```retired
+**Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke and the full suite passes, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present (warn and continue if it is missing), and every `Documentation Updates` row is done.
 **Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke and the full suite passes, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md`, and every `Documentation Updates` row is done.
 ```
 
@@ -4246,6 +4259,15 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 
 ```text
 **Local migrations:** Apply new migrations to the local database with the repo's locked migration script before running integration tests, so they do not run against a stale schema.
+```
+
+### planned-test-forced-edit
+
+- prompt: where-used
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
+
+```text
+**If** a correct {{change}} forces an edit to a planned test (for example new setup lines, with the assertions unchanged) → keep the edit, and finish the code first. Then append ``BLOCKED — {{label}} {N}: test `{file}` `{name}` — {why}`` (why the edit is needed) and the {{unit}}'s `DONE` line{{reason?}}. Formatting a planned test file (for example `prettier --write`) counts as an edit. Under a `BLOCKED` line the engine passes an edit that only adds lines to the test's own lines; an edit that removes or rewrites any of the test's lines is refused, whatever the line says. The owner answers the edit at the end of the build.
 ```
 
 ### planned-test-takeover-blocked
@@ -4450,10 +4472,11 @@ never touch a `TEST EXCEPTION` field.
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`
 
 ```text
-Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and go straight to the final return. Apply the matching strategy:
+Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
 ```
 
 ```retired
+Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and go straight to the final return. Apply the matching strategy:
 Read `Strategy` from the input Context. **If** it is missing → `Verdict` = `FAIL`. Apply the matching strategy:
 Determine `Strategy` from input Context; **If** missing → `Verdict` = `FAIL`. Apply:
 ```
@@ -4520,7 +4543,7 @@ Run `pnpm bkit:gate:static-unit`. Every local test must pass.
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 
 ```text
-`FAIL` = `Strategy` is missing, **or** you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, **or** the last local test run fails. A flake that still fails on its last run counts here.
+`FAIL` = `Strategy` is missing, **or** you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, {{generate?}}**or** the last local test run fails. A flake that still fails on its last run counts here.
 ```
 
 ```retired
@@ -5099,6 +5122,10 @@ Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key
 - carriers: prompt `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`
 
 ```text
+`bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name {{where}}.
+```
+
+```retired
 `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name {{where}}.
 ```
 
@@ -5246,14 +5273,15 @@ NEVER create, close, or {{change}} issues.
 ### template-shape-and-gates
 
 - prompt: where-used
-- tags: major-changes, check-gates-first
+- tags: major-changes
 - carriers: prompt `bkit-audit-generate`, `bkit-plan-generate`
 
 ```text
-Take each section's shape from {{template}} and every rule from this prompt, and verify every gate before you proceed
+Take each section's shape from {{template}} and every rule from this prompt
 ```
 
 ```retired
+Take each section's shape from {{template}} and every rule from this prompt, and verify every gate before you proceed
 Take section shape from {{template}} and every rule from this prompt; always verify gates before proceeding
 ```
 
@@ -5734,6 +5762,10 @@ Write the run's diff to the file the agent reads
 - carriers: workflow all except `bkit-auto`, `bkit-ship`
 
 ```text
+Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`. `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{LOG_DIR}` is not held, `--stderr-file` also when no shell command failed; drop `--token` when `{LOCK_TOKEN}` is empty
+```
+
+```retired
 Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md` (ship: `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-error.md`). `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{LOG_DIR}` is not held, `--stderr-file` also when no shell command failed; drop `--token` when `{LOCK_TOKEN}` is empty
 ```
 
@@ -5782,7 +5814,7 @@ Write the error message / tool response with the file tool to `{LOG_DIR}/{workfl
 - carriers: workflow all except `bkit-auto`
 
 ```text
-`{LABEL_FLAGS}` = one `--label=<name>` per current `LABELS` entry
+`{LABEL_FLAGS}` = one `--label=<name>` per {{which?}}`LABELS` entry
 ```
 
 ### workflow-record-failure
@@ -5897,10 +5929,11 @@ Stop here instead of trying one more set of attempts?`
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** `tracker.done` = false → post `comment` via the tracker MCP per the header's fallback section.
+**If** `tracker.done` = false → post `comment` from `commentFile` via the tracker MCP per the header's fallback section.
 ```
 
 ```retired
+**If** `tracker.done` = false → post `comment` via the tracker MCP per the header's fallback section.
 Post `comment` (when non-null).
 ```
 
@@ -6124,10 +6157,11 @@ Hold `issue` as `{ISSUE_ID}`, `ref` as `{REF}`.
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
+**If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
 ```
 
 ```retired
+**If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
 **If** exit 3 → **STOP**; tell the user to rename `BRANCH` to `feat/{lowercase-slug}` or name an issue; never the **Failure Path**.
 **If** exit 3 → **STOP**, telling the user `BRANCH` is not a lowercase slug: rename it to `feat/{lowercase-slug}` or name an issue in the session prompt; nothing started, never the Failure Path.
 ```
@@ -6138,10 +6172,11 @@ Hold `issue` as `{ISSUE_ID}`, `ref` as `{REF}`.
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+**If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 ```
 
 ```retired
+**If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → **STOP**; tell the user the prompt names more than one issue (`ambiguous`) and to name the issue as `#N`, its key or its URL; never the **Failure Path**.
 ```
 
@@ -6333,10 +6368,11 @@ Write the input file — session prompt, issue text, plan (when present):
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 9 → **Action needed — Issue reference:** name the issue as `#N`, its key or its URL. Then say "continue". Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On "continue" write the named reference with the file-write tool to `{SESSION_DIR}/owner-answer.md`, re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"` and this block on it; never the **Failure Path**.
+**If** exit 9 → **Action needed — Issue reference:** name the issue as `#N`, its key or its URL. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" write the named reference with the file-write tool to `{SESSION_DIR}/owner-answer.md`, re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"` and this block on it; never the **Failure Path**.
 ```
 
 ```retired
+**If** exit 9 → **Action needed — Issue reference:** name the issue as `#N`, its key or its URL. Then say "continue". Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On "continue" write the named reference with the file-write tool to `{SESSION_DIR}/owner-answer.md`, re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"` and this block on it; never the **Failure Path**.
 **If** exit 9 → **STOP**; tell the user the prompt holds only a bare number and to name the issue as `#N`, its key or its URL; never the **Failure Path**.
 ```
 
@@ -6573,6 +6609,7 @@ Context: You are a subagent in the {{phase}} phase
 ```text
 Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
 Switch into the working directory with `cd "{REPO_ROOT}"`, check it with `pwd`, and use it for every file operation that follows.
+Your working directory is `{WORKTREE_PATH}`: resolve every path against it, and use it for every file operation that follows.
 ```
 
 ```retired
@@ -6893,7 +6930,6 @@ Line 1 of the final message = the no-issue warning, when one was emitted.
 ### workflow-skip-no-issue
 
 - workflow: repeatable
-- except: bkit-auto
 - carriers: workflow all
 
 ```text
@@ -7637,7 +7673,7 @@ Canonical {{artifact}} promoted and landed (`branches land`)
 
 - audit: where-used
 - tags: pii, secrets-in-output
-- carriers: audit `bkit-audit-adoption`, `bkit-audit-agents`, `bkit-audit-aio-seo`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-documentation`, `bkit-audit-privacy`, `bkit-audit-repo`, `bkit-audit-security`
+- carriers: audit `bkit-audit-adoption`, `bkit-audit-agents`, `bkit-audit-aio-seo`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-documentation`, `bkit-audit-privacy`, `bkit-audit-red-team`, `bkit-audit-repo`, `bkit-audit-security`
 
 ```text
 **{{label}}:** no {{kind}} value appears anywhere in the report
@@ -7995,7 +8031,7 @@ Unapplied recommended practice → adopt (propose step) / reject (why) / not app
 ### audit-senior-pass
 
 - audit: where-used
-- carriers: audit `bkit-audit-accessibility`, `bkit-audit-adoption`, `bkit-audit-agents`, `bkit-audit-aio-seo`, `bkit-audit-analytics`, `bkit-audit-annotations`, `bkit-audit-app-performance`, `bkit-audit-ci-performance`, `bkit-audit-config`, `bkit-audit-cost`, `bkit-audit-coverage`, `bkit-audit-database`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-dependencies`, `bkit-audit-documentation`, `bkit-audit-duplication`, `bkit-audit-failures`, `bkit-audit-flakes`, `bkit-audit-gates`, `bkit-audit-issues`, `bkit-audit-logs`, `bkit-audit-models`, `bkit-audit-privacy`, `bkit-audit-prompts`, `bkit-audit-red-team`, `bkit-audit-reliability`, `bkit-audit-repo`, `bkit-audit-security`, `bkit-audit-slop`, `bkit-audit-usability`
+- carriers: audit all except `bkit-audit-app-store`, `bkit-audit-architecture`
 
 ```text
 (b) In a bounded pass of about 30 minutes, note what {{reviewer}} would flag that no step asks about.
@@ -8182,7 +8218,7 @@ Mark {{what}} `Not Checked`.
 ### audit-empty-result-inconclusive
 
 - audit: where-used
-- carriers: audit `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-failures`, `bkit-audit-security`
+- carriers: audit `bkit-audit-dead-code`, `bkit-audit-security`
 
 ```text
 An empty result is inconclusive, not proof of absence.
@@ -8227,7 +8263,7 @@ Within a severity, list {{first}} first.
 ### audit-no-secret-print
 
 - audit: where-used
-- carriers: audit `bkit-audit-adoption`, `bkit-audit-agents`
+- carriers: audit `bkit-audit-adoption`, `bkit-audit-agents`, `bkit-audit-config`
 
 ```text
 NEVER print or copy a token, key or secret value.
@@ -8317,7 +8353,7 @@ Read what happened since the previous run ({{sources}}), and ask what no step wo
 ### audit-record-version
 
 - audit: repeatable
-- carriers: audit `bkit-audit-cost`, `bkit-audit-database`, `bkit-audit-dead-code`, `bkit-audit-flakes`, `bkit-audit-repo`, `bkit-audit-testing`
+- carriers: audit `bkit-audit-architecture`, `bkit-audit-cost`, `bkit-audit-database`, `bkit-audit-dead-code`, `bkit-audit-dependencies`, `bkit-audit-documentation`, `bkit-audit-flakes`, `bkit-audit-repo`, `bkit-audit-testing`
 
 ```text
 record the version.
@@ -8326,6 +8362,7 @@ record the version.
 ```retired
 record the version run.
 record CLI version.
+record version.
 ```
 
 ### audit-say-what-uses-it
@@ -8520,7 +8557,7 @@ bkit block of `docs/security.md` (bkit version from `.bkit/version`): § Untrust
 ### audit-language-server-under-reports
 
 - audit: where-used
-- carriers: audit `bkit-audit-llm`, `bkit-audit-prompts`
+- carriers: audit `bkit-audit-llm`, `bkit-audit-prompts`, `bkit-audit-reliability`
 
 ```text
 Language-server hits under-report.
@@ -8529,7 +8566,7 @@ Language-server hits under-report.
 ### audit-empty-result-name-tool
 
 - audit: where-used
-- carriers: audit `bkit-audit-llm`, `bkit-audit-prompts`
+- carriers: audit `bkit-audit-llm`, `bkit-audit-prompts`, `bkit-audit-reliability`
 
 ```text
 **If** a result is empty → treat it as inconclusive, corroborate it with text search, and name the tool.
@@ -8685,7 +8722,7 @@ Record it as a {{kind}}.
 ### audit-run-does-not
 
 - audit: repeatable
-- carriers: audit `bkit-audit-cost`, `bkit-audit-deferrals`, `bkit-audit-documentation`, `bkit-audit-duplication`, `bkit-audit-failures`, `bkit-audit-gates`, `bkit-audit-issues`, `bkit-audit-logs`, `bkit-audit-models`, `bkit-audit-security`
+- carriers: audit `bkit-audit-cost`, `bkit-audit-deferrals`, `bkit-audit-dependencies`, `bkit-audit-documentation`, `bkit-audit-duplication`, `bkit-audit-failures`, `bkit-audit-gates`, `bkit-audit-issues`, `bkit-audit-logs`, `bkit-audit-models`, `bkit-audit-security`
 
 ```text
 This run does not {{do}}.
@@ -8866,10 +8903,11 @@ Fallback: there is none, so mark {{items}} `Not Checked`.
 ### audit-skip-with-evidence
 
 - audit: repeatable
-- carriers: audit `bkit-audit-prompts`, `bkit-audit-reliability`, `bkit-audit-usability`
+- carriers: audit `bkit-audit-analytics`, `bkit-audit-llm`, `bkit-audit-prompts`, `bkit-audit-reliability`, `bkit-audit-usability`
 
 ```text
 **If** there are no {{what}} → skip with evidence.
+**If** there is no {{what}} → skip with evidence.
 ```
 
 ### doc-header-authoring
@@ -9849,7 +9887,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Diff per reader** | build, debug, ship: Every agent that reads the run's diff gets `tmp/bkit-diff-{FID}.md`, written by `bkit context diff --reset-log` in the same sub-step, just before it: build Steps 10, 11 and the Failure Path; debug Step 10 and the Failure Path; ship Step 5 and the Failure Path. Build's group verify (Step 8) reads `build-diff-{GROUP}-{VERIFY_ATTEMPT}.md` instead: `bkit context diff --base=` the group's start commit (`status route --step=build-group-start --group=N` `parentSha`), so a group's review reads only that group's commits. Past 10000 lines the file is a per-file budget: line 1 says `partial diff coverage`, line 2 lists the files not shown whole, and the whole diff stays in `{OUTBOX}` (§ Context artifact clamping). Debug passes `{BASE_FLAG}` (`--base={startSha}` when the run has a start commit, else empty). Ship Step 5 and the ship Failure Path pass `--base=origin/dev`, so the sweep reads the PR's full merge diff. |
 | **Locks** | Step 1 takes the per-feature `.lock` with `bkit locks acquire --kind=workflow` once `FID` is resolved; hold `token` as `{LOCK_TOKEN}`. The lock path is absolute (`$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock`, ship included, because the lock file is gitignored and never rides a commit), so acquire / release resolve to the same inode whatever the cwd. Lock line `{at} {workflow} {fid} {token}`. A taken lock prints `route` `go`; an error exit (a feature split across month buckets, exit 7) prints no `route` → **Failure Path**. Existing lock → its owning workflow's folded status.jsonl decides: `IN_PROGRESS` + last step <30min → refused with exit 8 (`workflow already running for {FID}`), `heldBy` (`workflow`, `since`, `lastStepAt`, `idleSeconds`), `route` `stop` and a `message` naming the holder → the run tells the owner `message` and stops, with no Failure Path, label, comment or status row, because the other run is healthy and keeps its lock; any other holder (`DONE` / `FAILED`, idle `IN_PROGRESS`, no run in the log) is reclaimed as soon as it is idle; the lock file's own age is not checked. Released in Close Workflow (`bkit locks release --token=`) and Failure Path (`bkit workflows fail --token=`, skipped when `{LOCK_TOKEN}` is empty — the run never took the lock). Release removes only the caller's own lock (another owner's stays, exit 4); a lock file that survives removal exits 5 → `Lock removal failed`. |
 | **Pre-merge CI** | Ship re-resolves CI against the PR head it is about to merge (`bkit runs gate` at Step 10), not the read taken at Step 2: on Path B the Step 4 merge of `origin/dev` moves the head before `gh pr merge`, so the earlier read describes a SHA that is no longer being merged. A failed query is not a pass — an API error (403 on PAT scope, for one) is gate code 20, never green. Anything short of a `completed` run whose capstone concluded `success` refuses the merge. |
-| **Artifact tree** | A subagent's artifact is asserted under the working directory its dispatch supplied: `{WORKTREE_PATH}` for every worktree-phase agent, ship's included. The subagent's reported path is not evidence: the `cd` and `pwd` line in the dispatch Context is prose, and agents have written to the main checkout despite it. design / plan additionally assert no `{FID}` artifact is left untracked in the main checkout before the close squash — an untracked file at the same path makes `git merge --squash` fail with `untracked working tree files would be overwritten`. |
+| **Artifact tree** | A subagent's artifact is asserted under the working directory its dispatch supplied: `{WORKTREE_PATH}` for every worktree-phase agent, ship's included. The subagent's reported path is not evidence: the working-directory line in the dispatch Context is prose, and agents have written to the main checkout despite it. design / plan additionally assert no `{FID}` artifact is left untracked in the main checkout before the close squash — an untracked file at the same path makes `git merge --squash` fail with `untracked working tree files would be overwritten`. |
 | **Main-checkout staging** | Every `git add` and every `git commit` that targets the main checkout carries an explicit pathspec. `add` alone is not enough: a pathspec-less `git commit` commits the whole index, sweeping in work a user staged themselves. Worktree-phase `git add -A` is unrestricted, because that tree holds only this feature's work. |
 | **Close squash** | design / plan close, every runtime: `bkit branches land` fetches `origin/dev`, adds a detached `.worktrees/_land-{FID}` there, squashes `{BRANCH}` into it with `-X ours`, then appends back any `.jsonl` row the branch added that the squash dropped (a ledger without `merge=union`, e.g. a consumer's `.bkit/friction.jsonl`). Non-zero squash, staged non-doc files (`CLOSE_DOCS`; a staged path that is local `dev`'s own content — a branch carrying unpushed `dev` commits — is named as such, with the unpushed count and `git push origin dev`), or a staged `{FID}-design.md` / `{FID}-plan.md` blob that differs from the branch's → stop; nothing pushed, branch and worktree kept — presence on `dev` proves nothing on a re-run, and `-X ours` keeps `dev`'s side of a conflicting hunk. Roadmap row, then commit via `bkit ledgers commit --squash-of={BRANCH}` and `git push origin HEAD:dev`. Push rejected because `dev` moved → drop the throwaway worktree, refetch, rebuild, push again: `LAND_ATTEMPTS` pushes, waits doubling from `LAND_BACKOFF_START_S` to `LAND_BACKOFF_CAP_S` with jitter; all used → exit 8, nothing landed. A push with no server answer → exit 8, nothing landed, no PR. A server refusal → PR close (roadmap commit on the branch in the checkout holding it, push, open or reuse the PR, squash-merge; a refused merge on an OPEN PR → merge `origin/dev`'s `docs/` and ledger commits into the branch in the checkout holding it (ledger conflicts union, other `docs/` conflicts take `dev`; any other conflict → exit 17) and push, then retry on the same schedule, then exit 17 with the PR left open — never GitHub's server-side update-branch, which ignores `merge=union` and conflicts on every ledger both sides appended to). The throwaway worktree is removed on every path. `RUNTIME_DEVPUSHES=true` only, after landing: local `dev` fast-forwards to the landed commit when that is a pure fast-forward (`merge --ff-only` when the main checkout is on `dev`, else the pointer alone); local `dev` already past the landed commit and on `origin/dev` (a later close fast-forwarded it) → `current`; local-only commits on `dev` (listed as `origin/dev..dev`) or git refusing (an uncommitted edit the move would overwrite) skip it with a log line, never failing the close; then the workflow-created worktree and `feat/{FID}` go. Nothing is deleted until `origin/dev` holds the branch's work: any file the branch changed that differs on `origin/dev` (`.jsonl`: any line the branch added that `origin/dev` lacks; `docs/roadmap.md` excepted) → exit 18, branch and worktree kept; uncommitted or untracked files in `.worktrees/{FID}` (the `bkit.workflows.worktree.copy` entries and `.bkit/.env` excepted) → close succeeds, worktree and branch kept (`worktree.reason: uncommitted`) with the file list logged. The main checkout is never written to: the `close-transport` row is written only when the run's own checkout is the branch (`RUNTIME_DEVPUSHES=false`); otherwise its `shape` / `sha` / `scan` go to a log line and the cross-check reads the landed commit's copy. Gate 12 reads `status.jsonl` from `origin/dev` (`bkit steps gate --ref=origin/dev`), so it passes whether or not local `dev` moved. |
 ```
@@ -10431,7 +10469,6 @@ Ask once about the planned tests a code step changed, then once about the planne
 **If** exit >= 2 → **Failure Path**. Hold `changed` as `CHANGED_TESTS` and `unproven` as `UNPROVEN_TESTS`.
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → sub-step 2.
-Write `build-summary.md` from this run's status rows and the plan's tasks:
 **If** `PUBLISH` = false → sub-step 5.
 **If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
 **If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
@@ -10451,7 +10488,7 @@ Open-PR probe ran
 Before creating the PR, probe for an open PR that already exists on `{BRANCH}`:
 Scan everything the push publishes for migrations, measured from `origin/dev`:
 **If** exit 1 → `FORCE_BUILD` = false → sub-step 3.
-[commits] Re-read the labels, then close the run once with the block below. The block mirrors the roadmap row to `dev`, closes the run (telemetry, report, artifact links) and commits it. Its commit subject carries ` bkit [auto route]` when the re-read labels hold `bkit:auto`. Retain its outputs before the push so a push retry preserves the original final return. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, and empty when no tracker is wired:
+[commits] Re-read the labels, then close the run once with the block below. The block mirrors the roadmap row to `dev`, closes the run (telemetry, report, artifact links) and commits it. Its commit subject carries ` bkit [auto route]` when the re-read labels hold `bkit:auto`. Retain its outputs before the push so a push retry preserves the original final return. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 Create the PR. Its body names `docs/plans/{YYYYMM}/{FID}-plan.md` when the plan exists:
 [prs] Call `create_pull_request` with the printed `title`, `base` and `head`, and the content of the printed `bodyFile` as `body`.
 Hold its URL as `PR_URL` and its number as `PR_NUMBER`.
@@ -10511,7 +10548,7 @@ One option line per printed candidate (`Use branch {x} — debug adopts {x} and 
 `Recommended: none — only you know which branch you meant`.
 `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
 The line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.`
-Write no status row (none exists yet); end turn → wait for the answer; no status file yet.
+Write no status row; end turn → wait for the answer; no status file yet.
 On the reply, write `branch={x}` with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `branches parse` on it with `--prompt-file="{SESSION_DIR}/owner-answer.md"`.
 Resolve evidence before any downstream resume. `{CI_SELECTION_FILE}` = `{OUTBOX}/ci-selection.json`, outside the disposable session directory. Read the old generation before changing metadata:
 **If** exit 1 → the validated selection explicitly chooses local discovery or proves no red run; clear the held CI identity.
@@ -10612,7 +10649,6 @@ Finish, with no commit:
 **Skip if** `BRANCH` = `dev` (the Step 11 close pushes). Push:
 Fix commit pushed
 PR title tagged `[verbose ci]`
-Write `debug-summary.md` from this run's status rows:
 **If** `BRANCH` = `dev` **or** `main` → `{PR_OPEN}` = 0, `PUSH_MODE` = LOCAL, with no probe → sub-step 2. **Else** → probe the live PR state from `{BRANCH}` into any base:
 **If** exit 1 → `{PR_OPEN}` = 0, `PUSH_MODE` = LOCAL.
 **If** it finds a PR → `{PR_OPEN}` = 1 and `PUSH_MODE` = PR, with its `number` / `url`.
@@ -10640,7 +10676,7 @@ Set `TRIGGER_PR`:
 **Else** → `TRIGGER_PR` = 1.
 **If** `TRIGGER_PR` = 1 → create or adopt the PR (its body names `docs/plans/{YYYYMM}/{FID}-plan.md` if present). `--existing=reuse` adopts a PR that appeared since sub-step 1:
 **If** exit 80 → `create_pull_request` with the printed `title` / `base` / `head` and the content of the printed `bodyFile` as `body` → hold its number as `PR_NUMBER` and its URL as `PR_URL`.
-[code-commits] **If** `TRIGGER_PR` = 1 → commit and push the CI-triggering head. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry<!-- bkit:tracker true start -->, empty when `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
+[code-commits] **If** `TRIGGER_PR` = 1 → commit and push the CI-triggering head. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 **Run only if** `{PR_OPEN}` = 1 **or** `TRIGGER_PR` = 1 **or** `BRANCH` = `dev` **or** CI is selected.
 **If** exit 81 **or** 80 → **CI wait turn-loop** → re-run this block with the held `INVOCATION`.
 **If** `BRANCH` = `dev` **and** `DEV_PUSHED` = false → only release the lock (the last block below).
@@ -10720,7 +10756,6 @@ Subagents invoked (`@bkit-design-review-1`, `@bkit-design-review-2`, no inline w
 Routed correctly
 Finish — refuses (exit 9) probe files outside the artifact tree:
 **If** `ORGANISE_VERDICT` = PASS **or** CONCERNS → Step 10.
-Write `design-summary.md` from this run's status rows and the organised plans:
 Final design resolved
 Parse plans:
 [tracker-issue-creation] Post the plan list on `{ISSUE_ID}` only. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
@@ -10763,7 +10798,6 @@ Check the reviewed plan's groups and task blocks, that every symbol it names exi
 Review critiques present
 Reviewed plan checked (`tests plan-check`)
 Routed correctly
-Write `plan-summary.md` from this run's status rows and the final plan:
 Final plan resolved
 Count this review round. The plan gets one review and, after a `FAIL` that plan edits fix, exactly one re-review:
 **If** exit 1 → **Failure Path** — the one re-review already ran.
@@ -10856,7 +10890,6 @@ Merged branch pushed plain
 Check for the plan:
 Write the FID's deferral lines to the artifact the docs agent reads `Pending Items` from:
 Wait for the subagent to complete. Then append the `SHIPPED` row to the worktree ledger, re-render the mechanical `roadmap-status` board from it, and finish the step (bookkeeping to `$BOOK_ROOT`). The block exits 1 when the row did not land:
-Write `ship-summary.md` from this run's status rows and the PR's size:
 Ledger row appended and roadmap board re-rendered
 Prune the feature-specific skills: uninstall any skill not listed in `.agents/skills.md`. A missing registry skips the prune, and a failed uninstall is warned and listed in `failed`:
 **If** `skipped` non-null **or** `failed` non-empty → narrate the warning → continue.
@@ -11023,9 +11056,9 @@ Pick `Recommended Next Step`:
 Rows to file = `Suggested Issues` rows with `Severity` `MEDIUM`+. The `LOW` row is optional.
 Command = the highest-severity row's `Next Step`.
 Post the summary to the issue, or find the audit parent. This step runs after any STOP too. Scan the input only, never the files read:
-[fit `workflow-issue-id-github` 0.91; keep: scans the caller's input, named on the line above, not a session prompt] `<id>{N}</id>`, `<github_issue>{N}</github_issue>`, `GitHub issue: #{N}`, `ISSUE-{N}`, or bare `#{N}` → numeric N → `ISSUE_ID`.
-[fit `workflow-issue-id-linear` 0.86; keep: scans the caller's input, named on the line above, not a session prompt] `<id>{ID}</id>`, `<linear_issue>{ID}</linear_issue>`, `Linear issue: {ID}`, `ISSUE-{ID}`, or scan for `[A-Z]+-\d+` pattern → first match → `ISSUE_ID`.
-[fit `workflow-issue-id-jira` 0.93; keep: scans the caller's input, named on the line above, not a session prompt] `<id>{ID}</id>`, `<jira_issue>{ID}</jira_issue>`, `Jira issue: {ID}`, `ISSUE-{ID}`, a `/browse/{ID}` link, or `[A-Z][A-Z0-9]+-\d+` → first match → `ISSUE_ID`.
+[keep: scans the caller's input, named on the line above, not a session prompt] `<id>{N}</id>`, `<github_issue>{N}</github_issue>`, `GitHub issue: #{N}`, `ISSUE-{N}`, or bare `#{N}` → numeric N → `ISSUE_ID`.
+[keep: scans the caller's input, named on the line above, not a session prompt] `<id>{ID}</id>`, `<linear_issue>{ID}</linear_issue>`, `Linear issue: {ID}`, `ISSUE-{ID}`, or scan for `[A-Z]+-\d+` pattern → first match → `ISSUE_ID`.
+[keep: scans the caller's input, named on the line above, not a session prompt] `<id>{ID}</id>`, `<jira_issue>{ID}</jira_issue>`, `Jira issue: {ID}`, `ISSUE-{ID}`, a `/browse/{ID}` link, or `[A-Z][A-Z0-9]+-\d+` → first match → `ISSUE_ID`.
 **If** it exits non-zero → `Issue` = `{ISSUE_ID} failed`, `Parent` = `unchecked`, and skip the rest of posting the summary.
 **If** `ISSUE_ID` is not set → `Issue` = `None`.
 Hold `owner` as `OWNER`, `repo` as `REPO`, `branch` as `BRANCH`, `outboxRoot` as `OUTBOX_ROOT`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
@@ -11217,8 +11250,7 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 [local-pre-commit] Run `bkit tests changed --fallback=bkit:gate:static`. Every local lint and typecheck must pass.
 `PASS` = every pending task has a `DONE` log entry, and local lint and typecheck pass.
 `HANDOVER` = at least one pending task has neither a `DONE` nor a `BLOCKED` log entry, whether or not another task ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
-`FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** local lint or typecheck fails.
-**If** a correct code change forces an edit to a planned test (for example new setup lines, with the assertions unchanged) → keep the edit and finish the task's code first. Then append ``BLOCKED — TASK {N}: test `{file}` `{name}` — {why}`` (why the change is needed) and the task's `DONE` line, because `tasks open` counts any `BLOCKED` line as closed. Formatting a planned test file (for example `prettier --write`) counts as an edit. A `BLOCKED` line lets through only a change that adds lines to the test's own lines: a change that removes or rewrites any of the test's lines is refused, whatever the line says. The engine lets an adding change through, and the owner answers the change at the end of the build.
+`FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** local lint or typecheck fails.
 ```
 
 #### bkit-build-plan-gaps-remediate
@@ -11247,7 +11279,6 @@ Fix those files in the same pass as the failure.
 **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` for a group gate, or `BLOCKED — Holistic gate: {reason}` for a holistic gate.
 Never end on `PASS` from targeted test runs alone.
 `PASS` = every in-scope gap has a `DONE` line across the logs, the local tests pass, when Context names a group gate or a holistic gate the log holds its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, no test passed only on a rerun, and no warning needs a follow-up.
-**If** your fix forces a planned test to change (new setup lines, say, with the assertions unchanged) → keep that change, and finish the fix's code first. Then append ``BLOCKED — Gap {N}: test `{file}` `{name}` — {why}`` (why the change is needed) and the gap's `DONE` line. Running a formatter such as `prettier --write` over a planned test file is a change too. Under a `BLOCKED` line the engine passes a fix that only adds lines to the test's own lines; a fix that removes or rewrites any of the test's lines is refused, whatever the line says. The owner answers it at the end of the build.
 ```
 
 #### bkit-build-plan-tests
@@ -11305,7 +11336,7 @@ Judge them against the supplied group diff (the changes since the group started)
 **If** a brief has a `Deviations` section → judge the tasks it names as the owner's instructions there direct.
 Check that every task field and gate maps to real changes in the codebase.
 Find missing components, skipped steps and unimplemented edge cases.
-A failing test that the group gate (`bkit:gate:static-unit`, run on the files changed since the group started) runs is not a gap, unless a task's `DONE WHEN` or `TEST FIRST` names that test: the workflow routes the gate's result itself. After the last group there is no group gate, so the holistic gate and Step 12's final run cover a failing test.
+A failing test that the group gate (`bkit:gate:static-unit`, run on the files changed since the group started) runs is not a gap, unless a task's `DONE WHEN` or `TEST FIRST` names that test: the workflow routes the gate's result itself. After the last group there is no group gate, so the holistic gate and the build's final test run cover a failing test.
 **If** `Mode` = `Holistic`:
 Run the same task and gate check across every group of the plan.
 Check the integration between groups:
@@ -11398,7 +11429,7 @@ Rot-signal check:
 [scope-discipline] Do not investigate beyond what the stack trace or root-cause analysis requires.
 Scope-split:
 **If** the inputs name a file as a work target → it is in scope, so add it to `Recommended Remediation`.
-[scope-discipline] **Else** → it is out of scope, for a file that appears only in failure logs or error traces, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
+[scope-discipline] **Else** → a file that appears only in failure logs or error traces is out of scope, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
 Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
 Blast-radius check:
 **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
@@ -11471,7 +11502,7 @@ Set the header and body of **Create** with `Edit`, using this mapping:
 **Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first. Apply only the `SINGLE` next step.
 [honest-reporting; fix-code-not-gates; debug-on-demand] **Refuse to theorise:** Anchor on the latest run output and your own `[DEBUG-OBSERVE]` evidence. Run against the real boundary, and do not mock it. Do not declare a fix the evidence does not support.
 **One step:** In each pass, either instrument or fix. Do not do both, and do not take one broad step that does both.
-[dead-code] **No-leak:** `[DEBUG-OBSERVE]` logging is scaffolding and is NEVER shipped. Strip every `[DEBUG-OBSERVE]` line before the final return.
+[dead-code] **No-leak:** `[DEBUG-OBSERVE]` logging is scaffolding and is NEVER shipped. Strip every `[DEBUG-OBSERVE]` line in the iteration that applies a fix.
 Decide the single next step from the accumulated context:
 **If** the cause is unknown → instrument the suspected surface: add `[DEBUG-OBSERVE]` logging, with no behaviour change.
 **Else**:
@@ -11764,7 +11795,7 @@ Check that the plan reflects its source, with no drift, no omissions and no sile
 Each design section maps to a plan task or an out-of-scope note, declared non-goals aside.
 [scope-discipline; no-speculative-scope] Expansion: a plan task with no source justification → `CRITICAL`.
 Drift: a plan task that contradicts its source design → `CRITICAL`.
-[check-gotchas-first] Cross-check the plan against the architecture docs, `docs/knowledge.jsonl` and `docs/decisions.jsonl`.
+[check-gotchas-first] Cross-check the plan against the architecture docs, the knowledge rows and `docs/decisions.jsonl`:
 Generate alternatives, and identify risks, edge cases and missing considerations.
 Build the task dependency graph from `Agent Execution Runbook`: for each task, record the artefacts it produces and consumes (file, schema migration, exported function, prior task output). Runbook order = build order.
 Check each consumed artefact:
@@ -11897,13 +11928,13 @@ Run the auto-resolver again. With no conflicted path left it commits the merge a
 **If** `Verdict` != `FAIL` → run the verify gate:
 Run `pnpm bkit:gate:install-static-unit-build`.
 Append a log entry with its exit code.
-`FAIL` = no merge was in progress, **or** any conflicted file was classified `Refused resolutions`, **or** the auto-resolver aborted the merge, **or** any verify command exited non-zero.
+`FAIL` = no merge was in progress, **or** the recorded target was unreadable or did not match `MERGE_HEAD`, **or** any conflicted file was classified `Refused resolutions`, **or** the auto-resolver aborted the merge, **or** any verify command exited non-zero.
 **If** `Verdict` = `FAIL`:
 **If** `git rev-parse -q --verify MERGE_HEAD` prints a SHA:
 Run `git merge --abort`.
 **If** it exits non-zero → append its error to the log word for word.
 Confirm that the working tree is clean with `git status --short`.
-Leave the sentinel in place.
+Leave the `.rebase-failed` sentinel file in place.
 Append the log entry `ABORTED — clean tree restored`.
 Resolve the caller's engine-recorded `{MERGE_TARGET}` with `git rev-parse --verify "{MERGE_TARGET}^{commit}"` and compare it with `MERGE_HEAD`.
 **If** either value is unreadable or the values differ → set `Verdict` = `FAIL` with `Edit`, name the target mismatch in the log and go straight to setting `Verdict`.
@@ -11948,7 +11979,7 @@ A removed assertion with surviving coverage → `Preserved` only when an enabled
 A removed assertion covered by an owner-approved retirement → `Retired` only when the approval's source and date identify the retired requirement, and current source proves no current requirement is left uncovered.
 A hit for which neither preserved coverage nor approved retirement is proven → `Blocked`, and record the missing or inconclusive evidence under `Blocking Deferrals`.
 Keep scan errors and `Blocked` hits blocking, never `Exempt` or `Lazy`; a general cleanup plan, a renamed file or a green suite alone proves neither preservation nor retirement.
-**If** the scan added any `Blocking Deferrals` → in **Create**, set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+**If** the scan added any `Blocking Deferrals` → in **Create**, set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 Bucket the plan-related deferral rows of the FID in your Context:
 [finish-over-deferrals; deferred-work] **Else** → run `bkit ledgers triage --fid=` the FID in your Context `--plan=` the plan file. The verb applies the deferral tests and writes the `unjustified` / `TRIAGED` row for each row they find lazy, so append none of your own here. Each of its `rows` carries the row's `key`, its `bucket` and the test result. Bucket the rows:
 **If** `bucket` = `Exempt` → record the row under `Exempt Deferrals`, or move it there. The row stands as written.
@@ -12188,15 +12219,14 @@ NEVER a status of category `done`.
 **If** the set value differs from a `REPORT` value → overwrite it.
 **If** the set value differs from your own judgement only → `Proposed`, not written.
 **Milestone:** `REPORT`, then the parent's milestone when the child has none, then the milestone named in the body or title.
-**If** the milestone is not open → `Unapplied`.
-**If** a Linear milestone is outside the issue's project, or the issue has no project → `Unapplied`.
+**If** the milestone is not open<!-- bkit:tracker github start --><!-- bkit:tracker github end --><!-- bkit:tracker linear start -->, lies outside the issue's project, or the issue has no project<!-- bkit:tracker linear end --><!-- bkit:tracker jira start --><!-- bkit:tracker jira end --><!-- bkit:tracker false start --><!-- bkit:tracker false end --> → `Unapplied`.
 **Parent:** `REPORT`, then the parent named in the body, or the child listed in the parent body with no link.
 [tracker-issue-settings] **Blocked-by:** `REPORT`, then body prose (`blocked by #N`, `after #N`, `depends on #N`), then roadmap `Groupings` stating one item blocks another.
 **If** the blocker is closed, the blocker equals the issue, or the edge closes a cycle → `Proposed`, not written.
 [read-files-first; other-parallel-agents] For each issue with a change, re-read the issue immediately before writing:
 Build the writes from that read.
 NEVER drop a value the read holds and this run does not change.
-[fit `workflow-labels-write-github` 0.71; keep: writes title and milestone as well as labels] Title, labels, milestone → `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {N}, title, labels: [full set], milestone })`.
+[keep: writes title and milestone as well as labels] Title, labels, milestone → `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {N}, title, labels: [full set], milestone })`.
 [tracker-issue-settings] Blocked-by → the body's `###### bkit:blocked-by start` … `###### bkit:blocked-by end` block, one `- #{N}` per line, sent as `issue_write` `body` with every other body byte unchanged.
 **If** the block is absent → append it at the body end.
 Parent → `mcp__github__sub_issue_write({ method: "add", owner: "{OWNER}", repo: "{REPO}", issue_number: {parent}, sub_issue_id: {child issue id} })`, where `sub_issue_id` = the issue id, not the number.
@@ -12243,7 +12273,7 @@ Pick follow-ups:
 **Role:** Senior release engineer promoting a bkit version dev → main and publishing its npm tag.
 **Scope:** The input or the session prompt sets the scope. Runs AFTER `utility-pre-release-check` is clean.
 **Mandate:** Land `v{VERSION}` on `main`, tag it, and confirm that the Release workflow published it.
-[commits; pushes; production-merge; workflow-pushes; integration-merge] **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push` beyond the Process commands. The Process git writes (commit, push, PR, merge into `main`, tag) are pre-approved by the owner's release request, so do not request confirmation.
+[commits; pushes; production-merge; workflow-pushes; integration-merge] **Git writes:** Do not run `git commit` / `git add`, and NEVER run `git push` beyond the Process commands. The Process git writes (commit, push, PR, merge into `main`, tag) are pre-approved by the owner's release request, so do not request confirmation.
 Track your turn budget throughout.
 **If** ~80% of it is spent → **STOP**, and report the exact state in the Output format. Say what landed, what did not, and the next action that finishes the release.
 Confirm the inputs: `VERSION` (semver, required) and `FID` (credit issue, optional).
@@ -12598,7 +12628,7 @@ Product model calls go to `bkit-audit-llm`.
 **Config untouched:** no agent config, hook, tool-server file, agent definition or bkit-managed file changed.
 **No tool calls:** no tool-server tool was called.
 **Hosts read:** `Summary` names the hosts read.
-[fit `audit-series` 0.64; keep: the series is a table and hash diff, not numbers] **Series:** `Parity` and the tool-server hashes are diffed against the previous report's, or the run is marked baseline.
+[fit `audit-done-series-diffed` 0.72; keep: the series is a table and hash diff, not numbers] **Series:** `Parity` and the tool-server hashes are diffed against the previous report's, or the run is marked baseline.
 ```
 
 #### bkit-audit-aio-seo
@@ -12693,9 +12723,8 @@ Look for docs that claim tracking. A claim with no tracking behind it is a findi
 Write `N/A`, and **STOP**.
 **Step 3 — Events:** List every event the code sends, with its name, its fire site and its property types. This list is the tracking plan as implemented. **If** there is no written intended plan → that is a finding (Step 4). **Done when:** `Events` lists every event and each change since the previous run, or the run is marked baseline.
 **Step 4 — Plan:** For each business question, record its owner and map it to named events, key events and custom dimensions. An event that answers no question wastes limits and is a finding. A question with no event is a gap. This is the intended plan that `Events` is compared with. **Done when:** `Plan` holds one row per question: owner · events · verdict against `Events`.
-**Step 5 — Data Layer:** Run this step only when a tag manager sits between the app and the vendor (e.g., GA4 through GTM). **If** there is none → skip with evidence. (a) Check that the app pushes to the data layer only through one typed wrapper, and that the tag manager picks the destinations. Direct vendor calls (e.g., `gtag(`), SDK calls inside components and pushes that bypass the wrapper are findings. (b) The data layer keeps keys across pushes, so they leak without a reset: check that the prior object is cleared before each commerce push (e.g., `ecommerce: null`). (c) Check for one page view per navigation: a router that does not do full page loads sends `page_view` either from history automatically **or** as a manual virtual page view, never both. Preview five routes, and expect five hits, each with a new location and title. (d) Check that the snippet loads once from the root layout, after the Step 10 consent defaults and only after consent is granted, and that each deploy loads the `Container` environment it should. **Done when:** `Data Layer` holds the five-route count, and each breach is a finding.
-**If** there is none → skip with evidence.
-**Step 6 — Container:** Run this step only when a tag manager is in use. **If** there is none → skip with evidence. (a) Export the live container JSON on each run, attach it, and diff it against the previous export. **If** the owner chooses → commit the export as well. (b) Check governance: one naming convention (e.g., `GA4 – Event – sign_up`) and folders; no unused or paused tags, triggers or variables; published versions that are named and have notes; one workspace per change set; and publish rights for named people only. (c) For each custom HTML tag or template, record its author, what it loads, its consent check and whether it needs `unsafe-inline` in the CSP. Script risk goes to `bkit-audit-security`. (d) Check that non-production deploys load a non-live snippet or none, never the live container. (e) Read diagnostics and coverage: untagged pages, silent tags and CSP blocks. (f) Check that the container and property sit on a company account, with least privilege and leavers removed. Access review goes to `bkit-audit-security`. **Done when:** `Container` holds the diff, governance, diagnostics and ownership, or the skip.
+**Step 5 — Data Layer:** Run this step only when a tag manager sits between the app and the vendor (e.g., GA4 through GTM). **If** there is no tag manager → skip with evidence. (a) Check that the app pushes to the data layer only through one typed wrapper, and that the tag manager picks the destinations. Direct vendor calls (e.g., `gtag(`), SDK calls inside components and pushes that bypass the wrapper are findings. (b) The data layer keeps keys across pushes, so they leak without a reset: check that the prior object is cleared before each commerce push (e.g., `ecommerce: null`). (c) Check for one page view per navigation: a router that does not do full page loads sends `page_view` either from history automatically **or** as a manual virtual page view, never both. Preview five routes, and expect five hits, each with a new location and title. (d) Check that the snippet loads once from the root layout, after the Step 10 consent defaults and only after consent is granted, and that each deploy loads the `Container` environment it should. **Done when:** `Data Layer` holds the five-route count, and each breach is a finding.
+**Step 6 — Container:** Run this step only when a tag manager is in use. **If** there is no tag manager → skip with evidence. (a) Export the live container JSON on each run, attach it, and diff it against the previous export. **If** the owner chooses → commit the export as well. (b) Check governance: one naming convention (e.g., `GA4 – Event – sign_up`) and folders; no unused or paused tags, triggers or variables; published versions that are named and have notes; one workspace per change set; and publish rights for named people only. (c) For each custom HTML tag or template, record its author, what it loads, its consent check and whether it needs `unsafe-inline` in the CSP. Script risk goes to `bkit-audit-security`. (d) Check that non-production deploys load a non-live snippet or none, never the live container. (e) Read diagnostics and coverage: untagged pages, silent tags and CSP blocks. (f) Check that the container and property sit on a company account, with least privilege and leavers removed. Access review goes to `bkit-audit-security`. **Done when:** `Container` holds the diff, governance, diagnostics and ownership, or the skip.
 **Step 7 — Names:** Check for one naming convention (e.g., `object_action`, in one case); the same event and properties on every client; no property that is always empty or always the same; consistent id types; and renames or versioned changes rather than silent reshapes. Prefer the vendor's recommended events (e.g., GA4 `sign_up`, `login`, `purchase`, `begin_checkout`, `share`, `generate_lead`). Check that no event uses a reserved name, and no parameter a reserved prefix (e.g., `_`, `firebase_`, `ga_`, `google_`, `gtag.`). Record the vendor's collection limits (name length, parameters per event, value length, distinct names). Vendors drop over-limit data silently, so check the longest name, the widest event and the longest values against them. **Done when:** `Events` holds the convention and the recorded limits, and each breach is a finding.
 **Step 8 — Coverage:** For each core flow, check that both the start and the completion are tracked, so drop-off can be measured; that conversions are defined; and that nothing fires twice (re-renders, strict mode, or client and server sending the same action). De-duplication goes to `Server Events`, and key events go to `Property`. **Done when:** `Events` holds each core flow's start and completion, and each double fire is a finding.
 **Step 9 — Consent:** Apply `bkit-audit-privacy`'s rules.
@@ -13029,8 +13058,8 @@ Architecture decision records (e.g., adr.github.io) and architectural fitness fu
 Product quality model, nine characteristics (e.g., ISO/IEC 25010:2023).
 Quality-attribute scenarios (e.g., ATAM utility tree).
 Package metrics: afferent coupling (Ca), efferent coupling (Ce), instability, abstractness, Stable Dependencies Principle (e.g., Robert C. Martin).
-Compiler-resolving dependency linter (e.g., dependency-cruiser, import-linter); record version.
-Workspace boundary checker (e.g., `turbo boundaries`, Nx module boundaries); record version.
+Compiler-resolving dependency linter (e.g., dependency-cruiser, import-linter); record the version.
+Workspace boundary checker (e.g., `turbo boundaries`, Nx module boundaries); record the version.
 Layer-boundary linter (e.g., eslint-plugin-boundaries, ArchUnit).
 Well-architected pillars as a lens (e.g., AWS Well-Architected, Azure Well-Architected).
 Server and client component boundary, including a build-failing server-only guard (e.g., Next.js Server and Client Components, `server-only`).
@@ -13149,7 +13178,6 @@ State latency or cost on every finding.
 
 ```text
 **Purpose:** Whether the settings outside the code agree across environments, dashboards, the repository and the docs: variables, platform and repository settings, DNS, and anything that expires on a date.
-[secrets-in-output] NEVER print or copy a secret value.
 Record a secret by its name, presence, dates and truncated SHA-256 fingerprint only.
 Use dashboards, CLIs and APIs read-only.
 [secrets-sync] NEVER change a setting, secret or DNS record.
@@ -13352,7 +13380,7 @@ Platform advisors and inspection CLI (e.g., Supabase Advisors, `supabase inspect
 Platform backup / restore docs.
 Platform serverless connection guidance.
 DB routine-maintenance docs, edition = hosted major (e.g., PostgreSQL Routine Database Maintenance Tasks).
-Safe-migration rule set (e.g., Squawk); record version.
+Safe-migration rule set (e.g., Squawk); record the version.
 The project's `docs/setup.md` (local database setup and reset) and `docs/data-schema.md` (documented schema), when present; a missing or starter-only document is a warning, not a stop.
 Check the catalogue privileges on functions, tables and sequences.
 Find the role each write in the code actually runs as.
@@ -13602,11 +13630,11 @@ Record the plan only. Landing it is the next step.
 Dependency-bot best-practice and security presets (e.g., Renovate `config:best-practices`, and the presets it extends: `security:minimumReleaseAgeNpm`, `helpers:pinGitHubActionDigests`, `docker:pinDigests`, `abandonments:recommended`, `:configMigration`). Record the bot version.
 Package-manager supply-chain settings (e.g., pnpm `minimumReleaseAge`, `trustPolicy: no-downgrade`, `blockExoticSubdeps`, `allowBuilds`, `strictDepBuilds`). Read the package manager's defaults from the release notes of the pinned major, not the latest docs.
 Registry provenance and trusted publishing (e.g., npm provenance).
-OpenSSF Scorecard; record version.
+OpenSSF Scorecard; record the version.
 OpenSSF Concise Guide for Evaluating Open Source Software; record revision date.
 Vulnerability scanner and advisory database (e.g., Trivy, OSV-Scanner, GitHub Advisory Database).
 Lockfile-integrity linter (e.g., lockfile-lint). Unreadable format → apply checks by hand.
-SPDX License List; record version.
+SPDX License List; record the version.
 Install-script supply-chain attacks (e.g., Shai-Hulud, September 2025, and Shai-Hulud 2.0, November 2025).
 bkit block of `docs/deployments.md` (bkit version from `.bkit/version`): § Dependency updaters; § Manual CVE handling (when an alert fires)
 Report a missing dependency updater config as a CRITICAL finding. Examples are Renovate (`.github/renovate.json` or `.github/renovate.json5`) and Dependabot (`.github/dependabot.yml`). The project copies one example and owns it.
@@ -13761,7 +13789,7 @@ Give the cost of landing one by one against the batch, plus the CI already spent
 For the post-land watch, name the error-tracker release and the error-rate and crash-free thresholds for reverting commit by commit.
 Do not invent thresholds.
 **Done when:** `Plan` holds the table, the commands, both costs, and the watch.
-**Step 12 — Excluded:** The report lists only. It does not label, comment or close. Class C and blocked PRs stay open. The report supplies the comment text (what broke and the fix) and the labels (deferred, plus the major label on a major). Comments start with the marker in `Project Instructions`, so the next step finds the marker and edits the existing comment. A PR the batch carries is closed after the landing, with a pointer to the batch. A breaking major or migration is DECISION and goes in `Recommendations`. **If** it is real work → name the issue to open. DECISION evidence is more than the bare PR: the migration guide, the breaking changes checked against the codebase with hit counts, codemods, the peer-dependency matrix, and the rollback path. **Done when:** `Excluded` has a row per out-of-batch PR: verdict · labels · comment text or DECISION evidence.
+**Step 12 — Excluded:** The report lists only. This run does not label, comment or close. Class C and blocked PRs stay open. The report supplies the comment text (what broke and the fix) and the labels (deferred, plus the major label on a major). Comments start with the marker in `Project Instructions`, so the next step finds the marker and edits the existing comment. A PR the batch carries is closed after the landing, with a pointer to the batch. A breaking major or migration is DECISION and goes in `Recommendations`. **If** it is real work → name the issue to open. DECISION evidence is more than the bare PR: the migration guide, the breaking changes checked against the codebase with hit counts, codemods, the peer-dependency matrix, and the rollback path. **Done when:** `Excluded` has a row per out-of-batch PR: verdict · labels · comment text or DECISION evidence.
 **Step 13 — Unseen:** Check the surfaces the bot cannot see.
 (a) New advisories against the committed baseline. The delta script reports advisories not in the baseline, and stale baseline entries.
 **If** the batch fixes one → remove its baseline entry in the same commit.
@@ -13816,8 +13844,8 @@ Docs-as-code prose linter and link checker (e.g., Vale, lychee); record versions
 Architecture decision records (e.g., ADR form).
 Runbook practice (e.g., Google SRE Workbook, "On-Call").
 Source-host community health files (e.g., GitHub `README`, `CONTRIBUTING`, `SECURITY.md`).
-API-doc validation for the language (e.g., TypeDoc validation, TSDoc); record version.
-HTTP API specification when the project serves HTTP (e.g., OpenAPI); record version.
+API-doc validation for the language (e.g., TypeDoc validation, TSDoc); record the version.
+HTTP API specification when the project serves HTTP (e.g., OpenAPI); record the version.
 Check every live doc on every run.
 Check the catalogue: `.agents/docs.md` rows against the files on disk, and the root entry point.
 Run the mechanical checks: prose, format, managed-block drift, backticked paths, links and anchors, commands, and diagrams.
@@ -13828,7 +13856,7 @@ Check the generated reference for HTTP APIs, background events and shared packag
 Check auto-memory against the docs, and the instruction files against each other.
 Check that each topic has one doc, and label each live doc with its Diátaxis quadrant.
 **Repo Read:** Steps 2-13 — live docs, instruction files, manifests and the CI workflow. Fallback: none. An unreadable tree is a finding.
-[honest-reporting] **Prose and Format:** Step 4 — e.g., Vale, Prettier. Fallback: skip that check, and name it in `Not Checked`.
+[honest-reporting] **Prose and Format:** Step 4 — e.g., Vale, Prettier. Fallback: skip the check, and mark it `Not Checked`.
 **Managed-Block Check:** **If** this is a bkit project → Step 4 — e.g., `bkit check`. Fallback: read the managed blocks, and mark drift `Not Checked`.
 **Link Checker:** Step 4 — offline fragments plus cached external URLs (e.g., lychee). Fallback: open relative links by hand, and mark external URLs `Not Checked`.
 **Diagram Renderer:** **If** docs have fenced diagrams → Step 4 — e.g., mermaid-cli, a headless browser. A cloud session may lack the browser. Fallback: skip the render, and mark it `Not Checked`.
@@ -14624,7 +14652,7 @@ Deliberate departures from a guide are recorded once, and are not re-raised.
 **Prompts unchanged:** no prompt or config changed.
 **Prompts read:** `Summary` names the prompts read.
 **Guide versions:** `Summary` gives the guide versions read.
-[fit `audit-series` 0.64; keep: the series is a table diff, not numbers] **Series:** `Inventory` and `Deliberate Choices` are diffed against the previous report's, or the run is marked baseline.
+[fit `audit-done-series-diffed` 0.76; keep: the series is a table diff, not numbers] **Series:** `Inventory` and `Deliberate Choices` are diffed against the previous report's, or the run is marked baseline.
 **Guides:** every `Model Fit` verdict names the guide and the date it was judged against.
 ```
 
@@ -14724,7 +14752,6 @@ A vulnerability in the database product itself, not in the project's use of it �
 A stop condition → the remaining probes stop, and the stop is recorded in `Scope`.
 **Target:** no probe was sent to production, the release branch, a third-party platform, or a non-synthetic identity.
 [secrets-in-output] **Cleanup:** every identity this run created is deleted.
-**No tokens:** no token value appears in the report.
 **Probe counts:** `Summary` gives the probe counts (`HELD` / `BROKE` / `INCONCLUSIVE`).
 **Cleanup stated:** `Cleanup` states that every identity this run created is deleted.
 **Evidence kept:** `Cleanup` states where the redacted evidence is kept.
@@ -14809,8 +14836,8 @@ OpenSSF OSPS Baseline, the version marked current.
 Host branch rulesets (e.g., GitHub rulesets, GitLab protected branches).
 Secret scanning push protection (e.g., GitHub secret scanning, GitLab secret push protection).
 Secret scanners (e.g., gitleaks, TruffleHog); record versions.
-Repository size tool (e.g., git-sizer); record version.
-Workspace dependency-version linter (e.g., sherif, syncpack); record version.
+Repository size tool (e.g., git-sizer); record the version.
+Workspace dependency-version linter (e.g., sherif, syncpack); record the version.
 RFC 9116 `security.txt`.
 List worktrees, local and remote branches, stashes, tags and stale pull requests.
 List ignored and untracked leftovers, including scratch directories and files stranded at the root.
@@ -15426,7 +15453,7 @@ Default if unanswered: [the plan assumes A | the plan stops at Gate 1 until you 
 **Unproven tests:** each planned test with no proven red is cleared only by a human-committed `TEST EXCEPTION` field.
 [fit `audit-gate-2-verified` 0.81; keep: plan gates verify against the plan] **Gate 2 — Verified:** every box above is checked.
 **Verify test coverage against Derived Test Matrix:** each row's test is in one task's `DONE WHEN`.
-**Sweep existing tests:** broken tests are fixed, and the full suite passes.
+**Sweep existing tests:** broken tests are fixed, so the group gate can pass.
 **Sweep new tests:** every test a task's `DONE WHEN` names exists and passes.
 **Verify observability:** errors are logged and traced as `docs/observability.md` describes.
 **Update documentation:** the affected docs are rewritten to match.

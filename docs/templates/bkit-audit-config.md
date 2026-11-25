@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER print or copy a secret value.
+> - NEVER print or copy a token, key or secret value.
 > - Record a secret by its name, presence, dates and truncated SHA-256 fingerprint only.
 > - Use dashboards, CLIs and APIs read-only.
 > - NEVER change a setting, secret or DNS record.

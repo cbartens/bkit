@@ -27,7 +27,7 @@ autoCompactWindow: 300000
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
 - **Mandate:** Land `v{VERSION}` on `main`, tag it, and confirm that the Release workflow published it.
-- **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push` beyond the Process commands. The Process git writes (commit, push, PR, merge into `main`, tag) are pre-approved by the owner's release request, so do not request confirmation.
+- **Git writes:** Do not run `git commit` / `git add`, and NEVER run `git push` beyond the Process commands. The Process git writes (commit, push, PR, merge into `main`, tag) are pre-approved by the owner's release request, so do not request confirmation.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 

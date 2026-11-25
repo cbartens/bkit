@@ -95,12 +95,8 @@ autoCompactWindow: 300000
 - **Verify tools:** Verify every return; do not assume success.
 - **Empty is inconclusive:** An empty or zero read never proves absence. Re-run it once on a known hit and corroborate it with an independent call; when the known hit is missing, the read is broken, so report it as unavailable, not as clean. A capped or windowed read is partial: page or chunk to the tool's limit, and record the part not read. False empties: `rg` skips dot-dirs and ignored files → use `--hidden` or `git grep`; `rg` prints only "binary file matches" once it meets a NUL byte → use `-a` on history output; a wildcard `git grep` pathspec like `dir/*/src` matches that path only, not the files under it → end it with `/**`; `git grep -E`, BSD `sed -E` and `awk` have no `\s` → use `[[:space:]]`.
 - **Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command, `=word` expands, `"$var:x"` applies a modifier (use `${var}`) and `PIPESTATUS` is unset (zsh names it `pipestatus`). `grep` and `rg` may be shell functions or aliases, so `xargs grep` fails and some options are rejected; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`.
-- **Audits:** Follow `docs/templates/bkit-audit-*.md` when running audits; use `@bkit-audit-generate` to generate reports.
 - **Check gates first:** Verify every gate item before proceeding; work that skipped a gate is invalid, so close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates: stop only at an explicit **STOP**.
 - **Discovered bugs:** Record each discovered bug instead of dropping it silently: append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
-- **Tracker issue creation:** Suggest issues instead of creating them, and create one ONLY after explicit human confirmation; write the body per `.bkit/trackers.md` § Issue shapes.
-- **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted.
-- **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow. They are mutually exclusive: the next workflow start drops the previous one, and the `/bkit-ship` close swaps `bkit:ship` → `bkit:merged`. To signal intent, use a `next:*` label, not a workflow label added by hand.
 - **Tracker issue mentions:** Mention an issue ID only together with its title and URL.
 - **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP only when a verb prints `tracker.done: false` or exits 80.
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
@@ -131,7 +127,7 @@ autoCompactWindow: 300000
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
    - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Mark an irrelevant topic not applicable, with the reason.
    - Safeguards that need genuine evidence stay in force (secrets, permissions, untrusted input).
-   - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "testing",
@@ -143,7 +139,7 @@ autoCompactWindow: 300000
      ```
 5. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
    - **If** a section has no content → `None`.
-6. Populate the template sections in template order, without changing the order. Take each section's shape from the template and every rule from this prompt, and verify every gate before you proceed:
+6. Populate the template sections in template order, without changing the order. Take each section's shape from the template and every rule from this prompt:
    - `Project Instructions` bullets extend or override the `Universal Instructions` section or `Probe Steps` with the same titles. Never override the template's `Rules`.
      - **If** they are absent or empty → run `Universal Instructions` alone.
    - Use Bash only for the anchor stamp, setup tips, issue comment, the probes the template or its `Project Instructions` name, and the checks `.agents/rules.md` requires before them (e.g. `git rev-parse --is-shallow-repository`).

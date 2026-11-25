@@ -103,7 +103,7 @@ bkit ships three folders. A file's path inside its folder is the path it lands a
   - **Index accuracy:** a file with no row, and a row with no file, are findings.
   - **Content:** an empty file, or a file that still matches its starter, is a finding; a file that differs is a candidate for assessment, never proof of coverage. A topic that does not apply (no UI, no database) is irrelevant and recorded as not applicable with the reason.
   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never mark the surface adopted.
-  - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+  - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
 
     ```jsonl
     {

@@ -352,7 +352,7 @@ Carry each required read and each doc update into the runbook task that needs it
 **Mandatory Tasks (Testing & Documentation):**
 
 - [ ] **Verify test coverage against Derived Test Matrix:** each row's test is in one task's `DONE WHEN`.
-- [ ] **Sweep existing tests:** broken tests are fixed, and the full suite passes.
+- [ ] **Sweep existing tests:** broken tests are fixed, so the group gate can pass.
 - [ ] **Sweep new tests:** every test a task's `DONE WHEN` names exists and passes.
 - [ ] **Verify observability:** errors are logged and traced as `docs/observability.md` describes.
 - [ ] **Update documentation:** the affected docs are rewritten to match.

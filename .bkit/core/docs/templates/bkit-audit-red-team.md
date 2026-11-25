@@ -166,7 +166,7 @@ Each probe gets one verdict, on its `Probes` row.
 - [ ] **Evidence:** every finding cites evidence someone can check again, and the tool that produced it.
 - [ ] **Target:** no probe was sent to production, the release branch, a third-party platform, or a non-synthetic identity.
 - [ ] **Cleanup:** every identity this run created is deleted.
-- [ ] **No tokens:** no token value appears in the report.
+- [ ] **No tokens:** no token value appears anywhere in the report.
 - [ ] **Gate 2 — Verified:** every item above holds.
 
 ## Findings

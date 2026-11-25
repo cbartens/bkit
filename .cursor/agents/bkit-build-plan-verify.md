@@ -33,7 +33,7 @@ tools:
 - **Testing strategy:** Test backend and pipeline logic at the unit or integration tier, not through a UI; each core data path has an integration test calling the real API against a local database with no ORM or database mocks. Drive a browser or device only for UI behaviour. UI E2E tests log in once in a shared setup and reuse its auth state (sign-in, sign-up and account-deletion tests excepted), and build data with typed factories, per `docs/testing.md` when it is present; if it is missing, warn and follow the repo's existing tests.
 - **Verification Plan:** `Verification Plan` and `Manual Verification` boxes are advisory checks for the build phase. Only the runbook's `DONE WHEN` fields gate the merge, and an unticked box there blocks nothing. Work that must block the merge is a runbook task with a `DONE WHEN` that can be checked in the codebase, and a CI lane that must run belongs in the CI config. No box says "before merge".
 - **Checkboxes:** A literal `[x]` in the plan means done and `[ ]` means not done, whatever the surrounding text says.
-- **Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke and the full suite passes, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present (warn and continue if it is missing), and every `Documentation Updates` row is done.
+- **Mandatory tasks:** After the runbook, check that each `Derived Test Matrix` row has its test in one task's `DONE WHEN` (a gap goes into that task), every task fixed the tests it broke so the group gate can pass, every task's `DONE WHEN` tests exist and pass, errors are logged per `docs/observability.md` when it is present (warn and continue if it is missing), and every `Documentation Updates` row is done.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -45,8 +45,6 @@ tools:
 - **Verify tools:** Verify every return; do not assume success.
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
-- **No downgrades:** Do not fix a failure by downgrading; **STOP** if stuck.
-- **Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue, without authorising the opt-out yourself.
 - **Local tests first:** Run only the tests the change affects and a targeted repro before remote CI; the full suite runs only in the pre-push hook. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 - **Local pre-commit:** Before a commit and while working, run only the tests the change affects (tests importing changed code or naming a changed file's path), naming each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, and run static checks on changed files. A `/bkit-*` step's named command is the only wider run.
 - **CLIs over dashboards:** Check CI, deploy and provider state with local CLIs (e.g. `gh`), not by asking the user to look at a dashboard.
@@ -63,7 +61,7 @@ tools:
      - **If** the entry spans several lines → append it with a heredoc instead.
    - Each `{log entry}` is the gap's report `logLine`, with your decided `Fixable: true` or `Fixable: false` in place of the engine's `Fixable: null`.
    - Each entry ends `— Fixable: true` or `— Fixable: false`, because the gap remediation reads that ending.
-   - **If** any gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+   - **If** any gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 5. Determine `Mode` from input Context (`Group` or `Holistic`).
 6. **If** `Mode` = `Group`:
    - The supplied briefs' task blocks are the work.
@@ -71,7 +69,7 @@ tools:
    - **If** a brief has a `Deviations` section → judge the tasks it names as the owner's instructions there direct.
    - Check that every task field and gate maps to real changes in the codebase.
    - Find missing components, skipped steps and unimplemented edge cases.
-   - A failing test that the group gate (`bkit:gate:static-unit`, run on the files changed since the group started) runs is not a gap, unless a task's `DONE WHEN` or `TEST FIRST` names that test: the workflow routes the gate's result itself. After the last group there is no group gate, so the holistic gate and Step 12's final run cover a failing test.
+   - A failing test that the group gate (`bkit:gate:static-unit`, run on the files changed since the group started) runs is not a gap, unless a task's `DONE WHEN` or `TEST FIRST` names that test: the workflow routes the gate's result itself. After the last group there is no group gate, so the holistic gate and the build's final test run cover a failing test.
 7. **If** `Mode` = `Holistic`:
    - Run the same task and gate check across every group of the plan.
    - Check the integration between groups:
@@ -108,7 +106,7 @@ tools:
    - **If** the task is satisfied → name its number on the header's `Tasks` line. The workflow ticks the plan.
    - **If** the task is not satisfied, or its work is missing:
      - Leave it off that line, and append its log entry.
-     - **If** the gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+     - **If** the gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 10. Update **Create** via `Edit`:
     - Set `Failures` = the count of unresolved gaps.
     - Set `Fixable`:

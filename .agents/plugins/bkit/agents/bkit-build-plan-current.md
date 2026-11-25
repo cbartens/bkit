@@ -52,7 +52,7 @@ tools:
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
 4. Update **Create** after each affected task: append the entry at EOF with Bash `echo {log entry} >> {output}`.
    - **If** the entry spans several lines → append it with a heredoc instead.
-   - **If** any task `Broken` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+   - **If** any task `Broken` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 5. For each task block in the plan, record the paths, symbols and commands that its `CREATE`, `READ`, `UPDATE`, `DELETE` and `DONE WHEN` fields depend on. Together they are the task's in-scope set.
 6. Run `bkit tasks currency --plan={plan file} --base={BASE_SHA} --against=origin/dev`. It prints each task whose in-scope path or symbol moved in `{BASE_SHA}...origin/dev`, with that task's matched paths, needles and diff hunks.
    - **If** no task is printed → no task is affected, which ends in `Verdict` = `PASS`. Read no diff.
@@ -71,7 +71,7 @@ tools:
    A finding that lacks any of the four fields does not count toward `Affected`.
 
 10. Set `Affected` in **Create** with `Edit` to the number of `Reword` plus `Broken` findings. Count only complete findings.
-    - `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name into the artifact.
+    - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the artifact.
 11. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = no task is affected.
     - `CONCERNS` = at least one task is `Reword`, and none is `Broken`.

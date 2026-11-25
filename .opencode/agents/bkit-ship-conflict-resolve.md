@@ -106,17 +106,17 @@ tools:
 9. **If** `Verdict` != `FAIL` → run the verify gate:
    - Run `pnpm bkit:gate:install-static-unit-build`.
    - Append a log entry with its exit code.
-   - **If** it exits non-zero → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+   - **If** it exits non-zero → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 10. Set `Verdict` in **Create** with `Edit`:
-    - `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name into the log or the header.
+    - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the log or the header.
     - `PASS` = a merge of the recorded target was in progress, every conflicted file was resolved by the auto-resolver or classified `Allowed resolutions` and resolved, the merge is committed, and `pnpm bkit:gate:install-static-unit-build` exited 0.
-    - `FAIL` = no merge was in progress, **or** any conflicted file was classified `Refused resolutions`, **or** the auto-resolver aborted the merge, **or** any verify command exited non-zero.
+    - `FAIL` = no merge was in progress, **or** the recorded target was unreadable or did not match `MERGE_HEAD`, **or** any conflicted file was classified `Refused resolutions`, **or** the auto-resolver aborted the merge, **or** any verify command exited non-zero.
 11. **If** `Verdict` = `FAIL`:
     - **If** `git rev-parse -q --verify MERGE_HEAD` prints a SHA:
       - Run `git merge --abort`.
       - **If** it exits non-zero → append its error to the log word for word.
     - Confirm that the working tree is clean with `git status --short`.
-    - Leave the sentinel in place.
+    - Leave the `.rebase-failed` sentinel file in place.
     - Append the log entry `ABORTED — clean tree restored`.
 
 **Output format:**
@@ -133,4 +133,4 @@ Verdict: PASS | FAIL [Initially set to PENDING.]
 [An append-only flat log with one line per entry, in the order the events happened. An entry is `STEP {N} — {description} — {outcome}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
-> ⛔ **STOP** once the final pass has set `Verdict` and, on `FAIL`, the `ABORTED — clean tree restored` entry is logged. Do not clear the sentinel.
+> ⛔ **STOP** once `Verdict` is set and, on `FAIL`, the `ABORTED — clean tree restored` entry is logged. Do not clear the `.rebase-failed` sentinel file.

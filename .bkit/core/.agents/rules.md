@@ -168,7 +168,7 @@
 > Full CI/CD matrix: `docs/deployments.md`.
 
 - **Pushes:** The human has pre-approved the pushes mandated inside `/bkit-*` workflows, so do not request confirmation for them. First assert that `{BRANCH}` is non-empty. A standalone push step MUST run exactly one `git push`, not several push forms in one shell invocation.
-- **Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. Use adopted `claude/…` / `cursor/…` branches that cannot be renamed without a `{FID}`.
+- **Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. When an adopted `claude/…` / `cursor/…` branch cannot be renamed, use it as it is, with no `{FID}` in its name.
 - **Integration merge:** A feature PR squash-merge into the default integration branch (`dev`) from inside a `/bkit-*` workflow is pre-approved by the human; do not request confirmation.
 
 > `Project Rules` below `bkit:end` are consumer-owned: `bkit install` never overwrites them, and `bkit check` drift stays clean. Add project-specific rules / overrides there, under the same `Universal Rules` / `Orchestrator Rules` split.

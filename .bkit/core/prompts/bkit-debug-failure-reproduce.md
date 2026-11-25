@@ -54,7 +54,7 @@ autoCompactWindow: 300000
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Leave the log section empty.
 2. Read every supplied input once at the start, and work from what it says, not from session memory. The bug report in `debug-input-*.md` is the primary signal.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/testing.md` when it is present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
-   - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "testing",
@@ -78,7 +78,7 @@ autoCompactWindow: 300000
    - Delete the test files you created, and revert your test edits.
    - Append `BLOCKED — {paths tried} — {why each missed}`.
 9. Set the header and body of **Create** with `Edit`, using this mapping:
-   - `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name into the artifact.
+   - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the artifact.
    - `PASS` = `Reproduced: YES`, and the tests fail on the reported symptoms.
    - `CONCERNS` = `Reproduced: YES`, but only partly: the tests cover only part of the report, or they are intermittent and fail in some runs only.
    - `FAIL` = `Reproduced: NO`, and the test changes are removed.

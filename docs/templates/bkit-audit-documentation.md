@@ -33,8 +33,8 @@ The failure this audit targets is a claim the code has left behind. Examples: a 
 - Architecture decision records (e.g., ADR form).
 - Runbook practice (e.g., Google SRE Workbook, "On-Call").
 - Source-host community health files (e.g., GitHub `README`, `CONTRIBUTING`, `SECURITY.md`).
-- API-doc validation for the language (e.g., TypeDoc validation, TSDoc); record version.
-- HTTP API specification when the project serves HTTP (e.g., OpenAPI); record version.
+- API-doc validation for the language (e.g., TypeDoc validation, TSDoc); record the version.
+- HTTP API specification when the project serves HTTP (e.g., OpenAPI); record the version.
 
 ### Scope
 
@@ -72,7 +72,7 @@ The failure this audit targets is a claim the code has left behind. Examples: a 
 
 #### Conditional
 
-- [ ] **Prose and Format:** Step 4 — e.g., Vale, Prettier. Fallback: skip that check, and name it in `Not Checked`.
+- [ ] **Prose and Format:** Step 4 — e.g., Vale, Prettier. Fallback: skip the check, and mark it `Not Checked`.
 - [ ] **Managed-Block Check:** **If** this is a bkit project → Step 4 — e.g., `bkit check`. Fallback: read the managed blocks, and mark drift `Not Checked`.
 - [ ] **Link Checker:** Step 4 — offline fragments plus cached external URLs (e.g., lychee). Fallback: open relative links by hand, and mark external URLs `Not Checked`.
 - [ ] **Diagram Renderer:** **If** docs have fenced diagrams → Step 4 — e.g., mermaid-cli, a headless browser. A cloud session may lack the browser. Fallback: skip the render, and mark it `Not Checked`.
@@ -94,7 +94,7 @@ The failure this audit targets is a claim the code has left behind. Examples: a 
   - **Project content:** compare each file with `.bkit/templates/docs/{topic}.md`. An empty file or one that still matches the starter is a finding. A file that differs is a candidate: read it against the code and name the undercovered topics. Never call a topic covered from a mechanical comparison alone.
   - **Not applicable:** a topic the project does not need (for example `docs/design.md` for a project with no UI) is irrelevant and recorded as not applicable with the reason. Absence, incomplete coverage and an irrelevant topic are three different outcomes; report each one apart.
   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never report the surface as clean.
-  - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+  - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
 
     ```jsonl
     {

@@ -33,8 +33,8 @@ Every task leaves a worktree, branch, stash or scratch directory behind, and rem
 - Host branch rulesets (e.g., GitHub rulesets, GitLab protected branches).
 - Secret scanning push protection (e.g., GitHub secret scanning, GitLab secret push protection).
 - Secret scanners (e.g., gitleaks, TruffleHog); record versions.
-- Repository size tool (e.g., git-sizer); record version.
-- Workspace dependency-version linter (e.g., sherif, syncpack); record version.
+- Repository size tool (e.g., git-sizer); record the version.
+- Workspace dependency-version linter (e.g., sherif, syncpack); record the version.
 - RFC 9116 `security.txt`.
 
 ### Scope

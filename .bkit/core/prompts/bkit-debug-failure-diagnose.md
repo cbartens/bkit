@@ -60,7 +60,7 @@ autoCompactWindow: 300000
 1. Write the **Create** output stub, with `PENDING` in every placeholder.
 2. Read every supplied input once at the start, and work from what it says, not from session memory. The CI and runtime logs are the primary signal.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/testing.md` and `docs/noise.md` when they are present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
-   - Write each gap as one JSON object per line in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
+   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "testing",
@@ -71,7 +71,7 @@ autoCompactWindow: 300000
      }
      ```
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
-5. Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and go straight to the final return. Apply the matching strategy:
+5. Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
    - `STANDARD` → run a targeted diagnosis.
    - `PIVOT` → identify why each earlier attempt failed.
      - Answer explicitly: does this re-apply a prior commit SHA or debug log?
@@ -81,7 +81,7 @@ autoCompactWindow: 300000
    - **If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the failures of the tests it names, and give every other failure the `STANDARD` treatment.
    - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this diagnosis.
 6. Read the historical gotchas:
-   - Fold `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE` instead of reading the file, and follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report.
+   - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE` instead of reading the file, and follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report.
    - Search those rows by symptom, error class or workflow step.
    - **If** any rows match → add them to `Prior Knowledge`.
 7. Read the scar tissue: search the reverted commits that touch the candidate files.
@@ -108,13 +108,13 @@ autoCompactWindow: 300000
     - Do not investigate beyond what the stack trace or root-cause analysis requires.
 13. Scope-split:
     - **If** the inputs name a file as a work target → it is in scope, so add it to `Recommended Remediation`.
-    - **Else** → it is out of scope, for a file that appears only in failure logs or error traces, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
+    - **Else** → a file that appears only in failure logs or error traces is out of scope, so add it to `Out-of-Scope Recommendations` with a one-line rationale.
 14. Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
 15. Blast-radius check:
     - **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
       - Enumerate the affected surfaces under `Blast Radius`.
       - Verify that each one is compatible, and never skip one silently.
-    - **If** a break is unhandled → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the final pass.
+    - **If** a break is unhandled → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 16. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = the root cause is identified, the fix is concrete, the blast radius is handled, and `Rot Signals` is `None`.
     - `CONCERNS` = no `FAIL` condition holds, and at least one of these holds: the root cause is ambiguous but the fix is plausible, **or** the fix is not concrete, **or** `Rot Signals` lists at least one slug.

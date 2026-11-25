@@ -636,7 +636,7 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     ```markdown
     2. Launch these subagents in parallel using `Agent` tool:
        **Subagent:** Invoke `@bkit-design-brainstorm-ideate-1` using `Agent` tool:
-       Context: You are a subagent in the Design phase, running in parallel with two other agents. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+       Context: You are a subagent in the Design phase running in parallel with two other agents. Your working directory is `{WORKTREE_PATH}`: resolve every path against it, and use it for every file operation that follows.
        Read: `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`.
        Create: `docs/plans/{YYYYMM}/logs/{FID}/design-brainstorm-ideate-1.md`.
     ```

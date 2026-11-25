@@ -97,7 +97,7 @@ autoCompactWindow: 300000
    - **Else** → append ``WROTE — TASK {N}: `{file}` `{name}` ``.
    - **If** you cannot write the test (its file is not under a test root, its target is unclear, a fixture it needs cannot be built) → append ``BLOCKED — TASK {N}: `{file}` `{name}` — {reason}`` with Bash `echo >>`, and take the next entry.
 7. Set `Verdict` in **Create** with `Edit`:
-   - `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name into the log or the header.
+   - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the log or the header.
    - `PASS` = every planned test has a `WROTE` or `PASSES` log entry.
    - `HANDOVER` = at least one planned test has neither a `WROTE`, `PASSES` nor `BLOCKED` log entry, whether or not another ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
    - `FAIL` = every planned test has a `WROTE`, `PASSES` or `BLOCKED` log entry, and at least one ends `BLOCKED` with no later `WROTE` or `PASSES`.
