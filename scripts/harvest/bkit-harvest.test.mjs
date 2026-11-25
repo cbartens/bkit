@@ -57,6 +57,7 @@ import {
   runUsageIndex,
   runWindows,
   scan,
+  SCHEMA,
   scanRuns,
   shellPlanReads,
   slugFromRemote,
@@ -910,6 +911,72 @@ await test("codex: a zstd-compressed rollout is read like a plain one", async ()
   assert.equal(row.usage.byModel["gpt-5.5-codex"].tokens.read, 22500);
   assert.equal(row.agents.byAgent.explorer.n, 1, "the plain subagent rollout still folds in");
   assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("rescan re-reads a counted chat and appends a row only when the result changed", async () => {
+  const file = path.join(tmp, "rescan.jsonl");
+  const key = `codex:${CODEX_ID}`;
+  const stale = readLedger(statsFile).filter((r) => r.key === key).at(-1);
+  fs.writeFileSync(file, line({ ...stale, bkit: { ...stale.bkit, via: [], workflows: [] } }));
+  const run = (rescan) =>
+    scan({ hosts: hostsFor(home, ["codex"]), statsFile: file, settleHours: 24, rescan });
+  const rowsOf = () => readLedger(file).filter((r) => r.key === key);
+  assert.equal((await run(false)).byPlatform.codex.appended, 0, "same size: skipped");
+  assert.equal((await run(true)).byPlatform.codex.appended, 1);
+  assert.deepEqual(rowsOf().at(-1).bkit.workflows, ["build"]);
+  const again = await run(true);
+  assert.equal(again.byPlatform.codex.appended, 0, "nothing changed: no new row");
+  assert.equal(again.byPlatform.codex.unchanged, 1);
+  assert.equal(rowsOf().length, 2);
+});
+
+await test("codex: a guardian reviewer subagent is named codex-guardian and its tokens count", async () => {
+  const dir = path.join(home, ".codex", "sessions", "2026", "10", "19");
+  fs.writeFileSync(
+    path.join(dir, "rollout-2026-10-19T01-05-00-guardian-1.jsonl"),
+    [
+      line({
+        timestamp: at(4),
+        type: "session_meta",
+        payload: {
+          id: "guardian-1",
+          cwd: repoDir,
+          parent_thread_id: CODEX_ID,
+          source: { subagent: { other: "guardian" } },
+        },
+      }),
+      line({ timestamp: at(4), type: "turn_context", payload: { cwd: repoDir, model: "gpt-5.5-codex-mini" } }),
+      line({
+        timestamp: at(5),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { total_tokens: 300 },
+            last_token_usage: { input_tokens: 300, cached_input_tokens: 0, output_tokens: 10, total_tokens: 310 },
+          },
+        },
+      }),
+    ].join(""),
+  );
+  age(path.join(home, ".codex"));
+  await scanHosts(["codex"]);
+  const row = rowOf(`codex:${CODEX_ID}`);
+  assert.equal(row.agents.byAgent["codex-guardian"].n, 1);
+  assert.equal(row.agents.byAgent["?"], undefined);
+  assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("chatClass leaves host reviewer agents out of the bkit-or-other agent count", () => {
+  const row = (byAgent) => ({
+    schema: SCHEMA,
+    kind: "chat",
+    bkit: { via: ["command", "subagent"], workflows: ["build"] },
+    agents: { byAgent },
+  });
+  const n = (k) => ({ n: k });
+  assert.equal(chatClass(row({ "codex-guardian": n(40), "bkit-build-plan-tasks": n(3) })), "workflow");
+  assert.equal(chatClass(row({ worker: n(5), "bkit-build-plan-tasks": n(3) })), "workbench");
 });
 
 await test(
@@ -2881,6 +2948,107 @@ await test("outcome readers keep a direct chat's outcome rows apart from workflo
   const c = runCheck([workflowRow, utilityRow, noSha, run]).get(fp);
   assert.equal(c.both, 1);
   assert.deepEqual(c.outcomeOnly, [], "a direct chat's row is no run-log mismatch");
+});
+
+// Workflow starts: every host's invocation shape, anywhere in the prompt ------------------------
+
+const startsOf = (...prompts) => {
+  const t = new Tally();
+  for (const p of prompts) t.userText(p, ms(1));
+  return t.workflows.map(({ workflow, issue }) => [workflow, issue]);
+};
+const block = (wf, args) =>
+  `<command-message>bkit-${wf}</command-message>\n<command-name>/bkit-${wf}</command-name>` +
+  (args === undefined ? "" : `\n<command-args>${args}</command-args>`);
+const link = (wf) => `[$bkit-${wf}](/Users/me/app/.agents/skills/bkit-${wf}/SKILL.md)`;
+
+await test("workflow starts: a Claude slash command names its issue as #N, N, URL or branch", () => {
+  assert.deepEqual(startsOf(block("build", "#748")), [["build", 748]]);
+  assert.deepEqual(startsOf(block("plan", "714")), [["plan", 714]]);
+  assert.deepEqual(
+    startsOf(block("build", "from https://github.com/acme/widget/issues/1036#issuecomment-9")),
+    [["build", 1036]],
+  );
+  assert.deepEqual(startsOf(block("debug", "feat/1043-brand-every-consumer")), [["debug", 1043]]);
+  assert.deepEqual(startsOf(block("debug", "#826 https://github.com/acme/widget/actions/runs/5")), [
+    ["debug", 826],
+  ]);
+});
+
+await test("workflow starts: a start that names a PR, a CI run or nothing is a run with no issue", () => {
+  assert.deepEqual(startsOf(block("debug", "https://github.com/acme/widget/actions/runs/5")), [
+    ["debug", null],
+  ]);
+  assert.deepEqual(startsOf(block("auto")), [["auto", null]]);
+  assert.deepEqual(startsOf("/bkit-debug https://github.com/acme/widget/pull/12"), [["debug", null]]);
+});
+
+await test("workflow starts: a Codex skill link anywhere in the prompt, one entry per link", () => {
+  assert.deepEqual(startsOf(`${link("build")} #1301\n`), [["build", 1301]]);
+  assert.deepEqual(
+    startsOf(`continue ${link("build")} workflow for #826 and ignore time outs`),
+    [["build", 826]],
+  );
+  assert.deepEqual(startsOf(`${link("plan")}\` #787\``), [["plan", 787]]);
+  assert.deepEqual(startsOf(`${link("design")} #787 ${link("design")} #826\n${link("build")} #724`), [
+    ["design", 787],
+    ["design", 826],
+    ["build", 724],
+  ]);
+  assert.deepEqual(startsOf(`something to fix here in codex? --- ${link("debug")} #666 run [https://x/actions/runs/1]`), [
+    ["debug", 666],
+  ]);
+});
+
+await test("workflow starts: a typed command anywhere in the prompt, with $ or /", () => {
+  assert.deepEqual(startsOf("$bkit-plan 650"), [["plan", 650]]);
+  assert.deepEqual(startsOf("/bkit-plan #825"), [["plan", 825]]);
+  assert.deepEqual(startsOf("ok, now /bkit-debug #826 — fix the awake wrapper"), [["debug", 826]]);
+  assert.deepEqual(startsOf("first line\n/bkit-ship feat/9-x"), [["ship", 9]]);
+});
+
+await test("workflow starts: prose that names a workflow is not a start", () => {
+  assert.deepEqual(
+    startsOf(
+      "the /bkit-ship workflow closes the issue",
+      "brief: `/bkit-build #9 publish=false` (everything else stays)",
+      "see .cursor/commands/bkit-ship.md and `bkit-design`",
+      "then rerun bkit-build #826.",
+      "the bkit-build-plan-tasks agent and /bkit-build-plan-tasks #4",
+    ),
+    [],
+  );
+});
+
+await test("workflow starts: a Skill tool call names a workflow, with or without a plugin prefix", () => {
+  const t = new Tally();
+  t.skillCall("bkit-build", "#1043 publish=false", ms(1));
+  t.skillCall("bkit:bkit-debug", "feat/7-x", ms(2));
+  t.skillCall("bkit-plan", "bkit repo #12", ms(3));
+  t.skillCall("bkit-ship", undefined, ms(4));
+  t.skillCall("brainstorming", "#5", ms(5));
+  t.skillCall("bkit-build-plan-tasks", "#5", ms(6));
+  assert.deepEqual(
+    t.workflows.map(({ workflow, issue, at }) => [workflow, issue, at]),
+    [
+      ["build", 1043, ms(1)],
+      ["debug", 7, ms(2)],
+      ["plan", 12, ms(3)],
+      ["ship", null, ms(4)],
+    ],
+  );
+});
+
+await test("a chat that started a workflow with no issue still counts as running it", () => {
+  const repo = { slug: "acme/widget", root: null };
+  const main = tallied([1, 2]);
+  main.workflows = [{ workflow: "debug", issue: null, at: ms(1) }];
+  const row = chatRow("claude-code", "s9", main, [], repo, [], { files: 1, bytes: 1 });
+  assert.deepEqual(row.bkit.via, ["command"]);
+  assert.deepEqual(row.bkit.workflows, ["debug"]);
+  assert.equal(row.issue.id, null);
+  assert.deepEqual(row.issue.all, []);
+  assert.equal(chatClass(row), "workflow");
 });
 
 // Per-run tokens, context at turn 10, plan reads, owner waits -----------------------------------

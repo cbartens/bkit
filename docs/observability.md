@@ -323,6 +323,7 @@ Every phase workflow header (`bkit-{design,plan,build,debug,ship}.md`) carries a
 pnpm harvest --dry-run   # what the scan would append; skips the ledger step, writes nothing
 pnpm harvest             # ledgers, scan, run check, harvest/stats.md
 pnpm harvest report      # rewrite harvest/stats.md only
+pnpm harvest --rescan    # after a change to how the scan counts: re-read every chat still on disk
 ```
 
 <!-- prettier-ignore -->
@@ -339,7 +340,21 @@ pnpm harvest report      # rewrite harvest/stats.md only
 - Fingerprints: `repo` / issues = `fp:` + 12 hex of sha256(`owner/repo` / `owner/repo#N`). No paths, branch names or prompt text; `harvest/stats.md` reverses them from local repos.
 - Links (report only): exact = `run.parentShas` matched to `run.parentSha` of `outcome` / `counter` / `compliance` rows (printed by `bkit workflows close`); outcome rows count once, the newest per (repo, `by.workflow`, `run.parentSha`); time = same repo and workflow, `ts` inside the chat; issue = shared issue fingerprint.
 - bkit version: the repo's `.bkit/version` history at chat start → an expanded command's managed marker → a link.
+- A chat that started a workflow → `bkit.via` holds `command`, `bkit.workflows` the workflow. A start is any of these, anywhere in a prompt:
+
+  <!-- prettier-ignore -->
+  | Host | Start | Example |
+  | --- | --- | --- |
+  | Claude Code | slash command block | `<command-name>/bkit-build</command-name>` with optional `<command-args>` |
+  | Claude Code | `Skill` tool call | skill `bkit-build` or `bkit:bkit-build`, args `#1043 publish=false` |
+  | Codex | skill link | `[$bkit-build](…/SKILL.md) #1301` |
+  | Any | typed command after a space or `(`, followed by a reference or ending its line | `/bkit-debug #826 — fix it`, `$bkit-plan 650`, `/bkit-debug <PR URL>` |
+  - The issue is the first of: a leading `#N` or `N`, a later `#N`, an issue URL, a `type/N-slug` branch. A PR or CI run link names none: the start counts, with no issue.
+  - Not a start: a name inside backticks, a path (`commands/bkit-ship.md`), prose ("the /bkit-ship workflow"), an agent name (`bkit-build-plan-tasks`).
+
+- `--rescan` reads every chat again and appends a row only when it comes out different. A chat the host has already deleted keeps its last row.
 - Workflow named only in the host's summary → `issue.source: "summary"`: issue kept, not a workflow run.
+- Codex's guardian (the reviewer that checks the agent's actions) runs as subagents named `codex-guardian`: their tokens count, but the workflow-or-workbench split leaves them out.
 - Tokens by type, never dollars: `input` (fresh), `cacheWrite`, `cacheRead`; `read` = sum. `usage` per model, main chat and total; per agent type under `agents.byAgent`. Claude logs subagent `output` ~12x low → `outputEst` (chars / 4). Per agent: peak context and context at the 10th call per instance, compactions, tool mix (`read`, `edit`, `grep`, `shellRead`, `shellList`, `tests`, `serena`), plan-file reads (whole file vs a line range). Fields say `context`; `schema: 2` rows' `ctx` / `ctxPeak` are renamed on read.
 - Per run: a chat's tokens split by run (`usage.byRun`, main chat vs subagents). A chat belongs to a run when the run's `session` status rows name it, or same repo, issue and overlapping time; each model call goes to the run whose first-to-last status row window holds it. The run row sums them (`usage`); `null` when a chat lacks call times (Antigravity, Cursor).
 - Row shape: `.bkit/jsonl.md` § Generic Fields, § Shared Blocks, § Per-Kind Fields — every total computed from its parts at write and checked; a row that fails is not written (`[bkit-telemetry] … not written: <reason>` on stderr).

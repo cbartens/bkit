@@ -47,7 +47,9 @@
  * `chat` row = one chat with its subagents folded in. key = `<platform>:<session id>`.
  *   bkit     version (null = none found), versionSource (`repo-history` | `prompt` | `none`),
  *            via (`command` / `subagent`; empty = no bkit), workflows (the `/bkit-*` workflows
- *            it ran), prompts (bkit prompt families its subagents came from), cli {total, byVerb}
+ *            it started: a slash command, a Skill tool call, a Codex skill link or a typed
+ *            `/bkit-*` / `$bkit-*` with a reference, anywhere in a prompt; with or without an
+ *            issue), prompts (bkit prompt families its subagents came from), cli {total, byVerb}
  *   session  platform, id, hostVersion, entrypoint, prompts (messages the human typed)
  *   time     start, end, totalMinutes, activeMinutes, spans ([start, end] lists), lastActivity
  *   issue    id, all, mentioned, source (`command` | `summary` | `mention` | `none`)
@@ -129,11 +131,13 @@
  * an expanded workflow command, else from those links.
  *
  * Usage:  pnpm harvest [scan|report] [--settle-hours=<n>] [--platforms=<p,...>] [--home=<dir>]
- *           [--dry-run]
+ *           [--dry-run] [--rescan]
  *         (`tsx scripts/harvest/bkit-harvest.mjs`: the ledger step is TypeScript.)
  *         scan (default) runs every step; report only writes `harvest/stats.md`.
  *         --home reads every host's files under <dir> instead of the home folder.
  *         --dry-run skips the ledger step, prints what scan would append and writes nothing.
+ *         --rescan reads every chat still on disk again, and appends a row only for a chat
+ *         whose row comes out different (run it after the scanner's counting changes).
  * Exit:   0 = done, 1 = a host, the store or the report could not be read or written (the
  *         other hosts' rows are still appended), 2 = bad arguments or not in bkit's checkout.
  */
@@ -159,7 +163,47 @@ const TIME_LINK_GRACE_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-const WORKFLOW_CMD = /<command-name>\/bkit-([a-z-]+)<\/command-name>\s*<command-args>\s*#?(\d+)/g;
+/** A workflow's name after `bkit-`; `bkit-build-plan-tasks` (an agent) is not one. */
+const WF_NAME = String.raw`(design|plan|build|debug|ship|auto)(?![\w-])`;
+/** The rest of the line, up to the next workflow start on it. */
+const UNTIL_NEXT = String.raw`((?:(?!\[?[/$]bkit-)[^\n])*)`;
+/** Claude Code's slash command, anywhere in the message; `<command-args>` is optional. */
+const CMD_BLOCK = new RegExp(
+  String.raw`<command-name>/bkit-${WF_NAME}</command-name>(?:\s*<command-args>([\s\S]*?)</command-args>)?`,
+  "g",
+);
+/** Codex's skill link, anywhere in the prompt: `[$bkit-build](…/SKILL.md) #1301`. */
+const SKILL_LINK = new RegExp(String.raw`\[\$bkit-${WF_NAME}\]\([^)]*\)${UNTIL_NEXT}`, "g");
+/**
+ * A typed `/bkit-debug #826` or `$bkit-plan 650`, anywhere in the prompt: after whitespace or `(`
+ * (not inside backticks or a path), followed by a reference or ending its line. Prose such as
+ * "the /bkit-ship workflow" is neither.
+ */
+const TYPED_CMD = new RegExp(
+  String.raw`(?<![^\s(])[/$]bkit-${WF_NAME}(?:[ \t]+((?:#?\d|https?://|[\w.-]+/[\w.-])${UNTIL_NEXT.slice(1, -1)})|[ \t]*(?=\n|$))`,
+  "g",
+);
+const ISSUE_REFS = [
+  /^[\s`]*#?(\d+)\b/,
+  /(?:^|[\s(`])#(\d+)\b/,
+  /\/issues\/(\d+)\b/,
+  /(?:^|\s)[\w.-]+\/(\d+)-[\w.-]/,
+];
+
+/**
+ * The issue a workflow start's arguments name: a leading `#N` or `N`, a later `#N`, an issue URL,
+ * or a `type/N-slug` branch. A PR or CI run link names none: null.
+ */
+export function issueRef(args) {
+  for (const re of ISSUE_REFS) {
+    const m = (args ?? "").match(re);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/** `bkit-build` or `<plugin>:bkit-build`, as a Skill tool call names it. */
+const SKILL_NAME = new RegExp(String.raw`^(?:[\w-]+:)?bkit-${WF_NAME}$`);
 const SUMMARY_CMD = /\/bkit-([a-z-]+)\s+#?(\d+)\b/g;
 const MENTION = /(?:#|issues\/)(\d{2,6})\b/g;
 const BKIT_CLI = /(?:^|[\s;&|(])(?:[\w./-]*\/)?bkit\s+([a-z][a-z-]*)(?:\s+([a-z][a-z-]*))?/g;
@@ -220,8 +264,6 @@ const BKIT_VAR = /\b([A-Za-z_]\w*)=["']?[^\s;"']*\/bkit["']?(?=[\s;]|$)/g;
 const CLOSE_CMD = /\bworkflows\s+(?:close|promote)\b/;
 /** `parentSha: <sha>` in text output, `"parentSha":"<sha>"` under `--json` (escaped inside a JSON string). */
 const PARENT_SHA = /\bparentSha(?:\\?")?\s*:\s*(?:\\?")?([0-9a-f]{40})\b/g;
-/** A prompt that starts with a workflow command: `/bkit-plan 650` (Cursor, opencode) or `$bkit-plan 650` (Codex). */
-const PROMPT_CMD = /^\s*[/$]bkit-([a-z-]+)\s+#?(\d+)\b/g;
 /** A workflow command a host pasted in expanded: bkit's opencode anchor + workflow heading, or Cursor's command block. */
 const SESSION_PROMPT = /\*\*Session prompt:\*\*\s*([^\n]*)/;
 const WORKFLOW_HEADING =
@@ -580,19 +622,28 @@ export class Tally {
       s = ex.text;
       this.bkitVersionSeen ??= ex.version;
     }
-    for (const re of [WORKFLOW_CMD, PROMPT_CMD]) {
-      for (const [, wf, n] of s.matchAll(re)) {
-        this.workflows.push({
-          workflow: wf,
-          issue: Number(n),
-          at: Number.isFinite(ms) ? ms : null,
-        });
-      }
+    for (const re of [CMD_BLOCK, SKILL_LINK, TYPED_CMD]) {
+      for (const [, wf, args] of s.matchAll(re)) this.workflowStart(wf, args, ms);
     }
     if (s.trim() && !s.startsWith("<command-") && !s.startsWith("<task-notification")) {
       this.userPrompts++;
       for (const [, n] of s.matchAll(MENTION)) this.mentions.push(Number(n));
     }
+  }
+
+  /** A Skill tool call the model made; a bkit workflow skill starts that workflow in this chat. */
+  skillCall(skill, args, ms) {
+    const wf = SKILL_NAME.exec(skill ?? "")?.[1];
+    if (wf) this.workflowStart(wf, args, ms);
+  }
+
+  /** A workflow started in this chat; `issue` is null when its arguments name none. */
+  workflowStart(workflow, args, ms) {
+    this.workflows.push({
+      workflow,
+      issue: issueRef(args),
+      at: Number.isFinite(ms) ? ms : null,
+    });
   }
 
   /** The host's summary of the chat so far, written when it compacted. */
@@ -733,6 +784,7 @@ export async function scanTranscript(file) {
             readPath: b.name === "Read" ? (input.file_path ?? "") : undefined,
             partial: input.offset !== undefined || input.limit !== undefined,
           });
+          if (b.name === "Skill") t.skillCall(input.skill, input.args, ts);
         }
       }
     } else if (d.type === "user") {
@@ -864,11 +916,12 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
   // Subagent events fill the main chat's wait on them.
   const active = activeSpans(all.flatMap((c) => c.stamps ?? []));
 
-  let issueNums = uniq(main.workflows.map((w) => w.issue));
+  const commanded = main.workflows.length > 0;
+  let issueNums = uniq(main.workflows.map((w) => w.issue).filter((n) => n !== null));
   let wfNames = uniq(main.workflows.map((w) => w.workflow));
   let issueSource = "none";
   if (issueNums.length) issueSource = "command";
-  else if (main.summaryCmds.length) {
+  else if (!commanded && main.summaryCmds.length) {
     issueSource = "summary";
     issueNums = uniq(main.summaryCmds.map(([, n]) => n));
     wfNames = uniq(main.summaryCmds.map(([wf]) => wf));
@@ -919,7 +972,7 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
   // A workflow named only in the host's summary of the chat was run before this chat began:
   // the chat keeps its issue, but is not counted as running it.
   const bkitVia = [];
-  if (issueSource === "command") bkitVia.push("command");
+  if (commanded) bkitVia.push("command");
   if (bkitSubagents) bkitVia.push("subagent");
 
   const merge = (pick) => {
@@ -2717,7 +2770,11 @@ export async function listCodex(home) {
       agentType:
         spawn?.agent_role ??
         spawn?.agent_nickname ??
-        (typeof sub === "string" ? `codex-${sub}` : null),
+        (typeof sub === "string"
+          ? `codex-${sub}`
+          : typeof sub?.other === "string"
+            ? `codex-${sub.other}`
+            : null),
     });
   }
   return groupByRoot([...entries.values()], (root, kids) => ({
@@ -3318,6 +3375,7 @@ export async function scan({
   checkout = null,
   now = Date.now(),
   dryRun = false,
+  rescan = false,
   log = console.error,
 }) {
   const ledger = readLedger(statsFile);
@@ -3345,8 +3403,9 @@ export async function scan({
         const settled = chat.mtime <= settledBefore;
         if (!settled) s.open++;
         const was = known.get(`${platform}:${chat.sessionId}`);
-        // A row from before the split across runs is read again.
+        // A row from before the split across runs is read again; `rescan` reads every chat again.
         if (
+          !rescan &&
           was?.scan?.bytes === chat.bytes &&
           (was.scan?.settled ?? true) === settled &&
           was.usage?.byRun !== undefined
@@ -3354,14 +3413,14 @@ export async function scan({
           s.unchanged++;
           continue;
         }
-        changed.push({ platform, chat, settled });
+        changed.push({ platform, chat, settled, was });
       }
     } catch (err) {
       s.error = err instanceof Error ? err.message : String(err);
     }
   }
   const windows = runWindows(roots);
-  for (const { platform, chat, settled } of changed) {
+  for (const { platform, chat, settled, was } of changed) {
     const s = byPlatform[platform];
     try {
       const { main, subs } = await chat.load();
@@ -3384,6 +3443,10 @@ export async function scan({
       row.time.lastActivity = Number.isFinite(chat.mtime) ? Math.round(chat.mtime) : now;
       const { files, bytes, tokensRecorded } = row.scan;
       row.scan = { files, bytes, settled, tokensRecorded };
+      if (was && JSON.stringify(normalize(row)) === JSON.stringify(was)) {
+        s.unchanged++;
+        continue;
+      }
       rows.push(row);
       s.appended++;
     } catch (err) {
@@ -3562,11 +3625,17 @@ export function isoWeek(ms) {
   };
 }
 
-/** Chat kinds the report groups by. bkit / other subagents are told apart by agent type name. */
+/** Subagents the host runs on its own (Codex's guardian reviews actions): no one's work. */
+const HOST_AGENTS = new Set(["codex-guardian"]);
+
+/**
+ * Chat kinds the report groups by. bkit / other subagents are told apart by agent type name;
+ * host reviewer agents count as neither.
+ */
 export function chatClass(row) {
   const r = normalize(row);
   if (r.bkit?.via?.includes("command") && r.bkit.workflows?.length) {
-    const agents = Object.entries(r.agents?.byAgent ?? {});
+    const agents = Object.entries(r.agents?.byAgent ?? {}).filter(([t]) => !HOST_AGENTS.has(t));
     const bkitN = sumOf(agents.filter(([t]) => t.startsWith("bkit-")).map(([, a]) => a.n));
     const otherN = sumOf(agents.filter(([t]) => !t.startsWith("bkit-")).map(([, a]) => a.n));
     return otherN > bkitN ? "workbench" : "workflow";
@@ -4701,12 +4770,14 @@ function parseArgs(argv) {
     cmd: "scan",
     settleHours: DEFAULT_SETTLE_HOURS,
     dryRun: false,
+    rescan: false,
     home: os.homedir(),
     only: Object.keys(HOSTS),
   };
   for (const a of argv) {
     if (a === "scan" || a === "report") opts.cmd = a;
     else if (a === "--dry-run") opts.dryRun = true;
+    else if (a === "--rescan") opts.rescan = true;
     else if (a.startsWith("--settle-hours=")) opts.settleHours = Number(a.slice(15));
     else if (a.startsWith("--home=")) opts.home = a.slice(7);
     else if (a.startsWith("--platforms=")) opts.only = a.slice(12).split(",").filter(Boolean);
@@ -4776,6 +4847,7 @@ async function main() {
         settleHours: opts.settleHours,
         checkout: top,
         dryRun: opts.dryRun,
+        rescan: opts.rescan,
       });
       const verb = opts.dryRun ? "would append" : "appended";
       const n = (k) => res.rows.filter((r) => r.kind === k).length;
