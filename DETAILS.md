@@ -25,7 +25,7 @@
 
 **A repeatable process for shipping software with AI coding agents.**
 
-Describe a feature in an issue. bkit brings agents together to design, plan, build, review and ship it—with your approval at key stages. Independent reviewers challenge the work, automated checks verify completion, and project files carry decisions and lessons into the next feature.
+bkit is a workflow harness for AI coding agents. It coordinates the agents that design, build and review a change, checks their work, and asks for your approval at key stages. Project files carry decisions and lessons into the next feature.
 
 Works with **Claude, Codex, Antigravity, Cursor and OpenCode**. Uses **GitHub, Linear or Jira** for issues, with code and pull requests on **GitHub**. Free and open source.
 

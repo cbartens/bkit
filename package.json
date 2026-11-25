@@ -2,7 +2,7 @@
   "name": "@cbartens/bkit",
   "version": "6.2.0",
   "private": false,
-  "description": "From vibe coding to production code. A senior engineering team's process, ready-made: AI agents design, plan, build, review, fix and ship your features on Claude Code, Cursor, Codex, Google Antigravity and opencode.",
+  "description": "A workflow harness for AI coding agents. Take a feature from issue to merge with independent code review, automated checks and your approval at key stages. Works with Claude Code, Codex, Antigravity, Cursor and OpenCode.",
   "keywords": [
     "ai-agents",
     "agentic-coding",
