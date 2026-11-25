@@ -223,7 +223,15 @@ The prune gates, in order:
 
 ## Summary vs Description
 
-On the kinds with both (`friction` / `deferral` / `failure` / `knowledge` / `decision` / `feature`), `summary` = a short title and `description` = the prose. When the text is one sentence, write `description` only.
+The kinds with both fields are `friction`, `deferral`, `failure`, `knowledge`, `decision` and `feature`.
+
+- **`summary`:** Write one sentence that says what the row is about and when it applies.
+  - A reader of the brief listing (§ Read Idiom) sees only this sentence, and opens the row only when the sentence shows that the row bears on the task.
+  - Name the thing affected (the command, file, tool or step) and the condition or symptom under which the row applies. A topic label alone, such as `Token rotation`, does not say when the row applies.
+  - Example: `GitHub MCP / gh 401 immediately after a token rotation`.
+  - Write it on every row of these kinds. § Per-Kind Fields marks it `summary?` on four of them, which shows what `bkit ledgers append` accepts, not what to write.
+- **`description`:** Write the detail a reader needs once the row is open: the evidence, the cause and the context.
+  - On `knowledge` and `decision`, leave `description` out when the `summary` says everything.
 
 ## Severity
 
@@ -321,6 +329,7 @@ Fields that change after the first write:
 | Field | Changes when |
 | --- | --- |
 | `status` | work closes (`OPEN` → `CLOSED`), or a decision or knowledge row is `SUPERSEDED`. |
+| `summary` | the row's meaning changes (its cause, scope or fix): rewrite it so that it still says what the row is about and when it applies (§ Summary vs Description). A reader of the brief listing passes over a row whose summary describes what the row used to say. |
 | `reason` | `deferral` only: a reviewer adjudicates → `unjustified`, naming the failed test in `description` and setting `status` → `TRIAGED`. One-way: never rewritten, and carried verbatim by every later row. Fold is last-wins, so omitting it erases the verdict and its rate. Gated on the live ledger. |
 | `remediation` | the fix is known — usually after the row was logged mid-workflow. |
 | `severity` | re-triage says it was worse or milder than first thought. |

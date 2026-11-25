@@ -689,7 +689,7 @@ export interface FrictionPayload {
   scope: "bkit-repo" | "consumer" | "universal";
   /** How much this friction hurts — see TelemetrySeverity. */
   severity: TelemetrySeverity;
-  /** Short title. `description` carries the prose; without this the title has nowhere to live. */
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
   summary?: string;
   description: string;
   remediation?: string;
@@ -716,7 +716,7 @@ export interface DeferralPayload {
   category: string;
   /** Triage severity of the deferred work — see TelemetrySeverity. */
   severity: TelemetrySeverity;
-  /** Short title. `description` carries the prose; without this the title has nowhere to live. */
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
   summary?: string;
   description: string;
   remediation?: string;
@@ -778,7 +778,7 @@ interface DecisionPayload {
 export interface FeaturePayload {
   /** DOMAIN category (shared vocabulary with deferral/failure). */
   category: string;
-  /** Short title. `description` carries the prose. */
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
   summary?: string;
   description: string;
   /** The phase ladder — REQUIRED, closed six-value enum. See FeatureStatus. */
