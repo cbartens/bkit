@@ -15,7 +15,7 @@
  *
  * Hosts read (read-only; `session.platform` on the row):
  *   claude-code  ~/.claude/projects/<project>/<session>.jsonl + <session>/subagents/
- *   codex        $CODEX_HOME (~/.codex)/sessions/ and archived_sessions/ rollout-*.jsonl
+ *   codex        $CODEX_HOME (~/.codex)/sessions/ and archived_sessions/ rollout-*.jsonl{,.zst}
  *   opencode     ~/.local/share/opencode/opencode.db (session_v2, session_message)
  *   cursor       ~/Library/Application Support/Cursor/User/globalStorage/state.vscdb,
  *                ~/.cursor/chats/<hash>/<id>/store.db, ~/.cursor/projects/<project>/agent-transcripts/
@@ -145,6 +145,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createZstdDecompress } from "node:zlib";
 
 export const DEFAULT_SETTLE_HOURS = 24;
 /** Platform of rows written before rows carried one. */
@@ -670,9 +671,11 @@ export class Tally {
   }
 }
 
-/** Every line of a JSONL file that parses to an object. */
+/** Every line of a JSONL file, plain or zstd-compressed (`.zst`), that parses to an object. */
 async function* jsonLines(file) {
-  const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+  const raw = fs.createReadStream(file);
+  const input = file.endsWith(".zst") ? raw.pipe(createZstdDecompress()) : raw;
+  const rl = readline.createInterface({ input, crlfDelay: Infinity });
   for await (const line of rl) {
     try {
       const d = JSON.parse(line);
@@ -2671,7 +2674,8 @@ async function firstCwd(file) {
 
 // Codex: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl, subagents in their own files ---------
 
-const isRollout = (name) => name.startsWith("rollout-") && name.endsWith(".jsonl");
+const isRollout = (name) =>
+  name.startsWith("rollout-") && (name.endsWith(".jsonl") || name.endsWith(".jsonl.zst"));
 const SHELL_TOOLS = new Set([
   "exec_command",
   "shell",

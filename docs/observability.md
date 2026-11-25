@@ -329,7 +329,7 @@ pnpm harvest report      # rewrite harvest/stats.md only
 | `platform` | Reads (read-only) | Gaps |
 | --- | --- | --- |
 | `claude-code` | `~/.claude/projects/` | deleted after `cleanupPeriodDays` (30 by default): run more often |
-| `codex` | `$CODEX_HOME/sessions/`, `archived_sessions/` (`~/.codex`) | — |
+| `codex` | `$CODEX_HOME/sessions/`, `archived_sessions/` (`~/.codex`): `rollout-*.jsonl` and zstd-compressed `rollout-*.jsonl.zst` | — |
 | `opencode` | `~/.local/share/opencode/opencode.db` | a fork counts only its messages after the fork |
 | `cursor` | `globalStorage/state.vscdb`, `~/.cursor/chats/*/*/store.db`, `~/.cursor/projects/*/agent-transcripts/` | no token counts (`tokensRecorded: false`); archived chats → transcript only: no model, tool results or times |
 | `antigravity` | `~/.gemini/antigravity{,-ide,-cli}/conversations/*.db` | older encrypted `*.pb` chats not read |

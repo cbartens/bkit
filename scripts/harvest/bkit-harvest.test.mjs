@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 import {
   activeSpans,
   activityIndex,
@@ -890,6 +891,24 @@ await test("codex: $bkit-build, parentSha, failed command, duplicate token event
   assert.equal(row.usage.total.compactions, 1);
   assert.equal(row.session.prompts, 1, "the injected <skill> message is not a prompt");
   assert.equal(row.session.hostVersion, "0.146.0");
+  assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("codex: a zstd-compressed rollout is read like a plain one", async () => {
+  const dir = path.join(home, ".codex", "sessions", "2026", "10", "19");
+  const plain = path.join(dir, `rollout-2026-10-19T01-00-00-${CODEX_ID}.jsonl`);
+  fs.writeFileSync(`${plain}.zst`, zstdCompressSync(fs.readFileSync(plain)));
+  fs.rmSync(plain);
+  age(path.join(home, ".codex"));
+  const rowsOf = () => readLedger(statsFile).filter((r) => r.key === `codex:${CODEX_ID}`).length;
+  const before = rowsOf();
+  const res = await scanHosts(["codex"]);
+  assert.equal(res.byPlatform.codex.found, 1);
+  assert.equal(rowsOf(), before + 1, "the compressed copy is a new file size, so a new row");
+  const row = rowOf(`codex:${CODEX_ID}`);
+  assert.deepEqual(row.bkit.workflows, ["build"]);
+  assert.equal(row.usage.byModel["gpt-5.5-codex"].tokens.read, 22500);
+  assert.equal(row.agents.byAgent.explorer.n, 1, "the plain subagent rollout still folds in");
   assert.deepEqual(validateTotals(row), { ok: true });
 });
 
