@@ -134,6 +134,8 @@ describe("bkit worktrees setup — adopt in place", () => {
       baseSha: null,
       carriedSha: null,
       carriedDropped: [],
+      carriedAside: [],
+      asidePatch: null,
       copied: [],
       copyMissing: [],
       bkitEnv: null,

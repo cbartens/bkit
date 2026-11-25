@@ -16,6 +16,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { actionHash, actionKey, lastRun, recordAction, withTargetLock, } from "../../ledgers/status.js";
 import { APPEND_LEDGERS, gitEnv } from "../../ledgers/telemetry.js";
@@ -401,7 +402,7 @@ export function copyExcludes(tree, copied = worktreeCopyLists(tree)) {
     return [...copied, ...BKIT_OWN_COPY]
         .map((e) => path.normalize(e))
         .filter((e) => insideCheckout(e) && !isIgnoredPath(tree, e))
-        .map((e) => `:(exclude)${e}`);
+        .map((e) => `:(exclude)${e.replace(/\\/g, "/")}`);
 }
 /**
  * `git add -A` in `tree`, leaving out the entries setup copies in from the main
@@ -411,9 +412,17 @@ export function copyExcludes(tree, copied = worktreeCopyLists(tree)) {
 export function addAllButCopied(tree, copied) {
     return runGit(tree, ["add", "-A", "--", ".", ...copyExcludes(tree, copied)]);
 }
-/** Whether `wt` holds changes beyond the entries setup copies in (`copyExcludes`). */
-export const hasLeftovers = (wt) => (git(wt, ["status", "--porcelain", "--untracked-files=all", "--", ".", ...copyExcludes(wt)]) ??
-    "") !== "";
+/** Changes to the parent repository, excluding copied entries and edits inside submodules. */
+const leftoverStatus = (wt) => (git(wt, [
+    "status",
+    "--porcelain",
+    "--ignore-submodules=dirty",
+    "--untracked-files=all",
+    "--",
+    ".",
+    ...copyExcludes(wt),
+]) ?? "").split("\n");
+export const hasLeftovers = (wt, ignoreFolders = false) => leftoverStatus(wt).some((l) => l !== "" && !(ignoreFolders && l.startsWith("?? ") && l.endsWith("/")));
 /**
  * The rows the dispatch seam appended after the last commit, by tracked path, when they
  * are the only changes in `wt`: `engine-call` rows at the end of `statusFile`, and
@@ -425,10 +434,9 @@ function journalRowsAppended(wt, statusFile) {
         [path.relative(wt, statusFile), (row) => row["type"] === "engine-call"],
         [APPEND_LEDGERS.friction.file, (row) => row["kind"] === "friction"],
     ]);
-    const changed = (git(wt, ["status", "--porcelain", "--untracked-files=all", "--", ".", ...copyExcludes(wt)]) ??
-        "")
-        .split("\n")
-        .filter((l) => l !== "");
+    const changed = leftoverStatus(wt)
+        // A nested git repository folder setup left in place is not a change here.
+        .filter((l) => l !== "" && !(l.startsWith("?? ") && l.endsWith("/")));
     if (changed.length === 0)
         return null;
     const out = new Map();
@@ -490,6 +498,372 @@ function putJournalRowsBack(wt, journal) {
 export function droppedLogsDir(root, fid) {
     return path.join(path.dirname(ownershipMarker(root, fid)), "dropped-logs", new Date().toISOString().replace(/[:.]/g, "-"));
 }
+/** The feature's outbox folder for edits set aside on a resume: `set-aside/{time}/`. */
+export function setAsideDir(root, fid) {
+    return path.join(path.dirname(ownershipMarker(root, fid)), "set-aside", new Date().toISOString().replace(/[:.]/g, "-"));
+}
+/** `git --literal-pathspecs <args>` in `cwd`, raw stdout bytes; `input` goes to stdin, `env` adds vars. */
+function gitRaw(cwd, args, input, env = {}, literalPathspecs = true) {
+    const res = spawnSync("git", literalPathspecs ? ["--literal-pathspecs", ...args] : args, {
+        cwd,
+        env: { ...gitEnv(), ...env },
+        input,
+        maxBuffer: 1 << 29,
+    });
+    return {
+        ok: !res.error && res.status === 0,
+        status: res.status,
+        stdout: res.stdout ?? Buffer.alloc(0),
+        stderr: `${res.error ? `${res.error.message} ` : ""}${(res.stderr ?? "").toString().trim()}`,
+    };
+}
+/** Whether `rel` belongs to the run's record: its log folder, plan, design or a ledger file. */
+function isRunRecord(rel, fid) {
+    const id = fid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return (new RegExp(`^docs/plans/[^/]+/(logs/${id}/|${id}-(plan|design)\\.md$)`).test(rel) ||
+        Object.values(APPEND_LEDGERS).some((l) => l.file === rel));
+}
+/** Find a directory entry a file restore would overwrite without saving. */
+function unsavedDescendant(wt, rel, paths) {
+    const entries = fs.readdirSync(path.join(wt, rel), { withFileTypes: true });
+    if (entries.length === 0)
+        return rel;
+    for (const entry of entries) {
+        const child = `${rel}/${entry.name}`;
+        if (entry.name === ".git")
+            return child;
+        if (entry.isDirectory()) {
+            const missing = unsavedDescendant(wt, child, paths);
+            if (missing)
+                return missing;
+        }
+        else if (!paths.has(child))
+            return child;
+    }
+    return undefined;
+}
+/** The first absent directory entry, even when the filesystem resolves a case alias. */
+function missingSpelling(wt, rel, entries) {
+    let dir = wt;
+    for (const name of rel.split("/")) {
+        let names = entries.get(dir);
+        if (!names) {
+            // A deleted tracked path may now sit below a regular file.
+            if (dir !== wt && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+                return;
+            names = new Set(fs.readdirSync(dir).map((entry) => entry.normalize("NFC")));
+            entries.set(dir, names);
+        }
+        if (!names.has(name.normalize("NFC")))
+            return path.join(dir, name);
+        dir = path.join(dir, name);
+    }
+}
+/** Check recovered bytes using the index's attributes in an empty worktree. */
+function verifyRecoveredFiles(wt, files, dir, env) {
+    if (files.length === 0)
+        return;
+    fs.mkdirSync(dir, { recursive: true });
+    const checkout = gitRaw(dir, ["checkout-index", "-z", "--stdin"], files.map((rel) => `${rel}\0`).join(""), { ...env, GIT_WORK_TREE: dir });
+    if (!checkout.ok)
+        return `could not verify file contents: ${checkout.stderr}`;
+    return compareRecoveredFiles(wt, files, dir);
+}
+function compareRecoveredFiles(wt, files, dir) {
+    for (const rel of files) {
+        if (!fs.readFileSync(path.join(dir, rel)).equals(fs.readFileSync(path.join(wt, rel))))
+            return `Git would change the original bytes of ${rel} on recovery`;
+    }
+    return undefined;
+}
+/** Replay the patch with the same index, checkout configuration and commands as the header. */
+function verifyDetachedRecovery(wt, base, preview, payload, files, submodules) {
+    const root = mainCheckoutRoot(wt);
+    if (!root)
+        return "could not locate the main checkout for recovery";
+    const created = gitRaw(root, ["worktree", "add", "--detach", "--no-checkout", preview, base]);
+    if (!created.ok)
+        return `could not create the recovery worktree: ${created.stderr}`;
+    try {
+        const read = gitRaw(preview, ["read-tree", "HEAD"]);
+        if (!read.ok)
+            return `could not load the recovery commit: ${read.stderr}`;
+        const applied = gitRaw(preview, ["apply", "--cached", "--whitespace=nowarn", "-"], payload);
+        if (!applied.ok)
+            return `the patch does not apply on ${base}: ${applied.stderr}`;
+        const checkout = gitRaw(preview, ["checkout-index", "--all"]);
+        if (!checkout.ok)
+            return `could not check out the recovery index: ${checkout.stderr}`;
+        for (const [rel, commit] of submodules) {
+            const current = git(path.join(wt, rel), ["rev-parse", "HEAD"]);
+            if (current === commit) {
+                submodules.delete(rel);
+                continue;
+            }
+            if (!current || git(preview, ["rev-parse", "--verify", `:0:${rel}`]) !== current)
+                return `the patch does not recover the checked-out commit of ${rel}`;
+        }
+        return compareRecoveredFiles(wt, files, preview);
+    }
+    finally {
+        const removed = gitRaw(root, ["worktree", "remove", "--force", "--", preview]);
+        if (!removed.ok)
+            throw new Error(`could not remove the recovery worktree: ${removed.stderr}`);
+    }
+}
+/**
+ * Save `paths` (changed tracked files, deletions and untracked files) as one binary patch
+ * `{dir}/leftovers.patch` (mode 0600), check it applies on `HEAD`, then put each path
+ * back: tracked ones at `HEAD`, untracked ones removed by path. A failure before the
+ * tree is touched returns the reason and leaves the tree as found.
+ */
+function setAside(wt, paths, dir) {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-aside-"));
+    const env = { GIT_INDEX_FILE: path.join(scratch, "index") };
+    try {
+        const base = git(wt, ["rev-parse", "HEAD"]);
+        const gitDir = git(wt, ["rev-parse", "--absolute-git-dir"]);
+        if (!base || !gitDir)
+            return { error: "could not locate the git directory and recovery commit" };
+        const replayEnv = { ...env, GIT_DIR: gitDir };
+        const read = gitRaw(wt, ["read-tree", "HEAD"], undefined, env);
+        if (!read.ok)
+            return { error: `could not read HEAD: ${read.stderr}` };
+        const listing = gitRaw(wt, ["ls-tree", "-r", "-z", "HEAD"]);
+        if (!listing.ok)
+            return { error: `could not list HEAD: ${listing.stderr}` };
+        const held = new Map();
+        for (const entry of listing.stdout.toString().split("\0").filter(Boolean)) {
+            const tab = entry.indexOf("\t");
+            held.set(entry.slice(tab + 1), entry.slice(0, tab));
+        }
+        const selected = new Set(paths);
+        const replacements = new Set();
+        const submodules = new Map();
+        const regular = [];
+        const names = new Map();
+        const checkedDirectories = new Set();
+        const aliases = [];
+        const toAdd = [];
+        for (const rel of paths) {
+            const header = held.get(rel);
+            const stat = fs.lstatSync(path.join(wt, rel), { throwIfNoEntry: false });
+            const missing = stat || header ? missingSpelling(wt, rel, names) : undefined;
+            if (missing &&
+                missing !== path.join(wt, rel) &&
+                !checkedDirectories.has(missing) &&
+                fs.lstatSync(missing, { throwIfNoEntry: false })?.isDirectory()) {
+                const actual = path
+                    .relative(fs.realpathSync.native(wt), fs.realpathSync.native(missing))
+                    .split(path.sep)
+                    .join("/");
+                const preserved = unsavedDescendant(wt, actual, selected);
+                if (preserved)
+                    return {
+                        error: `restoring the directory spelling for ${rel} would move ${preserved} outside the patch`,
+                    };
+                checkedDirectories.add(missing);
+            }
+            if (stat && missing) {
+                if (header)
+                    aliases.push(rel);
+                continue;
+            }
+            if (header || stat)
+                toAdd.push(rel);
+            if (stat?.isFile())
+                regular.push(rel);
+            if (!stat?.isDirectory())
+                continue;
+            if (!header)
+                return { error: `cannot set aside the newly staged directory ${rel} as a file` };
+            if (header.startsWith("160000 commit ")) {
+                if (fs.existsSync(path.join(wt, rel, ".git")))
+                    submodules.set(rel, header.slice("160000 commit ".length));
+                continue;
+            }
+            const unsaved = unsavedDescendant(wt, rel, selected);
+            if (unsaved)
+                return { error: `restoring ${rel} would overwrite ${unsaved} outside the patch` };
+            replacements.add(rel);
+        }
+        if (aliases.length > 0) {
+            const removed = gitRaw(wt, ["update-index", "--force-remove", "-z", "--stdin"], aliases.map((rel) => `${rel}\0`).join(""), env);
+            if (!removed.ok)
+                return { error: `could not stage renamed paths: ${removed.stderr}` };
+        }
+        const list = Buffer.from(toAdd.map((p) => `${p}\0`).join(""));
+        // An empty pathspec file under -A means "the whole tree": add only a non-empty list.
+        const added = list.length === 0
+            ? { ok: true, stderr: "" }
+            : gitRaw(wt, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], list, env);
+        if (!added.ok)
+            return { error: `could not stage the edits: ${added.stderr}` };
+        // Staged edits whose tree copy is back at HEAD (or gone) are not in the tree
+        // snapshot above: take their index entries into the scratch index, so the patch
+        // keeps them.
+        const changedList = gitRaw(wt, [
+            "diff-index",
+            "--cached",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "HEAD",
+        ], undefined, env);
+        if (!changedList.ok)
+            return { error: `could not list the edits: ${changedList.stderr}` };
+        const wtChanged = new Set(changedList.stdout.toString().split("\0"));
+        const indexOnly = paths.filter((p) => !wtChanged.has(p));
+        if (indexOnly.length > 0) {
+            const error = verifyRecoveredFiles(wt, regular.filter((p) => !wtChanged.has(p)), path.join(scratch, "before-staged"), replayEnv);
+            if (error)
+                return { error };
+            const staged = gitRaw(wt, ["ls-files", "-z", "-s", "--", ...indexOnly]);
+            if (!staged.ok)
+                return { error: `could not read the index: ${staged.stderr}` };
+            const have = new Map();
+            for (const e of staged.stdout.toString().split("\0")) {
+                const m = /^(\d+) ([0-9a-f]+) 0\t(.*)$/s.exec(e);
+                if (m)
+                    have.set(m[3], `${m[1]} ${m[2]}\t${m[3]}\0`);
+            }
+            const zero = "0".repeat(40);
+            const info = indexOnly.map((p) => have.get(p) ?? `0 ${zero}\t${p}\0`).join("");
+            const upd = gitRaw(wt, ["update-index", "-z", "--index-info"], info, env);
+            if (!upd.ok)
+                return { error: `could not read the staged edits: ${upd.stderr}` };
+        }
+        const diff = gitRaw(wt, [
+            "diff-index",
+            "--cached",
+            "--binary",
+            "-p",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--submodule=short",
+            "--ignore-submodules=none",
+            "HEAD",
+        ], undefined, env);
+        if (!diff.ok)
+            return { error: `could not build the patch: ${diff.stderr}` };
+        if (diff.stdout.length === 0)
+            return { error: "the selected changes produced an empty patch" };
+        const instructions = [
+            "# Recover from the main checkout with recovery set to a new directory and patch to this file's absolute path.",
+            `# git worktree add --detach --no-checkout "$recovery" ${base}`,
+            '# git -C "$recovery" read-tree HEAD',
+            '# git -C "$recovery" apply --cached --whitespace=nowarn "$patch"',
+            '# git -C "$recovery" checkout-index --all',
+            "",
+        ].join("\n");
+        const payload = Buffer.concat([Buffer.from(instructions), diff.stdout]);
+        const error = verifyDetachedRecovery(wt, base, path.join(scratch, "recovered"), payload, regular.filter((p) => wtChanged.has(p)), submodules);
+        if (error)
+            return { error };
+        const patch = path.join(dir, "leftovers.patch");
+        try {
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(patch, payload, { mode: 0o600 });
+            if (!fs.readFileSync(patch).equals(payload))
+                return { error: `${patch} reads back differently` };
+        }
+        catch (e) {
+            return { error: `could not write ${patch}: ${e.message}` };
+        }
+        const removedRules = new Map();
+        const remove = (rel, rememberRule = false) => {
+            const drop = gitRaw(wt, ["rm", "--cached", "-q", "-f", "--ignore-unmatch", "--", rel]);
+            if (!drop.ok)
+                throw new Error(`${rel} could not be unstaged: ${drop.stderr}`);
+            const file = path.join(wt, rel);
+            const hadRule = rememberRule && fs.lstatSync(file, { throwIfNoEntry: false });
+            const backup = path.join(scratch, `rule-${removedRules.size}`);
+            if (hadRule)
+                fs.cpSync(file, backup, { verbatimSymlinks: true });
+            fs.rmSync(file, { force: true });
+            if (hadRule)
+                removedRules.set(file, backup);
+            for (let d = path.dirname(path.join(wt, rel)); d !== wt && d.startsWith(wt); d = path.dirname(d)) {
+                if (!fs.existsSync(d) || fs.readdirSync(d).length > 0)
+                    break;
+                fs.rmdirSync(d);
+            }
+        };
+        try {
+            for (const [rel, commit] of submodules) {
+                const sub = path.join(wt, rel);
+                const back = gitRaw(sub, [
+                    "checkout",
+                    "--detach",
+                    "--no-overwrite-ignore",
+                    "--no-recurse-submodules",
+                    commit,
+                ]);
+                if (!back.ok)
+                    throw new Error(`could not restore submodule ${rel}: ${back.stderr}`);
+            }
+            const ignoreFiles = [];
+            for (const rel of paths.filter((p) => !held.has(p))) {
+                if (path.basename(rel) === ".gitignore" &&
+                    ![...replacements].some((p) => rel.startsWith(`${p}/`)))
+                    ignoreFiles.push(rel);
+                else
+                    remove(rel);
+            }
+            for (const rel of replacements) {
+                const folder = path.join(wt, rel);
+                if (fs.existsSync(folder))
+                    fs.rmdirSync(folder);
+            }
+            const tracked = paths.filter((p) => held.has(p));
+            if (tracked.length > 0) {
+                const back = gitRaw(wt, [
+                    "restore",
+                    "--source=HEAD",
+                    "--staged",
+                    "--worktree",
+                    "--no-recurse-submodules",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ], Buffer.from(tracked.map((p) => `${p}\0`).join("")));
+                if (!back.ok)
+                    throw new Error(`could not restore tracked paths: ${back.stderr}`);
+            }
+            for (const rel of ignoreFiles)
+                remove(rel, true);
+        }
+        catch (e) {
+            // Reinstall removed ignore rules before a retry can enumerate newly visible files.
+            const ruleErrors = [];
+            for (const [file, backup] of removedRules) {
+                try {
+                    fs.mkdirSync(path.dirname(file), { recursive: true });
+                    fs.cpSync(backup, file, { verbatimSymlinks: true, force: false, errorOnExist: true });
+                }
+                catch (restoreError) {
+                    ruleErrors.push(`could not restore ${file}: ${restoreError.message}`);
+                }
+            }
+            return {
+                patch,
+                error: [
+                    `${patch} is written but the tree could not be cleaned: ${e.message}`,
+                    ...ruleErrors,
+                ].join("; "),
+            };
+        }
+        return { patch };
+    }
+    catch (e) {
+        return { error: `could not prepare the set-aside: ${e.message}` };
+    }
+    finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+}
 /** Write `content` to `{keepDir}/{rel}`, never deleted by bkit; returns the kept path. */
 export function keepAside(keepDir, rel, content) {
     const kept = path.join(keepDir, rel);
@@ -497,11 +871,160 @@ export function keepAside(keepDir, rel, content) {
     fs.writeFileSync(kept, content);
     return kept;
 }
+/** Ask Git which currently ignored files would become visible if each untracked rule file went away. */
+function protectiveIgnoreFiles(wt, outside, untracked, landedLogs) {
+    const keep = new Set();
+    const others = new Set(untracked);
+    const changedRules = outside.filter((rel) => path.posix.basename(rel) === ".gitignore");
+    const newRules = changedRules.filter((rel) => others.has(rel) && fs.lstatSync(path.join(wt, rel)).isFile());
+    if (newRules.length === 0)
+        return keep;
+    const head = gitRaw(wt, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...changedRules]);
+    if (!head.ok)
+        throw new Error(`could not list committed ignore rules: ${head.stderr}`);
+    const committed = new Set(head.stdout.toString().split("\0").filter(Boolean));
+    const candidates = newRules.filter((rel) => !committed.has(rel));
+    if (candidates.length === 0)
+        return keep;
+    const scopes = [...new Set(candidates.map((rel) => path.posix.dirname(rel)))];
+    const ignored = gitRaw(wt, [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        ...scopes,
+    ]);
+    if (!ignored.ok)
+        throw new Error(`could not list ignored paths: ${ignored.stderr}`);
+    const files = ignored.stdout
+        .toString()
+        .split("\0")
+        .filter((rel) => rel && !rel.endsWith("/"));
+    if (files.length === 0)
+        return keep;
+    // Git resolves a relative core.excludesFile from the worktree root. Running
+    // check-ignore in the shadow must still consult the same file.
+    const config = gitRaw(wt, ["config", "--null", "--path", "--get", "core.excludesFile"]);
+    if (!config.ok && config.status !== 1)
+        throw new Error(`could not read core.excludesFile: ${config.stderr}`);
+    const configured = config.stdout.toString().replace(/\0$/, "");
+    const overrides = [];
+    if (configured) {
+        const root = fs.realpathSync.native(wt);
+        // Keep Git's component order. Resolving ".." lexically can skip a symlink.
+        const file = path.isAbsolute(configured) ? configured : `${root}${path.sep}${configured}`;
+        const unsupported = `cannot verify a stable regular file for core.excludesFile: ${configured}`;
+        if (configured.split(/[/\\]/).includes("..") ||
+            !fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+            throw new Error(unsupported);
+        for (let part = path.resolve(file); part !== root && part !== path.dirname(part); part = path.dirname(part)) {
+            if (fs.lstatSync(part).isSymbolicLink())
+                throw new Error(unsupported);
+        }
+        const source = fs.realpathSync.native(file);
+        if (source.startsWith(root + path.sep)) {
+            for (const rel of [...outside, ...landedLogs]) {
+                const entry = path.join(root, rel);
+                const stat = fs.lstatSync(entry, { throwIfNoEntry: false });
+                if (!stat || stat.isSymbolicLink())
+                    continue;
+                const actual = fs.realpathSync.native(entry);
+                if (source === actual || source.startsWith(actual + path.sep))
+                    throw new Error("cleanup would change core.excludesFile while classifying ignore rules");
+            }
+        }
+        overrides.push("-c", `core.excludesFile=${source}`);
+    }
+    const gitDir = git(wt, ["rev-parse", "--absolute-git-dir"]);
+    if (!gitDir)
+        throw new Error("could not locate the git directory for ignore rules");
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ignore-"));
+    const shadow = path.join(scratch, "rules");
+    const env = {
+        GIT_DIR: gitDir,
+        GIT_WORK_TREE: shadow,
+        GIT_INDEX_FILE: path.join(scratch, "index"),
+    };
+    try {
+        fs.mkdirSync(shadow);
+        const changed = new Set(changedRules);
+        const eligible = new Set(candidates);
+        // Changed tracked rules return to HEAD; staged new ones leave with the patch.
+        if (committed.size > 0) {
+            const read = gitRaw(shadow, ["read-tree", "HEAD"], undefined, env);
+            if (!read.ok)
+                throw new Error(`could not read HEAD's ignore rules: ${read.stderr}`);
+            const rules = [...committed].filter((rel) => changed.has(rel));
+            const checkout = gitRaw(shadow, ["checkout-index", "-z", "--stdin"], rules.map((rel) => `${rel}\0`).join(""), env);
+            if (!checkout.ok)
+                throw new Error(`could not restore HEAD's ignore rules: ${checkout.stderr}`);
+        }
+        // Git keeps its info/exclude and global excludes. Only per-directory rules need a copy.
+        const dirs = new Set();
+        for (const rel of files) {
+            let dir = path.posix.dirname(rel);
+            while (!dirs.has(dir)) {
+                dirs.add(dir);
+                const rule = path.posix.join(dir, ".gitignore");
+                const source = path.join(wt, rule);
+                if ((!changed.has(rule) || eligible.has(rule)) &&
+                    fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {
+                    fs.mkdirSync(path.join(shadow, dir), { recursive: true });
+                    fs.copyFileSync(source, path.join(shadow, rule));
+                }
+                if (dir === ".")
+                    break;
+                dir = path.posix.dirname(dir);
+            }
+        }
+        const hidden = (scope) => {
+            // check-ignore rejects literal pathspec magic. ./ makes each stdin entry a pathname.
+            const checked = gitRaw(shadow, [
+                ...overrides,
+                "check-ignore",
+                "--no-index",
+                "--stdin",
+                "-z",
+                "--verbose",
+                "--non-matching",
+            ], scope.map((file) => `./${file}\0`).join(""), env, false);
+            if (!checked.ok && checked.status !== 1)
+                throw new Error(`could not check ignore rules: ${checked.stderr}`);
+            const fields = checked.stdout.toString().split("\0");
+            if (fields.length !== scope.length * 4 + 1)
+                throw new Error("incomplete git check-ignore output");
+            return scope.filter((_, i) => fields[i * 4] && !fields[i * 4 + 2]?.startsWith("!"));
+        };
+        const protectedPaths = hidden(files);
+        for (const rel of candidates) {
+            const rule = path.join(shadow, rel);
+            if (!fs.existsSync(rule))
+                continue;
+            const prefix = rel.slice(0, -".gitignore".length);
+            const scope = protectedPaths.filter((file) => file.startsWith(prefix));
+            fs.unlinkSync(rule);
+            if (scope.length > 0 && hidden(scope).length !== scope.length) {
+                fs.copyFileSync(path.join(wt, rel), rule);
+                keep.add(rel);
+            }
+        }
+        // If cleanup hides a selected rule, a failed carry cannot rediscover it on retry.
+        const concealed = keep.size > 0 && hidden([...keep])[0];
+        if (concealed)
+            throw new Error(`cleanup would hide the protective rule ${concealed} before the carry commit`);
+        return keep;
+    }
+    finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+}
 /**
  * Commit what an earlier run left uncommitted in a resumed worktree, so the
  * resume rebase can start: a failed ship's flush lands its record on dev and
  * leaves the worktree as it was, for whatever runs next. An untracked file in a
- * log folder of this feature that `onto` already holds is dropped first: dev's
+ * log folder of this feature that `onto` already holds is dropped after set-aside: dev's
  * copy, landed by that flush, wins, and a second copy would stop the rebase. One
  * whose content differs from `onto`'s is moved to the feature's outbox folder
  * (`dropped-logs/{time}/`), never deleted. The entries setup copies in are never
@@ -512,41 +1035,143 @@ function carryLeftovers(wt, o, log) {
     if (!hasLeftovers(wt))
         return null;
     const logs = new RegExp(`^docs/plans/[^/]+/logs/${o.fid.replace(/\./g, "\\.")}/`);
-    const dropped = (git(wt, ["ls-files", "--others", "--exclude-standard"]) ?? "")
-        .split("\n")
-        .filter((f) => logs.test(f) && runGit(wt, ["cat-file", "-e", `${o.onto}:${f}`]).ok);
-    const keepDir = droppedLogsDir(wt, o.fid);
-    for (const f of dropped) {
-        const file = path.join(wt, f);
-        if (fs.lstatSync(file).isSymbolicLink()) {
-            // Kept as the link itself, never followed: it may dangle or point at a folder.
-            const kept = path.join(keepDir, f);
-            fs.mkdirSync(path.dirname(kept), { recursive: true });
-            fs.symlinkSync(fs.readlinkSync(file), kept);
-            log(`moved ${f} to ${kept}: it is a symlink; ${o.onto}'s copy wins in the worktree`);
-        }
-        else if (git(wt, ["hash-object", "--", f]) !== git(wt, ["rev-parse", `${o.onto}:${f}`])) {
-            const kept = keepAside(keepDir, f, fs.readFileSync(file));
-            log(`moved ${f} to ${kept}: it differs from ${o.onto}'s copy, which wins in the worktree`);
-        }
-        fs.rmSync(file);
-    }
-    if (dropped.length > 0)
-        log(`dropped ${dropped.length} untracked log(s) ${o.onto} already holds: ${dropped.join(", ")}`);
-    if (!hasLeftovers(wt))
-        return { sha: null, dropped };
+    const dropped = [];
     const prior = fs.existsSync(o.statusFile) ? readRuns(o.statusFile).at(-1) : undefined;
     const what = prior === undefined
         ? "uncommitted work left in the worktree"
         : `the ${prior.status === "FAILED" ? "failed " : ""}${prior.workflow} record left uncommitted`;
-    addAllButCopied(wt);
-    const made = runGit(wt, ["commit", "-m", `chore(${o.fid}): carry ${what} bkit`]);
+    // The carry commit holds the run record and any rule needed to keep personal files ignored.
+    const excludes = copyExcludes(wt);
+    let listFailure = null;
+    const rawList = (args) => {
+        const r = runGit(wt, [...args, "--", ".", ...excludes]);
+        if (!r.ok)
+            listFailure ??= r.stderr || r.stdout || `git ${args[0]} failed`;
+        return r.stdout.split("\0").filter((x) => x !== "");
+    };
+    const untracked = rawList(["ls-files", "-z", "--others", "--exclude-standard"]);
+    const changed = [
+        ...new Set([
+            ...rawList([
+                "diff",
+                "-z",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=dirty",
+                "HEAD",
+            ]),
+            ...rawList([
+                "diff",
+                "--cached",
+                "-z",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "HEAD",
+            ]),
+            ...untracked,
+        ]),
+    ];
+    if (listFailure !== null) {
+        log(`could not list the edits an earlier run left in ${wt}: ${listFailure}`);
+        return {
+            sha: null,
+            dropped,
+            aside: [],
+            patch: null,
+            error: `could not list the edits an earlier run left: ${listFailure}`,
+        };
+    }
+    // A folder entry is a nested git repository: it is left in place and never blocks a rebase.
+    const folders = changed.filter((f) => f.endsWith("/"));
+    if (folders.length > 0)
+        log(`left ${folders.join(", ")} in place: a nested git repository is never set aside`);
+    changed.splice(0, changed.length, ...changed.filter((f) => !f.endsWith("/")));
+    const landedLogs = new Set(untracked.filter((f) => !f.endsWith("/") && logs.test(f) && runGit(wt, ["cat-file", "-e", `${o.onto}:${f}`]).ok));
+    const record = changed.filter((f) => isRunRecord(f, o.fid) && !landedLogs.has(f));
+    const outside = changed.filter((f) => !isRunRecord(f, o.fid));
+    let protective;
+    try {
+        protective = protectiveIgnoreFiles(wt, outside, untracked, landedLogs);
+    }
+    catch (e) {
+        return {
+            sha: null,
+            dropped,
+            aside: [],
+            patch: null,
+            error: `could not classify protective ignore files: ${e.message}`,
+        };
+    }
+    record.push(...protective);
+    const rest = outside.filter((f) => !protective.has(f));
+    let patch = null;
+    if (rest.length > 0) {
+        const saved = setAside(wt, rest, setAsideDir(wt, o.fid));
+        if ("error" in saved) {
+            log(`could not set aside the edits outside the run's record (set-aside): ${saved.error}`);
+            return {
+                sha: null,
+                dropped,
+                aside: saved.patch ? rest : [],
+                patch: saved.patch ?? null,
+                error: `could not set aside the edits outside the run's record: ${saved.error}`,
+            };
+        }
+        patch = saved.patch;
+        log(`set aside ${rest.join(", ")} in ${patch}. The patch starts with its recovery commands.`);
+    }
+    const keepDir = droppedLogsDir(wt, o.fid);
+    try {
+        for (const f of landedLogs) {
+            const file = path.join(wt, f);
+            if (fs.lstatSync(file).isSymbolicLink()) {
+                // Kept as the link itself, never followed: it may dangle or point at a folder.
+                const kept = path.join(keepDir, f);
+                fs.mkdirSync(path.dirname(kept), { recursive: true });
+                fs.symlinkSync(fs.readlinkSync(file), kept);
+                log(`moved ${f} to ${kept}: it is a symlink; ${o.onto}'s copy wins in the worktree`);
+            }
+            else if (git(wt, ["hash-object", "--", f]) !== git(wt, ["rev-parse", `${o.onto}:${f}`])) {
+                const kept = keepAside(keepDir, f, fs.readFileSync(file));
+                log(`moved ${f} to ${kept}: it differs from ${o.onto}'s copy, which wins in the worktree`);
+            }
+            fs.rmSync(file);
+            dropped.push(f);
+        }
+    }
+    catch (e) {
+        return {
+            sha: null,
+            dropped,
+            aside: rest,
+            patch,
+            error: `could not drop landed logs: ${e.message}`,
+        };
+    }
+    if (dropped.length > 0)
+        log(`dropped ${dropped.length} untracked log(s) ${o.onto} already holds: ${dropped.join(", ")}`);
+    if (record.length === 0)
+        return { sha: null, dropped, aside: rest, patch };
+    const staged = runGit(wt, ["--literal-pathspecs", "add", "-A", "--", ...record]);
+    if (!staged.ok) {
+        log(`could not stage what an earlier run left in ${wt}: ${staged.stderr || staged.stdout}`);
+        return { sha: null, dropped, aside: rest, patch };
+    }
+    const made = runGit(wt, [
+        "--literal-pathspecs",
+        "commit",
+        "-m",
+        `chore(${o.fid}): carry ${what} bkit`,
+        "--",
+        ...record,
+    ]);
     if (!made.ok) {
         log(`could not commit what an earlier run left in ${wt}: ${made.stderr || made.stdout}`);
-        return { sha: null, dropped };
+        return { sha: null, dropped, aside: rest, patch };
     }
     log(`committed ${what} before the resume rebase`);
-    return { sha: git(wt, ["rev-parse", "HEAD"]), dropped };
+    return { sha: git(wt, ["rev-parse", "HEAD"]), dropped, aside: rest, patch };
 }
 // ---------------------------------------------------------------------------
 // Copy and install
@@ -1029,8 +1654,10 @@ export const worktreesCommand = {
                 logDir: "docs/plans/{month}/logs/{fid} under worktreePath (created)",
                 baseRef: "dev when local dev is a fast-forward of origin/dev (unpushed commits), else origin/dev",
                 baseSha: "git merge-base baseRef HEAD at worktreePath, or null",
-                carriedSha: "resume: the commit holding what an earlier run left uncommitted (a failed ship's record), made before the rebase; else null",
-                carriedDropped: "resume: untracked logs of this feature dropped because baseRef already holds them (dev's copy wins); one whose content differs is first moved to the feature's outbox folder (dropped-logs/), named in the log",
+                carriedSha: "resume: the commit holding the earlier run's remaining record and untracked .gitignore files needed to keep existing files ignored, or null",
+                carriedDropped: "resume: untracked feature logs dropped after set-aside because baseRef already holds them. Differing copies and symbolic links are saved under dropped-logs/ in the feature's outbox",
+                carriedAside: "resume: paths saved in asidePatch, including any whose cleanup stopped partway. Empty when there is no recovery patch to report",
+                asidePatch: "resume: the verified patch at .git/bkit-outbox/{fid}/set-aside/{time}/leftovers.patch, also reported when cleanup stops with exit 9, or null. Its header gives the base commit and recovery commands",
                 copied: "worktree copy entries copied from the main checkout",
                 copyMissing: "worktree copy entries absent from the main checkout",
                 bkitEnv: "bkit's own .bkit/.env: linked to the main checkout's copy, or copied where a symlink is refused (a copy bkit made is refreshed on the next setup); unchanged when already linked, differs when a differing file was left to read, none when the main checkout holds none, failed when neither the link nor the copy could be written, null in adopt mode",
@@ -1135,7 +1762,20 @@ export const worktreesCommand = {
                     if (fs.existsSync(wtDir)) {
                         // A plain directory there would resolve to the main checkout's repo,
                         // and the rebase below would rewrite the main checkout's branch.
-                        if (real(git(wtDir, ["rev-parse", "--show-toplevel"]) ?? "") !== real(wtDir)) {
+                        const gitDir = git(wtDir, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+                        const common = git(wtDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+                        const rootCommon = git(root, [
+                            "rev-parse",
+                            "--path-format=absolute",
+                            "--git-common-dir",
+                        ]);
+                        if (fs.lstatSync(wtDir).isSymbolicLink() ||
+                            real(git(wtDir, ["rev-parse", "--show-toplevel"]) ?? "") !== real(wtDir) ||
+                            !gitDir ||
+                            !common ||
+                            !rootCommon ||
+                            real(gitDir) === real(common) ||
+                            real(common) !== real(rootCommon)) {
                             throw new CommandError(EXIT_NOT_A_WORKTREE, `${wtDir} is not a registered git worktree`);
                         }
                         if (workflow === "debug" &&
@@ -1229,16 +1869,24 @@ export const worktreesCommand = {
                         const onto = worktreeBase(wt, workflow, ctx.log);
                         const statusFile = path.join(logDir, "status.jsonl");
                         carried = carryLeftovers(wt, { fid, onto, statusFile }, ctx.log);
+                        // Untracked leftovers alone won't block a rebase after a set-aside failure.
+                        if (carried?.error !== undefined) {
+                            failure = { conflict: false, detail: carried.error, onto };
+                        }
+                    }
+                    if (!failure && !rebaseInProgress(wt) && workflow !== "debug") {
+                        const onto = worktreeBase(wt, workflow, ctx.log);
+                        const statusFile = path.join(logDir, "status.jsonl");
                         // Journal rows a hook appended after the carry commit go aside by hand and
                         // back after the rebase, never through `--autostash`: a dev that appended to
                         // the same file makes the autostash pop conflict, and git still exits 0.
-                        const journal = hasLeftovers(wt) ? journalRowsAppended(wt, statusFile) : null;
+                        const journal = hasLeftovers(wt, true) ? journalRowsAppended(wt, statusFile) : null;
                         for (const [rel, a] of journal ?? [])
                             fs.writeFileSync(path.join(wt, rel), a.committed);
                         // A tracked copy entry setup copied over (a committed placeholder `.env`) is
                         // never committed, so the rebase sets it aside and puts it back. Only when
                         // nothing else is left: a refused carry commit still stops the rebase.
-                        const aside = hasLeftovers(wt) ? [] : ["--autostash"];
+                        const aside = hasLeftovers(wt, true) ? [] : ["--autostash"];
                         const before = git(wt, ["rev-parse", "HEAD"]);
                         const rb = runGit(wt, ["rebase", "--rebase-merges", ...aside, onto]);
                         const unput = journal === null ? "" : putJournalRowsBack(wt, journal);
@@ -1307,6 +1955,8 @@ export const worktreesCommand = {
                     baseSha: git(wt, ["merge-base", baseRef, "HEAD"]),
                     carriedSha: carried?.sha ?? null,
                     carriedDropped: carried?.dropped ?? [],
+                    carriedAside: carried?.aside ?? [],
+                    asidePatch: carried?.patch ?? null,
                     copied,
                     copyMissing,
                     bkitEnv,
