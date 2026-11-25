@@ -1,0 +1,10 @@
+{"type":"workflow-started","workflow":"plan","at":"2026-11-25T05:20:31Z","parentSha":"97a350fd6c2b006ba2491395459a1516cfa740dc","progress":"240ad663b77131846828005aa7dc29d9bba88777521d807c860ff261c0f8d6ca"}
+{"type":"engine-call","workflow":"plan","at":"2026-11-25T05:20:41Z","noun":"runtime","verb":"row","flags":["workflow","base-sha","file"]}
+{"type":"runtime-resolved","workflow":"plan","at":"2026-11-25T05:20:41Z","runtime":"LOCAL","runtimeWorktrees":true,"runtimeDevPushes":true,"runtimeGithubCli":true,"runtimeGithubCliExit":0,"runtimeGithubCliErr":"","baseSha":"97a350fd6c2b006ba2491395459a1516cfa740dc"}
+{"type":"engine-call","workflow":"plan","at":"2026-11-25T05:20:52Z","noun":"runtime","verb":"assert","flags":["file","workflow"]}
+{"type":"engine-call","workflow":"plan","at":"2026-11-25T05:20:56Z","noun":"workflows","verb":"input","flags":["workflow","fid","run","file","prompt-file","description-file","comments-file"]}
+{"type":"engine-call","workflow":"plan","at":"2026-11-25T05:21:20Z","noun":"steps","verb":"done","flags":["file","workflow","step","commit"]}
+{"type":"step-done","workflow":"plan","step":"plan-start-workflow","status":"DONE","at":"2026-11-25T05:21:20Z","parentSha":"97a350fd6c2b006ba2491395459a1516cfa740dc","artifacts":[],"uncommitted":true}
+{"type":"engine-call","workflow":"plan","at":"2026-11-25T05:21:26Z","noun":"steps","verb":"finish","flags":["file","workflow","step","artifact","link-ref","message","number","post","title"]}
+{"type":"engine-action","action":"comment","key":"plan/1/plan-worktree-setup/-/-/comment","hash":"9baa98109253eca945b6695381dc12a909f54ddd754eed9160d1ecfaa7940dd9","ref":"https://github.com/cbartens/bkit/issues/1079#issuecomment-7153663325","at":"2026-11-25T05:21:28Z"}
+{"type":"step-done","workflow":"plan","step":"plan-worktree-setup","status":"DONE","at":"2026-11-25T05:21:28Z","parentSha":"97a350fd6c2b006ba2491395459a1516cfa740dc","artifacts":["docs/plans/202611/logs/1079-feature-ship-opt/plan-input-1.md"]}
