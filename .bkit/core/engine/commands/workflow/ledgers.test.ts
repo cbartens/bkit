@@ -2657,6 +2657,48 @@ describe("bkit ledgers query", () => {
     expect(res.json.rows).toEqual([{ key: "701-old", summary: "old" }]);
   });
 
+  it("query --brief lists a row that has no summary by the start of its description, never blank", async () => {
+    const r = repo();
+    const row = (key: string, ts: number, fields: Record<string, unknown>) =>
+      JSON.stringify({
+        schema: 3,
+        ts,
+        kind: "deferral",
+        key,
+        repo: "o/r",
+        status: "OPEN",
+        ...fields,
+      });
+    const long = `${"The retry path drops the lock. ".repeat(8)}end`;
+    put(
+      r,
+      "docs/deferrals.jsonl",
+      `${[
+        row("702-short", 1001, { description: "  The sweep skips renamed files.  " }),
+        row("703-long", 1002, { description: long }),
+        row("704-blank-summary", 1003, { summary: "  ", description: "Blank summary." }),
+        row("705-both", 1004, { summary: "kept", description: "not shown" }),
+        row("706-neither", 1005, {}),
+      ].join("\n")}\n`,
+    );
+    const res = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=deferrals",
+      "--status=OPEN",
+      "--brief",
+    ]);
+    expect(res.code).toBe(0);
+    expect(long.length).toBeGreaterThan(200);
+    expect(res.json.rows).toEqual([
+      { key: "702-short", status: "OPEN", summary: "The sweep skips renamed files." },
+      { key: "703-long", status: "OPEN", summary: `${long.slice(0, 200)}…` },
+      { key: "704-blank-summary", status: "OPEN", summary: "Blank summary." },
+      { key: "705-both", status: "OPEN", summary: "kept" },
+      { key: "706-neither", status: "OPEN" },
+    ]);
+  });
+
   it("query --status=OPEN returns a deferral winner that has no status, printed as stored", async () => {
     const r = repo();
     const stored = JSON.stringify({

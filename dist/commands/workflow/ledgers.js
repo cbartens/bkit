@@ -838,7 +838,7 @@ export const ledgersCommand = {
                 {
                     name: "brief",
                     type: "boolean",
-                    help: "print each row as its key, status and summary only; read one whole row with --key",
+                    help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description; read one whole row with --key",
                 },
                 {
                     name: "limit",
@@ -854,7 +854,7 @@ export const ledgersCommand = {
             output: {
                 ledger: "the ledger read",
                 file: "its path, relative to --root",
-                rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries",
+                rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
                 nextCursor: "pass as --cursor for the next page, or null on the last page",
                 snapshot: "digest of the bytes read; every page of one scan shares it",
                 total: "winners that pass the filter, across all pages",
@@ -1780,11 +1780,29 @@ function decodeCursor(text) {
         ? { s: v["s"], f: v["f"], o: v["o"] }
         : null;
 }
-const BRIEF_FIELDS = ["key", "status", "summary"];
-/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole. */
+/** How much of a description stands in for a missing summary in the `--brief` listing. */
+const BRIEF_DESCRIPTION_CHARS = 200;
+const filled = (value) => value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
+/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
+ * A row with no summary lists the start of its description, so every ledger lists every row by its text. */
 function briefRow(row) {
     const stored = (row ?? {});
-    return Object.fromEntries(BRIEF_FIELDS.filter((f) => stored[f] !== undefined).map((f) => [f, stored[f]]));
+    const brief = {};
+    for (const field of ["key", "status"]) {
+        if (stored[field] !== undefined)
+            brief[field] = stored[field];
+    }
+    if (filled(stored.summary)) {
+        brief.summary = stored.summary;
+    }
+    else if (typeof stored.description === "string" && filled(stored.description)) {
+        const text = [...stored.description.trim()];
+        brief.summary =
+            text.length > BRIEF_DESCRIPTION_CHARS
+                ? `${text.slice(0, BRIEF_DESCRIPTION_CHARS).join("")}…`
+                : text.join("");
+    }
+    return brief;
 }
 function query(ctx) {
     const root = rootOf(ctx);
