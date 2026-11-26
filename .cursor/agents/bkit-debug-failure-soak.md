@@ -61,7 +61,7 @@ tools:
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Leave the log section empty.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/testing.md` when it is present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
 4. Decide the single next step from the accumulated context:
    - **If** the cause is unknown → instrument the suspected surface: add `[DEBUG-OBSERVE]` logging, with no behaviour change.
    - **Else**:

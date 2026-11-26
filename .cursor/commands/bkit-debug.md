@@ -503,7 +503,6 @@ Debug Feature — Autonomous diagnosis and remediation
    Read: `{CI_SELECTION_FILE}`, `docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md`, the current-generation `context-*` artifacts recorded in Step 4.
    Update: Test files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-reproduce-{NORMAL_ATTEMPT}.md`.
-   Project documents: a debug run has no plan, so the subagents read the `.agents/docs.md` index and consult `docs/testing.md` for the test tiers and `docs/noise.md` for registered signal downgrades (also `docs/observability.md` or `docs/architecture.md` when they are present and relevant to the failure). A missing index or a missing, empty or starter-only document is a warning: continue from repository evidence, and record the gap in `## Documentation Warnings`. A handover keeps the unresolved warnings.
 2. Finish — commits the test:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-failure-reproduce --field=ciGeneration={CI_GENERATION} --attempt-of=debug-run-tests:current --agent=bkit-debug-failure-reproduce --artifact="docs/plans/{YYYYMM}/logs/{FID}/debug-failure-reproduce-<attempt>.md" --message="test({FID}): reproduce reported failure" --number=5 --post --title="Failure Reproduce"

@@ -488,7 +488,7 @@ Prose never substitutes for token scope.
 
 ## Documentation Consultation Coverage
 
-Every shipped prompt and audit template was reviewed for the project documents it should consult, with the same fields and outcomes as the workflow catalog (`workflows.md` § Documentation Consultation Coverage). Prompts share one load clause: read the `.agents/docs.md` index, load the listed documents, and warn and continue when the index or a document is missing, empty or still the starter. Prompts that produce gap reports write one `jsonl` record per gap under `## Documentation Warnings` with `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action`; the workflow summary merges them. Audit templates are consulted through `bkit-audit-generate` step 4 unless a row says otherwise.
+Every shipped prompt and audit template was reviewed for the project documents it should consult, with the same fields and outcomes as the workflow catalog (`workflows.md` § Documentation Consultation Coverage). Prompts share one load clause: read the `.agents/docs.md` index, load the documents its phase columns mark plus those the task touches, and warn and continue when the index or a document is missing, empty or still the starter. A prompt names a document in its own text only where the index does not force the read for that agent and its output depends on it. Prompts that produce gap reports write one `jsonl` record per gap under `## Documentation Warnings` with `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action`; the workflow summary merges them. Audit templates are consulted through `bkit-audit-generate` step 4 unless a row says otherwise.
 
 <!-- prettier-ignore -->
 | Source | Recommended documents | Outcome | Applicability and reason |
@@ -506,7 +506,7 @@ Every shipped prompt and audit template was reviewed for the project documents i
 | `.bkit/core/prompts/bkit-debug-abort-handover.md` | n/a | not-applicable | Writes the handover from run artifacts and keeps their warnings; it consults no document. |
 | `.bkit/core/prompts/bkit-debug-failure-diagnose.md` | `docs/testing.md`, `docs/noise.md` | added | Diagnosis checks registered signal downgrades and test tiers before judging a failure. |
 | `.bkit/core/prompts/bkit-debug-failure-remediate.md` | `docs/testing.md` | added | Remediation follows the testing document when present. |
-| `.bkit/core/prompts/bkit-debug-failure-reproduce.md` | `docs/testing.md` | retained | Already cites the testing document with warn-and-continue. |
+| `.bkit/core/prompts/bkit-debug-failure-reproduce.md` | `docs/testing.md` | retained | Reproduction follows the tier rules in the testing document when present. |
 | `.bkit/core/prompts/bkit-debug-failure-soak.md` | `docs/testing.md` | added | Soak runs follow the tier rules in the testing document when present. |
 | `.bkit/core/prompts/bkit-design-brainstorm-ideate-1.md` | `docs/architecture.md`, `docs/technology.md` | added | Pragmatic lens starts from existing topology and stack choices. |
 | `.bkit/core/prompts/bkit-design-brainstorm-ideate-2.md` | `docs/architecture.md`, `docs/technology.md` | added | Trade-off lens starts from existing topology and stack choices. |

@@ -3508,7 +3508,7 @@ Read `.agents/docs.md` → load docs for workflow / step / task{{focus?}}; skip 
 - prompt: where-used
 - audit: where-used
 - tags: review-docs-first
-- carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-update-docs`, `bkit-utility-update-documentation`; audit `bkit-audit-adoption`, `bkit-audit-documentation`
+- carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-update-docs`, `bkit-utility-update-documentation`; audit `bkit-audit-adoption`, `bkit-audit-documentation`
 
 ```text
 Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
@@ -3533,6 +3533,16 @@ Write each gap as one JSON object per line in a fenced `jsonl` block under `## D
 ```retired
 **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip the topic silently
 If the index or a listed doc is missing, empty or still the starter, warn and continue; never skip it silently
+```
+
+### doc-always-assess
+
+- prompt: where-used
+- tags: review-docs-first
+- carriers: prompt `bkit-build-plan-convert`, `bkit-plan-generate`; plan-template all
+
+```text
+Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`
 ```
 
 ### doc-no-clean-sync

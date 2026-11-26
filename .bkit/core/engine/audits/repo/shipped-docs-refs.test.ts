@@ -15,6 +15,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
+import { type ProjectDocTopic, projectDocRow } from "../../install/project-docs";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
@@ -308,9 +309,8 @@ const REQUIRED_NAMED: Record<string, string[]> = {
     "docs/observability.md",
     "docs/deployments.md",
   ],
-  ".bkit/core/workflows/bkit-design.md": ["docs/architecture.md"],
-  ".bkit/core/workflows/bkit-debug.md": ["docs/testing.md", "docs/noise.md"],
-  ".bkit/core/prompts/bkit-audit-generate.md": ["docs/architecture.md"],
+  ".bkit/core/prompts/bkit-debug-failure-diagnose.md": ["docs/noise.md"],
+  ".bkit/core/prompts/bkit-design-review-2.md": ["docs/observability.md", "docs/deployments.md"],
 };
 
 function missingNamedRefs(): string[] {
@@ -318,6 +318,26 @@ function missingNamedRefs(): string[] {
     const text = readRepo(rel);
     return refs.filter((r) => !text.includes(r)).map((r) => `${rel}: no reference to ${r}`);
   });
+}
+
+/** Index phase columns, in the order `projectDocRow` writes them. */
+const PHASES = ["Design", "Plan", "Build", "Debug", "Ship"] as const;
+
+/** Topics the index must mark always-read per phase, because that phase's prompts name no document for them. */
+const INDEX_ALWAYS_READ: Record<(typeof PHASES)[number], ProjectDocTopic[]> = {
+  Design: ["architecture", "technology", "security"],
+  Plan: ["architecture", "technology", "security", "testing"],
+  Build: ["architecture", "security", "testing"],
+  Debug: ["testing"],
+  Ship: [],
+};
+
+function indexMarkProblems(): string[] {
+  return PHASES.flatMap((phase, i) =>
+    INDEX_ALWAYS_READ[phase]
+      .filter((topic) => projectDocRow(topic).split("|")[i + 2].trim() !== "●")
+      .map((topic) => `docs/${topic}.md is not always-read in ${phase}`),
+  );
 }
 
 describe("documentation responsibility inventory", () => {
@@ -336,6 +356,11 @@ describe("documentation responsibility inventory", () => {
     expect(coverageProblems(".bkit/core/.bkit/prompts.md", PROMPT_SOURCES)).toEqual([]);
     expect(missingNamedRefs()).toEqual([]);
   });
+
+  it("the index forces the documents that prompts leave unnamed", () => {
+    expect(projectDocRow("noise").split("|")[5].trim()).toBe("●");
+    expect(indexMarkProblems()).toEqual([]);
+  });
 });
 
 /** Prompts and templates that produce a report with documentation gaps. */
@@ -344,6 +369,7 @@ const WARNING_PRODUCERS = [
   ".bkit/core/prompts/bkit-build-plan-convert.md",
   ".bkit/core/prompts/bkit-plan-update.md",
   ".bkit/core/prompts/bkit-audit-generate.md",
+  ".bkit/core/prompts/bkit-design-generate.md",
   ".bkit/core/prompts/bkit-utility-update-documentation.md",
   ".bkit/core/prompts/bkit-ship-update-docs.md",
   ".bkit/core/docs/templates/bkit-audit-documentation.md",

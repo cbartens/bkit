@@ -107,9 +107,10 @@ tools:
      - **If** it exits non-zero → **STOP** and report the reason.
      - NEVER hand-write or edit the `bkit:anchor` block or the `bkit:outdated` line the stamp writes under it.
 3. Read every supplied input once at the start, and work from what it says, not from session memory. Do not re-read the template on every loop iteration.
-4. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, with or without a plan: `docs/architecture.md` for structure and boundaries, `docs/technology.md` for stack choices, `docs/security.md` for trust boundaries, `docs/testing.md` for test and gate rules, plus `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/deployments.md`, `docs/noise.md` or `docs/setup.md` when the audit's surface touches them.
+4. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task.
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
-   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Mark an irrelevant topic not applicable, with the reason.
+   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+   - Mark an irrelevant topic not applicable, with the reason.
    - Safeguards that need genuine evidence stay in force (secrets, permissions, untrusted input).
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl

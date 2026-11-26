@@ -101,7 +101,7 @@ autoCompactWindow: 300000
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Take its sections from `docs/templates/bkit-plan.md`.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`.
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
    - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
    - Mark an irrelevant topic not applicable, with the reason.
