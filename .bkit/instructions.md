@@ -2951,6 +2951,10 @@ Continue from the interrupted sub-step only after the retry is verified.
 - carriers: workflow all
 
 ```text
+**Bounded correction:** **If** bkit prints effects = none and correctable = true (a guaranteed no-write rejection checked by the engine fill) → correct only the named error with `--correction-of=<rejected --operation>` and a fresh `--operation`. Allow at most two corrected retries per printed `scope`, with free replay of a counted operation. Resume the same sub-step only after `correction.verified`. **If** effects = uncertain → reconcile with the original `--operation` before correcting. A stricter command-specific route or limit wins.
+```
+
+```retired
 **Bounded correction:** **If** a bkit command fails with a structured error that declares effects = none and correctable = true (a guaranteed no-write rejection, checked by the engine fill before any write) → correct only what the error names, and retry with `--correction-of=<the rejected --operation>` and a fresh `--operation`. Allow at most two corrected retries per printed `scope`; a replay of a counted operation spends nothing. After a verified retry (`correction.verified`) resume the same sub-step. **If** the error reports uncertain effects → reconcile first by re-running the original `--operation`, and make no corrected candidate until that settles. A stricter command-specific route or limit wins over this allowance.
 ```
 

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   CommandError,
+  CorrectionExhausted,
   EXIT,
   INVOCATION_FLAG,
   NoWriteRejection,
@@ -1038,19 +1039,86 @@ describe("bounded correction eligibility", () => {
     },
   });
 
-  async function fail(make: () => Error, journal?: Parameters<typeof runCommand>[2]["journal"]) {
+  async function fail(
+    make: () => Error,
+    journal?: Parameters<typeof runCommand>[2]["journal"],
+    json = true,
+  ) {
     const out: string[] = [];
     const err: string[] = [];
-    const code = await runCommand(["probe", "go", "--json"], [verbThrowing(make)], {
-      classicVerbs: new Set(),
-      cwd: os.tmpdir(),
-      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
-      ...(journal === undefined ? {} : { journal }),
-    });
+    const code = await runCommand(
+      ["probe", "go", ...(json ? ["--json"] : [])],
+      [verbThrowing(make)],
+      {
+        classicVerbs: new Set(),
+        cwd: os.tmpdir(),
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+        ...(journal === undefined ? {} : { journal }),
+      },
+    );
     return { code, out: out.join(""), err: err.join("") };
   }
 
   const errorOf = (out: string) => (JSON.parse(out) as { error: Record<string, unknown> }).error;
+
+  it("prints declared correction metadata in ordinary output without changing refusal controls", async () => {
+    const scope = "ledgers-append:failures";
+    const cases = [
+      {
+        make: () => new NoWriteRejection(8, "row 2 has no summary", { scope, substep: "append" }),
+        error: {
+          code: 8,
+          message: "row 2 has no summary",
+          effects: "none",
+          correctable: true,
+          scope,
+          substep: "append",
+        },
+      },
+      {
+        make: () => new CorrectionExhausted(EXIT.NO, "correction budget spent", scope),
+        error: {
+          code: EXIT.NO,
+          message: "correction budget spent",
+          effects: "none",
+          correctable: false,
+          exhausted: true,
+          scope,
+        },
+      },
+      {
+        make: () => new UncertainEffect(EXIT.NO, "append response lost"),
+        error: {
+          code: EXIT.NO,
+          message: "append response lost",
+          effects: "uncertain",
+          correctable: false,
+        },
+      },
+    ];
+    for (const { make, error } of cases) {
+      const ordinary = await fail(make, undefined, false);
+      const structured = await fail(make);
+      expect(ordinary.code).toBe(error.code);
+      expect(ordinary.err).toBe(`[bkit-probe] ${error.message}\n`);
+      expect(parseText(ordinary.out)).toEqual({ error });
+      expect(structured.code).toBe(error.code);
+      expect(structured.err).toBe(ordinary.err);
+      expect(JSON.parse(structured.out)).toEqual({ error });
+    }
+
+    for (const code of [EXIT.USAGE, EXIT.NEEDS_HUMAN]) {
+      const make = () => new CommandError(code, "refused");
+      const ordinary = await fail(make, undefined, false);
+      const structured = await fail(make);
+      expect(ordinary.code).toBe(code);
+      expect(structured.code).toBe(code);
+      expect(ordinary.err).toBe("[bkit-probe] refused\n");
+      expect(structured.err).toBe(ordinary.err);
+      expect(ordinary.out).toBe("");
+      expect(structured.out).toBe("");
+    }
+  });
 
   it("exposes no-write correction eligibility only for declared pre-effect validation", async () => {
     // Declared pre-effect validation: the structured error says nothing was written and a correction may follow.

@@ -100,7 +100,7 @@ export class CorrectionExhausted extends CommandError {
   }
 }
 
-/** The structured `--json` error for the declared classes; every other error prints none. */
+/** Declared error metadata for text and JSON output; every other error prints none. */
 function structuredError(err: CommandError): Record<string, unknown> | null {
   if (err instanceof CorrectionExhausted) {
     return {
@@ -985,8 +985,11 @@ export async function runCommand(
   } catch (err) {
     if (!(err instanceof CommandError)) throw err;
     io.stderr(`${tag} ${err.message}\n`);
-    const structured = ctx.json ? structuredError(err) : null;
-    if (structured !== null) io.stdout(`${JSON.stringify({ error: structured })}\n`);
+    const structured = structuredError(err);
+    if (structured !== null) {
+      const output = { error: structured };
+      io.stdout(ctx.json ? `${JSON.stringify(output)}\n` : renderText(output));
+    }
     outcome = err.code;
     return err.code;
   } finally {

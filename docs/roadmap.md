@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-11-26T10:47:57Z)_
+_(refreshed 2026-11-26T13:32:00Z)_
 
 ### Design
 
@@ -58,6 +58,7 @@ _(refreshed 2026-11-26T10:47:57Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1008-plan-design-owner | 1008-plan-design-owner | 1795009591204 |
+| 1016-three-prompt-engine | 1016-three-prompt-engine | 1795699920268 |
 | 1018-subagent-commits-makes | 1018-subagent-commits-makes | 1794994522115 |
 | 1020-two-small-check | 1020-two-small-check | 1794962637613 |
 | 1028-gate-fails-workflow | 1028-gate-fails-workflow | 1794967440896 |

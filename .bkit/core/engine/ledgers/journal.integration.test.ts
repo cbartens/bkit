@@ -22,6 +22,7 @@ import {
 } from "../commands/lib";
 import { ledgerOperationsFile, pendingLedgerIntents } from "./status";
 import { COMMANDS } from "../commands/registry";
+import { parseText } from "../shared/text";
 import { branchesCommand } from "../commands/workflow/branches";
 import {
   appendLedgerRows,
@@ -1444,6 +1445,61 @@ describe("bounded correction on real ledgers", () => {
     const file = path.join(worktree, "docs", `${name}.jsonl`);
     return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
   };
+
+  it("exposes a real ledger rejection scope in ordinary output and preserves JSON and generic refusals", async () => {
+    const id = await issue(worktree, ["--agent=bkit-build-plan-tests"]);
+    const file = path.join(main, "rows-ordinary-rejection.json");
+    fs.writeFileSync(file, JSON.stringify([invalidRow()]));
+    const args = [
+      "ledgers",
+      "append",
+      `--root=${worktree}`,
+      "--ledger=knowledge",
+      `--rows=${file}`,
+      `--invocation=${id}`,
+      "--operation=ordinary-rejection",
+    ];
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand(args, [ledgersCommand], {
+      classicVerbs: new Set(),
+      cwd: worktree,
+      io: { stdout: (text) => out.push(text), stderr: (text) => err.push(text) },
+    });
+    const structured = await append(id, [invalidRow()], "knowledge", "--operation=json-rejection");
+    expect(code).toBe(8);
+    expect(structured.code).toBe(8);
+    expect(parseText(out.join(""))).toEqual(structured.json);
+    expect(structured.json!["error"]).toMatchObject({
+      code: 8,
+      effects: "none",
+      correctable: true,
+      substep: "append",
+      scope: expect.stringContaining("ledgers-append:knowledge:"),
+    });
+    expect(err.join("")).toBe(structured.err);
+    expect(err.join("")).toContain("BOGUS");
+    expect(ledgerBytes("knowledge")).toBe("");
+    expect(corrections()).toHaveLength(2);
+
+    fs.writeFileSync(file, "[null]");
+    const genericOut: string[] = [];
+    const genericErr: string[] = [];
+    const generic = await runCommand(
+      ["ledgers", "append", `--root=${worktree}`, "--ledger=knowledge", `--rows=${file}`],
+      [ledgersCommand],
+      {
+        classicVerbs: new Set(),
+        cwd: worktree,
+        io: { stdout: (text) => genericOut.push(text), stderr: (text) => genericErr.push(text) },
+      },
+    );
+    expect(generic).toBe(8);
+    expect(genericOut.join("")).toBe("");
+    expect(genericErr.join("")).toBe("[bkit-ledgers] row 1: not a JSON object\n");
+    expect(ledgerBytes("knowledge")).toBe("");
+    expect(corrections()).toHaveLength(2);
+  });
 
   it("resumes corrected substep and blocks exhausted unauthorized or uncertain effects", async () => {
     const first = await issue(worktree, ["--agent=bkit-build-plan-tests"]);
