@@ -425,6 +425,9 @@ async function main(argv) {
     requireFolders(ctx);
     const { out } = problems(root, recordPath, ctx);
     if (out.length > 0) {
+      out.push(
+        "Check that each edited workflow or prompt follows the applicable rules in .bkit/authoring.md.",
+      );
       console.error(`[bkit:text:ceiling] FAIL\n${out.join("\n")}`);
       process.exit(1);
     }

@@ -180,6 +180,7 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toContain("12");
     expect(r.out).toMatch(/\b8\b/);
     expect(r.out).toMatch(/a\.md|b\.md/);
+    expect(r.out).toContain(".bkit/authoring.md");
     expect(r.out).not.toContain('raise --reason "<why>"');
     expect(r.out).toContain("pnpm bkit:text:ceiling raise --reason");
     expect(r.out.toLowerCase()).toContain("only the owner");
@@ -197,6 +198,7 @@ describe("bkit-text-ceiling check", () => {
     const r = run(["check"], fx);
     expect(r.status).toBe(1);
     expect(r.out).toContain("pnpm bkit:text:ceiling lower");
+    expect(r.out).toContain(".bkit/authoring.md");
   });
 
   it("names only the files that grew since the record's last commit", () => {
@@ -862,6 +864,6 @@ describe("bkit-text-ceiling on the real repo", () => {
   it("bkit's own workflow and prompt folders sit exactly at the committed ceilings", () => {
     const r = spawnSync("node", [SCRIPT, "check"], { encoding: "utf-8", cwd: path.resolve(".") });
     expect(`${r.stdout}${r.stderr}`).not.toContain("raise --reason");
-    expect(r.status).toBe(0);
+    expect(r.status, r.stderr).toBe(0);
   });
 });
