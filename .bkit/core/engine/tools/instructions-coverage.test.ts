@@ -178,14 +178,14 @@ describe("checkCoverage", () => {
   });
 
   it("a fit tag naming no rule or clause fails", () => {
-    const fit = (target: string): string =>
+    const storeWithFitTag = (target: string): string =>
       STORE_MD.replace(
         "Keep the local line.",
         `[fit \`${target}\` 0.70; keep: says something else] Keep the local line.`,
       );
-    expect(checkCoverage(fit("order"), FILES)).toEqual([]);
-    expect(checkCoverage(fit("rule"), FILES)).toEqual([]);
-    expect(checkCoverage(fit("gone"), FILES)).toContain(
+    expect(checkCoverage(storeWithFitTag("order"), FILES)).toEqual([]);
+    expect(checkCoverage(storeWithFitTag("rule"), FILES)).toEqual([]);
+    expect(checkCoverage(storeWithFitTag("gone"), FILES)).toContain(
       ".bkit/core/prompts/p-one.md: fit `gone` 0.70 names no rule or clause: Keep the local line.",
     );
   });
