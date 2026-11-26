@@ -103,7 +103,7 @@ description: "Plan Feature — Autonomous plan generation"
    "{BKIT}" workflows handover --post --workflow=plan --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
    ```
    Route:
-   - **If** exit 80 → open PR on `{BRANCH}` via `list_pull_requests` → re-run with `--open-pr={number}` or `--open-pr=none`.
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
    - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 4.
 4. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `plan-summary.md` content verbatim.<!-- bkit:tracker true start --> Line 1 of the final message = the no-issue warning, when one was emitted.<!-- bkit:tracker true end -->
 

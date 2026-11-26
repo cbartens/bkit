@@ -129,7 +129,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
    ```
    Route:
-   - **If** exit 80 → open PR on `{BRANCH}` via `list_pull_requests` → re-run with `--open-pr={number}` or `--open-pr=none`.
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
    - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6.
 6. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `debug-summary.md` content verbatim.<!-- bkit:tracker true start --> Line 1 of the final message = the no-issue warning, when one was emitted.<!-- bkit:tracker true end -->
 
@@ -282,7 +282,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Decide `PUSH_MODE`:
    - **If** exit 0 → hold `number` as `PR_NUMBER` → `PUSH_MODE` = PR.
    - **If** exit 1 → `PUSH_MODE` = LOCAL.
-   - **If** exit 80 → `list_pull_requests` (head `{BRANCH}`, state open):
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open):
      - **If** it finds a PR → hold its number as `PR_NUMBER` → `PUSH_MODE` = PR.
      - **Else** → `PUSH_MODE` = LOCAL.
    - **Else** → **Failure Path**.
@@ -740,7 +740,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Decide `PR_OPEN`:
    - **If** exit 0 → `{PR_OPEN}` = 1 and `PUSH_MODE` = PR. Hold `number` as `PR_NUMBER` and `url` as `PR_URL`.
    - **If** exit 1 → `{PR_OPEN}` = 0, `PUSH_MODE` = LOCAL.
-   - **If** exit 80 → `list_pull_requests` (head `{BRANCH}`, state open):
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open):
      - **If** it finds a PR → `{PR_OPEN}` = 1 and `PUSH_MODE` = PR, with its `number` / `url`.
      - **Else** → `{PR_OPEN}` = 0 and `PUSH_MODE` = LOCAL.
      - In both cases, record the fallback via `"{BKIT}" prs transport-row --file="{STATUS}" --kind=fallback --asserted-by=<re-read>`.

@@ -100,7 +100,7 @@
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
 - **Pre-push:** NEVER push with `--no-verify`; fix failures locally. **If** a failure cannot be fixed → document it and **STOP**.
 - **Force push:** NEVER force-push a shared branch (`dev` / `main`). On a personal branch, use only `--force-with-lease`, the sole exception to `Destructive git`.
-- **CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
+- **CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
 - **PRs:** Target the default integration branch (`dev`) with every PR. Docs-only landings may push directly to `dev` through `bkit branches land`, and open a PR only when the push is refused.
 - **Merge bodies:** Every squash-merge landing code MUST pass an explicit body (empty is fine), so the default list of commit subjects does not get through; keep `[skip ci]` and any other unintended marker out of the body.
 - **Production merge:** Any merge into the default production branch (`main`) MUST go through a PR with explicit human confirmation.

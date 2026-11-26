@@ -499,8 +499,8 @@ describe("Failure Path", () => {
       "Route: as **Failure Path** step 5 routes it, with step 6 here in place of its step 6.",
     );
     const failure = section(workflow("debug"), /Failure Path/);
-    expect(failure).toMatch(
-      /\*\*If\*\* exit 80 → open PR on `\{BRANCH\}` via `list_pull_requests`/,
+    expect(failure).toContain(
+      "**If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with",
     );
   });
 

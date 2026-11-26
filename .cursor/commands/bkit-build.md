@@ -134,7 +134,7 @@ Build Feature — Autonomous implementation
      "{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
      ```
    Route:
-   - **If** exit 80 → open PR on `{BRANCH}` via `list_pull_requests` → re-run with `--open-pr={number}` or `--open-pr=none`.
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
    - **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 6.
 6. **STOP**, no further downstream steps. **If** `SUMMARY_VERDICT` = FAIL → the final message is `build-summary.md` content verbatim. Line 1 of the final message = the no-issue warning, when one was emitted.
 
@@ -1248,7 +1248,7 @@ This step checks the whole feature against the plan after the last group, and ag
    ```
    Route:
    - **If** exit 0 → **Failure Path** with `feat/{FID} already has open PR #{number} to dev — build re-run/resume cannot push into it. Resume via /bkit-debug or close the stale PR.`
-   - **If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, base `dev`, state open):
      - **If** one is found → **Failure Path**.
      - **Else** → sub-step 4.
    - **Else** → sub-step 4.
@@ -1313,7 +1313,7 @@ This block appends the roadmap row in the worktree only, closes and commits the 
    ```
    Route:
    - **If** exit 0 → **Failure Path** with `feat/{FID} already has open PR #{number} to dev — build re-run/resume cannot blind-create. Resume via /bkit-debug or close the stale PR.`
-   - **If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
+   - **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, base `dev`, state open):
      - **If** one is found → **Failure Path**.
      - **Else** → sub-step 2.
    - **Else** → sub-step 2.

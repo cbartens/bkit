@@ -1373,7 +1373,7 @@ Clause section lines:
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
-**CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
+**CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
 ```
 
 ```retired
@@ -2284,7 +2284,7 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
 - rule: Project Rules › Universal Rules › Naming Conventions
 
 ```text
-**Branding:** Give every file, `package.json` script, CI check (workflow `name:` and job display name) and style name that a consumer or their agent runs or sees in a consumer repo the prefix `bkit-` (scripts `bkit:`). Engine and hook internals never carry it, and neither do names a third-party tool fixes (`.oxlintrc.json`, `dependabot.yml`, `.vale.ini`, `.husky/*`) or generic stack scripts (`typecheck`, `lint`, `test`). `.bkit/core/engine/audits/templates/branding.test.ts` enforces it.
+**Branding:** Give every file, `package.json` script, CI check (workflow `name:` and job display name) and style name that a consumer or their agent runs or sees in a consumer repo the prefix `bkit-` (scripts `bkit:`). Engine and hook internals never carry it, and neither do names a third-party tool fixes (`.oxlintrc.json`, `dependabot.yml`, `.vale.ini`, `.husky/*`) or generic stack scripts (`typecheck`, `lint`, `test`). Checked by: `.bkit/core/engine/audits/templates/branding.test.ts`.
 ```
 
 ### source-of-truth
@@ -2348,7 +2348,7 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
 - rule: Project Rules › Universal Rules › Repo Authoring
 
 ```text
-**Shared wording sync:** After changing a rule, a clause (`.bkit/instructions.md` § Clauses) or `.bkit/authoring.md`, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first; it reports what would change and writes nothing. Run `pnpm instructions:sync` only when the report shows the change you expect. Then run the tests named in the `Checked by:` lines of the rules you touched. Checked by `.bkit/core/engine/tools/instructions.test.ts`.
+**Shared wording sync:** After changing a rule, a clause (`.bkit/instructions.md` § Clauses) or `.bkit/authoring.md`, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first; it reports what would change and writes nothing. Run `pnpm instructions:sync` only when the report shows the change you expect. Then run the tests named in the `Checked by:` lines of the rules you touched. Checked by: `.bkit/core/engine/tools/instructions.test.ts`.
 ```
 
 ```retired
@@ -5863,7 +5863,22 @@ Record the failure, abort any rebase, release the lock
 - carriers: workflow all except `bkit-auto`, `bkit-ship`
 
 ```text
+**If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
+```
+
+```retired
 **If** exit 80 → open PR on `{BRANCH}` via `list_pull_requests` → re-run with `--open-pr={number}` or `--open-pr=none`.
+```
+
+### workflow-pr-lookup-fallback
+
+- workflow: repeatable
+- tags: mcp-fallback
+- carriers: workflow `bkit-build`, `bkit-debug`
+
+```text
+**If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open):
+**If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, base `dev`, state open):
 ```
 
 ### workflow-keep-record-comment
@@ -10466,8 +10481,6 @@ Ask once about the planned tests a code step changed, then once about the planne
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → sub-step 2.
 **If** `PUBLISH` = false → sub-step 5.
-**If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
-**If** exit 80 → look for an open PR on `{BRANCH}` with base `dev` via `list_pull_requests`:
 **If** one is found → **Failure Path**.
 **If** one is found → **Failure Path**.
 **Else** → sub-step 4.
@@ -10589,8 +10602,6 @@ Stop wrote a handover and released the lock
 Read repo facts (fetches `origin/dev` first):
 **If** `BRANCH` = `dev` **or** `main` → `PUSH_MODE` = LOCAL → step 7. **Else** → find the open PR from `{BRANCH}` into any base:
 **If** exit 1 → `PUSH_MODE` = LOCAL.
-**If** exit 80 → `list_pull_requests` (head `{BRANCH}`, state open):
-[mcp-fallback] **If** exit 80 → `list_pull_requests` (head `{BRANCH}`, state open):
 **If** it finds a PR → hold its number as `PR_NUMBER` → `PUSH_MODE` = PR.
 **Else** → `PUSH_MODE` = LOCAL.
 Decide this run's attempt, mode, repro and gates from the session prompt and the current run (a resume keeps its attempt; a finished run's soak never carries over):
