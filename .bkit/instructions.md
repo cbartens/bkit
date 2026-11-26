@@ -331,7 +331,7 @@ Clause section lines:
   - specialised: all except `bkit-audit-adoption`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-security`, `bkit-audit-slop`
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
-  - `bkit-ship-conflict-resolve:108`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
+  - `bkit-ship-conflict-resolve:107`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1136,7 +1136,6 @@ Clause section lines:
 ### commits
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-debug-failure-remediate`, `bkit-ship-conflict-resolve`
 - workflow:
   - specialised: `bkit-build`, `bkit-ship`
   - applies: all except `bkit-auto`, `bkit-design`
@@ -1806,14 +1805,15 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:85`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:84`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
-**Debug on demand:** When an E2E / `@live` failure is still unexplained after `Local tests first` and `Existing evidence first`, re-run the failing tests against the deployed boundary, not only locally.
+**Debug on demand:** When an E2E / `@live` failure is still unexplained after local tests and existing evidence, re-run the failing tests against the deployed boundary, not only locally.
 ```
 
 ```retired
+**Debug on demand:** When an E2E / `@live` failure is still unexplained after `Local tests first` and `Existing evidence first`, re-run the failing tests against the deployed boundary, not only locally.
 **Debug on demand:** When an E2E / `@live` failure is still unexplained after **Local tests first** and **Existing evidence first**, re-run the failing tests against the deployed boundary, not only locally.
 **Debug on demand:** Debug on demand re-runs failing E2E / `@live` tier tests against the deployed boundary, not as purely local runs.
 **Debug on demand:** Re-runs failing E2E / `@live` tier tests against the deployed boundary; NEVER purely local runs.
