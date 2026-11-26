@@ -234,7 +234,8 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Commands** | Protocol | all 6 | Blocks run `"{BKIT}" <noun> <verb> --flag=value`; `{BKIT}` = `bkit` printed by Step 1 `repo info` (before it, the lookup expression); stdout is `key: value` text (see `.bkit/cli.md`); exit non-zero with no `Route:` → **Failure Path**; exit 80 → mapped MCP tool (auto: **Failure Path**); exit 81 → end turn, re-run block; a flag still holding a literal `{PLACEHOLDER}` exits 2. |
 | **CI wait turn-loop** | Protocol | build, debug | CI-wait block exits 81 (or 80) → resolve the poll in the agent turn loop, then re-run the block with the result. |
 | **Friction** | Contract | all 6 | Manual installs, rework, repeated tool failures, destructive backouts → append `.bkit/friction.jsonl` rows → continue or escalate; never replaces **Failure Path**. Owner pauses are not the agent's to log: `status row --type=owner-pause` writes their `human-confirm` row. |
-| **Finish** | Contract | design, plan, build, debug, ship | `bkit steps finish` reads each `--agent`'s header from the `--artifact` in the same position, derives the attempt, checks what the gate checks, writes the row, commits, prints `comment`. Across agents: the worst verdict, `Failures` summed, a `true \| false` field true when any agent sets it true, any other field from the first agent that sets it. Exit 5 or 6 → re-ask `reask.agent` for its header only, re-run the block; still non-zero → **Failure Path**. Exit 8 → nothing written, nothing committed: fix what the hook's message names, then re-run the block; the attempt is unchanged. Exit 82 → the commit failed and the row stays in `status.jsonl` (another writer appended after it) → **Failure Path**. |
+| **Finish** | Contract | design, plan, build, debug, ship | `bkit steps finish` pairs each `--agent` with its `--artifact`, derives the attempt, validates, records, commits and prints `comment`. It folds the worst verdict, summed `Failures`, any true boolean and the first supplied other field. Exit 5 or 6 → repair `reask.agent`'s report and retry once; success continues, failure takes **Failure Path**. **Interrupted review** overrides review fan-in repair. Exit 8 changes nothing: fix the hook and retry the unchanged attempt. Exit 82 retains the row after a commit failure → **Failure Path**. |
+| **Interrupted review** | Contract | design, plan, build | Share one continuation per reviewer across turn-limit interruption and report repair. Require successful current-dispatch host completion before finishing, preserving reports, findings, completed siblings and round. A different `reask.agent` gets its own allowance; further recovery for a reviewer after its continuation takes **Failure Path** before invocation. Retry finish; success continues. |
 | **Resume** | Contract | design, plan, build, debug, ship | After Step 2, `bkit status resume` folds status.jsonl and names the step after the last `DONE` step of the active `IN_PROGRESS` run; for build, `workflows start` also prints the run's `OPEN` decision, or a `DECIDED` / `ASSUMED` one no `build-decision` row names, as `openDecision`; for debug, `status resume` also prints Step 3's test round (`testVerdict`, `testSource`, `normalAttempt`). |
 | **Plan** | Contract | build | The plan path, in task-block form, with the `bkit.workflows.tasks` group caps held at Step 1; one group per pass of the execute-verify loop; tasks tick `[x]` only in verify. |
 | **Status** | Contract | design, plan, build, debug, ship | `status.jsonl` = append-only NDJSON event log, folded to the run array; `step-done` carries `parentSha` captured at step start plus optional `verdict`, `failures`, `attempt`, `strategy`; build adds `group`, debug a `workflow-meta` `debugAttempt`. |
@@ -654,18 +655,18 @@ A verdict-bearing subagent must emit its verdict header as the first non-blank l
 2. Then `<!-- verdict:end -->`.
 3. Then the rest (record, body, etc.).
 
-If the output stops mid-stream after the verdict line, the verdict is still usable and only the body is truncated, which can be detected separately. The verdict signal is not lost.
+A verdict records the findings so far. Reviewer completion also requires the full output-template body and successful completion of the current host dispatch.
 
 **Orchestrator contract:**
 
-1. After return, read until `<!-- verdict:end -->`.
-2. Extract `Verdict:` → `{VERDICT}`.
-3. Assert `{VERDICT}` is one of the agent's verdict words: `PASS`, `CONCERNS`, `FAIL`, plus any its verdict table row adds.
-4. **If invalid** (missing, empty, PENDING, other):
-   - Re-issue same subagent: "Your prior output `{file}` is missing / invalid verdict. Re-emit only the verdict header (`Verdict: {one of your verdict words}` + `<!-- verdict:end -->`) at the top of that file. Do not redo the work; the body is already in place."
-   - `VERDICT_RETRY` = 1.
-5. **If retry fails** (`VERDICT_RETRY` > 1) → **Failure Path**.
-   - `bkit steps finish` exit 5 (a field still PENDING) and exit 6 (invalid verdict or a field the prompt declares missing) both re-ask the agent `reask` names for its header only (the workflows' **Finish** header line); exit 8 → nothing written, nothing committed, fix what the hook's message names and re-run the block; exit 82 → the row stays in `status.jsonl`, never re-run; any other non-zero → **Failure Path**. Every workflow routes every finish this way; a multi-agent finish names the offending artifact in `reask`.
+1. For review fan-in, require successful host completion of every current dispatch. An early challenge verdict or a report retained from a prior round supplies no completion evidence.
+2. A turn-limit interruption resumes only its reviewer to complete the same report from collected evidence, preserving findings and completed siblings and disclosing unchecked evidence.
+3. Run `bkit steps finish` to validate headers, declared counts and artifact completeness. Scoped review reports require every output-template section outside fences, with content or an allowed `None` value, and no remaining placeholders.
+4. Exit 5 or 6 identifies the refused writer and report in `reask`. Outside review fan-in, repair only that report and retry once; success continues, failure takes the **Failure Path**.
+   - For review fan-in, share one continuation per reviewer across interruption and report repair, keeping the existing report, findings, completed siblings and round.
+   - A different `reask.agent` gets its own allowance. If that reviewer still needs recovery with its allowance exhausted → **Failure Path** before invocation.
+   - Retry `steps finish` after each repair. Exit 0 continues the workflow.
+5. Exit 8 permits fixing the hook error and retrying the unchanged attempt. Exit 82 retains the row after a commit failure and takes the **Failure Path**. Other refusals keep their existing failure route.
 6. The orchestrator never synthesizes a verdict, because that would mask truncation and budget signals.
 
 **Per-step gate item (verdict-bearing steps):**

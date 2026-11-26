@@ -84,7 +84,7 @@ import {
   postForVerb,
   type TrackerOutcome,
 } from "./tracker.js";
-import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
 import {
   blockedTests,
   PLAN_TASKS_STEP,
@@ -273,7 +273,11 @@ export function headerDeclaration(line: string): DeclaredField | undefined {
  * The header a prompt's output template declares: its `Verdict: A | B | C` line
  * and every `Key: …` line under it down to `<!-- verdict:end -->`.
  */
-export function promptHeader(agent: string): { verdicts: string[]; fields: DeclaredField[] } {
+export function promptHeader(agent: string): {
+  verdicts: string[];
+  fields: DeclaredField[];
+  sections: { heading: string; allowNone: boolean; placeholder: string }[];
+} {
   const file = path.join(getPromptsRoot(), `${agent}.md`);
   if (!fs.existsSync(file)) throw new CommandError(EXIT.USAGE, `no prompt ${agent} at ${file}`);
   const lines = fs.readFileSync(file, "utf-8").split("\n");
@@ -292,7 +296,16 @@ export function promptHeader(agent: string): { verdicts: string[]; fields: Decla
     const field = headerDeclaration(line);
     if (field) fields.push(field);
   }
-  return { verdicts, fields };
+  const template = lines.slice(start).join("\n").split("\n```")[0]!;
+  const sections = template
+    .split("\n")
+    .filter((line) => /^## /.test(line))
+    .map((heading) => ({
+      heading,
+      placeholder: reportSection(template, heading).body.trim(),
+      allowNone: /`None`/.test(reportSection(template, heading).body),
+    }));
+  return { verdicts, fields, sections };
 }
 
 /** Allowed verdicts from a prompt's own `Verdict: A | B | C [note]` output line. */
@@ -375,12 +388,48 @@ export function readHeader(
   return { ok: true, verdict, fields };
 }
 
-/** Lines left as a stub placeholder: a bare `PENDING`, or a field whose whole value is `PENDING`. */
-export function placeholderLines(file: string): number[] {
-  return fs
-    .readFileSync(file, "utf-8")
+/** The content after an ordinary Markdown list marker and optional task checkbox. */
+const listContent = (line: string): string =>
+  line.trim().replace(/^(?:[-+*]|\d+[.)])(?:\s+|$)(?:\[[ xX]\](?:\s+|$))?/, "");
+
+const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
+
+/** Read section evidence outside comments and fences, leaving quoted inline examples intact. */
+function reviewSectionText(report: string): { text: string; openComment: boolean } {
+  let fence: string | null = null;
+  let openComment = false;
+  const lines = report.split(/\r?\n/).map((line) => {
+    if (openComment) {
+      const end = line.indexOf("-->");
+      if (end < 0) return "";
+      openComment = false;
+      line = line.slice(end + 3);
+    } else {
+      const previous = fence;
+      fence = nextFence(line, fence);
+      if (previous !== null || fence !== null) return "";
+    }
+    return line.replace(REVIEW_SPAN_OR_COMMENT, (token) => {
+      if (!token.startsWith("<!--")) return token;
+      openComment = token.indexOf("-->", 4) < 0;
+      return "";
+    });
+  });
+  return { text: lines.join("\n"), openComment };
+}
+
+function pendingLineNumbers(text: string, reviewer: boolean): number[] {
+  return text
     .split("\n")
-    .flatMap((l, i) => (PLACEHOLDER.test(l.trim()) ? [i + 1] : []));
+    .flatMap((line, i) =>
+      PLACEHOLDER.test(reviewer ? listContent(line) : line.trim()) ? [i + 1] : [],
+    );
+}
+
+/** Find draft markers in the text used to validate this kind of artifact. */
+export function placeholderLines(file: string, reviewer = false): number[] {
+  const report = fs.readFileSync(file, "utf-8");
+  return pendingLineNumbers(reviewer ? reviewSectionText(report).text : report, reviewer);
 }
 
 const ALLOWED_FLAGS: FlagSpec[] = [
@@ -429,6 +478,38 @@ function artifactProblem(cwd: string, rel: string): string | undefined {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return `${rel} does not exist`;
   if (fs.statSync(abs).size === 0) return `${rel} is empty`;
   return undefined;
+}
+
+const REVIEW_AGENTS = new Set([
+  "bkit-plan-review-1",
+  "bkit-plan-review-2",
+  "bkit-plan-scope-check",
+  "bkit-design-review-1",
+  "bkit-design-review-2",
+  "bkit-build-challenge-1",
+  "bkit-build-challenge-2",
+]);
+
+/** A repair may create a missing report, but never follow a redirected path. */
+function repairableReport(cwd: string, artifact: string): boolean {
+  if (isUrl(artifact)) return false;
+  const relative = path.relative(cwd, path.resolve(cwd, artifact));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+  let current = cwd;
+  const parts = relative.split(path.sep);
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+      throw error;
+    }
+    if (stat.isSymbolicLink() || (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()))
+      return false;
+  }
+  return true;
 }
 
 /** `failures` agrees with `verdict`: PASS => 0, FAIL => > 0, CONCERNS => >= 0. */
@@ -865,6 +946,8 @@ interface GateOptions {
   artifacts: string[];
   /** Artifacts of copied external text: checked present, never scanned for PENDING. */
   derivedArtifacts?: string[];
+  /** Report authors in the same order as their paired artifacts. */
+  agents?: string[];
   verdictRequired: boolean;
   allowed: string[];
   fid?: string;
@@ -919,13 +1002,13 @@ function gateChecks(cwd: string, o: GateOptions): Check[] {
     throw new CommandError(EXIT.USAGE, "--issue needs --fid");
   }
 
-  for (const a of o.artifacts) {
+  for (const [i, a] of o.artifacts.entries()) {
     if (isUrl(a)) continue;
     const problem = artifactProblem(cwd, a);
     add(`artifact ${a}`, problem, "present and non-empty");
     if (problem) continue;
     if (o.derivedArtifacts?.includes(a)) continue;
-    const left = placeholderLines(path.resolve(cwd, a));
+    const left = placeholderLines(path.resolve(cwd, a), REVIEW_AGENTS.has(o.agents?.[i] ?? ""));
     add(
       `placeholders ${a}`,
       left.length ? `PENDING left on line(s) ${left.join(", ")}` : undefined,
@@ -1349,7 +1432,15 @@ async function finish(ctx: RunContext): Promise<number> {
   ];
 
   // Artifacts first: every one present, non-empty, inside the working directory.
-  const bad = artifacts.map((a) => artifactProblem(ctx.cwd, a)).filter(Boolean);
+  const reportRepairs = artifacts.map(
+    (artifact, i) => REVIEW_AGENTS.has(agents[i] ?? "") && repairableReport(ctx.cwd, artifact),
+  );
+  const bad = artifacts.flatMap((artifact, i) => {
+    const problem = artifactProblem(ctx.cwd, artifact);
+    if (REVIEW_AGENTS.has(agents[i] ?? "") && !reportRepairs[i])
+      return [problem ?? `${artifact} is not a regular report path`];
+    return problem && !reportRepairs[i] ? [problem] : [];
+  });
   if (bad.length > 0) {
     ctx.log(bad.join("; "));
     return EXIT_ARTIFACT;
@@ -1370,6 +1461,12 @@ async function finish(ctx: RunContext): Promise<number> {
     for (const [i, agent] of agents.entries()) {
       const header = promptHeader(agent);
       if (i === 0) allowed = header.verdicts;
+      const missing = artifactProblem(ctx.cwd, artifacts[i]!);
+      if (missing) {
+        ctx.log(missing);
+        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: missing });
+        return EXIT_INVALID;
+      }
       const read = readHeader(
         path.resolve(ctx.cwd, artifacts[i]!),
         header.verdicts,
@@ -1380,6 +1477,31 @@ async function finish(ctx: RunContext): Promise<number> {
         ctx.log(read.problem);
         ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
         return read.code;
+      }
+      if (REVIEW_AGENTS.has(agent)) {
+        const { text, openComment } = reviewSectionText(
+          fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]!), "utf-8"),
+        );
+        const pending = pendingLineNumbers(text, true);
+        const incomplete = header.sections.filter(({ heading, allowNone, placeholder }) => {
+          const body = reportSection(text, heading).body;
+          const evidence = body.split("\n").map(listContent);
+          return (
+            body.trim() === placeholder ||
+            !evidence.some((line) => line !== "" && (allowNone || !/^None\.?$/.test(line)))
+          );
+        });
+        if (openComment || pending.length || incomplete.length) {
+          const reason = openComment
+            ? "unfinished HTML comment at end of report"
+            : pending.length
+              ? `PENDING left on line(s) ${pending.join(", ")}`
+              : `incomplete section(s) ${incomplete.map((s) => s.heading).join(", ")}`;
+          const problem = `${artifacts[i]}: ${reason}`;
+          ctx.log(problem);
+          ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+          return EXIT_INVALID;
+        }
       }
       const wrong = bodyProblem(
         ctx,
@@ -1515,6 +1637,7 @@ async function finish(ctx: RunContext): Promise<number> {
     step,
     artifacts,
     derivedArtifacts,
+    agents,
     verdictRequired: false,
     allowed,
     placeholders: [],
@@ -2009,6 +2132,7 @@ async function finish(ctx: RunContext): Promise<number> {
     attempt,
     artifacts,
     derivedArtifacts,
+    agents,
     verdictRequired: false,
     allowed,
     placeholders: [],
@@ -2360,7 +2484,7 @@ export const stepsCommand: CommandSpec = {
         [EXIT_PENDING]:
           "an --agent's header still has a PENDING field — re-ask it (nothing written)",
         [EXIT_INVALID]:
-          "an --agent's header is invalid (no verdict:end, a value outside its set, Failures disagreeing with Verdict) — re-ask it (nothing written)",
+          "an --agent's header or review report is incomplete or invalid, including a missing or empty safe paired reviewer report — re-ask it (nothing written)",
         [EXIT_ARTIFACT]:
           "an --artifact is missing, empty, or outside the working directory (nothing written)",
         [EXIT_COMMIT]:

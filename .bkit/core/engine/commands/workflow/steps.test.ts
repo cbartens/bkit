@@ -96,6 +96,467 @@ const doneArgs = (...extra: string[]) => [
   ...extra,
 ];
 
+const REVIEW_REPORTS = [
+  {
+    agent: "bkit-plan-review-1",
+    workflow: "plan",
+    step: "plan-review",
+    fields: ["Failures: 0", "Redesign: false"],
+    sections: ["CRITICAL", "OPTIONAL", "OUT OF SCOPE", "SUGGESTED SCOPE EXPANSION"],
+  },
+  {
+    agent: "bkit-plan-review-2",
+    workflow: "plan",
+    step: "plan-review",
+    fields: ["Failures: 0", "Redesign: false"],
+    sections: ["Surface-Area Map", "CRITICAL", "OPTIONAL", "OUT OF SCOPE"],
+  },
+  {
+    agent: "bkit-plan-scope-check",
+    workflow: "plan",
+    step: "plan-review",
+    fields: ["Failures: 0", "Redesign: false"],
+    sections: ["CRITICAL", "OPTIONAL", "OUT OF SCOPE"],
+  },
+  {
+    agent: "bkit-design-review-1",
+    workflow: "design",
+    step: "design-review",
+    fields: ["Spike: false"],
+    sections: [
+      "Prior Art Search",
+      "Stack Feasibility",
+      "Library / API Evaluation",
+      "Integration Risk",
+      "PoC Approach",
+      "Unknowns & Blockers",
+      "Verdict Reasoning",
+      "CRITICAL",
+      "OPTIONAL",
+      "OUT OF SCOPE",
+    ],
+  },
+  {
+    agent: "bkit-design-review-2",
+    workflow: "design",
+    step: "design-review",
+    fields: [],
+    sections: [
+      "Failure-Mode Enumeration",
+      "Observability Coverage",
+      "On-Call Ergonomics",
+      "Operational Dependencies",
+      "Verdict Reasoning",
+      "CRITICAL",
+      "OPTIONAL",
+      "OUT OF SCOPE",
+    ],
+  },
+  {
+    agent: "bkit-build-challenge-1",
+    workflow: "build",
+    step: "build-challenge",
+    fields: ["Failures: 0"],
+    sections: ["Findings Log"],
+  },
+  {
+    agent: "bkit-build-challenge-2",
+    workflow: "build",
+    step: "build-challenge",
+    fields: ["Failures: 0"],
+    sections: ["Findings Log"],
+  },
+] as const;
+
+type ReviewReport = (typeof REVIEW_REPORTS)[number];
+
+const reviewerHeader = (review: ReviewReport) =>
+  [
+    "Verdict: PASS",
+    ...review.fields,
+    "<!-- verdict:end -->",
+    "",
+    `# ${{ plan: "Plan Review", design: "Design Review", build: "Build Challenge" }[review.workflow]}`,
+    "",
+  ].join("\n");
+
+const reviewerBody = (review: ReviewReport) =>
+  review.sections
+    .map((heading) =>
+      [
+        `## ${heading}`,
+        [
+          "CRITICAL",
+          "OPTIONAL",
+          "OUT OF SCOPE",
+          "SUGGESTED SCOPE EXPANSION",
+          "Findings Log",
+        ].includes(heading)
+          ? "None"
+          : "Reviewed the affected components and their consumers against the supplied inputs.",
+        "",
+      ].join("\n"),
+    )
+    .join("\n");
+
+const reviewerFinish = (review: ReviewReport, artifact = "logs/review.md") => [
+  "steps",
+  "finish",
+  "--file=logs/status.jsonl",
+  `--workflow=${review.workflow}`,
+  `--step=${review.step}`,
+  "--attempt=next",
+  `--agent=${review.agent}`,
+  `--artifact=${artifact}`,
+  "--commit=none",
+];
+
+describe("reviewer repair paths", () => {
+  it("preserves a shorter fenced example inside a longer Markdown quote", async () => {
+    const review = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const evidence = [
+      "Reviewed the queue reader and its authored documentation.",
+      "````markdown",
+      "Example queue statuses:",
+      "```yaml",
+      "statuses:",
+      "  - PENDING",
+      "  - COMPLETE",
+      "```",
+      "````",
+    ].join("\n");
+    const report = (reviewerHeader(review) + reviewerBody(review)).replace(
+      "Reviewed the affected components and their consumers against the supplied inputs.",
+      evidence,
+    );
+    write(cwd, "logs/review.md", report);
+    const result = await run(cwd, reviewerFinish(review));
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({ verdict: "PASS", attempt: 1 });
+    expect(fs.readFileSync(path.join(cwd, "logs/review.md"), "utf-8")).toBe(report);
+  });
+
+  it("requires content in an unfinished list section before recording the review", async () => {
+    const review = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const complete = reviewerHeader(review) + reviewerBody(review);
+    const evidence =
+      "Reviewed the affected components and their consumers against the supplied inputs.";
+    for (const unfinished of ["-", "- [ ]", "1.\n2. [ ]"]) {
+      write(cwd, "logs/review.md", complete.replace(evidence, unfinished));
+      const result = await run(cwd, reviewerFinish(review));
+      expect(result.code, unfinished).toBe(6);
+      expect(result.json.reask).toEqual({ agent: review.agent, artifact: "logs/review.md" });
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    }
+    write(cwd, "logs/review.md", complete.replace(evidence, "- [x] Checked the affected callers."));
+    const result = await run(cwd, reviewerFinish(review));
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({ attempt: 1, verdict: "PASS" });
+  });
+
+  it("accepts an ordinary status example as evidence in a completed reviewer report", async () => {
+    const review = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const report = (reviewerHeader(review) + reviewerBody(review)).replace(
+      "Reviewed the affected components and their consumers against the supplied inputs.",
+      [
+        "Checked the queue reader and its status list.",
+        "```yaml",
+        "statuses:",
+        "  - PENDING",
+        "  - COMPLETE",
+        "```",
+      ].join("\n"),
+    );
+    write(cwd, "logs/review.md", report);
+    const result = await run(cwd, reviewerFinish(review));
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({ verdict: "PASS", attempt: 1 });
+    expect(fs.readFileSync(path.join(cwd, "logs/review.md"), "utf-8")).toBe(report);
+  });
+
+  it("refuses an unfilled output-template section", async () => {
+    const report = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const partial = (reviewerHeader(report) + reviewerBody(report)).replace(
+      "## Surface-Area Map\nReviewed the affected components and their consumers against the supplied inputs.",
+      "## Surface-Area Map\n[For each task: the files, symbols, schemas and endpoints it touches, and their consumers. Initially set to `PENDING`.]",
+    );
+    write(cwd, "logs/review.md", partial);
+    const result = await run(cwd, reviewerFinish(report));
+    expect(result.code).toBe(6);
+    expect(result.json.reask).toEqual({ agent: report.agent, artifact: "logs/review.md" });
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it.each([
+    ["Surface-Area Map", "- None"],
+    ["Surface-Area Map", "1. None.\n2. None"],
+    ["OUT OF SCOPE", "<!-- Draft note about documentation\n"],
+    ["OUT OF SCOPE", "None\n<!-- Draft note about documentation\n"],
+  ])("requires visible content in %s containing %s", async (heading, body) => {
+    const review = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const complete = reviewerHeader(review) + reviewerBody(review);
+    const partial = complete.replace(new RegExp(`(## ${heading}\\n)[^\\n]+`), `$1${body}`);
+    write(cwd, "logs/review.md", partial);
+    const result = await run(cwd, reviewerFinish(review));
+    expect(result.code).toBe(6);
+    expect(result.json.reask).toEqual({ agent: review.agent, artifact: "logs/review.md" });
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it("preserves comment examples, completed comments and explicitly allowed None", async () => {
+    const review = REVIEW_REPORTS[1];
+    const cwd = repo();
+    const complete = reviewerHeader(review) + reviewerBody(review);
+    const report = complete
+      .replace(
+        "Reviewed the affected components and their consumers against the supplied inputs.",
+        [
+          "Reviewed the guide's `<!--` notation and its examples.",
+          "```html",
+          "<!-- Example note",
+          "PENDING",
+          "```",
+          "<!-- Notes from the review:",
+          "PENDING",
+          "```html",
+          "-->",
+        ].join("\n"),
+      )
+      .replace("## OUT OF SCOPE\nNone", "## OUT OF SCOPE\nNone <!-- confirmed -->");
+    write(cwd, "logs/review.md", report);
+    const result = await run(cwd, reviewerFinish(review));
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({ attempt: 1, verdict: "PASS" });
+  });
+
+  it("accepts section suffixes and ignores commented completion sections", async () => {
+    const report = REVIEW_REPORTS[1];
+    const complete = (reviewerHeader(report) + reviewerBody(report)).replace(
+      "## CRITICAL\n",
+      "## CRITICAL — regression findings\n",
+    );
+    const ordinary = repo();
+    write(ordinary, "logs/review.md", complete);
+    expect((await run(ordinary, reviewerFinish(report))).code).toBe(0);
+    const interrupted = repo();
+    write(
+      interrupted,
+      "logs/review.md",
+      complete.replace(
+        /## Surface-Area Map[\s\S]*?(?=## CRITICAL)/,
+        "<!--\n## Surface-Area Map\nReviewed consumers.\n-->\n",
+      ),
+    );
+    const result = await run(interrupted, reviewerFinish(report));
+    expect(result.code).toBe(6);
+    expect(result.json.reask).toEqual({ agent: report.agent, artifact: "logs/review.md" });
+    expect(fs.existsSync(path.join(interrupted, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it("keeps redirected reviewer files and parents ineligible for repair", async () => {
+    const cwd = repo();
+    const outside = repo();
+    write(outside, "logs/target.md", "private report");
+    fs.symlinkSync(path.join(outside, "logs/target.md"), path.join(cwd, "logs/link.md"));
+    fs.symlinkSync(path.join(outside, "logs/missing.md"), path.join(cwd, "logs/dangling.md"));
+    fs.symlinkSync(path.join(outside, "logs"), path.join(cwd, "logs/redirect"));
+    for (const artifact of ["logs/link.md", "logs/dangling.md", "logs/redirect/new.md"]) {
+      const result = await run(cwd, reviewerFinish(REVIEW_REPORTS[1], artifact));
+      expect(result.code).toBe(7);
+      expect(result.json?.reask).toBeUndefined();
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    }
+    expect(fs.readFileSync(path.join(outside, "logs/target.md"), "utf-8")).toBe("private report");
+    expect(fs.existsSync(path.join(outside, "logs/new.md"))).toBe(false);
+  });
+});
+
+describe("interrupted reviewer reports", () => {
+  const regressionReview = REVIEW_REPORTS[1];
+
+  it("repairs two unfinished siblings individually before recording the review", async () => {
+    const cwd = repo();
+    const reports = REVIEW_REPORTS.slice(0, 3);
+    const files = reports.map((review) => `logs/${review.agent}.md`);
+    const completed = reports.map((review) => reviewerHeader(review) + reviewerBody(review));
+    const first = completed[0]!.replace("## OPTIONAL\nNone", "## OPTIONAL\n- PENDING");
+    const second = completed[1]!.replace("## OPTIONAL\nNone", "## OPTIONAL\n- [PENDING]");
+    [first, second, completed[2]!].forEach((body, index) => write(cwd, files[index]!, body));
+    const args = [
+      ...reviewerFinish(reports[0]!, files[0]),
+      ...reports.slice(1).map((review) => `--agent=${review.agent}`),
+      ...files.slice(1).map((file) => `--artifact=${file}`),
+    ];
+
+    for (const i of [0, 1]) {
+      const refused = await run(cwd, args);
+      expect(refused.code).toBe(6);
+      expect(refused.json.reask).toEqual({ agent: reports[i]!.agent, artifact: files[i] });
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+      const repaired = completed[i]!.replace(
+        "## OPTIONAL\nNone",
+        "## OPTIONAL\n- Document how the PENDING status appears in the review screen.",
+      );
+      write(cwd, files[i]!, repaired);
+      completed[i] = repaired;
+    }
+    const result = await run(cwd, args);
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({ attempt: 1, failures: 0, verdict: "PASS" });
+    const rows = fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8").trim().split("\n");
+    expect(rows.filter((line) => JSON.parse(line).type === "step-done")).toHaveLength(1);
+    for (const [i, file] of files.entries())
+      expect(fs.readFileSync(path.join(cwd, file), "utf-8")).toBe(completed[i]);
+  });
+
+  it("re-asks for missing and empty reviewer reports without writing status", async () => {
+    for (const prepare of [() => undefined, (cwd: string) => write(cwd, "logs/review.md", "")]) {
+      const cwd = repo();
+      prepare(cwd);
+      const result = await run(cwd, reviewerFinish(regressionReview));
+      expect([5, 6]).toContain(result.code);
+      expect(result.json.reask).toEqual({
+        agent: regressionReview.agent,
+        artifact: "logs/review.md",
+      });
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    }
+
+    const cwd = repo();
+    write(cwd, "logs/review.md", reviewerHeader(regressionReview) + reviewerBody(regressionReview));
+    for (const artifact of ["../escape.md", "logs"]) {
+      const result = await run(cwd, reviewerFinish(regressionReview, artifact));
+      expect(result.code).toBe(7);
+      expect(result.json?.reask).toBeUndefined();
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    }
+    const unrelated = await run(cwd, [
+      ...reviewerFinish(regressionReview),
+      "--artifact=logs/unrelated-input.md",
+    ]);
+    expect(unrelated.code).toBe(7);
+    expect(unrelated.json?.reask).toBeUndefined();
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it("re-asks for a pending reviewer body beneath a final header", async () => {
+    const cwd = repo();
+    const partial = (reviewerHeader(regressionReview) + reviewerBody(regressionReview)).replace(
+      "## Surface-Area Map\nReviewed the affected components and their consumers against the supplied inputs.",
+      "## Surface-Area Map\nPENDING",
+    );
+    write(cwd, "logs/review.md", partial);
+    const result = await run(cwd, reviewerFinish(regressionReview));
+    expect([5, 6]).toContain(result.code);
+    expect(result.json.reask).toEqual({
+      agent: regressionReview.agent,
+      artifact: "logs/review.md",
+    });
+    expect(fs.readFileSync(path.join(cwd, "logs/review.md"), "utf-8")).toBe(partial);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it("refuses header-only and truncated reports for every scoped reviewer", async () => {
+    for (const review of REVIEW_REPORTS) {
+      const ordinaryCwd = repo();
+      const complete = reviewerHeader(review) + reviewerBody(review);
+      write(ordinaryCwd, "logs/review.md", complete);
+      const ordinary = await run(ordinaryCwd, reviewerFinish(review));
+      expect(ordinary.code, review.agent).toBe(0);
+      const truncated = complete.slice(0, complete.indexOf(`## ${review.sections.at(-1)}`));
+      for (const partial of [reviewerHeader(review), truncated]) {
+        const cwd = repo();
+        write(cwd, "logs/review.md", partial);
+        const interrupted = await run(cwd, reviewerFinish(review));
+        expect([5, 6], review.agent).toContain(interrupted.code);
+        expect(interrupted.json.reask, review.agent).toEqual({
+          agent: review.agent,
+          artifact: "logs/review.md",
+        });
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+      }
+    }
+  });
+
+  it("requires nonempty unfenced reviewer sections", async () => {
+    for (const body of [
+      "## Surface-Area Map\n\n",
+      "> ## Surface-Area Map\n> Reviewed consumers.\n",
+      "```markdown\n## Surface-Area Map\nReviewed consumers.\n```\n",
+      "## Surface-Area Map\n```text\nExample content only.\n```\n",
+    ]) {
+      const cwd = repo();
+      const remainder = reviewerBody(regressionReview).slice(
+        reviewerBody(regressionReview).indexOf("## CRITICAL"),
+      );
+      write(cwd, "logs/review.md", reviewerHeader(regressionReview) + body + remainder);
+      const result = await run(cwd, reviewerFinish(regressionReview));
+      expect([5, 6]).toContain(result.code);
+      expect(result.json.reask).toEqual({
+        agent: regressionReview.agent,
+        artifact: "logs/review.md",
+      });
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    }
+  });
+
+  it("repairs one review in place and completes the original attempt once", async () => {
+    const cwd = repo();
+    const reviewer = REVIEW_REPORTS[0];
+    const scope = REVIEW_REPORTS[2];
+    const sibling = reviewerHeader(reviewer) + reviewerBody(reviewer);
+    const scopeReport = reviewerHeader(scope) + reviewerBody(scope);
+    const finding = "- Guard the old schema's missing field (plan edit).";
+    const partial = (reviewerHeader(regressionReview) + reviewerBody(regressionReview))
+      .replace("Verdict: PASS", "Verdict: CONCERNS")
+      .replace("Failures: 0", "Failures: 1")
+      .replace("## CRITICAL\nNone", `## CRITICAL\n${finding}`)
+      .replace("## OUT OF SCOPE\nNone", "## OUT OF SCOPE\nPENDING");
+    write(cwd, "logs/sibling.md", sibling);
+    write(cwd, "logs/review.md", partial);
+    write(cwd, "logs/scope.md", scopeReport);
+    const args = [
+      ...reviewerFinish(reviewer, "logs/sibling.md"),
+      `--agent=${regressionReview.agent}`,
+      `--agent=${scope.agent}`,
+      "--artifact=logs/review.md",
+      "--artifact=logs/scope.md",
+    ];
+    const refused = await run(cwd, args);
+    expect([5, 6]).toContain(refused.code);
+    expect(refused.json.reask).toEqual({
+      agent: regressionReview.agent,
+      artifact: "logs/review.md",
+    });
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, "logs/review.md"), "utf-8")).toBe(partial);
+    expect(fs.readFileSync(path.join(cwd, "logs/sibling.md"), "utf-8")).toBe(sibling);
+    expect(fs.readFileSync(path.join(cwd, "logs/scope.md"), "utf-8")).toBe(scopeReport);
+
+    const repaired = partial.replace("## OUT OF SCOPE\nPENDING", "## OUT OF SCOPE\nNone");
+    write(cwd, "logs/review.md", repaired);
+    const finished = await run(cwd, args);
+    expect(finished.code).toBe(0);
+    expect(finished.json).toMatchObject({ verdict: "CONCERNS", failures: 1, attempt: 1 });
+    const events = fs
+      .readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.filter((event) => event.type === "step-done")).toHaveLength(1);
+    expect(finished.json.row).toMatchObject({ step: "plan-review", attempt: 1, failures: 1 });
+    expect(fs.readFileSync(path.join(cwd, "logs/review.md"), "utf-8")).toBe(repaired);
+    expect(repaired).toContain(finding);
+    expect(fs.readFileSync(path.join(cwd, "logs/sibling.md"), "utf-8")).toBe(sibling);
+    expect(fs.readFileSync(path.join(cwd, "logs/scope.md"), "utf-8")).toBe(scopeReport);
+  });
+});
+
 function ciFinishFixture() {
   const cwd = repo();
   const selection = {
@@ -1014,6 +1475,23 @@ describe("ledger writer references", () => {
 });
 
 describe("placeholderLines", () => {
+  it("locates visible reviewer draft markers beside completed editor comments", () => {
+    const file = path.join(repo(), "logs/notes.md");
+    fs.writeFileSync(
+      file,
+      [
+        "# Documentation review",
+        "PENDING <!-- Assigned to the author -->",
+        "- [ ] PENDING <!-- Waiting for the revised guide -->",
+        "The guide documents the PENDING status.",
+        "```text",
+        "PENDING",
+        "```",
+      ].join("\n"),
+    );
+    expect(placeholderLines(file, true)).toEqual([2, 3]);
+  });
+
   it("flags a bare PENDING or a field left at PENDING, not prose that mentions it", () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ph-"));
     dirs.push(d);
@@ -1260,7 +1738,11 @@ describe("bkit steps finish", () => {
         "",
       ].join("\n"),
     );
-    write(cwd, "logs/c2.md", "Verdict: PASS\nFailures: 0\n<!-- verdict:end -->\n");
+    write(
+      cwd,
+      "logs/c2.md",
+      "Verdict: PASS\nFailures: 0\n<!-- verdict:end -->\n## Findings Log\nNone\n",
+    );
     const r = await run(cwd, [
       ...FINISH,
       "--step=build-challenge",
@@ -1277,11 +1759,15 @@ describe("bkit steps finish", () => {
 
   it("a true | false header field is true when any agent sets it true", async () => {
     const cwd = repo();
-    const review = (redesign: string) =>
-      `Verdict: FAIL\nFailures: 1\nRedesign: ${redesign}\n<!-- verdict:end -->\n## CRITICAL\n- One critical finding at \`a.ts:1\`.\n`;
-    write(cwd, "logs/r1.md", review("false"));
-    write(cwd, "logs/r2.md", review("true"));
-    write(cwd, "logs/s.md", review("false"));
+    const review = (redesign: string, report: ReviewReport) =>
+      `Verdict: FAIL\nFailures: 1\nRedesign: ${redesign}\n<!-- verdict:end -->\n` +
+      reviewerBody(report).replace(
+        "## CRITICAL\nNone",
+        "## CRITICAL\n- One critical finding at `a.ts:1`.",
+      );
+    write(cwd, "logs/r1.md", review("false", REVIEW_REPORTS[0]));
+    write(cwd, "logs/r2.md", review("true", REVIEW_REPORTS[1]));
+    write(cwd, "logs/s.md", review("false", REVIEW_REPORTS[2]));
     const r = await run(cwd, [
       "steps",
       "finish",
@@ -1304,7 +1790,11 @@ describe("bkit steps finish", () => {
   it("text output leaves out the row and passing checks, and prints parentSha", async () => {
     const cwd = repo();
     const before = git(cwd, "rev-parse", "HEAD");
-    write(cwd, "logs/c1.md", "Verdict: PASS\nFailures: 0\n<!-- verdict:end -->\n");
+    write(
+      cwd,
+      "logs/c1.md",
+      "Verdict: PASS\nFailures: 0\n<!-- verdict:end -->\n## Findings Log\nNone\n",
+    );
     const out: string[] = [];
     const argv = [
       ...FINISH,
@@ -3278,14 +3768,14 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "logs/review.md",
-      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\nNone\n## OPTIONAL\n- A nicety.\n- Another nicety.\n",
+      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\nNone\n## OPTIONAL\n- A nicety.\n- Another nicety.\n## OUT OF SCOPE\nNone\n## SUGGESTED SCOPE EXPANSION\nNone\n",
     );
     const ok = await run(cwd, REVIEW);
     expect(ok.code).toBe(0);
     write(
       cwd,
       "logs/review.md",
-      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\n- A real problem.\n## OPTIONAL\n- A nicety.\n",
+      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\n- A real problem.\n## OPTIONAL\n- A nicety.\n## OUT OF SCOPE\nNone\n## SUGGESTED SCOPE EXPANSION\nNone\n",
     );
     const bad = await run(cwd, REVIEW);
     expect(bad.code).toBe(6);
@@ -3298,7 +3788,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "logs/review.md",
-      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\n\nNone\n",
+      "Verdict: PASS\nFailures: 0\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\n\nNone\n## OPTIONAL\nNone\n## OUT OF SCOPE\nNone\n## SUGGESTED SCOPE EXPANSION\nNone\n",
     );
     const r = await run(cwd, REVIEW);
     expect(r.code).toBe(0);
@@ -3387,7 +3877,7 @@ describe("bkit steps finish", () => {
     write(
       cwd,
       "logs/review.md",
-      "Verdict: FAIL\nFailures: 1\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\nNone\n## OPTIONAL\n- A nicety.\n",
+      "Verdict: FAIL\nFailures: 1\nRedesign: false\n<!-- verdict:end -->\n## CRITICAL\nNone\n## OPTIONAL\n- A nicety.\n## OUT OF SCOPE\nNone\n## SUGGESTED SCOPE EXPANSION\nNone\n",
     );
     const r = await run(cwd, REVIEW);
     expect(r.code).toBe(6);
@@ -3430,6 +3920,10 @@ describe("bkit steps finish", () => {
         "```",
         "## OPTIONAL",
         "None",
+        "## OUT OF SCOPE",
+        "None",
+        "## SUGGESTED SCOPE EXPANSION",
+        "None",
         "",
       ].join("\n"),
     );
@@ -3457,6 +3951,10 @@ describe("bkit steps finish", () => {
         "",
         "- The second problem.",
         "## OPTIONAL",
+        "None",
+        "## OUT OF SCOPE",
+        "None",
+        "## SUGGESTED SCOPE EXPANSION",
         "None",
         "",
       ].join("\n"),

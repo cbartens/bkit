@@ -31,7 +31,7 @@ import { EXIT_FOREIGN_PATH, activeRecord, ownPathCommit, ownSet, } from "./ledge
 import { readHolder, resolveMonth, workflowLockPath } from "./locks.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, extraField, nonNegativeInt, positiveInt, readRuns, readStatusRows, readRunsAt, statusFile, str, } from "./status.js";
 import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForVerb, } from "./tracker.js";
-import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
+import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
 import { blockedTests, PLAN_TASKS_STEP, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, baselineDiff, } from "./tests.js";
 import { addTakeoverTasks } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
@@ -207,7 +207,16 @@ export function promptHeader(agent) {
         if (field)
             fields.push(field);
     }
-    return { verdicts, fields };
+    const template = lines.slice(start).join("\n").split("\n```")[0];
+    const sections = template
+        .split("\n")
+        .filter((line) => /^## /.test(line))
+        .map((heading) => ({
+        heading,
+        placeholder: reportSection(template, heading).body.trim(),
+        allowNone: /`None`/.test(reportSection(template, heading).body),
+    }));
+    return { verdicts, fields, sections };
 }
 /** Allowed verdicts from a prompt's own `Verdict: A | B | C [note]` output line. */
 export const promptVerdicts = (agent) => promptHeader(agent).verdicts;
@@ -276,12 +285,45 @@ export function readHeader(file, allowed, require = [], declared = []) {
     }
     return { ok: true, verdict, fields };
 }
-/** Lines left as a stub placeholder: a bare `PENDING`, or a field whose whole value is `PENDING`. */
-export function placeholderLines(file) {
-    return fs
-        .readFileSync(file, "utf-8")
+/** The content after an ordinary Markdown list marker and optional task checkbox. */
+const listContent = (line) => line.trim().replace(/^(?:[-+*]|\d+[.)])(?:\s+|$)(?:\[[ xX]\](?:\s+|$))?/, "");
+const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
+/** Read section evidence outside comments and fences, leaving quoted inline examples intact. */
+function reviewSectionText(report) {
+    let fence = null;
+    let openComment = false;
+    const lines = report.split(/\r?\n/).map((line) => {
+        if (openComment) {
+            const end = line.indexOf("-->");
+            if (end < 0)
+                return "";
+            openComment = false;
+            line = line.slice(end + 3);
+        }
+        else {
+            const previous = fence;
+            fence = nextFence(line, fence);
+            if (previous !== null || fence !== null)
+                return "";
+        }
+        return line.replace(REVIEW_SPAN_OR_COMMENT, (token) => {
+            if (!token.startsWith("<!--"))
+                return token;
+            openComment = token.indexOf("-->", 4) < 0;
+            return "";
+        });
+    });
+    return { text: lines.join("\n"), openComment };
+}
+function pendingLineNumbers(text, reviewer) {
+    return text
         .split("\n")
-        .flatMap((l, i) => (PLACEHOLDER.test(l.trim()) ? [i + 1] : []));
+        .flatMap((line, i) => PLACEHOLDER.test(reviewer ? listContent(line) : line.trim()) ? [i + 1] : []);
+}
+/** Find draft markers in the text used to validate this kind of artifact. */
+export function placeholderLines(file, reviewer = false) {
+    const report = fs.readFileSync(file, "utf-8");
+    return pendingLineNumbers(reviewer ? reviewSectionText(report).text : report, reviewer);
 }
 const ALLOWED_FLAGS = [
     {
@@ -329,6 +371,40 @@ function artifactProblem(cwd, rel) {
     if (fs.statSync(abs).size === 0)
         return `${rel} is empty`;
     return undefined;
+}
+const REVIEW_AGENTS = new Set([
+    "bkit-plan-review-1",
+    "bkit-plan-review-2",
+    "bkit-plan-scope-check",
+    "bkit-design-review-1",
+    "bkit-design-review-2",
+    "bkit-build-challenge-1",
+    "bkit-build-challenge-2",
+]);
+/** A repair may create a missing report, but never follow a redirected path. */
+function repairableReport(cwd, artifact) {
+    if (isUrl(artifact))
+        return false;
+    const relative = path.relative(cwd, path.resolve(cwd, artifact));
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative))
+        return false;
+    let current = cwd;
+    const parts = relative.split(path.sep);
+    for (const [i, part] of parts.entries()) {
+        current = path.join(current, part);
+        let stat;
+        try {
+            stat = fs.lstatSync(current);
+        }
+        catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT")
+                return true;
+            throw error;
+        }
+        if (stat.isSymbolicLink() || (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()))
+            return false;
+    }
+    return true;
 }
 /** `failures` agrees with `verdict`: PASS => 0, FAIL => > 0, CONCERNS => >= 0. */
 export function failuresProblem(verdict, failures) {
@@ -706,7 +782,7 @@ function gateChecks(cwd, o) {
     else if (o.issue !== undefined) {
         throw new CommandError(EXIT.USAGE, "--issue needs --fid");
     }
-    for (const a of o.artifacts) {
+    for (const [i, a] of o.artifacts.entries()) {
         if (isUrl(a))
             continue;
         const problem = artifactProblem(cwd, a);
@@ -715,7 +791,7 @@ function gateChecks(cwd, o) {
             continue;
         if (o.derivedArtifacts?.includes(a))
             continue;
-        const left = placeholderLines(path.resolve(cwd, a));
+        const left = placeholderLines(path.resolve(cwd, a), REVIEW_AGENTS.has(o.agents?.[i] ?? ""));
         add(`placeholders ${a}`, left.length ? `PENDING left on line(s) ${left.join(", ")}` : undefined, "none left");
     }
     let headerVerdict;
@@ -1084,7 +1160,13 @@ async function finish(ctx) {
         ...derivedArtifacts,
     ];
     // Artifacts first: every one present, non-empty, inside the working directory.
-    const bad = artifacts.map((a) => artifactProblem(ctx.cwd, a)).filter(Boolean);
+    const reportRepairs = artifacts.map((artifact, i) => REVIEW_AGENTS.has(agents[i] ?? "") && repairableReport(ctx.cwd, artifact));
+    const bad = artifacts.flatMap((artifact, i) => {
+        const problem = artifactProblem(ctx.cwd, artifact);
+        if (REVIEW_AGENTS.has(agents[i] ?? "") && !reportRepairs[i])
+            return [problem ?? `${artifact} is not a regular report path`];
+        return problem && !reportRepairs[i] ? [problem] : [];
+    });
     if (bad.length > 0) {
         ctx.log(bad.join("; "));
         return EXIT_ARTIFACT;
@@ -1104,11 +1186,38 @@ async function finish(ctx) {
             const header = promptHeader(agent);
             if (i === 0)
                 allowed = header.verdicts;
+            const missing = artifactProblem(ctx.cwd, artifacts[i]);
+            if (missing) {
+                ctx.log(missing);
+                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: missing });
+                return EXIT_INVALID;
+            }
             const read = readHeader(path.resolve(ctx.cwd, artifacts[i]), header.verdicts, [], header.fields);
             if (!read.ok) {
                 ctx.log(read.problem);
                 ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
                 return read.code;
+            }
+            if (REVIEW_AGENTS.has(agent)) {
+                const { text, openComment } = reviewSectionText(fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]), "utf-8"));
+                const pending = pendingLineNumbers(text, true);
+                const incomplete = header.sections.filter(({ heading, allowNone, placeholder }) => {
+                    const body = reportSection(text, heading).body;
+                    const evidence = body.split("\n").map(listContent);
+                    return (body.trim() === placeholder ||
+                        !evidence.some((line) => line !== "" && (allowNone || !/^None\.?$/.test(line))));
+                });
+                if (openComment || pending.length || incomplete.length) {
+                    const reason = openComment
+                        ? "unfinished HTML comment at end of report"
+                        : pending.length
+                            ? `PENDING left on line(s) ${pending.join(", ")}`
+                            : `incomplete section(s) ${incomplete.map((s) => s.heading).join(", ")}`;
+                    const problem = `${artifacts[i]}: ${reason}`;
+                    ctx.log(problem);
+                    ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+                    return EXIT_INVALID;
+                }
             }
             const wrong = bodyProblem(ctx, agent, artifacts[i], header.fields, read.fields, read.verdict);
             if (wrong !== undefined) {
@@ -1224,6 +1333,7 @@ async function finish(ctx) {
         step,
         artifacts,
         derivedArtifacts,
+        agents,
         verdictRequired: false,
         allowed,
         placeholders: [],
@@ -1666,6 +1776,7 @@ async function finish(ctx) {
         attempt,
         artifacts,
         derivedArtifacts,
+        agents,
         verdictRequired: false,
         allowed,
         placeholders: [],
@@ -1991,7 +2102,7 @@ export const stepsCommand = {
                 [EXIT_NO_STATUS]: "status.jsonl is not valid NDJSON",
                 [EXIT_EMPTY]: "an --agent's artifact is missing or empty (nothing written)",
                 [EXIT_PENDING]: "an --agent's header still has a PENDING field — re-ask it (nothing written)",
-                [EXIT_INVALID]: "an --agent's header is invalid (no verdict:end, a value outside its set, Failures disagreeing with Verdict) — re-ask it (nothing written)",
+                [EXIT_INVALID]: "an --agent's header or review report is incomplete or invalid, including a missing or empty safe paired reviewer report — re-ask it (nothing written)",
                 [EXIT_ARTIFACT]: "an --artifact is missing, empty, or outside the working directory (nothing written)",
                 [EXIT_COMMIT]: "nothing written, nothing committed: the commit failed and the row was rolled back",
                 [EXIT_FOREIGN_PATH]: "nothing written, nothing committed: a path that was dirty before an in-place run changed during it",

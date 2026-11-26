@@ -23,10 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-11-20T08:44:47Z)_
-_(refreshed 2026-11-20T03:34:27Z)_
-_(refreshed 2026-11-20T05:24:03Z)_
-_(refreshed 2026-11-20T00:53:47Z)_
+_(refreshed 2026-11-25T11:26:27Z)_
 
 ### Design
 
@@ -75,6 +72,7 @@ _(refreshed 2026-11-20T00:53:47Z)_
 | 1050-host-made-worktrees | 1050-host-made-worktrees | 1795081458715 |
 | 1051-build-code-step | 1051-build-code-step | 1795136027376 |
 | 1053-upgrade-leaves-stale | 1053-upgrade-leaves-stale | 1795011926108 |
+| 1054-plan-review-use | 1054-plan-review-use | 1795605987335 |
 | 1055-worktree-removal-says | 1055-worktree-removal-says | 1795006893761 |
 | 1058-cleanup-check-reads | 1058-cleanup-check-reads | 1795066034776 |
 | 1061-takeover-unbuilt-planned | 1061-takeover-unbuilt-planned | 1795052683803 |

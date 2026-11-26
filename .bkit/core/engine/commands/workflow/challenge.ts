@@ -32,6 +32,7 @@ import { decisionItems } from "./open-decision.js";
 import { EXIT_ROW_REFUSED, EXIT_STAGE, appendLedgerRows } from "./ledgers.js";
 import {
   derivedTestMatrix,
+  nextFence,
   parsePlanBlocks,
   type PlanTaskBlock,
   spansOf,
@@ -141,16 +142,13 @@ const headerValue = (text: string, name: string) =>
   new RegExp(`^${name}:\\s*(\\S+)`, "m").exec(text.split("<!-- verdict:end -->")[0]!)?.[1];
 
 /** For each line, whether it sits inside a code fence (the fence lines themselves count as inside). */
-function fencedLines(lines: string[]): boolean[] {
-  let open = false;
-  return lines.map((l) => {
-    const fence = /^\s*(```|~~~)/.test(l);
-    if (fence && open) {
-      open = false;
-      return true;
-    }
-    if (fence) open = true;
-    return open;
+export function fencedLines(lines: string[]): boolean[] {
+  let open: string | null = null;
+  return lines.map((line) => {
+    const next = nextFence(line, open);
+    const fenced = open !== null || next !== null;
+    open = next;
+    return fenced;
   });
 }
 
