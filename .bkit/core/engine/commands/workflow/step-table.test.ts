@@ -281,6 +281,7 @@ describe("bkit status resume", () => {
   it.each([
     ["build-plan-verify", { step: "build-plan-gaps-remediate", number: 9, group: 2 }],
     ["build-group-gate", { step: "build-plan-gaps-remediate", number: 9, group: 2 }],
+    ["build-plan-gaps-remediate", { step: "build-plan-gaps-remediate", number: 9, group: 2 }],
     ["build-run-tests", { step: "build-failure-diagnose", number: 13 }],
   ])("a retry decision after %s resumes at that loop's fix step", async (prior, expected) => {
     const file = log([

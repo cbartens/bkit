@@ -55,21 +55,22 @@ description: "Build Feature — Autonomous implementation"
     - **If** `step` = `build-plan-gaps-remediate-holistic` → Step 10 sub-step 9.
     - **If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`), then sub-step 2, then sub-step 5.
     - **Else** → Step `number`.
-  - **Open decision:** `openDecision` is a decision file whose pause reads `OPEN`, or a `DECIDED` / `ASSUMED` one that no `build-decision` row names (the run stopped after **Decision Pause** step 6 wrote the answers). An uncounted pause other than `CHALLENGE`, `CHANGED_TESTS` or `UNPROVEN` is skipped as unwritten: Step `number` follows. Resume from it:
+  - **Open decision:** Resume the pause `openDecision` returned:
     1. Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT`, `testAttempt` as `TEST_ATTEMPT` and `sourceChanged` as `SOURCE_CHANGED` (null stays unset).
-    2. Set `PAUSE_POINT` = `build.{from}`.
+    2. Set `PAUSE_POINT` = `build.{from}`; hold `rerunFrom` as `RERUN_FROM`.
     3. **If** `from` = `challenge` → restore the round's tasks:
        - Run Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`).
        - Run Step 11 sub-steps 2 and 5: the merge writes nothing, printing the round's open tasks.
        - Hold `fixTasks` as `CHALLENGE_TASKS`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
-    4. Route on `status resume`'s `gateRerun`, true when the open pause only asks to re-run a red gate:
-       - **If** `questions` = 0 → the file breaks the item rule, or `counted` = false:
-         - Rewrite the file's questions in **Decision Pause** step 2's form.
+    4. Route on `status resume`:
+       - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
          - **If** `counted` = false → run step 2's `decisions counts` block, `{COUNT_FLAGS}` empty.
-         - Step 2's `decisions check` block, then **Decision Pause** step 3. Exit 6 → fix per `problem`, re-run once; a second exit 6 → **Failure Path**.
+         - Run step 2's `decisions check`. Exit 6 → fix per `problem` and retry once. Failure → **Failure Path**.
+         - On success → **Decision Pause** step 2's final hold, then step 3.
        - **If** `gateRerun` = true → the **Gate rerun** steps below.
-       - **Else** → **Decision Pause** step 3.
+       - **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
+       - **Else** → set `PAUSE_SHOW` empty → **Decision Pause** step 3.
   - **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate, with no `counters grant`:
     1. Set `DECISION_ROUTE` = `rerunFrom`.
     2. Run § Pending takeovers.
@@ -206,7 +207,7 @@ description: "Build Feature — Autonomous implementation"
    - **If** `PAUSE_QUESTION` = `CHANGED_TESTS` → write one item per entry of `CHANGED_TESTS`, titled with its task number and test name. Each item is a planned test a code step had to change, with the step's reason and the entry's `diff` (the test's own-line diff since its baseline, shown in a diff fence). Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept the change?`
    - **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per entry of `UNPROVEN_TESTS`, titled with its task number and test name. Each item is a planned test that never failed before its code existed, so nothing shows it catches its bug. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
 
-   For every pause the engine records its counts as a `decision-counts` row in `{STATUS}` and prints the lines to show. `{COUNT_FLAGS}` = `--source-changed={SOURCE_CHANGED}` (verify or holistic), `--base-check="{OUTBOX}/base-check.json"` (base check ran), and for a pause with a loop `--file="{STATUS}" --max={PAUSE_MAX}` with `--loop=tests --attempt={TEST_ATTEMPT}` (`TESTS_LOOP`), `--loop=verify --group={GROUP} --attempt={VERIFY_ATTEMPT}` (`PAUSE_LOOP` = `verify`) or `--loop=holistic --attempt={HOLISTIC_ROUNDS}` (`PAUSE_LOOP` = `holistic`); empty when none applies:
+   `{COUNT_FLAGS}` = `--source-changed={SOURCE_CHANGED}` (verify or holistic), `--base-check="{OUTBOX}/base-check.json"` (base check ran), and for a pause with a loop `--file="{STATUS}" --max={PAUSE_MAX}` with `--loop=tests --attempt={TEST_ATTEMPT}` (`TESTS_LOOP`), `--loop=verify --group={GROUP} --attempt={VERIFY_ATTEMPT}` (`PAUSE_LOOP` = `verify`) or `--loop=holistic --attempt={HOLISTIC_ROUNDS}` (`PAUSE_LOOP` = `holistic`); empty when none applies:
 
    ```bash
    "{BKIT}" decisions counts --decision="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" {COUNT_FLAGS}
@@ -216,9 +217,10 @@ description: "Build Feature — Autonomous implementation"
    "{BKIT}" decisions check --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
    ```
 
-   **If** either command exits non-zero → **Failure Path**, except `decisions check` exit 6: fix per `problem`, re-run the two commands once; a second exit 6 → **Failure Path**.
+   - `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
+   - Hold the latest `decisions counts` (ordinary) or `decisions check` (resume) outputs, including empty or null: `rerunFrom` as `RERUN_FROM` and `show` as `PAUSE_SHOW`.
 
-3. Read the runtime: `runtime assert`, then whether this point asks with `counters max`.
+3. Read the runtime:
    ```bash
    "{BKIT}" counters max --point={PAUSE_POINT} --file="{STATUS}" --workflow=build
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=build
@@ -233,7 +235,7 @@ description: "Build Feature — Autonomous implementation"
    - **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
    - **Else** → **Failure Path**.
 4. Ask the owner in this session; NEVER hand questions or acceptances to subagents:
-   - One message = the `show` lines `decisions counts` printed, word for word (loop pauses only), then each question with no answer yet, each with its option lines, its `Recommended:` line and its `Default if unanswered:` line, then the reply line (below); plain text, not through a host question tool.
+   - Show one message word for word: `PAUSE_SHOW`, each unanswered question with its options, `Recommended:` and `Default if unanswered:`, then the reply line; plain text, not through a host question tool.
    - Offer only the file's options for each question; NEVER add one.
    - Look up facts in the repo, docs and tools, and never ask the owner for them.
    - Decide nothing on the owner's behalf. Reply with a letter per question, or "yes" to take every recommendation. "yes" never answers a `Recommended: none — {why}` question. Show the `Or say "one by one" and I'll ask them one at a time.` line only when the message asks 3 or more questions. **If** the owner replies "one by one" → ask each unanswered question in its own message, per § Human questions. Narrate `Decision pause {DECISION}: {count} question(s)` → record the wait → end turn → wait for answers:
@@ -372,6 +374,7 @@ description: "Build Feature — Autonomous implementation"
 
 7. Route — first match wins:
    - **If** `DECISION_ROUTE` = `fix` → Step 7.
+   - **If** `DECISION_ROUTE` = `retry` **and** `RERUN_FROM` = `verify` or `holistic` → run § Pending takeovers, then use `RERUN_FROM` as `rerunFrom` in **Gate rerun** step 5.
    - **If** `DECISION_ROUTE` = `retry` **and** `From: verify` → Step 9.
    - **If** `DECISION_ROUTE` = `retry` **and** `From: holistic` → Step 10 sub-step 9.
    - **If** `DECISION_ROUTE` = `retry` → Step 13.
@@ -831,21 +834,23 @@ Run § Pending takeovers first.
      - **If** the printed `groups` hold a group numbered above `GROUP` → sub-step 8.
      - **Else** → `GATE_VERDICT` = SKIPPED → sub-step 10.
    - **Else** → `GATE_VERDICT` = SKIPPED → sub-step 10.
-8. Run the group gate on the files changed since the newest passing run of the gate or its fix run, from `GROUP_BASE` when there is none: the static checks and the unit tier for them. The whole unit tier and the integration tier run once, at Step 12. **If** `GROUP_BASE` is not held (a Decision Pause re-run or a resume) → re-derive it first:
+8. Test group files changed since the latest passing gate or fix run, falling back to `GROUP_BASE`. **If** `GROUP_BASE` is not held → derive it:
    ```bash
    "{BKIT}" status route --step=build-group-start --group={GROUP} --file="{STATUS}" --workflow=build
    ```
-   Hold `parentSha` as `GROUP_BASE`. **If** `GROUP_BASE` = null → **Failure Path**. The gate writes the trimmed log to the artifact:
+   Hold `parentSha` as `GROUP_BASE`. **If** the derivation returned null → **Failure Path**. Run the gate:
    ```bash
    "{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP} --attempt={VERIFY_ATTEMPT}
    ```
    Route:
-   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT` and `scope` as `TEST_SCOPE` → sub-step 9.
+   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 9.
    - **If** exit 81 → end turn, re-run this block.
    - **Else** → **Failure Path**.
 9. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify:current --group={GROUP} --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-<attempt>.md" --clamp-log="build-group-gate-{GROUP}:<attempt>" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
+   set --
+   if [ -n "{GATE_ARTIFACT}" ]; then set -- --derived-artifact="{GATE_ARTIFACT}" --clamp-log="build-group-gate-{GROUP}:<attempt>"; fi
+   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify:current --group={GROUP} "$@" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
    ```
 10. **If** `VERIFY_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 7 without asking, which briefs the next group or goes to Step 10 when none is open.
 11. **If** `VERIFY_VERDICT` = CONCERNS **or** `VERIFY_VERDICT` = FAIL **or** `GATE_VERDICT` = FAIL → route on the group's verify rounds:
@@ -989,7 +994,7 @@ This step checks the whole feature against the plan after the last group, and ag
    ```bash
    "{BKIT}" tasks tick --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --group={GROUP} --tasks="{VERIFIED_TASKS}"
    ```
-5. Run the holistic gate on every round: the static checks and the unit tier for the files changed since its newest passing run or its fix run's, from the feature's start commit when there is none. **If** `HOLISTIC_ATTEMPT` is not held (a resume re-runs the gate) → read the last holistic round's attempt back:
+5. Test files changed since the latest passing holistic gate or fix run, falling back to the feature base. **If** `HOLISTIC_ATTEMPT` is not held → read the current attempt:
    ```bash
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-plan-verify-holistic --position=current
    ```
@@ -998,12 +1003,14 @@ This step checks the whole feature against the plan after the last group, and ag
    "{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=build --step=build-holistic-gate --attempt={HOLISTIC_ATTEMPT}
    ```
    Route:
-   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT` and `scope` as `TEST_SCOPE` → sub-step 6.
+   - **If** exit 0 **or** 1 → hold `verdict` as `GATE_VERDICT`, `scope` as `TEST_SCOPE` and `artifact` as `GATE_ARTIFACT` (empty when null) → sub-step 6.
    - **If** exit 81 → end turn, re-run this block.
    - **Else** → **Failure Path**.
 6. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify-holistic:current --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-<attempt>.md" --clamp-log="build-holistic-gate:<attempt>" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
+   set --
+   if [ -n "{GATE_ARTIFACT}" ]; then set -- --derived-artifact="{GATE_ARTIFACT}" --clamp-log="build-holistic-gate:<attempt>"; fi
+   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify-holistic:current "$@" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
    ```
 7. Route — first match wins:
    - **If** `GATE_VERDICT` = FAIL → sub-step 8, for a round that fixes the gate.

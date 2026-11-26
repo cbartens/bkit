@@ -1,6 +1,7 @@
 // Workflow shapes the reviews pinned: each test reads the shipped `.bkit/core/workflows/*.md`
 // and fails when the shape a command or route depends on is gone.
 
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -490,6 +491,156 @@ describe("resume facts", () => {
       resume.indexOf("decisions apply --by=rerun"),
     );
     expect(resume).toContain("counters grant");
+  });
+
+  it("resume takes every pause returned by the engine, including a readable uncounted legacy pause", () => {
+    const resume = bulletBlock(workflow("build"), "Resume");
+    const open = resume.slice(resume.indexOf("  - **Open decision:**"), resume.indexOf("\n    1."));
+    expect(open).not.toMatch(/uncounted|unwritten|Step `number`/);
+    expect(resume).toMatch(/`openDecision` != null → the \*\*Open decision\*\*/);
+    expect(resume.slice(0, resume.indexOf(open))).toContain("**Else** → Step `number`");
+  });
+
+  it.each([
+    ["verify", "build-group-gate-{GROUP}", "build-group-gate", "{GROUP_BASE}"],
+    ["holistic", "build-holistic-gate", "build-holistic-gate", "feature-base"],
+  ])(
+    "the %s gate retry preserves its selected files and finishes with only the current run's evidence",
+    (_from, step, finishStep, base) => {
+      const build = workflow("build");
+      const run = build.split("\n").find((line) => line.includes(`--step=${step} --attempt=`))!;
+      expect.soft(run).toContain(`--changed-since=${base} --since-pass-of=${step},${step}-fix`);
+      expect(run).toContain("--log=");
+      expect(run).toContain("--artifact=");
+      const finish = [...build.matchAll(/```bash\n([\s\S]*?)```/g)]
+        .map((match) => match[1]!)
+        .find((block) => block.includes(`steps finish --workflow=build --step=${finishStep} `))!;
+      const args = (artifact: string, scope: string) =>
+        execFileSync(
+          "sh",
+          [
+            "-ec",
+            `capture() { printf '%s\\n' "$@"; }\n${finish.replaceAll("{BKIT}", "capture").replaceAll("{GATE_ARTIFACT}", artifact).replaceAll("{TEST_SCOPE}", scope)}`,
+          ],
+          { encoding: "utf8" },
+        )
+          .trimEnd()
+          .split("\n");
+      const emptyScope = "changed (0 changed files)";
+      const empty = args("", emptyScope);
+      expect.soft(empty).toContain(`--scope=${emptyScope}`);
+      expect
+        .soft(empty.filter((arg) => /^--(?:derived-artifact|clamp-log)=/.test(arg)))
+        .toEqual([]);
+      const newScope = "changed (1 changed file)";
+      const fresh = args("fresh gate.md", newScope);
+      expect(fresh).toEqual(
+        expect.arrayContaining([
+          `--scope=${newScope}`,
+          "--derived-artifact=fresh gate.md",
+          `--clamp-log=${step}:<attempt>`,
+        ]),
+      );
+      expect(build.slice(build.indexOf(run), build.indexOf(finish))).toMatch(
+        /`artifact` as `GATE_ARTIFACT` \(empty when null\)/,
+      );
+    },
+  );
+
+  it("the Decision Pause holds rerunFrom from decisions counts", () => {
+    const pause = section(workflow("build"), /Decision Pause/);
+    const step2 = pause.slice(pause.indexOf("\n2. "), pause.indexOf("\n3. "));
+    const counts = step2.indexOf('"{BKIT}" decisions counts');
+    const hold = step2.indexOf("`rerunFrom` as `RERUN_FROM`");
+    expect(counts).toBeGreaterThanOrEqual(0);
+    expect(hold).toBeGreaterThan(counts);
+    expect(step2.slice(counts, hold)).toContain("latest `decisions counts` (ordinary)");
+  });
+
+  it("each ordinary pause replaces its display and route after its final successful check", () => {
+    const pause = section(workflow("build"), /Decision Pause/);
+    const step2 = pause.slice(pause.indexOf("\n2. "), pause.indexOf("\n3. "));
+    const counts = step2.indexOf('"{BKIT}" decisions counts');
+    const check = step2.indexOf('"{BKIT}" decisions check');
+    const retry = step2.indexOf("retry both once");
+    const hold = step2.indexOf("Hold the latest");
+    expect(counts).toBeGreaterThanOrEqual(0);
+    expect(check).toBeGreaterThan(counts);
+    expect(retry).toBeGreaterThan(check);
+    expect(hold).toBeGreaterThan(retry);
+    expect(step2.slice(hold)).toContain(
+      "`decisions counts` (ordinary) or `decisions check` (resume)",
+    );
+    expect(step2.slice(hold)).toMatch(
+      /empty or null.*`rerunFrom` as `RERUN_FROM` and `show` as `PAUSE_SHOW`/,
+    );
+    const ask = pause.slice(pause.indexOf("\n4. Ask the owner"), pause.indexOf("\n5. "));
+    expect(ask).toMatch(/word for word[^\n]*`PAUSE_SHOW`/);
+    expect(ask).not.toMatch(/after repair|decisions counts/);
+  });
+
+  it("a Try again on a gate-only verify or holistic pause takes the Gate rerun route before the fix-round routes", () => {
+    const pause = section(workflow("build"), /Decision Pause/);
+    const routes = pause.slice(pause.indexOf("\n7. Route"), pause.indexOf("\n8. "));
+    const lines = routes.split("\n");
+    const gate = lines.findIndex((line) => /`retry`.*`RERUN_FROM`/.test(line));
+    const fix = lines.findIndex((line) => line.includes("`DECISION_ROUTE` = `fix`"));
+    const verify = lines.findIndex((line) => /`retry`.*`From: verify`/.test(line));
+    const holistic = lines.findIndex((line) => /`retry`.*`From: holistic`/.test(line));
+    expect(gate).toBeGreaterThan(fix);
+    expect(verify).toBeGreaterThan(gate);
+    expect(holistic).toBeGreaterThan(gate);
+    expect(lines[gate]).toContain("`verify`");
+    expect(lines[gate]).toContain("`holistic`");
+    expect(lines[gate]).toContain("Pending takeovers");
+    expect(lines[gate]).toMatch(/Gate rerun\*\* step 5/);
+    expect(lines[verify]).toContain("Step 9");
+    expect(lines[holistic]).toContain("Step 10 sub-step 9");
+    expect(routes).toMatch(/`DECISION_ROUTE` = `retry` → Step 13/);
+    const resume = bulletBlock(workflow("build"), "Resume");
+    expect(resume).toMatch(/`rerunFrom` = `verify` → [^\n]*Step 8 sub-step 8/);
+    expect(resume).toMatch(/`rerunFrom` = `holistic` → [^\n]*Step 10 sub-step 5/);
+  });
+
+  it("a resumed counted pause restores RERUN_FROM before owner-answer routing", () => {
+    const resume = bulletBlock(workflow("build"), "Resume");
+    const open = resume.slice(0, resume.indexOf("**Gate rerun:**"));
+    const hold = open.indexOf("`rerunFrom` as `RERUN_FROM`");
+    const answer = open.lastIndexOf("Decision Pause** step 3");
+    expect(hold).toBeGreaterThanOrEqual(0);
+    expect(answer).toBeGreaterThan(hold);
+    expect(open.slice(0, hold)).not.toMatch(/`counted` = false/);
+  });
+
+  it("a repaired pause uses the successful check's route and word-for-word loop display", () => {
+    const resume = bulletBlock(workflow("build"), "Resume");
+    const repair = resume.slice(
+      resume.indexOf("**If** `questions` = 0"),
+      resume.indexOf("**If** `gateRerun` = true"),
+    );
+    const check = repair.indexOf("decisions check");
+    expect(check).toBeGreaterThan(0);
+    const failure = repair.indexOf("**Failure Path**");
+    expect(failure).toBeGreaterThan(check);
+    const route = repair.slice(failure);
+    expect(route).toMatch(/On success → \*\*Decision Pause\*\* step 2's final hold, then step 3/);
+    expect(route).not.toMatch(/decisions counts|workflows start|status resume|Gate rerun/);
+    expect(repair.match(/^.*decisions counts.*$/gm)).toEqual([
+      expect.stringContaining("**If** `counted` = false"),
+    ]);
+  });
+
+  it("a valid counted resume refreshes its display and a readable legacy pause uses its own questions", () => {
+    const resume = bulletBlock(workflow("build"), "Resume");
+    const routes = resume.slice(
+      resume.indexOf("**If** `gateRerun` = true"),
+      resume.indexOf("**Gate rerun:**"),
+    );
+    expect(routes).toMatch(/`counted` = true[^\n]*`decisions check`[^\n]*final hold[^\n]*step 3/);
+    expect(routes).toMatch(
+      /\*\*Else\*\* → [^\n]*`PAUSE_SHOW`[^\n]*empty[^\n]*Decision Pause\*\* step 3/,
+    );
+    expect(routes).not.toContain("decisions counts");
   });
 
   it("Resume asks every other open pause at Decision Pause step 3", () => {

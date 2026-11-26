@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-11-25T11:40:08Z)_
+_(refreshed 2026-11-26T10:47:57Z)_
 
 ### Design
 
@@ -66,6 +66,7 @@ _(refreshed 2026-11-25T11:40:08Z)_
 | 1032-verbose-ci-head | 1032-verbose-ci-head | 1795152243724 |
 | 1035-ledger-commit-outbox | 1035-ledger-commit-outbox | 1795003365889 |
 | 1036-build-resume-commits | 1036-build-resume-commits | 1795164287838 |
+| 1038-retry-failed-gate | 1038-retry-failed-gate | 1795690077292 |
 | 1039-ledger-query-status | 1039-ledger-query-status | 1794984068525 |
 | 1042-ship-s-pr | 1042-ship-s-pr | 1795145667439 |
 | 1048-pre-push-dist | 1048-pre-push-dist | 1795072108927 |
