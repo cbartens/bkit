@@ -768,6 +768,133 @@ describe("buildSummary", () => {
     const resolvedOf = (s: ReturnType<typeof buildSummary>) =>
       s.markdown.split("## Resolved Findings")[1]?.split("## ")[0] ?? "";
 
+    function retry(from: "verify" | "holistic", by: "owner" | "headless") {
+      const grouped = from === "verify";
+      const group = grouped ? { group: 2 } : {};
+      const gate = grouped ? "build-group-gate" : "build-holistic-gate";
+      const fixer = grouped ? "build-plan-gaps-remediate" : "build-plan-gaps-remediate-holistic";
+      const pause = decision(from, group.group);
+      const file = pause.file + `${grouped ? "Verify" : "Holistic"} attempt: 3\n\n`;
+      const rows = {
+        red: step(gate, "FAIL", { ...group, attempt: 3 }),
+        fixer: step(fixer, "FAIL", { ...group, attempt: 3 }),
+        counts: { ...pause.rows[1]!, at: at() },
+        answer: {
+          ...answer(by),
+          answer:
+            by === "owner"
+              ? "Try again — the owner's choice (owner, 2026-11-19)"
+              : "Try again — recommended; applied without asking (GITHUB_ACTION)",
+          ...(by === "headless" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
+        },
+        recorded: step("build-decision", undefined, { artifacts: [DEC], route: "retry" }),
+        green: step(gate, "PASS", { ...group, attempt: 3 }),
+        tests: step("build-run-tests", "PASS", { failures: 0 }),
+      };
+      return { file, rows, gate, label: grouped ? `${fixer} (group 2)` : fixer };
+    }
+
+    it.each([
+      ["owner", []],
+      ["headless", ["build-plan-tests", "build-tests-red"]],
+    ] as const)(
+      "a gate-only Try again by %s clears the no-code fixer's FAIL when its gate passes directly",
+      (by, pendingTakeovers) => {
+        for (const from of ["verify", "holistic"] as const) {
+          minute = 0;
+          const { rows, file, label, gate } = retry(from, by);
+          const { red, fixer, counts, answer, recorded, green, tests } = rows;
+          const takeovers = pendingTakeovers.map((name) =>
+            step(name, "PASS", { group: 4, at: recorded.at }),
+          );
+          const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
+          expect(resolvedOf(s)).toContain(
+            `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
+          );
+          expect(s.verdict).not.toBe("FAIL");
+        }
+      },
+    );
+
+    it("keeps a fix round red when a retry lacks a qualifying pause or a direct passing gate for that attempt", () => {
+      minute = 0;
+      const { rows, file, label } = retry("verify", "owner");
+      type Row = SummaryInput["rows"][number];
+      const stays = (
+        description: string,
+        changed: Partial<Record<keyof typeof rows, Row | null>>,
+        {
+          file: decisionFile = file,
+          beforeDecision = [],
+          beforeGate = [],
+        }: {
+          file?: string;
+          beforeDecision?: Row[];
+          beforeGate?: Row[];
+        } = {},
+      ) => {
+        const { red, fixer, counts, answer, recorded, green, tests } = { ...rows, ...changed };
+        const history = [
+          red,
+          fixer,
+          counts,
+          answer,
+          ...beforeDecision,
+          recorded,
+          ...beforeGate,
+          green,
+          tests,
+        ].filter((r): r is Row => r !== null);
+        expect(run(history, decisionFile).reasons, description).toContain(`${label} FAIL`);
+      };
+      const gap = [
+        "**Q2 — Task 2:** Accept this gap?",
+        "A) Accept — leave it as it is",
+        "B) Fix now — fix it now",
+        "Recommended: A) Accept — the owner can defer this",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      ].join("\n");
+      stays(
+        "mixed when counted",
+        {},
+        {
+          file: file + gap,
+          beforeDecision: [{ ...rows.answer, q: 2, answer: "Accept — the owner's choice" }],
+        },
+      );
+      for (const answer of ["Stop", "Accept"])
+        stays(answer, { answer: { ...rows.answer, answer } });
+      for (const sourceChanged of [true, undefined])
+        stays("no unchanged-source evidence", { counts: { ...rows.counts, sourceChanged } });
+      stays("different route", { recorded: { ...rows.recorded, route: "verify" } });
+      stays("different artifact", {
+        recorded: { ...rows.recorded, artifacts: ["other-decision.md"] },
+      });
+      stays("missing decision", { recorded: null });
+      stays("no red gate", { red: null });
+      stays("other red attempt", { red: { ...rows.red, attempt: 2 } });
+      stays("other red group", { red: { ...rows.red, group: 1 } });
+      stays("other pause group", {}, { file: file.replace("Group: 2", "Group: 1") });
+      stays(
+        "other pause attempt",
+        {},
+        { file: file.replace("Verify attempt: 3", "Verify attempt: 2") },
+      );
+      for (const attempt of [4, undefined])
+        stays("no matching gate attempt", { green: { ...rows.green, attempt } });
+      stays("other green group", { green: { ...rows.green, group: 1 } });
+      stays(
+        "intervening code step",
+        {},
+        { beforeGate: [step("build-plan-tasks", "PASS", { group: 2 })] },
+      );
+      stays(
+        "red re-run followed by a later pass",
+        {},
+        { beforeGate: [{ ...rows.green, verdict: "FAIL" }] },
+      );
+    });
+
     it("a holistic fix round FAIL is answered by the holistic gate passing on the re-run", () => {
       minute = 0;
       const pause = decision("holistic");

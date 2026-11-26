@@ -1,0 +1,16 @@
+Verdict: FAIL
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+BLOCKED — bkit:generate: instructions:sync reports uncovered and orphaned local entries, and the scoped brief forbids hand-editing .bkit/instructions.md.
+DONE — TASK 1: decisions counts reports the shared resume eligibility and destination after appending its authoritative counts row — 139 decision unit tests pass; pnpm build succeeds, and dist/commands/workflow/decisions.js is rebuilt for caller staging.
+DONE — TASK 2: Gate-only verify and holistic retries use Pending takeovers and Gate rerun step 5 — 349 workflow shape tests pass. Word totals stay at prompts 77987 and workflows 57642; bkit-build.md remains 17047 words before and after.
+DONE — TASK 4: Recommendation wording names the measured base evidence and first-round uncertainty — 139 decision unit tests pass, including the separate tests-loop fallback effect check; pnpm build succeeds.
+DONE — TASK 5: same-attempt holistic gate rerun accepts both rows and updates the gate artifact — the real CLI tests run command writes a FAIL artifact, steps finish records it, then a second gate overwrites that artifact with PASS and steps finish accepts a second row with attempt 1; one integration test passes. Gate production code is unchanged, but this acceptance test was authored after the decision implementation.
+DONE — TASK 3: Source catalog, generated CLI contract and all five host mirrors describe the shared gate-first route — bkit:generate recovered after the manager approved only the necessary Local Instructions reconciliation; the exact shared clause was restored, all Clauses/carriers match baseline, and the generator passed with 290 render tests. Four named instruction/CLI-doc files passed 168 tests. Built CLI dogfood in tmp/1038-dogfood-534jci confirmed gateRerun=true, rerunFrom=verify, matching status resume, unchanged 77-byte decision text and a new decision-counts row.
+DONE — TASK 1: Contract trace — grep across core workflows, prompts and doc templates found only bkit-build.md, read in full; traced no-plan conversion into the group loop, group remediation back to the pause, holistic remediation back to the group loop, counted and answered resume paths, the unchanged retry row resume route, and tests-loop Step 13 through Step 14 back to Step 12.
+DONE — TASK 2: Removed words include "the run stopped after Decision Pause step 6 wrote the answers", "For every pause the engine records its counts as a decision-counts row" and "One message = ... each question with no answer yet, each with its option lines" through equivalent shorter wording. The exact shared clause "plain text, not through a host question tool." is retained. This removes the split between resume retrying a red gate and the same in-session Try again answer going straight to a fix round.
+DONE — TASK 3: Required changed-file validation completed — tests changed exited 0 PASS across 19 changed files: related 22 files / 1988 passed; named Vitest 127 files / 8032 passed and 3 existing skips; three Node files and 11 Bats cases passed; changed-file lint, formatting, production and test typechecks passed. All five task DONE entries and prior evidence remain confirmed. Terminal FAIL records the preserved earlier bkit:generate BLOCKED entry, despite its approved recovery and successful regeneration.

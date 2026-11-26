@@ -964,6 +964,35 @@ describe("bkit tests run --changed-since", () => {
     timeout,
   );
 
+  it("an empty selection replaces a reused red log before recording its zero-file PASS", async () => {
+    repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+    fs.writeFileSync(path.join(cwd, "logs/test.md"), "Previous gate failure\n");
+    const result = await run(args(base));
+    expect(result.code).toBe(0);
+    const receipt = readLog();
+    expect(receipt).toContain("Verdict: PASS");
+    expect(receipt).toContain(result.json.scope);
+    expect(receipt).not.toContain("Previous gate failure");
+    expect(result.json).toMatchObject({
+      logBytes: Buffer.byteLength(receipt),
+      artifact: null,
+      clamp: null,
+      reports: null,
+    });
+    expect(rows()).toEqual([expect.objectContaining({ log: "logs/test.md", verdict: "PASS" })]);
+    expect(fs.existsSync(argsLog)).toBe(false);
+  });
+
+  it("an empty selection whose raw log cannot be written records no PASS", async () => {
+    repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+    fs.mkdirSync(path.join(cwd, "logs/test.md"));
+    const result = await run(args(base));
+    expect(result.code).toBe(5);
+    expect(result.err).toContain("logs/test.md");
+    expect(rows()).toEqual([]);
+    expect(fs.existsSync(argsLog)).toBe(false);
+  });
+
   const sincePass = (since: string, step = "build-group-gate-1") => [
     `--gate=${SHALLOW}`,
     "--log=logs/test.md",

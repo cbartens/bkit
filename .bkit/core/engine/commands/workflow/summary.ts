@@ -8,6 +8,8 @@ import { issueIdOf, type FidTracker } from "./fids.js";
 import {
   decisionFileHeader,
   decisionItems,
+  gateRerun,
+  pauseStatus,
   unwrittenPause,
   type RerunFrom,
 } from "./open-decision.js";
@@ -116,10 +118,7 @@ const RESOLVED_BY_RUN: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Fix rounds that their own gate's later passing run answers, when a pause after the round
- * was closed by the gate re-run (`decisions apply --by=rerun`: a `decision-answer` row with
- * `by` = `rerun`), its `From` header (and, for a group, its `Group` header) names the round's
- * loop, and its `Source changed` reads `false`.
+ * Fix rounds that their own gate's passing re-run answers after a no-code pause.
  */
 const RESOLVED_BY_RERUN: Readonly<
   Record<string, { gate: string; from: RerunFrom; grouped: boolean }>
@@ -377,7 +376,66 @@ function gateRerunPause(
       header["Source changed"] === "false"
     );
   });
-  return pause === undefined ? undefined : String(pause.file);
+  if (pause !== undefined) return String(pause.file);
+
+  // An in-session retry records the answer first, then the decision, then the gate.
+  const attempt = rows[index]!.attempt;
+  const red = gate.rows.filter((g) => g.index < index).at(-1)?.row;
+  if (typeof attempt !== "number" || red?.verdict !== "FAIL" || red.attempt !== attempt)
+    return undefined;
+  const after = rows.slice(index + 1, last.index + 1);
+  const decision = after.findIndex((r) => r.type === "step-done");
+  const record = after[decision];
+  if (record?.step !== "build-decision" || record.route !== "retry") return undefined;
+  // Pending takeovers may record their tests between the decision and the gate.
+  const direct = after
+    .slice(decision + 1)
+    .find((r) => r.type === "step-done" && r.step !== "build-plan-tests" && r.step !== RED_STEP);
+  if (
+    direct?.step !== rule.gate ||
+    taskGroupOf(direct) !== sub ||
+    direct.attempt !== attempt ||
+    direct.verdict !== "PASS" ||
+    (direct.failures !== undefined && direct.failures !== 0)
+  )
+    return undefined;
+
+  for (const file of artifactsOf(record)) {
+    const text = read(file);
+    if (text === null) continue;
+    const events = after
+      .slice(0, decision)
+      .filter((r) => r.file === file && r.workflow === "build");
+    const answer = events.filter((r) => r.type === "decision-answer" && r.q === 1).at(-1);
+    if (
+      (answer?.by !== "owner" && answer?.by !== "headless") ||
+      typeof answer.answer !== "string" ||
+      answer.answer.split(" — ")[0] !== "Try again"
+    )
+      continue;
+    const counted = events.filter((r) => r.type === "decision-counts").at(-1);
+    if (counted === undefined || events.indexOf(counted) >= events.indexOf(answer)) continue;
+    // Use the pause as counts saw it. Answers recorded since then can settle other items.
+    const status = events
+      .slice(0, events.indexOf(counted) + 1)
+      .map((r) => JSON.stringify(r))
+      .join("\n");
+    const atCounts = (rel: string) => (rel === file ? text : status);
+    const header = decisionFileHeader(atCounts, file);
+    const rerun = gateRerun(
+      { gate: header.Gate ?? null, status: pauseStatus(atCounts, file), from: header.From ?? "" },
+      atCounts,
+      file,
+    );
+    if (
+      rerun.rerunFrom === rule.from &&
+      header.Group === (sub === undefined ? undefined : String(sub)) &&
+      header[rule.grouped ? "Verify attempt" : "Holistic attempt"] === String(attempt) &&
+      header["Source changed"] === "false"
+    )
+      return file;
+  }
+  return undefined;
 }
 
 /** How a build pause, by its `From` header, settles the failed rows before it. */

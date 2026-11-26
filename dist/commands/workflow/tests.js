@@ -1882,6 +1882,15 @@ export const testsCommand = {
                     : gateScope(gate);
                 const log = path.resolve(ctx.cwd, logArg);
                 if (scoped !== null && changed.length === 0) {
+                    const receipt = `Verdict: PASS\nScope: ${scope}\n\nNo gate command ran because the file selection was empty.\n`;
+                    try {
+                        fs.mkdirSync(path.dirname(log), { recursive: true });
+                        fs.writeFileSync(log, receipt);
+                    }
+                    catch (err) {
+                        ctx.log(`--log ${logArg}: ${String(err)}`);
+                        return EXIT_ARTIFACT_STEP;
+                    }
                     ctx.log(scoped.deleted.length === 0
                         ? `no files changed since ${sinceRaw} — nothing to run`
                         : `only deleted files that no file mentions changed since ${sinceRaw} — nothing to run`);
@@ -1909,7 +1918,7 @@ export const testsCommand = {
                         failures: 0,
                         reports: null,
                         log: logArg,
-                        logBytes: 0,
+                        logBytes: Buffer.byteLength(receipt),
                         artifact: null,
                         clamp: null,
                         row,

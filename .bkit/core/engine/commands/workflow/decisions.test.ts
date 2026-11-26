@@ -1469,6 +1469,248 @@ describe("bkit decisions counts", () => {
   /** The lines `decisions counts` prints for the owner, as one string. */
   const shownOf = (json: { show?: unknown }) => JSON.stringify(json.show);
 
+  it.each([
+    {
+      titles: [],
+      rerunFrom: "verify",
+      effect: "the gate runs again first; a fix round runs only if it is still red",
+    },
+    { titles: ["Task 3"], rerunFrom: null, effect: "one more fix round runs" },
+  ])(
+    "check renders the repaired pause from its recorded counts (rerunFrom=$rerunFrom)",
+    async ({ titles, rerunFrom, effect }) => {
+      const { root, logs } = checkout();
+      const file = orchestratorPause(logs, titles, 2, false);
+      const repaired = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, "Gate: FAIL\n" + repaired);
+      const status = statusOf(logs, [0]);
+      const counted = await countsAt(
+        root,
+        file,
+        status,
+        "--source-changed=false",
+        `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+      );
+      expect(counted.code).toBe(0);
+      expect(counted.json.rerunFrom).toBeNull();
+      const before = fs.readFileSync(status);
+      const checked = () => run(["decisions", "check", `--file=${file}`], root);
+      expect((await checked()).code).toBe(EXIT_BAD_DECISION);
+      fs.writeFileSync(file, repaired);
+      const result = await checked();
+      expect(result.code).toBe(0);
+      expect(result.json).toMatchObject({ gateRerun: rerunFrom !== null, rerunFrom });
+      expect(result.json.show).toEqual(
+        counted.json.show.map((line: string) =>
+          line.replace(/^A\) Try again — .*$/, `A) Try again — ${effect}`),
+        ),
+      );
+      expect(result.json.show).toContain("Also red on base abc1234: 0 of 3 (local run)");
+      expect(fs.readFileSync(status)).toEqual(before);
+    },
+  );
+
+  it("check reads an older loop row without adding unrecorded progress or attempts", async () => {
+    const { root, logs } = checkout();
+    const file = orchestratorPause(logs, [], 2, false);
+    countsRow(logs, file, {
+      title: "Verify",
+      question: "try again?",
+      options: ["Try again", "Stop"],
+      recommended: "Try again",
+      reason: "the next run may pass",
+    });
+    const result = await run(["decisions", "check", `--file=${file}`], root);
+    expect(result.code).toBe(0);
+    expect(result.json.show[0]).toBe("**Q1 — Verify:** try again?");
+    expect(result.json.show).toHaveLength(5);
+  });
+
+  it("check returns no loop display for a bare counts row", async () => {
+    const { root, logs } = checkout();
+    const file = orchestratorPause(logs, ["Task 3"]);
+    const result = await run(["decisions", "check", `--file=${file}`], root);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ gateRerun: false, rerunFrom: null, show: [] });
+  });
+
+  it("counts leaves a malformed status file byte-for-byte intact on each retry", async () => {
+    const { root, logs } = checkout();
+    const decision = orchestratorPause(logs, ["Task 3"], 1, false);
+    const status = statusOf(logs, []);
+    fs.appendFileSync(status, "{not JSON\n");
+    const before = fs.readFileSync(status);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await run(["decisions", "counts", `--decision=${decision}`], root);
+      expect(r.code).toBe(3);
+      expect(r.err).toContain("status.jsonl line 2 is not JSON");
+      expect(fs.readFileSync(status)).toEqual(before);
+    }
+  });
+
+  it("counts appends a separate row when the last status line has no final newline", async () => {
+    const { root, logs } = checkout();
+    const decision = orchestratorPause(logs, ["Task 3"], 1, false);
+    const status = path.join(logs, "status.jsonl");
+    const first = JSON.stringify(verifyRow("2026-10-01T00:10:00Z", 0));
+    fs.writeFileSync(status, first);
+    const r = await run(["decisions", "counts", `--decision=${decision}`], root);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+    expect(fs.readFileSync(status, "utf8").split("\n")[0]).toBe(first);
+    expect(countsRows(logs)).toHaveLength(1);
+  });
+
+  it("counts keeps the fix-round effect for a tests-loop retry", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, [], 2, false);
+    fs.writeFileSync(out, fs.readFileSync(out, "utf-8").replace("From: verify", "From: tests"));
+    const r = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${out}`,
+        `--file=${statusOf(logs, [0])}`,
+        "--loop=tests",
+        "--attempt=1",
+        "--max=2",
+        `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+      ],
+      root,
+    );
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ gateRerun: true, rerunFrom: "tests" });
+    expect(r.json.show).toContain("A) Try again — one more fix round runs");
+    expect(shownOf(r.json)).not.toContain("the gate runs again first");
+  });
+
+  it("counts prints gateRerun true and rerunFrom for a pause that only asks about a red gate", async () => {
+    for (const from of ["verify", "holistic", "tests"]) {
+      const { root, logs } = checkout();
+      const out = orchestratorPause(logs, [], 2, false);
+      fs.writeFileSync(out, fs.readFileSync(out, "utf-8").replace("From: verify", `From: ${from}`));
+      const status = statusOf(logs, [0]);
+      const r = await run(
+        [
+          "decisions",
+          "counts",
+          `--decision=${out}`,
+          `--file=${status}`,
+          `--loop=${from}`,
+          "--group=1",
+          "--attempt=1",
+          "--max=2",
+          `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+        ],
+        root,
+      );
+      expect(r.code, from).toBe(0);
+      expect.soft(r.json, from).toMatchObject({ gateRerun: true, rerunFrom: from });
+      const resumed = await run(["status", "resume", "--workflow=build", `--file=${status}`], root);
+      expect(resumed.code, from).toBe(0);
+      expect(resumed.json, from).toMatchObject({ gateRerun: true, rerunFrom: from });
+    }
+  });
+
+  it("counts prints gateRerun false when an item stands beside the loop question", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2, false);
+    const status = statusOf(logs, [1]);
+    const r = await countsAt(
+      root,
+      out,
+      status,
+      `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+    );
+    expect(r.code).toBe(0);
+    expect.soft(r.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+    const resumed = await run(["status", "resume", "--workflow=build", `--file=${status}`], root);
+    expect(resumed.code).toBe(0);
+    expect(resumed.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+
+    for (const gate of ["", "Gate: PASS\n"]) {
+      const fixture = checkout();
+      const decision = orchestratorPause(fixture.logs, [], 2, false);
+      fs.appendFileSync(decision, gate);
+      const result = await countsAt(fixture.root, decision, statusOf(fixture.logs, [0]));
+      expect(result.code, String(gate)).toBe(0);
+      expect.soft(result.json, String(gate)).toMatchObject({ gateRerun: false, rerunFrom: null });
+    }
+
+    const closed = checkout();
+    const decision = orchestratorPause(closed.logs, [], 2, false);
+    const closedStatus = statusOf(closed.logs, [0]);
+    const base = baseFile(closed.root, { verdict: "none", baseRed: 0, branch: 3 });
+    expect((await countsAt(closed.root, decision, closedStatus, `--base-check=${base}`)).code).toBe(
+      0,
+    );
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=owner", `--file=${decision}`, "--answer=Q1=A"],
+          closed.root,
+        )
+      ).code,
+    ).toBe(0);
+    const recounted = await countsAt(closed.root, decision, closedStatus, `--base-check=${base}`);
+    expect(recounted.code).toBe(0);
+    expect(recounted.json).toMatchObject({ gateRerun: false, rerunFrom: null });
+  });
+
+  it("counts words Try again as a gate re-run on a gate-only pause", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, [], 2, false);
+    const r = await countsAt(
+      root,
+      out,
+      statusOf(logs, [0]),
+      `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+    );
+    expect(r.code).toBe(0);
+    expect
+      .soft(r.json.show)
+      .toContain(
+        "A) Try again — the gate runs again first; a fix round runs only if it is still red",
+      );
+    const items = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2, false);
+    const withItem = await countsAt(
+      root,
+      items,
+      statusOf(logs, [1]),
+      `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+    );
+    expect(withItem.code).toBe(0);
+    expect(withItem.json.show).toContain("A) Try again — one more fix round runs");
+  });
+
+  it("counts does not promise a fix when no failing test fails on the base", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, [], 2, false);
+    const r = await countsAt(
+      root,
+      out,
+      statusOf(logs, [3, 3]),
+      `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
+    );
+    expect(r.code).toBe(0);
+    const reason = countsRows(logs).at(-1)?.loop as { reason: string };
+    expect(reason.reason).not.toContain("so a round can fix them");
+    expect(reason.reason).toMatch(/none of the 3 failing tests fail on `dev`/);
+    expect(reason.reason).toMatch(/branch/);
+    expect(reason.reason).toMatch(/(?:this run|timeout)/);
+  });
+
+  it("counts does not claim progress on a first round", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, [], 2, false);
+    const r = await countsAt(root, out, statusOf(logs, [3]));
+    expect(r.code).toBe(0);
+    const loop = countsRows(logs).at(-1)?.loop as { reason: string; progress: { trend: string } };
+    expect(loop.progress.trend).toBe("first-round");
+    expect(loop.reason).not.toContain("the last round made progress");
+    expect(loop.reason).toMatch(/no earlier round to compare/);
+  });
+
   it("writes the attempt line, progress, base check and loop question into the engine file only", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]", "Task 4 [src/b.ts:2]"], 2);
@@ -1899,7 +2141,8 @@ describe("bkit decisions counts", () => {
       ITEM_TITLES,
     );
     expect(r.code).toBe(0);
-    expect(engine).toMatch(/Recommended: B\) Decide — the failures come from this branch/);
+    expect(engine).toMatch(/Recommended: B\) Decide — none of the 3 failing tests fail on `dev`/);
+    expect(engine).toContain("the failures come from this branch or this run");
   });
 
   it("base check unknown keeps the trend and says why", async () => {

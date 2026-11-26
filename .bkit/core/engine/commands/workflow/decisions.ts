@@ -31,7 +31,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { appendLine, statusTimestamp, type DecisionAnswerRow } from "../../ledgers/status.js";
+import {
+  appendLine,
+  appendLocked,
+  parseStatusLines,
+  statusTimestamp,
+  type DecisionAnswerRow,
+  type DecisionCountsRow,
+} from "../../ledgers/status.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, type CommandSpec } from "../lib.js";
 import { loopProgress } from "./counters.js";
@@ -43,6 +50,7 @@ import {
   decisionItems,
   decisionRows,
   EXIT_NO_STATUS,
+  gateRerun,
   letterAt,
   loopItemOf,
   pauseProblem,
@@ -162,14 +170,74 @@ function loopQuestionLines(o: {
   options: string[];
   recommended: string;
   reason: string;
+  gateFirst: boolean;
 }): string[] {
   const letter = letterAt(o.options.indexOf(o.recommended));
   return [
     `**Q1 — ${o.title}:** ${o.question}`,
-    ...o.options.map((name, i) => `${letterAt(i)}) ${name} — ${FIXED_EFFECTS[name]}`),
+    ...o.options.map(
+      (name, i) =>
+        `${letterAt(i)}) ${name} — ${name === "Try again" && o.gateFirst ? "the gate runs again first; a fix round runs only if it is still red" : FIXED_EFFECTS[name]}`,
+    ),
     `Recommended: ${letter}) ${o.recommended} — ${o.reason}`,
     `Default if unanswered: the run waits for you; taken as ${letter} when nobody can be asked`,
   ];
+}
+
+/** The recorded counts and loop question, with the option effect the current pause qualifies for. */
+function pauseDisplay(file: string) {
+  const counts = decisionRows(readIf, file)
+    .filter((r): r is DecisionCountsRow => r.type === "decision-counts")
+    .at(-1);
+  const header = decisionFileHeader(readIf, file);
+  const rerun = gateRerun(
+    { gate: header.Gate ?? null, status: pauseStatus(readIf, file), from: header.From ?? "" },
+    readIf,
+    file,
+  );
+  const show: string[] = [];
+  const loop = counts?.loop;
+  if (loop === undefined) return { ...rerun, show };
+  const config = Object.values(LOOPS).find((l) => l.title === loop.title);
+  if (config !== undefined && loop.attempt !== undefined && loop.max !== undefined)
+    show.push(`build ${config.point}: attempt ${loop.attempt} of ${loop.max}`, "");
+  const p = loop.progress;
+  if (p !== undefined) {
+    const changed = p.codeChanged === null ? "unknown" : p.codeChanged ? "yes" : "no";
+    show.push(
+      "## Progress",
+      "",
+      `Problems after each round: ${p.problems || "none recorded"}`,
+      ...(p.gateFailures === undefined
+        ? []
+        : [`${config?.gateTitle ?? "Gate"} failures after each round: ${p.gateFailures}`]),
+      `Code changed: ${changed}`,
+      `Strategy: ${p.lastStrategy ?? "none"} → next ${p.nextStrategy}${p.finalSpent ? " (FINAL already used)" : ""}`,
+      `Minutes per round: ${p.minutesPerRound ?? "unknown"}`,
+      `Trend: ${p.trend}`,
+    );
+  }
+  const base = counts?.baseCheck;
+  if (base !== undefined) {
+    const at = base.base ?? "unknown";
+    if (base.verdict === "unknown")
+      show.push(`Also red on base ${at}: can't tell (${base.reason ?? "no reason given"})`);
+    else if (typeof base.baseRed === "number" && typeof base.failing === "number")
+      show.push(
+        `Also red on base ${at}: ${base.baseRed} of ${base.failing} (${base.source ?? "unknown"} run)`,
+      );
+  }
+  if (show.length > 0 && show.at(-1) !== "") show.push("");
+  if (loop.question !== undefined && loop.recommended !== null)
+    show.push(
+      ...loopQuestionLines({
+        ...loop,
+        question: loop.question,
+        recommended: loop.recommended,
+        gateFirst: rerun.rerunFrom === "verify" || rerun.rerunFrom === "holistic",
+      }),
+    );
+  return { ...rerun, show };
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +249,7 @@ function pauseOf(file: string) {
   return { text: readText(file), items: decisionItems(readIf, file) };
 }
 
-/** Appends one engine row to the `status.jsonl` beside the decision file; exit 3 when it is missing. */
+/** Appends one engine row to the sibling status log; exit 3 leaves a missing or malformed log alone. */
 function appendRow(
   file: string,
   cwd: string,
@@ -190,15 +258,17 @@ function appendRow(
   const status = path.join(path.dirname(file), "status.jsonl");
   if (!fs.existsSync(status)) throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
   const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
-  fs.appendFileSync(
-    status,
-    appendLine({
+  appendLocked(status, (current) => {
+    const parsed = parseStatusLines(current, status);
+    if ("line" in parsed)
+      throw new CommandError(EXIT_NO_STATUS, `${status} line ${parsed.line} is ${parsed.problem}`);
+    return appendLine({
       workflow: "build",
       at: statusTimestamp(),
       file: path.relative(top, file),
       ...row,
-    }),
-  );
+    });
+  });
 }
 
 /** One `decision-answer` row for question `q` of the decision file. */
@@ -338,6 +408,9 @@ export const decisionsCommand: CommandSpec = {
         file: "the decision file checked",
         questions: "number of questions in it",
         problem: "null, or the first rule it breaks, naming the question",
+        gateRerun: "whether the checked pause qualifies for a red gate re-run",
+        rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
+        show: "the recorded loop display lines with the current retry effect; empty without a loop",
       },
       exitCodes: {
         [EXIT_NO_STATUS]: "the status.jsonl beside the decision file has a malformed line",
@@ -352,6 +425,9 @@ export const decisionsCommand: CommandSpec = {
           file: path.relative(ctx.cwd, file),
           questions: parseDecisionItems(text).length,
           problem,
+          ...(problem === null
+            ? pauseDisplay(file)
+            : { gateRerun: false, rerunFrom: null, show: [] }),
         });
         if (problem !== null) ctx.log(`${path.basename(file)}: ${problem}`);
         return problem === null ? EXIT.OK : EXIT_BAD_DECISION;
@@ -359,7 +435,7 @@ export const decisionsCommand: CommandSpec = {
     },
     counts: {
       summary:
-        "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed, Gate, with --loop the loop question Q1; with no count flag a bare row) and print the lines the owner is shown.",
+        "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed, Gate, with --loop the loop question Q1; with no count flag a bare row). Print the owner's display lines and gateRerun / rerunFrom from the resume rule.",
       use: "workflow",
       flags: [
         {
@@ -396,6 +472,8 @@ export const decisionsCommand: CommandSpec = {
         file: "the decision file the row names",
         questions: "number of questions in the decision file, the loop question not counted",
         loopRecommended: "Try again | Decide | Stop (with --loop), else null",
+        gateRerun: "whether the open pause only asks to retry a red gate, using the resume rule",
+        rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
         show: "the attempt, progress, base-check and loop question lines the owner is shown",
       },
       exitCodes: {
@@ -412,8 +490,7 @@ export const decisionsCommand: CommandSpec = {
         const baseCheck =
           baseFlag === undefined ? undefined : readBaseCheck(path.resolve(ctx.cwd, baseFlag));
         const loopName = str(ctx.flags.loop);
-        const lines: string[] = [];
-        let loopRow: Record<string, unknown> | undefined;
+        let loopRow: DecisionCountsRow["loop"];
         let loopRecommended: string | null = null;
         if (loopName !== undefined) {
           const loop = LOOPS[loopName];
@@ -435,7 +512,6 @@ export const decisionsCommand: CommandSpec = {
             gate,
           );
           const max = str(ctx.flags.max) ?? "?";
-          const changed = p.codeChanged === null ? "unknown" : p.codeChanged ? "yes" : "no";
           loopRecommended = p.recommend === "stop" ? "Decide" : "Try again";
           const given = str(ctx.flags.attempt) ?? String(p.rounds.length);
           const attemptNum = Number(given);
@@ -450,19 +526,14 @@ export const decisionsCommand: CommandSpec = {
               ? limitUsed
                 ? `the limit is used up and the counts cannot show whether the rounds helped (${p.trendLine})`
                 : `the counts cannot show whether the rounds helped (${p.trendLine})`
-              : loopRecommended === "Try again"
-                ? "the last round made progress"
-                : "another round is unlikely to close the remaining items";
+              : p.trend === "first-round"
+                ? "there is no earlier round to compare with"
+                : p.trend === "closing"
+                  ? "the last round made progress"
+                  : "another round is unlikely to close the remaining items";
           let reason = trendReason;
-          let baseLine: string[] = [];
           if (baseCheck !== undefined) {
             const b = baseCheck;
-            const at = b.base ?? "unknown";
-            baseLine = [
-              b.verdict === "unknown"
-                ? `Also red on base ${at}: can't tell (${b.reason ?? "no reason given"})`
-                : `Also red on base ${at}: ${b.baseRed} of ${b.failing} (${b.source ?? "unknown"} run)`,
-            ];
             if (b.verdict === "all") {
               loopRecommended = own > 0 ? "Decide" : "Stop";
               reason = `all ${b.failing} failing tests fail on \`dev\` too, so no round here can fix them. Fix \`dev\`, then resume. If the gate is still red after \`dev\` is fixed and the run resumed, the rest comes from this branch, and the gate re-run on resume shows it.${b.adopt ? " This run has no worktrees: merge \`dev\` into the branch before resuming." : ""}`;
@@ -473,7 +544,7 @@ export const decisionsCommand: CommandSpec = {
                   : "";
               reason = `a round can fix ${b.branch} of ${b.failing}; the build will still stop on the ${b.baseRed} from \`dev\`.${unchecked} ${trendReason}`;
             } else if (b.verdict === "none") {
-              reason = `the failures come from this branch, so a round can fix them. ${trendReason}`;
+              reason = `none of the ${b.failing} failing tests fail on \`dev\`; the failures come from this branch or this run (a timeout, for example). ${trendReason}`;
             } else {
               reason = `cause unknown: ${b.reason ?? "no reason given"}. ${trendReason}`;
             }
@@ -503,29 +574,6 @@ export const decisionsCommand: CommandSpec = {
               trend: p.trend,
             },
           };
-          lines.push(
-            `build ${loop.point}: attempt ${attempt} of ${max}`,
-            "",
-            "## Progress",
-            "",
-            `Problems after each round: ${p.counts || "none recorded"}`,
-            ...(p.gateCounts === undefined
-              ? []
-              : [`${loop.gateTitle ?? "Gate"} failures after each round: ${p.gateCounts}`]),
-            `Code changed: ${changed}`,
-            `Strategy: ${p.lastStrategy ?? "none"} → next ${p.nextStrategy}${p.finalSpent ? " (FINAL already used)" : ""}`,
-            `Minutes per round: ${p.minutesPerRound ?? "unknown"}`,
-            `Trend: ${p.trend}`,
-            ...baseLine,
-            "",
-            ...loopQuestionLines({
-              title: loop.title,
-              question: loopQuestion,
-              options: loopOptions,
-              recommended: loopPick,
-              reason,
-            }),
-          );
           if (own === 0 && loopRecommended === "Decide") loopRecommended = "Stop";
         }
         appendRow(decision, ctx.cwd, {
@@ -539,7 +587,7 @@ export const decisionsCommand: CommandSpec = {
           file: path.relative(top, decision),
           questions: own,
           loopRecommended,
-          show: lines,
+          ...pauseDisplay(decision),
         });
         return EXIT.OK;
       },
