@@ -556,7 +556,7 @@ description: "Build Feature — Autonomous implementation"
 5. Finish:
    ```bash
    "{BKIT}" steps done --workflow=build --step=build-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1
-   "{BKIT}" steps finish --workflow=build --step=build-worktree-setup --file="{STATUS}" --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md --number=2 --post --title="Worktree Setup" --tree={BRANCH} --message="chore({FID}): worktree-setup bkit [skip ci]"
+   "{BKIT}" steps finish --workflow=build --step=build-worktree-setup --file="{STATUS}" --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md --number=2 --post --title="Worktree Setup" --tree={BRANCH} --message="chore({FID}): worktree-setup bkit [skip ci]"
    ```
 
 ### 🔒 Gate 2 — Worktree Setup
@@ -845,7 +845,7 @@ Run § Pending takeovers first.
    - **Else** → **Failure Path**.
 9. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify:current --group={GROUP} --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-<attempt>.md" --clamp-log="build-group-gate-{GROUP}:<attempt>" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-group-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify:current --group={GROUP} --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-<attempt>.md" --clamp-log="build-group-gate-{GROUP}:<attempt>" --number=8 --post --title="Group Gate" --message="chore({FID}): group-gate group {GROUP} attempt <attempt>"
    ```
 10. **If** `VERIFY_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 7 without asking, which briefs the next group or goes to Step 10 when none is open.
 11. **If** `VERIFY_VERDICT` = CONCERNS **or** `VERIFY_VERDICT` = FAIL **or** `GATE_VERDICT` = FAIL → route on the group's verify rounds:
@@ -1003,7 +1003,7 @@ This step checks the whole feature against the plan after the last group, and ag
    - **Else** → **Failure Path**.
 6. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify-holistic:current --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-<attempt>.md" --clamp-log="build-holistic-gate:<attempt>" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-holistic-gate --file="{STATUS}" --verdict={GATE_VERDICT} --scope="{TEST_SCOPE}" --attempt-of=build-plan-verify-holistic:current --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-<attempt>.md" --clamp-log="build-holistic-gate:<attempt>" --number=10 --post --title="Holistic Gate" --message="chore({FID}): holistic-gate attempt <attempt>"
    ```
 7. Route — first match wins:
    - **If** `GATE_VERDICT` = FAIL → sub-step 8, for a round that fixes the gate.
@@ -1169,7 +1169,7 @@ This step checks the whole feature against the plan after the last group, and ag
    - **Else** → **Failure Path**.
 3. Finish — `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown):
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-run-tests --file="{STATUS}" --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --attempt=next --artifact="docs/plans/{YYYYMM}/logs/{FID}/run-tests-<attempt>.md" --clamp-log="build-run-tests:<attempt>" --number=12 --post --title="Run Tests" --message="chore({FID}): run-tests attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-run-tests --file="{STATUS}" --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --attempt=next --derived-artifact="docs/plans/{YYYYMM}/logs/{FID}/run-tests-<attempt>.md" --clamp-log="build-run-tests:<attempt>" --number=12 --post --title="Run Tests" --message="chore({FID}): run-tests attempt <attempt>"
    ```
 4. Route:
    - **If** `TEST_VERDICT` = PASS → Step 15.

@@ -17,6 +17,7 @@ import {
   transitionLabels,
 } from "./issues";
 import { stampMarker } from "./tracker";
+import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -1463,6 +1464,42 @@ describe("bkit issues related", () => {
     else process.env.BKIT_LINEAR_API_KEY = saved;
   });
 
+  it("writes ordinary related issue content inside the shared untrusted fence", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const calls = linearIssues({
+      "ENG-9": {
+        title: "CSV export progress",
+        state: "Todo",
+        description: "Export the selected rows as a CSV file.",
+        comments: [{ body: "Include the column headings.", createdAt: "2026-10-02T00:00:00Z" }],
+      },
+    });
+    write(cwd, "hits.json", '["ENG-9"]');
+    const result = await run(cwd, [
+      "issues",
+      "related",
+      "--hits-file=hits.json",
+      "--out=related.md",
+    ]);
+    expect(result.code).toBe(0);
+    expect(calls).toEqual(["ENG-9"]);
+    const text = fs.readFileSync(path.join(cwd, "related.md"), "utf-8");
+    const lines = text.trimEnd().split("\n");
+    expect(lines.slice(0, FENCE_INSTRUCTION_LINES.length)).toEqual([...FENCE_INSTRUCTION_LINES]);
+    expect(lines.filter((line) => line === FENCE_OPEN)).toHaveLength(1);
+    expect(lines.filter((line) => line === FENCE_CLOSE)).toHaveLength(1);
+    expect(lines.at(-1)).toBe(FENCE_CLOSE);
+    const payload = text.slice(
+      text.indexOf(FENCE_OPEN) + FENCE_OPEN.length,
+      text.lastIndexOf(FENCE_CLOSE),
+    );
+    expect(payload).toContain("## ENG-9 — CSV export progress (Todo)");
+    expect(payload).toContain("Export the selected rows as a CSV file.");
+    expect(payload).toContain("Include the column headings.");
+    expect(result.json.bytes).toBe(Buffer.byteLength(text));
+  });
+
   it("fetches each hit in rank order, up to --top, and writes the related-issues layout", async () => {
     process.env.BKIT_LINEAR_API_KEY = "k";
     const cwd = dir({ tracker: { default: "linear" } });
@@ -1498,7 +1535,13 @@ describe("bkit issues related", () => {
     const text = fs.readFileSync(path.join(cwd, "related-issues.md"), "utf-8");
     expect(r.json.bytes).toBe(Buffer.byteLength(text));
     expect(text).toBe(
-      "## ENG-9 — Nine (Done)\n\nnine body\n\nhuman\n\n## ENG-2 — Two (Todo)\n\ntwo body\n",
+      [
+        ...FENCE_INSTRUCTION_LINES,
+        FENCE_OPEN,
+        "## ENG-9 — Nine (Done)\n\nnine body\n\nhuman\n\n## ENG-2 — Two (Todo)\n\ntwo body",
+        FENCE_CLOSE,
+        "",
+      ].join("\n"),
     );
   });
 

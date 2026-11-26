@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendFrictionRow, frictionRow } from "../../ledgers/journal";
 import { DEFERRAL_WRITERS, KIND_WRITERS } from "../../ledgers/telemetry";
 import { parseText } from "../../shared/text";
+import { clampLogPath } from "../../ledgers/clamp-log";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import { newRecord, readRecord, writeRecord } from "./ledgers";
+import { appendRecord, clampFile } from "./context";
 import {
   EXIT_SOURCE_TOUCHED,
   EXIT_TESTS_TOUCHED,
@@ -27,6 +29,11 @@ import { blockHash, runPlanPath } from "./tests";
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
 const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = vi.fn(actual.readFileSync);
+  return { ...actual, readFileSync, default: { ...actual, readFileSync } };
+});
 vi.mock("node:url", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:url")>();
   const fileURLToPath = (u: string | URL, o?: { windows?: boolean }) => {
@@ -379,6 +386,29 @@ describe("reviewer repair paths", () => {
 describe("interrupted reviewer reports", () => {
   const regressionReview = REVIEW_REPORTS[1];
 
+  it("requires copied context while repairing only the authored review", async () => {
+    const cwd = repo();
+    const packet = "logs/plan-context.md";
+    const report = "logs/review.md";
+    const args = [
+      ...reviewerFinish(regressionReview, report),
+      `--required-derived-artifact=${packet}`,
+    ];
+    const absent = await run(cwd, args);
+    expect(absent.code).toBe(7);
+    expect(absent.json?.reask).toBeUndefined();
+
+    write(cwd, packet, "Meeting notes for the plan review.");
+    const interrupted = await run(cwd, args);
+    expect(interrupted.json.reask).toEqual({ agent: regressionReview.agent, artifact: report });
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+
+    write(cwd, report, reviewerHeader(regressionReview) + reviewerBody(regressionReview));
+    const finished = await run(cwd, args);
+    expect(finished.code).toBe(0);
+    expect(finished.json.row.artifacts).toEqual([report, packet]);
+  });
+
   it("repairs two unfinished siblings individually before recording the review", async () => {
     const cwd = repo();
     const reports = REVIEW_REPORTS.slice(0, 3);
@@ -654,7 +684,162 @@ function ciFinishFixture() {
   return { cwd, selection, artifact, row, rows, save, args };
 }
 
+function localFinishFixture(workflow = "debug", step = "debug-run-tests") {
+  const cwd = repo();
+  const artifact = "logs/local-round-1.md";
+  write(cwd, artifact, "Test runner status\nPENDING\nconsumer checks passed\n");
+  const row = {
+    type: "test-run",
+    workflow,
+    step,
+    at: "2026-10-01T00:00:01Z",
+    attempt: 1,
+    run: 1,
+    source: "local",
+    verdict: "PASS",
+    exitCode: 0,
+    failures: 0,
+    scope: "pnpm bkit:gate:static-unit",
+    log: "logs/local.log",
+    artifact,
+  };
+  const status =
+    [{ type: "workflow-started", workflow, at: "2026-10-01T00:00:00Z" }, row]
+      .map((value) => JSON.stringify(value))
+      .join("\n") + "\n";
+  write(cwd, "logs/status.jsonl", status);
+  const clamp = clampFile(path.join(cwd, artifact), "debug-evidence", artifact, {
+    rawDir: null,
+    source: row.scope,
+    original: row.log,
+  });
+  const clampLog = clampLogPath(cwd, "logs", step, 1);
+  fs.mkdirSync(path.dirname(clampLog), { recursive: true });
+  appendRecord(clampLog, clamp);
+  const args = [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    `--workflow=${workflow}`,
+    `--step=${step}`,
+    "--attempt=1",
+    "--verdict=PASS",
+    "--failures=0",
+    `--scope=${row.scope}`,
+    `--derived-artifact=${artifact}`,
+    "--field=source=local",
+    `--clamp-log=${step}:1`,
+    "--commit=none",
+  ];
+  return { cwd, artifact, status, args };
+}
+
+function withArtifactFlag(args: string[], artifact: string, replacement: string): string[] {
+  return args.map((arg) => (arg === `--derived-artifact=${artifact}` ? replacement : arg));
+}
+
+function incompleteLocalEvidence(disposition: string) {
+  const local = localFinishFixture();
+  if (disposition === "missing") fs.unlinkSync(path.join(local.cwd, local.artifact));
+  if (disposition === "empty") write(local.cwd, local.artifact, "");
+  if (disposition === "different") {
+    write(local.cwd, "logs/other.md", "Ordinary capture from a different round.\n");
+    local.args = withArtifactFlag(local.args, local.artifact, "--derived-artifact=logs/other.md");
+  }
+  return local;
+}
+
+function aliasedContext(alias: string): string {
+  const cwd = repo();
+  write(cwd, "logs/related.md", "Ordinary context.\n");
+  if (alias === "logs/alias.md") fs.symlinkSync("related.md", path.join(cwd, alias));
+  return cwd;
+}
+
 describe("test-round completion evidence", () => {
+  it("finishes local runner evidence containing ordinary pending status text", async () => {
+    const local = localFinishFixture("build", "build-run-tests");
+    const workflow = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"),
+      "utf-8",
+    );
+    const completion = workflow
+      .split("\n")
+      .find((line) => / steps finish .*--step=build-run-tests\b/.test(line));
+    expect(completion).toBeDefined();
+    const flag = completion?.match(/--(derived-artifact|artifact)=/)?.[1];
+    expect(flag).toBeDefined();
+    const args = withArtifactFlag(local.args, local.artifact, `--${flag}=${local.artifact}`);
+    const result = await run(local.cwd, args);
+    expect(result.code).toBe(0);
+    expect(result.json.row).toMatchObject({
+      step: "build-run-tests",
+      source: "local",
+      verdict: "PASS",
+      failures: 0,
+      artifacts: [local.artifact],
+    });
+    expect(result.json.row.clamped).toHaveLength(1);
+    expect(fs.readFileSync(path.join(local.cwd, local.artifact), "utf-8")).toContain("\nPENDING\n");
+  });
+
+  it("requires the recorded local test artifact when capture is derived", async () => {
+    for (const disposition of ["missing", "empty", "different"] as const) {
+      const local = incompleteLocalEvidence(disposition);
+      const result = await run(local.cwd, local.args);
+      expect(result.code, disposition).not.toBe(0);
+      expect(fs.readFileSync(path.join(local.cwd, "logs/status.jsonl"), "utf-8"), disposition).toBe(
+        local.status,
+      );
+    }
+  });
+
+  it("requires local evidence for the Build producer named by its clamp log", async () => {
+    for (const [producer, finish] of [
+      ["build-group-gate-1", "build-group-gate"],
+      ["build-group-gate-1-fix", "build-group-gate"],
+      ["build-holistic-gate", "build-holistic-gate"],
+      ["build-run-tests", "build-run-tests"],
+    ]) {
+      const local = localFinishFixture("build", producer);
+      local.args.splice(local.args.indexOf(`--step=${producer}`), 1, `--step=${finish}`);
+      const present = await run(local.cwd, local.args);
+      expect(present.code, producer).toBe(0);
+      fs.unlinkSync(path.join(local.cwd, local.artifact));
+      const missing = await run(local.cwd, local.args);
+      expect(missing.code, producer).not.toBe(0);
+    }
+  });
+
+  it("finishes an empty changed test scope with no named artifact", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/status.jsonl",
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-01T00:00:00Z",
+      }) + "\n",
+    );
+    const result = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-group-gate",
+      "--group=1",
+      "--attempt=1",
+      "--verdict=PASS",
+      "--scope=none",
+      "--derived-artifact=logs/absent.md",
+      "--clamp-log=build-group-gate-1:1",
+      "--commit=none",
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.json.row.artifacts).toEqual([]);
+  });
+
   it("finishes validated CI evidence rounds without local clamp records", async () => {
     const valid = ciFinishFixture();
     const finished = await run(valid.cwd, valid.args);
@@ -1642,6 +1827,217 @@ describe("bkit steps finish", () => {
 
   describe("--derived-artifact", () => {
     const DERIVED = ["--step=build-create-pr", "--commit=none"];
+
+    it("rejects an agent request supplied only derived context before report reads", async () => {
+      const cwd = repo();
+      const artifact = path.join(cwd, "logs/related.md");
+      write(cwd, "logs/related.md", "Ordinary related issue context.\n");
+      const reader = vi.mocked(fs.readFileSync);
+      reader.mockClear();
+      const result = await run(cwd, [
+        ...FINISH,
+        "--step=build-plan-verify",
+        "--group=1",
+        "--attempt=1",
+        "--agent=bkit-build-plan-verify",
+        "--derived-artifact=logs/related.md",
+        "--commit=none",
+      ]);
+      expect(result.code).toBe(2);
+      expect(reader.mock.calls.map(([file]) => String(file))).not.toContain(artifact);
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    });
+
+    it("keeps derived paths out of authored readers while recording and linking them", async () => {
+      const later = repo();
+      write(later, "logs/related-1.md", "Ordinary context for attempt one.\n");
+      write(later, "logs/related-2.md", "Ordinary context for attempt two.\n");
+      const refused = await run(later, [
+        ...FINISH,
+        ...DERIVED,
+        "--attempt=1",
+        "--derived-artifact=logs/related-<attempt>.md",
+      ]);
+      expect(refused.code).toBe(12);
+      expect(fs.existsSync(path.join(later, "logs/status.jsonl"))).toBe(false);
+
+      const cwd = repo();
+      write(
+        cwd,
+        "logs/challenge.md",
+        "Verdict: PASS\nFailures: 0\n<!-- verdict:end -->\n\n## Findings Log\nNone\n",
+      );
+      write(cwd, "logs/related-1.md", "Ordinary related issue context.\n");
+      const reader = vi.mocked(fs.readFileSync);
+      reader.mockClear();
+      const result = await run(cwd, [
+        ...FINISH,
+        "--step=build-challenge",
+        "--attempt=1",
+        "--agent=bkit-build-challenge-1",
+        "--artifact=logs/challenge.md",
+        "--derived-artifact=logs/related-<attempt>.md",
+        "--number=11",
+        "--title=Build Challenge",
+        "--owner-repo=example/example",
+        "--link-ref=dev",
+        "--commit=none",
+      ]);
+      expect(result.code).toBe(0);
+      const reads = reader.mock.calls.map(([file]) => String(file));
+      expect(reads).toContain(path.join(cwd, "logs/challenge.md"));
+      expect(reads).not.toContain(path.join(cwd, "logs/related-1.md"));
+      expect(result.json.row).toMatchObject({
+        challengeFindings: [],
+        artifacts: ["logs/challenge.md", "logs/related-1.md"],
+      });
+      expect(result.json.comment).toContain("/blob/dev/logs/challenge.md");
+      expect(result.json.comment).toContain("/blob/dev/logs/related-1.md");
+    });
+
+    it("keeps derived text out of comment bodies and commit descriptions", async () => {
+      const cwd = repo();
+      const context = "Ordinary related issue context.\n";
+      write(cwd, "logs/related.md", context);
+      const reader = vi.mocked(fs.readFileSync);
+      reader.mockClear();
+      const result = await run(cwd, [
+        ...FINISH,
+        "--step=build-create-pr",
+        "--derived-artifact=logs/related.md",
+        "--number=16",
+        "--title=Completion",
+        "--comment-body",
+        "--message=chore(1-x): <done>",
+        "--done-fallback=recorded context",
+      ]);
+      expect(result.code).toBe(0);
+      expect(reader.mock.calls.map(([file]) => String(file))).not.toContain(
+        path.join(cwd, "logs/related.md"),
+      );
+      expect(result.json.comment).not.toContain(context.trim());
+      expect(git(cwd, "log", "-1", "--format=%s")).toBe("chore(1-x): recorded context");
+      expect(result.json.row.artifacts).toEqual(["logs/related.md"]);
+    });
+
+    it("rejects overlapping artifact roles after attempt expansion", async () => {
+      for (const role of ["artifact", "optional-artifact"]) {
+        const cwd = repo();
+        write(cwd, "logs/related-1.md", "Ordinary context.\n");
+        const reader = vi.mocked(fs.readFileSync);
+        reader.mockClear();
+        const result = await run(cwd, [
+          ...FINISH,
+          ...DERIVED,
+          "--attempt=1",
+          `--${role}=logs/related-1.md`,
+          "--derived-artifact=logs/related-<attempt>.md",
+        ]);
+        expect(result.code, role).toBe(2);
+        expect(
+          reader.mock.calls.map(([file]) => String(file)),
+          role,
+        ).not.toContain(path.join(cwd, "logs/related-1.md"));
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl")), role).toBe(false);
+      }
+    });
+
+    it("rejects filesystem aliases across authored and derived roles", async () => {
+      for (const alias of ["logs/./related.md", "logs/alias.md"]) {
+        const cwd = aliasedContext(alias);
+        const reader = vi.mocked(fs.readFileSync);
+        reader.mockClear();
+        const result = await run(cwd, [
+          ...FINISH,
+          ...DERIVED,
+          "--artifact=logs/related.md",
+          `--derived-artifact=${alias}`,
+        ]);
+        expect(result.code, alias).toBe(2);
+        expect(
+          reader.mock.calls.map(([file]) => String(file)),
+          alias,
+        ).not.toContain(path.join(cwd, "logs/related.md"));
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl")), alias).toBe(false);
+      }
+    });
+
+    it("requires copied evidence without reading it as authored content", async () => {
+      const cwd = repo();
+      write(cwd, "logs/copy.md", "Ordinary runner status\nPENDING\n");
+      const reader = vi.mocked(fs.readFileSync);
+      reader.mockClear();
+      const result = await run(cwd, [
+        ...FINISH,
+        ...DERIVED,
+        "--required-derived-artifact=logs/copy.md",
+        "--number=4",
+        "--title=Context",
+        "--owner-repo=example/example",
+        "--link-ref=dev",
+        "--comment-body",
+      ]);
+      expect(reader.mock.calls.map(([file]) => String(file))).not.toContain(
+        path.join(cwd, "logs/copy.md"),
+      );
+      expect(result.code).toBe(0);
+      expect(result.json.row.artifacts).toEqual(["logs/copy.md"]);
+      expect(result.json.comment).toContain("/blob/dev/logs/copy.md");
+      expect(result.json.comment).not.toContain("Ordinary runner status");
+    });
+
+    it("refuses missing and empty required copied evidence before a row is written", async () => {
+      for (const artifact of ["logs/absent.md", "logs/empty.md"]) {
+        const cwd = repo();
+        write(cwd, "logs/empty.md", "");
+        const result = await run(cwd, [
+          ...FINISH,
+          ...DERIVED,
+          `--required-derived-artifact=${artifact}`,
+        ]);
+        expect(result.code, artifact).toBe(7);
+        expect(fs.existsSync(path.join(cwd, "logs/status.jsonl")), artifact).toBe(false);
+      }
+    });
+
+    it("requires a local file for required copied evidence", async () => {
+      const cwd = repo();
+      const result = await run(cwd, [
+        ...FINISH,
+        ...DERIVED,
+        "--required-derived-artifact=https://example.com/evidence",
+      ]);
+      expect(result.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+      fs.mkdirSync(path.join(cwd, "logs/context"));
+      const directory = await run(cwd, [
+        ...FINISH,
+        ...DERIVED,
+        "--required-derived-artifact=logs/context",
+      ]);
+      expect(directory.code).toBe(7);
+    });
+
+    it("checks required copied evidence for later attempts and overlapping roles", async () => {
+      const cwd = repo();
+      write(cwd, "logs/copy-1.md", "Ordinary context.\n");
+      write(cwd, "logs/copy-2.md", "Ordinary later context.\n");
+      const later = await run(cwd, [
+        ...FINISH,
+        ...DERIVED,
+        "--attempt=1",
+        "--required-derived-artifact=logs/copy-<attempt>.md",
+      ]);
+      expect(later.code).toBe(12);
+      const overlap = await run(cwd, [
+        ...FINISH,
+        ...DERIVED,
+        "--artifact=logs/copy-1.md",
+        "--required-derived-artifact=logs/./copy-1.md",
+      ]);
+      expect(overlap.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    });
 
     it("a --derived-artifact holding a whole-line PENDING passes and is recorded", async () => {
       const cwd = repo();

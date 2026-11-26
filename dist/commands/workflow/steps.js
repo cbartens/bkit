@@ -782,14 +782,12 @@ function gateChecks(cwd, o) {
     else if (o.issue !== undefined) {
         throw new CommandError(EXIT.USAGE, "--issue needs --fid");
     }
-    for (const [i, a] of o.artifacts.entries()) {
+    for (const [i, a] of [...o.artifacts, ...(o.derivedArtifacts ?? [])].entries()) {
         if (isUrl(a))
             continue;
         const problem = artifactProblem(cwd, a);
         add(`artifact ${a}`, problem, "present and non-empty");
-        if (problem)
-            continue;
-        if (o.derivedArtifacts?.includes(a))
+        if (problem || i >= o.artifacts.length)
             continue;
         const left = placeholderLines(path.resolve(cwd, a), REVIEW_AGENTS.has(o.agents?.[i] ?? ""));
         add(`placeholders ${a}`, left.length ? `PENDING left on line(s) ${left.join(", ")}` : undefined, "none left");
@@ -819,7 +817,7 @@ function gateChecks(cwd, o) {
         if (!/^[0-9a-f]{40}$/.test(row.parentSha ?? ""))
             rowProblems.push(`parentSha "${row.parentSha ?? ""}" is not a sha`);
         const recorded = new Set((row.artifacts ?? []).map((a) => path.normalize(a)));
-        for (const a of o.artifacts)
+        for (const a of [...o.artifacts, ...(o.derivedArtifacts ?? [])])
             if (!recorded.has(path.normalize(a)))
                 rowProblems.push(`row does not list ${a}`);
         const mismatch = failuresProblem(row.verdict, row.failures);
@@ -1149,16 +1147,35 @@ async function finish(ctx) {
     const scope = str(f.scope);
     if (scope !== undefined)
         extras.scope = scope;
-    const derivedArtifacts = list(f.derivedArtifact)
-        .map((a) => fill(a, attempt))
-        .filter((a) => fs.existsSync(path.resolve(ctx.cwd, a)));
+    const requiredDerived = list(f.requiredDerivedArtifact).map((a) => fill(a, attempt));
+    if (requiredDerived.some(isUrl))
+        throw new CommandError(EXIT.USAGE, "--required-derived-artifact needs a local file");
+    const derivedPaths = [
+        ...new Set([...list(f.requiredDerivedArtifact), ...list(f.derivedArtifact)].map((a) => fill(a, attempt))),
+    ];
+    const authoredPaths = [...list(f.artifact), ...list(f.optionalArtifact)].map((a) => fill(a, attempt));
+    const fileIdentity = (a) => {
+        const absolute = path.resolve(ctx.cwd, a);
+        if (!fs.existsSync(absolute))
+            return absolute;
+        const stat = fs.statSync(absolute);
+        return `${stat.dev}:${stat.ino}`;
+    };
+    if (derivedPaths.length > 0) {
+        const authoredIdentities = new Set(authoredPaths.filter((a) => !isUrl(a)).map(fileIdentity));
+        for (const a of derivedPaths) {
+            if (!isUrl(a) && authoredIdentities.has(fileIdentity(a)))
+                throw new CommandError(EXIT.USAGE, `${a} has both authored and derived artifact roles`);
+        }
+    }
+    const derivedArtifacts = derivedPaths.filter((a) => fs.existsSync(path.resolve(ctx.cwd, a)));
     const artifacts = [
         ...list(f.artifact).map((a) => fill(a, attempt)),
         ...list(f.optionalArtifact)
             .map((a) => fill(a, attempt))
             .filter((a) => fs.existsSync(path.resolve(ctx.cwd, a))),
-        ...derivedArtifacts,
     ];
+    const allArtifacts = [...artifacts, ...derivedArtifacts];
     // Artifacts first: every one present, non-empty, inside the working directory.
     const reportRepairs = artifacts.map((artifact, i) => REVIEW_AGENTS.has(agents[i] ?? "") && repairableReport(ctx.cwd, artifact));
     const bad = artifacts.flatMap((artifact, i) => {
@@ -1167,6 +1184,11 @@ async function finish(ctx) {
             return [problem ?? `${artifact} is not a regular report path`];
         return problem && !reportRepairs[i] ? [problem] : [];
     });
+    for (const artifact of new Set([...derivedArtifacts, ...requiredDerived])) {
+        const problem = artifactProblem(ctx.cwd, artifact);
+        if (problem)
+            bad.push(problem);
+    }
     if (bad.length > 0) {
         ctx.log(bad.join("; "));
         return EXIT_ARTIFACT;
@@ -1275,11 +1297,12 @@ async function finish(ctx) {
         const fid = path.basename(path.dirname(file));
         extras.clamped = readRecords(clampLogPath(ctx.cwd, fid, clampStep, positiveInt(clampAttempt, "clamp-log attempt")), (l) => ctx.log(`skipping a malformed clamp record: ${l}`));
     }
-    if (workflow === "debug" && step === "debug-run-tests") {
+    if (clampLog !== undefined || (workflow === "debug" && step === "debug-run-tests")) {
         const active = readRuns(file).at(-1);
         const rows = readStatusRows(file);
+        const evidenceStep = workflow === "build" && clampLog !== undefined ? fill(clampLog, attempt).split(":")[0] : step;
         const start = rows
-            .map((r, i) => (r.type === "workflow-started" && r.workflow === "debug" ? i : -1))
+            .map((r, i) => (r.type === "workflow-started" && r.workflow === workflow ? i : -1))
             .filter((i) => i >= 0)
             .at(-1) ?? -1;
         const round = rows
@@ -1287,44 +1310,51 @@ async function finish(ctx) {
             .reverse()
             .find((r) => r.type === "test-run" &&
             r.workflow === workflow &&
-            r.step === step &&
+            r.step === evidenceStep &&
             r.attempt === attempt);
-        if (extras.source === "ci" || round?.source === "ci") {
-            const matching = active?.workflow === "debug" &&
-                active.status === "IN_PROGRESS" &&
-                round &&
-                ciRoundMatches(round, active.ciSelection, active.ciGeneration) &&
-                extras.source === "ci" &&
-                extras.ciGeneration === active.ciGeneration &&
-                verdict === "FAIL" &&
-                (typeof round.failures === "number"
-                    ? failures === round.failures
-                    : failures === undefined) &&
-                extras.scope === round.scope &&
-                artifacts.includes(String(round.artifact));
-            if (!matching)
-                throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
-            const text = fs.readFileSync(path.resolve(ctx.cwd, String(round.artifact)), "utf-8");
-            const required = [
-                "Verdict: FAIL",
-                "Source: ci",
-                `Scope: ${round.scope}`,
-                `Repository: ${round.repo}`,
-                `Workflow: ${round.workflowPath} (${round.workflowId})`,
-                `Run: ${round.ciRun}`,
-                `Run attempt: ${round.runAttempt}`,
-                `CI generation: ${round.ciGeneration}`,
-                `Commit: ${round.headSha}`,
-                `URL: ${round.ciUrl}`,
-                "The local gate was not run.",
-            ];
-            if (!required.every((line) => text.split(/\r?\n/).includes(line)))
-                throw new CommandError(EXIT.USAGE, "CI evidence artifact identity mismatch");
-            delete extras.clamped;
+        if (round?.source === "local" && typeof round.artifact === "string") {
+            const problem = artifactProblem(ctx.cwd, round.artifact);
+            if (problem !== undefined || !allArtifacts.includes(round.artifact))
+                throw new CommandError(EXIT.USAGE, problem ?? "local test completion needs its recorded artifact");
         }
-        else if ((clampLog !== undefined || round !== undefined) &&
-            (!Array.isArray(extras.clamped) || extras.clamped.length === 0)) {
-            throw new CommandError(EXIT.USAGE, "local test completion needs clamp evidence");
+        if (workflow === "debug" && step === "debug-run-tests") {
+            if (extras.source === "ci" || round?.source === "ci") {
+                const matching = active?.workflow === "debug" &&
+                    active.status === "IN_PROGRESS" &&
+                    round &&
+                    ciRoundMatches(round, active.ciSelection, active.ciGeneration) &&
+                    extras.source === "ci" &&
+                    extras.ciGeneration === active.ciGeneration &&
+                    verdict === "FAIL" &&
+                    (typeof round.failures === "number"
+                        ? failures === round.failures
+                        : failures === undefined) &&
+                    extras.scope === round.scope &&
+                    artifacts.includes(String(round.artifact));
+                if (!matching)
+                    throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
+                const text = fs.readFileSync(path.resolve(ctx.cwd, String(round.artifact)), "utf-8");
+                const required = [
+                    "Verdict: FAIL",
+                    "Source: ci",
+                    `Scope: ${round.scope}`,
+                    `Repository: ${round.repo}`,
+                    `Workflow: ${round.workflowPath} (${round.workflowId})`,
+                    `Run: ${round.ciRun}`,
+                    `Run attempt: ${round.runAttempt}`,
+                    `CI generation: ${round.ciGeneration}`,
+                    `Commit: ${round.headSha}`,
+                    `URL: ${round.ciUrl}`,
+                    "The local gate was not run.",
+                ];
+                if (!required.every((line) => text.split(/\r?\n/).includes(line)))
+                    throw new CommandError(EXIT.USAGE, "CI evidence artifact identity mismatch");
+                delete extras.clamped;
+            }
+            else if ((clampLog !== undefined || round !== undefined) &&
+                (!Array.isArray(extras.clamped) || extras.clamped.length === 0)) {
+                throw new CommandError(EXIT.USAGE, "local test completion needs clamp evidence");
+            }
         }
     }
     // What the gate would refuse, refused before anything is written.
@@ -1589,7 +1619,7 @@ async function finish(ctx) {
         const source = sourceTouched(ctx.cwd, {
             plan: path.resolve(ctx.cwd, planArg),
             group,
-            allowed: [...artifacts, path.dirname(file)],
+            allowed: [...allArtifacts, path.dirname(file)],
         });
         if (source.length > 0) {
             ctx.log(`the tests step changed ${source.join(", ")}: it writes the group's TEST FIRST files only — put the rest back (nothing written)`);
@@ -1631,7 +1661,12 @@ async function finish(ctx) {
     // The attempt finished is the latest one this run saved artifacts for.
     if (attempt !== undefined) {
         const startSha = activeRunStart(file, workflow)?.parentSha;
-        const later = laterAttempts(ctx.cwd, [...list(f.artifact), ...list(f.optionalArtifact), ...list(f.derivedArtifact)], attempt, typeof startSha === "string" && startSha !== "" ? startSha : undefined);
+        const later = laterAttempts(ctx.cwd, [
+            ...list(f.artifact),
+            ...list(f.optionalArtifact),
+            ...list(f.derivedArtifact),
+            ...list(f.requiredDerivedArtifact),
+        ], attempt, typeof startSha === "string" && startSha !== "" ? startSha : undefined);
         if (later.length > 0) {
             ctx.log(`attempt ${attempt} is not the latest: this run saved ${later.join(", ")} after it — finish the latest attempt (nothing written)`);
             ctx.emit({ pass: false, attempt, later });
@@ -1683,7 +1718,7 @@ async function finish(ctx) {
     if (message !== undefined) {
         message = fill(message, attempt);
         if (message.includes(DONE_TOKEN)) {
-            const done = doneDescription(path.resolve(ctx.cwd, artifacts[0] ?? ""));
+            const done = artifacts[0] ? doneDescription(path.resolve(ctx.cwd, artifacts[0])) : "";
             message = message.split(DONE_TOKEN).join(done || fill(str(f.doneFallback) ?? "", attempt));
         }
         if (f.verboseCiLocal === true &&
@@ -1723,7 +1758,7 @@ async function finish(ctx) {
         ];
         const linkRef = str(f.linkRef);
         const tree = str(f.tree);
-        const fileArtifacts = artifacts.filter((a) => !isUrl(a));
+        const fileArtifacts = allArtifacts.filter((a) => !isUrl(a));
         comment = buildComment(ctx.cwd, {
             stepNumber: number,
             stepTitle: title,
@@ -1734,7 +1769,7 @@ async function finish(ctx) {
             tree,
             artifacts: linkRef === undefined ? [] : fileArtifacts,
             ref: linkRef,
-            bodyFile: f.commentBody === true ? fileArtifacts[0] : undefined,
+            bodyFile: f.commentBody === true ? artifacts.find((a) => !isUrl(a)) : undefined,
         });
     }
     // --post: post, then record the engine-action row, then the step row and commit
@@ -1762,7 +1797,7 @@ async function finish(ctx) {
         attempt,
         group,
         strategy,
-        artifacts,
+        artifacts: allArtifacts,
         extras,
         parentSha: str(f.parentSha),
         commit: commit,
@@ -1969,7 +2004,13 @@ export const stepsCommand = {
                     name: "derived-artifact",
                     type: "string",
                     repeatable: true,
-                    help: "copied external text: may be missing, recorded when present, not scanned for PENDING",
+                    help: "copied external text: may be missing, recorded and linked when present, excluded from authored reads and PENDING scans; roles must be disjoint",
+                },
+                {
+                    name: "required-derived-artifact",
+                    type: "string",
+                    repeatable: true,
+                    help: "a derived artifact required to exist and be non-empty; recorded and linked, excluded from authored reads and PENDING scans",
                 },
                 {
                     name: "agent",

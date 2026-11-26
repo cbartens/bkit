@@ -359,7 +359,7 @@ $ARGUMENTS
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=debug >/dev/null || exit 1
    "{BKIT}" steps done --file="{STATUS}" --workflow=debug --step=debug-start-workflow --commit=none >/dev/null || exit 1
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-attempt=run --debug-mode={DEBUG_MODE} --push-mode={PUSH_MODE} >/dev/null || exit 1
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-worktree-setup --artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md --field=debugMode={DEBUG_MODE} --field=pushMode={PUSH_MODE} --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --tree={BRANCH}
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-worktree-setup --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md --field=debugMode={DEBUG_MODE} --field=pushMode={PUSH_MODE} --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --tree={BRANCH}
    ```
 
 ### 🔒 Gate 2 — Worktree Setup
@@ -383,7 +383,7 @@ $ARGUMENTS
    "{BKIT}" tests run {GATE_FLAGS} {CI_TEST_FLAGS} --log="{OUTBOX}/context-tests-local-{DEBUG_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=debug --step=debug-run-tests --attempt={NORMAL_ATTEMPT}
    ```
    Hold `scope` as `TEST_SCOPE` and `failures` as `TEST_FAILURES`.
-   Hold `source` as `TEST_SOURCE` and `ciGeneration` as `CI_GENERATION` (retain the saved generation if absent). A CI source records evidence; no local gate executed.
+   Hold `source` as `TEST_SOURCE` and `ciGeneration` as `CI_GENERATION` (retain the saved generation if absent). `TEST_ARTIFACT_FLAG` = `--artifact` for CI, else `--derived-artifact`.
    Decide `TEST_VERDICT`:
    - **If** exit 0 → `TEST_VERDICT` = PASS.
    - **If** exit 1 → `TEST_VERDICT` = FAIL.
@@ -391,7 +391,7 @@ $ARGUMENTS
    - **Else** → **Failure Path**.
 2. Finish, with no commit: a `chore(...)` commit at HEAD would let a preview host's ignore rule cancel the preview, and the next step's commit carries the row. `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown): `{CLAMP_FLAG}` = `--clamp-log=debug-run-tests:{NORMAL_ATTEMPT}` only when `source` = `local`; otherwise empty:
    ```bash
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next --artifact=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next {TEST_ARTIFACT_FLAG}=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
    ```
    Hold `attempt` as `NORMAL_ATTEMPT`.
 3. **If** `TEST_VERDICT` = PASS → route on the fix and reproduce rows in the active run:
