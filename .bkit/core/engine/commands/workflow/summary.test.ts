@@ -1857,6 +1857,27 @@ describe("buildSummary", () => {
     expect(s.markdown).toContain("- Accepted: log/build-decision-1-1.md: Decision: Accept");
   });
 
+  it("includes the design prompt's warning example in the design summary", () => {
+    const prompt = fs.readFileSync(
+      path.resolve(__dirname, "../../../prompts/bkit-design-generate.md"),
+      "utf8",
+    );
+    const example = /^ +(```jsonl\n[\s\S]*?\n +```)/m.exec(prompt)?.[1];
+    expect(example).toBeDefined();
+    expect(prompt).toMatch(/^## Documentation Warnings$/m);
+    const artifact = "log/design-v1-draft.md";
+    const summary = buildSummary(
+      input({
+        workflow: "design",
+        rows: [{ type: "step-done", step: "design-generate", artifacts: [artifact] }],
+        read: reader({
+          [artifact]: "## Documentation Warnings\n\n" + example?.replace(/^ +/gm, ""),
+        }),
+      }),
+    );
+    expect(summary.markdown).toContain("**architecture** (starter-only) — `docs/architecture.md`");
+  });
+
   it("reads pretty-printed and one-line warning records from a jsonl fence", () => {
     const pretty = JSON.stringify(
       {

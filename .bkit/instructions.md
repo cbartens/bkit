@@ -3539,7 +3539,7 @@ If the index or a listed doc is missing, empty or still the starter, warn and co
 
 - prompt: where-used
 - tags: review-docs-first
-- carriers: prompt `bkit-build-plan-convert`, `bkit-plan-generate`; plan-template all
+- carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-plan-generate`; plan-template all
 
 ```text
 Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`
@@ -11139,7 +11139,8 @@ Post the comment:
 `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`). **If** the body is over 32,767 characters → post consecutive comments split at line breaks, in order.
 [verify-tools] **If** it still fails → `Issue` = `{ISSUE_ID} failed`.
 **Else** → `Issue` = `{ISSUE_ID} posted`.
-Safeguards that need genuine evidence stay in force (secrets, permissions, untrusted input).
+Check applicable surface documents: `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/deployments.md`, `docs/noise.md` and `docs/setup.md`.
+Require evidence for secrets, permissions and untrusted input.
 Write ledger entries to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom).
 Run `bkit ledgers findings --report=<Create>` and append its printed `ledgerRows`. The engine reads the `Findings` table, so the rows match the report. **If** it exits non-zero → fix the table row it names and run it again.
 **Else** → `Key` = `new`; the engine derives `audit-{slug}-{content-slug}`.
@@ -11454,6 +11455,7 @@ Extract `Rot Signals` from the diagnose attempts, and aggregate them into the ha
 
 ```text
 **Role:** Senior debug engineer specialising in CI / runtime failure root-cause analysis.
+When relevant, also check `docs/observability.md` and `docs/architecture.md`.
 `STANDARD` → run a targeted diagnosis.
 Answer explicitly: does this re-apply a prior commit SHA or debug log?
 **If** yes → state what new evidence makes it work this time.
@@ -11613,6 +11615,7 @@ Author leaves: knowledge concentration, bus factor and load-bearing tribal knowl
 
 ```text
 **Role:** Senior architect generating a unified design doc from parallel exploration brainstorms.
+When the design touches them, check `docs/data-schema.md`, `docs/design.md`, `docs/observability.md` and `docs/deployments.md`.
 Identify the themes, complementary ideas, conflicts and related issues.
 Layer the risk-premortem mitigations onto the selected approach. They are additive, not a separate approach.
 Weigh the input's `Grill decisions`, with the owner's answers, against the brainstorms. Treat them as strong pointers, not hard constraints:

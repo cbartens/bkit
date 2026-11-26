@@ -13,9 +13,16 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { type ProjectDocTopic, projectDocRow } from "../../install/project-docs";
+import {
+  adoptedProjectDocPath,
+  type ProjectDocTopic,
+  projectDocRow,
+  syncProjectDocs,
+  topicOfPath,
+} from "../../install/project-docs";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
@@ -323,7 +330,7 @@ function missingNamedRefs(): string[] {
 /** Index phase columns, in the order `projectDocRow` writes them. */
 const PHASES = ["Design", "Plan", "Build", "Debug", "Ship"] as const;
 
-/** Topics the index must mark always-read per phase, because that phase's prompts name no document for them. */
+/** Default marks for newly registered project documents. */
 const INDEX_ALWAYS_READ: Record<(typeof PHASES)[number], ProjectDocTopic[]> = {
   Design: ["architecture", "technology", "security"],
   Plan: ["architecture", "technology", "security", "testing"],
@@ -357,11 +364,115 @@ describe("documentation responsibility inventory", () => {
     expect(missingNamedRefs()).toEqual([]);
   });
 
-  it("the index forces the documents that prompts leave unnamed", () => {
+  it("newly registered project documents have the expected phase marks", () => {
     expect(projectDocRow("noise").split("|")[5].trim()).toBe("●");
     expect(indexMarkProblems()).toEqual([]);
   });
+
+  const requiredTopics = tableRowsUnder(readRepo(".bkit/core/.bkit/prompts.md"), COVERAGE_HEADING)
+    .filter(
+      ([source, , outcome]) =>
+        /\/prompts\/bkit-(?:design|debug)-/.test(source) && outcome !== "not-applicable",
+    )
+    .map(([source, topics]) => [source.replaceAll("`", ""), pathsIn(topics)] as const);
+  it.each(requiredTopics)(
+    "%s includes its task topics in the reading instruction",
+    (file, topics) => {
+      expect(topics.length).toBeGreaterThan(0);
+      const instruction = docStep(file).split("\n")[0]!;
+      expect(pathsIn(instruction)).toEqual(expect.arrayContaining(topics));
+      expect(instruction).toMatch(/\.md` when (?:they are )?present\./);
+    },
+  );
+
+  it("design checks a missing topic, a differently marked document and an indexed equivalent", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-doc-topics-"));
+    try {
+      const index = path.join(root, ".agents/docs.md");
+      fs.mkdirSync(path.dirname(index));
+      fs.mkdirSync(path.join(root, "docs"));
+      const text =
+        readRepo(".bkit/core/.agents/docs.md").trimEnd() +
+        "\n" +
+        [
+          "| `docs/technology.md` | — | — | — | — | — | Runtime choices. |",
+          "| `docs/threats.md` | — | — | — | — | — | Equivalent to docs/security.md. |",
+        ].join("\n") +
+        "\n";
+      expect(text).toContain(
+        "Assess every topic the step names, regardless of its row or phase mark. Read the recommended document or its indexed equivalent when present.",
+      );
+      fs.writeFileSync(index, text);
+      fs.writeFileSync(
+        path.join(root, "docs/technology.md"),
+        "# Runtime\n\nThe server uses Node.\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "docs/threats.md"),
+        "# Trust boundaries\n\nRequests cross the API gateway.\n",
+      );
+      expect(syncProjectDocs(root, { dryRun: false }).registered).toEqual([]);
+      expect(fs.readFileSync(index, "utf8")).toBe(text);
+
+      const instruction = docStep(".bkit/core/prompts/bkit-design-generate.md").split("\n")[0]!;
+      const resolved = pathsIn(instruction).map((rel) => {
+        const topic = topicOfPath(rel);
+        expect(topic, rel).not.toBeNull();
+        return [rel, adoptedProjectDocPath(root, topic!)];
+      });
+      expect(resolved).toEqual([
+        ["docs/architecture.md", null],
+        ["docs/technology.md", "docs/technology.md"],
+        ["docs/security.md", "docs/threats.md"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["bkit-design-generate", ["data-schema", "design", "observability", "deployments"]],
+    ["bkit-debug-failure-diagnose", ["observability", "architecture"]],
+  ] as const)("%s also checks the topics relevant to its surface", (prompt, topics) => {
+    const condition = docStep(`.bkit/core/prompts/${prompt}.md`)
+      .split("\n")
+      .find((line) => line.startsWith("   - When "));
+    expect(condition).toBeDefined();
+    expect(pathsIn(condition!)).toEqual(topics.map((topic) => `docs/${topic}.md`));
+  });
+
+  it("the standalone audit's reading step assesses all four core topics without a phase", () => {
+    const [core, surface] = docStep(".bkit/core/prompts/bkit-audit-generate.md").split("\n");
+    expect(core).toContain("Always assess");
+    expect(pathsIn(core!)).toEqual([
+      "docs/architecture.md",
+      "docs/technology.md",
+      "docs/security.md",
+      "docs/testing.md",
+    ]);
+    expect(surface).toMatch(/applicable/i);
+    expect(pathsIn(surface!)).toEqual([
+      "docs/data-schema.md",
+      "docs/design.md",
+      "docs/observability.md",
+      "docs/deployments.md",
+      "docs/noise.md",
+      "docs/setup.md",
+    ]);
+  });
 });
+
+function docStep(file: string): string {
+  const steps = readRepo(file)
+    .split(/^(?=\d+\. )/m)
+    .filter((step) => /^\d+\. Read `\.agents\/docs\.md`/.test(step));
+  expect(steps, file).toHaveLength(1);
+  return steps[0]!;
+}
+
+function pathsIn(text: string): string[] {
+  return [...text.matchAll(/`(docs\/[^\s`]+\.md)`/g)].map((m) => m[1]!);
+}
 
 /** Prompts and templates that produce a report with documentation gaps. */
 const WARNING_PRODUCERS = [

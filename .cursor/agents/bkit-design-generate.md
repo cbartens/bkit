@@ -54,15 +54,16 @@ tools:
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Do not `cp` an existing input.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md`, `docs/technology.md` and `docs/security.md` when present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+   - When the design touches them, check `docs/data-schema.md`, `docs/design.md`, `docs/observability.md` and `docs/deployments.md`.
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "architecture",
        "gap": "starter-only",
        "recommendedPath": "docs/architecture.md",
-       "alternativeEvidence": "The source tree shows the module boundaries.",
-       "action": "Populate the architecture document with the project's boundaries."
+       "alternativeEvidence": "Imports between modules.",
+       "action": "Document the module boundaries."
      }
      ```
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
@@ -155,7 +156,7 @@ tools:
 
 ## Documentation Warnings
 
-[The `jsonl` records of the documentation gaps found. **If** no gaps → omit this section.]
+[`jsonl` records. Omit if empty.]
 ```
 
 Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.

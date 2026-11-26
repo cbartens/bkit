@@ -43,7 +43,7 @@ autoCompactWindow: 300000
 **Process:**
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
-2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md` and `docs/technology.md` when present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
 3. Propose 2-3 approaches from first principles: the best long-term shape if the existing constraints did not matter.
    - Lead with the recommended approach.
    - Ignore "we already have X" as a default.

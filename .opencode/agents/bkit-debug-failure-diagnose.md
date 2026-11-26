@@ -58,15 +58,16 @@ tools:
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder.
 2. Read every supplied input once at the start, and work from what it says, not from session memory. The CI and runtime logs are the primary signal.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/noise.md` when it is present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/testing.md` and `docs/noise.md` when present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+   - When relevant, also check `docs/observability.md` and `docs/architecture.md`.
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "testing",
        "gap": "starter-only",
        "recommendedPath": "docs/testing.md",
-       "alternativeEvidence": "Existing test files show the tier layout.",
-       "action": "Populate the testing document with the project test tiers."
+       "alternativeEvidence": "tests/unit/ and tests/integration/.",
+       "action": "Document the test tiers."
      }
      ```
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
@@ -187,7 +188,7 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 ## Documentation Warnings
 
-[The `jsonl` records of the documentation gaps found. **If** no gaps → omit this section.]
+[`jsonl` records. Omit if empty.]
 
 ## Hypotheses
 

@@ -53,15 +53,15 @@ autoCompactWindow: 300000
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Leave the log section empty.
 2. Read every supplied input once at the start, and work from what it says, not from session memory. The bug report in `debug-input-*.md` is the primary signal.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/testing.md` when present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
        "topic": "testing",
        "gap": "starter-only",
        "recommendedPath": "docs/testing.md",
-       "alternativeEvidence": "Existing test files show the tier layout.",
-       "action": "Populate the testing document with the project test tiers."
+       "alternativeEvidence": "tests/unit/ and tests/integration/.",
+       "action": "Document the test tiers."
      }
      ```
 4. Choose where the tests go:
@@ -104,7 +104,7 @@ Tests: [`path :: test name`, comma-separated. **If** not reproduced → `none`.]
 
 ## Documentation Warnings
 
-[The `jsonl` records of the documentation gaps found. **If** no gaps → omit this section.]
+[`jsonl` records. Omit if empty.]
 
 ## Run Log
 
