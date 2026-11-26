@@ -817,7 +817,13 @@ async function relatedVerb(ctx: RunContext): Promise<number> {
     const { text } = issueText(issue.body, sortOldestFirst(issue.comments).comments);
     sections.push(`## ${ref} — ${issue.title} (${issue.state})${text ? `\n\n${text}` : ""}\n`);
   }
-  const body = sections.length === 0 ? RELATED_INCONCLUSIVE : sections.join("\n");
+  let body: Buffer = Buffer.from(
+    sections.length === 0 ? RELATED_INCONCLUSIVE : sections.join("\n"),
+  );
+  if (sections.length > 0) {
+    const { fenced: fencedContent } = await import("./context.js");
+    body = fencedContent(body);
+  }
   const abs = path.resolve(ctx.cwd, outFile);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, body);

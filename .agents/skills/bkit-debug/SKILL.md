@@ -47,7 +47,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Friction:** Watch own context and subagent returns for manual installs, agent rework, repeated tool failures, destructive backouts → append rows to `.bkit/friction.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) → continue or escalate; `status row --type=owner-pause` logs each owner pause itself, so do not log one; logging does not replace **Failure Path**.
-- **Finish:** `bkit steps finish` reads each `--agent`'s header from the `--artifact` in the same position, derives the attempt (`--attempt-of`; `<attempt>` in a path or message becomes it), checks artifacts and row, writes the row, commits, prints `comment`. Exit 5 **or** 6 → invoke `reask.agent` again with `"Your prior output '<reask.artifact>' was refused: <problem>. Fix that in the file. Do not redo work."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**. Exit 8 → nothing written, nothing committed: fix what the hook's message names, then re-run this block — the step's attempt is unchanged. Hold `verdict` as the step's verdict, `fields` as its other header fields, `attempt` as its attempt.
+- **Finish:** `bkit steps finish` derives the attempt (`--attempt-of`; `<attempt>` in a path or message becomes it), checks artifacts and row, writes the row, commits, prints `comment`. **Interrupted review** overrides review repair. Exit 5 **or** 6 → invoke `reask.agent` again: `"Your prior output '<reask.artifact>' was refused: <problem>."` → wait, retry once; if unsuccessful → **Failure Path**, otherwise continue. Exit 8 changes nothing: fix hook, retry. Hold `verdict`, `fields`, `attempt` as its attempt.
 - **Resume:** After Step 2, `"{BKIT}" status resume --workflow=debug --file="{STATUS}"` names where the active `IN_PROGRESS` run picks up — after its last `DONE` step; Steps 1-2 run again on every resume, and rows of steps this workflow no longer has are ignored → continue at Step `number`.
   - Steps 1-2 resolve and persist the evidence selection before the run resumes.
   - Explicit references and `[local]` override saved evidence.
@@ -357,7 +357,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=debug >/dev/null || exit 1
    "{BKIT}" steps done --file="{STATUS}" --workflow=debug --step=debug-start-workflow --commit=none >/dev/null || exit 1
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-attempt=run --debug-mode={DEBUG_MODE} --push-mode={PUSH_MODE} >/dev/null || exit 1
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-worktree-setup --artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md --field=debugMode={DEBUG_MODE} --field=pushMode={PUSH_MODE} --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --tree={BRANCH}
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-worktree-setup --required-derived-artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-input-{DEBUG_ATTEMPT}.md --field=debugMode={DEBUG_MODE} --field=pushMode={PUSH_MODE} --message="chore({FID}): worktree-setup" --number=2 --post --title="Worktree Setup" --tree={BRANCH}
    ```
 
 ### 🔒 Gate 2 — Worktree Setup
@@ -381,7 +381,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    "{BKIT}" tests run {GATE_FLAGS} {CI_TEST_FLAGS} --log="{OUTBOX}/context-tests-local-{DEBUG_ATTEMPT}.log" --artifact="docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md" --fid={FID} --file="{STATUS}" --workflow=debug --step=debug-run-tests --attempt={NORMAL_ATTEMPT}
    ```
    Hold `scope` as `TEST_SCOPE` and `failures` as `TEST_FAILURES`.
-   Hold `source` as `TEST_SOURCE` and `ciGeneration` as `CI_GENERATION` (retain the saved generation if absent). A CI source records evidence; no local gate executed.
+   Hold `source` as `TEST_SOURCE` and `ciGeneration` as `CI_GENERATION` (retain the saved generation if absent). `TEST_ARTIFACT_FLAG` = `--artifact` for CI, else `--derived-artifact`.
    Decide `TEST_VERDICT`:
    - **If** exit 0 → `TEST_VERDICT` = PASS.
    - **If** exit 1 → `TEST_VERDICT` = FAIL.
@@ -389,7 +389,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    - **Else** → **Failure Path**.
 2. Finish, with no commit: a `chore(...)` commit at HEAD would let a preview host's ignore rule cancel the preview, and the next step's commit carries the row. `{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null (count unknown): `{CLAMP_FLAG}` = `--clamp-log=debug-run-tests:{NORMAL_ATTEMPT}` only when `source` = `local`; otherwise empty:
    ```bash
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next --artifact=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-run-tests --verdict={TEST_VERDICT} {FAILURES_FLAG} --scope="{TEST_SCOPE}" --field=source={TEST_SOURCE} --field=ciGeneration={CI_GENERATION} --attempt=next {TEST_ARTIFACT_FLAG}=docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md {CLAMP_FLAG} --commit=none --number=3 --post --title="Run Tests"
    ```
    Hold `attempt` as `NORMAL_ATTEMPT`.
 3. **If** `TEST_VERDICT` = PASS → route on the fix and reproduce rows in the active run:

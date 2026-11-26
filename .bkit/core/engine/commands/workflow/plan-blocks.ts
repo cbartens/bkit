@@ -297,6 +297,15 @@ const LABEL_LINE = /^(\s*)(?:- )?\*\*([A-Za-z][A-Za-z -]*?):\*\*\s*(.*)$/;
 const SUB_BULLET = /^(\s*)- (.*)$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+
+/** The open fence after a line; closing fences match its character and minimum length. */
+export function nextFence(line: string, open: string | null): string | null {
+  const mark = FENCE.exec(line)?.[1];
+  // A closing fence carries no info string: only the fence characters and spaces.
+  const closes = open !== null && mark?.startsWith(open) === true && FENCE_CLOSE.test(line);
+  return mark !== undefined && (open === null || closes) ? (open === null ? mark : null) : open;
+}
+
 const STRAY_TASK = /\*\*\s*task\s+\d+/i;
 /** A bold `**TASK N:**` inside a task block other than its own task line. */
 const INNER_TASK = /(?<!\S)\*\*task\s+\d+\s*:?\s*\*\*/i;
@@ -314,7 +323,7 @@ const STRAY_FIELD = new RegExp(
 export const CODE_SPAN = /`((?:\\`|[^`])+)`/.source;
 
 /** A span of two or more backticks, a `CODE_SPAN`, or an empty one-backtick span. */
-const ANY_SPAN = new RegExp(String.raw`(\x60{2,})[\s\S]*?\1|${CODE_SPAN}|\x60\x60`, "g");
+export const ANY_SPAN = new RegExp(String.raw`(\x60{2,})[\s\S]*?\1|${CODE_SPAN}|\x60\x60`, "g");
 
 /** `text` with inline code spans removed: prose naming a label is not the label. */
 const withoutCode = (text: string) => text.replace(ANY_SPAN, "");
@@ -517,11 +526,9 @@ export function parsePlanBlocks(text: string): PlanBlocks {
 
   for (const [i, raw] of lines.entries()) {
     const n = i + 1;
-    const fenceMark = FENCE.exec(raw)?.[1];
-    // A closing fence carries no info string: only the fence characters and spaces.
-    const closes = fence !== null && fenceMark?.startsWith(fence) === true && FENCE_CLOSE.test(raw);
-    if (fenceMark !== undefined && (fence === null || closes)) {
-      fence = fence === null ? fenceMark : null;
+    const next = nextFence(raw, fence);
+    if (next !== fence) {
+      fence = next;
       fenceLine = n;
       continue;
     }

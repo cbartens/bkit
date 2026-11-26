@@ -669,6 +669,8 @@ See `.bkit/workflows.md` § Test and release mechanics (Commit-message force tag
 
 ## Repository test patterns
 
+Interrupted-review fixtures in `commands/workflow/steps.test.ts` exercise missing, empty, pending and truncated reports through `steps finish`. They require complete unfenced output sections, preserve report bytes and completed siblings on refusal, and prove that completing the same report writes exactly one row on the original attempt. Workflow-shape and catalogue-parity audits check successful current-dispatch completion and one shared continuation allowance across hosts and trackers.
+
 > **Project slot:** Runner behavior, fixture contracts and checks for existing subsystems.
 
 ### Local test sleep prevention

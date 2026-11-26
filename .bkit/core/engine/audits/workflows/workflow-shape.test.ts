@@ -19,6 +19,96 @@ const ALL = ["auto", ...PHASES] as const;
 const workflow = (name: string) =>
   fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "workflows", `bkit-${name}.md`), "utf-8");
 
+describe("interrupted reviewers", () => {
+  it("routes a different refused reviewer through its own continuation", () => {
+    for (const phase of ["build", "design", "plan"]) {
+      const source = workflow(phase);
+      const routing = bulletBlock(source, "Finish") + bulletBlock(source, "Interrupted review");
+      expect(routing, phase).toMatch(
+        /(?:another|different|next|newly refused) (?:reviewer|agent|sibling|writer|`reask\.agent`).{0,90}(?:allowance|continuation|repair)/i,
+      );
+    }
+  });
+
+  it("indexes interrupted review between Finish and Resume with its three carriers", () => {
+    const index = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf-8");
+    const rows = index.split("\n").filter((line) => line.startsWith("| **"));
+    const next = rows.findIndex((line) => line.startsWith("| **Finish**")) + 1;
+    expect(rows[next]).toMatch(/^\| \*\*Interrupted review\*\* \| Contract \| /);
+    expect(
+      rows[next]!.split("|")[3]!
+        .split(",")
+        .map((phase) => phase.trim())
+        .sort(),
+    ).toEqual(["build", "design", "plan"]);
+    expect(rows[next + 1]).toMatch(/^\| \*\*Resume\*\*/);
+  });
+
+  it("bounds interrupted reviewer recovery before completion", () => {
+    for (const [name, heading, step] of [
+      ["plan", /Review Plan/, "plan-review"],
+      ["design", /Design Review/, "design-review"],
+      ["build", /Build Challenge/, "build-challenge"],
+    ] as const) {
+      const source = workflow(name);
+      const recovery = source
+        .split(/\n## /)[0]!
+        .split(/\n- \*\*/)
+        .filter((block) => /interrupt|turn[ -](?:cap|limit)/i.test(block))
+        .join(" ")
+        .replace(/[*`\n]/g, " ")
+        .replace(/\s+/g, " ");
+      expect(recovery, name).toMatch(/(?:current|this).{0,80}(?:dispatch|invocation)/i);
+      expect(recovery, name).toMatch(/(?:host|agent|subagent).{0,100}(?:success|complet)/i);
+      expect(recovery, name).toMatch(/(?:one|once|1).{0,100}(?:continuation|resume|re.?ask)/i);
+      expect(recovery, name).toMatch(
+        /(?:shar|same).{0,100}(?:allowance|budget|continuation|re.?ask)|(?:allowance|budget).{0,100}(?:shar|same)/i,
+      );
+      expect(recovery, name).toMatch(/(?:same|existing|prior).{0,80}(?:report|output|artifact)/i);
+      expect(recovery, name).toMatch(/(?:preserv|retain|keep).{0,100}findings/i);
+      expect(recovery, name).toMatch(
+        /(?:preserv|retain|keep|leave).{0,100}(?:sibling|completed agent)/i,
+      );
+      expect(recovery, name).toMatch(
+        /(?:second|again|repeat|exhaust|already used).{0,160}Failure Path/i,
+      );
+
+      const body = stepBody(source, heading);
+      const finish = commandLines(body, "steps finish").find((line) =>
+        line.includes(`--step=${step}`),
+      );
+      expect(finish, name).toBeDefined();
+      const finishAt = body.indexOf(finish!);
+      expect(finishAt, name).toBeGreaterThan(0);
+      expect(body.slice(0, finishAt), name).toMatch(
+        /(?:recover|continuation|current[ -]dispatch|successful(?:ly)?[^\n]{0,80}(?:complet|return))/i,
+      );
+    }
+  });
+});
+
+describe("finish repair", () => {
+  it("continues after a successful finish repair in every phase", () => {
+    const failedRetry =
+      /\b(?:if|when)\b[^.!?]*(?:\b(?:fail|fails|failed|unsuccessful)\b|non[- ]?zero)[^.!?]*\bFailure Path\b/i;
+    const unlessSuccessful =
+      /\bunless\b[^.!?]*(?:\b(?:succeeds?|successful)\b|\b(?:exit|returns?)\s+0\b)[^.!?]*\bFailure Path\b/i;
+    for (const phase of PHASES) {
+      const finish = bulletBlock(workflow(phase), "Finish").replace(/[*`]/g, "");
+      const repair = finish.slice(finish.indexOf("Exit 5"), finish.indexOf("Exit 8"));
+      expect(repair, phase).toContain("reask.agent");
+      const retryAt = repair.search(/\b(?:retry|re-run)\b/i);
+      expect(retryAt, phase).toBeGreaterThanOrEqual(0);
+      const afterRetry = repair.slice(retryAt);
+      expect(afterRetry, phase).toContain("Failure Path");
+      expect(
+        [failedRetry, unlessSuccessful].some((condition) => condition.test(afterRetry)),
+        `${phase}: a successful repair must continue`,
+      ).toBe(true);
+    }
+  });
+});
+
 /** The text of one `## ` section, found by a pattern on its heading line. */
 function section(text: string, heading: RegExp): string {
   const lines = text.split("\n");
@@ -1686,9 +1776,9 @@ describe("plan", () => {
   it("Fetch Context passes related-issues.md as a derived artifact", () => {
     const finish4 = commandLines(section(plan, /Step 4 — Fetch Context/), "steps finish");
     expect(finish4).toHaveLength(1);
-    expect(finish4[0]).toContain(`--derived-artifact=${LOG}/related-issues.md`);
-    expect(finish4[0]).not.toContain(`--optional-artifact=${LOG}/related-issues.md`);
-    expect(finish4[0]).not.toContain(`--artifact=${LOG}/related-issues.md`);
+    expect(finish4[0]).toContain(`--derived-artifact=${LOG}/plan-related-issues.md`);
+    expect(finish4[0]).not.toContain(`--optional-artifact=${LOG}/plan-related-issues.md`);
+    expect(finish4[0]).not.toContain(`--artifact=${LOG}/plan-related-issues.md`);
   });
 
   it("carries draft formatting findings through review and update, with a strict final check", () => {
@@ -1738,6 +1828,65 @@ describe("plan", () => {
 });
 
 describe("design and plan close", () => {
+  it("uses phase-owned related issue paths for every tracker", () => {
+    const log = "docs/plans/{YYYYMM}/logs/{FID}";
+    const phases = [
+      { phase: "design", file: "related-issues.md", readers: 1 },
+      { phase: "plan", file: "plan-related-issues.md", readers: 3 },
+    ];
+    for (const tracker of ["github", "linear", "jira"] as const) {
+      for (const { phase, file, readers } of phases) {
+        const expected = `${log}/${file}`;
+        const text = substituteWorkflow(workflow(phase), tracker).output;
+        const calls = commandLines(text, "issues related");
+        expect(calls, `${phase}/${tracker}`).toHaveLength(1);
+        expect(calls[0], `${phase}/${tracker}`).toContain(`--out="${expected}"`);
+        const unavailable = text.split("\n").filter((line) => line.includes("Search unavailable."));
+        expect(unavailable, `${phase}/${tracker}`).toHaveLength(1);
+        expect(unavailable[0], `${phase}/${tracker}`).toContain(expected);
+        const reads = text.split("\n").filter((line) => /^\s*Read:.*related-issues\.md/.test(line));
+        expect(reads, `${phase}/${tracker}`).toHaveLength(readers);
+        for (const line of reads) expect(line, `${phase}/${tracker}`).toContain(expected);
+      }
+    }
+    for (const { phase, file, readers } of phases) {
+      const text = substituteWorkflow(workflow(phase), "none").output;
+      expect(commandLines(text, "issues related"), phase).toEqual([]);
+      const reads = text.split("\n").filter((line) => /^\s*Read:.*related-issues\.md/.test(line));
+      expect(reads, phase).toHaveLength(readers);
+      for (const line of reads) expect(line, phase).toContain(`${log}/${file}`);
+    }
+    for (const tracker of ["github", "linear", "jira", "none"] as const) {
+      const text = substituteWorkflow(workflow("plan"), tracker).output;
+      expect(text, tracker).not.toContain(`${log}/related-issues.md`);
+      const finishes = commandLines(text, "steps finish").filter((line) =>
+        line.includes("--step=plan-fetch-context"),
+      );
+      expect(finishes).toHaveLength(1);
+      expect(finishes[0]).toContain(`--derived-artifact=${log}/plan-related-issues.md`);
+    }
+  });
+
+  it("replaces each phase fallback with one complete fenced result", () => {
+    for (const tracker of ["github", "linear", "jira"] as const) {
+      for (const [phase, file, heading] of [
+        ["design", "related-issues.md", /Step 4 — Brainstorm/],
+        ["plan", "plan-related-issues.md", /Step 4 — Fetch Context/],
+      ] as const) {
+        const text = substituteWorkflow(workflow(phase), tracker).output;
+        const body = section(text, heading);
+        const fallback = body.split("\n").filter((line) => line.includes("**If** exit 80"));
+        expect(fallback, `${phase}/${tracker}`).toHaveLength(1);
+        expect(fallback[0], `${phase}/${tracker}`).toMatch(/replace|overwrite/i);
+        expect(fallback[0], `${phase}/${tracker}`).toMatch(/complete|whole|all|once/i);
+        expect(fallback[0], `${phase}/${tracker}`).toMatch(/fenc/i);
+        expect(fallback[0], `${phase}/${tracker}`).toMatch(/shared|context|Untrusted Content/i);
+        expect(fallback[0], `${phase}/${tracker}`).not.toMatch(/→ append/);
+        expect(fallback[0], `${phase}/${tracker}`).toContain(file);
+      }
+    }
+  });
+
   it.each(["design", "plan"])("%s lands on dev through `branches land`", (name) => {
     const close = section(workflow(name), /Close Workflow/);
     expect(close).toContain(`"{BKIT}" workflows promote --workflow=${name}`);

@@ -28,7 +28,7 @@ import { EXIT_BASE, diffNumstat } from "./context.js";
 import { defaultRange } from "./feature-base.js";
 import { decisionItems } from "./open-decision.js";
 import { EXIT_ROW_REFUSED, EXIT_STAGE, appendLedgerRows } from "./ledgers.js";
-import { derivedTestMatrix, parsePlanBlocks, spansOf, testTier, } from "./plan-blocks.js";
+import { derivedTestMatrix, nextFence, parsePlanBlocks, spansOf, testTier, } from "./plan-blocks.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { grantCount } from "./counters.js";
 import { checkPlanText, planCaps, readTestFirst } from "./tests.js";
@@ -98,17 +98,13 @@ export function normalizeLocation(raw, cwd) {
 /** The header line `{name}: value` above `<!-- verdict:end -->`, or undefined. */
 const headerValue = (text, name) => new RegExp(`^${name}:\\s*(\\S+)`, "m").exec(text.split("<!-- verdict:end -->")[0])?.[1];
 /** For each line, whether it sits inside a code fence (the fence lines themselves count as inside). */
-function fencedLines(lines) {
-    let open = false;
-    return lines.map((l) => {
-        const fence = /^\s*(```|~~~)/.test(l);
-        if (fence && open) {
-            open = false;
-            return true;
-        }
-        if (fence)
-            open = true;
-        return open;
+export function fencedLines(lines) {
+    let open = null;
+    return lines.map((line) => {
+        const next = nextFence(line, open);
+        const fenced = open !== null || next !== null;
+        open = next;
+        return fenced;
     });
 }
 /** `text`'s lines that sit outside code fences. */

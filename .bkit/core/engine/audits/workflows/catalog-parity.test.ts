@@ -102,6 +102,21 @@ const isPhase = (workflow: ReportingWorkflow) => workflow.name !== "bkit-auto";
 const isLinear = (workflow: ReportingWorkflow) => workflow.tracker === "linear";
 const isJira = (workflow: ReportingWorkflow) => workflow.tracker === "jira";
 
+const REVIEW_COMPLETIONS: Record<string, { step: string; agents: string[] }> = {
+  "bkit-plan": {
+    step: "plan-review",
+    agents: ["bkit-plan-review-1", "bkit-plan-review-2", "bkit-plan-scope-check"],
+  },
+  "bkit-design": {
+    step: "design-review",
+    agents: ["bkit-design-review-1", "bkit-design-review-2"],
+  },
+  "bkit-build": {
+    step: "build-challenge",
+    agents: ["bkit-build-challenge-1", "bkit-build-challenge-2"],
+  },
+};
+
 function reportingCommands(body: string): string[] {
   return [...body.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap((match) =>
     (match[1] ?? "")
@@ -123,6 +138,43 @@ function commentGates(body: string): string[] {
 describe("rendered workflow comment contracts", () => {
   beforeAll(() => {
     renderedReportingWorkflows();
+  });
+
+  it("preserves interrupted reviewer recovery across host and tracker renders", () => {
+    const rendered = renderedReportingWorkflows().filter(({ name }) => name in REVIEW_COMPLETIONS);
+    expect(rendered).toHaveLength(3 * 4 * 5);
+    for (const { body, label, name } of rendered) {
+      const recovery = body
+        .split(/\n## /)[0]!
+        .split(/\n- \*\*/)
+        .filter((block) => /interrupt|turn[ -](?:cap|limit)/i.test(block))
+        .join(" ")
+        .replace(/[*`\n]/g, " ")
+        .replace(/\s+/g, " ");
+      expect(recovery, label).toMatch(/(?:current|this).{0,80}(?:dispatch|invocation)/i);
+      expect(recovery, label).toMatch(/(?:one|once|1).{0,100}(?:continuation|resume|re.?ask)/i);
+      expect(recovery, label).toMatch(
+        /(?:shar|same).{0,100}(?:allowance|budget|continuation|re.?ask)|(?:allowance|budget).{0,100}(?:shar|same)/i,
+      );
+      expect(recovery, label).toMatch(/(?:same|existing|prior).{0,80}(?:report|output|artifact)/i);
+      expect(recovery, label).toMatch(/(?:preserv|retain|keep).{0,100}findings/i);
+      expect(recovery, label).toMatch(
+        /(?:second|again|repeat|exhaust|already used).{0,160}Failure Path/i,
+      );
+
+      const { step, agents: expectedAgents } = REVIEW_COMPLETIONS[name]!;
+      const finish = body
+        .split("\n")
+        .filter((line) => line.includes("steps finish"))
+        .find((line) => line.includes(`--step=${step}`));
+      expect(finish, label).toBeDefined();
+      const agents = [...finish!.matchAll(/--agent=([\w-]+)/g)].map((match) => match[1]);
+      const artifacts = [...finish!.matchAll(/--artifact=([^\s]+)/g)].map((match) => match[1]);
+      expect(agents, label).toEqual(expectedAgents);
+      expect(artifacts, label).toHaveLength(expectedAgents.length);
+      for (const [index, agent] of expectedAgents.entries())
+        expect(artifacts[index], label).toContain(`${agent.replace("bkit-", "")}.md`);
+    }
   });
 
   it("reuses the complete immutable rendered workflow matrix", () => {
