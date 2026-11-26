@@ -77,7 +77,7 @@ Migrations and integration tests exercise queries, but neither checks that privi
 - [ ] **Platform Settings:** **If** the platform is managed → Steps 4, 17 — network, MFA, owners, backups and point-in-time recovery (e.g., dashboard, management API). Fallback: none. Mark those items `Not Checked`.
 - [ ] **Inspection CLI:** **If** the platform has one → Steps 14-16 — the inspection CLI (e.g., `supabase inspect db`). Fallback: read the engine's statistics views (e.g., `pg_stat_*`).
 - [ ] **Migration Linter:** **If** the migrations are SQL → Step 10 — a safe-migration linter (e.g., Squawk). Fallback: apply its rules by reading.
-- [ ] **Restore Target:** **If** the DB is hosted → Step 17 — the permission and tier to create a throwaway project. Fallback: none. A missing restore target is a finding.
+- [ ] **Restore Target:** **If** the DB is hosted → Step 17 — the permission and tier to create a throwaway project. Fallback: none. No restore target is a finding.
 
 ### 🔒 Gate 1: Prerequisites Check
 

@@ -219,7 +219,7 @@ Build Feature — Autonomous implementation
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=build --type=owner-pause --field=reason=decision >/dev/null || exit 1
      ```
-   - Record each owner reply before anything else:
+   - Record each reply before anything else:
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=build --type=owner-answer >/dev/null || exit 1
      ```

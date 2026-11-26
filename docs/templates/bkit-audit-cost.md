@@ -72,7 +72,7 @@ Give one verdict per vendor, and one per paid resource inside a vendor that has 
 
 #### Conditional
 
-- [ ] **Payment Reports:** **If** the project pays processor or store fees → Steps 3, 5 — fee and commission reports (e.g., the card processor, app-store proceeds). Fallback: `Not Checked`.
+- [ ] **Payment Reports:** **If** the project pays processor or store fees → Steps 3, 5 — fee and commission reports (e.g., the card processor, app-store proceeds). Fallback: mark Steps 3, 5 `Not Checked`.
 - [ ] **Legacy Accounts:** **If** the migration map names a replaced platform → Step 3 — confirm that its subscriptions are not still billing. Fallback: give it `ASK`.
 
 ### 🔒 Gate 1: Prerequisites Check

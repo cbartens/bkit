@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER write tracker fields, labels or comments.
+> - NEVER write tracker fields or labels, or any comment except this run's report comment on the audit parent.
 > - NEVER close, merge or open issues.
 > - The report proposes size and priority.
 > - NEVER copy a personal-data value into the report.
@@ -180,7 +180,7 @@ Never size a multi-client change as one. Size a standing or umbrella issue for o
 - [ ] **Proposal complete:** every open item outside Done has a proposed size and priority, or this is a monthly clock pass.
 - [ ] **Proposal set:** the proposal set equals the open-issue list, or this is a monthly clock pass.
 - [ ] **Clock pass proposal:** a monthly clock pass keeps the previous proposal, plus the stale calls, stuck lifts and eight-week moves.
-- [ ] **Tracker untouched:** no tracker field, label, comment, or issue was written.
+- [ ] **Tracker untouched:** no tracker field, label or issue was written, and no comment except this run's report comment on the audit parent.
 - [ ] **Gate 2 — Verified:** every item above holds.
 
 ## Findings

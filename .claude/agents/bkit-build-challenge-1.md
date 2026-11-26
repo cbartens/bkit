@@ -80,7 +80,6 @@ autoCompactWindow: 300000
    - Read the test's logic against the code the diff leaves. The test must fail there, and never pass already.
    - Write no task block for a finding that an existing plan task or test already covers.
    - Number the tasks from 1, worst `severity` first.
-   - Fill every field of each task block; `bkit steps finish` hands back a block with an empty field.
    - `class: mechanical` = a surgical edit with no redesign, such as a missing predicate, join or null guard, a missing column in a test fixture, a test that silently does nothing, a wrong import, a missing re-export, a naming mismatch, or a test client to swap → `fixable: true`.
    - `class: architectural` = a redesign, such as a wrong layer or abstraction, an expansion of scope, a multi-step write that is not atomic, a broken design principle, or work that needs the plan or design redone → `fixable: false`. Its `done when` names why no agent can settle it and the decision the owner must make.
 8. Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.

@@ -79,7 +79,7 @@ Taxonomy names match `bkit-audit-red-team`, so a finding here and its live proof
 #### Core
 
 - [ ] **Permissions:** every blocked call is recorded.
-- [ ] **Code Search:** Steps 2-13, 15 — text search, and the language server for callers (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown, and tool names are often strings. Language-server hits under-report. **If** a result is empty → treat it as inconclusive, corroborate it with text search, and name the tool. Fallback: text search only, and name the tool for each claim.
+- [ ] **Code Search:** Steps 2-13, 15 — text search, and the language server for callers (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown, and tool names are often strings. Language-server hits under-report. An empty language-server result is inconclusive, so corroborate it with text search. Fallback: text search only, and name the tool for each claim.
 - [ ] **Taxonomy Skill:** Steps 2-10, 14 — a skill covering the LLM and agentic top 10 editions in Anchor Standards (e.g., `owasp-security`). Record the categories it lacks in `Checked`. Fallback: read the anchor standards directly.
 - [ ] **Web:** Steps 4, 9, 14 — the tool-server spec, provider terms and anchor standards. Fallback: record regime and version changes as unread.
 

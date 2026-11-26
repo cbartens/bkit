@@ -52,7 +52,8 @@ developer_instructions = """
    - Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task: always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`; add `docs/data-schema.md` when a task changes the database, `docs/design.md` for UI work, `docs/observability.md` for logging, `docs/deployments.md` for release or CI work, and `docs/noise.md` or `docs/setup.md` when a task touches them.
      - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
      - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Mark an irrelevant topic not applicable, with the reason.
-     - Record each topic, the path and section used, coverage, gap and action in the plan's `Documentation Consultation`, and put each `READ` / `UPDATE` line for these documents in the task that needs it.
+     - Record each topic's recommended path, whether it applies, the source used (path and section), coverage, and the gap, alternative evidence and action in the plan's `Documentation Consultation`.
+     - Put each `READ` / `UPDATE` line for these documents in the task that needs it.
      - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
        ```jsonl
        {

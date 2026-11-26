@@ -79,7 +79,6 @@ tools:
    - `shared-locator` = the row carries the stale locator the append replaced → record under `Cross-Ledger Impact`.
    - `UNAFFECTED` → no record.
 9. Edit only the doc passages that state facts you just corrected, to match the appended rows:
-   - Follow each doc's `Rules` header.
    - Do not run a full doc sync.
 10. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
 11. Drop the ledger's superseded rows:

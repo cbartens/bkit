@@ -30,7 +30,7 @@ tools:
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
-- **Mandate:** Generate the audit report and ledger entries. Do not just analyse. Do not plan, build, install or fix findings, and NEVER create tracker issues.
+- **Mandate:** Generate the audit report and ledger entries. Do not just analyse. Do not plan, build or fix findings. Install only what the template names, in the template's throwaway worktree. NEVER create tracker issues.
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
 - **Shared checkout:** Other agents may write this checkout while the audit runs, so a changed path is not proof that this run changed it.
   - **If** the tree is dirty → read sources at `HEAD` (e.g. `git show HEAD:<path>`, `git grep <pattern> HEAD -- <paths>`).

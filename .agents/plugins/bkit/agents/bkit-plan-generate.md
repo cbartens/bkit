@@ -103,7 +103,7 @@ tools:
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
    - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
    - Mark an irrelevant topic not applicable, with the reason.
-   - Record each topic, the path and section actually used, coverage, gap, action, alternative evidence and remaining uncertainty in `Documentation Consultation`.
+   - Record each topic's recommended path, whether it applies, the source used (path and section), coverage, and the gap, alternative evidence and action in the plan's `Documentation Consultation`.
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {

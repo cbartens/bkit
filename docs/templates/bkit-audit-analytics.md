@@ -79,7 +79,7 @@ Tracking decays quietly: an event renamed on one side only, funnel steps that st
 - [ ] **Request Capture:** **If** the code has product tracking → Step 12 — the browser network panel or a test-runner intercept (e.g., Playwright `page.route`, Cypress `intercept`). Fallback: read the code only, and record firing claims as hypotheses in `Not Checked`.
 - [ ] **Tag Manager:** **If** a tag manager sits between the app and the vendor → Steps 5, 6, 10, 12 — the container export, preview and diagnostics (e.g., GTM JSON export, Tag Assistant). Fallback: read the code and network only, and mark the container diff `Not Checked`.
 - [ ] **Analytics Admin:** **If** a hosted property exists → Steps 9, 11, 13, 14 — retention, filters, redaction and user deletion (e.g., GA4 Admin API, Firebase console, Amplitude settings). Fallback: none. Mark the settings `Not Checked`.
-- [ ] **Native Debug:** **If** a native analytics SDK exists → Steps 10-12 — the debug view (e.g., Firebase DebugView). Fallback: `Not Checked`. Confirm that debug flags never ship in a release build.
+- [ ] **Native Debug:** **If** a native analytics SDK exists → Steps 10-12 — the debug view (e.g., Firebase DebugView). Fallback: mark Steps 10-12 `Not Checked`. Confirm that debug flags never ship in a release build.
 - [ ] **Warehouse:** **If** an export is linked → Step 17 — row counts (e.g., BigQuery, Snowflake). Fallback: use vendor-UI counts only, and mark reconciliation `Not Checked`.
 
 ### 🔒 Gate 1: Prerequisites Check

@@ -97,7 +97,7 @@ autoCompactWindow: 300000
     - **If** `context-web-*.md` is absent, skipped, or stale against symptoms this pass surfaced → fall back to native web search tools:
       - Run at most 3 searches, with external terms only.
       - State the URL and a verbatim quote for every claim.
-    - **If** neither is reachable → `Prior Knowledge` is not checked, so never write `None` there.
+    - **If** neither is reachable → add `NOT CHECKED: web research unreachable — <why>` to `Prior Knowledge`, never `None`, for the caller to log as friction.
 11. Record every hypothesis in **Create**, dismissed ones included:
     - For each hypothesis, append the entry at EOF with Bash `echo {log entry} >> {output}`.
       - **If** the entry spans several lines → append it with a heredoc instead.

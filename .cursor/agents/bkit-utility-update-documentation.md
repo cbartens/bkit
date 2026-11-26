@@ -55,9 +55,8 @@ tools:
    - **Project content:** report a document that is empty or still the shipped starter (compare it with `.bkit/templates/docs/{topic}.md`); an irrelevant topic is not a gap. A document that differs from the starter is a candidate: assess its coverage against the code, and never call it complete from a mechanical check.
    - **Populate** a relevant absent, empty or starter-only document only within the authorized scope and only with facts you verified in the repository; copy the starter from `.bkit/templates/docs/`, fill it in, and add its row to `Project Documents`. **If** the evidence is not there → leave the document alone and report the gap.
    - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never report a clean sync while a relevant topic is absent or incomplete.
-3. Per doc, always follow its `Rules` headers when making edits.
-4. Per doc, four passes in order: Sync content (gaps vs implementation) → reorganize structure (dedupe, move misplaced) → compress wording (more token-efficient) → update cross-references (inline `docs/*.md` links).
-5. Record the coverage result:
+3. Per doc, four passes in order: Sync content (gaps vs implementation) → reorganize structure (dedupe, move misplaced) → compress wording (more token-efficient) → update cross-references (inline `docs/*.md` links).
+4. Record the coverage result:
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
@@ -68,14 +67,14 @@ tools:
        "action": "Populate the testing document with the lane graph and tier rules."
      }
      ```
-6. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
-7. Collect setup tips:
+5. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
+6. Collect setup tips:
    ```bash
    "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" tips --workflow=utility
    ```
    - Hold stdout as `BKIT_TIPS`. It is plain text, not JSON.
    - **If** it prints nothing or exits non-zero → `BKIT_TIPS` is empty.
-8. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
+7. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
    - Append a `## Suggested Replies` heading.
    - Append `Would you like me to explain any of this in plain English? Then write 'yes, explain in plain english'.`
    - **If** `BKIT_TIPS` is not empty:
@@ -101,7 +100,7 @@ tools:
 
 ## Documentation Warnings
 
-[The `jsonl` records from step 5. **If** no gaps → omit this section.]
+[The `jsonl` records from step 4. **If** no gaps → omit this section.]
 
 ## Memories
 

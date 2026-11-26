@@ -73,7 +73,7 @@ The failure this audit targets is a gate that stays green while the defects sit 
 
 - [ ] **Browser Runner:** **If** the UI is web → Steps 5, 6, 8, 11 — a browser runner (e.g., Playwright, Cypress). Fallback: check a named sample of routes by hand, and mark the rest `Not Checked`.
 - [ ] **Assistive Tech:** **If** a manual pass runs → Step 8 — assistive technology (e.g., NVDA, JAWS, VoiceOver, TalkBack, Voice Control, Voice Access, Switch Control). Fallback: mark each missing pair `Not Checked`.
-- [ ] **Native Audits:** **If** the UI is native → Step 12 — the platform audit tools (e.g., Xcode Accessibility Inspector, `performAccessibilityAudit()`, Android Accessibility Scanner, Espresso Accessibility Test Framework). Fallback: `Not Checked`.
+- [ ] **Native Audits:** **If** the UI is native → Step 12 — the platform audit tools (e.g., Xcode Accessibility Inspector, `performAccessibilityAudit()`, Android Accessibility Scanner, Espresso Accessibility Test Framework). Fallback: mark Step 12 `Not Checked`.
 - [ ] **Email Render:** **If** the product sends transactional email → Step 7 — the rendered HTML. Fallback: read the template source.
 - [ ] **Contrast Tool:** **If** non-text contrast is checked → Step 8 — a contrast tool (e.g., Colour Contrast Analyser). Fallback: compute the ratios from the tokens.
 

@@ -14,7 +14,7 @@
 > - Probe a non-production deployment only.
 > - NEVER probe production, the release branch, or a third party's own platform beyond the calls the app already makes.
 > - Use synthetic identities only.
-> - Creating and deleting those identities is the only data write, and they are deleted before the report finishes.
+> - Write data only inside the synthetic tenants: the identities, their seed records and what a probe changes. Delete the identities before the report finishes.
 > - Send one request per probe.
 > - Send no load, no volume fuzzing, and no spend past a single cap.
 > - Stop at proof, and do not pivot.

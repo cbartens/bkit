@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER push, merge, label, close or comment on a PR.
+> - NEVER push, and NEVER merge, label, close or comment on a PR on the git host. The Step 8 merges are local, in the throwaway worktree.
 > - NEVER commit onto the integration branch.
 > - Treat the throwaway worktree as evidence only, and remove it before the report finishes.
 > - Never resolve a lockfile conflict as text, or with `-X ours` / `-X theirs`.
@@ -188,7 +188,7 @@ The batch verdict goes in `Summary`, not on each PR. The CI result of the landin
 - [ ] **Step 8 — Batch:** Make a detached worktree off the audited commit (`bkit:anchor` `baseSha`), not the remote integration ref.
   - **If** the local branch is ahead → the landing push carries those commits, so the batch builds on them.
   - Do not create a new branch.
-  - Merge each IN BATCH PR (`git merge --no-edit`), and NEVER push.
+  - Merge the head of each IN BATCH PR into the worktree (`git merge --no-edit`), and NEVER push.
   - **If** the lockfile conflicts:
     - Never resolve it as text.
     - Take the integration copy and regenerate it (`git checkout <integration> -- <lockfile>`, then `git merge --continue`, in the worktree only).

@@ -50,12 +50,11 @@ developer_instructions = """
    - Run `git rev-parse --is-shallow-repository`.
    - **If** it prints `true` → name the boundary commit in the output, and say that older history is unread.
    - Run `git log --oneline --stat origin/dev..HEAD` for the files shipped this cycle.
-4. Per doc, always follow its `Rules` headers when making edits.
-5. Per doc, four passes in order: Sync content (gaps vs implementation) → reorganize structure (dedupe, move misplaced) → compress wording (more token-efficient) → update cross-references (inline `docs/*.md` links).
-6. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
-7. Fill `Pending Items` from the `ship-pending-items.md` deferral scan supplied in your Read paths, one entry per line.
+4. Per doc, four passes in order: Sync content (gaps vs implementation) → reorganize structure (dedupe, move misplaced) → compress wording (more token-efficient) → update cross-references (inline `docs/*.md` links).
+5. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
+6. Fill `Pending Items` from the `ship-pending-items.md` deferral scan supplied in your Read paths, one entry per line.
    - Do not write `docs/deferrals.jsonl`.
-8. Produce the **Create** output.
+7. Produce the **Create** output.
    - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
      ```jsonl
      {
@@ -86,7 +85,7 @@ developer_instructions = """
 
 ## Documentation Warnings
 
-[The `jsonl` records from step 8. **If** no gaps → omit this section.]
+[The `jsonl` records from step 7. **If** no gaps → omit this section.]
 
 ## Pending Items
 

@@ -101,7 +101,7 @@ Give each flake one verdict. The root-cause class (`Mechanism`) is the evidence,
   - Open the trace, where the runner records one.
   - Take geometry (the cell, y, in or out of the viewport) from the trace, or from a local repro at the same viewport, never from layout reasoning. A negative bounding box, or a pointer dragged out of the viewport, is that shape.
   - Recognise these, and do not stop at them: an assertion at the runner default beside an explicit longer timeout, and a retrying helper that burns most of the test timeout before the body runs.
-  - Check the capture settings. Every CI browser and device runner keeps the trace, or the nearest artefact (log, video, screenshot), of the failed first attempt, not only the retry. For example, Playwright `retain-on-first-failure` and `retain-on-failure-and-retries` keep it, while `on-first-retry` records the retry, which is usually the passing attempt for a flake. A missing setting is a finding.
+  - Check the capture settings. Every CI browser and device runner keeps the trace, or the nearest artefact (log, video, screenshot), of the failed first attempt, not only the retry. For example, Playwright `retain-on-first-failure` and `retain-on-failure-and-retries` keep it, while `on-first-retry` records the retry, which is usually the passing attempt for a flake. No setting is a finding.
   - From the trace or HAR, list the third-party requests (analytics, fonts, maps), and recommend a route stub for any that block load or response.
 
   **Done when:** `Log` holds the first runner line, the trace notes, the capture settings and the third-party requests.

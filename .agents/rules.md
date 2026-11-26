@@ -93,20 +93,20 @@
 - **Commits:** Commit early and often, without asking for confirmation; subagents do not commit. Assume other agents are editing the same working tree in parallel, so commit only the files you touched, named explicitly (`git commit -- {paths}`), and never whatever is already staged. Use `git add -A` / `git add .` / `git commit -a` only when the whole tree is your task; otherwise add your own paths by name. **If** a file you touched also carries another agent's edits → **STOP** and ask. Do not stage `.DS_Store`, `*.log`, editor swaps or dependency / build dirs (e.g. `node_modules/`).
 - **Commit format:** Write each commit subject as `{type}({FID}): {message}`.
 - **Docs commits:** Append `bkit [skip ci]` ONLY to a commit that carries no code.
-- **Code commits:** Make sure a code commit is HEAD so CI runs.
+- **Code commits:** A push that carries code MUST have a HEAD without `[skip ci]`: batch doc commits into that push, or add a bare trigger commit on top.
 - **Secrets:** NEVER stage `.env*`, credentials, tokens or API keys. Review `git status` before every commit.
-- **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (Orchestrator Rules).
+- **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (`Workflow pushes`).
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
 - **Pre-push:** NEVER push with `--no-verify`; fix failures locally. **If** a failure cannot be fixed → document it and **STOP**.
 - **Force push:** NEVER force-push a shared branch (`dev` / `main`). On a personal branch, use only `--force-with-lease`, the sole exception to `Destructive git`.
-- **CI:** Pushes trigger CI automatically; do not trigger it manually. Any push carrying code, and any PR push that needs a CI run, MUST have a HEAD without `[skip ci]`: batch doc commits into such pushes, or add a bare trigger commit. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
+- **CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` for the enforcement contract and the full tag taxonomy.
 - **PRs:** Target the default integration branch (`dev`) with every PR. Docs-only landings may push directly to `dev` through `bkit branches land`, and open a PR only when the push is refused.
 - **Merge bodies:** Every squash-merge landing code MUST pass an explicit body (empty is fine), so the default list of commit subjects does not get through; keep `[skip ci]` and any other unintended marker out of the body.
 - **Production merge:** Any merge into the default production branch (`main`) MUST go through a PR with explicit human confirmation.
 - **Polls / loops:** Poll with a bounded, `timeout`-wrapped loop in bash, or with an agent-side per-turn yield loop for control flow, not with a blocking foreground `sleep`. Legitimate retry / backoff sleeps are exempt.
 - **Shallow history:** Before reading git history (log, blame, bisect, churn, history scans), run `git rev-parse --is-shallow-repository`. **If** it prints `true` → state the boundary commit and that older history is unread, and do not report partial history as complete.
-- **MCP fallback:** Use MCP tools in place of engine work only when the engine says so: a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
+- **MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
 
 #### Testing & Debugging
 
@@ -120,10 +120,9 @@
 - **External context first:** Read `.agents/context.md` before concluding anything about runtime behaviour, CI, or external / upstream causes.
 - **Provider data:** For logs, errors and the database, prefer the enabled `.agents/context.md` context-fetch blocks or the provider's CLI over MCP.
 - **Cloud setup gaps:** In a cloud session, read `.bkit/.unavailable` first when it exists. Each line names a provision recipe that failed setup, and the reason, so treat what it provides as absent: do not retry its install, and name it wherever it leaves a check not run.
-- **Local tests first:** Run only the tests the change affects and a targeted repro before remote CI; the full suite runs only in the pre-push hook. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
+- **Local tests first:** Before remote CI, run the tests `Local pre-commit` names plus a targeted repro. Run nothing by hand before a push: the pre-push hook runs the full suite and the gates. **If** the hook is not installed → run them by hand. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 - **Existing evidence first:** Search and read existing reports, logs and artifacts before requesting a new remote CI run; request one only when the existing evidence is insufficient, stale or absent.
 - **Local pre-commit:** Before a commit and while working, run only the tests the change affects (tests importing changed code or naming a changed file's path), naming each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, and run static checks on changed files. A `/bkit-*` step's named command is the only wider run.
-- **Local pre-push:** Run nothing by hand before a push; the pre-push hook runs the gates. **If** the hook is not installed → run them by hand.
 - **CI on PR to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → static, unit, integration (incl. service / DB-backed) and E2E lanes, plus an always-on migration lane in repos with migrations (replay when planned), run as parallel lanes plus a `bkit-tests-check` capstone. E2E `needs:` the migration lane when that lane owns remote migration apply. No `@live` tests.
 - **CI on push to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → the PR lanes, plus remote migration apply inside the migration lane and the `@live` canary (both wait on migration != failure).
 - **Name the suites you ran:** State the test tiers you ran (`unit`, `integration`, `e2e`, `@live`) as evidence, not "all tests green" or a bare task count.
@@ -167,7 +166,7 @@
 
 > Full CI/CD matrix: `docs/deployments.md`.
 
-- **Pushes:** The human has pre-approved the pushes mandated inside `/bkit-*` workflows, so do not request confirmation for them. First assert that `{BRANCH}` is non-empty. A standalone push step MUST run exactly one `git push`, not several push forms in one shell invocation.
+- **Workflow pushes:** Before a push that a `/bkit-*` workflow step mandates, assert that `{BRANCH}` is non-empty. A standalone push step MUST run exactly one `git push`, not several push forms in one shell invocation.
 - **Branches:** `feat/{FID}` is preferred when minting new branches; resolve `FID` from tracker markers or, with no tracker wired, from a `feat/{FID}` branch. When an adopted `claude/…` / `cursor/…` branch cannot be renamed, use it as it is, with no `{FID}` in its name.
 - **Integration merge:** A feature PR squash-merge into the default integration branch (`dev`) from inside a `/bkit-*` workflow is pre-approved by the human; do not request confirmation.
 
