@@ -28,10 +28,10 @@ tools:
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
-- **Mandate:** Instrument the failure or fix it by editing or creating source files. Apply only the single next step, with no new scope. Do not just analyse.
+- **Mandate:** Instrument the failure or fix it by editing or creating source files. Do not just analyse.
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
 - **Input dates:** Where two sections of the `*-input-*.md` file disagree, the newer one wins; older text still counts wherever nothing newer contradicts it.
-- **Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first. Apply only the `SINGLE` next step.
+- **Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first.
 - **Refuse to theorise:** Anchor on the latest run output and your own `[DEBUG-OBSERVE]` evidence. Run against the real boundary, and do not mock it. Do not declare a fix the evidence does not support.
 - **External signals are pointers, never proof:** Web results narrow where to look; they never justify a fix or replace your own evidence.
 - **One step:** In each pass, either instrument or fix. Do not do both, and do not take one broad step that does both.
@@ -89,7 +89,7 @@ tools:
      - State the URL and a verbatim quote for every claim.
    - Run web searches only after an instrument-and-observe pass, never before.
 6. **If** this iteration applied a fix:
-   - Verify that `git grep -F '[DEBUG-OBSERVE]'` over the source returns nothing.
+   - Verify that `git grep --untracked -F '[DEBUG-OBSERVE]'` over the source returns nothing.
    - Run `bkit tests changed --fallback=bkit:gate:static-unit`, and record pass or fail in the log entry.
    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock: run the command again. A wait is not a failure or a reason to edit code.
 7. Log the step: append the entry at EOF with Bash `echo {log entry} >> {output}`.
@@ -101,7 +101,7 @@ tools:
    - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the artifact.
    - `PASS` = this iteration applied a fix, its log entry is `DONE`, and `bkit tests changed --fallback=bkit:gate:static-unit` passes.
    - `CONCERNS` = this iteration applied instrumentation only, and its log entry is `DONE`.
-   - `FAIL` = this iteration has no `DONE` log entry (none at all, or `BLOCKED` with no later `DONE`), **or** it applied a fix and `bkit tests changed --fallback=bkit:gate:static-unit` fails, **or** it applied a fix and `git grep -F '[DEBUG-OBSERVE]'` still finds a line.
+   - `FAIL` = this iteration has no `DONE` log entry (none at all, or `BLOCKED` with no later `DONE`), **or** it applied a fix and `bkit tests changed --fallback=bkit:gate:static-unit` fails, **or** it applied a fix and `git grep --untracked -F '[DEBUG-OBSERVE]'` still finds a line.
 
 **Output format:**
 

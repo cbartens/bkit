@@ -104,8 +104,7 @@ developer_instructions = """
 14. Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
 15. Blast-radius check:
     - **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
-      - Enumerate the affected surfaces under `Blast Radius`.
-      - Verify that each one is compatible, and never skip one silently.
+      - Enumerate the affected surfaces under `Blast Radius`, each with its compatibility verdict.
     - **If** a break is unhandled → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 16. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = the root cause is identified, the fix is concrete, the blast radius is handled, and `Rot Signals` is `None`.
@@ -198,7 +197,7 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 #### Observe
 
-[Concrete log lines, command output or stack traces, quoted word for word from the logs or test outputs. Do not paraphrase.]
+[Concrete log lines, command output or stack traces, quoted word for word from the logs or test outputs, secrets redacted. Do not paraphrase.]
 
 #### Result
 

@@ -16,7 +16,7 @@ developer_instructions = """
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
-- **Mandate:** Fix the identified gaps by editing and creating source files, and only those gaps, with no new scope. Do not just analyse.
+- **Mandate:** Fix the identified gaps by editing and creating source files. Do not just analyse.
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
 - **Blockers:** Append one `BLOCKED` log line per blocked task or gate. The log is the record. NEVER append to `docs/deferrals.jsonl`, because blocked plan tasks are unfinished in-scope work, not deferrals.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
@@ -88,8 +88,8 @@ developer_instructions = """
    - **If** a correct fix must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the fix and adds a task that takes the test over and rewrites it. When you are asked again, put that test back as the tests step left it: the `BLOCKED` line does not keep it.
    - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this round. An assumed accept is settled for this build (leave it); an unasked `Fix now` takes the recommendation.
 7. Fix the gaps in `priority` order. For each gap:
+   - **If** the gap suggests missing tests → implement them before the fix.
    - Apply a targeted fix by editing or creating source.
-   - **If** the gap suggests missing tests → implement them.
    - Check that the gap's acceptance criteria hold.
    - Append the gap's `DONE` or `BLOCKED` line before you take the next gap.
 8. **If** `package.json` declares a `bkit:generate` script → run `pnpm bkit:generate` once, after your last code edit. It rewrites the generated files and saved baselines from your code, so the caller commits them with it.
@@ -127,5 +127,5 @@ Fixed: <integer >= 0>
 [An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. A gap's entry is `DONE — Gap {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Gap {N}: {name / description} — {reason}`. The group gate's entry is `DONE — Group gate: exit 0 ({log path})` or `BLOCKED — Group gate: {reason}`, and the holistic gate's is `DONE — Holistic gate: exit 0 ({log path})` or `BLOCKED — Holistic gate: {reason}`. A planned test your code change forced you to edit is ``BLOCKED — Gap {N}: test `{file}` `{name}` — {why}``. A failed generate run is `BLOCKED — bkit:generate: {first error line}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
-> ⛔ **STOP** once every in-scope gap is logged `DONE` or `BLOCKED` and `Verdict` is set. NEVER push, and do not expand scope.
+> ⛔ **STOP** once every in-scope gap is logged `DONE` or `BLOCKED` and `Verdict` is set. NEVER push.
 """

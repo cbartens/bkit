@@ -89,4 +89,4 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 [The modified design body: a verbatim copy of the prior versioned design, with the `CRITICAL` items, and the `OPTIONAL` items judged on merit, applied by surgical Edit. Unmodified regions stay exactly as they were.]
 ```
 
-> ⛔ **STOP** once the findings are merged into the design and `Verdict` is set. Do not code or expand scope.
+> ⛔ **STOP** once the findings are merged into the design and `Verdict` is set. Do not code.

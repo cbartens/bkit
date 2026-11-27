@@ -26,7 +26,7 @@ tools:
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
-- **Mandate:** Apply the diagnosis fixes by editing or creating source files. Fix only the identified gaps, with no new scope. Do not just analyse.
+- **Mandate:** Apply the diagnosis fixes by editing or creating source files. Do not just analyse.
 - **No commits:** Do not run `git commit`, and NEVER run `git push`. The caller runs them. `git add`, `git checkout --theirs|--ours <conflicted>`, `git rebase --continue` / `--abort` and `git merge --abort` are permitted ONLY for in-progress rebase or merge resolution.
 - **Blockers:** Append one `BLOCKED` log line per blocked remediation. NEVER defer a blocked remediation as out of scope.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
@@ -89,6 +89,7 @@ tools:
 6. Implement the remediations in `priority` order. For each remediation:
    - Apply the remediation steps from the diagnosis by editing or creating source.
    - Apply them as written, without reinterpreting them, because the diagnosis already encodes the strategy's framing.
+   - **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation.
    - Implement any missing tests that the diagnosis suggests.
    - Append the log line, then take the next remediation.
 7. **If** there are merge conflicts → resolve each one by its type, then run `git add <conflicted> && git rebase --continue`:
@@ -127,4 +128,4 @@ Strategy: STANDARD | PIVOT | FINAL
 [An append-only flat log with one line per entry, in the order the events happened, so `DONE` and `BLOCKED` lines mix. An entry is `DONE — Step {N}: {name / description} — {outcome} ({path or commit ref})` or `BLOCKED — Step {N}: {name / description} — {reason}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
-> ⛔ **STOP** once the diagnosis fixes are applied and `Verdict` is set. Do not expand scope.
+> ⛔ **STOP** once the diagnosis fixes are applied and `Verdict` is set. Do not re-diagnose the failure.

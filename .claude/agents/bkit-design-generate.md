@@ -87,7 +87,7 @@ autoCompactWindow: 300000
 7. Resolve each conflict by picking the stronger side, and justify the pick.
 8. Preserve the strongest approaches.
 9. Consolidate the `Decisions` table.
-10. Sweep for prior art for each capability: the repo, dependency built-ins and ecosystem practice.
+10. Fill `Reuse & Prior Art`, one row per capability the design adds:
     - Default to `EXTEND`, naming the artifact it extends.
     - Choose `NEW` only when nothing covers the capability, or extending it would break a named contract or the existing code's callers.
     - Trace every net-new `Architecture` component to a `NEW` verdict.

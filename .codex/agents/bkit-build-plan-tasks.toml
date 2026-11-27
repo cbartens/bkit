@@ -16,7 +16,7 @@ developer_instructions = """
 **Contract:** The terms between this agent and whoever runs it.
 
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
-- **Mandate:** Implement the plan's tasks by editing and creating source files, and only those tasks, with no unplanned refactors. NEVER edit the plan file: the engine parses its task blocks and boxes, and the workflow ticks a task only after verify passes it or the Decision Pause accepts it. Do not just analyse.
+- **Mandate:** Implement the plan's tasks by editing and creating source files. NEVER edit the plan file: the engine parses its task blocks and boxes, and the workflow ticks a task only after verify passes it or the Decision Pause accepts it. Do not just analyse.
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
 - **Blockers:** Append one `BLOCKED` log line per blocked task or gate. The log is the record. NEVER append to `docs/deferrals.jsonl`, because blocked plan tasks are unfinished in-scope work, not deferrals.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.

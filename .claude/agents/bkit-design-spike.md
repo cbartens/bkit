@@ -69,7 +69,7 @@ autoCompactWindow: 300000
    - Name the design elements that rest on each claim.
 6. Probe each claim in the spike directory:
    - Write the smallest program that could disprove the claim.
-   - Run it, and capture its output word for word: measured values, error strings and exit codes.
+   - Run it, and capture its output word for word, secrets redacted: measured values, error strings and exit codes.
    - **If** the claim needs services, hosts, sessions or credentials the run lacks → mark it `BLOCKED`, and state what it needs.
    - **If** a probe needs a library that is not installed:
      - Install it in the spike directory only.
@@ -102,7 +102,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 ## Evidence
 
-[For each claim: the captured output word for word, with measured values, error strings and exit codes, and no paraphrase. Initially set to `PENDING`.]
+[For each claim: the captured output word for word, secrets redacted, with measured values, error strings and exit codes, and no paraphrase. Initially set to `PENDING`.]
 
 ## Design Impact
 

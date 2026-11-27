@@ -62,7 +62,7 @@ autoCompactWindow: 300000
 5. For each major capability the design requires, search for prior art:
    - Search the repo: text search for names, strings, near-miss helpers and sibling modules, symbol references through the language server when one is configured, and `docs/capabilities.md` when present.
    - An in-repo candidate outranks an ecosystem one.
-   - An empty language-server or capability-map result is inconclusive. Confirm absence with text search.
+   - Confirm an empty capability-map result with text search.
    - Search `{framework/runtime} {capability} built-in` to learn whether the stack already solves it.
    - Search `{problem} best practice {current year}` to learn the standard ecosystem approach.
    - Check the official docs for the relevant framework or library.

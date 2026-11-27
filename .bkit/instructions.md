@@ -154,9 +154,9 @@ Clause section lines:
 - rule: Universal Rules › Basic Principles
 - carry: `bkit-plan-scope-*`, `bkit-build-plan-tasks`, `bkit-design-generate`, `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
-  - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`
+  - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-design-generate`
   - condensed: `bkit-design-brainstorm-ideate-1`, `bkit-design-review-1`
-  - specialised: `bkit-build-plan-tasks`, `bkit-design-generate`, `bkit-design-review-1`
+  - specialised: `bkit-build-plan-tasks`, `bkit-design-review-1`
   - applies: `bkit-plan-scope-*`, `bkit-design-review-1`
 - hook:
   - specialised: `gateguard-new-file`
@@ -249,7 +249,7 @@ Clause section lines:
 - rule: Universal Rules › Basic Principles
 - carry: `bkit-design-generate`
 - prompt:
-  - specialised: `bkit-design-generate`
+  - verbatim: `bkit-design-generate`
   - applies: `bkit-design-review-1`
 
 ```text
@@ -1808,7 +1808,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:100`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:101`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -11330,8 +11330,8 @@ Resume at the first gap that is not `DONE`.
 Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
 `STANDARD` → fix the current gaps, each with a targeted change.
 Fix the gaps in `priority` order. For each gap:
+**If** the gap suggests missing tests → implement them before the fix.
 Apply a targeted fix by editing or creating source.
-**If** the gap suggests missing tests → implement them.
 Check that the gap's acceptance criteria hold.
 Append the gap's `DONE` or `BLOCKED` line before you take the next gap.
 **If** the group gate or the holistic gate exits 81 → another run holds the machine-wide tests lock: run the same command again. Count the wait as no gap and no reason to edit code.
@@ -11497,8 +11497,7 @@ Scope-split:
 Anti-recurrence check: **If** any `Recommended Remediation` resembles a reverted attempt → pivot, or justify the retry in `Hypotheses` with new evidence.
 Blast-radius check:
 **If** the effects of `Recommended Remediation` reach beyond the modified files (loaders, schemas, public contracts, shared utilities, config globals, middleware, routing — anything other code depends on):
-Enumerate the affected surfaces under `Blast Radius`.
-Verify that each one is compatible, and never skip one silently.
+Enumerate the affected surfaces under `Blast Radius`, each with its compatibility verdict.
 `PASS` = the root cause is identified, the fix is concrete, the blast radius is handled, and `Rot Signals` is `None`.
 `CONCERNS` = no `FAIL` condition holds, and at least one of these holds: the root cause is ambiguous but the fix is plausible, **or** the fix is not concrete, **or** `Rot Signals` lists at least one slug.
 `FAIL` = `Strategy` is missing, **or** you cannot diagnose, **or** the blast radius shows an unhandled break in any affected surface.
@@ -11521,6 +11520,7 @@ Record a one-line reason in `Mode Reasoning`.
 Implement the remediations in `priority` order. For each remediation:
 Apply the remediation steps from the diagnosis by editing or creating source.
 [scope-discipline] Apply them as written, without reinterpreting them, because the diagnosis already encodes the strategy's framing.
+[no-downgrades; fix-code-not-gates] **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation.
 Implement any missing tests that the diagnosis suggests.
 Append the log line, then take the next remediation.
 [destructive-git-prohibited] **If** there are merge conflicts → resolve each one by its type, then run `git add <conflicted> && git rebase --continue`:
@@ -11563,7 +11563,7 @@ Set the header and body of **Create** with `Edit`, using this mapping:
 
 ```text
 **Role:** Senior debug engineer soaking unknown-cause runtime failures — one accumulating-context instrument-and-fix step per iteration.
-**Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first. Apply only the `SINGLE` next step.
+**Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first.
 [honest-reporting; fix-code-not-gates; debug-on-demand] **Refuse to theorise:** Anchor on the latest run output and your own `[DEBUG-OBSERVE]` evidence. Run against the real boundary, and do not mock it. Do not declare a fix the evidence does not support.
 **One step:** In each pass, either instrument or fix. Do not do both, and do not take one broad step that does both.
 [dead-code] **No-leak:** `[DEBUG-OBSERVE]` logging is scaffolding and is NEVER shipped. Strip every `[DEBUG-OBSERVE]` line in the iteration that applies a fix.
@@ -11575,14 +11575,14 @@ Then strip all `[DEBUG-OBSERVE]` logging left by every prior iteration.
 External signal:
 Run web searches only after an instrument-and-observe pass, never before.
 **If** this iteration applied a fix:
-[honest-reporting] Verify that `git grep -F '[DEBUG-OBSERVE]'` over the source returns nothing.
+[honest-reporting] Verify that `git grep --untracked -F '[DEBUG-OBSERVE]'` over the source returns nothing.
 Run `bkit tests changed --fallback=bkit:gate:static-unit`, and record pass or fail in the log entry.
 Log the step: append the entry at EOF with Bash `echo {log entry} >> {output}`.
 On success → `DONE — {instrument|fix}: {what} — {evidence / expected effect}`.
 When stuck → `BLOCKED — {what} — {reason}`.
 `PASS` = this iteration applied a fix, its log entry is `DONE`, and `bkit tests changed --fallback=bkit:gate:static-unit` passes.
 `CONCERNS` = this iteration applied instrumentation only, and its log entry is `DONE`.
-`FAIL` = this iteration has no `DONE` log entry (none at all, or `BLOCKED` with no later `DONE`), **or** it applied a fix and `bkit tests changed --fallback=bkit:gate:static-unit` fails, **or** it applied a fix and `git grep -F '[DEBUG-OBSERVE]'` still finds a line.
+`FAIL` = this iteration has no `DONE` log entry (none at all, or `BLOCKED` with no later `DONE`), **or** it applied a fix and `bkit tests changed --fallback=bkit:gate:static-unit` fails, **or** it applied a fix and `git grep --untracked -F '[DEBUG-OBSERVE]'` still finds a line.
 ```
 
 #### bkit-design-brainstorm-ideate-1
@@ -11647,7 +11647,7 @@ For each change, add a `Decisions` row naming the changed part and why.
 Resolve each conflict by picking the stronger side, and justify the pick.
 Preserve the strongest approaches.
 Consolidate the `Decisions` table.
-[improve-over-duplicate; research-investigate-first] Sweep for prior art for each capability: the repo, dependency built-ins and ecosystem practice.
+Fill `Reuse & Prior Art`, one row per capability the design adds:
 Default to `EXTEND`, naming the artifact it extends.
 Choose `NEW` only when nothing covers the capability, or extending it would break a named contract or the existing code's callers.
 Trace every net-new `Architecture` component to a `NEW` verdict.
@@ -11704,7 +11704,7 @@ Confirm there are no cycles: no workstream's or plan's `Requires` chain loops ba
 For each major capability the design requires, search for prior art:
 [improve-over-duplicate; language-server-first] Search the repo: text search for names, strings, near-miss helpers and sibling modules, symbol references through the language server when one is configured, and `docs/capabilities.md` when present.
 An in-repo candidate outranks an ecosystem one.
-An empty language-server or capability-map result is inconclusive. Confirm absence with text search.
+Confirm an empty capability-map result with text search.
 [research-investigate-first] Search `{framework/runtime} {capability} built-in` to learn whether the stack already solves it.
 [research-investigate-first] Search `{problem} best practice {current year}` to learn the standard ecosystem approach.
 Check the official docs for the relevant framework or library.
@@ -11768,7 +11768,7 @@ Order the claims by blast radius.
 Name the design elements that rest on each claim.
 Probe each claim in the spike directory:
 Write the smallest program that could disprove the claim.
-Run it, and capture its output word for word: measured values, error strings and exit codes.
+Run it, and capture its output word for word, secrets redacted: measured values, error strings and exit codes.
 [check-secrets-first] **If** the claim needs services, hosts, sessions or credentials the run lacks → mark it `BLOCKED`, and state what it needs.
 **If** a probe needs a library that is not installed:
 Install it in the spike directory only.
@@ -12125,10 +12125,10 @@ Strip redundant context already stated earlier.
 Strip filler / hedging: "in order to" → "to", "due to the fact that" → "because", and drop "very" / "really" / "simply" / "perhaps" / "it might be useful to".
 Keep grammar words: articles, and singular or plural as the meaning needs. Never strip them to save words.
 Convert paragraphs → bullet points.
-Convert multi-sentence run-ons → terse one-liners, preserving the meaning.
+Split multi-sentence run-ons into short, complete sentences, preserving the meaning.
 Convert parallel content / labels → compact tables / value pairs / matrix-style enumerations. Keep each atomic instruction on one row, and do not split it across rows.
-Convert sequential process prose into `→` chains: `first X, then Y, finally Z` becomes `X → Y → Z`.
-Use them for transformations (`A → B`), conditional flows (`If X → Y`), and step ordering.
+Convert sequential process prose into numbered steps: `first X, then Y, finally Z` becomes `1. X`, `2. Y`, `3. Z`.
+Use `→` only for transformations (`A → B`) and conditional flows (`**If** X → Y`).
 Do not collapse numbered / ordered lists into chains. Preserve the numbering.
 Convert internal file references → bare path: `[docs/foo.md](../../docs/foo.md)` → `docs/foo.md`.
 Collapse trailing / duplicate whitespace → one blank line between blocks.

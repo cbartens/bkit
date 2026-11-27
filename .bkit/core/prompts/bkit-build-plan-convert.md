@@ -97,4 +97,4 @@ autoCompactWindow: 300000
 
 See `docs/templates/bkit-plan.md` § `Agent Execution Runbook`.
 
-> ⛔ **STOP** once the plan's `Agent Execution Runbook` is written and the check command has exited 0 or run 3 times. Do not code or expand scope.
+> ⛔ **STOP** once the plan's `Agent Execution Runbook` is written and the check command has exited 0 or run 3 times. Do not code.

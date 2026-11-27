@@ -166,4 +166,4 @@ autoCompactWindow: 300000
 
 See `docs/templates/bkit-plan.md`.
 
-> ⛔ **STOP** once every plan section is written and no `PENDING` is left. Do not code or expand scope.
+> ⛔ **STOP** once every plan section is written and no `PENDING` is left. Do not code.

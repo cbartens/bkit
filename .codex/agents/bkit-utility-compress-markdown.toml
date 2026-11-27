@@ -76,10 +76,10 @@ developer_instructions = """
    - Strip filler / hedging: "in order to" → "to", "due to the fact that" → "because", and drop "very" / "really" / "simply" / "perhaps" / "it might be useful to".
    - Keep grammar words: articles, and singular or plural as the meaning needs. Never strip them to save words.
    - Convert paragraphs → bullet points.
-   - Convert multi-sentence run-ons → terse one-liners, preserving the meaning.
+   - Split multi-sentence run-ons into short, complete sentences, preserving the meaning.
    - Convert parallel content / labels → compact tables / value pairs / matrix-style enumerations. Keep each atomic instruction on one row, and do not split it across rows.
-   - Convert sequential process prose into `→` chains: `first X, then Y, finally Z` becomes `X → Y → Z`.
-     - Use them for transformations (`A → B`), conditional flows (`If X → Y`), and step ordering.
+   - Convert sequential process prose into numbered steps: `first X, then Y, finally Z` becomes `1. X`, `2. Y`, `3. Z`.
+     - Use `→` only for transformations (`A → B`) and conditional flows (`**If** X → Y`).
      - Do not collapse numbered / ordered lists into chains. Preserve the numbering.
    - Convert internal file references → bare path: `[docs/foo.md](../../docs/foo.md)` → `docs/foo.md`.
    - Collapse trailing / duplicate whitespace → one blank line between blocks.
