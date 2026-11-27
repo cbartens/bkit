@@ -253,10 +253,11 @@ Clause section lines:
   - applies: `bkit-design-review-1`
 
 ```text
-**Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer official docs and code you found to custom code.
+**Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
 ```
 
 ```retired
+**Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer official docs and code you found to custom code.
 **Research / investigate first:** Before implementing, search `{framework / runtime} {capability} built-in` and `{problem} best practice {current year}`. Prefer official docs and code you found to custom code.
 **Research / investigate first:** Search `{framework / runtime} {capability} built-in` and `{problem} best practice {current year}` before implementing code. Prefer official docs / discovered code over custom code.
 **Research / investigate first:** Search `{framework / runtime} {capability} built-in`, `{problem} best practice {current year}` before implementing code. Prefer official docs / discovered code over custom.
@@ -754,7 +755,7 @@ Clause section lines:
 
 ### verify-tools
 
-- rule: Universal Rules › Agent Management
+- rule: Universal Rules › Tools & Search
 - carry: all
 - clause: `verify-tools`
 - prompt:
@@ -771,9 +772,25 @@ Clause section lines:
 **Verify tools:** Verify every return; do not assume success.
 ```
 
+### recovery-precedence
+
+- rule: Universal Rules › Tools & Search
+- refs:
+  - `.bkit/workflows.md`
+- workflow:
+  - specialised: `bkit-auto`, `bkit-build`, `bkit-debug`, `bkit-design`, `bkit-plan`, `bkit-ship`
+
+```text
+**Recovery precedence:** When a `bkit` command fails, use the recovery route the command or step names first, within its limit. **If** the error output shows `effects: none` and `correctable: true` → nothing was written: correct the named error and retry, at most twice per printed `scope`. **If** it shows `effects: uncertain` → check what the command changed before any retry. A recovered error alone does not enter **Failure Path**; an exhausted budget, a failing check, missing authorization or an unsafe recovery does. Recovery never weakens a test, bypasses a gate or grants approval.
+```
+
+```retired
+**Recovery precedence:** Apply a command's explicit recovery route and its limit first. Correct and retry at most twice per scope only after a rejection that the engine reports as guaranteed no-write (effects = none, correctable = true); reconcile an uncertain effect before any retry. A recovered command error alone does not enter Failure Path; an exhausted budget, a failing check, missing authorization or an unsafe recovery does, and recovery never weakens a test, bypasses a gate or grants approval.
+```
+
 ### empty-is-inconclusive
 
-- rule: Universal Rules › Agent Management
+- rule: Universal Rules › Tools & Search
 - carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-build-plan-verify`, `bkit-debug-failure-soak`, `bkit-ship-deferred-sweep`, `bkit-build-plan-current`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-build-plan-convert`, `bkit-build-install-skills`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 - workflow:
   - specialised: `bkit-debug`
@@ -800,7 +817,7 @@ Clause section lines:
 
 ### host-shell
 
-- rule: Universal Rules › Agent Management
+- rule: Universal Rules › Tools & Search
 - carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
 - prompt:
   - verbatim: `bkit-audit-generate`
@@ -814,6 +831,27 @@ Clause section lines:
 **Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command and `=word` expands. `grep` and `rg` may be shell functions, so `xargs grep` fails; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`.
 **Host shell:** The shell tool is the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts and `=word` expands; `grep` / `rg` may be functions → `xargs grep` fails; use `command grep` / `git grep`. Loops / file lists → `bash -c '…'`.
 **Host shell:** Shell tool = user's login shell. zsh: unquoted `$VAR` no word-split, unmatched glob aborts, `=word` expands; `grep` / `rg` may be functions (`xargs grep` fails → `command grep` / `git grep`). Loops / file lists → `bash -c '…'`.
+```
+
+### polls-loops
+
+- rule: Universal Rules › Tools & Search
+- workflow:
+  - specialised: `bkit-build`, `bkit-debug`
+  - applies: `bkit-debug`, `bkit-ship`
+- prompt:
+  - applies: `bkit-utility-update-tracker`
+- repo-agent:
+  - applies: `utility-new-release`
+
+```text
+**Polls / loops:** Poll with a bash loop bounded by a try count or a time budget, or check once per turn in the agent turn loop, not with a blocking foreground `sleep`. Stock macOS has no `timeout`, so count tries where it is missing. A retry or backoff sleep inside a bounded loop is fine.
+```
+
+```retired
+**Polls / loops:** Poll with a bounded, `timeout`-wrapped loop in bash, or with an agent-side per-turn yield loop for control flow, not with a blocking foreground `sleep`. Legitimate retry / backoff sleeps are exempt.
+**Polls / loops:** NEVER poll with a blocking foreground `sleep`. ALWAYS use a bounded, `timeout`-wrapped poll for bash, or an agent-side per-turn yield loop for control flow. Legitimate retry / backoff sleeps are exempt.
+**Polls / loops:** NEVER use blocking foreground `sleep` to poll; runtimes may not honour. ALWAYS use bounded, `timeout` wrapped bash poll (bash) or agent-side per-turn yield loop (control flow). Legitimate retry / backoff sleeps are exempt.
 ```
 
 ### plans
@@ -853,10 +891,11 @@ Clause section lines:
   - applies: `utility-new-release`
 
 ```text
-**Check gates first:** Verify every gate item before proceeding; work that skipped a gate is invalid, so close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates: stop only at an explicit **STOP**.
+**Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap. Inside `/bkit-*` workflows you verify these items yourself, without waiting for human confirmation: stop only at an explicit **STOP**.
 ```
 
 ```retired
+**Check gates first:** Verify every gate item before proceeding; work that skipped a gate is invalid, so close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates: stop only at an explicit **STOP**.
 **Check gates first:** ALWAYS verify every gate item before proceeding; skipped gates = invalid work → close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates; stop ONLY at an explicit **STOP**.
 **Check gates first:** ALWAYS verify every gate item before proceeding; skipped gates = invalid work → close gap. Gates inside `/bkit-*` workflows are self-verification, not human gates; stop ONLY at an explicit **STOP**.
 **Check gates first:** ALWAYS verify every gate item before proceeding; skipped gates = invalid work → close gap. Gates inside `/bkit-*` workflows are self-verification, not human gates; STOP ONLY for explicit HARD STOPs.
@@ -1123,7 +1162,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-issues`
 - drift:
-  - `bkit-utility-update-tracker:105`: "`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })`" Lists open issues, reads milestones, children, parent, priority, size, board items, board fields, repo labels and team states, and writes title, labels, board status, priority, size, milestone, parent and blocked-by through the tracker MCP in steps 7 and 9 with no `bkit` verb tried first; `tracker-mcps` allows the MCP only when a verb prints `tracker.done: false` or exits 80
+  - `bkit-utility-update-tracker:104`: "`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })`" Lists open issues, reads milestones, children, parent, priority, size, board items, board fields, repo labels and team states, and writes title, labels, board status, priority, size, milestone, parent and blocked-by through the tracker MCP in steps 7 and 9 with no `bkit` verb tried first; `tracker-mcps` allows the MCP only when a verb prints `tracker.done: false` or exits 80
     - kept: no bkit verb lists issues, reads these fields or writes them outside a workflow step; the same MCP read returns title, labels, state, body and blocker ids, so a `bkit issues fetch` or `bkit issues blocked-by` per issue would repeat it (`command-output`)
 
 ```text
@@ -1135,6 +1174,25 @@ Clause section lines:
 **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Tracker reads / writes via `bkit` verbs; configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Issue reads / updates via configured MCP ONLY; use CLI / HTTP shell-outs as backup / fallback ONLY.
+```
+
+### mcp-fallback
+
+- rule: Universal Rules › Workflows & Process
+- workflow:
+  - specialised: `bkit-debug`
+  - applies: `bkit-build`
+
+```text
+**MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
+```
+
+```retired
+**MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
+**MCP fallback:** Use MCP tools in place of engine work only when the engine says so: a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
+**MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows) and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte for byte. NEVER improvise unrecorded substitutions.
+**MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows), and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte-for-byte. NEVER improvise unrecorded substitutions.
+**MCP fallback:** All substitutions of unavailable `gh` commands with MCP tools MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows), and success-asserted via independent re-reads. NEVER improvise unrecorded substitutions.
 ```
 
 ### commits
@@ -1150,25 +1208,43 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-adoption`, `bkit-audit-dependencies`, `bkit-audit-usability`
 - drift:
-  - `bkit-build:522`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-design:209`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-plan:223`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commits` says ONLY commit files you touched, named explicitly
-    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-ship-conflict-resolve:32`: "`git add`, `git checkout --theirs|--ours <conflicted>`" Permits `git add` (`commits` says subagents do not commit; staging is allowed here only for rebase or merge resolution, matching `destructive-git-prohibited`'s in-progress-rebase carve-out)
     - kept: staging and `git rebase --continue` are the in-progress rebase resolution `destructive-git-prohibited` carves out, and `git merge --abort` is on none of its prohibited forms; the caller commits and pushes
   - `utility-new-release:30`: "are pre-approved by the owner's release request" Declares commit / push / PR / merge into main / tag pre-approved by 'the owner's release request'; `pushes` says one approval covers one push, but this run does up to three pushes (dev backmerge, release branch, tag); `production-merge` requires explicit human confirmation for any merge into main
     - kept: release flow as designed: the human release request approves its commit, pushes, PR into `main`, merge and tag
 
 ```text
-**Commits:** Commit early and often, without asking for confirmation; subagents do not commit. Assume other agents are editing the same working tree in parallel, so commit only the files you touched, named explicitly (`git commit -- {paths}`), and never whatever is already staged. Use `git add -A` / `git add .` / `git commit -a` only when the whole tree is your task; otherwise add your own paths by name. **If** a file you touched also carries another agent's edits → **STOP** and ask. Do not stage `.DS_Store`, `*.log`, editor swaps or dependency / build dirs (e.g. `node_modules/`).
+**Commits:** Commit early and often, without asking for confirmation. Subagents do not commit.
 ```
 
 ```retired
+**Commits:** Commit early and often, without asking for confirmation; subagents do not commit. Assume other agents are editing the same working tree in parallel, so commit only the files you touched, named explicitly (`git commit -- {paths}`), and never whatever is already staged. Use `git add -A` / `git add .` / `git commit -a` only when the whole tree is your task; otherwise add your own paths by name. **If** a file you touched also carries another agent's edits → **STOP** and ask. Do not stage `.DS_Store`, `*.log`, editor swaps or dependency / build dirs (e.g. `node_modules/`).
 **Commits:** ALWAYS commit early and often; no human confirmation is required; subagents do not commit. ALWAYS assume other agents are editing the same working tree in parallel → commit ONLY the files you touched, named explicitly (`git commit -- {paths}`); NEVER commit whatever is already staged. Use `git add -A` / `git add .` / `git commit -a` ONLY when the whole tree is your task; otherwise add your own paths by name. A file you touched that also carries another agent's edits → **STOP** and ask. NEVER stage `.DS_Store`, `*.log`, editor swaps or dependency / build dirs (e.g. `node_modules/`).
 **Commits:** ALWAYS commit early and often; no human confirmation required; subagents do not commit. ALWAYS assume other agents are editing the same working tree in parallel → ONLY commit files you touched, named explicitly (`git commit -- {paths}`); NEVER commit whatever is staged already; `git add -A` / `git add .` / `git commit -a` ONLY when the whole tree is your task, otherwise add your own paths by name; files you touched that also carry another agents edits → **STOP** and ask. NEVER stage `.DS_Store`, `*.log`, editor swaps, dependency / build dirs (e.g. `node_modules/`).
 **Commits:** ALWAYS commit early and often; no human confirmation required; subagents do not commit. ALWAYS assume other agents are editing the same working tree in parallel → ONLY commit files you touched, named explicitly (`git commit -- {paths}`); NEVER commit whatever is staged already; `git add -A` / `git add .` / `git commit -a` ONLY when the whole tree is your task, otherwise add your own paths by name; files you touched that also carry another agents edits → STOP and ask. NEVER stage `.DS_Store`, `*.log`, editor swaps, dependency / build dirs (e.g. `node_modules/`).
+```
+
+### commit-only-your-files
+
+- rule: Universal Rules › Git, CI & Merges
+- drift:
+  - `bkit-build:522`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
+  - `bkit-design:209`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
+  - `bkit-plan:223`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+    - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
+
+```text
+**Commit only your files:** Assume other agents are editing the same working tree in parallel. Commit only the files you touched, named explicitly (`git commit -- {paths}`), never whatever is already staged. Use `git add -A`, `git add .` or `git commit -a` only when the whole tree is your task. **If** a file you touched also carries another agent's edits → **STOP** and ask.
+```
+
+### junk-files
+
+- rule: Universal Rules › Git, CI & Merges
+
+```text
+**Junk files:** Do not stage `.DS_Store`, `*.log`, editor swap files or dependency and build folders (e.g. `node_modules/`).
 ```
 
 ### commit-format
@@ -1178,10 +1254,11 @@ Clause section lines:
   - applies: `bkit-debug`
 
 ```text
-**Commit format:** Write each commit subject as `{type}({FID}): {message}`.
+**Commit format:** Write each commit subject as `{type}({FID}): {message}`. With no feature id, put a short topic in the brackets instead (`docs(decisions): {message}`).
 ```
 
 ```retired
+**Commit format:** Write each commit subject as `{type}({FID}): {message}`.
 **Commit format:** `{type}({FID}): {message}`.
 ```
 
@@ -1447,27 +1524,6 @@ Clause section lines:
 **Production merge:** Any merge into default production branch (`main`) requires PR with explicit human confirmation.
 ```
 
-### polls-loops
-
-- rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-utility-update-tracker`
-- workflow:
-  - specialised: `bkit-build`, `bkit-debug`
-  - applies: `bkit-debug`, `bkit-ship`
-- prompt:
-  - applies: `bkit-utility-update-tracker`
-- repo-agent:
-  - applies: `utility-new-release`
-
-```text
-**Polls / loops:** Poll with a bounded, `timeout`-wrapped loop in bash, or with an agent-side per-turn yield loop for control flow, not with a blocking foreground `sleep`. Legitimate retry / backoff sleeps are exempt.
-```
-
-```retired
-**Polls / loops:** NEVER poll with a blocking foreground `sleep`. ALWAYS use a bounded, `timeout`-wrapped poll for bash, or an agent-side per-turn yield loop for control flow. Legitimate retry / backoff sleeps are exempt.
-**Polls / loops:** NEVER use blocking foreground `sleep` to poll; runtimes may not honour. ALWAYS use bounded, `timeout` wrapped bash poll (bash) or agent-side per-turn yield loop (control flow). Legitimate retry / backoff sleeps are exempt.
-```
-
 ### shallow-history
 
 - rule: Universal Rules › Git, CI & Merges
@@ -1482,25 +1538,6 @@ Clause section lines:
 ```retired
 **Shallow history:** Before reading git history (log, blame, bisect, churn, history scans) → run `git rev-parse --is-shallow-repository`; `true` → state the boundary commit and that older history is unread; NEVER report partial history as complete.
 **Shallow history:** Before reading git history (log, blame, bisect, churn, history scans) → `git rev-parse --is-shallow-repository`; `true` → state boundary commit, older history unread; NEVER report partial history as complete.
-```
-
-### mcp-fallback
-
-- rule: Universal Rules › Git, CI & Merges
-- workflow:
-  - specialised: `bkit-debug`
-  - applies: `bkit-build`
-
-```text
-**MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
-```
-
-```retired
-**MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
-**MCP fallback:** Use MCP tools in place of engine work only when the engine says so: a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
-**MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows) and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte for byte. NEVER improvise unrecorded substitutions.
-**MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows), and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte-for-byte. NEVER improvise unrecorded substitutions.
-**MCP fallback:** All substitutions of unavailable `gh` commands with MCP tools MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows), and success-asserted via independent re-reads. NEVER improvise unrecorded substitutions.
 ```
 
 ### reproduce-first
@@ -1561,18 +1598,6 @@ Clause section lines:
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. ALWAYS fix root causes. If a config change is genuinely warranted, use ONLY a targeted per-file / per-rule opt-out, and ONLY after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue; NEVER self-authorize the opt-out.
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. ALWAYS fix root causes. If a config change is genuinely warranted, use ONLY a targeted per-file / per-rule opt-out, and only after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue; NEVER self-authorize the opt-out.
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking-away units under test. ALWAYS fix root causes; if config changes genuinely warranted ONLY use targeted per-file / per-rule opt-outs after explicit human confirmation. Confirmation unavailable inside `/bkit-*` workflows: Record the block per your own blocker contract, and continue; NEVER self-authorize the opt-out.
-```
-
-### recovery-precedence
-
-- rule: Universal Rules › Testing & Debugging
-- refs:
-  - `.bkit/workflows.md`
-- workflow:
-  - specialised: `bkit-auto`, `bkit-build`, `bkit-debug`, `bkit-design`, `bkit-plan`, `bkit-ship`
-
-```text
-**Recovery precedence:** Apply a command's explicit recovery route and its limit first. Correct and retry at most twice per scope only after a rejection that the engine reports as guaranteed no-write (effects = none, correctable = true); reconcile an uncertain effect before any retry. A recovered command error alone does not enter Failure Path; an exhausted budget, a failing check, missing authorization or an unsafe recovery does, and recovery never weakens a test, bypasses a gate or grants approval.
 ```
 
 ### check-gotchas-first
@@ -1867,10 +1892,11 @@ Clause section lines:
   - verbatim: `bkit-audit-generate`
 
 ```text
-**New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, before the first test, verify or build command, run `direnv allow`, because `git worktree add` does not carry direnv trust, then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`, and NEVER `--force` the removal of a worktree that holds real work.
+**New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, run `direnv allow` before the first test, verify or build command, because `git worktree add` does not carry direnv trust. Then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`. NEVER `--force` the removal of a worktree that holds real work.
 ```
 
 ```retired
+**New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, before the first test, verify or build command, run `direnv allow`, because `git worktree add` does not carry direnv trust, then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`, and NEVER `--force` the removal of a worktree that holds real work.
 **New worktree:** `git worktree add` does not carry direnv trust → run `direnv allow` before the first test / verify / build command. Hand-made worktrees also lack gitignored inputs (env files, installed dependencies, build outputs, tool assets) → bring them in before the first build: copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not the change under test. Remove links before `git worktree remove`; NEVER `--force` a worktree holding real work. `bkit worktrees setup` does the copy, the install and `direnv allow` itself.
 **New worktree:** `git worktree add` does not carry direnv trust → run `direnv allow` before first test / verify / build command. Hand-made worktrees also lack gitignored inputs (env files, installed dependencies, build outputs, tool assets) → bring in before first build: copy `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, copy or reinstall written ones; red from missing input = setup, not change under test. Remove links before `git worktree remove`; NEVER `--force` a worktree holding real work. `bkit worktrees setup` does the copy, the install and `direnv allow` itself.
 **New worktree:** `git worktree add` does NOT carry direnv trust → run `direnv allow` BEFORE first test / verify / build command. Hand-made worktrees also lack gitignored inputs (env files, installed dependencies, build outputs, tool assets) → bring in BEFORE first build: copy `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, copy or reinstall written ones; red from missing input = setup, not change under test. Remove links before `git worktree remove`; NEVER `--force` a worktree holding real work. `bkit worktrees setup` does the copy, the install and `direnv allow` itself.
@@ -1887,10 +1913,11 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 
 ```text
-**Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
+**Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`).
 ```
 
 ```retired
+**Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
 **Shared local stack:** Worktrees share every local service with fixed names / ports (Docker database, emulator) → start / reset / stop / test against them ONLY through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
 **Shared local stack:** worktrees share every local service with fixed names / ports (Docker database, emulator) → start / reset / stop / test against them ONLY through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`); a fix hint printing a raw command = bug.
 ```
@@ -2165,10 +2192,11 @@ Clause section lines:
   - applies: all
 
 ```text
-**Workflows / commands:** Invoke subagents via the `Agent` tool and `@name`, and skills via the `skill` tool and `/name`. No natural-language auto-delegation / inlining. The orchestrator provides context; the subagent executes and writes directly.
+**Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 ```
 
 ```retired
+**Workflows / commands:** Invoke subagents via the `Agent` tool and `@name`, and skills via the `skill` tool and `/name`. No natural-language auto-delegation / inlining. The orchestrator provides context; the subagent executes and writes directly.
 **Workflows / commands:** Invoke subagents via `Agent` tool and `@name`; skills via `skill` tool and `/name`. No NL auto-delegation/inlining. Orchestrator provides context; subagent executes and writes directly.
 ```
 
@@ -9821,7 +9849,7 @@ Two bullets in the `**Rules:**` block, identical in every file: the `external-in
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
+`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` and `Commit only your files` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
 ```
 
 ### agents-docs-md-read-exemption

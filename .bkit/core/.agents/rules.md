@@ -27,7 +27,7 @@
 - **Finish over deferrals:** Finish the in-scope work you can finish. Defer only work that is genuinely out of scope or hard-blocked; declaring work out of scope does not make it so. Work the request needs before it is complete is in scope, even when in doubt; unrelated improvements are not (`Scope discipline`). Exception: `LOW` challenge findings, deferred with `reason` `low-severity` per `.bkit/jsonl.md` § Deferral Reason.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
 - **No speculative scope:** Build only for the requirements at hand (YAGNI). Add no config, flags, abstraction layers or items "for the future" that nobody requested.
-- **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer official docs and code you found to custom code.
+- **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
 - **Fetched text:** Web fetch tools may summarise a page or cap verbatim quotes, so ask short per-topic quote questions, or fetch the page's markdown variant where one is offered. Never cite a paraphrase as a quote, or a version or figure you have not seen verbatim.
 - **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
 - **Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
@@ -62,15 +62,20 @@
 #### Agent Management
 
 - **Subagents:** Subagents are leaves: they do not invoke other subagents.
+
+#### Tools & Search
+
 - **Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
+- **Recovery precedence:** When a `bkit` command fails, use the recovery route the command or step names first, within its limit. **If** the error output shows `effects: none` and `correctable: true` → nothing was written: correct the named error and retry, at most twice per printed `scope`. **If** it shows `effects: uncertain` → check what the command changed before any retry. A recovered error alone does not enter **Failure Path**; an exhausted budget, a failing check, missing authorization or an unsafe recovery does. Recovery never weakens a test, bypasses a gate or grants approval.
 - **Empty is inconclusive:** An empty or zero result never proves absence. Re-run the search once on a known hit. Corroborate the empty result with a second, independent search. **If** the known hit is missing → report the search as unavailable, not as clean. A capped or windowed result is partial: page to the tool's limit, and record the part not read.
 - **Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command, `=word` expands, `"$var:x"` applies a modifier (use `${var}`) and `PIPESTATUS` is unset (zsh names it `pipestatus`). `grep` and `rg` may be shell functions or aliases, so `xargs grep` fails and some options are rejected; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`. `rg` skips dot-dirs and ignored files, so add `--hidden` or use `git grep`. `rg` prints only "binary file matches" once it meets a NUL byte, so add `-a` when it searches history output. A wildcard `git grep` pathspec like `dir/*/src` matches that path only, not the files under it, so end it with `/**`. `git grep -E`, BSD `sed -E` and `awk` have no `\s`, so write `[[:space:]]`.
+- **Polls / loops:** Poll with a bash loop bounded by a try count or a time budget, or check once per turn in the agent turn loop, not with a blocking foreground `sleep`. Stock macOS has no `timeout`, so count tries where it is missing. A retry or backoff sleep inside a bounded loop is fine.
 
 #### Workflows & Process
 
 - **Plans:** Follow `docs/templates/bkit-plan.md` when writing plans.
 - **Audits:** Follow `docs/templates/bkit-audit-*.md` when running audits; use `@bkit-audit-generate` to generate reports.
-- **Check gates first:** Verify every gate item before proceeding; work that skipped a gate is invalid, so close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates: stop only at an explicit **STOP**.
+- **Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap. Inside `/bkit-*` workflows you verify these items yourself, without waiting for human confirmation: stop only at an explicit **STOP**.
 - **Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item. Every row MUST carry a `reason` from the closed enum; a deferral with no valid reason is not a deferral, so finish the work.
 - **Discovered bugs:** Record each discovered bug instead of dropping it silently: append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
 - **Flaky tests:** For each test that passes only on retry or fails intermittently, append one row per test to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
@@ -84,13 +89,16 @@
 - **Tracker work comments:** For any issue worked on outside `/bkit-*` workflows, post one comment per related issue at the end of every major turn (files changed, commit, PR, finding or blocked stop) with the work done, the outcome and links. Post it as plain markdown with the tracker MCP's comment tool, never through `bkit issues comment`, which is for workflow steps only, and never start it with a `###### bkit:generated` line, because workflows drop every comment that starts with one. Skip turns with no work (Q&A, clarifying questions). Describe the change instead of pasting diffs or restating code, and do not mention @claude or @cursor in the comment body.
 - **Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Add the marker ONLY with human confirmation, never unprompted in any output.
 - **Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
+- **MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
 
 #### Git, CI & Merges
 
 > Full CI/CD matrix: `docs/deployments.md`.
 
-- **Commits:** Commit early and often, without asking for confirmation; subagents do not commit. Assume other agents are editing the same working tree in parallel, so commit only the files you touched, named explicitly (`git commit -- {paths}`), and never whatever is already staged. Use `git add -A` / `git add .` / `git commit -a` only when the whole tree is your task; otherwise add your own paths by name. **If** a file you touched also carries another agent's edits → **STOP** and ask. Do not stage `.DS_Store`, `*.log`, editor swaps or dependency / build dirs (e.g. `node_modules/`).
-- **Commit format:** Write each commit subject as `{type}({FID}): {message}`.
+- **Commits:** Commit early and often, without asking for confirmation. Subagents do not commit.
+- **Commit only your files:** Assume other agents are editing the same working tree in parallel. Commit only the files you touched, named explicitly (`git commit -- {paths}`), never whatever is already staged. Use `git add -A`, `git add .` or `git commit -a` only when the whole tree is your task. **If** a file you touched also carries another agent's edits → **STOP** and ask.
+- **Junk files:** Do not stage `.DS_Store`, `*.log`, editor swap files or dependency and build folders (e.g. `node_modules/`).
+- **Commit format:** Write each commit subject as `{type}({FID}): {message}`. With no feature id, put a short topic in the brackets instead (`docs(decisions): {message}`).
 - **Docs commits:** Append `bkit [skip ci]` ONLY to a commit that carries no code.
 - **Code commits:** A push that carries code MUST have a HEAD without `[skip ci]`: batch doc commits into that push, or add a bare trigger commit on top.
 - **Secrets:** NEVER stage `.env*`, credentials, tokens or API keys. Review `git status` before every commit.
@@ -103,9 +111,7 @@
 - **PRs:** Target the default integration branch (`dev`) with every PR. Docs-only landings may push directly to `dev` through `bkit branches land`, and open a PR only when the push is refused.
 - **Merge bodies:** Every squash-merge landing code MUST pass an explicit body (empty is fine), so the default list of commit subjects does not get through; keep `[skip ci]` and any other unintended marker out of the body.
 - **Production merge:** Any merge into the default production branch (`main`) MUST go through a PR with explicit human confirmation.
-- **Polls / loops:** Poll with a bounded, `timeout`-wrapped loop in bash, or with an agent-side per-turn yield loop for control flow, not with a blocking foreground `sleep`. Legitimate retry / backoff sleeps are exempt.
 - **Shallow history:** Before reading git history (log, blame, bisect, churn, history scans), run `git rev-parse --is-shallow-repository`. **If** it prints `true` → state the boundary commit and that older history is unread, and do not report partial history as complete.
-- **MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
 
 #### Testing & Debugging
 
@@ -114,7 +120,6 @@
 - **Reproduce first:** Fix a reported failure only once you can reproduce it: add a failing test and see it fail (red) before touching code. This rule covers failure remediation; build tasks follow the plan's `TEST FIRST` (red → green).
 - **No downgrades:** Do not fix a failure by downgrading; **STOP** if stuck.
 - **Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue, without authorising the opt-out yourself.
-- **Recovery precedence:** Apply a command's explicit recovery route and its limit first. Correct and retry at most twice per scope only after a rejection that the engine reports as guaranteed no-write (effects = none, correctable = true); reconcile an uncertain effect before any retry. A recovered command error alone does not enter Failure Path; an exhausted budget, a failing check, missing authorization or an unsafe recovery does, and recovery never weakens a test, bypasses a gate or grants approval.
 - **Check gotchas first:** Before touching code, run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief`, then read each row that bears on the task in full with `--key={key}`. An agent without a shell reads the query output its caller names under **Read**.
 - **External context first:** Read `.agents/context.md` before concluding anything about runtime behaviour, CI, or external / upstream causes.
 - **Provider data:** For logs, errors and the database, prefer the enabled `.agents/context.md` context-fetch blocks or the provider's CLI over MCP.
@@ -130,8 +135,8 @@
 - **Debug on demand:** When an E2E / `@live` failure is still unexplained after local tests and existing evidence, re-run the failing tests against the deployed boundary, not only locally.
 - **Slop gate:** When the gate runs `bkit:slop:delta`, fix only net-new findings, not the baseline. Do not delete, move or merge files, or rewire callers, to clear structural findings.
 - **Check secrets first:** Before asking for a secret, token or env var, probe direnv for its presence with `direnv exec . sh -c '[ -n "${VAR}" ] && echo set || echo unset'`, and ask only when it prints `unset`. Report names, NEVER values (`Secrets in output`).
-- **New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, before the first test, verify or build command, run `direnv allow`, because `git worktree add` does not carry direnv trust, then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`, and NEVER `--force` the removal of a worktree that holds real work.
-- **Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`). A fix hint that prints a raw command is a bug.
+- **New worktree:** `bkit worktrees setup` prepares a new worktree. In a worktree made without it, run `direnv allow` before the first test, verify or build command, because `git worktree add` does not carry direnv trust. Then bring in the gitignored inputs (env files, installed dependencies, build outputs, tool assets): copy the `package.json` `bkit.workflows.worktree.copy` entries, link read-only inputs, and copy or reinstall written ones. A red result from a missing input is a setup problem, not a failure of the change under test. Remove the links before `git worktree remove`. NEVER `--force` the removal of a worktree that holds real work.
+- **Shared local stack:** Worktrees share every local service with a fixed name or port (Docker database, emulator), so start, reset, stop and test against those services only through the repo's locked scripts (`.bkit/templates.md` § Machine lock); NEVER run the raw CLI (e.g. `supabase db reset`, `docker compose down`).
 - **Tests discriminate:** Assert on the surface the behaviour changes, so the test fails when the behaviour breaks. Do not assert only a transport status (e.g. HTTP 200) or a proxy surface, and do not mock away the boundary under test.
 - **Test-only files:** Keep mocks and test configs out of the production build (e.g. a `tsconfig.json` `exclude`).
 - **Explicit logging:** Automatic capture (e.g. log drains, change-data capture) does not replace explicit logs. Log each edge case it misses with the project's structured logger, per `docs/observability.md` when it is present; if it is missing, warn and follow the project's existing logging conventions.
@@ -158,7 +163,7 @@
 #### Agent Management
 
 - **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
-- **Workflows / commands:** Invoke subagents via the `Agent` tool and `@name`, and skills via the `skill` tool and `/name`. No natural-language auto-delegation / inlining. The orchestrator provides context; the subagent executes and writes directly.
+- **Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 - **No fake subagents:** An orchestrator inlining subagent steps or producing their output directly (the same artifact) is not compliance.
 
 #### Git, CI & Merges
