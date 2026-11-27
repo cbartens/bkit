@@ -288,12 +288,12 @@ Every prompt and workflow has the same parts, in this order:
   - Protocol holds a line only if it would read the same in a file with a different job. Prompts order it `**Rules file:**`, `**Order:**`, `**No improv:**`. Workflows add `**Narrate:**`, ``**`Failures`:**``, `**Placeholders:**`, `**Commands:**`, `**Timeouts:**` and `**CI wait turn-loop:**`.
   - Contract is the deal between the agent and whoever runs it: the orchestrator for a prompt, and for a workflow the person who started it plus the bkit engine. It opens with `**Read / Update / Create:**`, `**Mandate:**` and `**No commits:**`, then holds every line specific to this agent's job. A workflow's tracker groups sit inside it.
   - Rules holds bkit rules from `.agents/rules.md`, word for word and in `rules.md` order, and nothing else.
-  - Rules leaves out a rule that the prompt already states elsewhere, or that its agent cannot act on:
-    - A Process step that states the whole rule carries it: the docs step carries `**Review docs first:**`.
+  - Rules leaves out a rule that a shared clause already states, or that its agent cannot act on:
+    - The docs step is a shared clause, and it states `**Review docs first:**`.
     - `**No commits:**` stands in for `**Pushes:**`, and for `**Commits:**` unless the line permits `git add`.
     - A prompt without `Bash` leaves out `**Edit tools:**`.
   - Which block a line goes in — first match wins:
-    - **If** it says what a bkit rule says, in any words → it is that rule. Carry the rule word for word in Rules, and delete the paraphrase.
+    - **If** it says what a bkit rule says, in any words → it is that rule. Carry the rule word for word in Rules, and keep in the line only what this job adds: the command, the file, the output field or the verdict.
     - **If** it is about this agent's job → Contract.
     - **Else** → Protocol.
 

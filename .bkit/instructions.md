@@ -35,7 +35,7 @@ Rule section lines:
 | `- rule: {section} › {group}` | Where the rule sits in `.agents/rules.md`; entries follow its bullet order, and the `### {name}` heading is the rule's ID, unique across `## Rules` and `## Project Rules` |
 | `- clause: {name}` | `## Clauses` entry carrying the rule's text |
 | `- refs:` | Docs and sections the rule points to |
-| `- carry: {prompts}` | Prompts that hold the whole bullet in their `**Rules:**` block, in `.agents/rules.md` order; a prompt is left out when one of its Process steps states the whole rule, or its Contract forbids what the rule governs; a prompt holding a bkit rule must be named; sync rewrites a copy still in a `retired` wording |
+| `- carry: {prompts}` | Prompts that hold the whole bullet in their `**Rules:**` block, in `.agents/rules.md` order; a prompt is left out when a shared clause already states the rule, or its agent cannot act on the rule; a prompt holding a bkit rule must be named; sync rewrites a copy still in a `retired` wording |
 | `- {surface}:` | Carriers on that surface, one `- {relation}: {files}` line per relation |
 | `- drift:` | Carriers that contradict or weaken the rule: one `` `{file}:{line}`: "{excerpt}" {what differs} `` item per file, the excerpt copied from that line (sync renumbers a moved line); `hook` / `permission` `` `{name}` `` items name a `## Hook Text` / `## Permissions` entry; `    - kept: {reason}` under an item records why it stays |
 | `- distinct-from: {names}` | Rules or clauses reviewed as 0.8+ alike on purpose |
@@ -167,10 +167,11 @@ Clause section lines:
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
-**Improve over duplicate:** Search for an existing solution first, and extend or modify it where feasible instead of adding a parallel one.
+**Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 ```
 
 ```retired
+**Improve over duplicate:** Search for an existing solution first, and extend or modify it where feasible instead of adding a parallel one.
 **Improve over duplicate:** ALWAYS search for existing solutions and extend / modify them where feasible. NEVER add a new parallel solution where an existing one can be evolved.
 **Improve over duplicate:** ALWAYS search for existing solutions and extend/modify them if feasible. NEVER add new parallel solutions where existing ones can be evolved.
 ```
@@ -290,10 +291,11 @@ Clause section lines:
   - applies: `bkit-design-review-2`
 
 ```text
-**Recommend, do not decide:** Agents propose and humans approve. Two models agreeing is a strong signal, not a mandate. The human has pre-approved the steps inside `/bkit-*` workflows, so run them without requesting confirmation.
+**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
 ```
 
 ```retired
+**Recommend, do not decide:** Agents propose and humans approve. Two models agreeing is a strong signal, not a mandate. The human has pre-approved the steps inside `/bkit-*` workflows, so run them without requesting confirmation.
 **Recommend, do not decide:** Agents propose, humans approve. Two-model agreement is a strong signal, not a mandate. Steps inside `/bkit-*` workflows are pre-approved by the human; do not request confirmation for them.
 **Recommend, do not decide:** agents propose, humans approve. Two-model agreement = strong signal, not mandate. Steps inside `/bkit-*` workflows are pre-approved by human; do not request confirmation.
 ```
@@ -306,10 +308,11 @@ Clause section lines:
   - specialised: `bkit-design-generate`
 
 ```text
-**Truth over agreement:** Do not validate a flawed premise to please. Surface errors and disagree with evidence; human confirmation is a gate, not a goal.
+**Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
 ```
 
 ```retired
+**Truth over agreement:** Do not validate a flawed premise to please. Surface errors and disagree with evidence; human confirmation is a gate, not a goal.
 **Truth over agreement:** NEVER validate a flawed premise to please. Surface errors and disagree with evidence; human confirmation is a gate, not a goal.
 **Truth over agreement:** NEVER validate flawed premises to please. Surface errors and disagree with evidence; human confirmation is a gate, not a goal.
 ```
@@ -331,7 +334,7 @@ Clause section lines:
   - specialised: all except `bkit-audit-adoption`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-security`, `bkit-audit-slop`
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
-  - `bkit-ship-conflict-resolve:107`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
+  - `bkit-ship-conflict-resolve:106`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -440,10 +443,11 @@ Clause section lines:
   - specialised: `gateguard-first-edit`
 
 ```text
-**Verify changes first:** Before proposing or making a behavior change, trace affected callers and consumers. Check their assumptions about signatures, return values, error behavior and data formats.
+**Verify changes first:** Before proposing or making a change to a symbol's name, signature or behaviour, find what depends on it: callers and importers, DB schemas, APIs and SDKs. Check what each assumes about arguments, return values, errors and data shape.
 ```
 
 ```retired
+**Verify changes first:** Before proposing or making a behavior change, trace affected callers and consumers. Check their assumptions about signatures, return values, error behavior and data formats.
 **Verify changes first:** Before touching a symbol, signature or contract, check what the change could break: callers and importers, DB schemas, APIs and SDKs.
 **Verify changes first:** ALWAYS check what a change could break (callers / importers, DB schemas, APIs / SDKs) before touching symbols / signatures / contracts. NEVER assume the blast radius.
 **Verify changes first:** ALWAYS check what changes could break (callers / importers, DB schemas, APIs / SDKs) before touching symbols / signatures / contracts. NEVER assume blast radius.
@@ -461,10 +465,11 @@ Clause section lines:
   - specialised: `gateguard-first-edit`
 
 ```text
-**Verify symbols first:** Check the exact name and intended use of existing APIs, SDK methods, CLI flags, configuration keys and imports against project code, the installed version or version-matched documentation. For live services, check the published contract or observed behavior.
+**Verify symbols first:** Before using an API, SDK method, CLI flag, config key or import that this work does not create, confirm that it exists and accepts what you pass, in the project code, the installed version, the docs for that version or the live endpoint. Do not invent one.
 ```
 
 ```retired
+**Verify symbols first:** Check the exact name and intended use of existing APIs, SDK methods, CLI flags, configuration keys and imports against project code, the installed version or version-matched documentation. For live services, check the published contract or observed behavior.
 **Verify symbols first:** Before using an API, SDK, flag, config or import, confirm that it exists as written: search the code, read the docs or check the live endpoint. Do not invent one.
 **Verify symbols first:** ALWAYS confirm that APIs / SDKs / flags / configs / imports exist as written before using them (search code, read docs, check live endpoints). NEVER assume or invent them.
 **Verify symbols first:** ALWAYS confirm APIs / SDKs / flags / configs / imports exist as written before using (search code, read docs, check live endpoints). NEVER assume or invent.
@@ -484,10 +489,11 @@ Clause section lines:
   - specialised: `bkit-audit-annotations`, `bkit-audit-architecture`, `bkit-audit-cost`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-duplication`, `bkit-audit-flakes`, `bkit-audit-logs`, `bkit-audit-models`, `bkit-audit-prompts`, `bkit-audit-security`, `bkit-audit-testing`
 
 ```text
-**Language server first:** For definitions, references, callers and implementations, start with the configured language server. For capability lookups, also check `docs/capabilities.md` when present. Use text search when the server is unavailable or before concluding a symbol or caller is absent. Use text search directly for SQL, workflows, configuration, environment-variable names and string literals.
+**Language server first:** For definitions, references, callers and implementations, start with the language server when one is configured. It misses names in strings, SQL, workflows, configs and env files, so search those with text search directly. Before concluding that a symbol or caller is absent, run a text search as well.
 ```
 
 ```retired
+**Language server first:** For definitions, references, callers and implementations, start with the configured language server. For capability lookups, also check `docs/capabilities.md` when present. Use text search when the server is unavailable or before concluding a symbol or caller is absent. Use text search directly for SQL, workflows, configuration, environment-variable names and string literals.
 **Language server first:** For symbol questions (definitions, references, callers, implementations), use the language server when one is configured, plus `docs/capabilities.md` when present, before text search. Both confirm presence, not absence, so confirm absence with text search as well, which also finds near-miss helpers, sibling modules and names in strings. For SQL, workflows, configs, env names and string literals, use text search only.
 **Language server first:** For symbol questions (definitions, references, callers, implementations), ALWAYS use language-server lookup when configured, plus `docs/capabilities.md` when present, before text search (near-miss helpers, sibling modules, names in strings). The language server / capability map confirm presence, NEVER absence → absence needs text search. SQL, workflows, configs, env names, string literals → text search ONLY.
 **Language server first:** ALWAYS use language-server lookup when configured for symbol questions (definitions, references, callers, implementations) before text search (near-miss helpers, sibling modules, names in strings) plus `docs/capabilities.md` when present. Language server / capability map confirm presence, NEVER absence → absence needs text search. SQL, workflows, configs, env names, string literals → text search ONLY.
@@ -502,10 +508,11 @@ Clause section lines:
   - specialised: `bkit-build-plan-current`
 
 ```text
-**Narrow text search first:** Run `grep -l` / `rg -l` with path and file-type filters first, then `grep -n -m {N}` on the matched files. Do not run a broad recursive grep that returns full match lists.
+**Narrow text search first:** List the matching files first, with path and file-type filters (`rg -l` or `git grep -l`), then print capped matches for those files only (`-n -m {n}`). Do not run a broad recursive search that prints every match.
 ```
 
 ```retired
+**Narrow text search first:** Run `grep -l` / `rg -l` with path and file-type filters first, then `grep -n -m {N}` on the matched files. Do not run a broad recursive grep that returns full match lists.
 **Narrow text search first:** ALWAYS run `grep -l` / `rg -l` with path / file-type filters before `grep -n -m {N}` on the matched files. NEVER run a broad recursive grep that returns full match lists.
 **Narrow text search first:** ALWAYS run `grep -l` / `rg -l` with path / file-type filters before `grep -n -m {N}` on matched files. NEVER run broad recursive greps returning full match lists.
 ```
@@ -568,22 +575,6 @@ Clause section lines:
 **New file locations:** Put each new file where `docs/architecture.md` places its kind, and say why when the topology does not cover it.
 ```
 
-### file-edits
-
-- rule: Universal Rules › Code Changes
-- carry: all except `bkit-design-brainstorm-ideate-*`, `bkit-utility-update-tracker`
-- prompt:
-  - specialised: `bkit-build-challenge-2`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
-
-```text
-**File edits:** Use the fastest tool: an edit for a surgical change, a write for a new file, and an append where possible.
-```
-
-```retired
-**File edits:** The fastest tool wins — edit for surgical changes, write for new files, append where possible.
-**File edits:** Fastest tool wins — edit for surgical changes, write for new files, append where possible.
-```
-
 ### edit-tools-only
 
 - rule: Universal Rules › Code Changes
@@ -595,10 +586,11 @@ Clause section lines:
   - condensed: `guardrails-shell-edit`
 
 ```text
-**Edit tools:** Change file contents with the edit and write tools, not with shell commands that hand-edit source files or get around pre-edit gates. Exceptions: files generated by scripts, bulk mechanical rewrites, and appending a log line to your own step output file with `>>`. An exception waives the edit tool, never the authoring reads: follow `.bkit/authoring.md` before the edit.
+**Edit tools:** Change file contents with the edit and write tools, not with shell commands that hand-edit source files or get around pre-edit gates. Exceptions: files generated by scripts, bulk mechanical rewrites, and appending a log line to your own step output file with `>>`.
 ```
 
 ```retired
+**Edit tools:** Change file contents with the edit and write tools, not with shell commands that hand-edit source files or get around pre-edit gates. Exceptions: files generated by scripts, bulk mechanical rewrites, and appending a log line to your own step output file with `>>`. An exception waives the edit tool, never the authoring reads: follow `.bkit/authoring.md` before the edit.
 **Edit tools:** Change file contents with the edit and write tools, not with shell commands that hand-edit source files or get around pre-edit gates. Exceptions: files generated by scripts, bulk mechanical rewrites, and appending a log line to your own step output file with `>>`.
 **Edit tools ONLY:** ALWAYS change file contents with edit / write tools; NEVER use shell commands to hand-edit source files or to bypass pre-edit gates. Exceptions: generating files from scripts, bulk mechanical file rewrites, appending a log line to your own step output file with `>>`.
 **Edit tools ONLY:** ALWAYS change file contents with edit / write tools; NEVER use shell commands to hand-edit source files or to bypass pre-edit gates. Exceptions: generating files from scripts, bulk mechanical file rewrites.
@@ -716,10 +708,11 @@ Clause section lines:
   - condensed: `gateguard-docs`
 
 ```text
-**Authoring:** Follow `.bkit/authoring.md` § All Agent-Read Files when you write or edit an agent-read file, plus § Docs for a doc and § Doc Templates for a template, and follow each doc's `Rules` header.
+**Authoring:** Follow `.bkit/authoring.md` § All Agent-Read Files when you write or edit an agent-read file, plus § Docs for a doc and § Doc Templates for a template, and follow each doc's `Rules` header. Follow the same sections for a shell edit that `Edit tools` allows.
 ```
 
 ```retired
+**Authoring:** Follow `.bkit/authoring.md` § All Agent-Read Files when you write or edit an agent-read file, plus § Docs for a doc and § Doc Templates for a template, and follow each doc's `Rules` header.
 **Authoring:** Follow `.bkit/authoring.md` § All Agent-Read Files when you write or edit an agent-read file, plus § Docs for a doc, and follow each doc's `Rules` header.
 **Authoring:** Write every agent-read file to `.bkit/authoring.md` § All Agent-Read Files, plus § Docs for a doc, and follow each doc's `Rules` header.
 **Authoring:** ALWAYS follow each doc's `Rules` header. Describe current state / rules, not reasons / history; state what to do, not why. The ONLY exceptions are docs whose purpose is the record.
@@ -737,10 +730,11 @@ Clause section lines:
   - condensed: `gateguard-docs`
 
 ```text
-**Format:** Write plain, complete sentences that keep their grammar words (articles, plurals), and cut filler, hedges and repetition. Prefer tables to prose, and bullets to paragraphs.
+**Format:** In docs, write plain, complete sentences that keep their grammar words (articles, plurals), and cut filler, hedges and repetition. Prefer tables to prose, and bullets to paragraphs.
 ```
 
 ```retired
+**Format:** Write plain, complete sentences that keep their grammar words (articles, plurals), and cut filler, hedges and repetition. Prefer tables to prose, and bullets to paragraphs.
 **Format:** Use token-efficient, dense phrasing in normal English sentences: no filler / hedging / restating, but keep grammar words (articles, plurals). Tables > prose, bullets > paragraphs.
 **Format:** Token-efficient dense phrasing. No filler / hedging / restating. Tables > prose, bullets > paragraphs.
 ```
@@ -770,6 +764,10 @@ Clause section lines:
   - verbatim: all
 
 ```text
+**Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
+```
+
+```retired
 **Verify tools:** Verify every return; do not assume success.
 ```
 
@@ -790,10 +788,11 @@ Clause section lines:
   - applies: `bkit-audit-usability`
 
 ```text
-**Empty is inconclusive:** An empty or zero read never proves absence. Re-run it once on a known hit and corroborate it with an independent call; when the known hit is missing, the read is broken, so report it as unavailable, not as clean. A capped or windowed read is partial: page or chunk to the tool's limit, and record the part not read. False empties: `rg` skips dot-dirs and ignored files → use `--hidden` or `git grep`; `rg` prints only "binary file matches" once it meets a NUL byte → use `-a` on history output; a wildcard `git grep` pathspec like `dir/*/src` matches that path only, not the files under it → end it with `/**`; `git grep -E`, BSD `sed -E` and `awk` have no `\s` → use `[[:space:]]`.
+**Empty is inconclusive:** An empty or zero result never proves absence. Re-run the search once on a known hit. Corroborate the empty result with a second, independent search. **If** the known hit is missing → report the search as unavailable, not as clean. A capped or windowed result is partial: page to the tool's limit, and record the part not read.
 ```
 
 ```retired
+**Empty is inconclusive:** An empty or zero read never proves absence. Re-run it once on a known hit and corroborate it with an independent call; when the known hit is missing, the read is broken, so report it as unavailable, not as clean. A capped or windowed read is partial: page or chunk to the tool's limit, and record the part not read. False empties: `rg` skips dot-dirs and ignored files → use `--hidden` or `git grep`; `rg` prints only "binary file matches" once it meets a NUL byte → use `-a` on history output; a wildcard `git grep` pathspec like `dir/*/src` matches that path only, not the files under it → end it with `/**`; `git grep -E`, BSD `sed -E` and `awk` have no `\s` → use `[[:space:]]`.
 **Empty is inconclusive:** An empty or zero read never proves absence. Re-run it once on a known hit and corroborate it with an independent call; when the known hit is missing, the read is broken, so report it as unavailable, not as clean. False empties: `rg` skips dot-dirs and ignored files → use `--hidden` or `git grep`; `git grep -E`, BSD `sed -E` and `awk` have no `\s` → use `[[:space:]]`.
 **Empty is inconclusive:** Empty / zero reads are NEVER authoritative absence. ALWAYS re-run once on a known hit and corroborate via an independent call; no hit → the read is broken → report it as unavailable, NEVER as clean. False empties: `rg` skips dot-dirs / ignored files → use `--hidden` or `git grep`; `git grep -E` / BSD `sed -E` / `awk` have no `\s` → use `[[:space:]]`.
 **Empty is inconclusive:** Empty / zero reads are NEVER authoritative absence. ALWAYS re-run once on a known hit and corroborate via independent call; no hit → read broken → report unavailable, NEVER clean. False empties: `rg` skips dot-dirs / ignored files (`--hidden`, `git grep`); no `\s` in `git grep -E` / BSD `sed -E` / `awk` (`[[:space:]]`).
@@ -807,10 +806,11 @@ Clause section lines:
   - verbatim: `bkit-audit-generate`
 
 ```text
-**Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command, `=word` expands, `"$var:x"` applies a modifier (use `${var}`) and `PIPESTATUS` is unset (zsh names it `pipestatus`). `grep` and `rg` may be shell functions or aliases, so `xargs grep` fails and some options are rejected; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`.
+**Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command, `=word` expands, `"$var:x"` applies a modifier (use `${var}`) and `PIPESTATUS` is unset (zsh names it `pipestatus`). `grep` and `rg` may be shell functions or aliases, so `xargs grep` fails and some options are rejected; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`. `rg` skips dot-dirs and ignored files, so add `--hidden` or use `git grep`. `rg` prints only "binary file matches" once it meets a NUL byte, so add `-a` when it searches history output. A wildcard `git grep` pathspec like `dir/*/src` matches that path only, not the files under it, so end it with `/**`. `git grep -E`, BSD `sed -E` and `awk` have no `\s`, so write `[[:space:]]`.
 ```
 
 ```retired
+**Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command, `=word` expands, `"$var:x"` applies a modifier (use `${var}`) and `PIPESTATUS` is unset (zsh names it `pipestatus`). `grep` and `rg` may be shell functions or aliases, so `xargs grep` fails and some options are rejected; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`.
 **Host shell:** The shell tool runs the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts the command and `=word` expands. `grep` and `rg` may be shell functions, so `xargs grep` fails; use `command grep` or `git grep`. Run loops and file lists in `bash -c '…'`.
 **Host shell:** The shell tool is the user's login shell. In zsh, an unquoted `$VAR` does not word-split, an unmatched glob aborts and `=word` expands; `grep` / `rg` may be functions → `xargs grep` fails; use `command grep` / `git grep`. Loops / file lists → `bash -c '…'`.
 **Host shell:** Shell tool = user's login shell. zsh: unquoted `$VAR` no word-split, unmatched glob aborts, `=word` expands; `grep` / `rg` may be functions (`xargs grep` fails → `command grep` / `git grep`). Loops / file lists → `bash -c '…'`.
@@ -882,7 +882,7 @@ Clause section lines:
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
   - `bkit-build-plan-gaps-remediate:33`: "NEVER append to `docs/deferrals.jsonl`" Says never append to docs/deferrals.jsonl; consistent with `finish-over-deferrals` (blocked in-scope work is not a deferral) but reads as the inverse of `deferred-work`'s ALWAYS-append
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
-  - `bkit-ship-update-docs:68`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
+  - `bkit-ship-update-docs:67`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
@@ -1127,10 +1127,11 @@ Clause section lines:
     - kept: no bkit verb lists issues, reads these fields or writes them outside a workflow step; the same MCP read returns title, labels, state, body and blocker ids, so a `bkit issues fetch` or `bkit issues blocked-by` per issue would repeat it (`command-output`)
 
 ```text
-**Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP only when a verb prints `tracker.done: false` or exits 80.
+**Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
 ```
 
 ```retired
+**Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP only when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Do tracker reads / writes via `bkit` verbs; use the configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Tracker reads / writes via `bkit` verbs; configured tracker MCP ONLY when a verb prints `tracker.done: false` or exits 80.
 **Tracker MCPs:** Issue reads / updates via configured MCP ONLY; use CLI / HTTP shell-outs as backup / fallback ONLY.
@@ -1331,10 +1332,11 @@ Clause section lines:
     - kept: a separate issue adds a Claude `PreToolUse` guard that denies these only inside subagents or `/bkit-*` runs and keeps `ask` in the owner's own sessions
 
 ```text
-**Pre-push:** NEVER push with `--no-verify`; fix failures locally. **If** a failure cannot be fixed → document it and **STOP**.
+**Pre-push:** Before a push, let the pre-push hook run the full suite and the gates instead of running them by hand. **If** the hook is not installed → run them by hand. Fix a hook failure locally. NEVER push with `--no-verify`. **If** a failure cannot be fixed → document it and **STOP**.
 ```
 
 ```retired
+**Pre-push:** NEVER push with `--no-verify`; fix failures locally. **If** a failure cannot be fixed → document it and **STOP**.
 **Pre-push:** `--no-verify` is PROHIBITED. Fix failures locally. If a failure is unfixable → document it and **STOP**.
 **Pre-push:** `--no-verify` PROHIBITED. Fix failures locally. If unfixable → document and **STOP**.
 **Pre-push:** `--no-verify` PROHIBITED. Fix failures locally. If unfixable → document and STOP.
@@ -1489,10 +1491,11 @@ Clause section lines:
   - applies: `bkit-build`
 
 ```text
-**MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
+**MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
 ```
 
 ```retired
+**MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
 **MCP fallback:** Use MCP tools in place of engine work only when the engine says so: a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
 **MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows) and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte for byte. NEVER improvise unrecorded substitutions.
 **MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows), and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte-for-byte. NEVER improvise unrecorded substitutions.
@@ -1575,7 +1578,6 @@ Clause section lines:
 
 - rule: Universal Rules › Testing & Debugging
 - carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`
-- clause: `ledger-fold`
 - refs:
   - `docs/knowledge.jsonl`
 - prompt:
@@ -1583,14 +1585,15 @@ Clause section lines:
   - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`
   - specialised: `bkit-utility-update-decisions`
 - drift:
-  - `bkit-utility-update-decisions:58`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:57`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
-**Check gotchas first:** Before touching code, fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief` instead of reading the file, then read each row that bears on the task whole with `--key=<key>` (an agent without a shell reads the query output its caller names under **Read**).
+**Check gotchas first:** Before touching code, run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief`, then read each row that bears on the task in full with `--key={key}`. An agent without a shell reads the query output its caller names under **Read**.
 ```
 
 ```retired
+**Check gotchas first:** Before touching code, fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief` instead of reading the file, then read each row that bears on the task whole with `--key=<key>` (an agent without a shell reads the query output its caller names under **Read**).
 **Check gotchas first:** Before touching code, fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE` instead of reading the file (an agent without a shell reads the query output its caller names under **Read**).
 **Check gotchas first:** Before touching code, fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE` instead of reading the file.
 **Check gotchas first:** Before touching code, fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent.
@@ -1661,14 +1664,15 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
   - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - drift:
-  - `bkit-build-plan-gaps-remediate:108`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:107`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
-**Local tests first:** Before remote CI, run the tests `Local pre-commit` names plus a targeted repro. Run nothing by hand before a push: the pre-push hook runs the full suite and the gates. **If** the hook is not installed → run them by hand. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
+**Local tests first:** While you work, run the tests `Local pre-commit` names plus a targeted repro. Do not wait for remote CI to find a failure. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 ```
 
 ```retired
+**Local tests first:** Before remote CI, run the tests `Local pre-commit` names plus a targeted repro. Run nothing by hand before a push: the pre-push hook runs the full suite and the gates. **If** the hook is not installed → run them by hand. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 **Local tests first:** Run only the tests the change affects and a targeted repro before remote CI; the full suite runs only in the pre-push hook. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 **Local tests first:** Exhaust the local test suite and a targeted repro before remote CI. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
 **Local tests first:** ALWAYS exhaust the local test suite and a targeted repro before remote CI. A deployed-boundary / `@live` failure that cannot be reproduced locally → review existing evidence first.
@@ -1790,10 +1794,11 @@ Clause section lines:
 - rule: Universal Rules › Testing & Debugging
 
 ```text
-**Tests move with code:** Update every test that exercises changed source in the same commit.
+**Tests move with code:** Update every test that exercises changed source in the same change.
 ```
 
 ```retired
+**Tests move with code:** Update every test that exercises changed source in the same commit.
 **Tests move with code:** ALWAYS update all tests exercising changed source in the same commit.
 **Tests move with code:** ALWAYS update ALL tests exercising changed source in the same commit.
 ```
@@ -1808,7 +1813,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:88`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:87`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -3254,10 +3259,11 @@ Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → 
 - carriers: prompt all; repo-agent all; rules
 
 ```text
-Verify every return; do not assume success.
+Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
 ```
 
 ```retired
+Verify every return; do not assume success.
 Verify every return; do NOT assume success.
 ```
 
@@ -3790,7 +3796,7 @@ set `Verdict` = `FAIL` via `Edit` immediately; do NOT defer to final pass.
 ### log-append
 
 - prompt: where-used
-- tags: file-edits
+- tags: edit-tools-only
 - carriers: prompt `bkit-build-challenge-*`, `bkit-debug-failure-*`, `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-verify`, `bkit-ship-conflict-resolve`
 
 ```text
@@ -3804,7 +3810,7 @@ append log at EOF via Bash `echo {log entry} >> {output}`; heredoc for multi-lin
 ### log-append-heredoc
 
 - prompt: where-used
-- tags: file-edits
+- tags: edit-tools-only
 - carriers: prompt `bkit-build-challenge-*`, `bkit-build-plan-current`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`
 
 ```text
@@ -3815,7 +3821,7 @@ append log at EOF via Bash `echo {log entry} >> {output}`; heredoc for multi-lin
 
 - prompt: where-used
 - anchored: yes
-- tags: file-edits
+- tags: edit-tools-only
 - carriers: prompt `bkit-build-challenge-*`, `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-ship-conflict-resolve`
 
 ```text
@@ -3831,8 +3837,8 @@ Update **Create** after each {{unit}} — append {{entry}} at EOF via Bash `echo
 - prompt: where-used
 - rules: where-used
 - anchored: yes
-- rule: check-gotchas-first
-- carriers: prompt `bkit-plan-review-*`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`; rules
+- tags: check-gotchas-first
+- carriers: prompt `bkit-plan-review-*`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
 
 ```text
 by `key`, highest `ts` wins → read only the winning rows where `status` is {{status}}.
@@ -4658,7 +4664,7 @@ State the URL and a verbatim quote for every claim.
 ### debug-refuted-remain
 
 - prompt: where-used
-- tags: file-edits, edit-tools-only
+- tags: edit-tools-only
 - carriers: prompt `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`
 
 ```text
@@ -9818,7 +9824,7 @@ Two bullets in the `**Rules:**` block, identical in every file: the `external-in
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` → `File edits`, plus `Edit tools` when the prompt also has `Bash`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
+`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
 ```
 
 ### agents-docs-md-read-exemption

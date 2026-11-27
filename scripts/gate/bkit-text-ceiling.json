@@ -1,6 +1,6 @@
 {
   "prompts": {
-    "ceiling": 78866,
+    "ceiling": 78705,
     "reason": "Apply the approved verification rules to 19 prompts and carry Dead code in all four production-code writers (#1066)"
   },
   "workflows": {

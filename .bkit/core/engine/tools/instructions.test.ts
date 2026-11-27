@@ -982,7 +982,8 @@ describe("header blocks", () => {
 });
 
 describe("rule copies outside the Rules block", () => {
-  const RULE_TEXT = "**Verify tools:** Verify every return; do not assume success.";
+  const RULE_TEXT =
+    "**Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.";
   const file = (protocol: string, contract: string) =>
     prompt(
       "p",
@@ -993,7 +994,10 @@ describe("rule copies outside the Rules block", () => {
     expect(checkRuleCopies(STORE, [file(RULE_TEXT, "**Mandate:** M.")])).toHaveLength(1);
     expect(
       checkRuleCopies(STORE, [
-        file("**Order:** O.", "**Verify tools:** Verify every return; and more."),
+        file(
+          "**Order:** O.",
+          "**Verify tools:** Read each tool call's result or exit code before the next step. And more.",
+        ),
       ]),
     ).toHaveLength(1);
   });
@@ -1463,7 +1467,9 @@ describe("the local-pre-commit rule", () => {
     expect(entry).toBeDefined();
     expect(entry!.text).not.toMatch(/Exhaust the local test suite/i);
     expect(entry!.text).toMatch(/targeted repro/i);
-    expect(entry!.text).toMatch(/pre-push hook/i);
+    const prePush = parseRuleEntries(STORE, "Rules").find((r) => r.name === "pre-push");
+    expect(prePush).toBeDefined();
+    expect(prePush!.text).toMatch(/pre-push hook/i);
     expect(entry!.retired.join("\n")).toMatch(/Exhaust the local test suite/);
     const rules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
     expect(rules).not.toMatch(/Exhaust the local test suite/i);
