@@ -116,7 +116,7 @@ Clause section lines:
 ### completeness-over-shortcuts
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-audit-generate`, `bkit-design-spike`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`, `bkit-build-plan-convert`
+- carry: `bkit-audit-generate`, `bkit-design-spike`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`, `bkit-build-plan-convert`, `bkit-design-update`
 - prompt:
   - verbatim: `bkit-plan-review-1`
   - specialised: `bkit-audit-generate`, `bkit-design-spike`, `bkit-plan-generate`, `bkit-plan-update`
@@ -133,7 +133,7 @@ Clause section lines:
 ### end-state-over-diff-size
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`
+- carry: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`, `bkit-design-update`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`
 - drift:
@@ -152,7 +152,7 @@ Clause section lines:
 ### improve-over-duplicate
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-plan-scope-*`, `bkit-build-plan-tasks`, `bkit-design-generate`, `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`
+- carry: `bkit-plan-scope-*`, `bkit-build-plan-tasks`, `bkit-design-generate`, `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-gaps-remediate`
   - condensed: `bkit-design-brainstorm-ideate-1`, `bkit-design-review-1`
@@ -205,7 +205,7 @@ Clause section lines:
 ### scope-discipline
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-build-plan-*`, `bkit-debug-*`, `bkit-ship-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-build-install-skills`, `bkit-design-brainstorm-ideate-3`, `bkit-design-organise`, `bkit-design-review-2`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-build-plan-convert`
+- carry: `bkit-build-plan-convert`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-*`, `bkit-ship-*`, `bkit-utility-*`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-design-organise`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update`
 - workflow:
   - specialised: all
   - applies: `bkit-plan`
@@ -265,9 +265,9 @@ Clause section lines:
 ### fetched-text
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`, `bkit-design-review-1`, `bkit-design-review-2`, `bkit-design-spike`, `bkit-audit-generate`
+- carry: `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`, `bkit-design-review-1`, `bkit-design-spike`, `bkit-audit-generate`
 - prompt:
-  - verbatim: `bkit-design-review-1`, `bkit-design-review-2`, `bkit-design-spike`, `bkit-audit-generate`
+  - verbatim: `bkit-design-review-1`, `bkit-design-spike`, `bkit-audit-generate`
   - specialised: `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`
 
 ```text
@@ -282,7 +282,7 @@ Clause section lines:
 ### recommend-do-not-decide
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-review-2`, `bkit-design-update`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
+- carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`
 - workflow:
   - condensed: `bkit-build`, `bkit-design`
   - specialised: `bkit-build`, `bkit-design`
@@ -320,7 +320,7 @@ Clause section lines:
 ### honest-reporting
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-audit-generate`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`, `bkit-design-spike`, `bkit-design-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-utility-compress-markdown`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
+- carry: `bkit-audit-generate`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-soak`, `bkit-design-spike`, `bkit-design-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-utility-compress-markdown`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-build-plan-current`, `bkit-build-install-skills`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-update-documentation`, `bkit-debug-failure-remediate`
 - workflow:
   - specialised: `bkit-debug`, `bkit-ship`
   - applies: `bkit-ship`
@@ -334,7 +334,7 @@ Clause section lines:
   - specialised: all except `bkit-audit-adoption`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-security`, `bkit-audit-slop`
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
-  - `bkit-ship-conflict-resolve:106`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
+  - `bkit-ship-conflict-resolve:107`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -349,7 +349,7 @@ Clause section lines:
 ### major-changes
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`
+- carry: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-design-update`
 - workflow:
   - specialised: `bkit-build`, `bkit-design`
   - applies: `bkit-build`, `bkit-design`
@@ -502,9 +502,9 @@ Clause section lines:
 ### narrow-text-search-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
+- carry: `bkit-build-challenge-*`, `bkit-build-plan-convert`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`
 - prompt:
-  - verbatim: all
+  - verbatim: `bkit-build-challenge-*`, `bkit-build-plan-convert`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`
   - specialised: `bkit-build-plan-current`
 
 ```text
@@ -520,9 +520,9 @@ Clause section lines:
 ### code-reads
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-build-install-skills`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
+- carry: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
 - prompt:
-  - verbatim: all
+  - verbatim: `bkit-build-challenge-*`, `bkit-build-plan-*`, `bkit-debug-failure-*`, `bkit-design-brainstorm-*`, `bkit-design-review-*`, `bkit-plan-review-*`, `bkit-plan-scope-*`, `bkit-utility-*`, `bkit-audit-generate`, `bkit-debug-abort-handover`, `bkit-design-generate`, `bkit-design-organise`, `bkit-design-spike`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`, `bkit-ship-update-docs`, `bkit-build-plan-convert`
 - hook:
   - partial: `readguard-repeat-read`
 
@@ -538,7 +538,7 @@ Clause section lines:
 ### command-output
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-current`, `bkit-debug-failure-diagnose`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
+- carry: `bkit-build-plan-current`, `bkit-debug-failure-diagnose`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`, `bkit-audit-generate`
 - workflow:
   - specialised: `bkit-build`, `bkit-debug`
 - prompt:
@@ -557,7 +557,7 @@ Clause section lines:
 ### new-files
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 - refs:
   - `docs/architecture.md`
 - prompt:
@@ -651,7 +651,7 @@ Clause section lines:
 ### ui-design
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - refs:
   - `docs/design.md`
 - prompt:
@@ -670,7 +670,7 @@ Clause section lines:
 ### dependencies
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
 
@@ -700,7 +700,7 @@ Clause section lines:
 ### authoring
 
 - rule: Universal Rules › Documentation
-- carry: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+- carry: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-design-update`
 - prompt:
   - verbatim: `bkit-ship-update-docs`, `bkit-utility-update-documentation`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
   - applies: `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
@@ -722,7 +722,7 @@ Clause section lines:
 ### format
 
 - rule: Universal Rules › Documentation
-- carry: `bkit-ship-update-docs`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-audit-generate`
+- carry: `bkit-ship-update-docs`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-audit-generate`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-design-update`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-audit-generate`
   - applies: `bkit-ship-update-docs`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`
@@ -774,7 +774,7 @@ Clause section lines:
 ### empty-is-inconclusive
 
 - rule: Universal Rules › Agent Management
-- carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
+- carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`, `bkit-build-plan-verify`, `bkit-debug-failure-soak`, `bkit-ship-deferred-sweep`, `bkit-build-plan-current`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-build-plan-convert`, `bkit-build-install-skills`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 - workflow:
   - specialised: `bkit-debug`
 - prompt:
@@ -801,7 +801,7 @@ Clause section lines:
 ### host-shell
 
 - rule: Universal Rules › Agent Management
-- carry: `bkit-audit-generate`
+- carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
 - prompt:
   - verbatim: `bkit-audit-generate`
 
@@ -925,7 +925,7 @@ Clause section lines:
 ### flaky-tests
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-utility-update-failures`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
+- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 - refs:
   - `docs/failures.jsonl`
   - `.bkit/jsonl.md`
@@ -1123,7 +1123,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-issues`
 - drift:
-  - `bkit-utility-update-tracker:104`: "`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })`" Lists open issues, reads milestones, children, parent, priority, size, board items, board fields, repo labels and team states, and writes title, labels, board status, priority, size, milestone, parent and blocked-by through the tracker MCP in steps 7 and 9 with no `bkit` verb tried first; `tracker-mcps` allows the MCP only when a verb prints `tracker.done: false` or exits 80
+  - `bkit-utility-update-tracker:105`: "`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })`" Lists open issues, reads milestones, children, parent, priority, size, board items, board fields, repo labels and team states, and writes title, labels, board status, priority, size, milestone, parent and blocked-by through the tracker MCP in steps 7 and 9 with no `bkit` verb tried first; `tracker-mcps` allows the MCP only when a verb prints `tracker.done: false` or exits 80
     - kept: no bkit verb lists issues, reads these fields or writes them outside a workflow step; the same MCP read returns title, labels, state, body and blocker ids, so a `bkit issues fetch` or `bkit issues blocked-by` per issue would repeat it (`command-output`)
 
 ```text
@@ -1221,6 +1221,7 @@ Clause section lines:
 ### secrets
 
 - rule: Universal Rules › Git, CI & Merges
+- carry: `bkit-debug-failure-remediate`, `bkit-ship-conflict-resolve`
 - workflow:
   - specialised: `bkit-build`, `bkit-plan`
 - prompt:
@@ -1470,7 +1471,7 @@ Clause section lines:
 ### shallow-history
 
 - rule: Universal Rules › Git, CI & Merges
-- carry: `bkit-audit-generate`
+- carry: `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
 - prompt:
   - verbatim: `bkit-audit-generate`
 
@@ -1542,7 +1543,7 @@ Clause section lines:
 ### fix-code-not-gates
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-design-spike`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-build-plan-tests`, `bkit-debug-failure-reproduce`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`
   - specialised: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-design-spike`
@@ -1577,7 +1578,7 @@ Clause section lines:
 ### check-gotchas-first
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 - refs:
   - `docs/knowledge.jsonl`
 - prompt:
@@ -1585,7 +1586,7 @@ Clause section lines:
   - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`
   - specialised: `bkit-utility-update-decisions`
 - drift:
-  - `bkit-utility-update-decisions:57`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:60`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
@@ -1664,7 +1665,7 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
   - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - drift:
-  - `bkit-build-plan-gaps-remediate:107`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1728,9 +1729,6 @@ Clause section lines:
 ### ci-on-pr-to-dev-main
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-plan-review-2`
-- prompt:
-  - applies: `bkit-plan-review-2`
 
 ```text
 **CI on PR to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → static, unit, integration (incl. service / DB-backed) and E2E lanes, plus an always-on migration lane in repos with migrations (replay when planned), run as parallel lanes plus a `bkit-tests-check` capstone. E2E `needs:` the migration lane when that lane owns remote migration apply. No `@live` tests.
@@ -1745,9 +1743,6 @@ Clause section lines:
 ### ci-on-push-to-dev-main
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-plan-review-2`
-- prompt:
-  - applies: `bkit-plan-review-2`
 
 ```text
 **CI on push to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → the PR lanes, plus remote migration apply inside the migration lane and the `@live` canary (both wait on migration != failure).
@@ -1806,14 +1801,14 @@ Clause section lines:
 ### debug-on-demand
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carry: `bkit-debug-failure-remediate`
 - workflow:
   - applies: `bkit-debug`
 - prompt:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:87`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:100`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1831,6 +1826,7 @@ Clause section lines:
 ### slop-gate
 
 - rule: Universal Rules › Testing & Debugging
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 - audit:
   - specialised: `bkit-audit-slop`
 
@@ -1883,7 +1879,7 @@ Clause section lines:
 ### shared-local-stack
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 - refs:
   - `.bkit/templates.md` § Machine lock
 
@@ -1902,7 +1898,7 @@ Clause section lines:
 ### tests-discriminate
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-review-2`, `bkit-plan-update`, `bkit-build-plan-convert`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-review-2`, `bkit-plan-update`, `bkit-build-plan-convert`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-review-2`, `bkit-plan-update`
 
@@ -1918,9 +1914,9 @@ Clause section lines:
 ### test-only-files
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-build-plan-tests`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 
 ```text
 **Test-only files:** Keep mocks and test configs out of the production build (e.g. a `tsconfig.json` `exclude`).
@@ -1929,7 +1925,7 @@ Clause section lines:
 ### explicit-logging
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - refs:
   - `docs/observability.md`
 - prompt:
@@ -1946,9 +1942,9 @@ Clause section lines:
 ### clis-over-dashboards
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-plan-generate`
+- carry: `bkit-build-plan-tasks`, `bkit-plan-generate`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-plan-generate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-plan-generate`
 
 ```text
 **CLIs over dashboards:** Check CI, deploy and provider state with local CLIs (e.g. `gh`), not by asking the user to look at a dashboard.
@@ -1976,7 +1972,7 @@ Clause section lines:
 ### migrations
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+- carry: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 - audit:
@@ -1995,6 +1991,7 @@ Clause section lines:
 ### pii
 
 - rule: Universal Rules › Security & Data
+- carry: `bkit-debug-failure-soak`
 - prompt:
   - applies: `bkit-build-challenge-2`
 - audit:
@@ -2053,7 +2050,7 @@ Clause section lines:
 ### secrets-in-output
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-challenge-2`
+- carry: `bkit-build-challenge-2`, `bkit-audit-generate`, `bkit-debug-failure-diagnose`, `bkit-design-spike`
 - prompt:
   - applies: `bkit-build-challenge-2`
 - audit:
@@ -2113,7 +2110,7 @@ Clause section lines:
 ### server-side-validation
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
 
@@ -2129,9 +2126,9 @@ Clause section lines:
 ### multi-store-writes
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-review-2`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-review-2`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-review-2`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-review-2`
 
 ```text
 **Multi-store writes:** Each write path keeps every store that a read depends on current, under a privilege that can write it. Check every returned error instead of swallowing it. A privilege or constraint failure reaches the caller instead of a reported success.

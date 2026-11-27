@@ -40,6 +40,7 @@ tools:
 **Rules:** Copied word for word from `.agents/rules.md`.
 
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
+- **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
 - **Verify symbols first:** Before using an API, SDK method, CLI flag, config key or import that this work does not create, confirm that it exists and accepts what you pass, in the project code, the installed version, the docs for that version or the live endpoint. Do not invent one.
 - **Language server first:** For definitions, references, callers and implementations, start with the language server when one is configured. It misses names in strings, SQL, workflows, configs and env files, so search those with text search directly. Before concluding that a symbol or caller is absent, run a text search as well.

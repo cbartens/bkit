@@ -1,7 +1,7 @@
 {
   "prompts": {
-    "ceiling": 78705,
-    "reason": "Apply the approved verification rules to 19 prompts and carry Dead code in all four production-code writers (#1066)"
+    "ceiling": 81231,
+    "reason": "Carry each rule in the prompts whose steps act on it, and give sibling prompts the same rules (#1113)"
   },
   "workflows": {
     "ceiling": 57160,

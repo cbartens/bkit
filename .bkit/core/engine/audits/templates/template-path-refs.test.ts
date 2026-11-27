@@ -139,6 +139,8 @@ const ALLOWED: Array<{ file: string; text: string; why: string }> = [
     "bkit-build-plan-convert",
     "bkit-build-plan-gaps-remediate",
     "bkit-build-plan-tasks",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-soak",
     "bkit-design-generate",
     "bkit-design-review-1",
     "bkit-plan-generate",
