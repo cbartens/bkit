@@ -45,7 +45,7 @@ tools:
 - **Improve over duplicate:** Search for an existing solution first, and extend or modify it where feasible instead of adding a parallel one.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
-- **Verify symbols first:** Before using an API, SDK, flag, config or import, confirm that it exists as written: search the code, read the docs or check the live endpoint. Do not invent one.
+- **Verify symbols first:** Check the exact name and intended use of existing APIs, SDK methods, CLI flags, configuration keys and imports against project code, the installed version or version-matched documentation. For live services, check the published contract or observed behavior.
 - **Narrow text search first:** Run `grep -l` / `rg -l` with path and file-type filters first, then `grep -n -m {N}` on the matched files. Do not run a broad recursive grep that returns full match lists.
 - **Code reads:** Locate first (language server, else text search), then read only the line range you need (the file-read tool's offset and limit, or `sed -n 'A,Bp'`). Read a whole file only when it is short or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
 - **File edits:** Use the fastest tool: an edit for a surgical change, a write for a new file, and an append where possible.

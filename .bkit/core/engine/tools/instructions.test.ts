@@ -1508,3 +1508,73 @@ describe("the local-pre-commit rule", () => {
     );
   });
 });
+
+describe("the code-writing prompts", () => {
+  const CODE_WRITERS = [
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-gaps-remediate",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-soak",
+  ];
+  const rulesFile = fs.readFileSync(path.join(REPO_ROOT, ".agents/rules.md"), "utf-8").split("\n");
+  const bullet = (label: string) => {
+    const line = rulesFile.find((l) => l.startsWith(`- **${label}:** `));
+    if (!line) throw new Error(`no ${label} bullet in .agents/rules.md`);
+    return line;
+  };
+
+  it('each of the four code-writing prompts carries "Verify symbols first" and "Dead code"', () => {
+    const wanted = [bullet("Verify symbols first"), bullet("Dead code")];
+    for (const name of CODE_WRITERS) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`), "utf-8");
+      const range = blockRanges(body).rules;
+      if (!range) throw new Error(`${name} has no **Rules:** block`);
+      const block = body.split("\n").slice(range.from + 1, range.to);
+      for (const line of wanted) expect(block, name).toContain(line);
+    }
+  });
+
+  it("assigns the three verification rules to the prompts that use them", () => {
+    const allThree = [
+      ...CODE_WRITERS,
+      "bkit-debug-failure-diagnose",
+      "bkit-plan-generate",
+      "bkit-plan-review-2",
+      "bkit-build-challenge-1",
+      "bkit-build-challenge-2",
+    ];
+    const interfaceAndLookup = [
+      ...allThree,
+      "bkit-build-plan-tests",
+      "bkit-debug-failure-reproduce",
+      "bkit-build-plan-verify",
+      "bkit-design-review-1",
+      "bkit-design-spike",
+    ];
+    const interfaces = [
+      ...interfaceAndLookup,
+      "bkit-build-plan-convert",
+      "bkit-utility-update-decisions",
+      "bkit-utility-update-deferrals",
+      "bkit-utility-update-failures",
+      "bkit-utility-update-knowledge",
+    ];
+    const assignments = {
+      "Verify changes first": allThree,
+      "Verify symbols first": interfaces,
+      "Language server first": interfaceAndLookup,
+    };
+    const dir = path.join(REPO_ROOT, ".bkit/core/prompts");
+    for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".md"))) {
+      const name = path.basename(file, ".md");
+      const body = fs.readFileSync(path.join(dir, file), "utf-8");
+      const range = blockRanges(body).rules;
+      if (!range) throw new Error(`${name} has no **Rules:** block`);
+      const rules = body.split("\n").slice(range.from + 1, range.to);
+      for (const [label, recipients] of Object.entries(assignments)) {
+        const copies = rules.filter((line) => line === bullet(label));
+        expect(copies, `${name}: ${label}`).toHaveLength(recipients.includes(name) ? 1 : 0);
+      }
+    }
+  });
+});

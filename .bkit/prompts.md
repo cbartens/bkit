@@ -17,6 +17,8 @@
 > - The authoring rules for `.bkit/core/prompts/*.md` live in `.bkit/authoring.md`. The explanations behind them stay here.
 > - Update this file when an agent's tools, effort or step count changes materially.
 
+The build task, build gap remediation, debug remediation and debug soak agents all edit production code. Their rules cover change impact, existing interfaces, symbol lookup and dead code.
+
 ## Frontmatter Conventions
 
 ```yaml

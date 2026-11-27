@@ -432,7 +432,7 @@ Clause section lines:
 ### verify-changes-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-plan-review-2`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+- carry: `bkit-plan-review-2`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
   - applies: `bkit-plan-review-2`
@@ -440,10 +440,11 @@ Clause section lines:
   - specialised: `gateguard-first-edit`
 
 ```text
-**Verify changes first:** Before touching a symbol, signature or contract, check what the change could break: callers and importers, DB schemas, APIs and SDKs.
+**Verify changes first:** Before proposing or making a behavior change, trace affected callers and consumers. Check their assumptions about signatures, return values, error behavior and data formats.
 ```
 
 ```retired
+**Verify changes first:** Before touching a symbol, signature or contract, check what the change could break: callers and importers, DB schemas, APIs and SDKs.
 **Verify changes first:** ALWAYS check what a change could break (callers / importers, DB schemas, APIs / SDKs) before touching symbols / signatures / contracts. NEVER assume the blast radius.
 **Verify changes first:** ALWAYS check what changes could break (callers / importers, DB schemas, APIs / SDKs) before touching symbols / signatures / contracts. NEVER assume blast radius.
 ```
@@ -451,7 +452,7 @@ Clause section lines:
 ### verify-symbols-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-build-plan-convert`
+- carry: `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-reproduce`, `bkit-design-review-1`, `bkit-design-spike`, `bkit-plan-generate`, `bkit-plan-review-2`
 - prompt:
   - specialised: `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 - audit:
@@ -460,10 +461,11 @@ Clause section lines:
   - specialised: `gateguard-first-edit`
 
 ```text
-**Verify symbols first:** Before using an API, SDK, flag, config or import, confirm that it exists as written: search the code, read the docs or check the live endpoint. Do not invent one.
+**Verify symbols first:** Check the exact name and intended use of existing APIs, SDK methods, CLI flags, configuration keys and imports against project code, the installed version or version-matched documentation. For live services, check the published contract or observed behavior.
 ```
 
 ```retired
+**Verify symbols first:** Before using an API, SDK, flag, config or import, confirm that it exists as written: search the code, read the docs or check the live endpoint. Do not invent one.
 **Verify symbols first:** ALWAYS confirm that APIs / SDKs / flags / configs / imports exist as written before using them (search code, read docs, check live endpoints). NEVER assume or invent them.
 **Verify symbols first:** ALWAYS confirm APIs / SDKs / flags / configs / imports exist as written before using (search code, read docs, check live endpoints). NEVER assume or invent.
 ```
@@ -471,7 +473,7 @@ Clause section lines:
 ### language-server-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-design-review-1`, `bkit-plan-review-2`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`
+- carry: `bkit-design-review-1`, `bkit-plan-review-2`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-design-spike`
 - refs:
   - `docs/capabilities.md`
 - prompt:
@@ -482,10 +484,11 @@ Clause section lines:
   - specialised: `bkit-audit-annotations`, `bkit-audit-architecture`, `bkit-audit-cost`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-duplication`, `bkit-audit-flakes`, `bkit-audit-logs`, `bkit-audit-models`, `bkit-audit-prompts`, `bkit-audit-security`, `bkit-audit-testing`
 
 ```text
-**Language server first:** For symbol questions (definitions, references, callers, implementations), use the language server when one is configured, plus `docs/capabilities.md` when present, before text search. Both confirm presence, not absence, so confirm absence with text search as well, which also finds near-miss helpers, sibling modules and names in strings. For SQL, workflows, configs, env names and string literals, use text search only.
+**Language server first:** For definitions, references, callers and implementations, start with the configured language server. For capability lookups, also check `docs/capabilities.md` when present. Use text search when the server is unavailable or before concluding a symbol or caller is absent. Use text search directly for SQL, workflows, configuration, environment-variable names and string literals.
 ```
 
 ```retired
+**Language server first:** For symbol questions (definitions, references, callers, implementations), use the language server when one is configured, plus `docs/capabilities.md` when present, before text search. Both confirm presence, not absence, so confirm absence with text search as well, which also finds near-miss helpers, sibling modules and names in strings. For SQL, workflows, configs, env names and string literals, use text search only.
 **Language server first:** For symbol questions (definitions, references, callers, implementations), ALWAYS use language-server lookup when configured, plus `docs/capabilities.md` when present, before text search (near-miss helpers, sibling modules, names in strings). The language server / capability map confirm presence, NEVER absence → absence needs text search. SQL, workflows, configs, env names, string literals → text search ONLY.
 **Language server first:** ALWAYS use language-server lookup when configured for symbol questions (definitions, references, callers, implementations) before text search (near-miss helpers, sibling modules, names in strings) plus `docs/capabilities.md` when present. Language server / capability map confirm presence, NEVER absence → absence needs text search. SQL, workflows, configs, env names, string literals → text search ONLY.
 ```
@@ -604,7 +607,7 @@ Clause section lines:
 ### dead-code
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-debug-failure-soak`
+- carry: `bkit-debug-failure-soak`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 - prompt:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-soak`
@@ -1658,7 +1661,7 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
   - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - drift:
-  - `bkit-build-plan-gaps-remediate:106`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:108`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1805,7 +1808,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:84`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:88`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text

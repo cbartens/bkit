@@ -38,8 +38,9 @@ autoCompactWindow: 300000
 **Rules:** Copied word for word from `.agents/rules.md`.
 
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
-- **Verify changes first:** Before touching a symbol, signature or contract, check what the change could break: callers and importers, DB schemas, APIs and SDKs.
-- **Language server first:** For symbol questions (definitions, references, callers, implementations), use the language server when one is configured, plus `docs/capabilities.md` when present, before text search. Both confirm presence, not absence, so confirm absence with text search as well, which also finds near-miss helpers, sibling modules and names in strings. For SQL, workflows, configs, env names and string literals, use text search only.
+- **Verify changes first:** Before proposing or making a behavior change, trace affected callers and consumers. Check their assumptions about signatures, return values, error behavior and data formats.
+- **Verify symbols first:** Check the exact name and intended use of existing APIs, SDK methods, CLI flags, configuration keys and imports against project code, the installed version or version-matched documentation. For live services, check the published contract or observed behavior.
+- **Language server first:** For definitions, references, callers and implementations, start with the configured language server. For capability lookups, also check `docs/capabilities.md` when present. Use text search when the server is unavailable or before concluding a symbol or caller is absent. Use text search directly for SQL, workflows, configuration, environment-variable names and string literals.
 - **Narrow text search first:** Run `grep -l` / `rg -l` with path and file-type filters first, then `grep -n -m {N}` on the matched files. Do not run a broad recursive grep that returns full match lists.
 - **Code reads:** Locate first (language server, else text search), then read only the line range you need (the file-read tool's offset and limit, or `sed -n 'A,Bp'`). Read a whole file only when it is short or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
 - **File edits:** Use the fastest tool: an edit for a surgical change, a write for a new file, and an append where possible.

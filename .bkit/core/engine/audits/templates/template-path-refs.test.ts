@@ -132,18 +132,27 @@ function forbiddenNames(): string[] {
 const ALLOWED: Array<{ file: string; text: string; why: string }> = [
   {
     file: ".bkit/core/prompts/bkit-design-review-1.md",
-    text: "`docs/capabilities.md` when present",
+    text: "through the language server when one is configured, and `docs/capabilities.md` when present",
     why: "an optional read: the prior-art search uses the capability map only when the consumer adopted the graphify template, and treats an empty result as inconclusive",
   },
   ...[
-    "bkit-plan-review-2",
-    "bkit-plan-generate",
-    "bkit-build-plan-tasks",
+    "bkit-build-challenge-1",
+    "bkit-build-challenge-2",
     "bkit-build-plan-gaps-remediate",
+    "bkit-build-plan-tasks",
     "bkit-build-plan-tests",
+    "bkit-build-plan-verify",
+    "bkit-debug-failure-diagnose",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-reproduce",
+    "bkit-debug-failure-soak",
+    "bkit-design-review-1",
+    "bkit-design-spike",
+    "bkit-plan-generate",
+    "bkit-plan-review-2",
   ].map((name) => ({
     file: `.bkit/core/prompts/${name}.md`,
-    text: "`docs/capabilities.md` when present",
+    text: "For capability lookups, also check `docs/capabilities.md` when present.",
     why: "the `**Rules:**` block copy of the Language server first rule: an optional read, used only when the consumer adopted the graphify template",
   })),
 ];
