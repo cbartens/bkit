@@ -1,6 +1,6 @@
 {
   "prompts": {
-    "ceiling": 79368,
+    "ceiling": 79256,
     "reason": "1113 wave 8: design-update and plan-update record reviewers' out-of-scope items as deferrals"
   },
   "workflows": {

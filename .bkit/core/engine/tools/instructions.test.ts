@@ -1057,6 +1057,7 @@ describe("fully retired clauses", () => {
       "base-verdict",
       "output-cap",
       "challenge-incomplete",
+      "plan-pre-flight",
       "plan-review-other-gap-critical",
       "strategy-header-missing",
       "docs-follow-rules-headers",

@@ -4060,14 +4060,10 @@ Record `partial diff coverage` in the verdict.
 
 ### plan-pre-flight
 
-- prompt: where-used
-- carriers: prompt `bkit-build-plan-tasks`, `bkit-plan-generate`
-
-```text
-**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs and ask for missing user information up front. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
-```
+- retired: yes
 
 ```retired
+**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs and ask for missing user information up front. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs and ask for missing user information up front. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; warn and continue when a named document is missing; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs and ask for missing user information up front. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md`; new logs, audit tables or traces → `docs/observability.md`; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs and ask for missing user information up front. List the plans that MUST be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md`; new logs, audit tables or traces → `docs/observability.md`; alerts or toasts → the notifications doc via `.agents/docs.md`.
@@ -10111,7 +10107,7 @@ The plan template holds headings, tables, placeholders, checkbox labels, owner c
 | `Open questions` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update` |
 | `Out of Scope` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update` |
 | `Suggested Scope Expansion` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-update` |
-| `Pre-Flight` | `bkit-build-plan-tasks`, `bkit-plan-generate` |
+| `Pre-Flight` | `bkit-plan-generate` |
 | `Reuse Inventory` | `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-scope-check`, `bkit-plan-update` |
 | `Ledger rows line` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update` |
 | `Cron Jobs` | `bkit-plan-generate` |
@@ -11297,7 +11293,7 @@ The log's `DONE` lines hand the work over to verify.
 **If** the log already holds `DONE — TASK {N}` for a task → skip that task.
 Satisfy each task's `DONE WHEN` before you start the next task.
 **If** a task has no `DONE WHEN` → append `BLOCKED — TASK {N}: {title} — no DONE WHEN` with Bash `echo >>`, and take the next task.
-**If** a required Pre-Flight item is missing → append one `BLOCKED` line per pending task, naming the missing item, and go straight to setting `Verdict`.
+**If** something every pending task needs is missing (a secret, a tool, a prerequisite plan's code) → append one `BLOCKED` line per pending task, naming the missing item, and go straight to setting `Verdict`.
 **If** a plan-currency report is supplied → apply it only to the tasks it names:
 `Reword` → implement the task at the current paths.
 `Broken` with its work already landed → log `DONE — TASK {N}: already landed`.
@@ -11814,6 +11810,7 @@ List the workstream dependencies the plan needs at the top of the plan.
 The plan covers only the findings the input names.
 Treat the rest of the audit report as context only, not as backlog.
 **Related Issues:** List each tracker reference from the plan input as `#N — title (state)`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
+**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each scheduled task in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row recording it in the project's cron / scheduled-jobs doc when it has one (resolve via `.agents/docs.md`).
 **Integration Shape:** A runbook may suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is always fine, and the runbook names no merge method.
 Write each section group below before you read for the next group. Do not leave the writing to a final pass.
@@ -15470,7 +15467,7 @@ Default if unanswered: [the plan assumes A | the plan stops at Gate 1 until you 
 **Package Management:** the packages are declared, and the manifest and lockfile are in sync.
 **Dependency Versions:** outdated dependencies and the toolchain and stack CLI versions are checked.
 **Existing-Solution Search (reuse over duplicate):** the in-repo, dependency and ecosystem searches are recorded in `Reuse Inventory`.
-**User Context:** access to the files is confirmed, and missing user information is requested.
+**User Context:** access to the files is confirmed, and missing user information is listed in `Open Questions & Assumptions`.
 **Project Context:** the relevant `docs/knowledge.jsonl` and `docs/decisions.jsonl` rows are read.
 **Prerequisite Plans:** [the plans to finish first. **If** none → `None`.]
 **Secrets & Env Vars:** the secret store and the service-account roles are checked.
