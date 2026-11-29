@@ -940,7 +940,7 @@ Clause section lines:
 ### discovered-bugs
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-utility-update-failures`
+- carry: `bkit-audit-generate`, `bkit-utility-update-failures`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - clause: `ledger-append`
 - refs:
   - `docs/failures.jsonl`
@@ -948,6 +948,7 @@ Clause section lines:
 - workflow:
   - applies: `bkit-plan`
 - prompt:
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
   - specialised: `bkit-audit-generate`
   - applies: `bkit-audit-generate`, `bkit-debug-abort-handover`, `bkit-utility-update-failures`
 - audit:
@@ -967,12 +968,12 @@ Clause section lines:
 ### flaky-tests
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
+- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-soak`
 - refs:
   - `docs/failures.jsonl`
   - `.bkit/jsonl.md`
 - prompt:
-  - verbatim: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
+  - verbatim: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-soak`
   - specialised: `bkit-utility-update-failures`
   - applies: `bkit-utility-update-failures`
 - audit:
@@ -991,10 +992,13 @@ Clause section lines:
 ### discovered-gotchas
 
 - rule: Universal Rules › Workflows & Process
+- carry: `bkit-build-plan-tests`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - distinct-from: `discovered-bugs`
 - refs:
   - `docs/knowledge.jsonl`
   - `.bkit/jsonl.md`
+- prompt:
+  - verbatim: `bkit-build-plan-tests`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 
 ```text
 **Discovered gotchas:** Record each discovered gotcha instead of dropping it silently: append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
@@ -1695,7 +1699,7 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
   - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
 - drift:
-  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:110`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1838,7 +1842,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:91`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:92`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -11251,6 +11255,9 @@ Post the summary to the issue, or find the audit parent. This step runs after an
 Hold `owner` as `OWNER`, `repo` as `REPO`, `branch` as `BRANCH`, `outboxRoot` as `OUTBOX_ROOT`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
 Name the audit parent:
 **If** `ISSUE_ID` is set → `Parent` = `{ISSUE_ID} named`, and `PARENT_REF` = `{ISSUE_ID}`.
+Read its title and URL:
+**If** it exits 0 and prints no `skipped` → `PARENT_REF` = `{ISSUE_ID} — {title}` + `url`.
+**Else** → keep `PARENT_REF` = `{ISSUE_ID}`, with no tracker MCP read.
 **Else** → find the template's audit parent, the one open standing issue every run of this template reports to:
 `TPL` = `docs/templates/bkit-audit-{slug}.md`.
 Take the first hit, in rank order, that is open and whose body contains the held `TPL` text:

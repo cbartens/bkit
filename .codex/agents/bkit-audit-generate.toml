@@ -167,6 +167,12 @@ developer_instructions = """
        - Hold `owner` as `OWNER`, `repo` as `REPO`, `branch` as `BRANCH`, `outboxRoot` as `OUTBOX_ROOT`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
     2. Name the audit parent:
        - **If** `ISSUE_ID` is set → `Parent` = `{ISSUE_ID} named`, and `PARENT_REF` = `{ISSUE_ID}`.
+         - Read its title and URL:
+           ```bash
+           "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" issues fetch --issue="{ISSUE_ID}" --outbox="{OUTBOX_ROOT}/audit-{slug}"
+           ```
+         - **If** it exits 0 and prints no `skipped` → `PARENT_REF` = `{ISSUE_ID} — {title}` + `url`.
+         - **Else** → keep `PARENT_REF` = `{ISSUE_ID}`, with no tracker MCP read.
        - **Else** → find the template's audit parent, the one open standing issue every run of this template reports to:
          - `TPL` = `docs/templates/bkit-audit-{slug}.md`.
          - Take the first hit, in rank order, that is open and whose body contains the held `TPL` text:

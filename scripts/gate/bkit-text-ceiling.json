@@ -1,7 +1,7 @@
 {
   "prompts": {
-    "ceiling": 80000,
-    "reason": "1113 wave 10: the deferrals and failures updaters list open tracker issues and match rows against them"
+    "ceiling": 80584,
+    "reason": "1113 wave 11: build and debug agents record bugs, flaky tests and gotchas; the audit agent reads a given parent issue's title and URL"
   },
   "workflows": {
     "ceiling": 57118,
