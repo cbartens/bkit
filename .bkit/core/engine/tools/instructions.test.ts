@@ -1531,14 +1531,17 @@ describe("the code-writing prompts", () => {
     if (!line) throw new Error(`no ${label} bullet in .agents/rules.md`);
     return line;
   };
+  const rulesLines = (name: string, body: string): string[] => {
+    const range = blockRanges(body).rules;
+    if (!range) throw new Error(`${name} has no **Rules:** block`);
+    return body.split("\n").slice(range.from + 1, range.to);
+  };
 
   it('each of the four code-writing prompts carries "Verify symbols first" and "Dead code"', () => {
     const wanted = [bullet("Verify symbols first"), bullet("Dead code")];
     for (const name of CODE_WRITERS) {
       const body = fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`), "utf-8");
-      const range = blockRanges(body).rules;
-      if (!range) throw new Error(`${name} has no **Rules:** block`);
-      const block = body.split("\n").slice(range.from + 1, range.to);
+      const block = rulesLines(name, body);
       for (const line of wanted) expect(block, name).toContain(line);
     }
   });
@@ -1577,12 +1580,10 @@ describe("the code-writing prompts", () => {
     for (const file of fs.readdirSync(dir).filter((name) => name.endsWith(".md"))) {
       const name = path.basename(file, ".md");
       const body = fs.readFileSync(path.join(dir, file), "utf-8");
-      const range = blockRanges(body).rules;
-      if (!range) throw new Error(`${name} has no **Rules:** block`);
-      const rules = body.split("\n").slice(range.from + 1, range.to);
+      const rules = rulesLines(name, body);
       for (const [label, recipients] of Object.entries(assignments)) {
         const copies = rules.filter((line) => line === bullet(label));
-        expect(copies, `${name}: ${label}`).toHaveLength(recipients.includes(name) ? 1 : 0);
+        expect(copies, `${name}: ${label}`).toHaveLength(Number(recipients.includes(name)));
       }
     }
   });
