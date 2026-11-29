@@ -392,6 +392,10 @@ const ADOPTED: Record<string, Entry> = {
     status: "not-adopted",
     what: "ships with the opt-in guard",
   },
+  "scripts/ci/bkit-gate-changed.mjs": {
+    status: "not-adopted",
+    what: "bkit's own changed-files gate lives at scripts/gate/bkit-gate-changed.mjs with bkit-specific runners (node --test, bats, text ceiling)",
+  },
   "scripts/ci/bkit-machine-lock.sh": identical,
   "scripts/ci/bkit-test-awake.mjs": identical,
   "scripts/ci/bkit-test-awake.test.mjs": identical,
