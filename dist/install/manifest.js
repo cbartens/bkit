@@ -440,34 +440,36 @@ export const ANTIGRAVITY_MANIFEST = [
     // plugin.json — the required plugin manifest. Tier-2 json (deep-contained): bkit owns
     // the schema/name/description keys (the schema is `additionalProperties: false`).
     { path: ".agents/plugins/bkit/plugin.json", format: "json", module: "antigravity" },
-    // hooks.json — Tier-2 json (deep-contained): bkit owns the PreToolUse GateGuard and
-    // guardrails entries, consumers may add their own event groups alongside them.
+    // hooks.json — Tier-2 json (deep-contained): bkit owns the SessionStart rules entry and
+    // the PreToolUse GateGuard, guardrails, and ReadGuard entries; consumers may add their
+    // own event groups alongside them.
     { path: ".agents/plugins/bkit/hooks.json", format: "json", module: "antigravity" },
     // bkit-gateguard.cjs — Tier-2 markered-text, twin of the Claude/Codex hook (same
-    // stdin/stdout contract); differs in the tool names (`write_to_file` /
-    // `replace_file_content`) and the payload path field.
+    // stdin/stdout contract); registered on PreToolUse IDE + App 2.0 matcher
+    // `write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file`.
     {
         path: ".agents/plugins/bkit/hooks/bkit-gateguard.cjs",
         format: "markered-text",
         module: "antigravity",
     },
     // bkit-readguard.cjs — Tier-2 markered-text, twin of the Claude hook. Registered on
-    // matcher `view_file|run_command`.
+    // PreToolUse IDE + App 2.0 matcher `view_file|read_file|run_command`.
     {
         path: ".agents/plugins/bkit/hooks/bkit-readguard.cjs",
         format: "markered-text",
         module: "antigravity",
     },
     // bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor/Codex hook. Registered
-    // on matcher `view_file|run_command`, Antigravity's file-read and shell tool names.
+    // on PreToolUse IDE + App 2.0 matcher `view_file|read_file|run_command`, Antigravity's
+    // file-read and shell tool names.
     {
         path: ".agents/plugins/bkit/hooks/bkit-guardrails.cjs",
         format: "markered-text",
         module: "antigravity",
     },
-    // bkit-rules.cjs — Tier-2 markered-text. Delivers the rules-read advisory once per
-    // session by denying the first tool call with the advisory as the reason (Antigravity's
-    // only channel to the model); the identical retry is allowed.
+    // bkit-rules.cjs — Tier-2 markered-text. Registered on SessionStart: injects the
+    // rules-read advisory once per conversation via `injectSteps`, with a PreToolUse
+    // deny-once fallback if registered on PreToolUse.
     {
         path: ".agents/plugins/bkit/hooks/bkit-rules.cjs",
         format: "markered-text",

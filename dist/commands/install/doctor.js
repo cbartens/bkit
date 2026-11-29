@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { detectOpencodeProvider, detectOpencodeProviders } from "./install.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
-import { readJsonFile } from "../../shared/json.js";
+import { readDirNames, readJsonFile, readTextFile } from "../../shared/json.js";
 import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { getCoreRoot, getSharedRoot, getTemplatesRoot } from "../../shared/package-roots.js";
@@ -13,22 +13,28 @@ import { runPostInstallCheck, formatChecklist, writeAdvisoriesArtifact, } from "
 import { collectTips } from "../../checks/tips/index.js";
 import { parseDotenv } from "../../install/cloud-env.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
+import { ANTIGRAVITY_AGENTS_DIR, ANTIGRAVITY_PLUGIN_DIR, } from "../../install/modules/antigravity.js";
 import { parseFrontmatter } from "../../render/hosts.js";
-/**
- * The `model:` pins in the frontmatter of `.opencode/agents/*.md` — where bkit renders the
- * opencode per-agent pins — grouped by model, most-used first (ties by model id). `[]` when
- * the directory is absent or no agent carries a pin.
- */
-export function readOpencodeModelPins(cwd) {
-    const agentsDir = path.join(cwd, ".opencode", "agents");
-    if (!fs.existsSync(agentsDir))
+function readAgentModelPins(agentsDir) {
+    if (!fs.existsSync(agentsDir) ||
+        !fs.statSync(agentsDir, { throwIfNoEntry: false })?.isDirectory()) {
+        return [];
+    }
+    const dir = readDirNames(agentsDir);
+    if (!dir.ok)
         return [];
     const counts = new Map();
-    for (const name of fs.readdirSync(agentsDir)) {
+    for (const name of dir.names) {
         if (!name.endsWith(".md"))
             continue;
-        const content = fs.readFileSync(path.join(agentsDir, name), "utf-8");
-        const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        const filePath = path.join(agentsDir, name);
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
+            continue;
+        }
+        const read = readTextFile(filePath);
+        if (!read.ok)
+            continue;
+        const fm = read.text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
         const model = fm ? parseFrontmatter(fm[1]).get("model")?.trim() : undefined;
         if (model)
             counts.set(model, (counts.get(model) ?? 0) + 1);
@@ -37,19 +43,30 @@ export function readOpencodeModelPins(cwd) {
         .map(([model, agents]) => ({ model, agents }))
         .sort((a, b) => b.agents - a.agents || a.model.localeCompare(b.model));
 }
-/** `model: <id>` for one distinct pin, else `models: <id> (N agents), …`. */
-export function formatOpencodeModelPins(pins) {
+function formatAgentModelPins(pins, agentsRelDir) {
     if (pins.length === 0)
-        return "model: none pinned in .opencode/agents/";
+        return `model: none pinned in ${agentsRelDir}/`;
     if (pins.length === 1)
         return `model: ${pins[0].model}`;
     const list = pins.map((p) => `${p.model} (${p.agents} agent${p.agents === 1 ? "" : "s"})`);
     return `models: ${list.join(", ")}`;
 }
 /**
+ * The `model:` pins in the frontmatter of `.opencode/agents/*.md` — where bkit renders the
+ * opencode per-agent pins — grouped by model, most-used first (ties by model id). `[]` when
+ * the directory is absent or no agent carries a pin.
+ */
+export function readOpencodeModelPins(cwd) {
+    return readAgentModelPins(path.join(cwd, ".opencode", "agents"));
+}
+/** `model: <id>` for one distinct pin, else `models: <id> (N agents), …`. */
+export function formatOpencodeModelPins(pins) {
+    return formatAgentModelPins(pins, ".opencode/agents");
+}
+/**
  * `bkit status` — read-only host/provider status.
  * Reports current host+provider sampled from .claude/, .cursor/, package.json and the
- * opencode agent model pins in .opencode/agents/. Writes nothing.
+ * agent model pins in .opencode/agents/ and .agents/plugins/bkit/agents/. Writes nothing.
  */
 export function runStatus(cwd, logPrefix) {
     console.log(`${logPrefix} Host/provider status (read-only — no writes)`);
@@ -116,12 +133,16 @@ export function runStatus(cwd, logPrefix) {
     const codexPresent = fs.existsSync(codexDir);
     // --- antigravity host ---
     const antigravityPresent = detectInstalledHostModules(cwd).has("antigravity");
+    const antigravityModel = formatAgentModelPins(readAgentModelPins(path.join(cwd, ANTIGRAVITY_AGENTS_DIR)), ANTIGRAVITY_AGENTS_DIR);
     const opencodeStatus = opencodePresent
         ? `INSTALLED  (${providerLabel}: ${opencodeProviderDisplay} / ${opencodeModel})`
         : "absent (run: bkit install --opencode=<provider>)";
     console.log(`${logPrefix} opencode: ${opencodeStatus}`);
     console.log(`${logPrefix} codex:   ${codexPresent ? "INSTALLED  (provider: openai)" : "absent (run: bkit install --codex)"}`);
-    console.log(`${logPrefix} antigravity: ${antigravityPresent ? "INSTALLED  (provider: google)" : "absent (run: bkit install --antigravity)"}`);
+    const antigravityStatus = antigravityPresent
+        ? `INSTALLED  (provider: google / ${antigravityModel})`
+        : "absent (run: bkit install --antigravity)";
+    console.log(`${logPrefix} antigravity: ${antigravityStatus}`);
     // --- summary ---
     const installedHosts = [
         claudePresent ? "claude" : null,
@@ -142,7 +163,9 @@ export async function runDoctor(modules, opencodeProvider) {
     // Broken install: the opencode host is on disk but neither provider signal survives.
     // `bkit check` and `bkit upgrade` exit 1 with the fix; doctor reports it here and does
     // not enforce.
-    const opencodePresent = detectInstalledHostModules(process.cwd()).has("opencode");
+    const installedModules = detectInstalledHostModules(process.cwd());
+    const opencodePresent = installedModules.has("opencode");
+    const antigravityPresent = installedModules.has("antigravity");
     if (opencodePresent) {
         if (detectOpencodeProvider(process.cwd()) === null) {
             allFindings.push({
@@ -213,6 +236,19 @@ export async function runDoctor(modules, opencodeProvider) {
                 }
             }
         }
+    }
+    // antigravity host diagnostics: report agy CLI binary and plugin hooks.json presence.
+    if (antigravityPresent || modules.has("antigravity")) {
+        console.log(`${LOG_PREFIX} --- antigravity host diagnostics ---`);
+        const { spawnSync: spawnSyncLocal } = await import("node:child_process");
+        const whichResult = spawnSyncLocal("which", ["agy"], { encoding: "utf-8" });
+        const agyInstalled = whichResult.status === 0 &&
+            typeof whichResult.stdout === "string" &&
+            whichResult.stdout.trim().length > 0;
+        console.log(`${LOG_PREFIX} agy binary: ${agyInstalled ? "FOUND (" + whichResult.stdout.trim() + ")" : "NOT FOUND (install Antigravity CLI or add agy to PATH)"}`);
+        const hooksJsonRel = `${ANTIGRAVITY_PLUGIN_DIR}/hooks.json`;
+        const hooksJsonPresent = fs.existsSync(path.join(process.cwd(), ANTIGRAVITY_PLUGIN_DIR, "hooks.json"));
+        console.log(`${LOG_PREFIX} ${hooksJsonRel}: ${hooksJsonPresent ? "PRESENT" : "ABSENT (run: bkit install --antigravity)"}`);
     }
     // GUI-isolation check: flag any .bkit/.env keys that are set (non-empty) in the
     // file but absent or empty in process.env. This happens when the app was launched

@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execFileSync } from "node:child_process";
+import { detectInstalledHostModules } from "../../install/hosts.js";
 import { ISSUE_TRACKERS } from "../../install/manifest.js";
 import { MCP_TOOLSETS_HEADER, parseToolsets } from "../../install/write.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
@@ -70,12 +71,10 @@ export function detectActionsWritePermissions() {
  * - unknown   → blocker naming the value and the valid names (the tracker guard fails on it too).
  * - `none`    → prompt to run `bkit install --tracker=github`, `--tracker=linear` or `--tracker=jira`.
  *
- * Only fires when bkit workflows are installed (.claude/ or .cursor/ present).
+ * Only fires when at least one host module is installed (`detectInstalledHostModules(cwd).size > 0`).
  */
 export function buildTrackerSetupAdvisory(cwd) {
-    const hasClaude = fs.existsSync(path.join(cwd, ".claude"));
-    const hasCursor = fs.existsSync(path.join(cwd, ".cursor"));
-    if (!hasClaude && !hasCursor)
+    if (detectInstalledHostModules(cwd).size === 0)
         return null;
     const { issueTracker: tracker, issueTrackerExplicit, issueTrackerUnknown } = readBkitConfig(cwd);
     if (issueTrackerUnknown !== null) {
@@ -170,14 +169,15 @@ export function detectProjectsToolset(cwd) {
  * sync silently no-ops — the URL alone is useless if the toolset lacks
  * `projects`, and vice versa. Emits one advisory naming what's missing.
  *
- * Gates: workflows installed (.claude/ or .cursor/) AND tracker === "github".
+ * Gates: at least one host module installed (`detectInstalledHostModules(cwd).size > 0`) AND tracker === "github".
  * Stays quiet on explicit opt-out (`bkit.tracker.github.project: false`) or when both
- * detectable prerequisites are satisfied (PAT scope can't be checked locally).
+ * detectable prerequisites are satisfied (only `--claude` writes root `.mcp.json`, so
+ * `toolset === "unknown"` satisfies the toolset check when `claude` is not installed;
+ * PAT scope can't be checked locally).
  */
 export function buildGithubProjectAdvisory(cwd) {
-    const hasClaude = fs.existsSync(path.join(cwd, ".claude"));
-    const hasCursor = fs.existsSync(path.join(cwd, ".cursor"));
-    if (!hasClaude && !hasCursor)
+    const hosts = detectInstalledHostModules(cwd);
+    if (hosts.size === 0)
         return null;
     if (readBkitConfig(cwd).issueTracker !== "github")
         return null;
@@ -186,7 +186,7 @@ export function buildGithubProjectAdvisory(cwd) {
         return null;
     const toolset = detectProjectsToolset(cwd);
     const configOk = configState === "configured";
-    const toolsetOk = toolset === "present";
+    const toolsetOk = toolset === "present" || (toolset === "unknown" && !hosts.has("claude"));
     if (configOk && toolsetOk)
         return null;
     const missing = [];

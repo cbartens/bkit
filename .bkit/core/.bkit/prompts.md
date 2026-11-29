@@ -301,6 +301,15 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 | --- | --- |
 | Model per phase | Launch on the `OpenAI` cell above before the first prompt: `codex -m gpt-6-astra -c model_reasoning_effort=medium` → `$bkit-design`, `$bkit-plan`, `$bkit-debug`; `codex -m gpt-6.1-sol -c model_reasoning_effort=medium` → `$bkit-build`, `$bkit-ship`. The `-c` flag sets the effort, because `.codex/config.toml` sets none. |
 
+**Antigravity session setup:** the orchestrator runs on the session model and effort, and workflow skills read each subagent's `.agents/plugins/bkit/agents/*.md` `model:` and `effort:` pins to route subagents.
+
+<!-- prettier-ignore -->
+| Goal | How |
+| --- | --- |
+| Model per phase (CLI) | Launch on the `Google` cell above before the first prompt: `agy --model gemini-4-neon-medium` → `bkit-design`, `bkit-plan`, `bkit-debug`; `agy --model gemini-4-carbon-medium` → `bkit-build`, `bkit-ship`. |
+| Model per phase (App 2.0) | Select the phase's `Google` model (`gemini-4-neon` or `gemini-4-carbon`) at `medium` thinking in the Antigravity App 2.0 chat model selector before starting the workflow skill. |
+| Subagent delegation | Matching pins spawn through `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Cross-model or cross-effort pins spawn through `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`). Never pass `Model: "pro"` to `invoke_subagent`, because `"pro"` resolves to `gemini-4-hydrogen` and downgrades `gemini-4-carbon` and `gemini-4-neon`. |
+
 ## Design Phase
 
 <!-- prettier-ignore -->

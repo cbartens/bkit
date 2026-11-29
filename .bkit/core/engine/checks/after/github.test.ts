@@ -237,7 +237,7 @@ describe("buildGithubProjectAdvisory", () => {
 
   beforeEach(() => {
     // Advisory only fires when workflows are installed.
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
   });
 
   it("returns null when workflows are not installed", () => {
@@ -523,7 +523,7 @@ describe("buildCloudSetupAdvisory", () => {
 describe("buildTrackerSetupAdvisory — explicit-none opt-out symmetry", () => {
   beforeEach(() => {
     // The advisory only fires when workflows are installed.
-    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
   });
 
   it("nudges (tracker-setup-none) when bkit.tracker.default is absent (undecided)", () => {
@@ -591,7 +591,7 @@ describe("buildTrackerSetupAdvisory — explicit-none opt-out symmetry", () => {
       );
       fs.rmSync(path.join(tmpDir, ".claude"), { recursive: true, force: true });
       expect(buildTrackerSetupAdvisory(tmpDir)).toBeNull();
-      fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+      fs.mkdirSync(path.join(tmpDir, ".cursor", "agents"), { recursive: true });
       expect(buildTrackerSetupAdvisory(tmpDir)?.id).toBe(`tracker-setup-${tracker}`);
     },
   );
@@ -707,5 +707,145 @@ describe("buildGithubProjectTokenScopeAdvisory", () => {
     expect(JSON.stringify(r)).not.toContain("ghp_secretvalue");
     const env = (execFileSync.mock.calls[0]![2] as { env: NodeJS.ProcessEnv }).env;
     expect(env.GH_TOKEN).toBe("ghp_secretvalue");
+  });
+});
+
+describe("installed-host gating for Antigravity, Codex, and OpenCode", () => {
+  it("buildTrackerSetupAdvisory fires for antigravity-only install", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "github" } } }),
+    );
+    expect(buildTrackerSetupAdvisory(tmpDir)).toBeNull();
+
+    fs.mkdirSync(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"), { recursive: true });
+    const gh = buildTrackerSetupAdvisory(tmpDir);
+    expect(gh).not.toBeNull();
+    expect(gh!.id).toBe("tracker-setup-github");
+    expect(gh!.severity).toBe("advisory");
+    expect(gh!.action).toContain("BKIT_GH_TOKEN");
+
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "asana" } } }),
+    );
+    const unknown = buildTrackerSetupAdvisory(tmpDir);
+    expect(unknown?.id).toBe("tracker-setup-unknown");
+    expect(unknown?.severity).toBe("blocker");
+
+    fs.rmSync(path.join(tmpDir, ".agents"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    expect(buildTrackerSetupAdvisory(tmpDir)).toBeNull();
+
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "github" } } }),
+    );
+    fs.mkdirSync(path.join(tmpDir, ".codex", "agents"), { recursive: true });
+    expect(buildTrackerSetupAdvisory(tmpDir)?.id).toBe("tracker-setup-github");
+
+    fs.rmSync(path.join(tmpDir, ".codex"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmpDir, ".opencode", "agents"), { recursive: true });
+    expect(buildTrackerSetupAdvisory(tmpDir)?.id).toBe("tracker-setup-github");
+  });
+
+  it("buildGithubProjectAdvisory fires for antigravity-only install", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "github" } } }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { github: { headers: { "X-MCP-Toolsets": "context,issues,pull_requests" } } },
+      }),
+    );
+    expect(buildGithubProjectAdvisory(tmpDir)).toBeNull();
+
+    fs.mkdirSync(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"), { recursive: true });
+    const res = buildGithubProjectAdvisory(tmpDir);
+    expect(res).not.toBeNull();
+    expect(res!.id).toBe("github-project-board-sync-unconfigured");
+    expect(res!.severity).toBe("advisory");
+    expect(res!.detect).toContain("`bkit.tracker.github.project` is empty or absent");
+    expect(res!.detect).toContain("`projects` toolset is missing");
+
+    fs.rmSync(path.join(tmpDir, ".agents"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    expect(buildGithubProjectAdvisory(tmpDir)).toBeNull();
+
+    fs.mkdirSync(path.join(tmpDir, ".codex", "agents"), { recursive: true });
+    expect(buildGithubProjectAdvisory(tmpDir)?.id).toBe("github-project-board-sync-unconfigured");
+
+    fs.rmSync(path.join(tmpDir, ".codex"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmpDir, ".opencode", "agents"), { recursive: true });
+    expect(buildGithubProjectAdvisory(tmpDir)?.id).toBe("github-project-board-sync-unconfigured");
+  });
+
+  it("buildGithubProjectAdvisory returns null for configured non-claude hosts without root .mcp.json", () => {
+    const validBoardPkg = {
+      name: "x",
+      bkit: {
+        tracker: {
+          default: "github",
+          github: { project: "https://github.com/orgs/acme/projects/7" },
+        },
+      },
+    };
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify(validBoardPkg));
+
+    for (const hostAgentsDir of [
+      path.join(".agents", "plugins", "bkit", "agents"),
+      path.join(".codex", "agents"),
+      path.join(".opencode", "agents"),
+      path.join(".cursor", "agents"),
+    ]) {
+      const topDir = hostAgentsDir.split(path.sep)[0]!;
+      fs.mkdirSync(path.join(tmpDir, hostAgentsDir), { recursive: true });
+      expect(buildGithubProjectAdvisory(tmpDir), hostAgentsDir).toBeNull();
+      fs.rmSync(path.join(tmpDir, topDir), { recursive: true, force: true });
+    }
+
+    // Antigravity-only still fires when bkit.tracker.github.project is absent or invalid without .mcp.json.
+    fs.mkdirSync(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "x", bkit: { tracker: { default: "github" } } }),
+    );
+    const absentRes = buildGithubProjectAdvisory(tmpDir);
+    expect(absentRes?.id).toBe("github-project-board-sync-unconfigured");
+    expect(absentRes?.detect).toContain("`bkit.tracker.github.project` is empty or absent");
+
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({
+        name: "x",
+        bkit: {
+          tracker: { default: "github", github: { project: "https://github.com/acme/web" } },
+        },
+      }),
+    );
+    const invalidRes = buildGithubProjectAdvisory(tmpDir);
+    expect(invalidRes?.id).toBe("github-project-board-sync-unconfigured");
+    expect(invalidRes?.detect).toContain(
+      "`bkit.tracker.github.project` is not a GitHub Projects board URL",
+    );
+
+    // Explicit stale .mcp.json omitting `projects` (toolset === "missing") still fires on non-Claude hosts.
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify(validBoardPkg));
+    fs.writeFileSync(
+      path.join(tmpDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: { github: { headers: { "X-MCP-Toolsets": "context,issues,pull_requests" } } },
+      }),
+    );
+    const staleMcpRes = buildGithubProjectAdvisory(tmpDir);
+    expect(staleMcpRes?.id).toBe("github-project-board-sync-unconfigured");
+    expect(staleMcpRes?.detect).toContain("`projects` toolset is missing");
+
+    // Claude installs without .mcp.json (toolset === "unknown") still fire.
+    fs.unlinkSync(path.join(tmpDir, ".mcp.json"));
+    fs.mkdirSync(path.join(tmpDir, ".claude", "agents"), { recursive: true });
+    expect(buildGithubProjectAdvisory(tmpDir)?.id).toBe("github-project-board-sync-unconfigured");
   });
 });

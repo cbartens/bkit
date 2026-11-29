@@ -126,7 +126,7 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>265 symbols · 18 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>2066 symbols · 59 files"]
+    n_bkit_core_engine_commands["commands<br/>2068 symbols · 59 files"]
     n_bkit_core_engine_install["install<br/>384 symbols · 21 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>246 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>66 symbols · 4 files"]
@@ -134,14 +134,14 @@ flowchart LR
   end
   nscripts_harvest["scripts/harvest<br/>210 symbols · 2 files"]
   n_bkit_core_engine_commands -->|504| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|435| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|224| n_bkit_core_engine_install
+  n_bkit_core_engine_commands -->|439| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|226| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|187| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|147| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|89| n_bkit_core_engine_checks
-  n_bkit_core_engine_checks -->|83| n_bkit_core_engine_install
+  n_bkit_core_engine_checks -->|87| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|66| n_bkit_core_engine_render
-  n_bkit_core_engine_commands -->|42| n_bkit_core_engine_render
+  n_bkit_core_engine_commands -->|43| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
   n_bkit_core_engine_ledgers -->|20| n_bkit_core_engine_shared
   n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
@@ -264,7 +264,7 @@ flowchart LR
         n_bkit_core_engine_commands_ci_pins["pins<br/>10 symbols · 1 files"]
         n_bkit_core_engine_commands_ci_push_gate["push-gate<br/>15 symbols · 1 files"]
       end
-      n_bkit_core_engine_commands_install_doctor[".bkit/core/engine/commands/install/doctor<br/>6 symbols · 1 files"]
+      n_bkit_core_engine_commands_install_doctor[".bkit/core/engine/commands/install/doctor<br/>8 symbols · 1 files"]
       n_bkit_core_engine_commands_land["land<br/>16 symbols · 1 files"]
       n_bkit_core_engine_commands_lib["lib<br/>88 symbols · 1 files"]
       n_bkit_core_engine_commands_setup_setup[".bkit/core/engine/commands/setup/setup<br/>11 symbols · 1 files"]
@@ -515,6 +515,7 @@ flowchart LR
   n_bkit_core_engine_checks_tips_index -->|7| n_bkit_core_engine_checks_after_suppression
   n_bkit_core_engine_commands_ci_pins -->|7| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_comply -->|7| n_bkit_core_engine_ledgers_telemetry
+  n_bkit_core_engine_commands_install_doctor -->|7| n_bkit_core_engine_shared_json
   n_bkit_core_engine_commands_install_doctor -->|7| n_bkit_core_engine_shared_package_roots
   n_bkit_core_engine_commands_install_doctor -->|7| n_bkit_core_engine_checks_after_index
   n_bkit_core_engine_commands_install_doctor -->|7| n_bkit_core_engine_commands_install_install
@@ -771,20 +772,20 @@ flowchart LR
   linkStyle 76 stroke:#59636e,stroke-width:6px
   linkStyle 77 stroke:#59636e,stroke-width:6px
   linkStyle 78 stroke:#59636e,stroke-width:6px
-  linkStyle 79 stroke:#59636eb3,stroke-width:3px
-  linkStyle 80 stroke:#59636eb3,stroke-width:3px
-  linkStyle 81 stroke:#59636eb3,stroke-width:3px
-  linkStyle 82 stroke:#59636eb3,stroke-width:3px
-  linkStyle 83 stroke:#59636eb3,stroke-width:3px
-  linkStyle 84 stroke:#59636eb3,stroke-width:3px
-  linkStyle 85 stroke:#59636eb3,stroke-width:3px
-  linkStyle 86 stroke:#59636eb3,stroke-width:3px
-  linkStyle 87 stroke:#59636eb3,stroke-width:3px
-  linkStyle 88 stroke:#59636eb3,stroke-width:3px
-  linkStyle 89 stroke:#59636eb3,stroke-width:3px
-  linkStyle 90 stroke:#59636eb3,stroke-width:3px
-  linkStyle 91 stroke:#59636eb3,stroke-width:3px
-  linkStyle 92 stroke:#59636eb3,stroke-width:3px
+  linkStyle 79 stroke:#59636e,stroke-width:6px
+  linkStyle 80 stroke:#59636e,stroke-width:6px
+  linkStyle 81 stroke:#59636e,stroke-width:6px
+  linkStyle 82 stroke:#59636e,stroke-width:6px
+  linkStyle 83 stroke:#59636e,stroke-width:6px
+  linkStyle 84 stroke:#59636e,stroke-width:6px
+  linkStyle 85 stroke:#59636e,stroke-width:6px
+  linkStyle 86 stroke:#59636e,stroke-width:6px
+  linkStyle 87 stroke:#59636e,stroke-width:6px
+  linkStyle 88 stroke:#59636e,stroke-width:6px
+  linkStyle 89 stroke:#59636e,stroke-width:6px
+  linkStyle 90 stroke:#59636e,stroke-width:6px
+  linkStyle 91 stroke:#59636e,stroke-width:6px
+  linkStyle 92 stroke:#59636e,stroke-width:6px
   linkStyle 93 stroke:#59636eb3,stroke-width:3px
   linkStyle 94 stroke:#59636eb3,stroke-width:3px
   linkStyle 95 stroke:#59636eb3,stroke-width:3px
@@ -929,6 +930,7 @@ flowchart LR
   linkStyle 234 stroke:#59636e80,stroke-width:2px
   linkStyle 235 stroke:#59636e80,stroke-width:2px
   linkStyle 236 stroke:#59636e80,stroke-width:2px
+  linkStyle 237 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graphify:end -->

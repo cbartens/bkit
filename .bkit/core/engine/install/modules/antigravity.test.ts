@@ -241,4 +241,38 @@ describe("runAntigravityModule", () => {
     runAntigravityModule(ctx);
     expect(ctx.advisories.some((a) => a.id === "antigravity-codex-skill-overlap")).toBe(false);
   });
+
+  it("antigravity-setup advisory describes SessionStart and hybrid swarm delegation", () => {
+    const ctx = makeCtx({ installedModules: new Set(["core", "codex", "antigravity"]) });
+    runAntigravityModule(ctx);
+
+    const setup = ctx.advisories.find((a) => a.id === "antigravity-setup");
+    expect(setup).toBeDefined();
+    const action = setup!.action;
+
+    expect(action).toContain("SessionStart");
+    expect(action).toContain("PreToolUse");
+    expect(action).toContain(".agents/plugins/bkit/hooks.json");
+    for (const tool of [
+      "write_to_file",
+      "replace_file_content",
+      "multi_replace_file_content",
+      "write_file",
+      "edit_file",
+      "view_file",
+      "read_file",
+      "run_command",
+    ]) {
+      expect(action).toContain(tool);
+    }
+
+    expect(action).toContain("invoke_subagent");
+    expect(action).toContain('TypeName: "self"');
+    expect(action).toContain('Workspace: "inherit"');
+    expect(action).toContain('Model: "inherit"');
+    expect(action).toContain("swarm");
+    expect(action).toContain('action: "add"');
+    expect(action).toContain("<model>-<effort>");
+    expect(action).toContain('workspace: "inherit"');
+  });
 });
