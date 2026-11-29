@@ -2198,10 +2198,11 @@ Clause section lines:
   - applies: all
 
 ```text
-**Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
+**Workflows / commands:** Invoke subagents and skills with the host's native delegation and skill tools (Claude `Agent` / `Skill`, Codex `spawn_agent`, Cursor `Task`, OpenCode `subagent` / `skill`, Antigravity `invoke_subagent` / `swarm` and plugin `SKILL.md`), never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 ```
 
 ```retired
+**Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 **Workflows / commands:** Invoke subagents via the `Agent` tool and `@name`, and skills via the `skill` tool and `/name`. No natural-language auto-delegation / inlining. The orchestrator provides context; the subagent executes and writes directly.
 **Workflows / commands:** Invoke subagents via `Agent` tool and `@name`; skills via `skill` tool and `/name`. No NL auto-delegation/inlining. Orchestrator provides context; subagent executes and writes directly.
 ```

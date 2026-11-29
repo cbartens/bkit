@@ -163,7 +163,7 @@
 #### Agent Management
 
 - **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
-- **Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
+- **Workflows / commands:** Invoke subagents and skills with the host's native delegation and skill tools (Claude `Agent` / `Skill`, Codex `spawn_agent`, Cursor `Task`, OpenCode `subagent` / `skill`, Antigravity `invoke_subagent` / `swarm` and plugin `SKILL.md`), never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 - **No fake subagents:** An orchestrator inlining subagent steps or producing their output directly (the same artifact) is not compliance.
 
 #### Git, CI & Merges

@@ -1,6 +1,6 @@
 ---
 name: bkit-auto
-description: "Auto — Phase-routed dispatch of any bkit phase"
+description: "Auto — Phase-routed dispatch of any bkit phase (Antigravity)"
 ---
 <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
 
@@ -124,7 +124,7 @@ description: "Auto — Phase-routed dispatch of any bkit phase"
    - Never pass a bare `FID` or bare number: the dispatched workflow's Step 1 stops when no issue reference matches. It never creates an issue.
    - The dispatched workflow issues its own invocations with `bkit status invocation` and owns its run's recovery state. Pass only the references below, never an invocation id, an operation id, an attempt count or a model name.
    - **If** a command in this step is rejected with a correctable no-write error → correct it under **Bounded correction**, then resume this step at the interrupted sub-step.
-3. Invoke the matching phase skill with the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`), then exit.
+3. Read and execute the matching phase skill in-session with the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`) using the arguments in `Route:` below.
    The dispatched phase writes its own `## Documentation Warnings` in its summary. Forward that output as it is; do not collect or repeat it here.
    Route:
    - `PHASE` = `ship` → `/bkit-ship {FID} {REF}`
@@ -139,4 +139,4 @@ description: "Auto — Phase-routed dispatch of any bkit phase"
 - [ ] Reference derived
 - [ ] Issue comment attempted when applicable
 - [ ] Phase skill invoked
-- [ ] Orchestrator exits and the dispatched skill owns the session
+- [ ] Phase skill read and executed in-session (`.agents/plugins/bkit/skills/<name>/SKILL.md`)

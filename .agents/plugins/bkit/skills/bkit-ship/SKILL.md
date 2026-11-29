@@ -1,6 +1,6 @@
 ---
 name: bkit-ship
-description: "Ship Feature — Autonomous merge and archive"
+description: "Ship Feature — Autonomous merge and archive (Antigravity)"
 ---
 <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
 
@@ -14,7 +14,7 @@ description: "Ship Feature — Autonomous merge and archive"
 - **Rules file:** Read `.agents/rules.md` → follow all rules.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
-- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) and `swarm` (`action: "kill"`) once it reports back (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.
+- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.
 - **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.
 - **Narrate:** Emit user-visible lines at key points (step start, subagent return, pivot, blocker). After each completed numbered step, show its printed `progressLine` word for word as plain text outside code blocks. Show each completed row's line once; delayed bookkeeping and repeated validation gates add no second line. `/bkit-auto` shows its delegated workflow's lines. Headless runs show the same lines without waiting for acknowledgement. Silence between actions = compliance regression; Auto-apply does not mean silent.
 - **Failures:** Apply explicit recovery routes, including **Sandbox recovery**, **Read-only helper recovery** and **Bounded correction**, before **Failure Path**.
@@ -93,7 +93,7 @@ description: "Ship Feature — Autonomous merge and archive"
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=abort-handover >/dev/null
    ```
    **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship Debug phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Ship Debug phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `{STATUS}`, `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md` (if present), `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md`.
 5. **If** `SUMMARY_VERDICT` = FAIL → read `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md` now, because the flush removes the worktree.
@@ -172,13 +172,12 @@ description: "Ship Feature — Autonomous merge and archive"
    - **Else** → **Failure Path**.
 8. Enter the worktree and find where the run books:
    ```bash
-   cd "{WORKTREE_PATH}" || exit 1
-   "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"
+   cd "{WORKTREE_PATH}" && "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"
    ```
    Then hold `path` as `STATUS` and `bookRoot` as `BOOK_ROOT`.
    Open the run and record the runtime. The block refuses a checkout not on `SHIP_BRANCH` (15), clears stale sentinels, and writes the `workflow-started` and `ship-start-workflow` rows:
    ```bash
-   "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1
+   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1
    "{BKIT}" steps done --workflow=ship --step=ship-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1
    "{BKIT}" runtime row --workflow=ship --file="{STATUS}" >/dev/null || exit 1
    "{BKIT}" runtime assert --workflow=ship --file="{STATUS}" >/dev/null
@@ -431,7 +430,7 @@ description: "Ship Feature — Autonomous merge and archive"
    - **Else** → **Failure Path**. The block aborted the merge and wrote the sentinel.
 2. Resolve the conflicts the block left:
    1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-conflict-resolve.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-      Context: You are a subagent in the Ship phase. A merge of the engine-recorded target `{MERGE_TARGET}` is in progress with conflicts outside the ledgers, the lockfile, the generated register, the embedding docs and the install record: `{PENDING}`. Continue only this target. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+      Context: You are a subagent in the Ship phase. A merge of the engine-recorded target `{MERGE_TARGET}` is in progress with conflicts outside the ledgers, the lockfile, the generated register, the embedding docs and the install record: `{PENDING}`. Continue only this target. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
       Read: `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `{STATUS}`.
       Update: Conflicted source files.
       Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-conflict-resolve.md`.
@@ -495,7 +494,7 @@ Refresh `FEATURE_CODE_STATE` from `featureCodeState`; non-zero exit → **Failur
    "{BKIT}" status invocation --workflow=ship --step=ship-deferred-sweep --file="{STATUS}" --agent=bkit-ship-deferred-sweep
    ```
    **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-deferred-sweep.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship phase. Pre-merge completeness gate. FID: `{FID}`. Diff base: `origin/dev` — run `bkit branches scan-diff --disabled-tests --base=origin/dev`. Its ledger appends run under invocation `{INVOCATION}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Ship phase. Pre-merge completeness gate. FID: `{FID}`. Diff base: `origin/dev` — run `bkit branches scan-diff --disabled-tests --base=origin/dev`. Its ledger appends run under invocation `{INVOCATION}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/{FID}-design.md` (if present), `{STATUS}`, `docs/deferrals.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/*-plan-verify*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/*-challenge*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/*-summary.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md`.
 3. Finish (bookkeeping to `$BOOK_ROOT`):
@@ -538,7 +537,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
    cd "{WORKTREE_PATH}" && "{BKIT}" context ledger-scan --terms="{FID}" --source=docs/deferrals.jsonl --artifact="{OUTBOX}/ship-pending-items.md" --fid={FID} --step=ship-update-docs --reset-log >/dev/null || exit 1
    ```
 2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-ship-update-docs.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
-   Context: You are a subagent in the Ship phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: You are a subagent in the Ship phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/*.md` (excluding `*-summary.md` / `*-handover.md`), `{OUTBOX}/ship-pending-items.md`.
    Update: Doc files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-update-docs.md`.

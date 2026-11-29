@@ -28,14 +28,27 @@ const CODEX_KEY_DENY_STATUS = "configured to deny, not verified on a real Codex 
 export function applyCodexSkill(content, skillName, issueTracker) {
     const resolved = substituteWorkflow(content, issueTracker).output;
     const fmMatch = resolved.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
+    const redirect = `> **Antigravity host:** This file is the Codex CLI skill (\`.agents/skills/${skillName}/SKILL.md\`). In Google Antigravity, read and follow \`.agents/plugins/bkit/skills/${skillName}/SKILL.md\` instead.`;
     if (!fmMatch) {
-        return `---\nname: ${skillName}\ndescription: bkit ${skillName} workflow\n---\n\n${applyCodexToolRewrites(resolved)}`;
+        const rawDesc = `bkit ${skillName} workflow`;
+        const desc = rawDesc.endsWith(" (Codex)") ? rawDesc : `${rawDesc} (Codex)`;
+        const bareBody = applyCodexToolRewrites(resolved).replace(/^(?:\r?\n)+/, "");
+        const guardedBare = bareBody.startsWith("> **Antigravity host:**")
+            ? bareBody
+            : `${redirect}\n\n${bareBody}`;
+        return `---\nname: ${skillName}\ndescription: ${desc}\n---\n\n${guardedBare}`;
     }
     const fmBlock = fmMatch[2];
-    const body = applyCodexToolRewrites(resolved.slice(fmMatch[0].length));
+    const rawBody = applyCodexToolRewrites(resolved.slice(fmMatch[0].length)).replace(/^(?:\r?\n)+/, "");
+    const body = rawBody.startsWith("> **Antigravity host:**")
+        ? rawBody
+        : `${redirect}\n\n${rawBody}`;
     const parsed = parseFrontmatter(fmBlock);
-    const description = (parsed.get("description") ?? `bkit ${skillName} workflow`).replace(/^"|"$/g, "");
-    return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n${body}`;
+    const rawDescription = (parsed.get("description") ?? `bkit ${skillName} workflow`).replace(/^"|"$/g, "");
+    const description = rawDescription.endsWith(" (Codex)")
+        ? rawDescription
+        : `${rawDescription} (Codex)`;
+    return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n\n${body}`;
 }
 // ---------------------------------------------------------------------------
 // runCodexModule — Codex CLI host (opt-in via --codex)

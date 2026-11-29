@@ -566,20 +566,21 @@ export const ANTIGRAVITY_AGENTS_DIR = ".agents/plugins/bkit/agents";
  * `run_command` runs every command in a fresh shell with no persistent `cd`.
  */
 const ANTIGRAVITY_SUBAGENT_PROTOCOL =
-  '- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) and `swarm` (`action: "kill"`) once it reports back (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.\n' +
+  '- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.\n' +
   '- **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.\n';
 
 /**
  * Antigravity command/skill invocation rewrite.
  * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`) ``
  *   so subagents run in fresh isolated conversations instead of inlining into the orchestrator.
- * - Rewrites `` `Skill` tool `` to reading the target plugin skill file
- *   (`.agents/plugins/bkit/skills/<name>/SKILL.md`) via `read_file` / `view_file`.
- * - Resolves `**Subagent:** @name` references to `<agentsDir>/<name>.md` (the prompt file
- *   the spawned `self` subagent reads and follows). Does NOT rewrite body prose or
- *   gate-checklist `@agent` refs.
- * - Rewrites the non-persistent shell cwd clause in `- **Worktrees:**` so rendered skills
- *   do not contradict `run_command`'s fresh-shell semantics.
+ * - Rewrites `` `Skill` tool `` (and `bkit-auto` Step 2 / Gate 2 exit wording) to reading and
+ *   executing the target plugin skill file (`.agents/plugins/bkit/skills/<name>/SKILL.md`)
+ *   in-session via `read_file` / `view_file`.
+ * - Resolves `**Subagent:** @name` and actionable retry `invoke \`@bkit-...\`` references to
+ *   `<agentsDir>/<name>.md`. Does NOT rewrite body prose or gate-checklist `@agent` refs.
+ * - Rewrites stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines,
+ *   `bkit-debug` Step 2, and `bkit-ship` Step 1 sub-step 8 to fresh-shell `run_command`
+ *   guidance.
  * - Injects `ANTIGRAVITY_SUBAGENT_PROTOCOL` into workflows that spawn subagents.
  */
 export function applyAntigravityToolRewrites(
@@ -592,8 +593,16 @@ export function applyAntigravityToolRewrites(
     '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
   );
   result = result.replace(
+    /Invoke the matching phase skill with the `Skill` tool, then exit\./g,
+    "Read and execute the matching phase skill in-session with the `Skill` tool using the arguments in `Route:` below.",
+  );
+  result = result.replace(
     /`Skill` tool/g,
     "`read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`)",
+  );
+  result = result.replace(
+    /^(- \[ \] )Orchestrator exits and the dispatched skill owns the session$/gm,
+    "$1Phase skill read and executed in-session (`.agents/plugins/bkit/skills/<name>/SKILL.md`)",
   );
   // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
   result = result.replace(
@@ -605,6 +614,11 @@ export function applyAntigravityToolRewrites(
     /^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm,
     `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
   );
+  // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists.
+  result = result.replace(
+    /\binvoke `@(bkit-[a-z0-9-]+)`/g,
+    `invoke \`${agentsDir}/$1.md\` (via \`send_message\` to the active subagent or a fresh \`invoke_subagent\` / \`swarm\` spawn)`,
+  );
   result = result.replace(
     /Invoke using `@name`/g,
     `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
@@ -612,6 +626,26 @@ export function applyAntigravityToolRewrites(
   result = result.replace(
     /cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g,
     '`run_command` runs each command in a fresh shell (no persistent `cd`); prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**',
+  );
+  result = result.replace(
+    /Switch into the working directory with `cd "(\{[A-Z_]+\})"`, check it with `pwd`, and use it for every file operation that follows\./g,
+    'Your working directory is `$1`: resolve every file path against `$1`, and prefix every `run_command` call with `cd "$1" && ...` (`run_command` does not persist `cd` across calls).',
+  );
+  result = result.replace(
+    /→ `cd "\{WORKTREE_PATH\}"` → verify with `pwd` → sub-step 2\./g,
+    '→ prefix worktree `run_command` calls with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls) → sub-step 2.',
+  );
+  result = result.replace(
+    /^([ \t]*)(mkdir -p "\{OUTBOX\}" \|\| exit [12]\r?\n[ \t]*"\{BKIT\}" workflows start)/gm,
+    '$1cd "{WORKTREE_PATH}" && $2',
+  );
+  result = result.replace(
+    /^([ \t]*)cd "\{WORKTREE_PATH\}" \|\| exit 1\r?\n[ \t]*("\{BKIT\}")/gm,
+    '$1cd "{WORKTREE_PATH}" && $2',
+  );
+  result = result.replace(
+    /^([ \t]*)("\{BKIT\}" workflows start --workflow=ship\b)/gm,
+    '$1cd "{WORKTREE_PATH}" && $2',
   );
   if (hasAgentTool && !result.includes("- **Subagent spawns:**")) {
     result = result.replace(
@@ -703,6 +737,9 @@ export function applyAntigravitySkill(
     body = content.slice(fmMatch[0].length);
   } else {
     body = content;
+  }
+  if (!description.endsWith(" (Antigravity)")) {
+    description = `${description} (Antigravity)`;
   }
   const rewritten = applyAntigravityToolRewrites(body, agentsDir);
   return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n${rewritten}`;

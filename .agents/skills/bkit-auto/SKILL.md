@@ -1,8 +1,10 @@
 ---
 name: bkit-auto
-description: "Auto — Phase-routed dispatch of any bkit phase"
+description: "Auto — Phase-routed dispatch of any bkit phase (Codex)"
 ---
 <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+
+> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-auto/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-auto/SKILL.md` instead.
 
 # Auto
 

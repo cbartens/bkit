@@ -17,6 +17,8 @@ import {
 import { buildAntigravityModelLookup, parseEffortMap } from "../../render/models";
 import { getBkitDocsRoot } from "../../shared/package-roots";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest";
+import { stampManagedVersion } from "../version-file";
+import { applyCodexSkill } from "./codex";
 import type { ModuleContext } from "./index";
 
 const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
@@ -58,8 +60,99 @@ describe("applyAntigravityWorkflowSkill", () => {
     const wf = '---\ndescription: "Ship Feature"\n---\n\n# Ship\n\nBody.\n';
     const out = applyAntigravityWorkflowSkill(wf, "bkit-ship", DEFAULT_ISSUE_TRACKER);
     expect(out).toMatch(/^---\nname: bkit-ship\n/);
-    expect(out).toContain('description: "Ship Feature"');
+    expect(out).toContain('description: "Ship Feature (Antigravity)"');
     expect(out).toContain("# Ship");
+  });
+
+  it("tags Antigravity and Codex workflow skills distinctly and redirects Antigravity from Codex skills", () => {
+    const wf =
+      '---\ndescription: "Build Feature — Autonomous implementation"\n---\n\n# Build\n\nBody.\n';
+    const agyOut = applyAntigravityWorkflowSkill(wf, "bkit-build", DEFAULT_ISSUE_TRACKER);
+    const codexOut = applyCodexSkill(wf, "bkit-build", DEFAULT_ISSUE_TRACKER);
+
+    expect(agyOut).toContain(
+      'description: "Build Feature — Autonomous implementation (Antigravity)"',
+    );
+    expect(codexOut).toContain('description: "Build Feature — Autonomous implementation (Codex)"');
+
+    expect(
+      applyAntigravityWorkflowSkill(
+        '---\ndescription: "Build Feature (Antigravity)"\n---\n\n# Build\n',
+        "bkit-build",
+        DEFAULT_ISSUE_TRACKER,
+      ),
+    ).toContain('description: "Build Feature (Antigravity)"');
+    expect(
+      applyCodexSkill(
+        '---\ndescription: "Build Feature (Codex)"\n---\n\n# Build\n',
+        "bkit-build",
+        DEFAULT_ISSUE_TRACKER,
+      ),
+    ).toContain('description: "Build Feature (Codex)"');
+    expect(applyCodexSkill("# Bare\n", "bkit-auto", DEFAULT_ISSUE_TRACKER)).toMatch(
+      /^description: "?bkit bkit-auto workflow \(Codex\)"?$/m,
+    );
+
+    const stamped = stampManagedVersion(codexOut, "9.9.9");
+    const parts = stamped.split(/<!-- bkit:managed v9\.9\.9[^\n]*-->\n\n/);
+    expect(parts).toHaveLength(2);
+    const afterMarker = parts[1];
+    const firstBodyLine = afterMarker.split("\n")[0];
+    expect(firstBodyLine).toMatch(/Antigravity/i);
+    expect(firstBodyLine).toContain(".agents/plugins/bkit/skills/bkit-build/SKILL.md");
+    expect(afterMarker.indexOf(".agents/plugins/bkit/skills/bkit-build/SKILL.md")).toBeLessThan(
+      afterMarker.indexOf("# Build"),
+    );
+    expect(codexOut).not.toContain("`view_file`");
+    expect(codexOut).not.toContain("spawn_agent");
+    expect(codexOut).not.toContain("**Subagent spawns:**");
+  });
+
+  it("deduplicates the Antigravity redirect and strips repeated CRLF blank lines in applyCodexSkill", () => {
+    const autoRedirect =
+      "> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-auto/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-auto/SKILL.md` instead.";
+    const buildRedirect =
+      "> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-build/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-build/SKILL.md` instead.";
+
+    const bareFresh = applyCodexSkill("\r\n\r\n\r\n# Bare\r\n", "bkit-auto", DEFAULT_ISSUE_TRACKER);
+    expect(bareFresh.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(bareFresh).toContain(`---\n\n${autoRedirect}\n\n# Bare\r\n`);
+    expect(bareFresh).not.toContain(`${autoRedirect}\n\n\r\n`);
+
+    const bareGuarded = applyCodexSkill(
+      `\r\n\r\n${autoRedirect}\r\n\r\n# Bare\r\n`,
+      "bkit-auto",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(bareGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(bareGuarded).toContain(`---\n\n${autoRedirect}\r\n\r\n# Bare\r\n`);
+    expect(bareGuarded).not.toContain("---\n\n\r\n");
+
+    const fmFresh = applyCodexSkill(
+      '---\r\ndescription: "Build Feature"\r\n---\r\n\r\n\r\n# Build\r\n',
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(fmFresh.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(fmFresh).toContain(`---\n\n${buildRedirect}\n\n# Build\r\n`);
+    expect(fmFresh).not.toContain(`${buildRedirect}\n\n\r\n`);
+
+    const fmGuarded = applyCodexSkill(
+      `---\r\nname: bkit-build\r\ndescription: "Build Feature (Codex)"\r\n---\r\n\r\n\r\n${buildRedirect}\r\n\r\n# Build\r\n`,
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(fmGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(fmGuarded).toContain(`---\n\n${buildRedirect}\r\n\r\n# Build\r\n`);
+    expect(fmGuarded).not.toContain("---\n\n\r\n");
+
+    const lfGuarded = applyCodexSkill(
+      `---\nname: bkit-build\ndescription: "Build Feature (Codex)"\n---\n\n\n${buildRedirect}\n\n# Build\n`,
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(lfGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(lfGuarded).toContain(`---\n\n${buildRedirect}\n\n# Build\n`);
   });
 });
 

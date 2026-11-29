@@ -1,8 +1,10 @@
 ---
 name: bkit-build
-description: "Build Feature — Autonomous implementation"
+description: "Build Feature — Autonomous implementation (Codex)"
 ---
 <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+
+> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-build/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-build/SKILL.md` instead.
 
 # Build Feature (Workflow 3/5)
 

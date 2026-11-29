@@ -1,8 +1,10 @@
 ---
 name: bkit-design
-description: "Design Feature — Autonomous design phase"
+description: "Design Feature — Autonomous design phase (Codex)"
 ---
 <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+
+> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-design/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-design/SKILL.md` instead.
 
 # Design Feature (Workflow 1/5)
 
