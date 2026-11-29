@@ -56,18 +56,8 @@ autoCompactWindow: 300000
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Do not `cp` an existing input.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md`, `docs/technology.md` and `docs/security.md` when present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md`, `docs/technology.md` and `docs/security.md` when present.
    - When the design touches them, check `docs/data-schema.md`, `docs/design.md`, `docs/observability.md` and `docs/deployments.md`.
-   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
-     ```jsonl
-     {
-       "topic": "architecture",
-       "gap": "starter-only",
-       "recommendedPath": "docs/architecture.md",
-       "alternativeEvidence": "Imports between modules.",
-       "action": "Document the module boundaries."
-     }
-     ```
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
 5. Identify the themes, complementary ideas, conflicts and related issues.
    - Layer the risk-premortem mitigations onto the selected approach. They are additive, not a separate approach.
@@ -155,10 +145,6 @@ autoCompactWindow: 300000
 ## Risks & Open Questions
 
 [Unknowns, dependencies and assumptions, as plain bullets. Every open question must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`. A bare question is not acceptable output: a question with no options or recommendation is incomplete, so resolve it or drop it. Initially set to `PENDING`.]
-
-## Documentation Warnings
-
-[`jsonl` records. Omit if empty.]
 ```
 
 Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.

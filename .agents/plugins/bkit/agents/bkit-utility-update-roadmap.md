@@ -54,7 +54,7 @@ tools:
 **Process:**
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
-2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`.
 3. Refresh `docs/roadmap.md` with `bkit roadmap fold` (the main checkout's `node_modules/.bin/bkit`):
    - **If** it fails → **STOP**.
    - Read the refreshed file in full. Its `bkit` block is a list of `FID`s.

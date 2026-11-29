@@ -54,7 +54,7 @@ function payloadPaths(): string[] {
 /**
  * The ten project documents ship as starters under `docs/`. They are the project's documents
  * once copied, so a prompt or rule may name them (and their file names) in a qualified read
- * (applicability, equivalents, warn and continue); `#864 — qualified project document reads`
+ * (applicability, equivalents); `#864 — qualified project document reads`
  * below checks the qualification. Executable and configuration templates stay forbidden.
  */
 const PROJECT_DOC_NAMES: ReadonlySet<string> = new Set(
@@ -253,11 +253,15 @@ describe("#864 — qualified project document reads", () => {
   ];
   const docPaths = DOC_TOPICS.map((t) => `docs/${t}.md`);
 
-  /** True when the paragraph around a doc mention states applicability and warn-and-continue. */
+  /**
+   * True when the paragraph around a doc mention states applicability, either as a condition or
+   * by marking a topic not applicable. A missing, empty or starter-only document is handled by
+   * the `.agents/docs.md` rule, not by each mention.
+   */
   const qualified = (paragraph: string): boolean =>
     /\b(when|if)\b[^.]*\b(present|exists|adopted|applies|applicable|relevant|touch)/i.test(
       paragraph,
-    ) && /warn/i.test(paragraph);
+    ) || /\bnot applicable\b/i.test(paragraph);
 
   function unqualifiedMentions(): string[] {
     return corpus().flatMap(({ file, text }) =>
@@ -279,11 +283,7 @@ describe("#864 — qualified project document reads", () => {
     }
 
     // The qualification rule itself.
-    expect(
-      qualified(
-        "Read `docs/testing.md` when present and the step touches tests; warn and continue if it is missing.",
-      ),
-    ).toBe(true);
+    expect(qualified("Read `docs/testing.md` when present and the step touches tests.")).toBe(true);
     expect(qualified("Read `docs/testing.md` first.")).toBe(false);
 
     const unqualified = unqualifiedMentions();

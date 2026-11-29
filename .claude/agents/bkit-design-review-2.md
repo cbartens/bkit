@@ -53,7 +53,7 @@ autoCompactWindow: 300000
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/observability.md` and `docs/deployments.md` when they are present. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, also `docs/observability.md` and `docs/deployments.md` when they are present.
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
 5. For each major component or flow, enumerate its failure modes:
    - What fails: an upstream dependency, internal logic, resource exhaustion, data corruption or partial state.

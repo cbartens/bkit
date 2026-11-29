@@ -136,6 +136,7 @@ const UNAUDITED_DOC_SECTIONS: Record<string, string> = Object.fromEntries(
       (h) => `deployments.md § ${h}`,
     ),
     ...[
+      "CI lanes",
       "Open questions",
       "Running locally",
       "Stack",

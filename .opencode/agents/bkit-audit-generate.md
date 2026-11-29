@@ -110,19 +110,8 @@ tools:
 4. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`.
    - Check applicable surface documents: `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/deployments.md`, `docs/noise.md` and `docs/setup.md`.
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
-   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
    - Mark an irrelevant topic not applicable, with the reason.
    - Require evidence for secrets, permissions and untrusted input.
-   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
-     ```jsonl
-     {
-       "topic": "testing",
-       "gap": "missing",
-       "recommendedPath": "docs/testing.md",
-       "alternativeEvidence": "CI configuration.",
-       "action": "Document tiers and lanes."
-     }
-     ```
 5. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
    - **If** a section has no content → `None`.
 6. Populate the template sections in template order, without changing the order. Take each section's shape from the template and every rule from this prompt:

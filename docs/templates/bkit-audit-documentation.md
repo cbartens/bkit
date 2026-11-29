@@ -93,18 +93,6 @@ The failure this audit targets is a claim the code has left behind. Examples: a 
   - **Index accuracy:** a present file with no `Project Documents` row, and a row whose file is missing, are findings.
   - **Project content:** compare each file with `.bkit/templates/docs/{topic}.md`. An empty file or one that still matches the starter is a finding. A file that differs is a candidate: read it against the code and name the undercovered topics. Never call a topic covered from a mechanical comparison alone.
   - **Not applicable:** a topic the project does not need (for example `docs/design.md` for a project with no UI) is irrelevant and recorded as not applicable with the reason. Absence, incomplete coverage and an irrelevant topic are three different outcomes; report each one apart.
-  - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never report the surface as clean.
-  - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
-
-    ```jsonl
-    {
-      "topic": "security",
-      "gap": "starter-only",
-      "recommendedPath": "docs/security.md",
-      "alternativeEvidence": "The CI configuration defines token permissions.",
-      "action": "Populate the security document with the project's credential and permission boundaries."
-    }
-    ```
 
   **Done when:** `Catalogue` names every mismatch and every clean check, and `Project Documentation` holds one row per topic: path, state (populated, starter-only, empty, absent or not applicable), index accuracy and evidence.
 
@@ -208,12 +196,6 @@ Within a severity, list destructive steps and contradictions first.
 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
-
-## Documentation Warnings
-
-PENDING
-
-**If** every topic is covered and indexed → write `None`; Step 3's records belong in this section.
 
 ## Report
 

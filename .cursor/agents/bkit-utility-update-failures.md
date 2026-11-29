@@ -51,7 +51,7 @@ tools:
 **Process:**
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
-2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`.
 3. Fold the `docs/failures.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is not `CLOSED`; the engine does the fold, so run `bkit ledgers query --ledger=failures`, follow `nextCursor` until it is null, skip the `CLOSED` rows, and route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report.
 4. For each remaining entry, check in the codebase whether its work is done, never trusting the entry's own claims:
    - For `category` `testing`, the winning row's `updates` is the flake count. Only a landed deterministic fix counts as done, never a recent green run.

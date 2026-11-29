@@ -12,6 +12,7 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - Read only the docs relevant to the current workflow, step or task.
 > - Follow the workflow's reading suggestions first. Assess every topic the step names, regardless of its row or phase mark. Read the recommended document or its indexed equivalent when present.
+> - **If** a recommended project document is missing, empty or still the starter (it opens with `> Starter document.`) → work from what the repository shows. Outside `/bkit-*` workflows, also tell the user which document it is.
 > - The phase columns cover workflows only. Audits and utilities pick docs as the step or task warrants.
 > - Give each doc one row, with its phase columns and a one-line scope.
 > - Write pointers only, and do not duplicate text from the indexed docs.

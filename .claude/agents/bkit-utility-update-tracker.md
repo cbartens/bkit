@@ -60,7 +60,7 @@ autoCompactWindow: 300000
 **Process:**
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
-2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/trackers.md`. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/trackers.md`.
 3. Read repo facts:
    ```bash
    "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" repo info --allow-detached

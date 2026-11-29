@@ -219,8 +219,6 @@ const TOPICS = [
 const TOPIC_PATH = new RegExp(`docs/(?:${TOPICS.join("|")}|components)\\.md`);
 const OUTCOMES = ["added", "retained", "corrected", "not-applicable"] as const;
 const COVERAGE_HEADING = "## Documentation Consultation Coverage";
-const WARNING_HEADING = "## Documentation Warnings";
-const WARNING_FIELDS = ["topic", "gap", "recommendedPath", "alternativeEvidence", "action"];
 
 const readRepo = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
 
@@ -474,18 +472,9 @@ function pathsIn(text: string): string[] {
   return [...text.matchAll(/`(docs\/[^\s`]+\.md)`/g)].map((m) => m[1]!);
 }
 
-/** Prompts and templates that produce a report with documentation gaps. */
-const WARNING_PRODUCERS = [
-  ".bkit/core/prompts/bkit-plan-generate.md",
-  ".bkit/core/prompts/bkit-build-plan-convert.md",
-  ".bkit/core/prompts/bkit-plan-update.md",
-  ".bkit/core/prompts/bkit-audit-generate.md",
-  ".bkit/core/prompts/bkit-design-generate.md",
-  ".bkit/core/prompts/bkit-utility-update-documentation.md",
-  ".bkit/core/prompts/bkit-ship-update-docs.md",
-  ".bkit/core/docs/templates/bkit-audit-documentation.md",
-  ".bkit/core/docs/templates/bkit-audit-adoption.md",
-];
+/** The index rule for a recommended project document that is missing, empty or still the starter. */
+const MISSING_DOC_RULE =
+  "- **If** a recommended project document is missing, empty or still the starter (it opens with `> Starter document.`) → work from what the repository shows. Outside `/bkit-*` workflows, also tell the user which document it is.";
 
 /** Workflows that carry the producers' warnings through their summary or return. */
 const WARNING_CARRIERS = [
@@ -507,18 +496,11 @@ const MAINTENANCE = [
 
 function contractProblems(): string[] {
   const problems: string[] = [];
-  for (const rel of WARNING_PRODUCERS) {
-    const text = readRepo(rel);
-    if (!text.includes(WARNING_HEADING)) problems.push(`${rel}: no "${WARNING_HEADING}" section`);
-    if (!text.includes("```jsonl")) problems.push(`${rel}: no jsonl warning record`);
-    for (const f of WARNING_FIELDS)
-      if (!text.includes(f)) problems.push(`${rel}: warning record lacks field ${f}`);
-    if (!/continue/i.test(text) || !/warn/i.test(text))
-      problems.push(`${rel}: no warn-and-continue behaviour`);
-  }
+  if (!readRepo(".bkit/core/.agents/docs.md").includes(`> ${MISSING_DOC_RULE}`))
+    problems.push(".agents/docs.md: no rule for a missing or starter-only project document");
   const plan = readRepo(".bkit/core/docs/templates/bkit-plan.md");
-  for (const heading of ["## Documentation Consultation", WARNING_HEADING])
-    if (!plan.includes(heading)) problems.push(`bkit-plan.md template: no "${heading}"`);
+  if (!plan.includes("## Documentation Consultation"))
+    problems.push('bkit-plan.md template: no "## Documentation Consultation"');
   for (const rel of WARNING_CARRIERS)
     if (!readRepo(rel).includes("Documentation Warnings"))
       problems.push(`${rel}: does not carry Documentation Warnings`);

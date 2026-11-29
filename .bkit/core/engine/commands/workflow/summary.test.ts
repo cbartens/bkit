@@ -1984,21 +1984,21 @@ describe("buildSummary", () => {
     expect(s.markdown).toContain("- Accepted: log/build-decision-1-1.md: Decision: Accept");
   });
 
-  it("includes the design prompt's warning example in the design summary", () => {
-    const prompt = fs.readFileSync(
-      path.resolve(__dirname, "../../../prompts/bkit-design-generate.md"),
-      "utf8",
-    );
-    const example = /^ +(```jsonl\n[\s\S]*?\n +```)/m.exec(prompt)?.[1];
-    expect(example).toBeDefined();
-    expect(prompt).toMatch(/^## Documentation Warnings$/m);
+  it("includes a design artifact's warning record in the design summary", () => {
+    const record = JSON.stringify({
+      topic: "architecture",
+      gap: "starter-only",
+      recommendedPath: "docs/architecture.md",
+      alternativeEvidence: "The package layout under src/.",
+      action: "Document the module boundaries.",
+    });
     const artifact = "log/design-v1-draft.md";
     const summary = buildSummary(
       input({
         workflow: "design",
         rows: [{ type: "step-done", step: "design-generate", artifacts: [artifact] }],
         read: reader({
-          [artifact]: "## Documentation Warnings\n\n" + example?.replace(/^ +/gm, ""),
+          [artifact]: "## Documentation Warnings\n\n```jsonl\n" + record + "\n```\n",
         }),
       }),
     );
@@ -2252,14 +2252,12 @@ describe("buildSummary", () => {
       path.resolve(__dirname, "../../../docs/templates/bkit-plan.md"),
       "utf8",
     );
-    const filled = template.replace(/(## Documentation Warnings\n\n)\[[^\n]*\]/, "$1None");
-    expect(filled).not.toBe(template);
     const s = buildSummary(
       input({
         rows: [
           { type: "step-done", step: "plan-write", verdict: "PASS", artifacts: ["log/plan.md"] },
         ],
-        read: reader({ "log/plan.md": filled }),
+        read: reader({ "log/plan.md": template }),
       }),
     );
     expect(s.markdown).not.toContain("**security** (starter-only)");

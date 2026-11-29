@@ -55,19 +55,9 @@ tools:
    - **Index accuracy:** compare each `Project Documents` row with the repository. Report a row whose file is missing, a present file with no row, and an equivalent document (an indexed file whose Scope cell reads `Equivalent to docs/{topic}.md`).
    - **Project content:** report a document that is empty or still the shipped starter (compare it with `.bkit/templates/docs/{topic}.md`); an irrelevant topic is not a gap. A document that differs from the starter is a candidate: assess its coverage against the code, and never call it complete from a mechanical check.
    - **Populate** a relevant absent, empty or starter-only document only within the authorized scope and only with facts you verified in the repository; copy the starter from `.bkit/templates/docs/`, fill it in, and add its row to `Project Documents`. **If** the evidence is not there → leave the document alone and report the gap.
-   - **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently. Never report a clean sync while a relevant topic is absent or incomplete.
+   - Never report a clean sync while a relevant topic is absent or incomplete.
 3. Per doc, four passes in order: Sync content (gaps vs implementation) → reorganize structure (dedupe, move misplaced) → compress wording (more token-efficient) → update cross-references (inline `docs/*.md` links).
-4. Record the coverage result:
-   - Write each gap as one JSON object in a fenced `jsonl` block under `## Documentation Warnings`, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action` (all non-empty; `"None available"` when no alternative evidence exists):
-     ```jsonl
-     {
-       "topic": "testing",
-       "gap": "starter-only",
-       "recommendedPath": "docs/testing.md",
-       "alternativeEvidence": "The test runner configuration names the available tiers",
-       "action": "Populate the testing document with the lane graph and tier rules."
-     }
-     ```
+4. Record the coverage result in `Project Documentation Coverage`, one row per topic.
 5. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
 6. Collect setup tips:
    ```bash
@@ -98,10 +88,6 @@ tools:
 ## Project Documentation Coverage
 
 [One row per topic: recommended path, state (populated, starter-only, empty, absent or not-applicable), index accuracy, and evidence. A coverage gap here is never `None`.]
-
-## Documentation Warnings
-
-[The `jsonl` records from step 4. **If** no gaps → omit this section.]
 
 ## Memories
 

@@ -41,7 +41,7 @@ autoCompactWindow: 300000
 **Process:**
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
-2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `docs/testing.md`. **If** the index or a document is missing, empty or still the starter → warn and continue from repository evidence; never skip it silently.
+2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `docs/testing.md`.
 3. Throughout the audit:
    - Read the file behind every search hit before you record a finding.
    - Track your turn budget.
