@@ -114,7 +114,7 @@ Lens: Regression risk — touched surfaces, backwards compatibility, design-cove
 
 ## OUT OF SCOPE
 
-[Plan-expansion suggestions outside the current plan scope, which are not applied to the plan. **If** none → `None`. Initially set to `PENDING`.]
+[Plan-expansion suggestions outside the current plan scope. **If** none → `None`. Initially set to `PENDING`.]
 ```
 
 > ⛔ **STOP** once the plan is reviewed and `Verdict` is set. Do not code or edit the plan.

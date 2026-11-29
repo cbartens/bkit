@@ -2133,6 +2133,15 @@ describe("writerProblem", () => {
     ).toBeUndefined();
   });
 
+  it("accepts a deferral row written by bkit-design-update", () => {
+    expect(
+      writerProblem({
+        kind: "deferral",
+        by: { workflow: "design", subagent: "bkit-design-update", model: "m" },
+      }),
+    ).toBeUndefined();
+  });
+
   it("admits a direct chat (utility) on knowledge rows", () => {
     expect(
       writerProblem({ kind: "knowledge", by: { workflow: "utility", step: "manual" } }),

@@ -191,6 +191,7 @@ export const UNJUSTIFIED_REASON = "unjustified";
  */
 export const DEFERRAL_WRITERS = new Set([
     "bkit-design-generate",
+    "bkit-design-update",
     "bkit-plan-generate",
     "bkit-plan-update",
     "bkit-debug-abort-handover",

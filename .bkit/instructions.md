@@ -907,7 +907,7 @@ Clause section lines:
 ### deferred-work
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-utility-update-deferrals`
+- carry: `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-utility-update-deferrals`
 - refs:
   - `docs/deferrals.jsonl`
   - `.bkit/jsonl.md`
@@ -916,7 +916,7 @@ Clause section lines:
   - applies: `bkit-plan`
 - prompt:
   - specialised: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-ship-update-docs`
-  - applies: `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-utility-update-deferrals`
+  - applies: `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-debug-abort-handover`, `bkit-ship-deferred-sweep`, `bkit-utility-update-deferrals`
 - audit:
   - specialised: `bkit-audit-deferrals`
 - drift:
@@ -3854,7 +3854,7 @@ by `key`, highest `ts` wins → search ONLY winning rows where `status` is {{sta
 - rules: repeatable
 - rule: discovered-bugs
 - tags: deferred-work
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-abort-handover`, `bkit-debug-failure-remediate`, `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-deferred-sweep`; rules
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-abort-handover`, `bkit-debug-failure-remediate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-deferred-sweep`; rules
 
 ```text
 to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
@@ -4428,7 +4428,7 @@ every other gap → `CRITICAL`.
 ### deferral-reason-scope-declared
 
 - prompt: where-used
-- carriers: prompt `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`
+- carriers: prompt `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`
 
 ```text
 **If** `reason` = `scope-declared` → `references` must contain the {{item}} that declares it out of scope. The row itself is not that declaration.
@@ -4441,7 +4441,7 @@ every other gap → `CRITICAL`.
 ### deferral-reason-own-cycle
 
 - prompt: where-used
-- carriers: prompt `bkit-design-generate`, `bkit-plan-generate`, `bkit-plan-update`
+- carriers: prompt `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`
 
 ```text
 **If** `reason` = `own-cycle` → state what makes it plan-sized.
@@ -11791,6 +11791,7 @@ Classify each claim:
 ```text
 **Role:** Senior architect merging design-review critiques into the design, no scope expansion.
 [honest-reporting] **Evidence outranks opinion:** Spike inputs carry measured results, not lenses. Their `DISPROVEN` claims override any finding that assumes otherwise.
+Add the review's path to `references`.
 **If** a spike input is supplied:
 Revise every design element its `Design Impact` names as invalidated, to what the recorded evidence supports.
 Record its `Unsettled` claims as open questions under `Risks & Open Questions`.
@@ -11944,6 +11945,7 @@ A critique may change `DONE WHEN` and `TEST FIRST` only to make them more testab
 [major-changes] Keep each human-confirmation checkbox as you found it. NEVER tick or clear one.
 **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
 Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
+**If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
 Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
 **If** applied findings add or reword questions under `Open Questions & Assumptions` → shape each per **Open questions** above.
 Remove the answered question from `Open Questions & Assumptions`.

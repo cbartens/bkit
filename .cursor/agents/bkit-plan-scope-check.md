@@ -106,7 +106,7 @@ Lens: Scope audit — scope, criteria, verification.
 
 ## OUT OF SCOPE
 
-[Plan-expansion suggestions outside the current plan scope, which are not applied to the plan. **If** none → `None`. Initially set to `PENDING`.]
+[Plan-expansion suggestions outside the current plan scope. **If** none → `None`. Initially set to `PENDING`.]
 ```
 
 > ⛔ **STOP** once the plan's scope is audited and `Verdict` is set. Do not code or edit the plan.

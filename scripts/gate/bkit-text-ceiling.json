@@ -1,7 +1,7 @@
 {
   "prompts": {
-    "ceiling": 79222,
-    "reason": "Carry each rule in the prompts whose steps act on it, and give sibling prompts the same rules (#1113)"
+    "ceiling": 79368,
+    "reason": "1113 wave 8: design-update and plan-update record reviewers' out-of-scope items as deferrals"
   },
   "workflows": {
     "ceiling": 57118,

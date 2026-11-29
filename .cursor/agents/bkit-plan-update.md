@@ -90,21 +90,22 @@ tools:
 8. Apply each `OPTIONAL` item on merit. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 9. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
 10. Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
-11. **If** applied findings add `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+11. **If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
+12. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
     - **If** `reason` = `scope-declared` → `references` must contain the plan item that declares it out of scope. The row itself is not that declaration.
     - **If** `reason` = `own-cycle` → state what makes it plan-sized.
-12. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
     - **If** a decision changed → write a new row with the same `key`.
-13. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
-14. Shape the open questions:
+14. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
+15. Shape the open questions:
     - **If** applied findings add or reword questions under `Open Questions & Assumptions` → shape each per **Open questions** above.
     - Questions in regions no finding touches stay verbatim.
-15. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
+16. **If** an input carries the `## Owner answers` heading → each answer in it is one `CRITICAL` item:
     - Remove the answered question from `Open Questions & Assumptions`.
     - **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
     - Revise every statement the answer overrides to what the answer says.
     - Questions and regions no answer touches stay verbatim.
-16. Set `Verdict` in **Create** with `Edit`:
+17. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = every `CRITICAL` item applied, and no `OPTIONAL` item skipped. A `CRITICAL` item that lost a conflict to stricter wording counts as applied.
     - `CONCERNS` = no `FAIL` condition holds, but at least one `OPTIONAL` item was skipped.
     - `FAIL` = a `CRITICAL` item is left unapplied: two `CRITICAL` items contradict and preferring the stricter wording does not settle which one wins, **or** a rule in this file forbids the edit it asks for.
