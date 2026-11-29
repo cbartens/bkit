@@ -59,13 +59,21 @@ describe("parseAuditReport", () => {
     });
   });
 
-  it("refuses a row with an unknown key, naming its ID", () => {
+  it("reads the key of a row another workflow wrote", () => {
     const text = report(
       row("security-1", "HIGH", "Token logged", "src/a.ts:10", "new"),
-      row("security-2", "LOW", "Verbose error", "src/b.ts:2", "some-other-key"),
+      row("security-2", "LOW", "Verbose error", "src/b.ts:2", "1338-verbose-error"),
     );
+    expect(parseAuditReport(text, "security").findings[1]).toMatchObject({
+      id: "security-2",
+      priorKey: "1338-verbose-error",
+    });
+  });
+
+  it("refuses a row with an empty key, naming its ID", () => {
+    const text = report(row("security-2", "LOW", "Verbose error", "src/b.ts:2", ""));
     expect(() => parseAuditReport(text, "security")).toThrow(/security-2/);
-    expect(() => parseAuditReport(text, "security")).toThrow(/unknown key/);
+    expect(() => parseAuditReport(text, "security")).toThrow(/empty Key/);
   });
 
   it("refuses a row with an empty severity, naming its ID", () => {

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CommandError, runCommand } from "../lib";
 import {
+  EXIT_BAD_REPORT,
   EXIT_ROWS_MISSING,
   EXIT_ROW_REFUSED,
   appendLedgerRows,
@@ -1700,8 +1701,25 @@ describe("bkit ledgers findings", () => {
   const row = (id: string, sev: string, title: string, loc: string, key: string) =>
     `| ${id} | ${sev} | ${title} | ${loc} | seen | fix | ${key} |`;
 
+  const failure = (fields: Record<string, unknown>) =>
+    JSON.stringify({
+      schema: 3,
+      ts: 1792720147039,
+      kind: "failure",
+      repo: "o/r",
+      bkit: { version: "6.2.0" },
+      by: { workflow: "debug", step: "debug-failure-diagnose" },
+      status: "OPEN",
+      ...fields,
+    });
+
   it("prints the totals and the ledger rows from a report", async () => {
     const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "audit-security-old-cipher", summary: "Old cipher", severity: "LOW" })}\n`,
+    );
     put(
       cwd,
       "report.md",
@@ -1751,6 +1769,130 @@ describe("bkit ledgers findings", () => {
     expect(res.json.ids).toEqual([]);
     expect(res.json.totals).toEqual({ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 });
     expect(res.json.ledgerRows).toEqual([]);
+  });
+
+  it("lands a finding on an open row another workflow wrote, keeping that row's fields", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({
+        key: "1338-token-in-request-log",
+        summary: "Token appears in the request log",
+        severity: "MEDIUM",
+        category: "runtime",
+        description: "The auth header is logged whole (src/a.ts:10).",
+        status: "TRIAGED",
+        references: ["1338", "src/a.ts:10"],
+        firstTs: 1792720147000,
+        updates: 2,
+      })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows).toEqual([
+      {
+        kind: "failure",
+        repo: "o/r",
+        key: "1338-token-in-request-log",
+        summary: "Token appears in the request log",
+        severity: "HIGH",
+        category: "runtime",
+        description:
+          "The auth header is logged whole (src/a.ts:10).; audit security finding security-1: Token logged (src/a.ts:10)",
+        status: "TRIAGED",
+        references: ["1338", "src/a.ts:10"],
+      },
+    ]);
+  });
+
+  it("keeps the other row's severity when the audit rates the finding lower", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "1338-token-in-request-log", summary: "Token in log", severity: "HIGH", description: "Logged whole." })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "LOW", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows[0]).toMatchObject({ severity: "HIGH" });
+  });
+
+  it("replaces its own earlier note on another workflow's row, never stacking a second one", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({
+        key: "1338-token-in-request-log",
+        summary: "Token in log",
+        severity: "HIGH",
+        description:
+          "Logged whole.; audit security finding security-4: Token logged (src/a.ts:9); audit testing finding testing-2: No test covers the log (src/a.test.ts:1)",
+      })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows[0].description).toBe(
+      "Logged whole.; audit testing finding testing-2: No test covers the log (src/a.test.ts:1); audit security finding security-1: Token logged (src/a.ts:10)",
+    );
+  });
+
+  it("refuses a Key that names no row of the failures ledger, naming the finding's ID", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "new"),
+        row("security-2", "LOW", "Verbose error", "src/b.ts:2", "some-other-key"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(EXIT_BAD_REPORT);
+    expect(res.err).toContain("security-2");
+    expect(res.err).toContain("names no open row");
+  });
+
+  it("refuses a Key that names a closed row", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "audit-security-old-cipher", summary: "Old cipher", severity: "LOW", status: "CLOSED" })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "LOW", "Old cipher", "src/c.ts:7", "audit-security-old-cipher"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(EXIT_BAD_REPORT);
+    expect(res.err).toContain("security-1");
+    expect(res.err).toContain("names no open row");
   });
 });
 

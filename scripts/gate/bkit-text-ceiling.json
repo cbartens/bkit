@@ -1,6 +1,6 @@
 {
   "prompts": {
-    "ceiling": 79225,
+    "ceiling": 79222,
     "reason": "Carry each rule in the prompts whose steps act on it, and give sibling prompts the same rules (#1113)"
   },
   "workflows": {

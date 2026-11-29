@@ -70,7 +70,13 @@ import {
   type RunContext,
 } from "../lib.js";
 import { CORRECTION_LIMIT, spendCorrection, type CorrectionSpend } from "./counters.js";
-import { auditLedgerRows, auditTotals, ledgerKeys, parseAuditReport } from "./audit-report.js";
+import {
+  auditLedgerRows,
+  auditTotals,
+  checkPriorKeys,
+  ledgerKeys,
+  parseAuditReport,
+} from "./audit-report.js";
 import { FID_PATTERNS } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import {
@@ -1141,11 +1147,11 @@ export const ledgersCommand: CommandSpec = {
         ids: "the report's finding IDs, in table order",
         totals: "findings per severity: CRITICAL, HIGH, MEDIUM, LOW",
         ledgerRows:
-          "one failure ledger payload per finding, ready for `bkit ledgers append`; a finding keeps its prior key, else gets a unique `audit-<slug>-` key",
+          "one failure ledger payload per finding, ready for `bkit ledgers append`; a finding keeps its prior key, else gets a unique `audit-<slug>-` key; a finding on another writer's row keeps that row's fields, with the audit's note in `description` and the more severe `severity`",
       },
       exitCodes: {
         [EXIT_BAD_REPORT]:
-          "the report's Findings table is missing or malformed: a row with no ID, an empty or unknown Severity, an empty Title or an unknown Key",
+          "the report's Findings table is missing or malformed: a row with no ID, an empty or unknown Severity, an empty Title, an empty Key or a Key that names no open row of the failures ledger",
       },
       run: (ctx) => findings(ctx),
     },
@@ -2843,9 +2849,11 @@ function findings(ctx: RunContext): number {
   if (!fs.existsSync(file))
     throw new CommandError(EXIT.USAGE, `--report ${required(ctx, "report")} does not exist`);
   const slug = str(ctx.flags.slug) ?? path.basename(file, ".md").replace(/-\d{8}T\d{6}Z$/, "");
+  const held = ledgerKeys(rootOf(ctx));
   let report;
   try {
     report = parseAuditReport(fs.readFileSync(file, "utf-8"), slug);
+    checkPriorKeys(report, held);
   } catch (e) {
     if (e instanceof CommandError) throw new CommandError(EXIT_BAD_REPORT, e.message);
     throw e;
@@ -2853,7 +2861,7 @@ function findings(ctx: RunContext): number {
   ctx.emit({
     ids: report.findings.map((f) => f.id),
     totals: auditTotals(report.findings),
-    ledgerRows: auditLedgerRows(report, ledgerKeys(rootOf(ctx))),
+    ledgerRows: auditLedgerRows(report, held),
   });
   return EXIT.OK;
 }

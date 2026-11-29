@@ -62,6 +62,8 @@ export interface AuditEntry extends AuditFinding {
 export interface HeldRow {
   summary: string;
   locations: readonly string[];
+  /** The entry's current row, when it was read from the ledger. */
+  row?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -98,19 +100,73 @@ export function auditEntries(
   });
 }
 
-/** One `failure` ledger payload per finding, ready for `bkit ledgers append`. */
+/** The fields `bkit ledgers append` fills itself, so an update row leaves them out. */
+const WRITER_FIELDS = ["schema", "ts", "bkit", "firstTs", "updates", "by"];
+
+/**
+ * The update row for a finding that lands on an entry another writer owns: that entry's row with
+ * this audit's note in its description and the more severe of the two severities. The note replaces
+ * the one an earlier run of the same audit left.
+ */
+function carriedRow(
+  prior: Readonly<Record<string, unknown>>,
+  e: AuditEntry,
+  slug: string,
+): Record<string, unknown> {
+  const rank = (s: unknown) => {
+    const at = AUDIT_SEVERITIES.indexOf(s as AuditSeverity);
+    return at < 0 ? AUDIT_SEVERITIES.length : at;
+  };
+  const mark = `; audit ${slug} finding `;
+  let text = typeof prior["description"] === "string" ? prior["description"] : "";
+  const from = text.indexOf(mark);
+  if (from >= 0) {
+    const next = text.indexOf("; audit ", from + mark.length);
+    text = text.slice(0, from) + (next < 0 ? "" : text.slice(next));
+  }
+  return {
+    ...Object.fromEntries(Object.entries(prior).filter(([k]) => !WRITER_FIELDS.includes(k))),
+    severity: rank(prior["severity"]) <= rank(e.severity) ? prior["severity"] : e.severity,
+    description: `${text || e.title}${mark}${e.id}: ${e.title} (${e.location})`,
+  };
+}
+
+/**
+ * One `failure` ledger payload per finding, ready for `bkit ledgers append`. A finding whose key
+ * names an entry outside this audit's `audit-<slug>-` keys updates that entry and keeps its fields.
+ */
 export function auditLedgerRows(
   result: AuditReport,
   held: ReadonlyMap<string, HeldRow> = new Map(),
 ): Array<Record<string, unknown>> {
-  return auditEntries(result, held).map((e) => ({
-    kind: "failure",
-    key: e.key,
-    summary: e.title,
-    severity: e.severity,
-    description: `${e.title} (${e.location}); audit ${result.slug} finding ${e.id}`,
-    status: "OPEN",
-  }));
+  return auditEntries(result, held).map((e) => {
+    const prior = e.key.startsWith(`audit-${result.slug}-`) ? undefined : held.get(e.key)?.row;
+    if (prior !== undefined) return carriedRow(prior, e, result.slug);
+    return {
+      kind: "failure",
+      key: e.key,
+      summary: e.title,
+      severity: e.severity,
+      description: `${e.title} (${e.location}); audit ${result.slug} finding ${e.id}`,
+      status: "OPEN",
+    };
+  });
+}
+
+/**
+ * Refuses a finding whose `Key` names no open row of the failures ledger, naming the finding's ID.
+ * `held` is the ledger as `ledgerKeys` read it.
+ */
+export function checkPriorKeys(report: AuditReport, held: ReadonlyMap<string, HeldRow>): void {
+  for (const f of report.findings) {
+    if (f.priorKey === undefined) continue;
+    const row = held.get(f.priorKey)?.row;
+    if (row === undefined || row["status"] === "CLOSED")
+      throw new CommandError(
+        EXIT.USAGE,
+        `audit report: ${f.id ?? f.title} has a Key "${f.priorKey}" that names no open row in docs/failures.jsonl; write \`new\` or the \`key\` of an open row`,
+      );
+  }
 }
 
 /** The comment's header fields: the Findings line the report's table totals to. */
@@ -168,8 +224,8 @@ function readTable(text: string): { head: string[]; rows: Record<string, string>
 
 /**
  * The findings the report's `## Findings` table holds. Each row needs an `ID`, a known `Severity`,
- * a `Title`, a `Location` and a `Key` that is `new` or an `audit-<slug>-` key; a refusal names the
- * row's `ID`. A single `None` row is no finding.
+ * a `Title`, a `Location` and a `Key` that is `new` or a ledger key; a refusal names the row's
+ * `ID`. A single `None` row is no finding. `checkPriorKeys` checks each key against the ledger.
  */
 export function parseAuditReport(text: string, slug: string): AuditReport {
   const bad = (why: string) => new CommandError(EXIT.USAGE, `audit report: ${why}`);
@@ -207,9 +263,8 @@ export function parseAuditReport(text: string, slug: string): AuditReport {
         `${id} has a Location "${location}" that is not \`path:line\`; write one \`path:line\``,
       );
     const key = bare(row["Key"]);
-    if (key === "") throw bad(`${id} has an empty Key; write \`new\` or the prior key`);
-    if (key !== "new" && !key.startsWith(`audit-${slug}-`))
-      throw bad(`${id} has an unknown key "${key}"; use \`new\` or an \`audit-${slug}-\` key`);
+    if (key === "")
+      throw bad(`${id} has an empty Key; write \`new\` or the \`key\` of an open row`);
     if (key !== "new") {
       if (priors.has(key)) throw bad(`${id} repeats key ${key}`);
       priors.add(key);
@@ -246,6 +301,7 @@ export function ledgerKeys(cwd: string): Map<string, HeldRow> {
     held.set(r["key"], {
       summary: typeof r["summary"] === "string" ? r["summary"] : "",
       locations,
+      row: r,
     });
   }
   return held;

@@ -11088,7 +11088,7 @@ Tick steps `[x]` only once their `Done when` holds against the repo.
 Do not invent findings for absent surfaces.
 Populate `Findings`, with IDs `{slug}-{n}`.
 Fill `Key` with `new` or the `key` of an open row, so the same problem keeps one ledger row across runs.
-**If** an open row with `key` prefix `audit-{slug}-` names the same problem → `Key` = its `key`.
+**If** an open row names the same problem → `Key` = its `key`.
 Populate `Report` from the steps that feed each section:
 `Suggested Issues`: group `Findings` into issues to create, one row per change landed in one go.
 Group by shared root cause, then module, then fix, never by severity alone.
@@ -11109,7 +11109,7 @@ For each open row with `key` prefix `audit-{slug}-` that no finding matches:
 **If** its surface was checked this run → `CLOSED`.
 **Else** → leave it open.
 Never close rows under other `key` prefixes.
-`description` names `file:line`. `references` = the report path, finding ID, and audited `baseSha`.
+`description` names `file:line`. Add the report path, finding ID and audited `baseSha` to `references`.
 Refine the `Project Instructions` section in place. Never edit the template above `<!-- bkit:end -->`.
 **If** the heading is missing → append `## Project Instructions`.
 Add what the next run needs, keyed by section or step title: exact commands that worked, project paths / surfaces / tools, tool gaps and workarounds.

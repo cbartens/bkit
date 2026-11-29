@@ -20,7 +20,7 @@ import { COMPACT_LEDGERS, compactLedgers } from "../../ledgers/compact.js";
 import { CORRECTION_REJECTED_ROW, CORRECTION_SUCCEEDED_ROW, actionHash, appendHeld, appendLine, correctionScope, ledgerEffect, ledgerIntent, ledgerOperation, ledgerOperationsFile, pendingLedgerIntentsFor, recordLedgerIntent, recordLedgerOperation, statusTimestamp, withTargetLock, writePrepared, } from "../../ledgers/status.js";
 import { CommandError, CorrectionExhausted, EXIT, INVOCATION_FLAG, invocationDir, isIgnoredPath, isSharedBranch, NoWriteRejection, parseJson, UncertainEffect, wholeNumber, } from "../lib.js";
 import { CORRECTION_LIMIT, spendCorrection } from "./counters.js";
-import { auditLedgerRows, auditTotals, ledgerKeys, parseAuditReport } from "./audit-report.js";
+import { auditLedgerRows, auditTotals, checkPriorKeys, ledgerKeys, parseAuditReport, } from "./audit-report.js";
 import { FID_PATTERNS } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import { NO_MARKERS_REASON, outOfScope, parsePlanBlocks, rawSpans, reuseInventory, } from "./plan-blocks.js";
@@ -924,10 +924,10 @@ export const ledgersCommand = {
             output: {
                 ids: "the report's finding IDs, in table order",
                 totals: "findings per severity: CRITICAL, HIGH, MEDIUM, LOW",
-                ledgerRows: "one failure ledger payload per finding, ready for `bkit ledgers append`; a finding keeps its prior key, else gets a unique `audit-<slug>-` key",
+                ledgerRows: "one failure ledger payload per finding, ready for `bkit ledgers append`; a finding keeps its prior key, else gets a unique `audit-<slug>-` key; a finding on another writer's row keeps that row's fields, with the audit's note in `description` and the more severe `severity`",
             },
             exitCodes: {
-                [EXIT_BAD_REPORT]: "the report's Findings table is missing or malformed: a row with no ID, an empty or unknown Severity, an empty Title or an unknown Key",
+                [EXIT_BAD_REPORT]: "the report's Findings table is missing or malformed: a row with no ID, an empty or unknown Severity, an empty Title, an empty Key or a Key that names no open row of the failures ledger",
             },
             run: (ctx) => findings(ctx),
         },
@@ -2322,9 +2322,11 @@ function findings(ctx) {
     if (!fs.existsSync(file))
         throw new CommandError(EXIT.USAGE, `--report ${required(ctx, "report")} does not exist`);
     const slug = str(ctx.flags.slug) ?? path.basename(file, ".md").replace(/-\d{8}T\d{6}Z$/, "");
+    const held = ledgerKeys(rootOf(ctx));
     let report;
     try {
         report = parseAuditReport(fs.readFileSync(file, "utf-8"), slug);
+        checkPriorKeys(report, held);
     }
     catch (e) {
         if (e instanceof CommandError)
@@ -2334,7 +2336,7 @@ function findings(ctx) {
     ctx.emit({
         ids: report.findings.map((f) => f.id),
         totals: auditTotals(report.findings),
-        ledgerRows: auditLedgerRows(report, ledgerKeys(rootOf(ctx))),
+        ledgerRows: auditLedgerRows(report, held),
     });
     return EXIT.OK;
 }
