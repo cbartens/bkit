@@ -1,4 +1,4 @@
-// commands/launch.ts — `bkit cursor` / `bkit opencode` launcher verbs.
+// commands/launch.ts — `bkit cursor` / `bkit opencode` / `bkit antigravity` launcher verbs.
 //
 // Resolves .bkit/.env in the current repo root, merges it over process.env,
 // and exec's the GUI app binary directly so it inherits the per-repo token set.
@@ -10,23 +10,76 @@ import * as path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { parseDotenv } from "../install/cloud-env.js";
 
-export type LaunchApp = "cursor" | "opencode";
+export type LaunchApp = "cursor" | "opencode" | "antigravity";
 
 /**
- * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN env vars.
+ * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN env vars.
  */
 const DEFAULT_BINARY: Record<LaunchApp, string> = {
   cursor: "/Applications/Cursor.app/Contents/MacOS/Cursor",
   opencode: "/Applications/opencode.app/Contents/MacOS/opencode",
+  antigravity: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
 };
 
 const BINARY_OVERRIDE_ENV: Record<LaunchApp, string> = {
   cursor: "BKIT_CURSOR_BIN",
   opencode: "BKIT_OPENCODE_BIN",
+  antigravity: "BKIT_ANTIGRAVITY_BIN",
 };
 
+const BLOCKED_DOTENV_KEYS = new Set<string>([
+  ...Object.values(BINARY_OVERRIDE_ENV),
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "ELECTRON_RUN_AS_NODE",
+  "BASH_ENV",
+  "ENV",
+  "ZDOTDIR",
+  "SHELLOPTS",
+  "PS4",
+  "PROMPT_COMMAND",
+  "GIT_SSH_COMMAND",
+  "GIT_EXTERNAL_DIFF",
+  "GIT_EXEC_PATH",
+  "GIT_ASKPASS",
+  "SSH_ASKPASS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "PERL5OPT",
+  "PERL5LIB",
+  "PERLLIB",
+  "RUBYOPT",
+  "RUBYLIB",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "OPENSSL_CONF",
+  "GCONV_PATH",
+  "XDG_CONFIG_HOME",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "CURL_CA_BUNDLE",
+  "REQUESTS_CA_BUNDLE",
+]);
+
+const BLOCKED_DOTENV_PREFIXES = ["DYLD_", "LD_", "GIT_", "ELECTRON_", "NPM_CONFIG_"] as const;
+
+function isBlockedDotenvKey(key: string): boolean {
+  const upper = key.toUpperCase();
+  return (
+    BLOCKED_DOTENV_KEYS.has(upper) ||
+    BLOCKED_DOTENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
+
 /**
- * Load .bkit/.env from `repoRoot`, merge into `baseEnv`, return merged env.
+ * Load .bkit/.env from `repoRoot`, strip binary-override and runtime-hijack keys,
+ * merge into `baseEnv`, and return merged env.
  * baseEnv wins over file values for keys already set (process.env takes priority;
  * .bkit/.env only fills gaps).
  */
@@ -39,6 +92,7 @@ export function loadBkitEnv(repoRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJ
 
   const merged: NodeJS.ProcessEnv = { ...baseEnv };
   for (const [key, value] of fileVars) {
+    if (isBlockedDotenvKey(key)) continue;
     // process.env wins — only inject if key absent or empty in current env
     const existing = baseEnv[key];
     if (!existing || existing.trim() === "") {
@@ -50,7 +104,7 @@ export function loadBkitEnv(repoRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJ
 
 /**
  * Resolve the binary path for `app`:
- *   1. Override env var (BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN)
+ *   1. Override env var (BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN)
  *   2. Default path
  * Returns the path string if found, or null with a user-visible error message.
  */
@@ -117,14 +171,14 @@ const OPENCODE_SERVER_ADVICE =
  * - Spawns detached so the terminal is not blocked by the GUI app.
  */
 export async function launchApp(app: LaunchApp, cwd: string): Promise<void> {
-  const env = loadBkitEnv(cwd, process.env);
-
-  const resolved = resolveBinaryPath(app, env);
+  const resolved = resolveBinaryPath(app, process.env);
   if ("error" in resolved) {
     console.error(resolved.error);
     process.exit(1);
   }
   const { binPath } = resolved;
+
+  const env = loadBkitEnv(cwd, process.env);
 
   const appRunning = isAlreadyRunning(binPath);
   const serverRunning = app === "opencode" && isOpencodeServerRunning();
@@ -145,8 +199,8 @@ export async function launchApp(app: LaunchApp, cwd: string): Promise<void> {
     );
   }
 
-  // Cursor: pass repo dir so it opens the folder. opencode: no positional needed
-  // (it reads opencode.json from cwd, and cwd is inherited via { cwd } spawn option).
+  // Cursor: pass repo dir so it opens the folder. opencode / antigravity: no positional needed
+  // (cwd is inherited via { cwd } spawn option).
   const args = app === "cursor" ? [cwd] : [];
 
   const child = spawn(binPath, args, {

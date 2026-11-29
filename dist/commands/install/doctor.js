@@ -218,7 +218,7 @@ export async function runDoctor(modules, opencodeProvider) {
     // file but absent or empty in process.env. This happens when the app was launched
     // via Dock/Finder (launchd) rather than from a direnv-active terminal — the env
     // vars never make it into the process. The finding points at `bkit cursor` /
-    // `bkit opencode`.
+    // `bkit opencode` / `bkit antigravity`.
     const bkitEnvPath = path.join(process.cwd(), ".bkit", ".env");
     if (fs.existsSync(bkitEnvPath)) {
         const fileVars = new Map(parseDotenv(fs.readFileSync(bkitEnvPath, "utf-8")));
@@ -237,7 +237,7 @@ export async function runDoctor(modules, opencodeProvider) {
                 `${LOG_PREFIX} inherit the login shell / direnv env):\n` +
                 guiMissing.map((k) => `${LOG_PREFIX}   ${k}`).join("\n") +
                 "\n" +
-                `${LOG_PREFIX} Fix: launch the app via \`bkit cursor\` or \`bkit opencode\` — these\n` +
+                `${LOG_PREFIX} Fix: launch the app via \`bkit cursor\`, \`bkit opencode\` or \`bkit antigravity\` — these\n` +
                 `${LOG_PREFIX} verbs exec the binary directly with .bkit/.env merged in.`);
         }
         else {

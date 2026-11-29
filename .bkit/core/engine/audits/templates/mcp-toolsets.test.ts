@@ -89,3 +89,47 @@ describe("jira tracker render", () => {
     expect(JSON.parse(buildMcpJson(CURSOR_TEMPLATE_MCP_JSON, "jira"))).toEqual(expected);
   });
 });
+
+const CORE_PROVIDERS_MD = path.join(pkgRoot, ".bkit", "core", ".bkit", "providers.md");
+const MIRROR_PROVIDERS_MD = path.join(pkgRoot, ".bkit", "providers.md");
+
+function mcpAsymmetrySection(file: string): string {
+  const content = fs.readFileSync(file, "utf-8");
+  const heading = "### MCP config asymmetry — GitHub tracker";
+  const start = content.indexOf(heading);
+  if (start === -1) return "";
+  const rest = content.slice(start + heading.length);
+  const nextHeading = rest.search(/\n#{2,3}\s/);
+  return nextHeading === -1
+    ? content.slice(start)
+    : content.slice(start, start + heading.length + nextHeading);
+}
+
+describe("antigravity github MCP setup docs", () => {
+  it("antigravity github MCP setup docs guard against empty token, plaintext exposure, and cross-workspace scope", () => {
+    const coreSection = mcpAsymmetrySection(CORE_PROVIDERS_MD);
+    const mirrorSection = mcpAsymmetrySection(MIRROR_PROVIDERS_MD);
+    const sections: Array<[string, string]> = [
+      [".bkit/core/.bkit/providers.md", coreSection],
+      [".bkit/providers.md", mirrorSection],
+    ];
+
+    for (const [label, section] of sections) {
+      expect(section, `${label} missing MCP config asymmetry section`).not.toBe("");
+      expect(section, label).toMatch(/prefer/i);
+      expect(section, label).toMatch(/Marketplace plugin account sign-in/i);
+      expect(section, label).toMatch(/Authorization:\s*Bearer\s*\$\{BKIT_GH_TOKEN:\?/);
+      expect(section, label).not.toMatch(/Authorization:\s*Bearer\s*\$BKIT_GH_TOKEN\b/);
+      expect(section, label).not.toMatch(/Authorization:\s*Bearer\s*\$\{BKIT_GH_TOKEN\}/);
+      expect(section, label).toContain("chmod 600 ~/.gemini/config/mcp_config.json");
+      expect(section, label).toMatch(/\bargv\b/);
+      expect(section, label).toMatch(/plaintext/i);
+      expect(section, label).toMatch(/workspace/i);
+      expect(section, label).toMatch(/untrusted/i);
+      expect(section, label).toMatch(/rotat/i);
+      expect(section, label).toContain("agy mcp remove github");
+    }
+
+    expect(mirrorSection).toBe(coreSection);
+  });
+});

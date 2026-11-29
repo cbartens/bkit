@@ -499,7 +499,8 @@ export const SETUP_TIPS = [
             if (process.platform !== "darwin" || isCloudOrCi())
                 return false;
             const h = hosts(cwd);
-            return (h.has("cursor") || h.has("opencode")) && !exists(cwd, "scripts/launchd");
+            return ((h.has("cursor") || h.has("opencode") || h.has("antigravity")) &&
+                !exists(cwd, "scripts/launchd"));
         },
     },
 ];

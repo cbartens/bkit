@@ -7,6 +7,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  main,
   parseArgs,
   printUsage,
   resolveModules,
@@ -564,6 +565,38 @@ describe("parseArgs — launcher verbs", () => {
     const msg = expectExit(() => parseArgs(["opencode", "--openrouter"]));
     expect(msg).toMatch(/takes no flags/);
   });
+
+  it("routes antigravity verb to launchApp", async () => {
+    expect(CLASSIC_VERBS.has("antigravity")).toBe(true);
+
+    const parsed = parseArgs(["antigravity"]);
+    expect(parsed.verb).toBe("antigravity");
+    expect(parsed.moduleFlags.size).toBe(0);
+
+    const flagMsg = expectExit(() => parseArgs(["antigravity", "--claude"]));
+    expect(flagMsg).toContain("`bkit antigravity` takes no flags");
+
+    const origArgv = process.argv;
+    process.argv = ["node", "cli.js", "antigravity"];
+    vi.stubEnv("BKIT_ANTIGRAVITY_BIN", "/nonexistent/antigravity-bin-xyz");
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((_code) => {
+      throw new Error("process.exit called");
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(main()).rejects.toThrow("process.exit called");
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      const errText = errorSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(errText).toMatch(/antigravity binary not found/i);
+      expect(errText).toContain("/nonexistent/antigravity-bin-xyz");
+      expect(errText).toContain("BKIT_ANTIGRAVITY_BIN");
+    } finally {
+      process.argv = origArgv;
+      vi.unstubAllEnvs();
+      exitSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe("printUsage — launcher verbs in help text", () => {
@@ -603,6 +636,16 @@ describe("printUsage — launcher verbs in help text", () => {
     const output = usage();
     expect(output).toContain("launchd template set");
     expect(output).toContain("`.bkit/templates.md` § Launchd GUI environment");
+  });
+
+  it("documents bkit antigravity, BKIT_ANTIGRAVITY_BIN and native subagent delegation in help text", () => {
+    const output = usage();
+    expect(output).toMatch(/bkit antigravity\s/);
+    expect(output).toContain("BKIT_ANTIGRAVITY_BIN");
+    expect(output).toContain("invoke_subagent");
+    expect(output).toContain("swarm");
+    expect(output).not.toContain("There is no native");
+    expect(output).not.toContain("in-session");
   });
 });
 

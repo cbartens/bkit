@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-11-29T14:09:03Z)_
 _(refreshed 2026-11-29T12:30:39Z)_
 _(refreshed 2026-11-29T12:31:18Z)_
 
@@ -83,6 +84,7 @@ _(refreshed 2026-11-29T12:31:18Z)_
 | 1063-fix-loop-pause | 1063-fix-loop-pause | 1795064387258 |
 | 1117-retire-stale-antigravity | 1117-retire-stale-antigravity | 1795955478002 |
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
+| 1120-add-bkit-antigravity | 1120-add-bkit-antigravity | 1795961343464 |
 | 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |

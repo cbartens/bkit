@@ -86,25 +86,27 @@ A new host needs a row in the table above, a `run<Host>Module` (`.bkit/core/engi
 
 ---
 
-## macOS GUI-isolation — `bkit cursor` / `bkit opencode`
+## macOS GUI-isolation — `bkit cursor` / `bkit opencode` / `bkit antigravity`
 
-**Root cause:** macOS GUI apps (Dock / Finder / Spotlight) run under `launchd`, and they do not inherit the login shell's env. `direnv` exports from `.bkit/.env` stay in the shell. Token placeholders (`${BKIT_GH_TOKEN}` in `.cursor/mcp.json`, `{env:BKIT_OPENCODE_API_KEY}` in `.opencode/opencode.json`) then resolve empty, and MCP auth fails.
+**Root cause:** macOS GUI apps (Dock / Finder / Spotlight) run under `launchd`, and they do not inherit the login shell's env. `direnv` exports from `.bkit/.env` stay in the shell. Token placeholders (`${BKIT_GH_TOKEN}` in `.cursor/mcp.json`, `{env:BKIT_OPENCODE_API_KEY}` in `.opencode/opencode.json`) and subprocess credentials (`BKIT_GH_TOKEN` in Antigravity `run_command` calls and stdio MCP servers) then resolve empty, and CLI or MCP auth fails.
 
 **Shared service env (OpenCode):** `{env:…}` in `.opencode/opencode.json` resolves in OpenCode's background service. That service is machine-global, one per user, and its env is fixed when the service starts. A repo-local direnv `.env` is invisible to it (one repo's `apps/web/.env.local` never reaches another), and the service env is the union of every repo's MCP tokens. To add or rotate a token, source it, then run `opencode service restart`.
 
-**Fix — launcher verbs:** `bkit cursor` / `bkit opencode` exec the app binary with `.bkit/.env` merged into the child env. The fix is dynamic and per-repo, and it keeps no global state.
+**Fix — launcher verbs:** `bkit cursor` / `bkit opencode` / `bkit antigravity` exec the app binary with `.bkit/.env` merged into the child env. The fix is dynamic and per-repo, and it keeps no global state.
 
 ```
-bkit cursor    # /Applications/Cursor.app/Contents/MacOS/Cursor
-bkit opencode  # /Applications/opencode.app/Contents/MacOS/opencode
+bkit cursor       # /Applications/Cursor.app/Contents/MacOS/Cursor
+bkit opencode     # /Applications/opencode.app/Contents/MacOS/opencode
+bkit antigravity  # /Applications/Antigravity.app/Contents/MacOS/Antigravity
 ```
 
-- **Quit first.** A running instance keeps its launch-time env, so the app must be exec'd again.
-- **Binary override:** `BKIT_CURSOR_BIN=<path>` / `BKIT_OPENCODE_BIN=<path>` for non-standard paths.
+- **Quit first.** A running instance keeps its launch-time env, so quit the app (`Cmd+Q`) before re-running the verb.
+- **Binary override:** `BKIT_CURSOR_BIN=<path>` / `BKIT_OPENCODE_BIN=<path>` / `BKIT_ANTIGRAVITY_BIN=<path>` for non-standard paths.
 - **Cursor:** the verb passes the repo `cwd` as a positional argument.
 - **OpenCode:** the verb passes no positional argument, and OpenCode reads `opencode.json` from `cwd`.
+- **Antigravity:** the verb spawns detached with no positional argument and `cwd` inherited, so `run_command` subprocesses and stdio MCP servers inherit `.bkit/.env`.
 
-**`bkit doctor` check:** reports each `.bkit/.env` key that has a non-empty value in the file but is absent from `process.env`, which marks a Dock / Finder session. Its advisory points to `bkit cursor` / `bkit opencode`.
+**`bkit doctor` check:** reports each `.bkit/.env` key that has a non-empty value in the file but is absent from `process.env`, which marks a Dock / Finder session. Its advisory points to `bkit cursor` / `bkit opencode` / `bkit antigravity`.
 
 **launchctl fallback (opt-in, not recommended):** it exposes the key to every app in the login session, not only the intended one, and the key does not persist across reboots. It needs a manual re-run after each restart, and manual rotation and removal, so prefer the launcher verbs.
 
@@ -563,15 +565,29 @@ It is fail-open and never blocks. The log lives in per-user OS temp (`bkit-readg
 
 ### MCP config asymmetry — GitHub tracker
 
-Both hosts use the same `mcpServers` shape, in different files:
+Claude and Cursor use the same `mcpServers` shape in project files, while Antigravity uses user-scoped setup:
 
 <!-- prettier-ignore -->
 | Host | File | Written by |
 | --- | --- | --- |
 | Claude | `.mcp.json` at repo root | `bkit install --tracker=github` writes the `github` entry |
 | Cursor | `.cursor/mcp.json` | `bkit install --tracker=github` writes the same `mcpServers.github` block |
+| Antigravity | `~/.gemini/config/mcp_config.json` (user-scoped) | Not written by `bkit install --antigravity` — prefer Marketplace plugin account sign-in, or register via `agy mcp add` |
 
-Both: `"type": "http"`, `"url": "https://api.githubcopilot.com/mcp/"`, `"headers": { "Authorization": "Bearer ${BKIT_GH_TOKEN}", "X-MCP-Toolsets": "context,issues,pull_requests,repos,users,projects,actions" }`. `${BKIT_GH_TOKEN}` is read at session start, so it must be in the shell (local) or the dashboard env (cloud). See `.bkit/cloud.md` § MCP issue-tracker integration for the full JSON.
+Claude and Cursor: `"type": "http"`, `"url": "https://api.githubcopilot.com/mcp/"`, `"headers": { "Authorization": "Bearer ${BKIT_GH_TOKEN}", "X-MCP-Toolsets": "context,issues,pull_requests,repos,users,projects,actions" }`. `${BKIT_GH_TOKEN}` is read at session start, so it must be in the shell (local) or the dashboard env (cloud). See `.bkit/cloud.md` § MCP issue-tracker integration for the full JSON.
+
+**Antigravity (`bkit install --antigravity` writes no `.agents/plugins/bkit/mcp_config.json`):** Antigravity plugin `mcp_config.json` does not expand OS environment variables (`${BKIT_GH_TOKEN}` in `headers` is sent literally unless declared in `variables`, which starts the plugin disabled until filled in manually), drops `"type": "http"`, and shares one global MCP server namespace. Prefer Marketplace plugin account sign-in over a static PAT where offered. When registering with `agy mcp add` from a `direnv`-loaded shell, guard the token expansion so an unset variable aborts instead of writing an empty `Bearer` header, and restrict `~/.gemini/config/mcp_config.json` to owner-only permissions:
+
+```bash
+agy mcp add \
+  --header "Authorization: Bearer ${BKIT_GH_TOKEN:?}" \
+  --header "X-MCP-Toolsets: context,issues,pull_requests,repos,users,projects,actions" \
+  github https://api.githubcopilot.com/mcp/
+chmod 600 ~/.gemini/config/mcp_config.json
+```
+
+- `agy mcp add --header` exposes `BKIT_GH_TOKEN` transiently in process `argv` and persists the token in plaintext in `~/.gemini/config/mcp_config.json` across every Antigravity workspace, including untrusted repositories.
+- When rotating or revoking `BKIT_GH_TOKEN`, re-run `agy mcp add` with the new token or remove the stored entry with `agy mcp remove github`.
 
 **bkit owns one entry per file.** In `.mcp.json` / `.cursor/mcp.json` bkit owns only `mcpServers.<tracker>`.
 

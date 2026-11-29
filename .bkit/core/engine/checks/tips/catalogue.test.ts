@@ -437,6 +437,24 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("cursor-files").fires(cwd)).toBe(true);
   });
 
+  it("launchd tip fires on antigravity-only install", () => {
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    vi.stubEnv("CI", "");
+    vi.stubEnv("CLAUDE_CODE_REMOTE", "");
+    vi.stubEnv("CURSOR_REMOTE_AGENT", "");
+    const origPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...origPlatform, value: "darwin" });
+    try {
+      expect(tip("launchd").fires(cwd)).toBe(false);
+      write(".agents/plugins/bkit/plugin.json", "{}");
+      expect(tip("launchd").fires(cwd)).toBe(true);
+      write("scripts/launchd/bkit-launchd-env.sh");
+      expect(tip("launchd").fires(cwd)).toBe(false);
+    } finally {
+      Object.defineProperty(process, "platform", origPlatform);
+    }
+  });
+
   it("tmp-prune fires only once a pre-push hook exists without the prune script", () => {
     expect(tip("tmp-prune").fires(cwd)).toBe(false);
     write(".husky/pre-push");

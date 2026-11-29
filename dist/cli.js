@@ -43,6 +43,7 @@ export const CLASSIC_VERBS = new Set([
     "tips",
     "cursor",
     "opencode",
+    "antigravity",
     "help",
 ]);
 // ---------------------------------------------------------------------------
@@ -164,7 +165,7 @@ export function parseArgs(argv) {
         verb = "tips";
         args.shift();
     }
-    else if (firstArg === "cursor" || firstArg === "opencode") {
+    else if (firstArg === "cursor" || firstArg === "opencode" || firstArg === "antigravity") {
         verb = firstArg;
         args.shift();
         // Launcher verbs take no flags — reject any remaining args up-front.
@@ -564,6 +565,16 @@ export const CLASSIC_VERB_HELP = [
         ],
     },
     {
+        verb: "antigravity",
+        args: "",
+        summary: "Launch Google Antigravity with .bkit/.env loaded.",
+        flags: [],
+        detail: [
+            "Same as `bkit cursor` but for the Google Antigravity app.",
+            "Override binary path via BKIT_ANTIGRAVITY_BIN=<path>.",
+        ],
+    },
+    {
         verb: "comply",
         args: "--phase=<phase>",
         summary: "Compliance grader for one workflow phase; appends stats rows. Exits 0.",
@@ -671,9 +682,9 @@ Module flags (composable; symmetric install ↔ uninstall):
                   on one gateway (google). Installs as a workspace PLUGIN at
                   .agents/plugins/bkit/ — plugin.json + skills/bkit-*/SKILL.md (workflow
                   skills) + agents/bkit-*.md (subagent prompts) + hooks.json + hooks/*.cjs,
-                  keeping .agents/ root Codex's. Plus root GEMINI.md. There is no native
-                  subagent tool: the orchestrator loads each prompt with view_file and runs
-                  it in-session.
+                  keeping .agents/ root Codex's. Plus root GEMINI.md. Workflow skills
+                  delegate over .agents/plugins/bkit/agents/bkit-*.md via native
+                  invoke_subagent (TypeName: "self", Workspace: "inherit") and swarm.
 
 Dependency updaters (copy an example and own it):
   .bkit/templates/.github/renovate.json5
@@ -738,16 +749,18 @@ Examples:
   bkit uninstall --claude                     Remove the claude host only (core kept).
   bkit cursor                                 Launch Cursor with .bkit/.env (MCP tokens).
   bkit opencode                               Launch opencode with .bkit/.env (API key).
+  bkit antigravity                            Launch Antigravity with .bkit/.env (MCP/CLI tokens).
 
 macOS GUI-isolation note (launchctl fallback):
-  If you prefer launching via the Dock/Spotlight instead of \`bkit cursor\` / \`bkit opencode\`,
-  make the tokens visible to launchd-launched GUI apps with a one-shot setenv (does NOT
-  survive reboot — must re-run after each restart):
+  If you prefer launching via the Dock/Spotlight instead of \`bkit cursor\` / \`bkit opencode\` /
+  \`bkit antigravity\`, make the tokens visible to launchd-launched GUI apps with a one-shot
+  setenv (does NOT survive reboot — must re-run after each restart):
     launchctl setenv BKIT_GH_TOKEN "$BKIT_GH_TOKEN"
     launchctl setenv BKIT_OPENCODE_API_KEY "$BKIT_OPENCODE_API_KEY"   # etc.
   For a persistent approach that re-reads the tokens file on every change, copy the
   launchd template set (see \`.bkit/templates.md\` § Launchd GUI environment). Rotation
-  then needs no re-bootstrap — prefer \`bkit cursor\` / \`bkit opencode\` for the dynamic model.
+  then needs no re-bootstrap — prefer \`bkit cursor\` / \`bkit opencode\` / \`bkit antigravity\`
+  for the dynamic model.
 
 Docs: https://github.com/cbartens/bkit/blob/main/README.md` + commandsUsage());
 }
@@ -828,7 +841,7 @@ export async function main() {
     // Launcher verbs — exec the GUI app binary with .bkit/.env merged into the env
     // so that MCP token placeholders (BKIT_GH_TOKEN, BKIT_OPENCODE_API_KEY, …) resolve correctly
     // even when launched from the Dock/Finder (macOS GUI-isolation).
-    if (verb === "cursor" || verb === "opencode") {
+    if (verb === "cursor" || verb === "opencode" || verb === "antigravity") {
         await launchApp(verb, process.cwd());
         return;
     }

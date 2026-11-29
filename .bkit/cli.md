@@ -68,6 +68,7 @@ First install, upgrade and uninstall: `.bkit/install.md`. Upgrade prompt to past
 | `bkit status` | — | Current host and provider. Writes nothing. Exits 0. |
 | `bkit cursor` | — | Launch Cursor with .bkit/.env loaded into its environment. |
 | `bkit opencode` | — | Launch the OpenCode desktop app with .bkit/.env loaded. |
+| `bkit antigravity` | — | Launch Google Antigravity with .bkit/.env loaded. |
 | `bkit comply` | `--phase=<phase>` | Compliance grader for one workflow phase; appends stats rows. Exits 0. |
 | `bkit telemetry summary` | `--phase=<workflow>` | One workflow run's metrics against the median of the previous five. Exits 0. |
 | `bkit stats` | — | This repo's stats report, written to .bkit/stats.md. Exits 0. |
