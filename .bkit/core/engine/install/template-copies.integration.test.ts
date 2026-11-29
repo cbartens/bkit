@@ -61,6 +61,12 @@ function copiedTemplates(): string[] {
     .sort();
 }
 
+/** The repo's own `node_modules/.bin`, and a PATH that puts it first. */
+function repoBinOnPath(): { bin: string; PATH: string } {
+  const bin = path.join(path.resolve(getPkgRoot()), "node_modules", ".bin");
+  return { bin, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
+}
+
 beforeEach(() => {
   originalCwd = process.cwd();
   // realpath: process.cwd() reports /private/var on macOS, and install's paths come from it.
@@ -379,8 +385,9 @@ describe("the sample configs do not act as live configs in a consumer", () => {
 
   it("leaves a staged template copy unchanged under plain lint-staged", () => {
     runCore();
-    const repoRoot = path.resolve(getPkgRoot());
-    fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(tmpDir, "node_modules"));
+    // No package manager runs in the scratch project and it has no node_modules: the repo's
+    // own lint-staged runs directly, and its prettier task resolves from the repo's .bin on PATH.
+    const repo = repoBinOnPath();
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
       JSON.stringify({ name: "c", private: true }),
@@ -418,12 +425,13 @@ describe("the sample configs do not act as live configs in a consumer", () => {
     fs.writeFileSync(abs, bytes, "utf-8");
     expect(git("add", "-f", rel).status).toBe(0);
 
-    const run = spawnSync("pnpm", ["lint-staged"], {
+    const run = spawnSync(path.join(repo.bin, "lint-staged"), [], {
       cwd: tmpDir,
       encoding: "utf-8",
       timeout: 90_000,
-      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined },
+      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, PATH: repo.PATH },
     });
+    expect(fs.existsSync(path.join(tmpDir, "node_modules"))).toBe(false);
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
     expect(fs.readFileSync(abs, "utf-8")).toBe(bytes);
   });
