@@ -111,13 +111,74 @@ describe("applyCodexSkill", () => {
     expect(out).toContain('description: "Design Feature — Autonomous design phase"');
   });
 
-  it("keeps the workflow body verbatim — the steps ARE the skill", () => {
+  it("keeps a workflow body with no subagent calls verbatim", () => {
     expect(applyCodexSkill(wf, "bkit-design", "github")).toContain("# Design\n\nSteps.");
+    expect(applyCodexSkill(wf, "bkit-design", "github")).not.toContain("**Subagent spawns:**");
   });
 
   it("supplies frontmatter when the workflow has none", () => {
     const out = applyCodexSkill("# Bare\n", "bkit-x", "github");
     expect(out).toMatch(/^---\nname: bkit-x\ndescription: .+\n---\n/);
+  });
+
+  it("rewrites `Agent` tool calls to `spawn_agent` with fork_turns none and adds protocol rule", () => {
+    const input = [
+      "---",
+      'description: "Build Feature"',
+      "---",
+      "",
+      "**Protocol:** Work through this file exactly as written.",
+      "",
+      "- **Rules file:** Read `.agents/rules.md` → follow all rules.",
+      "- **Order:** Execute steps sequentially unless stated otherwise.",
+      "- **No improv:** Skip no step.",
+      "- **Bounded correction:** Keep identical.",
+      "",
+      "2. Launch these subagents in parallel using `Agent` tool:",
+      "   - **Subagent:** Invoke `@bkit-build-challenge-1` using `Agent` tool:",
+      "- [ ] Subagent invoked (`@bkit-build-challenge-1`, no inline work)",
+      "",
+    ].join("\n");
+    const out = applyCodexSkill(input, "bkit-build", "github");
+    expect(out).not.toContain("`Agent` tool");
+    expect(out).toContain(
+      '2. Launch these subagents in parallel using `spawn_agent` tool (`fork_turns: "none"`):',
+    );
+    expect(out).toContain(
+      '   - **Subagent:** Invoke `@bkit-build-challenge-1` using `spawn_agent` tool (`fork_turns: "none"`):',
+    );
+    expect(out).toContain(
+      '- **Subagent spawns:** Pass `fork_turns: "none"` on every `spawn_agent` call',
+    );
+    expect(out).toContain("`followup_task`");
+    expect(out.indexOf("**Subagent spawns:**")).toBeLessThan(
+      out.indexOf("**Bounded correction:**"),
+    );
+    expect(out).toContain("- [ ] Subagent invoked (`@bkit-build-challenge-1`, no inline work)");
+  });
+
+  it("rewrites every shipped phase workflow that spawns helpers", () => {
+    const src = path.join(REPO_ROOT, ".bkit/core/workflows");
+    const phaseFiles = fs
+      .readdirSync(src)
+      .filter((f) => /^bkit-(?!auto\.md$).+\.md$/.test(f))
+      .sort();
+    expect(phaseFiles).toHaveLength(5);
+    for (const f of phaseFiles) {
+      const name = f.replace(/\.md$/, "");
+      const raw = fs.readFileSync(path.join(src, f), "utf-8");
+      const out = applyCodexSkill(raw, name, "github");
+      expect(out, name).not.toContain("`Agent` tool");
+      expect(out, name).toContain('`spawn_agent` tool (`fork_turns: "none"`)');
+      expect(out, name).toContain("**Subagent spawns:**");
+    }
+  });
+
+  it("leaves bkit-auto free of spawn_agent and Subagent spawns", () => {
+    const raw = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf-8");
+    const out = applyCodexSkill(raw, "bkit-auto", "github");
+    expect(out).not.toContain("spawn_agent");
+    expect(out).not.toContain("**Subagent spawns:**");
   });
 });
 

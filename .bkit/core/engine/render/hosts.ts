@@ -323,6 +323,34 @@ export function applyCodexAgent(
 }
 
 /**
+ * Protocol rule injected into Codex workflow skills that spawn subagents. Codex's
+ * `spawn_agent` tool defaults `fork_turns` to `"all"`, copying the full parent
+ * conversation into every helper and locking the parent's model and reasoning effort.
+ */
+const CODEX_SUBAGENT_PROTOCOL =
+  '- **Subagent spawns:** Pass `fork_turns: "none"` on every `spawn_agent` call, including retries and re-asks. Each subagent gets its inputs from its prompt and the named files, so it needs no parent conversation history. Use `followup_task` when continuing an already-spawned subagent.\n';
+
+/**
+ * Codex workflow skill invocation rewrite. Codex spawns subagents with `spawn_agent`,
+ * whose `fork_turns` argument defaults to `"all"` (inheriting the full parent conversation
+ * and locking the parent's model and reasoning effort). Rewrite every `` `Agent` tool ``
+ * invocation to name `spawn_agent` with `fork_turns: "none"`, and insert the matching
+ * protocol rule into workflows that spawn subagents so retries and re-asks pass it too.
+ * Workflows with no `` `Agent` tool `` calls (e.g. `bkit-auto`) stay untouched.
+ */
+export function applyCodexToolRewrites(content: string): string {
+  if (!/`Agent` tool/.test(content)) return content;
+  let result = content.replace(/`Agent` tool/g, '`spawn_agent` tool (`fork_turns: "none"`)');
+  if (!result.includes("- **Subagent spawns:**")) {
+    result = result.replace(
+      /^(- \*\*No improv:\*\*[^\r\n]*\r?\n)/m,
+      `$1${CODEX_SUBAGENT_PROTOCOL}`,
+    );
+  }
+  return result;
+}
+
+/**
  * Session-prompt anchor prepended to every opencode command body. OpenCode
  * substitutes `$ARGUMENTS` with everything typed after the slash command before
  * the template is sent to the model; this anchor carries the user's input into the

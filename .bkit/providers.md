@@ -52,7 +52,7 @@ A host with a subscription has a pinned provider and a flag that takes no value 
 | Concern | On Codex |
 | --- | --- |
 | Agent files | `.codex/agents/*.toml` (TOML, not markdown). Required: `name`, `description`, `developer_instructions`. Pin + rung: `model`, `model_reasoning_effort`. |
-| Workflows = skills, invoked `$bkit-design` | no project-scoped command surface: custom prompts are `~/.codex/prompts` only, not repo-shared, deprecated for skills (upstream declined repo-scoped prompts). bkit renders `.agents/skills/bkit-<workflow>/SKILL.md`, on Codex's skill path (`$REPO_ROOT/.agents/skills`). This path is Codex's; Antigravity ships its own skills in a plugin (`.agents/plugins/bkit/skills/`). |
+| Workflows = skills, invoked `$bkit-design` | no project-scoped command surface: custom prompts are `~/.codex/prompts` only, not repo-shared, deprecated for skills (upstream declined repo-scoped prompts). bkit renders `.agents/skills/bkit-<workflow>/SKILL.md`, on Codex's skill path (`$REPO_ROOT/.agents/skills`), rewriting subagent invocations to `spawn_agent` with `fork_turns: "none"` (§ Subagent invocation). This path is Codex's; Antigravity ships its own skills in a plugin (`.agents/plugins/bkit/skills/`). |
 | `tools:` not enforced | No per-agent tool allowlist upstream. `sandbox_mode` cannot substitute, because every bkit agent is write-capable, so all would be `workspace-write`. Each agent gets the full built-in tool set regardless of declared `tools:`. GateGuard still gates, as everywhere. |
 
 > **GateGuard needs the `.codex/` layer trusted.** Codex loads project-local hooks only once that layer is trusted. Until then the hook is installed but never fires, so its presence proves nothing. The same holds for `bkit-guardrails.cjs`.
@@ -124,9 +124,16 @@ The persistent variant is a `RunAtLoad` LaunchAgent plist (`~/Library/LaunchAgen
 | Host | Tool name | Prefix | Example |
 | --- | --- | --- | --- |
 | Claude | `Agent` | `@` | `@bkit-build-plan-tasks` invoked via `Agent` tool |
+| Codex | `spawn_agent` (`fork_turns: "none"`) | `@` | `@bkit-build-plan-tasks` invoked via `spawn_agent` tool (`fork_turns: "none"`) |
 | Antigravity | `view_file` (in-session prompt load) | `.agents/plugins/bkit/agents/` | `view_file` `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` |
 | Cursor | `Task` | `/` | `/bkit-build-plan-tasks` invoked via `Task` tool |
 | OpenCode | `/` (slash command) | `/` | `/bkit-build-plan-tasks` invoked via OpenCode slash command |
+
+**Transform (Claude → Codex, workflow skills):**
+
+- Replace literal `` `Agent` tool `` with `` `spawn_agent` tool (`fork_turns: "none"`) ``.
+- Insert a `- **Subagent spawns:**` protocol bullet in every workflow skill that invokes subagents, requiring `fork_turns: "none"` on every `spawn_agent` call (including retries and re-asks) and `followup_task` for continuing an already-spawned subagent. Codex's `spawn_agent` otherwise defaults `fork_turns` to `"all"`, which copies the full parent conversation into every subagent and locks the subagent to the parent's model and reasoning effort.
+- Keep `@<name>` unchanged, and leave workflows with no subagent calls (`bkit-auto`) untouched.
 
 **Transform (Claude → Cursor, command bodies):**
 

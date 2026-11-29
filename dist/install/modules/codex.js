@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeTier2, writeTier2JsonContained, ensureDir } from "../write.js";
 import { managedVersionMarker, stampManagedVersion } from "../version-file.js";
-import { applyCodexAgent, parseFrontmatter } from "../../render/hosts.js";
+import { applyCodexAgent, applyCodexToolRewrites, parseFrontmatter } from "../../render/hosts.js";
 import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
@@ -20,18 +20,19 @@ const CODEX_KEY_DENY_STATUS = "configured to deny, not verified on a real Codex 
  * Convert a workflow orchestrator (`.bkit/core/workflows/*.md`) into a Codex SKILL.md.
  *
  * Codex requires `name` and `description` in the skill frontmatter; the workflows already
- * carry `description`, so `name` is added and the body is kept verbatim (it is the whole
- * point — the workflow steps ARE the skill instructions). Tracker-conditional blocks are
- * resolved first, exactly as for the other hosts' command mirrors.
+ * carry `description`, so `name` is added and `Agent` tool invocations are rewritten to
+ * `spawn_agent` with `fork_turns: "none"` (Codex otherwise defaults `fork_turns` to
+ * `"all"` and copies the parent conversation into every helper). Tracker-conditional
+ * blocks are resolved first, exactly as for the other hosts' command mirrors.
  */
 export function applyCodexSkill(content, skillName, issueTracker) {
     const resolved = substituteWorkflow(content, issueTracker).output;
     const fmMatch = resolved.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);
     if (!fmMatch) {
-        return `---\nname: ${skillName}\ndescription: bkit ${skillName} workflow\n---\n\n${resolved}`;
+        return `---\nname: ${skillName}\ndescription: bkit ${skillName} workflow\n---\n\n${applyCodexToolRewrites(resolved)}`;
     }
     const fmBlock = fmMatch[2];
-    const body = resolved.slice(fmMatch[0].length);
+    const body = applyCodexToolRewrites(resolved.slice(fmMatch[0].length));
     const parsed = parseFrontmatter(fmBlock);
     const description = (parsed.get("description") ?? `bkit ${skillName} workflow`).replace(/^"|"$/g, "");
     return `---\nname: ${skillName}\ndescription: "${description.replace(/"/g, '\\"')}"\n---\n${body}`;
