@@ -1,8 +1,8 @@
 ---
 name: bkit-build-plan-current
 description: Senior reviewer judging whether changes landed since the plan was written leave it executable.
-model: gemini-4-argon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

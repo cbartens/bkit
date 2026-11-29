@@ -104,6 +104,9 @@ const OPENCODE_VARIANT_LEVELS = {
         "minimax-m3.1-flash": ["low", "medium", "high", "xhigh", "max"],
         "glm-5.3-flash": ["low", "high", "max"],
         "gemini-4-argon": ["low", "medium", "high"],
+        "gemini-4-carbon": ["low", "medium", "high"],
+        "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+        "gemini-4-neon": ["low", "medium", "high", "xhigh"],
         "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
         "mimo-v2.6-pro": [],
         "kimi-k3": ["none", "low", "high", "max"],
@@ -113,6 +116,9 @@ const OPENCODE_VARIANT_LEVELS = {
         "minimax-m3.1-flash": ["low", "medium", "high", "xhigh", "max"],
         "glm-5.3-flash": ["low", "high", "max"],
         "gemini-4-argon": ["low", "medium", "high"],
+        "gemini-4-carbon": ["low", "medium", "high"],
+        "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+        "gemini-4-neon": ["low", "medium", "high", "xhigh"],
         "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max"],
         "kimi-k3": ["low", "high", "max"],
     },
@@ -132,9 +138,12 @@ const VARIANT_RANK = ["none", "low", "medium", "high", "xhigh", "max"];
  * "OpenCode" ladder, which raises it to the top rung to close the gap to the bar.
  */
 const OPENCODE_AT_BAR_MODELS = [
+    "claude-fable-5.2",
     "claude-fable-5.1",
+    "gemini-4-neon",
     "gpt-6-astra",
     "claude-opus-5.5",
+    "gemini-4-carbon",
     "gpt-6.1-sol",
     "claude-sonnet-5.5",
 ];
@@ -487,6 +496,10 @@ export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AG
     result = result.replace(/Invoke using `@name`/g, `Invoke using \`view_file\` \`${agentsDir}/name.md\``);
     return result;
 }
+/** Antigravity Google models whose top effort rung is `high` (no `xhigh` or `max`). */
+const ANTIGRAVITY_HIGH_CAP_MODELS = ["gemini-4-argon", "gemini-4-carbon", "gemini-3.8-flash"];
+/** Antigravity Google models whose top effort rung is `xhigh` (no `max`). */
+const ANTIGRAVITY_XHIGH_CAP_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
 /**
  * Convert a Claude-format subagent prompt (`.bkit/core/prompts/*.md`) into an Antigravity
  * prompt (`.agents/plugins/bkit/agents/<name>.md`).
@@ -494,10 +507,11 @@ export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AG
  * Antigravity loads subagent prompts from `.agents/plugins/bkit/agents/` and executes them
  * in-session (the orchestrator loads the file with `view_file`). The frontmatter is rewritten to
  * Antigravity's vocabulary: `name`/`description` preserved, the model pin from the
- * `.bkit/prompts.md` § Models `Google` column (bare `gemini-3.8-*` id), the thinking
- * `effort` remapped through the `Antigravity` column, and the `tools:` block respelled to
- * Antigravity tool names. Claude-only fields (permissionMode, maxTurns, is_background,
- * readonly) are dropped. Hard-fails with non-zero exit if the model lookup is missing.
+ * `.bkit/prompts.md` § Models `Google` column (bare `gemini-4-*` id), the thinking
+ * `effort` remapped through the `Antigravity` column and clamped to the model's top rung,
+ * and the `tools:` block respelled to Antigravity tool names. Claude-only fields
+ * (permissionMode, maxTurns, is_background, readonly) are dropped. Hard-fails with non-zero
+ * exit if the model lookup is missing.
  */
 export function applyAntigravityPrompt(content, modelLookup, effortMap) {
     const subagent = requireSubagentModel(content, modelLookup, "antigravity");
@@ -519,10 +533,16 @@ export function applyAntigravityPrompt(content, modelLookup, effortMap) {
     }
     newFm += `model: ${formatModelPin("antigravity", "google", model)}\n`;
     if (effort && effortMap) {
-        // Same per-model ceiling as opencode's variant: gemini-4-argon stops at `high`, so an
-        // xhigh/max agent must not ask Antigravity for a rung the model does not expose.
+        // Per-model ceiling: carbon/argon/3.8-flash stop at `high`, and neon/hydrogen stop at
+        // `xhigh`, so an agent never asks Antigravity for a rung the pinned model does not expose.
         const mapped = lookupEffort(effortMap, "antigravity", effort);
-        newFm += `effort: ${mapped === "max" && model.includes("gemini-4-argon") ? "high" : mapped}\n`;
+        const clamped = (mapped === "xhigh" || mapped === "max") &&
+            ANTIGRAVITY_HIGH_CAP_MODELS.some((m) => model.includes(m))
+            ? "high"
+            : mapped === "max" && ANTIGRAVITY_XHIGH_CAP_MODELS.some((m) => model.includes(m))
+                ? "xhigh"
+                : mapped;
+        newFm += `effort: ${clamped}\n`;
     }
     newFm += antigravityToolsBlock(toolsBlock);
     newFm += "---\n";

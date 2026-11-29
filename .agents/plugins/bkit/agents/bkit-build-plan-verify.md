@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-verify
 description: Senior verifier checking that plan deliverables actually exist in the codebase.
-model: gemini-4-argon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

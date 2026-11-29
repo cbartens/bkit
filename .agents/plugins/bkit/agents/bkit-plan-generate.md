@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-generate
 description: Senior architect translating design docs into chronological implementation plans.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: high
 tools:
   - view_file

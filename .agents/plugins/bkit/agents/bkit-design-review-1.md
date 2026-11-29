@@ -1,8 +1,8 @@
 ---
 name: bkit-design-review-1
 description: Senior engineer assessing whether designs are buildable with the approved stack.
-model: gemini-4-argon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

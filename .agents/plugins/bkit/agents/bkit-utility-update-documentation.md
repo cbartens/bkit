@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-documentation
 description: Senior tech writer syncing project docs with system state after multiple plans.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: high
 tools:
   - view_file

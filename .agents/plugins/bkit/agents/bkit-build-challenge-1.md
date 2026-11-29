@@ -1,8 +1,8 @@
 ---
 name: bkit-build-challenge-1
 description: Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
-model: gemini-4-argon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

@@ -1,8 +1,8 @@
 ---
 name: bkit-debug-failure-soak
 description: Senior debug engineer soaking unknown-cause runtime failures — one accumulating-context instrument-and-fix step per iteration.
-model: gemini-4-argon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

@@ -1,7 +1,7 @@
 ---
 name: bkit-build-install-skills
 description: Senior technical lead matching feature requirements to relevant installable skills.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: medium
 tools:
   - view_file

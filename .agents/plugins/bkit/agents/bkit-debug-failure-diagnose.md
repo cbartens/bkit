@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-failure-diagnose
 description: Senior debug engineer specialising in CI / runtime failure root-cause analysis.
-model: gemini-4-argon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

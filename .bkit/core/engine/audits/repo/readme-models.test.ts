@@ -112,7 +112,7 @@ function pinned(column: string, tier: string): string[] {
 
 /** Parity board: model name → Long Agentic score, bold and dagger stripped. */
 const boardScores = new Map(
-  tableAfter(PROVIDERS_MD, "### LiveBench 2.0 board — 2026-10-25")
+  tableAfter(PROVIDERS_MD, "### LiveBench 2.0 board — 2026-11-06")
     .slice(1)
     .filter((r) => /^`[^`]+`$/.test(r[0]))
     .map((r) => [unquote(r[0]), r[1].replace(/\*\*/g, "").replace(/\s*†$/, "")]),

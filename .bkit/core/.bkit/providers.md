@@ -703,7 +703,7 @@ Re-pin one provider column at a time. The cells are in `prompts.md` § Models. T
 <!-- prettier-ignore -->
 | Pri | Source | Decides | URL |
 | --- | --- | --- | --- |
-| 1 | LiveBench 2.0 | Pin score — Long Agentic | `https://livebench.ai/data/<YYYYMMDD>/table.csv`, beside it `categories.json` (category → columns + `_overall_weights`), `cost.csv`, `breakdown.json`. Releases `20261014`, `20261025` (latest `20261025`). The v1 path is dead: `raw.githubusercontent.com/LiveBench/new-livebench/…/public/table_<date>.csv` 404s for 2.0 and stops at `2026-06-25` |
+| 1 | LiveBench 2.0 | Pin score — Long Agentic | `https://livebench.ai/data/<YYYYMMDD>/table.csv`, beside it `categories.json` (category → columns + `_overall_weights`), `cost.csv`, `breakdown.json`. Releases `20261014`, `20261025`, `20261106` (latest `20261106`). The v1 path is dead: `raw.githubusercontent.com/LiveBench/new-livebench/…/public/table_<date>.csv` 404s for 2.0 and stops at `2026-06-25` |
 | 1 | AA Intelligence Index | General intelligence | https://artificialanalysis.ai/leaderboards/models |
 | 1 | DeepSWE | Long-horizon repo work — public board only | https://deepswe.datacurve.ai |
 | 1 | LMArena Code Arena — WebDev | Web-dev preference | https://lmarena.ai (Code / WebDev) |
@@ -750,48 +750,55 @@ Re-pin one provider column at a time. The cells are in `prompts.md` § Models. T
 | <= `$0.005` | ~$8 | ~$30 | `deepseek-v4.1-flash-1017` ($0.003) |
 | <= `$0.015` | ~$17 | ~$60 | + `minimax-m3.1-flash` ($0.015) |
 | <= `$0.04` | ~$47 | ~$150 | + `glm-5.3-flash` ($0.03) |
-| <= `$0.10` | ~$105 | ~$240 | + `gemini-4-argon` ($0.10), `gpt-6.1-sol` ($0.10) |
-| <= `$0.20` | ~$200 | ~$500 | + `kimi-k3.1-pro` ($0.20), `kimi-k3` ($0.19) |
+| <= `$0.10` | ~$105 | ~$240 | + `gemini-4-hydrogen` ($0.075), `gemini-4-carbon` ($0.10), `gemini-4-argon` ($0.10), `gpt-6.1-sol` ($0.10) |
+| <= `$0.20` | ~$200 | ~$500 | + `gemini-4-neon` ($0.15), `kimi-k3.1-pro` ($0.20), `kimi-k3` ($0.19) |
 
 `grok-4.7` ($0.50 cache read) fails every row. **No single ceiling binds the column:** the cap is spent as a mix. The `$0.005` row covers most agents, and the `$0.10` row covers as many judges as the remaining cap carries (§ LiveBench 2.0 board, Two presets).
 
-Cache-read prices on the current pins: `deepseek-v4.1-flash` $0.003, `glm-5.3-flash` $0.03 (haiku), `gpt-6.1-sol` and `gemini-4-argon` $0.10 (key gates).
+Cache-read prices on the current pins: `deepseek-v4.1-flash` $0.003, `glm-5.3-flash` $0.03 (haiku), `gpt-6.1-sol`, `gemini-4-carbon` and `gemini-4-argon` $0.10, `gemini-4-neon` $0.15.
 
-### LiveBench 2.0 board — 2026-10-25
+### LiveBench 2.0 board — 2026-11-06
 
-Re-probed `https://livebench.ai/data/20261025/table.csv` + `cost.csv` (§ Selecting pins § Sources). **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
+Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Selecting pins § Sources) on 2026-11-29. **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
 
-**Bars (Claude, 2.0):** opus `claude-opus-5.5` 72.8 · sonnet `claude-sonnet-5.5` 63.4 · haiku `claude-haiku-5.5` 40.0. All three are measured on this release: no bridging, no held-over 5.0 rows.
+**Bars (Claude, 2.0):** opus `claude-opus-5.5` 72.8 · sonnet `claude-sonnet-5.5` 62.5 · haiku `claude-haiku-5.5` 47.9. All three are measured on this release: no bridging, no held-over 5.0 rows.
 
 <!-- prettier-ignore -->
 | Model | Long Agentic (pin) | Coding | Overall | LA $/task | OR endpoints | Pinnable on |
 | --- | --- | --- | --- | --- | --- | --- |
-| `claude-fable-5.1` | **77.9** | 97.7 | 85.7 | $928.31 | — | — (Claude) |
-| `gpt-6-astra` | **77.5** | 93.7 | 85.6 | $690.82 | 7 | or · zen |
-| `claude-opus-5.5` | **72.8** | 96.3 | 85.1 | $684.16 | — | **opus bar** |
-| `gpt-6.1-sol` | **68.7** | 96.0 | 84.1 | $116.78 | 8 | or · zen |
-| `claude-sonnet-5.5` | **63.4** | 94.7 | 80.0 | $630.21 | — | **sonnet bar** |
-| `gemini-4-argon` | **61.2** | 89.7 | 79.3 | $249.15 | 6 | or · zen · go |
-| `muse-wonder-1.0` | **52.6** | 86.2 | 74.2 | $249.07 | — | or · zen |
-| `gpt-6.1-terra` | **48.6** | 94.3 | 77.8 | $116.42 | 4 | or |
-| `grok-4.7` | **46.1** | 84.5 | 70.1 | $337.79 | 5 | or · zen · go |
-| `deepseek-v4.1-flash-1017` | **40.9** | 96.0 | 74.0 | $25.96 | 36 | or · ollama |
-| `claude-haiku-5.5` | **40.0** | 91.4 | 69.8 | $188.84 | — | **haiku bar** |
-| `kimi-k3.1-pro` | **39.1** | 81.8 | 71.3 | $133.67 | 2 | or · go |
-| `mimo-v2.6-pro` | **35.2** | 81.5 | 68.5 | $21.86 | 5 | or · go |
-| `gpt-5.6-terra` | **33.1** | 86.2 | 67.8 | $211.62 | 7 | or |
-| `gpt-6-luna` | **30.9** | 84.5 | 64.6 | $17.42 | 7 | or · zen · go |
-| `qwen3.8-max` | **29.9** | 60.3 | 61.6 | $268.74 | 2 | or · zen · go |
-| `minimax-m3.1-flash` | **28.8** | 83.9 | 66.9 | $19.50 | 12 | or · go · ollama |
-| `grok-4.6` | **28.0** | 89.1 | 67.8 | $184.39 | 6 | or · zen |
-| `kimi-k3` | **26.4** | 59.3 | 64.6 | $323.83 | 30 | or · zen · go · ollama |
-| `muse-spark-1.3` | **25.5** | 90.2 | 63.0 | $160.10 | — | or · zen |
-| `qwen3.8-27b` | **20.6** | 86.8 | 58.4 | $111.08 | — | or |
-| `step-5-preview` | **19.4** | 85.6 | 58.6 | $162.98 | 3 | or · go |
-| `glm-5.3-flash` | **19.0** | 80.6 | 62.1 | $29.32 | 38 | or · zen · go · ollama |
-| `gemini-3.8-flash` | **16.5** | 82.2 | 59.2 | $126.70 | 7 | or · zen |
+| `claude-fable-5.2` | **82.9** | 79.2 | 84.9 | $2896.70 | — | — (Claude) |
+| `gemini-4-neon` | **82.6** | 89.7 | 87.4 | $236.17 | 5 | google · or · zen |
+| `gpt-6-astra` | **74.7** | 87.5 | 84.3 | $911.16 | 7 | or · zen |
+| `claude-fable-5.1` | **74.2** | 89.7 | 84.0 | $1445.29 | — | — (Claude) |
+| `claude-opus-5.5` | **72.8** | 87.1 | 83.4 | $1510.52 | — | **opus bar** |
+| `gemini-4-carbon` | **71.8** | 91.0 | 83.3 | $162.99 | 5 | google · or · zen |
+| `gpt-6.2-astra` | **70.8** | 91.9 | 84.9 | $306.42 | — | — |
+| `gpt-6.1-sol` | **64.7** | 82.1 | 81.2 | $115.59 | 8 | or · zen |
+| `gpt-6.2-sol` | **63.6** | 83.7 | 80.3 | $73.33 | — | — |
+| `claude-sonnet-5.5` | **62.5** | 77.2 | 76.8 | $1257.99 | — | **sonnet bar** |
+| `gemini-4-hydrogen` | **61.8** | 78.5 | 77.0 | $128.74 | 5 | google · or · zen |
+| `gemini-4-argon` | **58.5** | 85.7 | 77.7 | $159.75 | 5 | google · or · zen · go |
+| `gpt-6.1-terra` | **55.3** | 89.2 | 78.6 | $110.63 | 4 | or |
+| `claude-haiku-5.5` | **47.9** | 77.6 | 68.9 | $292.47 | — | **haiku bar** |
+| `muse-spark-1.3` | **47.9** | 84.4 | 68.6 | $202.69 | — | or · zen |
+| `qwen4-max` | **46.6** | 69.8 | 73.1 | $101.31 | — | — |
+| `muse-wonder-1.0` | **46.2** | 74.9 | 70.7 | $295.86 | — | or · zen |
+| `grok-4.7` | **45.3** | 73.1 | 67.9 | $615.73 | 5 | or · zen · go |
+| `deepseek-v4.1-flash-1017` | **38.8** | 80.4 | 70.3 | $25.52 | 36 | or · ollama |
+| `kimi-k3.1-pro` | **38.7** | 67.8 | 68.7 | $109.69 | 2 | or · go |
+| `mimo-v2.6-pro` | **36.4** | 64.5 | 66.1 | $15.96 | 5 | or · go |
+| `kimi-k3` | **36.0** | 53.1 | 65.0 | $318.18 | 30 | or · zen · go · ollama |
+| `qwen3.8-max` | **26.6** | 60.9 | 60.9 | $298.62 | 2 | or · zen · go |
+| `gpt-5.6-terra` | **25.9** | 84.2 | 67.2 | $220.73 | 7 | or |
+| `minimax-m3.1-flash` | **25.7** | 68.8 | 63.7 | $23.38 | 12 | or · go · ollama |
+| `gpt-6-luna` | **24.7** | 70.8 | 60.4 | $12.00 | 7 | or · zen · go |
+| `glm-5.3-flash` | **20.7** | 70.9 | 60.7 | $26.84 | 38 | or · zen · go · ollama |
+| `step-5-preview` | **19.4** | 67.6 | 54.9 | $162.98 | 3 | or · go |
+| `grok-4.6` | **18.7** | 76.7 | 63.5 | $262.32 | 6 | or · zen |
+| `gemini-3.8-flash` | **16.5** | 73.3 | 57.3 | $102.75 | 7 | or · zen |
+| `qwen3.8-27b` | **15.9** | 69.3 | 54.1 | $139.86 | — | or |
 
-**`gpt-6.1-sol` is the only model over the sonnet bar the cap carries.** It pins the four key gates on `openrouter` and `opencode-zen`. `gpt-6-astra` (77.5) bills ~6x sol per task ($690.82) and stays on the `OpenAI`/Codex judges. The Claude rows bill more still.
+**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and is pinned on Google builders alongside `gemini-4-neon` (82.6) on Google judges. `gpt-6-astra` (74.7) bills ~8x sol per task ($911.16) and stays on the `OpenAI`/Codex judges. The Claude rows bill more still.
 
 **One release is a weak signal.** `kimi-k3` read 42.8 on `20261014` and 26.4 on `20261025` for the same category, so a re-pin takes a second release as corroboration unless the gap exceeds the bar's margin. `$` is LiveBench's own direct-vendor basis. A gateway pin is billed at the gateway's price (Zen `deepseek-v4.1-flash` $0.30/$1.20, Go $0.15/$0.60, `gemini-4-argon` $2/$10 on both gateways).
 
@@ -831,14 +838,14 @@ Cache reads run ~0.03x-0.20x of input price. Writes are free except on DeepSeek 
 Cells show pin · score · $/task. Deltas are against that column's target. Key gates (the 4 judges named in `prompts.md` § Models) ride the same board.
 
 <!-- prettier-ignore -->
-| Provider | opus — target 72.8 | sonnet — target 63.4 | haiku — target 40.0 | key gates | Notes |
+| Provider | opus — target 72.8 | sonnet — target 62.5 | haiku — target 47.9 | key gates | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `claude` | `claude-opus-5-5` 72.8 — the bar | `claude-sonnet-5-5` 63.4 — the bar | `claude-haiku-5-5` 40.0 — the bar | (opus) | Pins are 5.5 ($4/$20 opus, $2/$10 sonnet, $0.10/$0.50 haiku, 1M context). Targets are the 5.5 scores on the 2.0 board: `claude-opus-5-5` **72.8**, `claude-sonnet-5-5` **63.4**, `claude-haiku-5-5` **40.0**. |
-| `openrouter` | `deepseek/deepseek-v4.1-flash-1017` 40.9 · $25.96 (-31.9) | same (-22.5) | `z-ai/glm-5.3-flash` 19.0 · $29.32 (-21.0) | `openai/gpt-6.1-sol` 68.7 · $116.78 (-4.1) | Aggregator; broad catalog to re-pin from. Opus+sonnet collapse on V4.1 Flash (the 40.9 workhorse sits 31.9 under the 72.8 opus bar). **Dated `1017` snapshot pinned** — the undated alias is frozen on the 2026-09-10 snapshot and does not float. Haiku = GLM-5.3 Flash — 21.0 under the bar and dearer per task than V4.1 Flash ($29.32 vs $25.96); no agent runs the haiku tier. Key gates = GPT-6.1 Sol, the only model over the sonnet bar the cap carries (§ Budget band). V4.1 Flash and GLM-5.3 Flash auto-cache. |
+| `claude` | `claude-opus-5-5` 72.8 — the bar | `claude-sonnet-5-5` 62.5 — the bar | `claude-haiku-5-5` 47.9 — the bar | (opus) | Pins are 5.5 ($4/$20 opus, $2/$10 sonnet, $0.10/$0.50 haiku, 1M context). Targets are the 5.5 scores on the 2026-11-06 2.0 board: `claude-opus-5-5` **72.8**, `claude-sonnet-5-5` **62.5**, `claude-haiku-5-5` **47.9**. |
+| `openrouter` | `deepseek/deepseek-v4.1-flash-1017` 38.8 · $25.52 (-34.0) | same (-23.7) | `z-ai/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `openai/gpt-6.1-sol` 64.7 · $115.59 (-8.1) | Aggregator; broad catalog to re-pin from. Opus+sonnet collapse on V4.1 Flash (the 38.8 workhorse sits 34.0 under the 72.8 opus bar). **Dated `1017` snapshot pinned** — the undated alias is frozen on the 2026-09-10 snapshot and does not float. Haiku = GLM-5.3 Flash — 27.2 under the bar and dearer per task than V4.1 Flash ($26.84 vs $25.52); no agent runs the haiku tier. Key gates = GPT-6.1 Sol (§ Budget band). V4.1 Flash and GLM-5.3 Flash auto-cache. |
 | `cursor` | `cursor-grok-4.5-high` **n/m** | `composer-2.5` **n/m** | `composer-2.5` **n/m** | (opus) | Ceiling is grok-4.5 — no Cursor model reaches the opus target, which is the correct outcome, not a gap. `composer-2.5` is the one unresolved cell in the matrix: vendor-claimed ~ Opus 4.7, never on LiveBench. Probe or override before relying on it for sonnet-tier work. Haiku stays `composer-2.5` too, because `cursor-grok-4.5-high` costs about 8x as much and neither is measured on 2.0. |
-| `ollama` (cloud) | `deepseek-v4.1-flash:1017` 40.9 · $25.96 (-31.9) | same (-22.5) | `deepseek-v4.1-flash:1017` 40.9 · $25.96 (+0.9) | `deepseek-v4.1-flash:1017` 40.9 · $25.96 (-31.9) | **Whole column needs a paid Ollama plan.** **No model variants** — the ollama provider builds catalog entries with none, so bkit omits `variant:` on this column (2.0 would reject it); agents run at OpenCode's default reasoning. Every tier and the key gates collapse on V4.1 Flash (the 40.9 workhorse sits 31.9 under the 72.8 opus bar) — nothing stronger in the catalog. The free `qwen3.5:397b` / `gpt-oss:20b` are unmeasured — free-tier users re-pin in `prompts.md` § Model Overrides and accept unverified quality. |
-| `opencode-zen` | `opencode/deepseek-v4.1-flash` **n/m** | same | `opencode/glm-5.3-flash` 19.0 · $29.32 (-21.0) | `opencode/gpt-6.1-sol` 68.7 · $116.78 (-4.1) | Opus+sonnet skip `kimi-k2.7-code` (unmeasured on 2.0): OpenCode 2.0 hard-errors on a `variant:` the model does not expose, and `kimi-k2.7-code` exposes none. The undated V4.1 Flash slug is the 2026-09-10 snapshot (models.dev `release_date`), not the `1017` refresh the 40.9 board row measures. It carries variants (`low/high/max`); **Zen bills it at $0.30/$1.20**. Haiku = GLM-5.3 Flash. Key gates = GPT-6.1 Sol. Existence-validated via models.dev. |
-| `opencode-go` | `opencode-go/deepseek-v4.1-flash` **n/m** | same | `opencode-go/deepseek-v4.1-flash` **n/m** | `opencode-go/gemini-4-argon` 61.2 · $249.15 (-11.6) | Budget open-weight plan. V4.1 Flash is the undated 2026-09-10 snapshot, as on Zen. Key gates = Gemini 4 Argon — Go serves no GPT-6.1 Sol; Argon is its strongest model under the cap. `minimax-m3`/`qwen3.7-plus` are not pinned: neither is measured on the 2.0 board. Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions". |
+| `ollama` (cloud) | `deepseek-v4.1-flash:1017` 38.8 · $25.52 (-34.0) | same (-23.7) | `deepseek-v4.1-flash:1017` 38.8 · $25.52 (-9.1) | `deepseek-v4.1-flash:1017` 38.8 · $25.52 (-34.0) | **Whole column needs a paid Ollama plan.** **No model variants** — the ollama provider builds catalog entries with none, so bkit omits `variant:` on this column (2.0 would reject it); agents run at OpenCode's default reasoning. Every tier and the key gates collapse on V4.1 Flash (the 38.8 workhorse sits 34.0 under the 72.8 opus bar) — nothing stronger in the catalog. The free `qwen3.5:397b` / `gpt-oss:20b` are unmeasured — free-tier users re-pin in `prompts.md` § Model Overrides and accept unverified quality. |
+| `opencode-zen` | `opencode/deepseek-v4.1-flash` **n/m** | same | `opencode/glm-5.3-flash` 20.7 · $26.84 (-27.2) | `opencode/gpt-6.1-sol` 64.7 · $115.59 (-8.1) | Opus+sonnet skip `kimi-k2.7-code` (unmeasured on 2.0): OpenCode 2.0 hard-errors on a `variant:` the model does not expose, and `kimi-k2.7-code` exposes none. The undated V4.1 Flash slug is the 2026-09-10 snapshot (models.dev `release_date`), not the `1017` refresh the 38.8 board row measures. It carries variants (`low/high/max`); **Zen bills it at $0.30/$1.20**. Haiku = GLM-5.3 Flash. Key gates = GPT-6.1 Sol. Existence-validated via models.dev. |
+| `opencode-go` | `opencode-go/deepseek-v4.1-flash` **n/m** | same | `opencode-go/deepseek-v4.1-flash` **n/m** | `opencode-go/gemini-4-argon` 58.5 · $159.75 (-14.3) | Budget open-weight plan. V4.1 Flash is the undated 2026-09-10 snapshot, as on Zen. Key gates = Gemini 4 Argon — Go serves no GPT-6.1 Sol or newer Gemini 4 (checked 2026-11-29); Argon is its strongest model under the cap. `minimax-m3`/`qwen3.7-plus` are not pinned: neither is measured on the 2.0 board. Prefer pins inside the Go 5h window. DeepSeek models need the workspace privacy setting on "Global regions". |
 
 **n/m** = not measured on LiveBench (see the unmeasured list above). The cell is a catalog / constraint choice, not a scored one.
 

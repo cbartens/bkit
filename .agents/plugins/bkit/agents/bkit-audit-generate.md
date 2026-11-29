@@ -1,7 +1,7 @@
 ---
 name: bkit-audit-generate
 description: Senior auditor running one audit template into a report.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: high
 tools:
   - view_file

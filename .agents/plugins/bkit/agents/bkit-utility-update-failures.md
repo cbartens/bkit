@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-failures
 description: Senior editor closing failures the codebase has already resolved.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: medium
 tools:
   - view_file

@@ -1,8 +1,8 @@
 ---
 name: bkit-build-challenge-2
 description: Veteran security researcher probing diffs for auth holes, exploits and data exposure.
-model: gemini-4-argon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

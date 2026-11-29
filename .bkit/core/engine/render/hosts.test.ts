@@ -800,7 +800,7 @@ describe("applyAntigravityPrompt", () => {
     expect(result).not.toContain("maxTurns:");
   });
 
-  it("maps effort through the Antigravity column — xhigh and max ceiling at max", () => {
+  it("maps effort through the Antigravity column — xhigh and max ceiling at xhigh", () => {
     const eff = (e: string) =>
       applyAntigravityPrompt(
         `---\nname: build-plan\ndescription: d\neffort: ${e}\n---\nBody.\n`,
@@ -810,8 +810,8 @@ describe("applyAntigravityPrompt", () => {
     expect(eff("low")).toBe("low");
     expect(eff("medium")).toBe("medium");
     expect(eff("high")).toBe("high");
-    expect(eff("xhigh")).toBe("max");
-    expect(eff("max")).toBe("max");
+    expect(eff("xhigh")).toBe("xhigh");
+    expect(eff("max")).toBe("xhigh");
   });
 
   it("exits non-zero when the Google model lookup is missing", () => {
@@ -958,6 +958,9 @@ describe("autoCompactWindow — Claude-only per-agent compaction window", () => 
 describe("clampOpencodeVariant — the variant a model actually exposes on its gateway", () => {
   it("clamps max down to the model's top rung", () => {
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-argon", "max")).toBe("high");
+    expect(clampOpencodeVariant("openrouter", "google/gemini-4-carbon", "max")).toBe("high");
+    expect(clampOpencodeVariant("openrouter", "google/gemini-4-neon", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("opencode-zen", "gemini-4-hydrogen", "max")).toBe("xhigh");
     expect(clampOpencodeVariant("openrouter", "z-ai/glm-5.3-flash", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "xiaomi/mimo-v2.6-pro-ultraspeed", "max")).toBeNull();
   });
@@ -1037,20 +1040,43 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
 });
 
 describe("applyAntigravityPrompt — effort beyond the model's ceiling", () => {
-  it("clamps max to high on gemini-4-argon and leaves other models alone", () => {
+  it("clamps each Gemini model to its top effort rung and leaves unlisted models alone", () => {
     const map = new Map([
       ["medium", "medium"],
       ["high", "high"],
+      ["xhigh", "xhigh"],
       ["max", "max"],
     ]);
     const effortMap = new Map([["Antigravity", map]]);
     const lookup = new Map([
-      ["a", "gemini-4-argon"],
-      ["b", "some-other-model"],
+      ["argon", "gemini-4-argon"],
+      ["carbon", "gemini-4-carbon"],
+      ["neon", "gemini-4-neon"],
+      ["hydrogen", "gemini-4-hydrogen"],
+      ["other", "some-other-model"],
     ]);
-    const prompt = (name: string) =>
-      `---\nname: ${name}\ndescription: x\neffort: max\ntools: Read\n---\n\nBody.\n`;
-    expect(applyAntigravityPrompt(prompt("a"), lookup, effortMap)).toContain("effort: high\n");
-    expect(applyAntigravityPrompt(prompt("b"), lookup, effortMap)).toContain("effort: max\n");
+    const prompt = (name: string, eff: string) =>
+      `---\nname: ${name}\ndescription: x\neffort: ${eff}\ntools: Read\n---\n\nBody.\n`;
+    expect(applyAntigravityPrompt(prompt("argon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("carbon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("carbon", "max"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("neon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("neon", "max"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("hydrogen", "max"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("other", "max"), lookup, effortMap)).toContain(
+      "effort: max\n",
+    );
   });
 });

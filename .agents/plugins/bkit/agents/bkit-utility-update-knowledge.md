@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-knowledge
 description: Senior editor correcting gotchas the docs or codebase have since contradicted.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: medium
 tools:
   - view_file

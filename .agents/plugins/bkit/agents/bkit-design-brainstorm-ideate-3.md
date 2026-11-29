@@ -1,7 +1,7 @@
 ---
 name: bkit-design-brainstorm-ideate-3
 description: Senior architect proposing 2-3 risk-tested design approaches with explicit trade-offs.
-model: gemini-4-argon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

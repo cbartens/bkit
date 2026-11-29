@@ -68,14 +68,21 @@ describe("renderAntigravityAgentsSkills", () => {
     const ctx = makeCtx();
     renderAntigravityAgentsSkills(ctx);
 
-    // Subagent prompt mirror inside the plugin.
+    // Subagent prompt mirror inside the plugin: builder pins carbon, judge pins neon at xhigh.
     const prompt = path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, "bkit-build-plan-tasks.md");
     expect(fs.existsSync(prompt)).toBe(true);
     const promptBody = fs.readFileSync(prompt, "utf-8");
     expect(promptBody).toContain("name: bkit-build-plan-tasks");
-    expect(promptBody).toMatch(/^model: gemini-4-argon$/m);
+    expect(promptBody).toMatch(/^model: gemini-4-carbon$/m);
+    expect(promptBody).toMatch(/^effort: medium$/m);
     expect(promptBody).toContain("- view_file");
     expect(promptBody).toContain("bkit:managed v9.9.9");
+
+    const judgePrompt = path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, "bkit-design-review-1.md");
+    expect(fs.existsSync(judgePrompt)).toBe(true);
+    const judgeBody = fs.readFileSync(judgePrompt, "utf-8");
+    expect(judgeBody).toMatch(/^model: gemini-4-neon$/m);
+    expect(judgeBody).toMatch(/^effort: xhigh$/m);
 
     // Workflow skill inside the plugin.
     const skill = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR, "bkit-build", "SKILL.md");

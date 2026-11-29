@@ -1,7 +1,7 @@
 ---
 name: bkit-design-update
 description: Senior architect merging design-review critiques into the design, no scope expansion.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: high
 tools:
   - view_file

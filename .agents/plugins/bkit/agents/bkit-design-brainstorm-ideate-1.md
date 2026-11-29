@@ -1,7 +1,7 @@
 ---
 name: bkit-design-brainstorm-ideate-1
 description: Senior architect proposing 2-3 pragmatic design approaches with explicit trade-offs.
-model: gemini-4-argon
+model: gemini-4-carbon
 effort: high
 tools:
   - view_file
