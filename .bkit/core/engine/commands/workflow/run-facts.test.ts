@@ -12,6 +12,7 @@ import { appendLedgerRows } from "./ledgers";
 import { readStatusEvents } from "./status";
 import {
   agentContextBlock,
+  antigravityTranscripts,
   buildBlock,
   chatFingerprint,
   ciEntry,
@@ -902,6 +903,271 @@ describe("agentContextBlock", () => {
       validate({ ...row, context: { host: "claude-code", byAgent: { x: { peak: "1" } } } }).ok,
     ).toBe(false);
   });
+
+  it("hostChat identifies antigravity conversation from ANTIGRAVITY_CONVERSATION_ID", () => {
+    const OTHER = "0a0b0c0d-1111-2222-3333-444455556666";
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
+      platform: "antigravity",
+      id: SID,
+    });
+    expect(hostChat({ CLAUDE_CODE_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
+      platform: "antigravity",
+      id: SID,
+    });
+    expect(hostChat({ CLAUDE_CODE_SESSION_ID: OTHER, ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
+      platform: "claude-code",
+      id: OTHER,
+    });
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: "../x", ANTIGRAVITY_CONVERSATION_ID: SID }),
+    ).toBeUndefined();
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "../etc" })).toBeUndefined();
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "" })).toBeUndefined();
+  });
+
+  const plannerTurn = (ms: number, input: number, cacheRead: number, output = 7) =>
+    JSON.stringify({
+      type: "PLANNER_RESPONSE",
+      created_at: iso(ms),
+      input_tokens: input,
+      cache_read_tokens: cacheRead,
+      output_tokens: output,
+    });
+  const antigravityDir = (conversations: Array<{ id: string; lines: string[] }>) => {
+    const dir = tmp();
+    for (const c of conversations) {
+      const logDir = path.join(dir, "brain", c.id, ".system_generated", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.writeFileSync(path.join(logDir, "transcript.jsonl"), c.lines.join("\n") + "\n");
+    }
+    return dir;
+  };
+  const antigravitySrc = (conversationId: string | undefined, appDataDir: string) => ({
+    sessionId: undefined,
+    claudeDir: path.join(appDataDir, ".claude"),
+    conversationId,
+    appDataDir,
+  });
+
+  it("agentContextBlock reads peak tokens from antigravity 2.0 transcript.jsonl", () => {
+    const OTHER = "0a0b0c0d-1111-2222-3333-444455556666";
+    const dir = antigravityDir([
+      {
+        id: SID,
+        lines: [
+          plannerTurn(T0 - 1000, 500_000, 0),
+          "{not json",
+          JSON.stringify({
+            type: "GENERIC",
+            created_at: iso(T0 + 500),
+            input_tokens: 999_999,
+            cache_read_tokens: 999_999,
+          }),
+          plannerTurn(T0 + 1000, 17_094, 0, 400),
+          plannerTurn(T0 + 2000, 27_016, 17_095, 600),
+          plannerTurn(T0 + 120_000, 500_000, 0),
+        ],
+      },
+      {
+        id: OTHER,
+        lines: [plannerTurn(T0 + 3000, 50_000, 500, 50)],
+      },
+    ]);
+    const context = agentContextBlock(T0, T0 + 60_000, antigravitySrc(SID, dir));
+    expect(context).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 44_111, runs: 1 } },
+    });
+    expect(
+      agentContextBlock(T0, T0 + 60_000, antigravitySrc(SID, dir), [
+        chatFingerprint("antigravity", OTHER),
+      ]),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 50_500, runs: 2 } },
+    });
+    expect(
+      agentContextBlock(T0, T0 + 60_000, antigravitySrc(undefined, dir), [
+        chatFingerprint("antigravity", OTHER),
+      ]),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 50_500, runs: 1 } },
+    });
+    const row = {
+      schema: SCHEMA,
+      ts: T0,
+      kind: "outcome",
+      repo: "o/r",
+      bkit: { version: "1.0.0" },
+      by: { workflow: "build", step: "build-close-workflow" },
+      run: { parentSha: "a".repeat(40) },
+      time: null,
+      ending: "done",
+      ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      context,
+    };
+    expect(validate(row)).toEqual({ ok: true });
+    expect(
+      agentContextBlock(T0, T0 + 60_000, antigravitySrc(SID, path.join(dir, "missing"))),
+    ).toBeUndefined();
+    expect(agentContextBlock(T0, T0 + 60_000, antigravitySrc("../etc", dir))).toBeUndefined();
+    expect(agentContextBlock(T0, T0 + 60_000, antigravitySrc(undefined, dir))).toBeUndefined();
+    const outOfWindow = antigravityDir([
+      { id: SID, lines: ["{corrupt", plannerTurn(T0 - 5000, 100, 50)] },
+    ]);
+    expect(agentContextBlock(T0, T0 + 60_000, antigravitySrc(SID, outOfWindow))).toBeUndefined();
+  });
+  it("antigravity transcripts handle partial fields, missing files and invalid brain entries", () => {
+    const dir = antigravityDir([
+      {
+        id: SID,
+        lines: [
+          "",
+          "null",
+          JSON.stringify({ type: "PLANNER_RESPONSE", created_at: "not-a-date", input_tokens: 99 }),
+          JSON.stringify({ type: "PLANNER_RESPONSE", created_at: iso(T0 + 100), input_tokens: 42 }),
+        ],
+      },
+    ]);
+    fs.mkdirSync(path.join(dir, "brain", ".invalid"), { recursive: true });
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        antigravityTranscripts(
+          { ANTIGRAVITY_CONVERSATION_ID: SID, ANTIGRAVITY_APP_DATA_DIR: dir },
+          "/home/u",
+        ),
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 42, runs: 1 } },
+    });
+    const emptyBrain = tmp();
+    fs.mkdirSync(path.join(emptyBrain, "brain", SID), { recursive: true });
+    expect(
+      agentContextBlock(T0, T0 + 60_000, { conversationId: SID, appDataDir: emptyBrain }),
+    ).toBeUndefined();
+    expect(
+      agentContextBlock(T0, T0 + 60_000, { conversationId: SID, appDataDir: "" }),
+    ).toBeUndefined();
+  });
+
+  it("agentContextBlock falls back to recorded session rows on cross-host close when closing host has no calls", () => {
+    const AGY_CHAT = "0a0b0c0d-1111-2222-3333-444455556666";
+    const CLAUDE_CHAT = "1a1b1c1d-1111-2222-3333-444455556666";
+    const UNLISTED = "2a2b2c2d-1111-2222-3333-444455556666";
+    const emptyClaude = claudeDir([]);
+    const populatedAgy = antigravityDir([
+      { id: AGY_CHAT, lines: [plannerTurn(T0 + 1000, 12_000, 3000)] },
+      { id: UNLISTED, lines: [plannerTurn(T0 + 2000, 900_000, 0)] },
+    ]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: SID,
+          claudeDir: emptyClaude,
+          conversationId: UNLISTED,
+          appDataDir: populatedAgy,
+        },
+        [chatFingerprint("antigravity", AGY_CHAT)],
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 15_000, runs: 1 } },
+    });
+
+    const populatedClaude = claudeDir([]);
+    const claudeSub = path.join(populatedClaude, "projects", "-tmp-repo", CLAUDE_CHAT, "subagents");
+    fs.mkdirSync(claudeSub, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeSub, "agent-cross.jsonl"),
+      turn(T0 + 1500, "m1", 100, 200, 4000) + "\n",
+    );
+    fs.writeFileSync(
+      path.join(claudeSub, "agent-cross.meta.json"),
+      JSON.stringify({ agentType: "bkit-build-plan-tasks" }),
+    );
+    const unlistedSub = path.join(populatedClaude, "projects", "-tmp-repo", UNLISTED, "subagents");
+    fs.mkdirSync(unlistedSub, { recursive: true });
+    fs.writeFileSync(
+      path.join(unlistedSub, "agent-unlisted.jsonl"),
+      turn(T0 + 2500, "m2", 0, 0, 800_000) + "\n",
+    );
+    const emptyAgy = antigravityDir([]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: undefined,
+          claudeDir: populatedClaude,
+          conversationId: SID,
+          appDataDir: emptyAgy,
+        },
+        [chatFingerprint("claude-code", CLAUDE_CHAT)],
+      ),
+    ).toEqual({
+      host: "claude-code",
+      byAgent: { "bkit-build-plan-tasks": { peak: 4300, runs: 1 } },
+    });
+
+    expect(
+      agentContextBlock(T0, T0 + 60_000, {
+        sessionId: SID,
+        claudeDir: emptyClaude,
+        conversationId: AGY_CHAT,
+        appDataDir: populatedAgy,
+      }),
+    ).toBeUndefined();
+    const activeClaude = claudeDir([
+      {
+        name: "agent-active",
+        type: "bkit-build-plan-verify",
+        lines: [turn(T0 + 500, "m3", 5, 10, 20)],
+      },
+    ]);
+    expect(
+      agentContextBlock(T0, T0 + 60_000, {
+        sessionId: SID,
+        claudeDir: activeClaude,
+        conversationId: AGY_CHAT,
+        appDataDir: populatedAgy,
+      }),
+    ).toEqual({
+      host: "claude-code",
+      byAgent: { "bkit-build-plan-verify": { peak: 35, runs: 1 } },
+    });
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: "../bad",
+          claudeDir: emptyClaude,
+          conversationId: undefined,
+          appDataDir: populatedAgy,
+        },
+        [chatFingerprint("antigravity", AGY_CHAT)],
+      ),
+    ).toBeUndefined();
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: undefined,
+          claudeDir: populatedClaude,
+          conversationId: "../bad",
+          appDataDir: emptyAgy,
+        },
+        [chatFingerprint("claude-code", CLAUDE_CHAT)],
+      ),
+    ).toBeUndefined();
+  });
 });
 
 describe("claudeTranscripts", () => {
@@ -912,6 +1178,92 @@ describe("claudeTranscripts", () => {
     expect(claudeTranscripts({}, "/home/u")).toEqual({
       sessionId: undefined,
       claudeDir: path.join("/home/u", ".claude"),
+    });
+  });
+});
+
+describe("antigravityTranscripts", () => {
+  it("reads ANTIGRAVITY_CONVERSATION_ID and falls back to ~/.gemini/antigravity", () => {
+    expect(
+      antigravityTranscripts(
+        { ANTIGRAVITY_CONVERSATION_ID: "abc", ANTIGRAVITY_APP_DATA_DIR: "/a" },
+        "/home/u",
+      ),
+    ).toEqual({ conversationId: "abc", appDataDir: "/a" });
+    expect(antigravityTranscripts({}, "/home/u")).toEqual({
+      conversationId: undefined,
+      appDataDir: path.join("/home/u", ".gemini", "antigravity"),
+    });
+  });
+});
+
+describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
+  it("vitest.setup.ts strips ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_APP_DATA_DIR alongside Claude session vars", () => {
+    const root = process.cwd();
+    const dir = tmp();
+    const observedFile = path.join(dir, "observed.json");
+    fs.writeFileSync(
+      path.join(dir, "vitest.config.mjs"),
+      `export default { test: { globals: true, maxWorkers: 1, include: ["probe.test.mjs"], setupFiles: [${JSON.stringify(path.join(root, "vitest.setup.ts"))}] } };\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "probe.test.mjs"),
+      [
+        'import * as fs from "node:fs";',
+        "import { hostChat } from " +
+          JSON.stringify(path.join(root, ".bkit/core/engine/commands/workflow/run-facts.ts")) +
+          ";",
+        "const moduleEnv = {",
+        "  CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
+        "  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "  ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
+        "  ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
+        "  hostChat: hostChat(process.env) ?? null,",
+        "};",
+        'it("runs isolated from host session env vars", () => {',
+        `  fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({`,
+        "    moduleEnv,",
+        "    testEnv: {",
+        "      CLAUDE_CODE_SESSION_ID: process.env.CLAUDE_CODE_SESSION_ID ?? null,",
+        "      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
+        "      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
+        "      ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
+        "      hostChat: hostChat(process.env) ?? null,",
+        "    },",
+        "  }));",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: "1",
+      CLAUDE_CODE_SESSION_ID: "claude-live-session-123",
+      CLAUDE_CONFIG_DIR: path.join(dir, "live-claude"),
+      ANTIGRAVITY_CONVERSATION_ID: "agy-live-conversation-456",
+      ANTIGRAVITY_APP_DATA_DIR: path.join(dir, "live-antigravity"),
+    };
+    delete childEnv.NODE_V8_COVERAGE;
+    delete childEnv.BKIT_TEST_REPORT;
+    delete childEnv.BKIT_TEST_REPORT_DIR;
+    const run = spawnSync(
+      path.join(root, "node_modules", ".bin", "vitest"),
+      ["run", "--root", dir, "--config", path.join(dir, "vitest.config.mjs")],
+      { cwd: root, encoding: "utf-8", timeout: localLimit(25_000), env: childEnv },
+    );
+    const output = `${run.stdout}${run.stderr}`;
+    expect(run.error, output).toBeUndefined();
+    expect(run.status, output).toBe(0);
+    const stripped = {
+      CLAUDE_CODE_SESSION_ID: null,
+      CLAUDE_CONFIG_DIR: null,
+      ANTIGRAVITY_CONVERSATION_ID: null,
+      ANTIGRAVITY_APP_DATA_DIR: null,
+      hostChat: null,
+    };
+    expect(JSON.parse(fs.readFileSync(observedFile, "utf-8"))).toEqual({
+      moduleEnv: stripped,
+      testEnv: stripped,
     });
   });
 });

@@ -625,10 +625,12 @@ export const AGENT_CONTEXT_CAP = 160_000;
 /**
  * The run's subagents, per agent type: `runs` = subagents of that type with a model call in
  * the run, `peak` = the largest context (input + cache write + cache read tokens of one model
- * call) any of them reached in it. `host` = where the counts came from.
+ * call) any of them reached in it. On Antigravity 2.0, `byAgent.orchestrator` records the
+ * orchestrator conversation's peak `PLANNER_RESPONSE` context (`input_tokens + cache_read_tokens`).
+ * `host` = where the counts came from.
  */
 export interface ContextBlock {
-  host: "claude-code";
+  host: "claude-code" | "antigravity";
   byAgent: Record<string, { peak: number; runs: number }>;
 }
 

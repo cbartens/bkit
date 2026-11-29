@@ -378,8 +378,25 @@ describe("bkit workflows start", () => {
     it("writes none outside Claude Code", async () => {
       const cwd = repo();
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       await run(cwd, wf("start", "build"));
       expect(sessions(cwd)).toEqual([]);
+    });
+
+    it("writes an antigravity session row when ANTIGRAVITY_CONVERSATION_ID is set", async () => {
+      const cwd = repo();
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", A);
+      const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toEqual([
+        expect.objectContaining({
+          workflow: "build",
+          platform: "antigravity",
+          session: chatFingerprint("antigravity", A),
+        }),
+      ]);
+      expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(A);
     });
   });
 
@@ -1769,9 +1786,10 @@ describe("bkit workflows close", () => {
   const writtenOutcome = (cwd: string) => statsOf(cwd).find((x) => x.kind === "outcome");
   const NO_LINES = { added: 0, deleted: 0, files: 0 };
 
-  // A close reads the running Claude Code session's transcripts: tests run inside one.
+  // A close reads the running Claude Code or Antigravity session's transcripts: tests may run inside one.
   beforeEach(() => {
     vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -1818,6 +1836,7 @@ describe("bkit workflows close", () => {
     it("counts subagents of an earlier chat the run's session rows name", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       const cwd = closable();
       fs.appendFileSync(
         statusOf(cwd),
@@ -1841,9 +1860,57 @@ describe("bkit workflows close", () => {
     it("records no context block, and still closes, outside a Claude Code session", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       const cwd = closable();
       expect((await run(cwd, wf("close", "build"))).code).toBe(0);
       expect(writtenOutcome(cwd)).not.toHaveProperty("context");
+    });
+
+    it("records orchestrator context peak from the closing Antigravity 2.0 session", async () => {
+      const appDataDir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
+      );
+      dirs.push(appDataDir);
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
+      const cwd = repo();
+      const started = await run(cwd, wf("start", "build"));
+      expect(started.code).toBe(0);
+      const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(logDir, "transcript.jsonl"),
+        jsonl([
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: started.json.row.at,
+            input_tokens: 100,
+            cache_read_tokens: 25,
+            output_tokens: 10,
+          },
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: started.json.row.at,
+            input_tokens: 200,
+            cache_read_tokens: 50,
+            output_tokens: 15,
+          },
+        ]),
+      );
+      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
+      const outcome = writtenOutcome(cwd);
+      expect(outcome?.context).toEqual({
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 250, runs: 1 } },
+      });
+      expect(validate(outcome)).toEqual({ ok: true });
+      expect(rows(statusOf(cwd)).filter((x) => x.type === "session")).toEqual([
+        expect.objectContaining({
+          workflow: "build",
+          platform: "antigravity",
+          session: chatFingerprint("antigravity", SID),
+        }),
+      ]);
     });
   });
 

@@ -113,6 +113,7 @@ import {
 import { readIssueTracker } from "./fids.js";
 import {
   agentContextBlock,
+  antigravityTranscripts,
   buildBlock,
   chatFingerprint,
   ciList,
@@ -1571,13 +1572,17 @@ export function closeWorkflow(
       : ledgerRows(path.join(where.tree, "docs", "deferrals.jsonl"))
           .map((r) => normalize(r))
           .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
+  const home = os.homedir();
   const context =
     startKnown === undefined
       ? undefined
       : agentContextBlock(
           startKnown,
           endMs,
-          claudeTranscripts(process.env, os.homedir()),
+          {
+            ...claudeTranscripts(process.env, home),
+            ...antigravityTranscripts(process.env, home),
+          },
           runChats(runRowsOf),
         );
   const outcomeRow = {

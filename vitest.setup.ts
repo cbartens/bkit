@@ -66,11 +66,14 @@ afterAll(() => {
 // Tests of that lookup clear it with `vi.stubEnv("BKIT_NO_UPDATE_CHECK", "")`.
 process.env.BKIT_NO_UPDATE_CHECK = "1";
 
-// No test reads the developer's real Claude Code transcripts: `workflows close` finds the
-// running session's subagent transcripts from `CLAUDE_CODE_SESSION_ID` under
-// `CLAUDE_CONFIG_DIR` (`commands/workflow/run-facts.ts`). A test of that read sets both.
+// No test reads the developer's real Claude Code or Antigravity 2.0 transcripts: `workflows close`
+// finds the running session's transcripts from `CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`
+// or `ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`).
+// A test of that read sets its own variables.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 
 // No test journals into a real run: `runCommand` appends `engine-call` rows to the active
 // run's `status.jsonl` found from the cwd, and a test run from this repo's own worktree would
