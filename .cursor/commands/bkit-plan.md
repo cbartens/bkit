@@ -264,7 +264,7 @@ Before generating, ask the engine for this step's invocation id and keep the pri
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/plan-related-issues.md" --issue="{ISSUE_ID}"
    ```
-   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/plan-related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, description and human comments.
+   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/plan-related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, its URL on its own line, description and human comments.
 3. Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps → write `related-deferrals.md` and `related-failures.md`. The first writer resets the clamp log:
    ```bash
    "{BKIT}" context ledger-scan --terms='{QUERY}' --source=docs/deferrals.jsonl --artifact=docs/plans/{YYYYMM}/logs/{FID}/related-deferrals.md --fid={FID} --step=plan-fetch-context --reset-log || exit $?

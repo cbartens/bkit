@@ -1204,7 +1204,14 @@ describe("bkit issues comment summary", () => {
 function linearIssues(
   issues: Record<
     string,
-    { title: string; state: string; description: string; comments: object[]; labels?: string[] }
+    {
+      title: string;
+      state: string;
+      description: string;
+      comments: object[];
+      labels?: string[];
+      url?: string | null;
+    }
   >,
 ) {
   const calls: string[] = [];
@@ -1219,7 +1226,7 @@ function linearIssues(
             ? {
                 identifier: q.variables.id,
                 title: i.title,
-                url: `https://linear.app/x/issue/${q.variables.id}`,
+                url: i.url === undefined ? `https://linear.app/x/issue/${q.variables.id}` : i.url,
                 description: i.description,
                 state: { name: i.state },
                 labels: { nodes: (i.labels ?? []).map((name) => ({ name })) },
@@ -1538,11 +1545,29 @@ describe("bkit issues related", () => {
       [
         ...FENCE_INSTRUCTION_LINES,
         FENCE_OPEN,
-        "## ENG-9 — Nine (Done)\n\nnine body\n\nhuman\n\n## ENG-2 — Two (Todo)\n\ntwo body",
+        "## ENG-9 — Nine (Done)\n\nhttps://linear.app/x/issue/ENG-9\n\nnine body\n\nhuman\n\n" +
+          "## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body",
         FENCE_CLOSE,
         "",
       ].join("\n"),
     );
+  });
+
+  it("writes each hit's URL on its own line under the heading, and no URL line when it has none", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    linearIssues({
+      "ENG-5": { title: "Five", state: "Todo", description: "five body", comments: [] },
+      "ENG-6": { title: "Six", state: "Todo", description: "", comments: [], url: null },
+    });
+    write(cwd, "hits.json", '["ENG-5", "ENG-6"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain(
+      "## ENG-5 — Five (Todo)\n\nhttps://linear.app/x/issue/ENG-5\n\nfive body\n\n## ENG-6 — Six (Todo)\n",
+    );
+    expect(text).not.toContain("## ENG-6 — Six (Todo)\n\n\n");
   });
 
   it("no hits is written as an inconclusive search, never as no related issues", async () => {

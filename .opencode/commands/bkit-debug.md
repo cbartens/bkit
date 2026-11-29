@@ -470,7 +470,7 @@ $ARGUMENTS
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md" --issue="{ISSUE_ID}"
    ```
-   **If** exit 80 → per hit read the issue via the tracker MCP (**Tracker**) → append `## {ref} — {title} ({state})` plus its description and human comments to `docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md`.
+   **If** exit 80 → per hit read the issue via the tracker MCP (**Tracker**) → append `## {ref} — {title} ({state})` plus its URL on its own line, description and human comments to `docs/plans/{YYYYMM}/logs/{FID}/context-related-{DEBUG_ATTEMPT}.md`.
 5. Record the step — verdict, the non-empty `context-*-{DEBUG_ATTEMPT}.md` artifacts, the contexts configured, the clamp records — commit, and print the comment:
    ```bash
    "{BKIT}" context finalise --fid={FID} --month={YYYYMM} --file="{STATUS}" --record --message="chore({FID}): fetch-context attempt {DEBUG_ATTEMPT}" --number=4 --title="Fetch Context" --link-ref={BRANCH}

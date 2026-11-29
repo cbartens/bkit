@@ -7201,6 +7201,11 @@ Fetch each hit and write the file (`None.` when there are none):
 - carriers: workflow `bkit-debug`, `bkit-design`, `bkit-plan`
 
 ```text
+**If** exit 80 → per hit read the issue via the tracker MCP (**Tracker**) → append `## {ref} — {title} ({state})` plus its URL on its own line, description and human comments to `{{out}}`.
+**If** exit 80 → fetch all hits via MCP (**Tracker**); replace `{{out}}` with one shared context fence containing each `## {ref} — {title} ({state})`, its URL on its own line, description and human comments.
+```
+
+```retired
 **If** exit 80 → per hit read the issue via the tracker MCP (**Tracker**) → append `## {ref} — {title} ({state})` plus its description and human comments to `{{out}}`.
 **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `{{out}}` with one shared context fence containing each `## {ref} — {title} ({state})`, description and human comments.
 ```
@@ -11942,7 +11947,7 @@ List the workstream dependencies the plan needs at the top of the plan.
 [scope-discipline] **Audits:** **If** the input includes audit findings:
 The plan covers only the findings the input names.
 Treat the rest of the audit report as context only, not as backlog.
-**Related Issues:** List each tracker reference from the plan input as `#N — title (state)`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
+**Related Issues:** List each tracker reference from the plan input as `#N — title (state) — URL`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each scheduled task in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row recording it in the project's cron / scheduled-jobs doc when it has one (resolve via `.agents/docs.md`).
 **Integration Shape:** A runbook may suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is always fine, and the runbook names no merge method.
@@ -15564,7 +15569,7 @@ Within a severity, list blocked tasks first. Set the bucket from frequency (how 
 
 ```text
 **Purpose:** The implementation plan: pre-flight checks, gates, the runbook, verification and rollback.
-[One `#N — title (state)` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
+[One `#N — title (state) — URL` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
 **WHEN** [the trigger or user action] **→ THEN** [the observable outcome]
 **WHEN** [the next step] **→ THEN** [its outcome]
 **IF** [an edge case or failure, mirroring an Edge Cases row] **→ THEN** [how it is handled]

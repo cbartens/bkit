@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 80584,
-    "reason": "1113 wave 11: build and debug agents record bugs, flaky tests and gotchas; the audit agent reads a given parent issue's title and URL"
+    "ceiling": 80590,
+    "reason": "1113 wave 12: related issues are written with their URL"
   },
   "workflows": {
-    "ceiling": 57118,
-    "reason": "initial baseline for #1028"
+    "ceiling": 57135,
+    "reason": "1113 wave 12: related issues are written with their URL"
   }
 }

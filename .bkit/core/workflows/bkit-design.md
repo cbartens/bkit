@@ -356,7 +356,7 @@ description: "Design Feature — Autonomous design phase"
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/related-issues.md" --issue="{ISSUE_ID}"
    ```
-   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, description and human comments.
+   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, its URL on its own line, description and human comments.
    <!-- bkit:tracker true end -->
 2. Launch these subagents in parallel using `Agent` tool:
    - **Subagent:** Invoke `@bkit-design-brainstorm-ideate-1` using `Agent` tool:

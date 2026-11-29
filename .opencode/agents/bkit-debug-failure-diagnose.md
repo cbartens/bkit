@@ -147,7 +147,7 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 ## Related Issues
 
-[The related issues, one `- #N — title (state)` entry per prior-incident match. **If** not checked, not configured or skipped → `NOT CHECKED: <why>`. **If** checked and there are none → `None`. Initially set to `PENDING`.]
+[The related issues, one `- #N — title (state) — URL` entry per prior-incident match. **If** not checked, not configured or skipped → `NOT CHECKED: <why>`. **If** checked and there are none → `None`. Initially set to `PENDING`.]
 
 ## Failures
 

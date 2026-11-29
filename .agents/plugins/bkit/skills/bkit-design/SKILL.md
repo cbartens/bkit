@@ -307,7 +307,7 @@ description: "Design Feature — Autonomous design phase"
    ```bash
    "{BKIT}" issues related --hits-file="{OUTBOX}/related-hits.json" --out="docs/plans/{YYYYMM}/logs/{FID}/related-issues.md" --issue="{ISSUE_ID}"
    ```
-   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, description and human comments.
+   **If** exit 80 → fetch all hits via MCP (**Tracker**); replace `docs/plans/{YYYYMM}/logs/{FID}/related-issues.md` with one shared context fence containing each `## {ref} — {title} ({state})`, its URL on its own line, description and human comments.
 2. Launch these subagents in parallel using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
    - **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-design-brainstorm-ideate-1.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
      Context: You are a subagent in the Design phase running in parallel with two other agents. Your working directory is `{WORKTREE_PATH}`: resolve every path against it, and use it for every file operation that follows.

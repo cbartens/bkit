@@ -89,7 +89,7 @@ tools:
 
 ## Related Issues
 
-[Related issues, one `- #N — title (state)` entry per prior-incident match. **If** none → `None`. Initially set to `PENDING`.]
+[Related issues, one `- #N — title (state) — URL` entry per prior-incident match. **If** none → `None`. Initially set to `PENDING`.]
 
 ## Acceptance Scenario
 

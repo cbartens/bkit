@@ -15,7 +15,7 @@
 
 **Related Issues:**
 
-- [One `#N — title (state)` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
+- [One `#N — title (state) — URL` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
 
 ---
 

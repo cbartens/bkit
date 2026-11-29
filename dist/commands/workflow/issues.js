@@ -664,7 +664,8 @@ async function relatedVerb(ctx) {
         }
         const ref = own.tracker === "github" ? `#${id}` : id;
         const { text } = issueText(issue.body, sortOldestFirst(issue.comments).comments);
-        sections.push(`## ${ref} — ${issue.title} (${issue.state})${text ? `\n\n${text}` : ""}\n`);
+        const parts = [`## ${ref} — ${issue.title} (${issue.state})`, issue.url, text];
+        sections.push(`${parts.filter(Boolean).join("\n\n")}\n`);
     }
     let body = Buffer.from(sections.length === 0 ? RELATED_INCONCLUSIVE : sections.join("\n"));
     if (sections.length > 0) {
@@ -770,7 +771,7 @@ export const issuesCommand = {
                 { name: "issue", type: "string", help: "the run's issue id (instead of --fid)" },
             ],
             output: {
-                path: "the file written: one `## {ref} — {title} ({state})` section per hit, else `Search inconclusive.` and why",
+                path: "the file written: one `## {ref} — {title} ({state})` section per hit, its URL on its own line, else `Search inconclusive.` and why",
                 bytes: "its size in bytes",
                 hits: "hits fetched",
                 reason: "exit 80: why a hit could not be read; nothing was written",
