@@ -12,67 +12,98 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { batsTestTimeoutSeconds, nodeTestLimitArgs } from "./bkit-test-limits.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const bin = (name) => path.join(ROOT, "node_modules", ".bin", name);
 
-const kindOf = (file) =>
+export const kindOf = (file) =>
   file.endsWith(".bats") ? "bats" : file.endsWith(".mjs") ? "node" : "vitest";
 
-const files = process.argv.slice(2);
-const kinds = [...new Set(files.map(kindOf))];
-if (kinds.length !== 1) {
-  console.error(
-    files.length === 0
-      ? "bkit:test:file: name the test file to run"
-      : `bkit:test:file: ${files.join(" ")} need ${kinds.join(" + ")} — name files of one runner per run`,
-  );
-  process.exit(2);
-}
-
-const report = process.env.BKIT_TEST_REPORT || "";
-
-function run(cmd, args, env = process.env) {
-  const res = spawnSync(cmd, args, { stdio: "inherit", env });
-  if (res.error) {
-    console.error(`bkit:test:file: ${cmd} could not run — ${res.error.message}`);
-    return 127;
+/**
+ * Build the runner command for one batch of same-kind test files, shared by `bkit:test:file`
+ * and `scripts/gate/bkit-gate-changed.mjs`. When `report` is non-empty, the runner writes JUnit
+ * XML there and `finish()` finalizes any temporary directory (needed by bats).
+ */
+export function runnerCommand(kind, files, { report = "", passWithNoTests = false } = {}) {
+  if (kind === "bats") {
+    const env = {
+      ...process.env,
+      BATS_TEST_TIMEOUT: process.env.BATS_TEST_TIMEOUT || String(batsTestTimeoutSeconds()),
+    };
+    if (!report) return { cmd: bin("bats"), args: [...files], env };
+    fs.mkdirSync(path.dirname(report), { recursive: true });
+    const out = fs.mkdtempSync(path.join(path.dirname(report), "bats-"));
+    return {
+      cmd: bin("bats"),
+      args: ["--report-formatter", "junit", "--output", out, ...files],
+      env,
+      finish: () => {
+        const xml = path.join(out, "report.xml");
+        if (fs.existsSync(xml)) fs.renameSync(xml, report);
+        fs.rmSync(out, { recursive: true, force: true });
+      },
+    };
   }
-  return res.status ?? 1;
-}
-
-function runBats() {
-  const env = {
-    ...process.env,
-    BATS_TEST_TIMEOUT: process.env.BATS_TEST_TIMEOUT || String(batsTestTimeoutSeconds()),
+  if (kind === "node") {
+    if (report) fs.mkdirSync(path.dirname(report), { recursive: true });
+    // Clear NODE_TEST_CONTEXT so a nested `node --test` still runs its own reporters and writes JUnit.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    return {
+      cmd: process.execPath,
+      args: [
+        "--test",
+        ...nodeTestLimitArgs(),
+        ...(report
+          ? [
+              "--test-reporter=spec",
+              "--test-reporter-destination=stdout",
+              "--test-reporter=junit",
+              `--test-reporter-destination=${report}`,
+            ]
+          : []),
+        ...files,
+      ],
+      env,
+    };
+  }
+  if (report) fs.mkdirSync(path.dirname(report), { recursive: true });
+  return {
+    cmd: bin("vitest"),
+    args: [
+      "run",
+      ...(passWithNoTests ? ["--passWithNoTests"] : []),
+      ...(report ? ["--reporter=default", "--reporter=junit", `--outputFile.junit=${report}`] : []),
+      ...files,
+    ],
+    env: process.env,
   };
-  if (!report) return run(bin("bats"), files, env);
-  fs.mkdirSync(path.dirname(report), { recursive: true });
-  const out = fs.mkdtempSync(path.join(path.dirname(report), "bats-"));
-  const code = run(bin("bats"), ["--report-formatter", "junit", "--output", out, ...files], env);
-  const xml = path.join(out, "report.xml");
-  if (fs.existsSync(xml)) fs.renameSync(xml, report);
-  fs.rmSync(out, { recursive: true, force: true });
-  return code;
 }
 
-const runNode = () =>
-  run(process.execPath, [
-    "--test",
-    ...nodeTestLimitArgs(),
-    "--test-reporter=spec",
-    "--test-reporter-destination=stdout",
-    ...(report ? ["--test-reporter=junit", `--test-reporter-destination=${report}`] : []),
-    ...files,
-  ]);
+function runCli() {
+  const files = process.argv.slice(2);
+  const kinds = [...new Set(files.map(kindOf))];
+  if (kinds.length !== 1) {
+    console.error(
+      files.length === 0
+        ? "bkit:test:file: name the test file to run"
+        : `bkit:test:file: ${files.join(" ")} need ${kinds.join(" + ")} — name files of one runner per run`,
+    );
+    process.exit(2);
+  }
+  const spec = runnerCommand(kinds[0], files, { report: process.env.BKIT_TEST_REPORT || "" });
+  const res = spawnSync(spec.cmd, spec.args, { stdio: "inherit", env: spec.env });
+  spec.finish?.();
+  if (res.error) {
+    console.error(`bkit:test:file: ${spec.cmd} could not run — ${res.error.message}`);
+    process.exit(127);
+  }
+  process.exit(res.status ?? 1);
+}
 
-const runVitest = () =>
-  run(bin("vitest"), [
-    "run",
-    ...(report ? ["--reporter=default", "--reporter=junit", `--outputFile.junit=${report}`] : []),
-    ...files,
-  ]);
-
-process.exit({ bats: runBats, node: runNode, vitest: runVitest }[kinds[0]]());
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runCli();
+}

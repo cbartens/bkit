@@ -40,6 +40,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | tmp/ prune | Each push deletes scratch files agents left in `tmp/` untouched for a week. | `tmp/` keeps growing; old logs and scratch files are never cleared. |
 | Disk prune | Your own cleanup steps (build caches, Docker, simulators) run on commit, on push, and before a worktree is made on a low disk. bkit deletes nothing itself. | Caches fill the disk until no worktree can be made; every workflow stops. |
 | Machine lock | Named locks run one gate at a time across repositories; the unnamed lock protects local services every worktree shares. A second run waits and names the holder, and `run` stops a command that holds the tests lock past the hold limit. | Test gates compete for CPU, a reset stops the stack under another worktree's test run, or a hung gate holds the lock and every push waits. |
+| Changed-files gate | Reference `bkit:gate:changed` script with commented patterns for usage-based test selection, runner-config widening, batched execution and scoped integration runs. | Per-group gates fall back to the full test suite or cold-start one process per file. |
 | Cursor editor + cloud agent | Format-on-save, recommended extensions, Cursor cloud-agent image. | Cursor edits miss project formatting; no Cursor cloud agent. |
 | Launchd GUI env | macOS apps opened from the Dock get the same tokens as the terminal. | Dock-launched editors start signed out. |
 
@@ -74,6 +75,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | tmp/ prune | `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs` | `scripts/cleanup/` | that file |
 | Disk prune | `.bkit/templates/scripts/cleanup/bkit-disk-prune.mjs`, `bkit-disk-prune.machine.mjs` | `scripts/cleanup/bkit-disk-prune.mjs`, `~/.config/bkit/disk-prune.mjs` | `scripts/cleanup/bkit-disk-prune.mjs` only |
 | Machine lock | `.bkit/templates/scripts/ci/bkit-machine-lock.sh`, `bkit-test-awake.mjs` | `scripts/ci/` | both files |
+| Changed-files gate | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `scripts/ci/bkit-gate-changed.mjs` | that file, adapted to your stack |
 | Local test sleep prevention | `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, `bkit-test-awake.test.mjs` | `scripts/ci/` | both files |
 | Context-fetch blocks | `.bkit/templates/context/bkit-<provider>.md` | below `<!-- bkit:end -->` in `.agents/context.md` | the blocks you use |
 | Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file; it compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with `.bkit/allowlist.json` and warns on a mismatch, and `bkit check` raises `cloud-bootstrap-fingerprint-missing` for a copy that never reads the variable |
@@ -203,7 +205,7 @@ pnpm add -D prettier@^3.5.3 slop-scan@^0.3.0 lint-staged@^17.0.0 husky@^9.1.7
   - ESLint: `"bkit:lint:file": "eslint --max-warnings=0"`.
   - Ruff: `"bkit:lint:file": "ruff check"`.
 - `bkit:gate:changed` checks only the files an agent step changed: the tests that import them, the tests that name their paths, and static checks on them; exit 0 when clean. `bkit tests changed` appends the repo-relative paths and never calls it with none. It is not seeded, and `gate-changed-script-missing` fires until it is declared; undeclared, agents run the whole `bkit:gate:static` / `bkit:gate:static-unit` instead.
-  - Vitest + ESLint: a script running `vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@"`, plus a text search of the test files for each path.
+  - Copy `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` as a starting point. Its comments document five patterns for monorepos and multi-runner stacks: select by usage rather than whole packages (widen on `package.json` / `tsconfig*.json` or runner `setupFiles` / `globalTeardown` changes), classify non-package paths explicitly instead of falling back to every test, batch by runner and package with `--maxWorkers="$BKIT_TEST_WORKERS"` (sharing one runner-command builder with `bkit:test:file` and writing JUnit XML into `$BKIT_TEST_REPORT_DIR`), run every stage before failing, and scope integration / database tests to selected files.
 
 ## Local test sleep prevention
 

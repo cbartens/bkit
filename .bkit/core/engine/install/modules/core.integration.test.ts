@@ -808,6 +808,7 @@ describe("detectGateAdvisories — gate advisories point at .bkit/templates.md",
     expect(finding?.detect).toContain(`\`${BKIT_GATE_CHANGED_SCRIPT}\``);
     expect(finding?.action).toContain("repo-relative");
     expect(finding?.action).toContain(`"${BKIT_GATE_CHANGED_SCRIPT}": "`);
+    expect(finding?.action).toContain(".bkit/templates/scripts/ci/bkit-gate-changed.mjs");
     expect(finding?.action).not.toMatch(/docs\/[a-z-]+\.md/);
   });
 
