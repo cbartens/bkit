@@ -915,7 +915,11 @@ describe("applyAntigravityToolRewrites", () => {
       "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n";
     const out = applyAntigravityToolRewrites(input);
     expect(out).toContain("- **Subagent spawns:**");
-    expect(out).toContain('`TypeName: "self"`, `Workspace: "inherit"`');
+    expect(out).toContain('`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`');
+    expect(out).toContain(
+      '`swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`)',
+    );
+    expect(out).toContain('NEVER pass `Model: "pro"` to `invoke_subagent`');
     expect(out).toContain("`send_message`");
     expect(out).toContain("- **Shell cwd:**");
     expect(out).toContain('cd "{WORKTREE_PATH}" && ...');
