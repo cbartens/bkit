@@ -14,18 +14,29 @@
  * already in that shape (a consumer's own matcher, a test) passes through unchanged.
  */
 function fromAntigravityPayload(payload) {
-  if (!payload || typeof payload !== "object" || !payload.toolCall) return payload;
+  if (!payload || typeof payload !== "object") return payload;
+  if (!payload.toolCall) {
+    agScheduleGateRetryCleanup(payload);
+    return payload;
+  }
   const args =
     payload.toolCall.args && typeof payload.toolCall.args === "object" ? payload.toolCall.args : {};
   const roots = payload.workspacePaths;
   const root = Array.isArray(roots) && typeof roots[0] === "string" ? roots[0] : undefined;
-  return {
+  const out = {
     tool_name: payload.toolCall.name,
     tool_input: args,
     session_id: payload.conversationId,
-    cwd: typeof args.Cwd === "string" ? args.Cwd : root,
+    cwd:
+      typeof args.Cwd === "string" && args.Cwd
+        ? args.Cwd
+        : typeof payload.cwd === "string" && payload.cwd
+          ? payload.cwd
+          : root,
     workspace_roots: Array.isArray(roots) ? roots : [],
   };
+  agScheduleGateRetryCleanup(out);
+  return out;
 }
 
 // Model-written labels that differ between two otherwise identical calls.
@@ -66,6 +77,203 @@ function adviseOnce(hook, sessionId, signature, advisory) {
 
 const AG_RETRY_SUFFIX =
   "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
+const AG_RETRY_MAX = 32;
+const AG_SHA256_HEX = /^[0-9a-f]{64}$/;
+const AG_LOCK_STALE_MS = 250;
+const AG_LOCK_WAIT_MS = 750;
+const AG_LOCK_POLL_MS = 5;
+const AG_SLEEP_BUF =
+  typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+const AG_OPEN_READ_FLAGS =
+  fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+const agHandledDeliveries = new Set();
+
+function agIsOwnedRegular(st) {
+  if (!st || !st.isFile() || st.isSymbolicLink()) return false;
+  return typeof process.getuid !== "function" || st.uid === process.getuid();
+}
+
+function agRemoveOwnedRegular(file, ino) {
+  try {
+    const cur = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (agIsOwnedRegular(cur) && cur.ino === ino) {
+      fs.rmSync(file, { force: true });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function agReleaseLock(lock, ino) {
+  try {
+    const cur = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (cur && cur.ino === ino) fs.rmSync(lock, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function agBreakStaleLock(lock, staleIno) {
+  const brk = `${lock}.break`;
+  let fd;
+  try {
+    fd = fs.openSync(brk, "wx", 0o600);
+  } catch (err) {
+    if (!err || err.code !== "EEXIST") throw err;
+    const bst = fs.lstatSync(brk, { throwIfNoEntry: false });
+    if (bst && Date.now() - bst.mtimeMs >= AG_LOCK_STALE_MS) {
+      agReleaseLock(brk, bst.ino);
+    }
+    return false;
+  }
+  let brkIno = null;
+  try {
+    brkIno = fs.fstatSync(fd).ino;
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    const cur = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (!cur) return true;
+    if (cur.ino === staleIno && Date.now() - cur.mtimeMs >= AG_LOCK_STALE_MS) {
+      fs.rmSync(lock, { force: true });
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (brkIno !== null) agReleaseLock(brk, brkIno);
+  }
+}
+
+function agAcquireLock(lock) {
+  const deadline = Date.now() + AG_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lock, "wx", 0o600);
+      try {
+        return fs.fstatSync(fd).ino;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") throw err;
+      const st = fs.lstatSync(lock, { throwIfNoEntry: false });
+      const broke =
+        st && Date.now() - st.mtimeMs >= AG_LOCK_STALE_MS ? agBreakStaleLock(lock, st.ino) : false;
+      if (Date.now() >= deadline) return null;
+      if (!broke && AG_SLEEP_BUF) Atomics.wait(AG_SLEEP_BUF, 0, 0, AG_LOCK_POLL_MS);
+    }
+  }
+}
+
+function agWritePendingAtomic(file, digests) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  let tmpIno = null;
+  let renamed = false;
+  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      tmpIno = fs.fstatSync(fd).ino;
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, JSON.stringify(digests), "utf-8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+    renamed = true;
+  } finally {
+    if (!renamed && tmpIno !== null) agReleaseLock(tmp, tmpIno);
+  }
+}
+
+function readPendingDigests(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, AG_OPEN_READ_FLAGS);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { digests: [], unlink: false };
+    return { digests: null, unlink: false };
+  }
+  let st;
+  let raw;
+  try {
+    st = fs.fstatSync(fd);
+    if (!agIsOwnedRegular(st)) return { digests: null, unlink: false };
+    raw = fs.readFileSync(fd, "utf-8").trim();
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (!raw) return { digests: [], unlink: false };
+  if (AG_SHA256_HEX.test(raw)) return { digests: [raw], unlink: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { digests: null, unlink: true, ino: st.ino };
+  }
+  return Array.isArray(parsed) &&
+    parsed.every((d) => typeof d === "string" && AG_SHA256_HEX.test(d))
+    ? { digests: parsed, unlink: false }
+    : { digests: null, unlink: true, ino: st.ino };
+}
+
+function agConsumePendingDigest(hook, sessionId, signature) {
+  const file = agRetryFile(hook, sessionId);
+  const lock = `${file}.lock`;
+  const digest = crypto.createHash("sha256").update(signature).digest("hex");
+  let lockIno = null;
+  try {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return false;
+    lockIno = agAcquireLock(lock);
+    if (lockIno === null) return false;
+    const state = readPendingDigests(file);
+    if (!state.digests) {
+      if (state.unlink) agRemoveOwnedRegular(file, state.ino);
+      return false;
+    }
+    if (!state.digests.includes(digest)) return false;
+    const remaining = state.digests.filter((d) => d !== digest);
+    if (remaining.length === 0) fs.rmSync(file, { force: true });
+    else agWritePendingAtomic(file, remaining);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (lockIno !== null) agReleaseLock(lock, lockIno);
+  }
+}
+
+const agScheduledCleanups = new Set();
+
+function agScheduleGateRetryCleanup(p) {
+  if (
+    typeof EDIT_TOOLS === "undefined" ||
+    !p ||
+    !EDIT_TOOLS.has(p.tool_name) ||
+    typeof queueMicrotask !== "function"
+  ) {
+    return;
+  }
+  const sid =
+    typeof dedupKey === "function"
+      ? dedupKey(p.session_id, p.agent_id)
+      : typeof p.session_id === "string"
+        ? p.session_id
+        : "no-session";
+  const sig = agCallSignature(p.tool_name, p.tool_input || {});
+  const key = `gateguard:${sid}:${sig}`;
+  if (agScheduledCleanups.has(key)) return;
+  agScheduledCleanups.add(key);
+  queueMicrotask(() => {
+    agScheduledCleanups.delete(key);
+    if (agHandledDeliveries.delete(key)) return;
+    agConsumePendingDigest("gateguard", sid, sig);
+  });
+}
 
 /**
  * `adviseOnce` with its transport outcome: `{ decision, delivered }`. `delivered` is true
@@ -74,21 +282,35 @@ const AG_RETRY_SUFFIX =
  * the advised targets unacknowledged.
  */
 function adviseOnceDelivery(hook, sessionId, signature, advisory) {
+  agHandledDeliveries.add(`${hook}:${sessionId}:${signature}`);
   const file = agRetryFile(hook, sessionId);
-  // One-way digest of the call signature: the retry store is world-readable and has no
-  // TTL, so no tool argument (a shell command line with an inline secret, a file path)
+  const lock = `${file}.lock`;
+  // One-way digests of pending call signatures: the retry store is in OS temp and has
+  // no TTL, so no tool argument (a shell command line with an inline secret, a file path)
   // may rest on disk in cleartext.
   const digest = crypto.createHash("sha256").update(signature).digest("hex");
+  let lockIno = null;
   try {
-    const last = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
-    if (last === digest) {
-      fs.rmSync(file, { force: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    lockIno = agAcquireLock(lock);
+    if (lockIno === null) return { decision: { decision: "allow" }, delivered: false };
+    const state = readPendingDigests(file);
+    if (!state.digests) {
+      if (state.unlink) agRemoveOwnedRegular(file, state.ino);
       return { decision: { decision: "allow" }, delivered: false };
     }
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, digest, "utf-8");
+    const pending = state.digests;
+    if (pending.includes(digest)) {
+      const remaining = pending.filter((d) => d !== digest);
+      if (remaining.length === 0) fs.rmSync(file, { force: true });
+      else agWritePendingAtomic(file, remaining);
+      return { decision: { decision: "allow" }, delivered: false };
+    }
+    agWritePendingAtomic(file, [...pending, digest].slice(-AG_RETRY_MAX));
   } catch {
     return { decision: { decision: "allow" }, delivered: false };
+  } finally {
+    if (lockIno !== null) agReleaseLock(lock, lockIno);
   }
   return {
     decision: {

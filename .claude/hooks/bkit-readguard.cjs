@@ -146,13 +146,23 @@ function shellReadTargets(cmd, cwd) {
 }
 
 /** A read tool's target: 1-based `start` plus `limit` lines, or an explicit `end`. */
-function toolReadTarget(file, cwd, start, limit, end) {
+function toolReadTarget(
+  file,
+  cwd,
+  start,
+  limit,
+  end,
+  defaultLimit = READ_TOOL_DEFAULT_LIMIT,
+  maxLimit = undefined,
+) {
   if (typeof file !== "string" || !file) return [];
   const s = Number.isInteger(start) && start > 0 ? start : 1;
-  const e =
+  const rawEnd =
     Number.isInteger(end) && end >= s
       ? end
-      : s + (Number.isInteger(limit) && limit > 0 ? limit : READ_TOOL_DEFAULT_LIMIT) - 1;
+      : s + (Number.isInteger(limit) && limit > 0 ? limit : defaultLimit) - 1;
+  const e =
+    Number.isInteger(maxLimit) && maxLimit > 0 ? Math.min(rawEnd, s + maxLimit - 1) : rawEnd;
   return [{ file: path.resolve(cwd, file), start: s, end: e }];
 }
 
@@ -371,6 +381,7 @@ function bkitReadguard(payload) {
 
   let targets = [];
   if (READ_TOOLS.has(tool)) {
+    if ((intOrUndefined(input.ByteOffset) ?? 0) > 0) return null;
     const file =
       input.file_path ??
       input.path ??
@@ -378,12 +389,15 @@ function bkitReadguard(payload) {
       input.target_file ??
       input.AbsolutePath ??
       input.Path;
+    const maxLimit = tool === "read_file" ? 800 : undefined;
     targets = toolReadTarget(
       file,
       cwd,
       intOrUndefined(input.offset ?? input.StartLine),
       intOrUndefined(input.limit),
       intOrUndefined(input.EndLine),
+      maxLimit ?? READ_TOOL_DEFAULT_LIMIT,
+      maxLimit,
     );
   } else if (SHELL_TOOLS.has(tool)) {
     targets = shellReadTargets(shellCommand(input), cwd);

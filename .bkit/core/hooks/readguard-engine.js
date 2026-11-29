@@ -105,13 +105,23 @@ function shellReadTargets(cmd, cwd) {
 }
 
 /** A read tool's target: 1-based `start` plus `limit` lines, or an explicit `end`. */
-function toolReadTarget(file, cwd, start, limit, end) {
+function toolReadTarget(
+  file,
+  cwd,
+  start,
+  limit,
+  end,
+  defaultLimit = READ_TOOL_DEFAULT_LIMIT,
+  maxLimit = undefined,
+) {
   if (typeof file !== "string" || !file) return [];
   const s = Number.isInteger(start) && start > 0 ? start : 1;
-  const e =
+  const rawEnd =
     Number.isInteger(end) && end >= s
       ? end
-      : s + (Number.isInteger(limit) && limit > 0 ? limit : READ_TOOL_DEFAULT_LIMIT) - 1;
+      : s + (Number.isInteger(limit) && limit > 0 ? limit : defaultLimit) - 1;
+  const e =
+    Number.isInteger(maxLimit) && maxLimit > 0 ? Math.min(rawEnd, s + maxLimit - 1) : rawEnd;
   return [{ file: path.resolve(cwd, file), start: s, end: e }];
 }
 
