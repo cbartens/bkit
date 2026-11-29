@@ -1029,6 +1029,38 @@ describe("bkit tests run --changed-since", () => {
   );
 
   it(
+    "--changed-since and --since-pass-of ignore bkit bookkeeping records",
+    async () => {
+      repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+      const put = (rel: string, body = "x\n") => {
+        fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+        fs.writeFileSync(path.join(cwd, rel), body);
+      };
+      put("docs/plans/202611/logs/1-x/build-brief-1-1.md", "brief\n");
+      put("docs/decisions.jsonl", "{}\n");
+      put(".bkit/friction.jsonl", "{}\n");
+      const first = await run(sincePass(base));
+      expect(first.code).toBe(0);
+      expect(first.json.scope).toContain("(0 changed files)");
+      expect(fs.existsSync(argsLog)).toBe(false);
+
+      put("docs/plans/202611/logs/1-x/status.jsonl", "{}\n");
+      put("docs/roadmap.md", "# Roadmap\n");
+      const second = await run(sincePass(base));
+      expect(second.code).toBe(0);
+      expect(second.json.scope).toContain("(0 changed files)");
+      expect(fs.existsSync(argsLog)).toBe(false);
+
+      put("src/real.ts", "export const ok = true;\n");
+      const third = await run(sincePass(base, "build-group-gate-1-fix"));
+      expect(third.code).toBe(0);
+      expect(third.json.scope).toContain("(1 changed file)");
+      expect(lastHanded()).toEqual(["src/real.ts"]);
+    },
+    timeout,
+  );
+
+  it(
     "--since-pass-of skips failing runs and steps it does not name",
     async () => {
       repo({ [SHALLOW]: "x", [CHANGED]: "z" });

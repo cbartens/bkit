@@ -125,6 +125,31 @@ describe("changedFiles", () => {
     expect(changedFiles(cwd, base)).toEqual(["src/a.ts", "src/later.ts"]);
     expect(changedFiles(cwd, git("rev-parse", "HEAD"))).toEqual(["src/later.ts"]);
   });
+
+  it("leaves out bkit bookkeeping records while keeping source and non-bookkeeping docs", () => {
+    const base = checkout({});
+    write("docs/plans/202611/1-x-plan.md");
+    write("docs/plans/202611/logs/1-x/build-brief-1-1.md");
+    write("docs/plans/202611/logs/1-x/status.jsonl");
+    write("docs/audits/202611/security.md");
+    write("docs/decisions.jsonl");
+    write("docs/deferrals.jsonl");
+    write("docs/failures.jsonl");
+    write("docs/knowledge.jsonl");
+    write("docs/roadmap.md");
+    write(".bkit/friction.jsonl");
+    write(".bkit/issues.jsonl");
+    write(".bkit/stats.jsonl");
+    write("docs/decisions.jsonl.bkit-lock");
+    write("src/a.ts", "edited\n");
+    write("docs/architecture.md", "updated\n");
+    write(".bkit/core/workflows/bkit-build.md", "updated\n");
+    expect(changedFiles(cwd, base)).toEqual([
+      ".bkit/core/workflows/bkit-build.md",
+      "docs/architecture.md",
+      "src/a.ts",
+    ]);
+  });
 });
 
 describe("snapshotTree / changedBetween", () => {
@@ -198,6 +223,29 @@ describe("snapshotTree / changedBetween", () => {
     checkout({});
     expect(changedBetween(cwd, "f".repeat(40))).toBeNull();
   });
+
+  it("changedBetween leaves out bkit bookkeeping records from both files and deleted", () => {
+    checkout({});
+    write("docs/plans/202611/logs/1-x/old-log.md", "old\n");
+    write("docs/roadmap.md", "old\n");
+    const snap = snapshotTree(cwd)!;
+    fs.rmSync(path.join(cwd, "docs/plans/202611/logs/1-x/old-log.md"));
+    write("docs/plans/202611/logs/1-x/status.jsonl", "{}\n");
+    write("docs/plans/202611/1-x-plan.md", "plan\n");
+    write("docs/audits/202611/gates.md", "audit\n");
+    write("docs/decisions.jsonl", "{}\n");
+    write("docs/roadmap.md", "new\n");
+    write(".bkit/friction.jsonl", "{}\n");
+    write(".bkit/stats.jsonl", "{}\n");
+    write(".bkit/friction.jsonl.bkit-lock", "");
+    expect(changedBetween(cwd, snap)).toEqual({ files: [], deleted: [] });
+    write("src/a.ts", "code\n");
+    fs.rmSync(path.join(cwd, "src/b.ts"));
+    expect(changedBetween(cwd, snap)).toEqual({
+      files: ["src/a.ts"],
+      deleted: ["src/b.ts"],
+    });
+  });
 });
 
 describe("deletedFiles", () => {
@@ -214,6 +262,18 @@ describe("deletedFiles", () => {
     fs.rmSync(path.join(cwd, "src/b.ts"));
     expect(deletedFiles(cwd, start)).toEqual(["src/a.ts", "src/b.ts"]);
     expect(deletedFiles(cwd, base)).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
+  it("deletedFiles leaves out deleted bkit bookkeeping records", () => {
+    checkout({});
+    write("docs/plans/202611/logs/1-x/build-brief-1-1.md");
+    write("docs/decisions.jsonl");
+    write(".bkit/friction.jsonl");
+    const start = commit("bookkeeping");
+    fs.rmSync(path.join(cwd, "docs/plans/202611/logs/1-x/build-brief-1-1.md"));
+    fs.rmSync(path.join(cwd, "docs/decisions.jsonl"));
+    fs.rmSync(path.join(cwd, ".bkit/friction.jsonl"));
+    expect(deletedFiles(cwd, start)).toEqual([]);
   });
 });
 
@@ -266,6 +326,20 @@ describe("importersOf", () => {
     fs.rmSync(path.join(cwd, ".git/objects", blob.slice(0, 2), blob.slice(2)));
     fs.rmSync(path.join(cwd, "src/widget.ts"));
     expect(importersOf(cwd, base, ["src/widget.ts"])).toBeNull();
+  });
+
+  it("importersOf leaves out bkit bookkeeping records that mention a deleted file", () => {
+    checkout({});
+    write("src/widget.ts", "export const w = 1;\n");
+    write("src/user.ts", 'import { w } from "./widget";\n');
+    write("docs/plans/202611/1-widget-plan.md", "delete widget\n");
+    write("docs/decisions.jsonl", '{"summary":"widget"}\n');
+    write(".bkit/friction.jsonl", '{"summary":"widget"}\n');
+    const base = commit("widget");
+    fs.rmSync(path.join(cwd, "src/widget.ts"));
+    expect(importersOf(cwd, base, ["src/widget.ts"])).toEqual(
+      new Map([["src/widget.ts", ["src/user.ts"]]]),
+    );
   });
 });
 
@@ -323,6 +397,17 @@ describe("tests changed", () => {
 
   it("runs nothing and exits 0 when no file changed", async () => {
     checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x", [STATIC]: "y" });
+    const r = await changed([`--fallback=${STATIC}`]);
+    expect(r.code).toBe(0);
+    expect(ranWith()).toBeNull();
+    expect(r.json).toMatchObject({ files: [], gate: null, verdict: null, exitCode: null });
+  });
+
+  it("runs nothing and exits 0 when only bkit bookkeeping records changed", async () => {
+    checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x", [STATIC]: "y" });
+    write("docs/plans/202611/logs/1-x/build-brief-1-1.md", "brief\n");
+    write("docs/decisions.jsonl", "{}\n");
+    write(".bkit/friction.jsonl", "{}\n");
     const r = await changed([`--fallback=${STATIC}`]);
     expect(r.code).toBe(0);
     expect(ranWith()).toBeNull();

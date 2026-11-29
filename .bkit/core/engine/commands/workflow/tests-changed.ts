@@ -17,8 +17,22 @@ import { runGateUnderLock } from "./junit.js";
 import { readRecord } from "./ledgers.js";
 import { stepBase, stepRun } from "./step-base.js";
 
-/** A run's status ledger: bookkeeping, never a file the gate checks (another feature's run commits one too). */
-const RUN_STATUS_FILE = /^docs\/plans\/[^/]+\/logs\/[^/]+\/status\.jsonl$/;
+/**
+ * bkit's own workflow bookkeeping records: plans, logs, audit reports, ledgers, roadmap,
+ * `.bkit/*.jsonl` state files, and transient `.bkit-lock` files — never files the gate checks.
+ */
+const BOOKKEEPING_PATHS: readonly RegExp[] = [
+  /^docs\/plans\//,
+  /^docs\/audits\//,
+  /^docs\/[^/]+\.jsonl$/,
+  /^docs\/roadmap\.md$/,
+  /^\.bkit\/[^/]+\.jsonl$/,
+  /\.bkit-lock$/,
+];
+
+/** Whether repo-relative `file` is a bkit bookkeeping record rather than a project file. */
+export const isBookkeepingPath = (file: string): boolean =>
+  BOOKKEEPING_PATHS.some((re) => re.test(file));
 
 /** Exit code: neither `bkit:gate:changed` nor the --fallback gate is declared. */
 const EXIT_NO_GATE = 3;
@@ -41,9 +55,7 @@ export function changedFiles(top: string, base: string): string[] {
     ...gitPaths(top, ["ls-files", "--others", "--exclude-standard", "-z"]),
     ...gitPaths(top, ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`]),
   ]);
-  return [...all]
-    .filter((f) => !RUN_STATUS_FILE.test(f) && fs.existsSync(path.join(top, f)))
-    .sort();
+  return [...all].filter((f) => !isBookkeepingPath(f) && fs.existsSync(path.join(top, f))).sort();
 }
 
 /**
@@ -100,7 +112,10 @@ export function changedBetween(
   if (now === null || !commitExists(top, from)) return null;
   const listed = runGit(top, ["diff", "--name-only", "--no-renames", "-z", from, now]);
   if (!listed.ok) return null;
-  const all = listed.stdout.split("\0").filter(Boolean).sort();
+  const all = listed.stdout
+    .split("\0")
+    .filter((f) => f !== "" && !isBookkeepingPath(f))
+    .sort();
   const exists = (f: string) => fs.existsSync(path.join(top, f));
   return { files: all.filter(exists), deleted: all.filter((f) => !exists(f)) };
 }
@@ -121,7 +136,7 @@ export function deletedFiles(top: string, base: string): string[] {
       `${base}...HEAD`,
     ]),
   ]);
-  return [...all].filter((f) => !fs.existsSync(path.join(top, f))).sort();
+  return [...all].filter((f) => !isBookkeepingPath(f) && !fs.existsSync(path.join(top, f))).sort();
 }
 
 /**
@@ -149,7 +164,10 @@ export function importersOf(
         .split("\0")
         .filter(Boolean)
         .map((hit) => (hit.startsWith(prefix) ? hit.slice(prefix.length) : hit))
-        .filter((hit) => !deleted.includes(hit) && fs.existsSync(path.join(top, hit)))
+        .filter(
+          (hit) =>
+            !deleted.includes(hit) && !isBookkeepingPath(hit) && fs.existsSync(path.join(top, hit)),
+        )
         .sort(),
     );
   }
