@@ -1,7 +1,7 @@
 {
   "prompts": {
-    "ceiling": 79256,
-    "reason": "1113 wave 8: design-update and plan-update record reviewers' out-of-scope items as deferrals"
+    "ceiling": 80000,
+    "reason": "1113 wave 10: the deferrals and failures updaters list open tracker issues and match rows against them"
   },
   "workflows": {
     "ceiling": 57118,

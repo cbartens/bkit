@@ -10,7 +10,24 @@ tools:
   - mcp__serena__*
   - Write
   - Edit
+  # <!-- bkit:tracker github start -->
   - Bash
+  - mcp__github__list_issues
+  - mcp__github__issue_read
+  # <!-- bkit:tracker github end -->
+  # <!-- bkit:tracker linear start -->
+  - Bash
+  - mcp__linear__list_issues
+  - mcp__linear__get_issue
+  # <!-- bkit:tracker linear end -->
+  # <!-- bkit:tracker jira start -->
+  - Bash
+  - mcp__jira__searchJiraIssuesUsingJql
+  - mcp__jira__getJiraIssue
+  # <!-- bkit:tracker jira end -->
+  # <!-- bkit:tracker false start -->
+  - Bash
+  # <!-- bkit:tracker false end -->
 permissionMode: acceptEdits
 maxTurns: 400
 autoCompactWindow: 300000
@@ -63,9 +80,37 @@ autoCompactWindow: 300000
    - **If** one replacement is unambiguous → replace the locators.
    - **If** a locator is stale and has no single replacement → record `unresolved` under `Locators`. Do not guess.
    - A locator fix does not change `status`.
-6. **If** a tracker is wired → for each remaining entry whose `status` is not `TRIAGED|CLOSED`:
-   - Search for matching tracker issues.
-   - **If** a matching issue is found → set `status` to `TRIAGED`, and add the issue id to `references`.
+6. <!-- bkit:tracker true start -->
+   Read repo facts:
+   ```bash
+   "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" repo info --allow-detached
+   ```
+   - **If** it exits non-zero → record the reason under `Triaged`, and skip the rest of this step.
+   - Hold `owner` as `OWNER`, `repo` as `REPO`, `trackerTeam` as `TRACKER_TEAM`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
+   - Read the open issues, never their comments, in full pages until the tracker reports no next page. Hold each issue's id, title and URL:
+     <!-- bkit:tracker github start -->
+     `mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN", perPage: 100, fields: ["number", "title"] })`, passing `after` = `pageInfo.endCursor` while `pageInfo.hasNextPage` → id `#{number}`, URL `https://github.com/{OWNER}/{REPO}/issues/{number}`.
+     <!-- bkit:tracker github end -->
+     <!-- bkit:tracker linear start -->
+     `mcp__linear__list_issues({ team: "{TRACKER_TEAM}" })`, passing `cursor` while `hasNextPage` → keep issues whose `statusType` is not `completed|canceled|duplicate` → id `identifier`, URL `url`.
+     <!-- bkit:tracker linear end -->
+     <!-- bkit:tracker jira start -->
+     `mcp__jira__searchJiraIssuesUsingJql({ cloudId: "{TRACKER_SITE}", jql: "project = {TRACKER_PROJECT} AND statusCategory != Done ORDER BY key", maxResults: 100, fields: ["summary"] })` (drop `project = {TRACKER_PROJECT} AND` when null), passing `nextPageToken` while `isLast` is false → id `key`, title `fields.summary`, URL `{TRACKER_SITE}/browse/{key}`.
+     <!-- bkit:tracker jira end -->
+   - **If** a list call fails → record the part not read under `Triaged`.
+   - For each remaining entry whose `status` is not `TRIAGED|CLOSED`, match it against the held titles, with no further list call. A match is an open issue that covers the same item.
+   - Read an issue's body only to confirm a likely match:
+     <!-- bkit:tracker github start -->
+     `mcp__github__issue_read({ method: "get", owner: "{OWNER}", repo: "{REPO}", issue_number: {number} })` → `body`.
+     <!-- bkit:tracker github end -->
+     <!-- bkit:tracker linear start -->
+     `mcp__linear__get_issue({ id: "{identifier}" })` → `description`.
+     <!-- bkit:tracker linear end -->
+     <!-- bkit:tracker jira start -->
+     `mcp__jira__getJiraIssue({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{key}" })` → `fields.description`.
+     <!-- bkit:tracker jira end -->
+   - **If** a match is confirmed → set `status` to `TRIAGED`, and add the issue's id and URL to `references`.
+   <!-- bkit:tracker true end --><!-- bkit:tracker false start --> _No tracker connected, skip step._<!-- bkit:tracker false end -->
 7. For each `key` changed above, append one row to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), with the same `key` and the updated values.
    - Issue one runless invocation first with `bkit status invocation --standalone=utility --name=bkit-utility-update-failures` and hold its `invocation`.
    - Pass it as `--invocation` with a fresh `--operation` on each `bkit ledgers append`, and retry a lost response with the same `--operation`; `receipt.replayed: true` means the rows are already on disk.
@@ -110,7 +155,7 @@ autoCompactWindow: 300000
 
 ## Triaged
 
-[Each triaged entry, sorted by severity: `key`, `severity`, issue id. **If** none → `None`.]
+[Each triaged entry, sorted by severity: `key`, `severity`, issue id, title and URL. **If** none → `None`.]
 
 ## Locators
 

@@ -5050,18 +5050,33 @@ Per remaining entry → check whether work is done; always check codebase; never
 **Else** → leave it open (not done **or** cannot be judged from code).
 ```
 
-### ledger-tracker-triage
+### ledger-tracker-repo-facts-failed
 
 - prompt: where-used
-- tags: tracker-issue-creation
+- tags: honest-reporting
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
-**If** a tracker is wired → for each remaining entry whose `status` is not `TRIAGED|CLOSED`:
+**If** it exits non-zero → record the reason under `Triaged`, and skip the rest of this step.
 ```
 
-```retired
-**If** tracker wired → per remaining entry with `status` not `TRIAGED|CLOSED` → search for matching tracker issues. **If** matching issue found → set `status` to `TRIAGED`, add issue id to `references`; never create, close or relabel issues.
+### ledger-tracker-repo-facts-hold
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+Hold `owner` as `OWNER`, `repo` as `REPO`, `trackerTeam` as `TRACKER_TEAM`, `trackerProject` as `TRACKER_PROJECT`, `trackerSite` as `TRACKER_SITE`.
+```
+
+### tracker-open-issues-read
+
+- prompt: where-used
+- tags: command-output, empty-is-inconclusive, tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-tracker`
+
+```text
+Read the open issues, never their comments, in full pages until the tracker reports no next page.
 ```
 
 ### ledger-tracker-search
@@ -5070,7 +5085,114 @@ Per remaining entry → check whether work is done; always check codebase; never
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
+Hold each issue's id, title and URL:
+```
+
+```retired
 Search for matching tracker issues.
+```
+
+### ledger-tracker-list-github
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN", perPage: 100, fields: ["number", "title"] })`, passing `after` = `pageInfo.endCursor` while `pageInfo.hasNextPage` → id `#{number}`, URL `https://github.com/{OWNER}/{REPO}/issues/{number}`.
+```
+
+### ledger-tracker-list-linear
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__linear__list_issues({ team: "{TRACKER_TEAM}" })`, passing `cursor` while `hasNextPage` → keep issues whose `statusType` is not `completed|canceled|duplicate` → id `identifier`, URL `url`.
+```
+
+### ledger-tracker-list-jira
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__jira__searchJiraIssuesUsingJql({ cloudId: "{TRACKER_SITE}", jql: "project = {TRACKER_PROJECT} AND statusCategory != Done ORDER BY key", maxResults: 100, fields: ["summary"] })` (drop `project = {TRACKER_PROJECT} AND` when null), passing `nextPageToken` while `isLast` is false → id `key`, title `fields.summary`, URL `{TRACKER_SITE}/browse/{key}`.
+```
+
+### ledger-tracker-list-failed
+
+- prompt: where-used
+- tags: empty-is-inconclusive
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+**If** a list call fails → record the part not read under `Triaged`.
+```
+
+### ledger-tracker-triage
+
+- prompt: where-used
+- tags: tracker-issue-creation
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+For each remaining entry whose `status` is not `TRIAGED|CLOSED`, match it against the held titles, with no further list call.
+```
+
+```retired
+**If** a tracker is wired → for each remaining entry whose `status` is not `TRIAGED|CLOSED`:
+**If** tracker wired → per remaining entry with `status` not `TRIAGED|CLOSED` → search for matching tracker issues. **If** matching issue found → set `status` to `TRIAGED`, add issue id to `references`; never create, close or relabel issues.
+```
+
+### ledger-tracker-match-defined
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+A match is an open issue that covers the same item.
+```
+
+### ledger-tracker-confirm
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+Read an issue's body only to confirm a likely match:
+```
+
+### ledger-tracker-read-github
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__github__issue_read({ method: "get", owner: "{OWNER}", repo: "{REPO}", issue_number: {number} })` → `body`.
+```
+
+### ledger-tracker-read-linear
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__linear__get_issue({ id: "{identifier}" })` → `description`.
+```
+
+### ledger-tracker-read-jira
+
+- prompt: where-used
+- tags: tracker-mcps
+- carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
+
+```text
+`mcp__jira__getJiraIssue({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{key}" })` → `fields.description`.
 ```
 
 ### ledger-tracker-match
@@ -5079,6 +5201,10 @@ Search for matching tracker issues.
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
+**If** a match is confirmed → set `status` to `TRIAGED`, and add the issue's id and URL to `references`.
+```
+
+```retired
 **If** a matching issue is found → set `status` to `TRIAGED`, and add the issue id to `references`.
 ```
 
@@ -5269,7 +5395,7 @@ Drop the ledger's superseded rows:
 
 - prompt: where-used
 - tags: honest-reporting
-- carriers: prompt `bkit-audit-generate`, `bkit-utility-update-tracker`
+- carriers: prompt `bkit-audit-generate`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-tracker`
 
 ```text
 Read repo facts:
