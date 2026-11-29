@@ -89,9 +89,21 @@ describe("renderAntigravityAgentsSkills", () => {
     expect(fs.existsSync(skill)).toBe(true);
     const skillBody = fs.readFileSync(skill, "utf-8");
     expect(skillBody).toMatch(/^---\nname: bkit-build\n/);
-    // Subagent references resolve to the PLUGIN's agents/ dir, never `.agents/prompts/`.
+    // Subagent references resolve to the PLUGIN's agents/ dir via invoke_subagent, never `.agents/prompts/`.
     expect(skillBody).toContain(".agents/plugins/bkit/agents/");
     expect(skillBody).not.toContain(".agents/prompts/");
+    expect(skillBody).toContain(
+      '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
+    );
+    expect(skillBody).toContain("- **Subagent spawns:**");
+    expect(skillBody).toContain("- **Shell cwd:**");
+    expect(skillBody).not.toContain("cwd persists across subsequent Bash calls");
+
+    // bkit-auto has no Agent tool calls, so it gets no Subagent spawns protocol and routes via Skill rewrite.
+    const autoSkill = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR, "bkit-auto", "SKILL.md");
+    const autoBody = fs.readFileSync(autoSkill, "utf-8");
+    expect(autoBody).not.toContain("- **Subagent spawns:**");
+    expect(autoBody).toContain("`.agents/plugins/bkit/skills/<name>/SKILL.md`");
 
     expect(ctx.ws.writes.length).toBeGreaterThan(0);
   });

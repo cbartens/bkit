@@ -985,7 +985,7 @@ describe("#255 — upgrade does not force-create uninstalled host/tooling module
       }
     ).hooks.PreToolUse;
     const guardrails = groups.filter((g) => g.hooks.some((h) => h.command.includes("guardrails")));
-    expect(guardrails.map((g) => g.matcher)).toEqual(["view_file|run_command"]);
+    expect(guardrails.map((g) => g.matcher)).toEqual(["view_file|read_file|run_command"]);
     expect(runCli(["check"]).status).toBe(0);
   });
 

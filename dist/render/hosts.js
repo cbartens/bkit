@@ -501,22 +501,38 @@ export function applyT3(content, modelLookup, effortMap) {
  */
 export const ANTIGRAVITY_AGENTS_DIR = ".agents/plugins/bkit/agents";
 /**
- * Antigravity command/skill invocation rewrite. Antigravity has no native subagent tool:
- * the orchestrator loads a subagent prompt in-session with `view_file` and executes its
- * step contract, so both Claude tools (`Agent` / `Skill`) respell to `view_file`. A
- * `**Subagent:** @name` reference resolves to the rendered prompt file it must load
- * (`<agentsDir>/<name>.md`). Does NOT rewrite body prose or gate-checklist `@agent` refs.
+ * Protocol rules injected into Antigravity workflow skills that spawn subagents.
+ * Antigravity's native `invoke_subagent` always starts fresh (no parent history) and
+ * `run_command` runs every command in a fresh shell with no persistent `cd`.
+ */
+const ANTIGRAVITY_SUBAGENT_PROTOCOL = '- **Subagent spawns:** Spawn every subagent (including retries and re-asks) with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`), never by reading its prompt into your own context. Tell the subagent in `Prompt` to read and follow its `.agents/plugins/bkit/agents/<name>.md` prompt file, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Each subagent starts fresh with no parent conversation history. Pass `Model: "inherit"` by default (`invoke_subagent` accepts tiers `inherit|flash_lite|flash|pro`, not exact model or effort pins; use `Model: "pro"` for review, challenge and judge agents when on a smaller session model). Use `send_message` with the returned `conversationId` to continue or re-ask an already-spawned subagent.\n' +
+    '- **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.\n';
+/**
+ * Antigravity command/skill invocation rewrite.
+ * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`) ``
+ *   so subagents run in fresh isolated conversations instead of inlining into the orchestrator.
+ * - Rewrites `` `Skill` tool `` to reading the target plugin skill file
+ *   (`.agents/plugins/bkit/skills/<name>/SKILL.md`) via `read_file` / `view_file`.
+ * - Resolves `**Subagent:** @name` references to `<agentsDir>/<name>.md` (the prompt file
+ *   the spawned `self` subagent reads and follows). Does NOT rewrite body prose or
+ *   gate-checklist `@agent` refs.
+ * - Rewrites the non-persistent shell cwd clause in `- **Worktrees:**` so rendered skills
+ *   do not contradict `run_command`'s fresh-shell semantics.
+ * - Injects `ANTIGRAVITY_SUBAGENT_PROTOCOL` into workflows that spawn subagents.
  */
 export function applyAntigravityToolRewrites(content, agentsDir = ANTIGRAVITY_AGENTS_DIR) {
-    let result = content.replace(/`Agent` tool/g, "`view_file` tool");
-    result = result.replace(/using `Agent` tool/g, "using `view_file` tool");
-    result = result.replace(/`Skill` tool/g, "`view_file` tool");
-    result = result.replace(/using `Skill` tool/g, "using `view_file` tool");
+    const hasAgentTool = /`Agent` tool/.test(content);
+    let result = content.replace(/`Agent` tool/g, '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)');
+    result = result.replace(/`Skill` tool/g, "`read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`)");
     // Backticked `@agent` on any **Subagent:** line (numbered, list-indented, or bare).
-    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm, `$1\`view_file\` \`${agentsDir}/$2.md\``);
+    result = result.replace(/^([^\n]*?\*\*Subagent:\*\*[^\n]*?)`@([a-z][a-z0-9-]*)`/gm, `$1\`${agentsDir}/$2.md\``);
     // Bare `@agent` immediately after **Subagent:** (exact-line form).
-    result = result.replace(/^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm, `$1\`view_file\` \`${agentsDir}/$2.md\``);
-    result = result.replace(/Invoke using `@name`/g, `Invoke using \`view_file\` \`${agentsDir}/name.md\``);
+    result = result.replace(/^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm, `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`);
+    result = result.replace(/Invoke using `@name`/g, `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`);
+    result = result.replace(/cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g, '`run_command` runs each command in a fresh shell (no persistent `cd`); prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**');
+    if (hasAgentTool && !result.includes("- **Subagent spawns:**")) {
+        result = result.replace(/^(- \*\*No improv:\*\*[^\r\n]*\r?\n)/m, `$1${ANTIGRAVITY_SUBAGENT_PROTOCOL}`);
+    }
     return result;
 }
 /** Antigravity Google models whose top effort rung is `high` (no `xhigh` or `max`). */
@@ -527,14 +543,13 @@ const ANTIGRAVITY_XHIGH_CAP_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
  * Convert a Claude-format subagent prompt (`.bkit/core/prompts/*.md`) into an Antigravity
  * prompt (`.agents/plugins/bkit/agents/<name>.md`).
  *
- * Antigravity loads subagent prompts from `.agents/plugins/bkit/agents/` and executes them
- * in-session (the orchestrator loads the file with `view_file`). The frontmatter is rewritten to
- * Antigravity's vocabulary: `name`/`description` preserved, the model pin from the
- * `.bkit/prompts.md` § Models `Google` column (bare `gemini-4-*` id), the thinking
- * `effort` remapped through the `Antigravity` column and clamped to the model's top rung,
- * and the `tools:` block respelled to Antigravity tool names. Claude-only fields
- * (permissionMode, maxTurns, is_background, readonly) are dropped. Hard-fails with non-zero
- * exit if the model lookup is missing.
+ * Antigravity workflow skills spawn each subagent via `invoke_subagent` (`TypeName: "self"`,
+ * `Workspace: "inherit"`) and instruct it to read and follow its `.agents/plugins/bkit/agents/<name>.md`
+ * prompt file in a fresh conversation. The frontmatter keeps the Google model pin from
+ * `.bkit/prompts.md` § Models (`gemini-4-*`), the thinking `effort` remapped through the
+ * `Antigravity` column and clamped to the model's top rung, and the `tools:` block respelled
+ * to Antigravity tool names. Claude-only fields (permissionMode, maxTurns, is_background,
+ * readonly) are dropped. Hard-fails with non-zero exit if the model lookup is missing.
  */
 export function applyAntigravityPrompt(content, modelLookup, effortMap) {
     const subagent = requireSubagentModel(content, modelLookup, "antigravity");
@@ -575,8 +590,8 @@ export function applyAntigravityPrompt(content, modelLookup, effortMap) {
  * Convert a workflow orchestrator (`.bkit/core/workflows/*.md`) into an Antigravity
  * SKILL.md (`.agents/plugins/bkit/skills/<name>/SKILL.md`). Antigravity auto-discovers
  * skills under a workspace plugin's `skills/`; `name` and `description` are frontmatter
- * keys, and the body is the workflow steps verbatim with invocations respelled to
- * Antigravity's in-session prompt loading (see applyAntigravityToolRewrites).
+ * keys, and the body is the workflow steps with subagent calls rewritten to
+ * `invoke_subagent` and fresh-shell `run_command` cwd guidance (see applyAntigravityToolRewrites).
  */
 export function applyAntigravitySkill(content, skillName, agentsDir = ANTIGRAVITY_AGENTS_DIR) {
     const fmMatch = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/);

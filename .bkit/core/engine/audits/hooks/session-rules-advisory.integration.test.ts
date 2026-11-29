@@ -296,7 +296,11 @@ function runHook(
 /** The advisory a rendered hook surfaces to the model, in its host's own envelope. */
 function emittedAdvisory(stdout: string): string {
   const doc = JSON.parse(stdout);
-  return doc.hookSpecificOutput?.additionalContext ?? doc.reason;
+  return (
+    doc.hookSpecificOutput?.additionalContext ??
+    doc.injectSteps?.[0]?.systemMessage?.systemMessage ??
+    doc.reason
+  );
 }
 
 describe("codex hook — the rules-read advisory", () => {
@@ -349,7 +353,37 @@ describe("codex hook — the rules-read advisory", () => {
 });
 
 describe("antigravity hook — the rules-read advisory", () => {
-  it("antigravity hook denies the first call once with the advisory and allows the retry", () => {
+  it("antigravity hook injects systemMessage once on SessionStart and suppresses repeat / PreToolUse", () => {
+    const session = newSession();
+    const sessionStartPayload = JSON.stringify({
+      conversationId: session,
+      hookEventName: "SessionStart",
+      workspacePaths: ["/w"],
+    });
+    const first = runHook(ANTIGRAVITY_HOOK, sessionStartPayload);
+    expect(first.status).toBe(0);
+    const out = JSON.parse(first.stdout);
+    expect(out.injectSteps?.[0]?.systemMessage?.systemMessage).toContain(".agents/rules.md");
+
+    const second = runHook(ANTIGRAVITY_HOOK, sessionStartPayload);
+    expect(second.status).toBe(0);
+    expect(JSON.parse(second.stdout)).toEqual({});
+
+    // If an upgraded install also fires PreToolUse for the same conversation, it allows without denying.
+    const preTool = runHook(
+      ANTIGRAVITY_HOOK,
+      JSON.stringify({
+        conversationId: session,
+        hookEventName: "PreToolUse",
+        toolCall: { name: "read_file", args: { Path: "/tmp/x.ts" } },
+        workspacePaths: ["/w"],
+      }),
+    );
+    expect(preTool.status).toBe(0);
+    expect(JSON.parse(preTool.stdout)).toEqual({ decision: "allow" });
+  });
+
+  it("antigravity hook falls back to deny-once on PreToolUse when SessionStart has not run", () => {
     const payload = JSON.stringify({
       conversationId: newSession(),
       toolCall: { name: "view_file", args: { AbsolutePath: "/tmp/x.ts" } },

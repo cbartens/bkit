@@ -513,14 +513,17 @@ describe("readguard parity — documented deviations", () => {
     const codex = JSON.parse(shared(".codex/hooks.json")).hooks;
     expect(JSON.stringify(codex.PreCompact)).toContain("bkit-readguard.cjs");
     const antigravity = JSON.parse(shared(".agents/plugins/bkit/hooks.json")).hooks;
-    expect(Object.keys(antigravity)).toEqual(["PreToolUse"]);
-    expect(JSON.stringify(antigravity.PreToolUse)).toContain('"matcher":"view_file|run_command"');
+    expect(Object.keys(antigravity).sort()).toEqual(["PreToolUse", "SessionStart"]);
+    expect(JSON.stringify(antigravity.PreToolUse)).toContain(
+      '"matcher":"view_file|read_file|run_command"',
+    );
+    expect(JSON.stringify(antigravity.SessionStart)).toContain("bkit-rules.cjs");
     expect(JSON.parse(shared(".opencode/opencode.json")).plugin).toContain(
       "./plugin/bkit-readguard.js",
     );
   });
 
-  it("Antigravity denies a repeat read once with the note; the identical retry passes", () => {
+  it("Antigravity denies a repeat read once with the note (view_file and read_file); the identical retry passes", () => {
     const session = newSession();
     const file = newFile();
     const read: Call = { session, read: { file, start: 1, end: 10 } };
@@ -530,6 +533,21 @@ describe("readguard parity — documented deviations", () => {
     expect(repeat.reason).toContain("lines 1-10");
     expect(repeat.reason).toContain("Repeat the same call to proceed.");
     expect(spawnHook(ANTIGRAVITY_HOOK, antigravityPayload(read))).toEqual({ decision: "allow" });
+
+    // App 2.0 `read_file` with `Path`, `StartLine`, `EndLine` tracks the same repeat-read range.
+    const app2Session = newSession();
+    const app2File = newFile();
+    const app2Payload = {
+      conversationId: app2Session,
+      toolCall: { name: "read_file", args: { Path: app2File, StartLine: 1, EndLine: 10 } },
+      workspacePaths: [WORK],
+    };
+    expect(spawnHook(ANTIGRAVITY_HOOK, app2Payload)).toEqual({ decision: "allow" });
+    const app2Repeat = spawnHook(ANTIGRAVITY_HOOK, app2Payload);
+    expect(app2Repeat.decision).toBe("deny");
+    expect(app2Repeat.reason).toContain("lines 1-10");
+    expect(app2Repeat.reason).toContain("Repeat the same call to proceed.");
+    expect(spawnHook(ANTIGRAVITY_HOOK, app2Payload)).toEqual({ decision: "allow" });
   });
 
   it("OpenCode reads the whole file when neither offset nor limit is given", async () => {

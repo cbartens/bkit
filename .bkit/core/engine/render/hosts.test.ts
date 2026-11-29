@@ -892,23 +892,48 @@ describe("applyAntigravityPrompt", () => {
 });
 
 describe("applyAntigravityToolRewrites", () => {
-  it("respells `Agent` / `Skill` tools to `view_file`", () => {
+  it("respells `Agent` to `invoke_subagent` (self/inherit) and `Skill` to reading the plugin skill", () => {
     const out = applyAntigravityToolRewrites("Use the `Agent` tool, then the `Skill` tool.\n");
-    expect(out).toBe("Use the `view_file` tool, then the `view_file` tool.\n");
+    expect(out).toBe(
+      'Use the `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`), then the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`).\n',
+    );
   });
 
-  it("resolves **Subagent:** @name to the prompt file loaded with view_file", () => {
+  it("resolves **Subagent:** @name to the plugin prompt file invoked via invoke_subagent", () => {
     const out = applyAntigravityToolRewrites(
       "1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n",
     );
     expect(out).toContain(
-      "**Subagent:** Invoke `view_file` `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `view_file` tool:",
+      '**Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):',
     );
     expect(out).not.toContain("`@bkit-build-plan-tasks`");
+    expect(out).not.toContain("`view_file`");
   });
 
-  it("leaves @name in body prose untouched", () => {
-    const input = "See @build-plan for details.\n";
+  it("injects Subagent spawns and Shell cwd protocol bullets into workflows that spawn subagents", () => {
+    const input =
+      "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n";
+    const out = applyAntigravityToolRewrites(input);
+    expect(out).toContain("- **Subagent spawns:**");
+    expect(out).toContain('`TypeName: "self"`, `Workspace: "inherit"`');
+    expect(out).toContain("`send_message`");
+    expect(out).toContain("- **Shell cwd:**");
+    expect(out).toContain('cd "{WORKTREE_PATH}" && ...');
+    // Idempotent when run twice.
+    expect(applyAntigravityToolRewrites(out)).toBe(out);
+  });
+
+  it("rewrites the persistent-cwd Worktrees clause to match Antigravity fresh-shell run_command", () => {
+    const input =
+      "- **Worktrees:** `cd` into `{WORKTREE_PATH}`. cwd persists across subsequent Bash calls. **If** steps ever find `pwd` != `{WORKTREE_PATH}` → **Failure Path**.\n";
+    const out = applyAntigravityToolRewrites(input);
+    expect(out).not.toContain("cwd persists across subsequent Bash calls");
+    expect(out).toContain("`run_command` runs each command in a fresh shell (no persistent `cd`)");
+    expect(out).toContain('cd "{WORKTREE_PATH}" && ...');
+  });
+
+  it("leaves @name in body prose untouched and does not inject subagent protocol when no Agent tool exists", () => {
+    const input = "- **No improv:** Skip no step.\nSee @build-plan for details.\n";
     expect(applyAntigravityToolRewrites(input)).toBe(input);
   });
 });
@@ -922,7 +947,7 @@ describe("applyAntigravitySkill", () => {
     expect(out).toMatch(/^---\nname: bkit-build\n/);
     expect(out).toContain('description: "Build Feature — Autonomous implementation"');
     expect(out).toContain(
-      "**Subagent:** `view_file` `.agents/plugins/bkit/agents/bkit-build-challenge-1.md`",
+      '**Subagent:** `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` via `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`)',
     );
   });
 

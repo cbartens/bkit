@@ -124,7 +124,7 @@ description: "Auto — Phase-routed dispatch of any bkit phase"
    - Never pass a bare `FID` or bare number: the dispatched workflow's Step 1 stops when no issue reference matches. It never creates an issue.
    - The dispatched workflow issues its own invocations with `bkit status invocation` and owns its run's recovery state. Pass only the references below, never an invocation id, an operation id, an attempt count or a model name.
    - **If** a command in this step is rejected with a correctable no-write error → correct it under **Bounded correction**, then resume this step at the interrupted sub-step.
-3. Invoke the matching phase skill with the `view_file` tool, then exit.
+3. Invoke the matching phase skill with the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`), then exit.
    The dispatched phase writes its own `## Documentation Warnings` in its summary. Forward that output as it is; do not collect or repeat it here.
    Route:
    - `PHASE` = `ship` → `/bkit-ship {FID} {REF}`

@@ -41,21 +41,24 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-// Antigravity's file-writing tools. `write_to_file` creates or overwrites a whole file;
-// `replace_file_content` edits in place. `Edit` / `Write` are accepted as matchers too.
+// Antigravity's file-writing tools. IDE/CLI uses `write_to_file` / `replace_file_content` /
+// `multi_replace_file_content` (`TargetFile`); App 2.0 uses `write_file` / `edit_file`
+// (`Path`). `Edit` / `Write` are accepted as matchers too.
 const EDIT_TOOLS = new Set([
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",
+  "write_file",
+  "edit_file",
   "Edit",
   "Write",
 ]);
 
-// Antigravity names the touched path `TargetFile`; `file_path` / `path` / `target_file`
-// cover a consumer's own matcher. Resolved against cwd.
+// Antigravity names the touched path `TargetFile` (IDE/CLI) or `Path` (App 2.0);
+// `file_path` / `path` / `target_file` cover a consumer's own matcher. Resolved against cwd.
 function parseEditTargets(input, cwd) {
   if (!input || typeof input !== "object") return [];
-  const rel = input.TargetFile ?? input.file_path ?? input.path ?? input.target_file;
+  const rel = input.TargetFile ?? input.Path ?? input.file_path ?? input.path ?? input.target_file;
   if (typeof rel !== "string" || rel.length === 0) return [];
   return [{ file: cwd ? path.resolve(cwd, rel) : rel }];
 }
@@ -521,9 +524,10 @@ function composeAdvice(v, host, budget, call = {}) {
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
 // args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
-// Args: `view_file` AbsolutePath / StartLine / EndLine; `run_command` CommandLine / Cwd;
-// `write_to_file` / `replace_file_content` TargetFile. Stdout is `{ decision, reason }`,
-// and only a `deny`'s reason reaches the model.
+// Args: IDE/CLI `view_file` AbsolutePath / StartLine / EndLine, `write_to_file` /
+// `replace_file_content` / `multi_replace_file_content` TargetFile; App 2.0 `read_file`
+// Path / StartLine / EndLine, `write_file` / `edit_file` Path; `run_command` CommandLine /
+// Cwd. Stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the model.
 
 /**
  * Antigravity's envelope in the Claude-family shape bkit's shared engines read. A payload
@@ -631,9 +635,10 @@ function bkitGateguard(payload) {
   const blocks = [];
   const seen = new Set();
   for (const t of parseEditTargets(input, cwd)) {
-    // A write_to_file to a not-yet-existing path is a NEW file and gets the reuse
-    // checklist; the replace tools always edit an existing file in place.
-    const isNew = p.tool_name === "write_to_file" && !fs.existsSync(t.file);
+    // A write_to_file or write_file to a not-yet-existing path is a NEW file and gets the
+    // reuse checklist; the replace / edit tools always edit an existing file in place.
+    const isNew =
+      (p.tool_name === "write_to_file" || p.tool_name === "write_file") && !fs.existsSync(t.file);
     const prepared = prepareAdvice(t.file, sessionId, isNew, cwd);
     if (!prepared || seen.has(prepared.key)) continue;
     seen.add(prepared.key);

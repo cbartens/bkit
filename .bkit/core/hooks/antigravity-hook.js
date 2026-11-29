@@ -4,9 +4,10 @@
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
 // args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
-// Args: `view_file` AbsolutePath / StartLine / EndLine; `run_command` CommandLine / Cwd;
-// `write_to_file` / `replace_file_content` TargetFile. Stdout is `{ decision, reason }`,
-// and only a `deny`'s reason reaches the model.
+// Args: IDE/CLI `view_file` AbsolutePath / StartLine / EndLine, `write_to_file` /
+// `replace_file_content` / `multi_replace_file_content` TargetFile; App 2.0 `read_file`
+// Path / StartLine / EndLine, `write_file` / `edit_file` Path; `run_command` CommandLine /
+// Cwd. Stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the model.
 
 /**
  * Antigravity's envelope in the Claude-family shape bkit's shared engines read. A payload

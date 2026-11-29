@@ -5,8 +5,8 @@
 // Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`:
 // bkit generates the same shell detection and deny / ask tiers into all three, and the same
 // read tiers into this hook and Cursor's, at install (bkit's `core/hooks/`). Wired from
-// `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command` — Antigravity's
-// canonical tool names for file reads and shell execution.
+// `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command` —
+// Antigravity's IDE/CLI and App 2.0 tool names for file reads and shell execution.
 //
 // WHAT DIFFERS FROM THE CODEX TWIN — Antigravity's hook contract, live-verified on the agy
 // CLI (bkit's `core/hooks/antigravity-hook.js`):
@@ -19,8 +19,8 @@
 //      reason, because only a deny's reason reaches the model — the agent's retry goes
 //      through.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command`. See
-// .bkit/providers.md § Permissions / auto-approve.
+// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command`.
+// See .bkit/providers.md § Permissions / auto-approve.
 //
 // CONTRACT — do not regress:
 //   - FAIL OPEN: one top-level catch emits a bare allow on any error.
@@ -61,10 +61,10 @@ const crypto = require("node:crypto");
 const SHELL_TOOL_NAMES = new Set(["run_command", "RunCommand", "Bash", "bash", "shell"]);
 
 /**
- * Antigravity reads a file with `view_file` (path `AbsolutePath`); `Read` matches a
- * consumer-registered matcher.
+ * Antigravity reads a file with `view_file` (`AbsolutePath`, IDE/CLI) or `read_file`
+ * (`Path`, App 2.0); `Read` matches a consumer-registered matcher.
  */
-const READ_TOOL_NAMES = new Set(["view_file", "Read"]);
+const READ_TOOL_NAMES = new Set(["view_file", "read_file", "Read"]);
 
 /** A read's decision: deny private-key material, ask on an env / secrets file, else null. */
 function decideRead(filePath) {
@@ -92,7 +92,8 @@ function bkitGuardrails(payload) {
   if (!p || typeof p !== "object") return null;
   const tool = p.tool_name;
   const input = p.tool_input || {};
-  if (READ_TOOL_NAMES.has(tool)) return decideRead(input.AbsolutePath ?? input.file_path);
+  if (READ_TOOL_NAMES.has(tool))
+    return decideRead(input.AbsolutePath ?? input.Path ?? input.file_path);
   if (!SHELL_TOOL_NAMES.has(tool)) return null;
   const raw = shellCommandText(input.CommandLine ?? input.command);
   if (typeof raw !== "string") return null;

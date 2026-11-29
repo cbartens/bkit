@@ -44,11 +44,16 @@ function run(
 function view(
   file: string,
   conversationId = newConversation(),
+  tool: "view_file" | "read_file" = "view_file",
 ): { decision?: string; reason?: string } {
+  const args =
+    tool === "read_file"
+      ? { Path: file, toolAction: "Reading" }
+      : { AbsolutePath: file, toolAction: "Viewing" };
   const res = spawnSync("node", [HOOK], {
     input: JSON.stringify({
       conversationId,
-      toolCall: { name: "view_file", args: { AbsolutePath: file, toolAction: "Viewing" } },
+      toolCall: { name: tool, args },
       workspacePaths: [GENERATED],
     }),
     encoding: "utf-8",
@@ -58,40 +63,52 @@ function view(
 }
 
 describe("antigravity hooks.json — guardrails registration", () => {
-  it("registers bkit-guardrails.cjs on view_file as well as run_command", () => {
+  it("registers bkit-guardrails.cjs on view_file, read_file and run_command", () => {
     const hooks = JSON.parse(
       fs.readFileSync(path.resolve(".bkit/shared/.agents/plugins/bkit/hooks.json"), "utf-8"),
     ) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
     const groups = hooks.hooks.PreToolUse.filter((g) =>
       g.hooks.some((h) => h.command.includes("bkit-guardrails.cjs")),
     );
-    expect(groups.map((g) => g.matcher)).toEqual(["view_file|run_command"]);
+    expect(groups.map((g) => g.matcher)).toEqual(["view_file|read_file|run_command"]);
   });
 });
 
-describe("antigravity guardrails.cjs — secret-file reads (view_file)", () => {
-  it("denies private-key material every time", () => {
-    const conversation = newConversation();
-    const pem = path.join(GENERATED, "certs", "server.pem");
-    expect(view(pem, conversation).decision).toBe("deny");
-    expect(view(pem, conversation).decision).toBe("deny");
-    expect(view(pem).reason).toContain("private-key material");
-    expect(view(path.join(GENERATED, "certs", "client.p12")).decision).toBe("deny");
-    expect(view(path.join(os.homedir(), ".ssh", "id_rsa")).decision).toBe("deny");
-  });
+describe("antigravity guardrails.cjs — secret-file reads (view_file + read_file)", () => {
+  for (const tool of ["view_file", "read_file"] as const) {
+    describe(tool, () => {
+      it("denies private-key material every time", () => {
+        const conversation = newConversation();
+        const pem = path.join(GENERATED, "certs", "server.pem");
+        expect(view(pem, conversation, tool).decision).toBe("deny");
+        expect(view(pem, conversation, tool).decision).toBe("deny");
+        expect(view(pem, newConversation(), tool).reason).toContain("private-key material");
+        expect(
+          view(path.join(GENERATED, "certs", "client.p12"), newConversation(), tool).decision,
+        ).toBe("deny");
+        expect(
+          view(path.join(os.homedir(), ".ssh", "id_rsa"), newConversation(), tool).decision,
+        ).toBe("deny");
+      });
 
-  it("hands env / secrets files to Antigravity's own approval prompt", () => {
-    for (const file of [".env", ".bkit/.env", ".env.local"]) {
-      const r = view(path.join(GENERATED, file));
-      expect({ file, decision: r.decision }).toEqual({ file, decision: "ask" });
-      expect(r.reason).toContain("secrets");
-    }
-  });
+      it("hands env / secrets files to Antigravity's own approval prompt", () => {
+        for (const file of [".env", ".bkit/.env", ".env.local"]) {
+          const r = view(path.join(GENERATED, file), newConversation(), tool);
+          expect({ file, decision: r.decision }).toEqual({ file, decision: "ask" });
+          expect(r.reason).toContain("secrets");
+        }
+      });
 
-  it("allows ordinary files and the documented .env.example", () => {
-    expect(view(path.join(GENERATED, "src", "index.ts"))).toEqual({ decision: "allow" });
-    expect(view(path.join(GENERATED, ".env.example"))).toEqual({ decision: "allow" });
-  });
+      it("allows ordinary files and the documented .env.example", () => {
+        expect(view(path.join(GENERATED, "src", "index.ts"), newConversation(), tool)).toEqual({
+          decision: "allow",
+        });
+        expect(view(path.join(GENERATED, ".env.example"), newConversation(), tool)).toEqual({
+          decision: "allow",
+        });
+      });
+    });
+  }
 });
 
 describe("antigravity guardrails.cjs — Antigravity contract", () => {
@@ -265,8 +282,45 @@ describe("antigravity gateguard — multi-replace, shell targets and retry trans
         "write_to_file",
         "replace_file_content",
         "multi_replace_file_content",
+        "write_file",
+        "edit_file",
       ]),
     );
+
+    // App 2.0 write_file (new file via Path) gets the reuse checklist; edit_file (Path) gets the edit checklist.
+    const app2Conv = newConversation();
+    const newPath = path.join(GENERATED, "src", `app2-new-${++counter}.ts`);
+    const writeRes = spawnSync("node", [GATE], {
+      input: JSON.stringify({
+        conversationId: app2Conv,
+        toolCall: { name: "write_file", args: { Path: newPath, Content: "export const x = 1;\n" } },
+        workspacePaths: [GENERATED],
+      }),
+      encoding: "utf-8",
+      env: { ...process.env, BKIT_GATEGUARD: undefined },
+    });
+    expect(writeRes.status).toBe(0);
+    const writeJson = JSON.parse(writeRes.stdout.trim()) as { decision?: string; reason?: string };
+    expect(writeJson.decision).toBe("deny");
+    expect(writeJson.reason).toContain("[bkit GateGuard]");
+    expect(writeJson.reason).toContain("New file `");
+
+    const editPath = path.join(GENERATED, "src", "app2-edit.ts");
+    const editRes = spawnSync("node", [GATE], {
+      input: JSON.stringify({
+        conversationId: app2Conv,
+        toolCall: { name: "edit_file", args: { Path: editPath, Target: "a", Replacement: "b" } },
+        workspacePaths: [GENERATED],
+      }),
+      encoding: "utf-8",
+      env: { ...process.env, BKIT_GATEGUARD: undefined },
+    });
+    expect(editRes.status).toBe(0);
+    const editJson = JSON.parse(editRes.stdout.trim()) as { decision?: string; reason?: string };
+    expect(editJson.decision).toBe("deny");
+    expect(editJson.reason).toContain("First edit to");
+    expect(editJson.reason).toContain("app2-edit.ts");
+    expect(editJson.reason).not.toContain("New file `");
 
     // A multi-replace keeps its target: deny once with the checklist, identical retry passes.
     const conversation = newConversation();

@@ -321,7 +321,7 @@ function repeatReadAdvice(targets, sessionId, agentId, cwd) {
 // Read / shell payload adapter, shared by the Claude Code, Cursor, Codex and Antigravity
 // hooks: `{ tool_name, tool_input, session_id | conversation_id, agent_id?, cwd }`.
 // Antigravity's own envelope is converted first (`antigravity-hook.js`).
-const READ_TOOLS = new Set(["Read", "view_file"]);
+const READ_TOOLS = new Set(["Read", "view_file", "read_file"]);
 const SHELL_TOOLS = new Set([
   "Bash",
   "bash",
@@ -372,7 +372,12 @@ function bkitReadguard(payload) {
   let targets = [];
   if (READ_TOOLS.has(tool)) {
     const file =
-      input.file_path ?? input.path ?? input.filePath ?? input.target_file ?? input.AbsolutePath;
+      input.file_path ??
+      input.path ??
+      input.filePath ??
+      input.target_file ??
+      input.AbsolutePath ??
+      input.Path;
     targets = toolReadTarget(
       file,
       cwd,

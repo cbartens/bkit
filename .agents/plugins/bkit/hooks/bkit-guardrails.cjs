@@ -2302,9 +2302,10 @@ function classifyRead(filePath) {
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
 // args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
-// Args: `view_file` AbsolutePath / StartLine / EndLine; `run_command` CommandLine / Cwd;
-// `write_to_file` / `replace_file_content` TargetFile. Stdout is `{ decision, reason }`,
-// and only a `deny`'s reason reaches the model.
+// Args: IDE/CLI `view_file` AbsolutePath / StartLine / EndLine, `write_to_file` /
+// `replace_file_content` / `multi_replace_file_content` TargetFile; App 2.0 `read_file`
+// Path / StartLine / EndLine, `write_file` / `edit_file` Path; `run_command` CommandLine /
+// Cwd. Stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the model.
 
 /**
  * Antigravity's envelope in the Claude-family shape bkit's shared engines read. A payload
@@ -2403,10 +2404,10 @@ function adviseOnceDelivery(hook, sessionId, signature, advisory) {
 const SHELL_TOOL_NAMES = new Set(["run_command", "RunCommand", "Bash", "bash", "shell"]);
 
 /**
- * Antigravity reads a file with `view_file` (path `AbsolutePath`); `Read` matches a
- * consumer-registered matcher.
+ * Antigravity reads a file with `view_file` (`AbsolutePath`, IDE/CLI) or `read_file`
+ * (`Path`, App 2.0); `Read` matches a consumer-registered matcher.
  */
-const READ_TOOL_NAMES = new Set(["view_file", "Read"]);
+const READ_TOOL_NAMES = new Set(["view_file", "read_file", "Read"]);
 
 /** A read's decision: deny private-key material, ask on an env / secrets file, else null. */
 function decideRead(filePath) {
@@ -2434,7 +2435,8 @@ function bkitGuardrails(payload) {
   if (!p || typeof p !== "object") return null;
   const tool = p.tool_name;
   const input = p.tool_input || {};
-  if (READ_TOOL_NAMES.has(tool)) return decideRead(input.AbsolutePath ?? input.file_path);
+  if (READ_TOOL_NAMES.has(tool))
+    return decideRead(input.AbsolutePath ?? input.Path ?? input.file_path);
   if (!SHELL_TOOL_NAMES.has(tool)) return null;
   const raw = shellCommandText(input.CommandLine ?? input.command);
   if (typeof raw !== "string") return null;
