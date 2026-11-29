@@ -258,6 +258,279 @@ describe("writeTier2 — retired Antigravity drivers (docs/migrations.md)", () =
       warn.mockRestore();
     });
   }
+
+  const STALE_READGUARD_HASH = "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9";
+  const V520_READGUARD_HASH = "a8923b16f703bbdf103024a572a64b2ed086e1aa3421d4af46c4e1a6eab8bcad";
+  const PRE_1114_RULES_HASH = "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f";
+
+  const STALE_READGUARD_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-readguard.cjs — bkit ReadGuard advisory hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Twin of `.claude/hooks/bkit-readguard.cjs`, same stdout shape as bkit's other\n" +
+    "// Antigravity hooks. Reads arrive as `view_file` (`AbsolutePath`, optional `StartLine` /\n" +
+    "// `EndLine`) and shell as `run_command` (`CommandLine`); the adapter accepts both the\n" +
+    "// `tool_name` / `tool_input` envelope and the documented `toolCall: { name, args }` one.\n" +
+    "// When an agent re-reads a line range of a file it already read in this conversation,\n" +
+    "// and the file has not changed since, it injects a note so the agent uses the earlier\n" +
+    "// output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`, `head` / `tail`\n" +
+    "// with a line count.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher\n" +
+    "// `view_file|run_command`. Antigravity has no compaction hook, so the log is never\n" +
+    "// cleared on a summary; the note tells the agent to re-read when the earlier output is\n" +
+    "// no longer in its context. See .bkit/providers.md § ReadGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY ONLY: emits `additionalContext`, never blocks.\n" +
+    "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+    "//   - PER SESSION: Antigravity's payload carries no agent id.\n" +
+    "//   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.\n" +
+    "//\n" +
+    '// MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.\n' +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(payload) {\n" +
+    "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (raw.trim()) {\n" +
+    "    const context = bkitReadguard(JSON.parse(raw));\n" +
+    '    if (context) emit({ hookEventName: "PreToolUse", additionalContext: context });\n' +
+    "  }\n" +
+    "} catch {\n" +
+    "  process.exitCode = 0; // fail open — never block, never error out\n" +
+    "}\n";
+
+  const V520_READGUARD_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-readguard.cjs — bkit ReadGuard advisory hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Twin of `.claude/hooks/bkit-readguard.cjs`: same engine and payload adapter (bkit's\n" +
+    "// `core/hooks/readguard-engine.js` / `readguard-payload.js`). Reads arrive as `view_file`\n" +
+    "// (`AbsolutePath`, optional `StartLine` / `EndLine`) and shell as `run_command`\n" +
+    "// (`CommandLine`, `Cwd`). When an agent re-reads a line range of a file it already read in\n" +
+    "// this conversation, and the file has not changed since, it delivers a note so the agent\n" +
+    "// uses the earlier output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`,\n" +
+    "// `head` / `tail` with a line count.\n" +
+    "//\n" +
+    "// Antigravity's hook contract, live-verified on the agy CLI (bkit's\n" +
+    "// `core/hooks/antigravity-hook.js`): stdin `{ conversationId, toolCall: { name, args } }`,\n" +
+    "// stdout `{ decision, reason }`, and only a `deny`'s reason reaches the model. So the note\n" +
+    "// is delivered by denying the repeat read once; the agent's retry goes through.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher\n" +
+    "// `view_file|run_command`. Antigravity has no compaction hook, so the log is never\n" +
+    "// cleared on a summary; the note tells the agent to re-read when the earlier output is\n" +
+    "// no longer in its context. See .bkit/providers.md § ReadGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY, DELIVERED BY ONE BLOCK: a repeat read is denied once with the note; the\n" +
+    "//     identical retry is allowed.\n" +
+    "//   - FAIL OPEN: one top-level catch emits a bare allow on any error.\n" +
+    "//   - PER CONVERSATION: Antigravity has no native subagents.\n" +
+    "//   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.\n" +
+    "//\n" +
+    '// MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.\n' +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(decision) {\n" +
+    "  process.stdout.write(JSON.stringify(decision));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  const result = raw.trim() ? bkitAntigravityReadguard(JSON.parse(raw)) : null;\n" +
+    '  emit(result ?? { decision: "allow" });\n' +
+    "} catch {\n" +
+    '  emit({ decision: "allow" }); // fail open — never block, never error out\n' +
+    "}\n";
+
+  const PRE_1114_RULES_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Antigravity has no session-start event, and its only channel to the model is a `deny`'s\n" +
+    "// reason (bkit's `core/hooks/antigravity-hook.js`). So the advisory is delivered by\n" +
+    "// denying the FIRST tool call once with the advisory as the reason; the agent's retry of\n" +
+    "// the identical call is allowed. The session is never blocked.\n" +
+    "//\n" +
+    "// bkit generates the advisory text and its once-per-session helper into this hook at\n" +
+    "// install (bkit's `core/hooks/session-rules-advisory.js`), the same source as the opencode\n" +
+    "// and Codex hooks, plus the shared envelope adapter and `adviseOnce` deny-once delivery.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher\n" +
+    "// `write_to_file|replace_file_content|view_file|run_command` — the broadest PreToolUse\n" +
+    "// matcher, so the session's first call of any kind carries the advisory. See\n" +
+    "// .bkit/providers.md § GateGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY, DELIVERED BY ONE BLOCK: the first call of a session is denied with the\n" +
+    "//     advisory; the retry is allowed.\n" +
+    "//   - FAIL OPEN: one top-level catch emits a bare allow on any error.\n" +
+    "//   - ONCE PER SESSION: the rulesReadAdviceOnce() gate is keyed by `conversationId`, state\n" +
+    "//     in the OS temp dir, GC'd after 24h. A payload carrying no conversation id falls back\n" +
+    "//     to one shared bucket.\n" +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(decision) {\n" +
+    "  process.stdout.write(JSON.stringify(decision));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (!raw.trim()) {\n" +
+    '    emit({ decision: "allow" });\n' +
+    "  } else {\n" +
+    "    const p = fromAntigravityPayload(JSON.parse(raw));\n" +
+    "    const advisory = rulesReadAdviceOnce(p.session_id);\n" +
+    "    emit(\n" +
+    "      advisory\n" +
+    '        ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)\n' +
+    '        : { decision: "allow" },\n' +
+    "    );\n" +
+    "  }\n" +
+    "} catch {\n" +
+    '  emit({ decision: "allow" }); // fail open — never block, never error out\n' +
+    "}\n";
+
+  function seedDriver(hook: string, driver: string, root = tmpDir): string {
+    const dst = path.join(root, ".agents", "plugins", "bkit", "hooks", hook);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    const file = driver.replace("\n// bkit:end\n", "\n// bkit:start\n// old block\n// bkit:end\n");
+    fs.writeFileSync(dst, file, "utf-8");
+    return dst;
+  }
+
+  function readDriver(filePath: string): string {
+    return driverText(fs.readFileSync(filePath, "utf-8"), "slash-comment") ?? "";
+  }
+
+  function driverSha(filePath: string): string {
+    return createHash("sha256").update(readDriver(filePath)).digest("hex");
+  }
+
+  function runTier2WithWarnings(
+    hook: string,
+    dst: string,
+    dryRun = false,
+  ): { warned: string; ws: WriteSet } {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = makeWriteSet();
+    writeTier2(path.join(HOOKS_SRC, hook), dst, TOKENS, "slash-comment", dryRun, ws);
+    const warned = warn.mock.calls.flat().join("\n");
+    warn.mockRestore();
+    return { warned, ws };
+  }
+
+  it("replaces unedited retired antigravity readguard and rules drivers", () => {
+    const readguardDst = seedDriver("bkit-readguard.cjs", STALE_READGUARD_DRIVER);
+    expect(driverSha(readguardDst)).toBe(STALE_READGUARD_HASH);
+    const readguardBefore = fs.readFileSync(readguardDst, "utf-8");
+
+    const dryReadguard = runTier2WithWarnings("bkit-readguard.cjs", readguardDst, true);
+    expect(fs.readFileSync(readguardDst, "utf-8")).toBe(readguardBefore);
+    expect(dryReadguard.ws.writes).toEqual([{ path: readguardDst, action: "write" }]);
+
+    const realReadguard = runTier2WithWarnings("bkit-readguard.cjs", readguardDst, false);
+    const afterReadguard = fs.readFileSync(readguardDst, "utf-8");
+    expect(realReadguard.ws.writes).toEqual([{ path: readguardDst, action: "write" }]);
+    expect(realReadguard.warned).toBe("");
+    expect(afterReadguard).not.toContain("hookSpecificOutput");
+    expect(afterReadguard).toContain("bkitAntigravityReadguard(JSON.parse(raw))");
+    expect(afterReadguard).toContain('emit(result ?? { decision: "allow" })');
+    expect(runTier2WithWarnings("bkit-readguard.cjs", readguardDst, false).ws.writes).toEqual([]);
+
+    const rulesDst = seedDriver("bkit-rules.cjs", PRE_1114_RULES_DRIVER);
+    expect(driverSha(rulesDst)).toBe(PRE_1114_RULES_HASH);
+    const rulesBefore = fs.readFileSync(rulesDst, "utf-8");
+
+    const dryRules = runTier2WithWarnings("bkit-rules.cjs", rulesDst, true);
+    expect(fs.readFileSync(rulesDst, "utf-8")).toBe(rulesBefore);
+    expect(dryRules.ws.writes).toEqual([{ path: rulesDst, action: "write" }]);
+
+    const realRules = runTier2WithWarnings("bkit-rules.cjs", rulesDst, false);
+    const afterRulesDriver = readDriver(rulesDst);
+    expect(realRules.ws.writes).toEqual([{ path: rulesDst, action: "write" }]);
+    expect(realRules.warned).toBe("");
+    expect(afterRulesDriver).toContain("bkitAntigravityRules(parsed)");
+    expect(afterRulesDriver).not.toContain('adviseOnce("rules"');
+    expect(runTier2WithWarnings("bkit-rules.cjs", rulesDst, false).ws.writes).toEqual([]);
+
+    // 5.2.0-6.2.0 bkit-readguard.cjs (a8923b16...) already emits { decision, reason } — keep unretired.
+    const v520Root = path.join(tmpDir, "v520-consumer");
+    const v520Dst = seedDriver("bkit-readguard.cjs", V520_READGUARD_DRIVER, v520Root);
+    expect(driverSha(v520Dst)).toBe(V520_READGUARD_HASH);
+    expect(RETIRED_DRIVER_HASHES[".agents/plugins/bkit/hooks/bkit-readguard.cjs"]).not.toContain(
+      V520_READGUARD_HASH,
+    );
+    const v520Run = runTier2WithWarnings("bkit-readguard.cjs", v520Dst, false);
+    expect(v520Run.ws.writes).toEqual([{ path: v520Dst, action: "update" }]);
+    expect(v520Run.warned).toBe("");
+    expect(readDriver(v520Dst)).toBe(V520_READGUARD_DRIVER);
+  });
+
+  it("warns on edited stale antigravity readguard and rules drivers", () => {
+    const editedReadguardDriver = `${STALE_READGUARD_DRIVER}// consumer's own readguard line\n`;
+    const staleReadguardDst = seedDriver("bkit-readguard.cjs", editedReadguardDriver);
+    const staleReadguardRun = runTier2WithWarnings("bkit-readguard.cjs", staleReadguardDst);
+    expect(readDriver(staleReadguardDst)).toBe(editedReadguardDriver);
+    expect(fs.readFileSync(staleReadguardDst, "utf-8")).toContain(
+      "function bkitAntigravityReadguard(payload)",
+    );
+    expect(staleReadguardRun.ws.writes).toEqual([{ path: staleReadguardDst, action: "update" }]);
+    expect(staleReadguardRun.warned).toContain("bkit-readguard.cjs");
+    expect(staleReadguardRun.warned).toContain("Antigravity ignores");
+
+    const editedRulesDriver = `${PRE_1114_RULES_DRIVER}// consumer's own rules line\n`;
+    const staleRulesDst = seedDriver("bkit-rules.cjs", editedRulesDriver);
+    const staleRulesRun = runTier2WithWarnings("bkit-rules.cjs", staleRulesDst);
+    expect(readDriver(staleRulesDst)).toBe(editedRulesDriver);
+    expect(fs.readFileSync(staleRulesDst, "utf-8")).toContain(
+      "function bkitAntigravityRules(payload)",
+    );
+    expect(staleRulesRun.ws.writes).toEqual([{ path: staleRulesDst, action: "update" }]);
+    expect(staleRulesRun.warned).toContain("bkit-rules.cjs");
+    expect(staleRulesRun.warned).toContain("SessionStart");
+    expect(staleRulesRun.warned).toContain("injectSteps");
+
+    // Customised drivers that already call bkitAntigravityReadguard / bkitAntigravityRules stay warning-free.
+    const updatedRoot = path.join(tmpDir, "updated-custom");
+    const customReadguardDriver = `${V520_READGUARD_DRIVER}// consumer custom readguard\n`;
+    const customReadguardDst = seedDriver("bkit-readguard.cjs", customReadguardDriver, updatedRoot);
+    const customReadguardRun = runTier2WithWarnings("bkit-readguard.cjs", customReadguardDst);
+    expect(readDriver(customReadguardDst)).toBe(customReadguardDriver);
+    expect(customReadguardRun.ws.writes).toEqual([{ path: customReadguardDst, action: "update" }]);
+    expect(customReadguardRun.warned).toBe("");
+
+    const currentRulesDriver = readDriver(path.join(HOOKS_SRC, "bkit-rules.cjs"));
+    const customRulesDriver = `${currentRulesDriver}// consumer custom rules\n`;
+    const customRulesDst = seedDriver("bkit-rules.cjs", customRulesDriver, updatedRoot);
+    const customRulesRun = runTier2WithWarnings("bkit-rules.cjs", customRulesDst);
+    expect(readDriver(customRulesDst)).toBe(customRulesDriver);
+    expect(customRulesRun.ws.writes).toEqual([{ path: customRulesDst, action: "update" }]);
+    expect(customRulesRun.warned).toBe("");
+  });
 });
 
 describe("writeTier2 — retired Claude Code guardrails driver (docs/migrations.md)", () => {
@@ -903,6 +1176,96 @@ describe("writeTier2JsonContained", () => {
     expect(fs.existsSync(dst)).toBe(false);
     expect(ws.writes).toHaveLength(1);
   });
+
+  it("prunes leftover PreToolUse bkit-rules.cjs in writeTier2JsonContained even when template is already contained", () => {
+    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const dst = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+
+    const leftoverRulesGroup: JsonValue = {
+      matcher: "write_to_file|replace_file_content|view_file|run_command",
+      hooks: [
+        {
+          type: "command",
+          command:
+            'f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true',
+          statusMessage: "bkit rules",
+        },
+      ],
+    };
+    const consumerGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/consumer-hook.cjs" }],
+    };
+    const halfUpgraded = {
+      hooks: {
+        SessionStart: template.hooks.SessionStart,
+        PreToolUse: [...template.hooks.PreToolUse, leftoverRulesGroup, consumerGroup],
+      },
+    };
+    expect(deepContains(template as JsonValue, halfUpgraded as JsonValue).ok).toBe(true);
+
+    const before = JSON.stringify(halfUpgraded, null, 2) + "\n";
+    fs.writeFileSync(dst, before, "utf-8");
+
+    const dryWs = makeWriteSet();
+    writeTier2JsonContained(src, dst, true, dryWs);
+    expect(fs.readFileSync(dst, "utf-8")).toBe(before);
+    expect(dryWs.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    expect(after.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(JSON.stringify(after.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(after.hooks.PreToolUse).toEqual([...template.hooks.PreToolUse, consumerGroup]);
+
+    const secondWs = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, secondWs);
+    expect(secondWs.writes).toEqual([]);
+  });
+
+  it("does not let hooks.__proto__ wipe security hooks in writeTier2JsonContained", () => {
+    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const dst = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+
+    const movedRulesEntry: JsonValue = {
+      hooks: [
+        {
+          type: "command",
+          command:
+            'f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true',
+          statusMessage: "bkit rules",
+        },
+      ],
+    };
+    const craftedRaw = `{\n  "hooks": {\n    "__proto__": ${JSON.stringify(template.hooks)},\n    "Stop": ${JSON.stringify([movedRulesEntry])}\n  }\n}\n`;
+    const parsedCrafted = JSON.parse(craftedRaw) as { hooks: Record<string, JsonValue> };
+    expect(Object.hasOwn(parsedCrafted.hooks, "__proto__")).toBe(true);
+    fs.writeFileSync(dst, craftedRaw, "utf-8");
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      hooks: Record<string, JsonValue>;
+    };
+    expect(after.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(after.hooks.PreToolUse).toEqual(template.hooks.PreToolUse);
+    expect(Object.hasOwn(after.hooks, "Stop")).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1502,5 +1865,332 @@ describe("mergeManagedJson", () => {
     ]);
     // A second run is a no-op.
     expect(mergeManagedJson(merged, template)).toEqual(merged);
+  });
+
+  it("prunes bkit-rules.cjs from PreToolUse when template moves it to SessionStart", () => {
+    const templatePath = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const bkitCmd = (name: string) =>
+      `f=hooks/${name}; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+    const oldRulesHook: JsonValue = {
+      type: "command",
+      command: bkitCmd("bkit-rules.cjs"),
+      statusMessage: "bkit rules",
+    };
+    const consumerSiblingGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/consumer-audit.cjs" }],
+    };
+    const consumerStop: JsonValue[] = [
+      { type: "command", command: "node scripts/consumer-stop.cjs" },
+    ];
+    const existing: JsonValue = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "write_to_file|replace_file_content|multi_replace_file_content",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-gateguard.cjs"),
+                statusMessage: "bkit GateGuard",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-guardrails.cjs"),
+                statusMessage: "bkit guardrails",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-readguard.cjs"),
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+          {
+            matcher: "write_to_file|replace_file_content|view_file|run_command",
+            hooks: [oldRulesHook],
+          },
+          consumerSiblingGroup,
+        ],
+        Stop: consumerStop,
+      },
+    };
+
+    const merged = mergeManagedJson(existing, template as JsonValue) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(merged.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(JSON.stringify(merged.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(merged.hooks.PreToolUse).toEqual([...template.hooks.PreToolUse, consumerSiblingGroup]);
+    expect(merged.hooks.Stop).toEqual(consumerStop);
+    expect(mergeManagedJson(merged as JsonValue, template as JsonValue)).toEqual(merged);
+
+    // Consumer hook placed inside the old PreToolUse bkit-rules.cjs group survives when bkit-rules.cjs is stripped.
+    const inlineConsumerHook: JsonValue = {
+      type: "command",
+      command: "node scripts/my-inline-check.cjs",
+    };
+    const existingSharedGroup: JsonValue = {
+      hooks: {
+        PreToolUse: [
+          ...template.hooks.PreToolUse,
+          {
+            matcher: "write_to_file|replace_file_content|view_file|run_command",
+            hooks: [oldRulesHook, inlineConsumerHook],
+          },
+        ],
+      },
+    };
+    const mergedShared = mergeManagedJson(existingSharedGroup, template as JsonValue) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(mergedShared.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(JSON.stringify(mergedShared.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(mergedShared.hooks.PreToolUse).toEqual([
+      ...template.hooks.PreToolUse,
+      {
+        matcher: "write_to_file|replace_file_content|view_file|run_command",
+        hooks: [inlineConsumerHook],
+      },
+    ]);
+    expect(mergeManagedJson(mergedShared as JsonValue, template as JsonValue)).toEqual(
+      mergedShared,
+    );
+  });
+
+  it("does not promote dormant hooks.__proto__.PreToolUse or retain prototype event names in mergeManagedJson", () => {
+    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const movedRulesEntry: JsonValue = {
+      hooks: [
+        {
+          type: "command",
+          command:
+            'f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true',
+          statusMessage: "bkit rules",
+        },
+      ],
+    };
+    const dormantGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/dormant-proto-hook.cjs" }],
+    };
+    const dormantDoc = JSON.parse(
+      `{"hooks":{"__proto__":${JSON.stringify({ PreToolUse: [dormantGroup] })},"Stop":${JSON.stringify([movedRulesEntry])}}}`,
+    ) as JsonValue;
+
+    const merged = mergeManagedJson(dormantDoc, template as JsonValue) as {
+      hooks: Record<string, JsonValue>;
+    };
+    expect(merged.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(merged.hooks.PreToolUse).toEqual(template.hooks.PreToolUse);
+    expect(JSON.stringify(merged.hooks.PreToolUse)).not.toContain("dormant-proto-hook.cjs");
+
+    const protoEventsRaw =
+      `{\n  "hooks": {\n` +
+      `    "SessionStart": ${JSON.stringify(template.hooks.SessionStart)},\n` +
+      `    "PreToolUse": ${JSON.stringify(template.hooks.PreToolUse)},\n` +
+      `    "toString": ${JSON.stringify([movedRulesEntry])},\n` +
+      `    "constructor": ${JSON.stringify([movedRulesEntry])},\n` +
+      `    "__proto__": ${JSON.stringify([movedRulesEntry])}\n` +
+      `  }\n}\n`;
+
+    const mergedProto = mergeManagedJson(
+      JSON.parse(protoEventsRaw) as JsonValue,
+      template as JsonValue,
+    ) as { hooks: Record<string, JsonValue> };
+    expect(Object.hasOwn(mergedProto.hooks, "toString")).toBe(false);
+    expect(Object.hasOwn(mergedProto.hooks, "constructor")).toBe(false);
+    expect(Object.hasOwn(mergedProto.hooks, "__proto__")).toBe(false);
+    expect(Object.keys(mergedProto.hooks).sort()).toEqual(["PreToolUse", "SessionStart"]);
+
+    const dst = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, protoEventsRaw, "utf-8");
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      hooks: Record<string, JsonValue>;
+    };
+    expect(Object.hasOwn(after.hooks, "toString")).toBe(false);
+    expect(Object.hasOwn(after.hooks, "constructor")).toBe(false);
+    expect(Object.hasOwn(after.hooks, "__proto__")).toBe(false);
+    expect(Object.keys(after.hooks).sort()).toEqual(["PreToolUse", "SessionStart"]);
+  });
+
+  it("preserves consumer hooks whose filenames contain a hyphenated or suffixed bkit hook name", () => {
+    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const oldRulesGroup: JsonValue = {
+      matcher: "write_to_file|replace_file_content|view_file|run_command",
+      hooks: [
+        {
+          type: "command",
+          command:
+            'f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true',
+          statusMessage: "bkit rules",
+        },
+      ],
+    };
+    const hyphenatedRulesGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/my-bkit-rules.cjs" }],
+    };
+    const suffixedRulesGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/bkit-rules.cjs.local" }],
+    };
+    const stopGuardrails: JsonValue[] = [
+      { type: "command", command: "node scripts/post-bkit-guardrails.cjs" },
+    ];
+    const existing: JsonValue = {
+      hooks: {
+        SessionStart: template.hooks.SessionStart,
+        PreToolUse: [
+          ...template.hooks.PreToolUse,
+          oldRulesGroup,
+          hyphenatedRulesGroup,
+          suffixedRulesGroup,
+        ],
+        Stop: stopGuardrails,
+      },
+    };
+
+    const merged = mergeManagedJson(existing, template as JsonValue) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(merged.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(merged.hooks.PreToolUse).toEqual([
+      ...template.hooks.PreToolUse,
+      hyphenatedRulesGroup,
+      suffixedRulesGroup,
+    ]);
+    expect(merged.hooks.Stop).toEqual(stopGuardrails);
+
+    const dst = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, JSON.stringify(existing, null, 2) + "\n", "utf-8");
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(after.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(after.hooks.PreToolUse).toEqual([
+      ...template.hooks.PreToolUse,
+      hyphenatedRulesGroup,
+      suffixedRulesGroup,
+    ]);
+    expect(after.hooks.Stop).toEqual(stopGuardrails);
+  });
+
+  it("keeps consumer security hooks whose names embed a bkit hook filename when pruning moved hooks", () => {
+    const src = path.resolve(__dirname, "../../../shared/.agents/plugins/bkit/hooks.json");
+    const template = JSON.parse(fs.readFileSync(src, "utf-8")) as {
+      hooks: { SessionStart: JsonValue[]; PreToolUse: JsonValue[] };
+    };
+    const oldRulesGroup: JsonValue = {
+      matcher: "write_to_file|replace_file_content|view_file|run_command",
+      hooks: [
+        {
+          type: "command",
+          command:
+            'f=hooks/bkit-rules.cjs; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true',
+          statusMessage: "bkit rules",
+        },
+      ],
+    };
+    const myBkitRulesGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/my-bkit-rules.cjs" }],
+    };
+    const dotPrefixedRulesGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/custom.bkit-rules.cjs" }],
+    };
+    const suffixedRulesGroup: JsonValue = {
+      matcher: "run_command",
+      hooks: [{ type: "command", command: "node scripts/bkit-rules.cjs.local" }],
+    };
+    const postAuditGuardrails: JsonValue[] = [
+      {
+        matcher: "run_command",
+        hooks: [{ type: "command", command: "node scripts/audit-bkit-guardrails.cjs" }],
+      },
+    ];
+    const stopAuditGuardrails: JsonValue[] = [
+      { type: "command", command: "node scripts/audit-bkit-guardrails.cjs" },
+    ];
+    const existing: JsonValue = {
+      hooks: {
+        SessionStart: template.hooks.SessionStart,
+        PreToolUse: [
+          ...template.hooks.PreToolUse,
+          oldRulesGroup,
+          myBkitRulesGroup,
+          dotPrefixedRulesGroup,
+          suffixedRulesGroup,
+        ],
+        PostToolUse: postAuditGuardrails,
+        Stop: stopAuditGuardrails,
+      },
+    };
+
+    const merged = mergeManagedJson(existing, template as JsonValue) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(merged.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(merged.hooks.PreToolUse).toEqual([
+      ...template.hooks.PreToolUse,
+      myBkitRulesGroup,
+      dotPrefixedRulesGroup,
+      suffixedRulesGroup,
+    ]);
+    expect(merged.hooks.PostToolUse).toEqual(postAuditGuardrails);
+    expect(merged.hooks.Stop).toEqual(stopAuditGuardrails);
+
+    const dst = path.join(tmpDir, ".agents", "plugins", "bkit", "hooks.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, JSON.stringify(existing, null, 2) + "\n", "utf-8");
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    expect(ws.writes).toEqual([{ path: dst, action: "update" }]);
+
+    const after = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      hooks: Record<string, JsonValue[]>;
+    };
+    expect(after.hooks.SessionStart).toEqual(template.hooks.SessionStart);
+    expect(after.hooks.PreToolUse).toEqual([
+      ...template.hooks.PreToolUse,
+      myBkitRulesGroup,
+      dotPrefixedRulesGroup,
+      suffixedRulesGroup,
+    ]);
+    expect(after.hooks.PostToolUse).toEqual(postAuditGuardrails);
+    expect(after.hooks.Stop).toEqual(stopAuditGuardrails);
   });
 });

@@ -34,7 +34,7 @@ export function deepContains(template, consumer, pathPrefix = "") {
         for (const key of Object.keys(tObj)) {
             const childPath = pathPrefix ? `${pathPrefix}.${key}` : key;
             const tVal = tObj[key];
-            const cVal = cObj[key];
+            const cVal = Object.hasOwn(cObj, key) ? cObj[key] : undefined;
             if (cVal === undefined) {
                 // If template has null for this key, still ok
                 if (tVal === null)
@@ -94,6 +94,14 @@ function _deepContainsArray(template, consumer, pathPrefix, missing) {
 //   - Arrays: override replaces base (no concat — arrays are treated as atomic values)
 //   - Primitives / null: override replaces base
 // ---------------------------------------------------------------------------
+function setOwnProperty(target, key, value) {
+    Object.defineProperty(target, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+    });
+}
 export function deepMergeJson(base, override) {
     if (override === null || typeof override !== "object" || Array.isArray(override)) {
         return override;
@@ -113,24 +121,25 @@ export function deepMergeJson(base, override) {
     const result = {};
     // 1. Template keys first, in template order (recurse where both sides are plain objects).
     for (const [key, val] of Object.entries(overrideObj)) {
-        const baseVal = baseObj[key];
-        if (key in baseObj &&
+        const hasBase = Object.hasOwn(baseObj, key);
+        const baseVal = hasBase ? baseObj[key] : undefined;
+        if (hasBase &&
             baseVal !== null &&
             typeof baseVal === "object" &&
             !Array.isArray(baseVal) &&
             val !== null &&
             typeof val === "object" &&
             !Array.isArray(val)) {
-            result[key] = deepMergeJson(baseVal, val);
+            setOwnProperty(result, key, deepMergeJson(baseVal, val));
         }
         else {
-            result[key] = val;
+            setOwnProperty(result, key, val);
         }
     }
     // 2. Consumer-only keys preserved, appended after the template's keys.
     for (const [key, val] of Object.entries(baseObj)) {
-        if (!(key in result)) {
-            result[key] = val;
+        if (!Object.hasOwn(result, key)) {
+            setOwnProperty(result, key, val);
         }
     }
     return result;
@@ -160,10 +169,10 @@ function groupCommands(group) {
     }
     return out;
 }
-// The bkit hook file a command runs (`bkit-gateguard.cjs`, `bkit-preflight.sh`, ...), so an
-// older spelling of the same bkit hook is still recognised as bkit's own.
+// The bkit hook file a command runs (`bkit-gateguard.cjs`, `bkit-preflight.sh`, ...), matched
+// only as a standalone basename so consumer hooks embedding a bkit filename stay untouched.
 function bkitHookFile(command) {
-    return /\bbkit-[a-z0-9-]+\.(?:cjs|js|sh)\b/.exec(command)?.[0];
+    return /(?<![A-Za-z0-9_.-])bkit-[a-z0-9-]+\.(?:cjs|js|sh)(?![A-Za-z0-9_./\\-])/.exec(command)?.[0];
 }
 function mergeManagedList(base, override) {
     const objectLists = [...base, ...override].every((e) => isPlainObject(e));
@@ -212,19 +221,108 @@ function mergeManagedList(base, override) {
     const extras = base.filter((e) => !seen.has(JSON.stringify(e)));
     return [...override, ...extras];
 }
+/**
+ * Strip `bkit-*` hook commands from `doc.hooks.<event>` when `template.hooks` places that
+ * exact `bkit-*` hook file under another event and no longer under `<event>`. Emptied groups
+ * are dropped; consumer-added hooks in the same or sibling groups stay intact.
+ */
+function pruneMovedBkitHooks(doc, template) {
+    if (!isPlainObject(doc) || !isPlainObject(template))
+        return doc;
+    if (!isPlainObject(doc.hooks) || !isPlainObject(template.hooks))
+        return doc;
+    const templateFilesByEvent = new Map();
+    const allTemplateHookFiles = new Set();
+    for (const [event, entries] of Object.entries(template.hooks)) {
+        if (!Array.isArray(entries))
+            continue;
+        const files = new Set();
+        for (const entry of entries) {
+            if (!isPlainObject(entry))
+                continue;
+            for (const cmd of groupCommands(entry)) {
+                const file = bkitHookFile(cmd);
+                if (file !== undefined) {
+                    files.add(file);
+                    allTemplateHookFiles.add(file);
+                }
+            }
+        }
+        templateFilesByEvent.set(event, files);
+    }
+    if (allTemplateHookFiles.size === 0)
+        return doc;
+    let docChanged = false;
+    const nextHooksMap = {};
+    for (const [event, existingEntries] of Object.entries(doc.hooks)) {
+        if (!Array.isArray(existingEntries)) {
+            setOwnProperty(nextHooksMap, event, existingEntries);
+            continue;
+        }
+        const keepInEvent = templateFilesByEvent.get(event);
+        const isMovedCommand = (cmd) => {
+            const file = bkitHookFile(cmd);
+            return (file !== undefined && allTemplateHookFiles.has(file) && !(keepInEvent?.has(file) ?? false));
+        };
+        let eventChanged = false;
+        const nextEntries = [];
+        for (const entry of existingEntries) {
+            if (!isPlainObject(entry)) {
+                nextEntries.push(entry);
+                continue;
+            }
+            if (Array.isArray(entry.hooks)) {
+                const filteredHooks = entry.hooks.filter((h) => !(isPlainObject(h) && typeof h.command === "string" && isMovedCommand(h.command)));
+                const topMoved = typeof entry.command === "string" && isMovedCommand(entry.command);
+                if (filteredHooks.length !== entry.hooks.length || topMoved) {
+                    eventChanged = true;
+                    if (filteredHooks.length > 0) {
+                        const updated = { ...entry, hooks: filteredHooks };
+                        if (topMoved)
+                            delete updated.command;
+                        nextEntries.push(updated);
+                    }
+                    else if (!topMoved && typeof entry.command === "string") {
+                        const updated = { ...entry };
+                        delete updated.hooks;
+                        nextEntries.push(updated);
+                    }
+                    continue;
+                }
+                nextEntries.push(entry);
+                continue;
+            }
+            if (typeof entry.command === "string" && isMovedCommand(entry.command)) {
+                eventChanged = true;
+                continue;
+            }
+            nextEntries.push(entry);
+        }
+        if (!eventChanged) {
+            setOwnProperty(nextHooksMap, event, existingEntries);
+            continue;
+        }
+        docChanged = true;
+        if (nextEntries.length > 0 || Object.hasOwn(template.hooks, event)) {
+            setOwnProperty(nextHooksMap, event, nextEntries);
+        }
+    }
+    return docChanged ? { ...doc, hooks: nextHooksMap } : doc;
+}
 export function mergeManagedJson(base, override) {
     if (Array.isArray(override)) {
         return Array.isArray(base) ? mergeManagedList(base, override) : override;
     }
     if (!isPlainObject(override) || !isPlainObject(base))
         return override;
+    const baseObj = pruneMovedBkitHooks(base, override);
     const result = {};
     for (const [key, val] of Object.entries(override)) {
-        result[key] = key in base ? mergeManagedJson(base[key], val) : val;
+        setOwnProperty(result, key, Object.hasOwn(baseObj, key) ? mergeManagedJson(baseObj[key], val) : val);
     }
-    for (const [key, val] of Object.entries(base)) {
-        if (!(key in result))
-            result[key] = val;
+    for (const [key, val] of Object.entries(baseObj)) {
+        if (!Object.hasOwn(result, key))
+            setOwnProperty(result, key, val);
     }
     return result;
 }
@@ -490,9 +588,10 @@ derivedKeep = []) {
         throw new Error(`[bkit] ${dstPath} is malformed JSON — fix manually before running bkit install`);
     }
     const existing = existingRead.value;
-    // Take back entries a release retired; entries that only start like one stay.
+    // Take back entries a release retired and strip bkit hooks moved to another event.
     const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => !derivedKeep.includes(e.value));
-    const pruned = pruneRetiredSettingsEntries(dstPath, existing, liveList);
+    const settingsPruned = pruneRetiredSettingsEntries(dstPath, existing, liveList);
+    const pruned = pruneMovedBkitHooks(settingsPruned, template);
     const prunedChanged = JSON.stringify(pruned) !== JSON.stringify(existing);
     const found = findRetiredSettingsEntries(dstPath, existing, template, liveList);
     // A contained template needs no merge: the pruned document keeps the file's own order.
@@ -584,6 +683,14 @@ export const RETIRED_DRIVER_HASHES = {
     ".agents/plugins/bkit/hooks/bkit-guardrails.cjs": [
         "8e5d75f7e1a4527889dafa6a250ae370e2acf1b5fc7d58929dfc759489746e14",
     ],
+    // 5.1.0: Claude-shaped `hookSpecificOutput` (5.2.0-6.2.0 `a8923b16…` already emits `{ decision, reason }`).
+    ".agents/plugins/bkit/hooks/bkit-readguard.cjs": [
+        "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9",
+    ],
+    // 6.1.0-6.2.0: `PreToolUse` deny-once driver; `SessionStart` expects `bkitAntigravityRules` `{ injectSteps }`.
+    ".agents/plugins/bkit/hooks/bkit-rules.cjs": [
+        "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+    ],
     // 5.0.0-6.1.1: emits `additionalContext` only, so the block's `{ verdict: "deny" }` is dropped.
     ".claude/hooks/bkit-guardrails.cjs": [
         "dae41b58e61b055c816ef50f35a763949ec99d1c532dccab980c88d21f4c84f3",
@@ -597,6 +704,11 @@ const ANTIGRAVITY_DRIVER_FIX = {
 const EDITED_DRIVER_FIXES = {
     ".agents/plugins/bkit/hooks/bkit-gateguard.cjs": ANTIGRAVITY_DRIVER_FIX,
     ".agents/plugins/bkit/hooks/bkit-guardrails.cjs": ANTIGRAVITY_DRIVER_FIX,
+    ".agents/plugins/bkit/hooks/bkit-readguard.cjs": ANTIGRAVITY_DRIVER_FIX,
+    ".agents/plugins/bkit/hooks/bkit-rules.cjs": {
+        isStale: (driver) => !driver.includes("bkitAntigravityRules"),
+        fix: "does not call `bkitAntigravityRules()`, so Antigravity `SessionStart` never receives `{ injectSteps }`. Emit `bkitAntigravityRules(JSON.parse(raw)) ?? {}`, or delete the file and re-run `bkit install --antigravity` to get bkit's driver.",
+    },
     ".claude/hooks/bkit-guardrails.cjs": {
         // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted".
         isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver),

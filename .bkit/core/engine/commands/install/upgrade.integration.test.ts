@@ -2990,3 +2990,240 @@ describe("#985 — upgrade takes back a retired settings grant", () => {
     expect(before).toContain(RETIRED);
   });
 });
+
+describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUse rules group", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  function outerDriver(content: string): string {
+    const [startMarker, endMarker] = selectMarkers("slash-comment");
+    const starts = findLineAnchoredMarkers(content, startMarker);
+    const ends = findLineAnchoredMarkers(content, endMarker);
+    return content.slice(0, starts[0]!) + content.slice(ends[0]!);
+  }
+
+  const STALE_READGUARD_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-readguard.cjs — bkit ReadGuard advisory hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Twin of `.claude/hooks/bkit-readguard.cjs`, same stdout shape as bkit's other\n" +
+    "// Antigravity hooks. Reads arrive as `view_file` (`AbsolutePath`, optional `StartLine` /\n" +
+    "// `EndLine`) and shell as `run_command` (`CommandLine`); the adapter accepts both the\n" +
+    "// `tool_name` / `tool_input` envelope and the documented `toolCall: { name, args }` one.\n" +
+    "// When an agent re-reads a line range of a file it already read in this conversation,\n" +
+    "// and the file has not changed since, it injects a note so the agent uses the earlier\n" +
+    "// output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`, `head` / `tail`\n" +
+    "// with a line count.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher\n" +
+    "// `view_file|run_command`. Antigravity has no compaction hook, so the log is never\n" +
+    "// cleared on a summary; the note tells the agent to re-read when the earlier output is\n" +
+    "// no longer in its context. See .bkit/providers.md § ReadGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY ONLY: emits `additionalContext`, never blocks.\n" +
+    "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+    "//   - PER SESSION: Antigravity's payload carries no agent id.\n" +
+    "//   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.\n" +
+    "//\n" +
+    '// MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.\n' +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(payload) {\n" +
+    "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (raw.trim()) {\n" +
+    "    const context = bkitReadguard(JSON.parse(raw));\n" +
+    '    if (context) emit({ hookEventName: "PreToolUse", additionalContext: context });\n' +
+    "  }\n" +
+    "} catch {\n" +
+    "  process.exitCode = 0; // fail open — never block, never error out\n" +
+    "}\n";
+
+  const PRE_1114_RULES_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Antigravity has no session-start event, and its only channel to the model is a `deny`'s\n" +
+    "// reason (bkit's `core/hooks/antigravity-hook.js`). So the advisory is delivered by\n" +
+    "// denying the FIRST tool call once with the advisory as the reason; the agent's retry of\n" +
+    "// the identical call is allowed. The session is never blocked.\n" +
+    "//\n" +
+    "// bkit generates the advisory text and its once-per-session helper into this hook at\n" +
+    "// install (bkit's `core/hooks/session-rules-advisory.js`), the same source as the opencode\n" +
+    "// and Codex hooks, plus the shared envelope adapter and `adviseOnce` deny-once delivery.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher\n" +
+    "// `write_to_file|replace_file_content|view_file|run_command` — the broadest PreToolUse\n" +
+    "// matcher, so the session's first call of any kind carries the advisory. See\n" +
+    "// .bkit/providers.md § GateGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY, DELIVERED BY ONE BLOCK: the first call of a session is denied with the\n" +
+    "//     advisory; the retry is allowed.\n" +
+    "//   - FAIL OPEN: one top-level catch emits a bare allow on any error.\n" +
+    "//   - ONCE PER SESSION: the rulesReadAdviceOnce() gate is keyed by `conversationId`, state\n" +
+    "//     in the OS temp dir, GC'd after 24h. A payload carrying no conversation id falls back\n" +
+    "//     to one shared bucket.\n" +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(decision) {\n" +
+    "  process.stdout.write(JSON.stringify(decision));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (!raw.trim()) {\n" +
+    '    emit({ decision: "allow" });\n' +
+    "  } else {\n" +
+    "    const p = fromAntigravityPayload(JSON.parse(raw));\n" +
+    "    const advisory = rulesReadAdviceOnce(p.session_id);\n" +
+    "    emit(\n" +
+    "      advisory\n" +
+    '        ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)\n' +
+    '        : { decision: "allow" },\n' +
+    "    );\n" +
+    "  }\n" +
+    "} catch {\n" +
+    '  emit({ decision: "allow" }); // fail open — never block, never error out\n' +
+    "}\n";
+
+  it("migrates pre-1114 antigravity hooks.json and retired readguard and rules drivers", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--antigravity", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const readguardPath = path.join(tmpDir, ".agents/plugins/bkit/hooks/bkit-readguard.cjs");
+    const rulesPath = path.join(tmpDir, ".agents/plugins/bkit/hooks/bkit-rules.cjs");
+    const hooksJsonPath = path.join(tmpDir, ".agents/plugins/bkit/hooks.json");
+
+    fs.writeFileSync(
+      readguardPath,
+      STALE_READGUARD_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    fs.writeFileSync(
+      rulesPath,
+      PRE_1114_RULES_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    expect(sha256(outerDriver(fs.readFileSync(readguardPath, "utf-8")))).toBe(
+      "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9",
+    );
+    expect(sha256(outerDriver(fs.readFileSync(rulesPath, "utf-8")))).toBe(
+      "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+    );
+
+    const bkitCmd = (name: string) =>
+      `f=hooks/${name}; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+    const pre1114Hooks = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "write_to_file|replace_file_content|multi_replace_file_content",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-gateguard.cjs"),
+                statusMessage: "bkit GateGuard",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-guardrails.cjs"),
+                statusMessage: "bkit guardrails",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-readguard.cjs"),
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+          {
+            matcher: "write_to_file|replace_file_content|view_file|run_command",
+            hooks: [
+              { type: "command", command: bkitCmd("bkit-rules.cjs"), statusMessage: "bkit rules" },
+            ],
+          },
+          {
+            matcher: "run_command",
+            hooks: [{ type: "command", command: "node scripts/consumer-audit.cjs" }],
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(hooksJsonPath, JSON.stringify(pre1114Hooks, null, 2) + "\n", "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const readguardAfter = fs.readFileSync(readguardPath, "utf-8");
+    expect(readguardAfter).not.toContain("hookSpecificOutput");
+    expect(readguardAfter).toContain("bkitAntigravityReadguard(JSON.parse(raw))");
+    expect(readguardAfter).toContain('emit(result ?? { decision: "allow" })');
+
+    const rulesOuterAfter = outerDriver(fs.readFileSync(rulesPath, "utf-8"));
+    expect(rulesOuterAfter).toContain("bkitAntigravityRules(parsed)");
+    expect(rulesOuterAfter).not.toContain('adviseOnce("rules"');
+
+    const hooksAfter = JSON.parse(fs.readFileSync(hooksJsonPath, "utf-8")) as {
+      hooks: { SessionStart: unknown[]; PreToolUse: unknown[] };
+    };
+    expect(hooksAfter.hooks.SessionStart).toHaveLength(1);
+    expect(JSON.stringify(hooksAfter.hooks.SessionStart)).toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-gateguard.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-guardrails.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-readguard.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain(
+      "node scripts/consumer-audit.cjs",
+    );
+
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(check.stdout).toContain("0 write(s) would occur");
+  });
+});
