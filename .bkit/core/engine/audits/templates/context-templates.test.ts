@@ -64,6 +64,10 @@ function parseBlocks(text: string): { blocks: Block[]; unbalanced: string[] } {
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-context-tpl-"));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
+function findBlock(text: string, kind: Block["kind"], name: string): Block | undefined {
+  return parseBlocks(text).blocks.find((b) => b.kind === kind && b.name === name);
+}
+
 describe(".bkit/templates/context/", () => {
   it("ships the provider set", () => {
     expect(files).toEqual(
@@ -244,6 +248,112 @@ describe(".bkit/templates/context/", () => {
       expect(changes.added).toContain(path.join("context", f));
       expect(fs.readFileSync(path.join(cwd, ".bkit", "templates", "context", f))).toEqual(
         fs.readFileSync(path.join(CONTEXT_DIR, f)),
+      );
+    }
+  });
+
+  it("bkit-serena.md provision block fails cleanly with an unavailable message when uv is absent", () => {
+    const serenaDoc = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-serena.md"), "utf-8");
+    const block = findBlock(serenaDoc, "provision", "serena");
+    expect(block).toBeDefined();
+
+    const home = fs.mkdtempSync(path.join(scratch, "serena-no-uv-"));
+    const emptyBin = fs.mkdtempSync(path.join(scratch, "empty-bin-"));
+    const script = path.join(home, "provision-serena.sh");
+    fs.writeFileSync(script, `${block!.body}\n`, "utf-8");
+
+    const r = spawnSync("/bin/bash", [script], {
+      cwd: home,
+      encoding: "utf-8",
+      timeout: 10_000,
+      env: {
+        PATH: emptyBin,
+        HOME: home,
+      },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("serena unavailable: uv not installed");
+    expect(r.stdout).toBe("");
+
+    const serenaOnlyBin = fs.mkdtempSync(path.join(scratch, "serena-only-bin-"));
+    fs.writeFileSync(path.join(serenaOnlyBin, "serena"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const guarded = spawnSync("/bin/bash", [script], {
+      cwd: home,
+      encoding: "utf-8",
+      timeout: 10_000,
+      env: {
+        PATH: serenaOnlyBin,
+        HOME: home,
+      },
+    });
+    expect(guarded.status, guarded.stderr).toBe(0);
+  });
+
+  it("bkit-tavily.md fallback names every host family's web tools", () => {
+    const tavilyDoc = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-tavily.md"), "utf-8");
+    const prose = tavilyDoc.slice(0, tavilyDoc.indexOf("<!-- context-fetch:start"));
+    const block = findBlock(tavilyDoc, "start", "tavily");
+    expect(block).toBeDefined();
+
+    const home = fs.mkdtempSync(path.join(scratch, "tavily-fallback-"));
+    const script = path.join(home, "fetch-tavily.sh");
+    fs.writeFileSync(script, `${block!.body}\n`, "utf-8");
+
+    const r = spawnSync("/bin/bash", [script], {
+      cwd: home,
+      encoding: "utf-8",
+      timeout: 10_000,
+      env: {
+        PATH: SAFE_PATH,
+        HOME: home,
+        QUERY: "upstream library error signature",
+      },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("[context-fetch:tavily] skipped — BKIT_TAVILY_API_KEY unset.");
+
+    for (const host of ["Claude", "Codex", "Antigravity", "Cursor", "OpenCode"]) {
+      const pattern = new RegExp(`\\b${host}\\b`, "i");
+      expect(prose, `prose missing ${host}`).toMatch(pattern);
+      expect(r.stderr, `stderr fallback missing ${host}`).toMatch(pattern);
+    }
+  });
+
+  it("live .agents/context.md serena and tavily blocks stay synced with the updated templates", () => {
+    const liveDoc = fs.readFileSync(path.join(getPkgRoot(), ".agents", "context.md"), "utf-8");
+    const consumerSection = liveDoc.slice(liveDoc.indexOf("<!-- bkit:end -->"));
+    const serenaTpl = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-serena.md"), "utf-8");
+    const tavilyTpl = fs.readFileSync(path.join(CONTEXT_DIR, "bkit-tavily.md"), "utf-8");
+
+    const liveSerena = findBlock(consumerSection, "provision", "serena");
+    const tplSerena = findBlock(serenaTpl, "provision", "serena");
+    const liveTavily = findBlock(consumerSection, "start", "tavily");
+    const tplTavily = findBlock(tavilyTpl, "start", "tavily");
+
+    expect(liveSerena?.body).toBe(tplSerena?.body);
+    expect(liveTavily?.body).toBe(tplTavily?.body);
+
+    const home = fs.mkdtempSync(path.join(scratch, "live-serena-no-uv-"));
+    const emptyBin = fs.mkdtempSync(path.join(scratch, "live-empty-bin-"));
+    const script = path.join(home, "live-provision-serena.sh");
+    fs.writeFileSync(script, `${liveSerena!.body}\n`, "utf-8");
+
+    const serenaRun = spawnSync("/bin/bash", [script], {
+      cwd: home,
+      encoding: "utf-8",
+      timeout: 10_000,
+      env: {
+        PATH: emptyBin,
+        HOME: home,
+      },
+    });
+    expect(serenaRun.status).toBe(1);
+    expect(serenaRun.stderr).toContain("serena unavailable: uv not installed");
+
+    for (const host of ["Claude", "Codex", "Antigravity", "Cursor", "OpenCode"]) {
+      expect(liveTavily!.body, `live tavily block missing ${host}`).toMatch(
+        new RegExp(`\\b${host}\\b`, "i"),
       );
     }
   });

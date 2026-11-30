@@ -501,8 +501,8 @@ const ADOPTED: Record<string, Entry> = {
       {
         kind: "bkit-only",
         what: ".bkit/core/engine and .bkit/core/hooks are source; dist/ is committed",
-        fill: ".agents/skills/\n.bkit/\n",
-        with: ".agents/skills/\n# bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install\n# payload and the committed compiler output stay out.\n.bkit/shared/\n.bkit/templates/\n.bkit/core/.claude/\n.bkit/core/.codex/\n.bkit/core/.cursor/\n.bkit/core/.opencode/\ndist/\n",
+        fill: ".agents/skills/\n.agents/plugins/\n.bkit/\n",
+        with: ".agents/skills/\n.agents/plugins/\n# bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install\n# payload and the committed compiler output stay out.\n.bkit/shared/\n.bkit/templates/\n.bkit/core/.agents/\n.bkit/core/.claude/\n.bkit/core/.codex/\n.bkit/core/.cursor/\n.bkit/core/.opencode/\ndist/\n",
       },
     ],
   },
@@ -514,7 +514,7 @@ const ADOPTED: Record<string, Entry> = {
         kind: "bkit-only",
         what: ".bkit/core/engine and .bkit/core/hooks are source",
         fill: '  - ".bkit/**"\n',
-        with: '  # bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install payload stays out.\n  - ".bkit/shared/**"\n  - ".bkit/templates/**"\n  - ".bkit/core/.claude/**"\n  - ".bkit/core/.codex/**"\n  - ".bkit/core/.cursor/**"\n  - ".bkit/core/.opencode/**"\n',
+        with: '  # bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install payload stays out.\n  - ".bkit/shared/**"\n  - ".bkit/templates/**"\n  - ".bkit/core/.agents/**"\n  - ".bkit/core/.claude/**"\n  - ".bkit/core/.codex/**"\n  - ".bkit/core/.cursor/**"\n  - ".bkit/core/.opencode/**"\n',
       },
       {
         kind: "adapt",
@@ -882,6 +882,9 @@ const ADOPTED: Record<string, Entry> = {
   "scripts/slop/bkit-slop-type-suppression.mjs": identical,
   "scripts/serena/bkit-serena-mcp.sh": identical,
   "scripts/serena/bkit-serena.mcp.json": identical,
+  "scripts/serena/bkit-serena.codex.toml": identical,
+  "scripts/serena/bkit-serena.opencode.json": identical,
+  "scripts/serena/bkit-serena.antigravity.json": identical,
   "scripts/launchd/bkit-launchd-env.sh": identical,
   "scripts/launchd/bkit-launchd.plist": {
     status: "not-adopted",
@@ -1099,5 +1102,43 @@ describe("this repo adopts its own templates", () => {
     expect(copy.length).toBeGreaterThan(0);
     expect(unprefixedDisplayNames(template)).toEqual([]);
     expect(unprefixedDisplayNames(copy)).toEqual([]);
+  });
+
+  it("adopts the multi-host Serena snippets and .codex / .agents/plugins ignore rules in repo root copies", () => {
+    for (const rel of [
+      "scripts/serena/bkit-serena-mcp.sh",
+      "scripts/serena/bkit-serena.mcp.json",
+      "scripts/serena/bkit-serena.codex.toml",
+      "scripts/serena/bkit-serena.opencode.json",
+      "scripts/serena/bkit-serena.antigravity.json",
+    ]) {
+      expect(ADOPTED[rel], rel).toEqual(identical);
+      expect(fs.existsSync(path.join(repo, rel)), rel).toBe(true);
+      expect(fs.existsSync(path.join(templatesRoot, rel)), rel).toBe(true);
+      expect(fs.readFileSync(path.join(repo, rel), "utf-8"), rel).toBe(
+        fs.readFileSync(path.join(templatesRoot, rel), "utf-8"),
+      );
+    }
+
+    const serena = parseYamlText(
+      fs.readFileSync(path.join(repo, ".serena/project.yml"), "utf-8"),
+    ) as { ignored_paths: string[] };
+    expect(serena.ignored_paths).toEqual(
+      expect.arrayContaining([".codex/**", ".agents/plugins/**", ".bkit/core/.agents/**"]),
+    );
+
+    const graphifyLines = fs
+      .readFileSync(path.join(repo, ".graphifyignore"), "utf-8")
+      .split("\n")
+      .map((line) => line.trim());
+    expect(graphifyLines).toEqual(
+      expect.arrayContaining([".agents/plugins/", ".bkit/core/.agents/"]),
+    );
+
+    const vale = fs.readFileSync(path.join(repo, ".vale.ini"), "utf-8");
+    expect(vale).toContain("[**/.agents/plugins/**/skills/**/*.md]");
+
+    const renovate = fs.readFileSync(path.join(repo, ".github/renovate.json5"), "utf-8");
+    expect(renovate).toMatch(/ignorePaths:\s*\[[\s\S]*?"\.agents\/plugins\/bkit\/\*\*"/);
   });
 });

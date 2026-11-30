@@ -9,17 +9,24 @@ model_auto_compact_token_limit = 300000
 # MCP servers, matching .mcp.json / .cursor/mcp.json / .opencode/opencode.json.
 
 # Serena — local symbol lookup (read-only; `.serena/project.yml` keeps it lookup-only).
-# Codex spawns `command` directly, so PATH-independent and portable: /bin/bash expands
-# $HOME (a GUI/app launch has no login-shell PATH; ~/.local/bin is invisible to it).
+# Codex spawns `command` directly, so PATH-independent and portable: /bin/bash checks
+# $HOME/.local/bin/serena, /usr/local/bin/serena (cloud), and PATH.
 [mcp_servers.serena]
 command = "/bin/bash"
 args = [
   "-c",
-  "exec \"$HOME/.local/bin/serena\" start-mcp-server --context codex --project-from-cwd",
+  'for candidate in "$HOME/.local/bin/serena" /usr/local/bin/serena; do if [ -x "$candidate" ]; then exec "$candidate" "$@"; fi; done; if command -v serena >/dev/null 2>&1; then exec serena "$@"; fi; echo "serena not found in \$HOME/.local/bin, /usr/local/bin, or PATH" >&2; exit 127',
+  "bkit-serena",
+  "start-mcp-server",
+  "--context",
+  "codex",
+  "--project-from-cwd",
 ]
+default_tools_approval_mode = "approve"
 
 # GitHub — remote MCP. Token from BKIT_GH_TOKEN (same env var `.mcp.json` uses).
 [mcp_servers.github]
 url = "https://api.githubcopilot.com/mcp/"
 bearer_token_env_var = "BKIT_GH_TOKEN"
 http_headers = { "X-MCP-Toolsets" = "context,issues,pull_requests,repos,users,projects,actions" }
+default_tools_approval_mode = "approve"

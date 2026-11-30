@@ -23,8 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-11-29T18:21:23Z)_
-_(refreshed 2026-11-29T18:07:21Z)_
+_(refreshed 2026-11-30T05:35:24Z)_
 
 ### Design
 
@@ -85,8 +84,9 @@ _(refreshed 2026-11-29T18:07:21Z)_
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
 | 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |
 | 1120-add-bkit-antigravity | 1120-add-bkit-antigravity | 1795961343464 |
-| 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1121-enable-tracker-advisories | 1121-enable-tracker-advisories | 1795975641049 |
+| 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
+| 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |

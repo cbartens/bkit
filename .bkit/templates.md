@@ -66,7 +66,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Renovate self-hosted runner | `.bkit/templates/.github/workflows/bkit-renovate.yml` | `.github/workflows/bkit-renovate.yml` | that file |
 | Dependabot | `.bkit/templates/.github/dependabot.yml` | `.github/dependabot.yml` | that file |
 | Trivy | `.bkit/templates/.github/workflows/bkit-trivy.yml` | `.github/workflows/bkit-trivy.yml` | that file; `.trivyignore.yaml` once you accept a finding |
-| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`, merge `bkit-serena.mcp.json` into `.mcp.json` | `project.yml` only |
+| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`; wire per host from `scripts/serena/bkit-serena.{mcp.json,codex.toml,opencode.json,antigravity.json}` or `agy mcp add` (§ Serena) | `project.yml` (plus `scripts/serena/` when referenced from `.mcp.json`) |
 | Issue forms | `.bkit/templates/.github/ISSUE_TEMPLATE/` | `.github/ISSUE_TEMPLATE/` | the forms you use |
 | graphify | `.bkit/templates/scripts/graphify/`, `.bkit/templates/.graphifyignore`, `.bkit/templates/docs/capabilities.md` | same paths at the repo root | `docs/capabilities.md` |
 | Component map | `.bkit/templates/docs/components.md` | `docs/components.md` | the populated document |
@@ -129,7 +129,7 @@ For selected CI, `context fetch --ci-selection-file` supplies the four `BKIT_CI_
 | `bkit-expo.md` | Expo EAS Build + EAS Workflows (Maestro) | `runtime`, `e2e` | `runtime`: newest 50 builds' status + errored-build log lines (capped per build); `e2e`: recent and FAILURE run lists, failed jobs' per-flow exceptions, JUnit (capped), screenshots, Maestro commands, hierarchy dumps, XCUITest + JS console | `EXPO_TOKEN` / `EXPO_APP_DIR`, `EAS_PLATFORM`, `EAS_PROFILE`, `EAS_N`, `EAS_LOG_N` (`runtime`); `EAS_WF_FILE`, `EAS_WF_N`, `EAS_WF_FAIL_N`, `EAS_JUNIT_N` (`e2e`) | `expo.dev`, `googleapis.com` (`runtime`), `eascdn.net` (`e2e`) | `eas` (yes) |
 | `bkit-serena.md` | Serena MCP server | — | nothing: provision only, installs `serena` in cloud | — | — | `uv` (yes) |
 
-The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, so list only servers you trust with that.
+The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, on Claude, Cursor CLI and OpenCode (pair each listed server with `default_tools_approval_mode = "approve"` in `.codex/config.toml` on Codex and UI Permission Grants on Antigravity), so list only servers you trust with that.
 
 Placeholders: each one sits on a commented assignment line or an env default in the block. Replace it in your copy:
 
@@ -152,7 +152,7 @@ Adopt:
 1. Copy the file's blocks below `<!-- bkit:end -->` in `.agents/context.md`: each fetch block you want, its provision block, and its `allowed-domains` and `mcp-servers` blocks. Several blocks of each kind merge.
 2. Replace the placeholders. Commit non-secret selectors inline so cloud agents inherit them.
 3. Set the secret env vars locally (app env via `.envrc`, not `.bkit/.env`) and in each cloud dashboard (`.bkit/cloud.md`).
-4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach every host's allow rules.
+4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
 
 - **If** credentials are missing, or the block hits an API / auth error → it self-skips with `exit 0` and `[context-fetch:<name>] skipped — …` on stderr. `/bkit-debug` narrates that as not checked, never as clean.
 - `TRUNCATED` on stdout means the page cap or a failed later page stopped the read. Raise the block's `*_MAX_PAGES` knob.
@@ -351,7 +351,7 @@ chmod +x .husky/pre-commit .husky/pre-push
 pnpm add -D prettier@^3.5.3
 ```
 
-1. Copy `.bkit/templates/prettierignore.example` to `.prettierignore` before the first `prettier --write`. bkit writes `.claude/`, `.cursor/`, `.opencode/`, `.mcp.json`, `.bkit/.env.example` and `docs/roadmap.md` in its own layout, so prettier reformatting them fights the next `bkit install` (`bkit check` drift).
+1. Copy `.bkit/templates/prettierignore.example` to `.prettierignore` before the first `prettier --write`. bkit writes `.claude/`, `.codex/`, `.agents/plugins/bkit/`, `.cursor/`, `.opencode/`, `.mcp.json`, `.bkit/.env.example` and `docs/roadmap.md` in its own layout, so prettier reformatting them fights the next `bkit install` (`bkit check` drift).
 2. Add `format:check` (§ Gate tool scripts). Reference: https://prettier.io/docs/install.
 
 - Keep the `.bkit/templates/` line.
@@ -461,7 +461,7 @@ direnv allow
 
 ## Launchd GUI environment — tokens for Dock-launched apps
 
-Dock / Spotlight launches start under `launchd`, which never runs the login shell or direnv, so GUI apps (OpenCode desktop, Cursor) start without `BKIT_*`, and provider calls fail on authentication. The template set pairs a loader script with a machine-local env file. The LaunchAgent runs the loader at login, and again on every write to that file.
+Dock / Spotlight launches start under `launchd`, which never runs the login shell or direnv, so macOS GUI hosts (Claude desktop, Codex, Antigravity, OpenCode desktop, Cursor) start without `BKIT_*`, and provider or MCP calls fail on authentication. The template set pairs a loader script with a machine-local env file. The LaunchAgent runs the loader at login, and again on every write to that file.
 
 <!-- prettier-ignore -->
 | File | Copy from | To | Commit |
@@ -500,7 +500,7 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
   - A key must match `[A-Za-z0-9_]`.
   - Matching surrounding quotes are stripped from the value.
 - `launchctl setenv` reaches apps launched after the load. A running app keeps its environment until relaunch, for set and unset alike.
-- **Exposure:** `launchctl setenv` makes every loaded token visible to every app started in the login session, not only the app that needs it. Load only tokens you accept that for. Prefer `bkit cursor` / `bkit opencode` (per-process env) where possible.
+- **Exposure:** `launchctl setenv` makes every loaded token visible to every app started in the login session, not only the app that needs it. Load only tokens you accept that for. Prefer `bkit cursor` / `bkit opencode` / `bkit antigravity` (per-process env) where possible.
 - Remove: `launchctl bootout gui/$UID ~/Library/LaunchAgents/ai.bkit.launchd.plist`.
 
 ## Cursor — `settings.json`, `environment.json`, `Dockerfile`
@@ -533,7 +533,7 @@ Renovate (self-hosted): also copy `bkit-renovate.yml`, then set its platform tok
 gh secret set BKIT_GH_TOKEN
 ```
 
-- The examples ignore `.bkit/templates/**`, `.agents/skills/**` (bkit rewrites them), `docs/plans/**` and the `tests` / `__fixtures__` trees. Your copied workflows (`bkit-ci.yml`, `bkit-cloud.yml`) stay in scope so their pins refresh.
+- The examples ignore `.bkit/templates/**`, `.agents/skills/**` and `.agents/plugins/bkit/**` (bkit rewrites them), `docs/plans/**` and the `tests` / `__fixtures__` trees. Your copied workflows (`bkit-ci.yml`, `bkit-cloud.yml`) stay in scope so their pins refresh.
 - The examples extend `config:best-practices`:
   - Major bumps wait for a tick on the Dependency Dashboard (`dependencyDashboardApproval`).
   - `lockFileMaintenance` runs monthly.
@@ -621,11 +621,16 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 - Trust the project: add its path to `trusted_project_path_patterns` in `~/.serena/serena_config.yml`.
   - **If** the project is untrusted → Serena ignores all of `ls_specific_settings` (`typescript_version`, indexing waits), with only a log `WARNING`. Lookups still answer on the bundled defaults.
 - Adapt `ignored_paths` to the repo. Index the code a change touches. Skip committed build output and byte-copied payloads, because each indexed copy answers every reference twice.
-- `.mcp.json` (Claude) calls `scripts/serena/bkit-serena-mcp.sh`, which finds the binary when a GUI app has no login-shell `PATH`.
-- Codex: in `.codex/config.toml`, add `[mcp_servers.serena]` with `command` set to the absolute path to `serena` and `args = ["start-mcp-server", "--context", "codex", "--project-from-cwd"]`. bkit writes no `.codex/config.toml`.
-- Cursor's `.cursor/mcp.json` cannot use that wrapper. Point `command` at `${HOME}/.local/bin/serena`, and pass `--context ide`.
-- OpenCode: in `.opencode/opencode.json`, set `mcp.serena` to `{ "type": "local", "command": ["<absolute path to serena>", "start-mcp-server", "--context", "ide", "--project-from-cwd"] }`. `bkit upgrade` keeps custom `mcp` entries.
-- List `serena` in the `.agents/context.md` `mcp-servers` block, so every host runs its tools without a prompt, because workflow subagents cannot answer one.
+- Copy `.bkit/templates/scripts/serena/` to `scripts/serena/` and `.bkit/templates/.serena/project.yml` to `.serena/project.yml`. Every snippet checks `$HOME/.local/bin/serena`, `/usr/local/bin/serena` and `PATH` in order via `/bin/bash -c` (or `bkit-serena-mcp.sh`), so macOS Dock-launched GUI apps and cloud sessions find `serena` without a login-shell `PATH`:
+  - Claude: merge `scripts/serena/bkit-serena.mcp.json` into `.mcp.json` (calls `${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh` with `start-mcp-server --context claude-code --project-from-cwd`).
+  - Codex: merge `[mcp_servers.serena]` from `scripts/serena/bkit-serena.codex.toml` into `.codex/config.toml` (`--context codex --project-from-cwd` and `default_tools_approval_mode = "approve"`). bkit writes no `.codex/config.toml`.
+  - Antigravity: register in `~/.gemini/config/mcp_config.json` with `agy mcp add`, or merge `scripts/serena/bkit-serena.antigravity.json` into `~/.gemini/config/mcp_config.json` or an enabled custom `.agents/plugins/<name>/mcp_config.json` (`--context ide --project-from-cwd`; `bkit install --antigravity` writes no `mcp_config.json`):
+    ```bash
+    agy mcp add serena -- /bin/bash -c 'for candidate in "$HOME/.local/bin/serena" /usr/local/bin/serena; do if [ -x "$candidate" ]; then exec "$candidate" "$@"; fi; done; if command -v serena >/dev/null 2>&1; then exec serena "$@"; fi; echo "serena not found in \$HOME/.local/bin, /usr/local/bin, or PATH" >&2; exit 127' bkit-serena start-mcp-server --context ide --project-from-cwd
+    ```
+  - Cursor: merge `mcpServers.serena` from `scripts/serena/bkit-serena.antigravity.json` (`--context ide --project-from-cwd`) into `.cursor/mcp.json`.
+  - OpenCode: merge `mcp.serena` from `scripts/serena/bkit-serena.opencode.json` into `.opencode/opencode.json` (`type: "local"`, `--context ide --project-from-cwd`). `bkit upgrade` keeps custom `mcp` entries.
+- List `serena` in the `.agents/context.md` `mcp-servers` block so Claude, Cursor CLI and OpenCode run its tools without a prompt, keep `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml` (`codex-mcp-approval` checks it), and grant tool permissions in Antigravity's UI Permission Grants, because workflow subagents cannot answer interactive prompts.
 - bkit code-reading subagents carry `mcp__serena__*` in `tools:`.
   - **If** Serena is not wired → Claude drops the entry, and the agent runs on text search.
 
@@ -794,7 +799,7 @@ graphify-out/
   - It reads `PUSH_DEV_SHA`, `BRANCH` and `PUSH_BRANCH_SHA` from the bkit pre-push template's stdin loop. **If** your hook copy is older → re-copy that loop and the `Capability register` call from `.bkit/templates/.husky/pre-push`. Until you do, the script checks the checked-out branch at `HEAD`.
 - `.github/workflows/bkit-ci.yml` ships `Check Capability Register`. It installs the `spec` release and runs the pinned `check-at HEAD`, and a stale register fails CI. It self-skips without `scripts/graphify/bkit-graphify.sh`.
   - It runs on every push and pull request, on the checked-out commit. On a PR, that is GitHub's test merge into the base, so a branch behind its base syncs, refreshes and commits to clear a red.
-- graphify's MCP server is opt-in. Install `graphifyy[mcp]` (`mcp` + `starlette`; the HTTP transport also needs `uvicorn`), and pass the graph path explicitly, because `graphify-mcp` defaults to `graphify-out/graph.json`, not the pinned `docs/graphify-out/graph.json`. Snapshot-dated answers suit audit / orientation, never build or debug.
+- graphify's MCP server is opt-in across all five hosts (`.mcp.json`, `.codex/config.toml`, `~/.gemini/config/mcp_config.json` or `.agents/plugins/<name>/mcp_config.json`, `.cursor/mcp.json`, `.opencode/opencode.json`). Install `graphifyy[mcp]` (`mcp` + `starlette`; the HTTP transport also needs `uvicorn`), and pass the graph path explicitly, because `graphify-mcp` defaults to `graphify-out/graph.json`, not the pinned `docs/graphify-out/graph.json`. Snapshot-dated answers suit audit / orientation, never build or debug.
 - `.graphifyignore` merges `.gitignore`.
 - Keep `package.json` in the corpus. Excluding it drops the workspace `name` fields that graphify resolves package imports with, and the graph still looks complete.
 - Keep `tsconfig.json` out, because graphify reads `paths` regardless.
@@ -884,6 +889,7 @@ The local gitignored env files are the source of truth. `bkit-secrets.mjs sync` 
 - Delete unused entries under `stores`. A store that no row names is skipped.
 - `.gitignore`: `scripts/secrets/bkit-secrets-state.json`.
 - The `.bkit/.env` overlay holds agent / bkit tooling secrets only. App and stack credentials stay in the app env files.
+- Scope is remote deployment and cloud-agent stores only: `github` Actions secrets feed the Claude, Codex and OpenCode `bkit-cloud.yml` runner jobs, `cursor` feeds Cursor Cloud Agents, and Claude on the web or Codex Cloud interactive environment secrets go in `manual` (no public write API). Local hosts read `.bkit/.env` directly via `direnv`, `bkit cursor` / `bkit opencode` / `bkit antigravity` or `launchd`, never through `bkit-secrets.mjs`.
 - Cursor store:
   - The option `environment` (name) or `environmentId` picks the Cloud Agents environment (ids from `GET /v1/environments`).
   - The token is `CURSOR_API_KEY` (or `BKIT_CURSOR_API_KEY`).

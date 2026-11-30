@@ -127,6 +127,20 @@ Close the tools/templates and MCP configuration disparity across Claude Code, Co
 | `codex-mcp-approval` tip `resolve` names the unapproved server names in `.codex/config.toml` | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 6 |
 | `mcp-scope` tip fires on an unlocked remote URL in Antigravity workspace-plugin `mcp_config.json`, `ask` names all five repo-local MCP shapes, and `resolve` names only the offending file | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 6 |
 | `launchd` tip fires on `claude`-only and `codex`-only macOS installs when `scripts/launchd` is absent | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 6 |
+| fails open on unreadable or symlink-looped global and repo MCP configs and directory config.toml | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 9 |
+| fails open when .agents/plugins or a plugin directory is unreadable | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 9 |
+| tracks TOML multi-line strings in .codex/config.toml so embedded brackets do not drop approval or fabricate servers | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 10 |
+| parses triple-quoted TOML url and default_tools_approval_mode values in .codex/config.toml | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 10 |
+| mcp-scope resolve sanitizes crafted Antigravity plugin directory names containing newlines, quotes and ANSI escapes | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 11 |
+| codex-mcp-approval resolve sanitizes quoted Codex server names containing backticks, quotes and ANSI escapes | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 11 |
+| listMcpServers and codexUnapprovedMcpServers skip symlinked repo-local MCP config files pointing outside cwd | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 12 |
+| fails open on unreadable or symlink-looped global and repo MCP configs and directory config.toml | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 13 |
+| fails open when .agents/plugins or a plugin directory is unreadable | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 13 |
+| decodes multi-line triple-quoted url and default_tools_approval_mode assignments in .codex/config.toml | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 14 |
+| tracks open TOML array bracket depth in .codex/config.toml so nested bracketed lines do not reset the active MCP server table | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 14 |
+| codex-mcp-approval resolve strips Unicode bidi override and isolate characters from quoted Codex server names | Unit | `.bkit/core/engine/checks/tips/catalogue.test.ts` | 15 |
+| parseCodexMcpTables reads quoted mcp_servers headers, quoted property keys, and [mcp_servers] inline-table or dotted-key definitions | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 16 |
+| parseCodexMcpTables decodes multiline triple-quoted url values, Unicode escapes, and preserves table state across nested array brackets | Unit | `.bkit/core/engine/checks/tips/detect.test.ts` | 16 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -271,7 +285,7 @@ None — no new routes, DB writes, secrets, or user input. Local MCP config insp
 | design | `docs/design.md` | no — CLI, templates and docs only; no artwork or UI | `docs/design.md` § Purpose | covered | None. |
 | noise | `docs/noise.md` | no — no signal downgrades or scan exceptions | `docs/noise.md` § Downgrades | covered | None. |
 | host providers | `.bkit/providers.md` | yes — canonical five-host MCP config, approval and project-scope tables | `.bkit/core/.bkit/providers.md` § macOS GUI-isolation, § Permissions / auto-approve, § MCP servers — one source, three encodings, § MCP config asymmetry — GitHub tracker, § MCP project scope | partial | Update `.bkit/core/.bkit/providers.md` in TASK 7 to retitle `§ MCP servers — one source, five hosts` (preserving `### MCP servers`) and cover Codex `default_tools_approval_mode = "approve"` and Antigravity global/plugin `mcp_config.json` + UI Permission Grants. |
-| template catalog | `.bkit/templates.md` | yes — canonical setup instructions for Serena, graphify, secrets, Prettier, context-fetch and launchd | `.bkit/core/.bkit/templates.md` § Contract, § Context-fetch blocks, § Prettier, § Launchd GUI environment, § Serena — symbol lookup, § graphify — map, § Secrets sync | partial | Update `.bkit/core/.bkit/templates.md` in TASK 7 across `§ Contract` (`Serena`), `§ Context-fetch blocks`, `§ Prettier` (`.codex/` and `.agents/plugins/bkit/`), `§ Serena — symbol lookup`, `§ graphify — map`, `§ Secrets sync` and `§ Launchd GUI environment`. |
+| template catalog | `.bkit/templates.md` | yes — canonical setup instructions for Serena, graphify, secrets, Prettier, Renovate, context-fetch and launchd | `.bkit/core/.bkit/templates.md` § Contract, § Context-fetch blocks, § Prettier, § Launchd GUI environment, § Dependabot and Renovate, § Serena — symbol lookup, § graphify — map, § Secrets sync | partial | Update `.bkit/core/.bkit/templates.md` in TASK 7 across `§ Contract` (`Serena`), `§ Context-fetch blocks`, `§ Prettier` (`.codex/` and `.agents/plugins/bkit/`), `§ Launchd GUI environment`, `§ Dependabot and Renovate` (`.agents/plugins/bkit/**` alongside `.bkit/templates/**` and `.agents/skills/**`), `§ Serena — symbol lookup`, `§ graphify — map` and `§ Secrets sync`. |
 | prompt & context catalogs | `.bkit/prompts.md`, `.agents/context.md` | yes — subagent Serena lookup behavior and `mcp-servers` auto-approval scope | `.bkit/core/.bkit/prompts.md` § Subagent Tool Patterns (`Language-server lookups`); `.bkit/core/.agents/context.md` § Provision blocks, § Allowed MCP servers | partial | Add Antigravity subagent MCP inheritance bullet to `.bkit/core/.bkit/prompts.md` and align `.bkit/core/.agents/context.md` § Allowed MCP servers with Codex and Antigravity in TASK 7. |
 
 Carry each required read and each doc update into the runbook task that needs it (`READ:` and `UPDATE:` lines).
@@ -457,7 +471,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Read Antigravity workspace-plugin and global MCP configs and harden Codex table parsing in `detect.ts`, with Vitest global-config isolation
+- [x] **TASK 1:** Read Antigravity workspace-plugin and global MCP configs and harden Codex table parsing in `detect.ts`, with Vitest global-config isolation
   - **UPDATE:** `vitest.setup.ts`: sets `process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` to `path.join(xdg, "gemini-mcp_config.json")` beside `XDG_CONFIG_HOME` so tests never read the host machine's `~/.gemini/config/mcp_config.json`
   - **UPDATE:** `codexMcpServers` in `.bkit/core/engine/checks/tips/detect.ts`: buffers per single-segment `[mcp_servers.<name>]` table (matching bare, double-quoted and single-quoted keys and stripping trailing unquoted `#` comments), clears the active table on `[mcp_servers.<name>.tools.<tool>]` subtables, and filters out tables where `enabled = false` appears anywhere in the table
   - **UPDATE:** `listMcpServers` in `.bkit/core/engine/checks/tips/detect.ts`: keeps `listMcpServers(cwd)`, `hasMcpServer(cwd, name)` and `unlockedMcpServers(cwd)` strictly repo-local across `.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml` and symlink-checked (`fs.lstatSync`) `.agents/plugins/<name>/mcp_config.json` (requiring a non-symlinked `plugin.json` without `disabled: true` or `enabled: false`), parses JSON via `parseJson`, extracts remote URLs from `url` or `serverUrl`, skips `disabled: true` (Antigravity) and `enabled: false` (OpenCode), and exports `listAntigravityGlobalMcpServers()` reading `BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` (explicit path, `""` disabled, else `~/.gemini/config/mcp_config.json`)
@@ -478,7 +492,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Export `missingMcpHosts` and `mcp-servers`-scoped `codexUnapprovedMcpServers` in `detect.ts`
+- [x] **TASK 2:** Export `missingMcpHosts` and `mcp-servers`-scoped `codexUnapprovedMcpServers` in `detect.ts`
   - **UPDATE:** `.bkit/core/engine/checks/tips/detect.ts`: exports `missingMcpHosts(cwd, name)` (checking `detectInstalledHostModules(cwd)` against `.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`, and Antigravity `listAntigravityGlobalMcpServers()` or enabled plugin `mcp_config.json`, and when no host module is installed returning `hasMcpServer(cwd, name) ? [] : ["claude"]`) and `codexUnapprovedMcpServers(cwd)` (returning enabled `[mcp_servers.<name>]` names in `.codex/config.toml` that appear in `extractMcpServers(cwd)` and lack `default_tools_approval_mode = "approve"` / `'approve'`)
   - **UPDATE:** `.bkit/core/engine/checks/tips/detect.test.ts`: adds `missingMcpHosts` and `codexUnapprovedMcpServers` describe blocks
   - **READ:** `detectInstalledHostModules` in `.bkit/core/engine/install/hosts.ts`: host sentinel detection for `claude`, `cursor`, `opencode`, `codex` and `antigravity`
@@ -504,7 +518,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Ship Codex, OpenCode and Antigravity Serena snippets, adopt them in `scripts/serena/`, and align `.serena/project.yml`, `.graphifyignore`, `.vale.ini`, `.github/renovate.json5` and `bkit-launchd.env.example`
+- [x] **TASK 3:** Ship Codex, OpenCode and Antigravity Serena snippets, adopt them in `scripts/serena/`, and align `.serena/project.yml`, `.graphifyignore`, `.vale.ini`, `.github/renovate.json5` and `bkit-launchd.env.example`
   - **CREATE:** `.bkit/templates/scripts/serena/bkit-serena.codex.toml`: copy-and-own Codex `[mcp_servers.serena]` snippet with `# Example. ... bkit install does not write this file` header, `/bin/bash -c` `$HOME/.local/bin/serena` → `/usr/local/bin/serena` → `PATH` fallback, `--context codex --project-from-cwd`, and `default_tools_approval_mode = "approve"`
   - **CREATE:** `.bkit/templates/scripts/serena/bkit-serena.opencode.json`: copy-and-own OpenCode `mcp.serena` (`type: "local"`) snippet with `/bin/bash -c` fallback and `--context ide --project-from-cwd`
   - **CREATE:** `.bkit/templates/scripts/serena/bkit-serena.antigravity.json`: copy-and-own Antigravity `mcpServers.serena` snippet with `/bin/bash -c` fallback and `--context ide --project-from-cwd`
@@ -517,7 +531,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
   - **UPDATE:** `.serena/project.yml`: adds `".codex/**"`, `".agents/plugins/**"` and `".bkit/core/.agents/**"` to `ignored_paths`
   - **UPDATE:** `.bkit/templates/.graphifyignore`: adds `.agents/plugins/` under section 2 (`Agent harness`)
   - **UPDATE:** `.graphifyignore`: adds `.agents/plugins/` and `.bkit/core/.agents/`
-  - **UPDATE:** `.bkit/templates/.vale.ini`: adds `[**/.agents/plugins/**/skills/**/*.md]` vendored-skill prose exemption alongside `[**/.agents/skills/**/*.md]`, `[**/.claude/skills/**/*.md]` and `[**/.cursor/skills/**/*.md]`
+  - **UPDATE:** `.bkit/templates/.vale.ini`: adds `[**/.agents/plugins/**/skills/**/*.md]` vendored-skill prose exemption alongside `[**/.agents/skills/**/*.md]`, `[**/.claude/skills/**/*.md]` and `[**/.cursor/skills/**/*.md]` (approved Q1 Option A)
   - **UPDATE:** `.vale.ini`: syncs `[**/.agents/plugins/**/skills/**/*.md]` with `.bkit/templates/.vale.ini`
   - **UPDATE:** `.bkit/templates/.github/renovate.json5`: adds `".agents/plugins/bkit/**"` to `ignorePaths` alongside `".bkit/templates/**"` and `".agents/skills/**"`
   - **UPDATE:** `.github/renovate.json5`: syncs `".agents/plugins/bkit/**"` in `ignorePaths` with `.bkit/templates/.github/renovate.json5`
@@ -526,19 +540,20 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
   - **UPDATE:** `.bkit/core/engine/audits/templates/templates-content.test.ts`: adds unit and stub-binary shell execution assertions for the 4 Serena host snippets, `.codex` / `.agents/plugins` ignore rules across Serena, graphify, Vale and Renovate templates, and `bkit-launchd.env.example` / `bkit-serena-mcp.sh` headers
   - **READ:** `.bkit/templates/scripts/serena/bkit-serena.mcp.json`: Claude snippet shape
   - **READ:** `docs/architecture.md`: `.bkit/templates/` and `scripts/` placement rules
+  - **READ:** `docs/components.md`: Core, Shared and Templates ownership split across five hosts
   - **READ:** `docs/technology.md`: `bkit-` consumer naming convention (`branding.test.ts`)
-  - **DONE WHEN:** `.bkit/templates/scripts/serena/bkit-serena.{codex.toml,opencode.json,antigravity.json}` and their `scripts/serena/` copies exist and execute a stub `serena` binary in `$HOME/.local/bin` under a restricted `PATH`, `bkit-serena-mcp.sh` removes stale header copy-paste residue, `.serena/project.yml`, `.graphifyignore`, `.vale.ini` and `.github/renovate.json5` (template and repo copy) and `bkit-launchd.env.example` cover all host paths, and `templates-content.test.ts`, `branding.test.ts` and `dogfood-templates.test.ts` pass
+  - **DONE WHEN:** `.bkit/templates/scripts/serena/bkit-serena.{codex.toml,opencode.json,antigravity.json}` and their `scripts/serena/` copies exist and execute a stub `serena` binary in `$HOME/.local/bin` under a restricted `PATH`, `bkit-serena-mcp.sh` removes stale header copy-paste residue, `.serena/project.yml`, `.graphifyignore`, `.vale.ini` (`[**/.agents/plugins/**/skills/**/*.md]`) and `.github/renovate.json5` (template and repo copy) and `bkit-launchd.env.example` cover all host paths, and `templates-content.test.ts`, `branding.test.ts` and `dogfood-templates.test.ts` pass
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/templates/templates-content.test.ts` `ships Serena MCP snippets for Claude, Codex, OpenCode and Antigravity and executes their /bin/bash -c fallback against a stub serena binary` fails on `bkit-serena.codex.toml`, `bkit-serena.opencode.json` and `bkit-serena.antigravity.json` being absent from `.bkit/templates/scripts/serena/`
     - `.bkit/core/engine/audits/templates/templates-content.test.ts` `excludes .codex and .agents/plugins paths across Serena, graphify, Vale and Renovate templates` fails on `.bkit/templates/.serena/project.yml` missing `".codex/**"`, `.bkit/templates/.graphifyignore` missing `.agents/plugins/`, `.bkit/templates/.vale.ini` missing `[**/.agents/plugins/**/skills/**/*.md]`, and `.bkit/templates/.github/renovate.json5` missing `".agents/plugins/bkit/**"`
-    - `.bkit/core/engine/audits/templates/templates-content.test.ts` `names all five macOS GUI hosts in bkit-launchd.env.example and drops stale header residue in bkit-serena-mcp.sh` fails on `bkit-launchd.env.example` omitting Claude desktop, Codex and Antigravity and `bkit-serena-mcp.sh` still carrying `"Adapt app roots"`
+    - `.bkit/core/engine/audits/templates/templates-content.test.ts` `names all five macOS GUI hosts in bkit-launchd.env.example and drops stale header residue in bkit-serena-mcp.sh` fails on `bkit-launchd.env.example` omitting Claude desktop, Codex and Antigravity and `bkit-serena-mcp.sh` still carrying `Adapt app roots`
     - `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` `adopts the multi-host Serena snippets and .codex / .agents/plugins ignore rules in repo root copies` fails on `scripts/serena/bkit-serena.codex.toml`, `scripts/serena/bkit-serena.opencode.json` and `scripts/serena/bkit-serena.antigravity.json` being absent and `.serena/project.yml` / `.graphifyignore` / `.vale.ini` / `.github/renovate.json5` lacking the new entries
 
 <!-- bkit:task 3 end -->
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Align `bkit-serena.md` and `bkit-tavily.md` context templates, `.agents/context.md`, `.codex/config.toml` and `.opencode/opencode.json`
+- [x] **TASK 4:** Align `bkit-serena.md` and `bkit-tavily.md` context templates, `.agents/context.md`, `.codex/config.toml` and `.opencode/opencode.json`
   - **UPDATE:** `.bkit/templates/context/bkit-serena.md`: checks `command -v uv >/dev/null 2>&1` inside the `command -v serena >/dev/null 2>&1 || { ... }` guard (printing `serena unavailable: uv not installed` to stderr and exiting 1 when `uv` is missing) and clarifies multi-host cloud and approval behavior
   - **UPDATE:** `.bkit/templates/context/bkit-tavily.md`: names Claude, Codex, Antigravity, Cursor and OpenCode web tools in the skip fallback message and prose
   - **UPDATE:** `.agents/context.md`: syncs the enabled `tavily` and `serena` blocks below `<!-- bkit:end -->` with the updated templates
@@ -552,7 +567,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
   - **DEPENDS ON:** 2, 3
   - **DONE WHEN:** `bkit-serena.md` and `.agents/context.md` exit 1 with `serena unavailable: uv not installed` on stderr when `serena` and `uv` are absent, `bkit-tavily.md` and `.agents/context.md` name all 5 host families in the web fallback, `.codex/config.toml` sets `default_tools_approval_mode = "approve"` on `serena` and `github` with `PATH`-independent `serena` lookup, `.opencode/opencode.json` matches `bkit-serena.opencode.json` with 2-space expanded JSON formatting, `missingMcpHosts(getPkgRoot(), "serena")` (with `BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` pointed at `scripts/serena/bkit-serena.antigravity.json`) and `codexUnapprovedMcpServers(getPkgRoot())` both return `[]`, and `context-templates.test.ts` and `mcp-toolsets.test.ts` pass
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/templates/context-templates.test.ts` `bkit-serena.md provision block fails cleanly with an unavailable message when uv is absent` fails on the `serena` provision block failing with raw shell exit 127 instead of printing `"serena unavailable: uv not installed"` and exiting 1
+    - `.bkit/core/engine/audits/templates/context-templates.test.ts` `bkit-serena.md provision block fails cleanly with an unavailable message when uv is absent` fails on the `serena` provision block failing with raw shell exit 127 instead of printing `serena unavailable: uv not installed` and exiting 1
     - `.bkit/core/engine/audits/templates/context-templates.test.ts` `bkit-tavily.md fallback names every host family's web tools` fails on the `tavily` skip fallback omitting Codex and Antigravity
     - `.bkit/core/engine/audits/templates/context-templates.test.ts` `live .agents/context.md serena and tavily blocks stay synced with the updated templates` fails on `.agents/context.md` lacking the `uv` availability guard in `serena` and the 5-host fallback in `tavily`
     - `.bkit/core/engine/audits/templates/mcp-toolsets.test.ts` `live .codex/config.toml and shipped Serena snippets round-trip cleanly through listMcpServers, missingMcpHosts and codexUnapprovedMcpServers` fails on `.codex/config.toml` lacking `default_tools_approval_mode = "approve"` and `/usr/local/bin/serena` fallback so `codexUnapprovedMcpServers(getPkgRoot())` is non-empty
@@ -568,7 +583,7 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Check every installed host in the `serena` setup tip and resolve missing-host and missing-`project.yml` `ask` instructions
+- [x] **TASK 5:** Check every installed host in the `serena` setup tip and resolve missing-host and missing-`project.yml` `ask` instructions
   - **UPDATE:** `SETUP_TIPS` in `.bkit/core/engine/checks/tips/catalogue.ts`: updates `serena`'s `fires` to `!exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0` and adds `resolve(cwd)` handling both missing hosts from `missingMcpHosts(cwd, "serena")` (`scripts/serena/bkit-serena.mcp.json` for Claude `.mcp.json`, `scripts/serena/bkit-serena.codex.toml` for Codex `.codex/config.toml`, `scripts/serena/bkit-serena.opencode.json` for OpenCode `.opencode/opencode.json`, `agy mcp add` or `scripts/serena/bkit-serena.antigravity.json` for Antigravity, and `scripts/serena/bkit-serena.antigravity.json`'s `mcpServers.serena` entry or `${HOME}/.local/bin/serena` with `--context ide` for Cursor `.cursor/mcp.json`) and the copy-only `.serena/project.yml` branch when `missingMcpHosts(cwd, "serena")` is `[]`, keeping `line` unchanged
   - **UPDATE:** `.bkit/core/engine/checks/tips/catalogue.test.ts`: adds multi-host `serena` firing/quiet transition, per-host `resolve` (including Cursor and Antigravity), Antigravity global `mcp_config.json` satisfaction, and missing-`.serena/project.yml`-only `resolve` unit cases
   - **READ:** `collectTips` in `.bkit/core/engine/checks/tips/index.ts`: how `resolve(cwd)` overrides `ask` and `steps`
@@ -585,8 +600,8 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Add `codex-mcp-approval` after `context-fetch` and widen `mcp-scope` and `launchd` tips across hosts in `catalogue.ts`
-  - **UPDATE:** `SETUP_TIPS` in `.bkit/core/engine/checks/tips/catalogue.ts`: inserts `codex-mcp-approval` under `// --- cost: running cost` after `context-fetch` (preserving `catalogue.test.ts` lead-tip invariants across all 7 workflows, with `workflows: ALL_WORKFLOWS`, `steps: "\`.bkit/providers.md\` § MCP servers."`, firing when `hosts(cwd).has("codex") && codexUnapprovedMcpServers(cwd).length > 0`and`resolve`naming the unapproved`mcp-servers`-listed server names), updates `mcp-scope`static`ask`and`steps`to name`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`and`.agents/plugins/<name>/mcp_config.json`(noting to move project-locked Antigravity servers from`~/.gemini/config/mcp_config.json`into`.agents/plugins/<name>/mcp_config.json`) plus `resolve(cwd)`naming only the repo-local file(s) returned by`unlockedMcpServers(cwd)`, and widens `launchd` `fires`on`darwin`(outside Cloud/CI) to`hosts(cwd).size > 0 && !exists(cwd, "scripts/launchd")`
+- [x] **TASK 6:** Add `codex-mcp-approval` after `context-fetch` and widen `mcp-scope` and `launchd` tips across hosts in `catalogue.ts`
+  - **UPDATE:** `SETUP_TIPS` in `.bkit/core/engine/checks/tips/catalogue.ts`: inserts `codex-mcp-approval` under `// --- cost: running cost` after `context-fetch` (preserving `catalogue.test.ts` lead-tip invariants across all 7 workflows, with `workflows: ALL_WORKFLOWS`, `steps` pointing to `.bkit/providers.md` § MCP servers, firing when `hosts(cwd).has("codex") && codexUnapprovedMcpServers(cwd).length > 0`, and `resolve` naming the unapproved `mcp-servers`-listed server names), updates `mcp-scope` static `ask` and `steps` to name `.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml` and `.agents/plugins/<name>/mcp_config.json` (noting to move project-locked Antigravity servers from `~/.gemini/config/mcp_config.json` into `.agents/plugins/<name>/mcp_config.json`) plus `resolve(cwd)` naming only the repo-local file(s) returned by `unlockedMcpServers(cwd)`, and widens `launchd` `fires` on `darwin` (outside Cloud/CI) to `hosts(cwd).size > 0 && !exists(cwd, "scripts/launchd")`
   - **UPDATE:** `.bkit/core/engine/checks/tips/catalogue.test.ts`: adds unit cases for `codex-mcp-approval` (including unlisted-server silence), `mcp-scope` (including dynamic per-file `resolve`) and `launchd`
   - **READ:** `.bkit/core/.bkit/providers.md`: `§ MCP servers — one source, three encodings` and `§ MCP project scope` headings verified by `catalogue.test.ts`
   - **READ:** `docs/testing.md`: `catalogue.test.ts` invariant checks
@@ -609,8 +624,8 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Update canonical documentation in `.bkit/core/.bkit/`, `.bkit/core/.agents/`, `docs/setup.md` and `docs/testing.md`
-  - **UPDATE:** `.bkit/core/.bkit/templates.md`: updates `§ Contract` row `Serena` (per-host `scripts/serena/bkit-serena.*` targets and `agy mcp add`), `§ Context-fetch blocks — .agents/context.md` (aligning `mcp-servers` auto-approval statements with Codex `default_tools_approval_mode = "approve"` and Antigravity UI Permission Grants), `§ Prettier — .prettierignore first` (adding `.codex/` and `.agents/plugins/bkit/` to the bkit-written paths list), `§ Serena — symbol lookup` (5-host `PATH`-independent setup, snippet paths, approval guidance, `agy mcp add`), `§ graphify — map` (5-host opt-in `graphify-mcp`), `§ Secrets sync — one source, every store` (remote-store scope across hosts) and `§ Launchd GUI environment` (all macOS GUI hosts and `bkit cursor` / `bkit opencode` / `bkit antigravity`)
+- [x] **TASK 7:** Update canonical documentation in `.bkit/core/.bkit/`, `.bkit/core/.agents/`, `docs/setup.md` and `docs/testing.md`
+  - **UPDATE:** `.bkit/core/.bkit/templates.md`: updates `§ Contract` row `Serena` (per-host `scripts/serena/bkit-serena.*` targets and `agy mcp add`), `§ Context-fetch blocks — .agents/context.md` (aligning `mcp-servers` auto-approval statements with Codex `default_tools_approval_mode = "approve"` and Antigravity UI Permission Grants), `§ Prettier — .prettierignore first` (adding `.codex/` and `.agents/plugins/bkit/` to the bkit-written paths list), `§ Launchd GUI environment` (all macOS GUI hosts and `bkit cursor` / `bkit opencode` / `bkit antigravity`), `§ Dependabot and Renovate` (including `.agents/plugins/bkit/**` alongside `.bkit/templates/**` and `.agents/skills/**` in the ignored bkit-rewritten paths list), `§ Serena — symbol lookup` (5-host `PATH`-independent setup, snippet paths, approval guidance, `agy mcp add`), `§ graphify — map` (5-host opt-in `graphify-mcp`) and `§ Secrets sync — one source, every store` (remote-store scope across hosts)
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: updates `§ Permissions / auto-approve` MCP rows, retitles `§ MCP servers — one source, three encodings` to `§ MCP servers — one source, five hosts` (preserving the `### MCP servers` prefix while adding Codex `default_tools_approval_mode = "approve"` + `codex-mcp-approval` tip and Antigravity UI Permission Grants rows), and updates `§ MCP project scope` (adding `.codex/config.toml`, `.agents/plugins/<name>/mcp_config.json`, and global `~/.gemini/config/mcp_config.json` multi-project caveat), preserving `§ MCP config asymmetry — GitHub tracker`
   - **UPDATE:** `.bkit/core/.bkit/prompts.md`: adds Antigravity subagent MCP inheritance bullet under `Language-server lookups`
   - **UPDATE:** `.bkit/core/.agents/context.md`: updates `§ Allowed MCP servers` to state that `mcp-servers` renders Claude, Cursor CLI and OpenCode rules while Codex uses `default_tools_approval_mode = "approve"` (checked against `mcp-servers` by `codex-mcp-approval`) and Antigravity uses UI Permission Grants
@@ -618,14 +633,14 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
   - **UPDATE:** `docs/testing.md`: adds `detect.test.ts` and `context-templates.test.ts` rows and updates `catalogue.test.ts`, `templates-content.test.ts` and `mcp-toolsets.test.ts` scope rows
   - **READ:** `.bkit/authoring.md`: `§ All Agent-Read Files` and `§ Docs` authoring, notation and capital-word invariants
   - **DEPENDS ON:** 4, 6
-  - **DONE WHEN:** every canonical doc update in `Documentation Updates` is written, `pnpm format:tables:check` and `pnpm bkit:lint:prose` pass on the edited docs, and `catalogue.test.ts` (`every docs pointer in steps resolves to a heading`), `templates.test.ts`, `template-path-refs.test.ts` and `mcp-toolsets.test.ts` pass
+  - **DONE WHEN:** every canonical doc update in `Documentation Updates` plus `§ Dependabot and Renovate` (`.agents/plugins/bkit/**` alongside `.bkit/templates/**` and `.agents/skills/**` in `.bkit/core/.bkit/templates.md`) is written, `pnpm format:tables:check` and `pnpm bkit:lint:prose` pass on the edited docs, and `catalogue.test.ts` (`every docs pointer in steps resolves to a heading`), `templates.test.ts`, `template-path-refs.test.ts` and `mcp-toolsets.test.ts` pass
   - **TEST FIRST:** n/a — documentation updates only
 
 <!-- bkit:task 7 end -->
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Rebuild `dist/`, re-render installed mirrors and `.bkit/version`, and refresh the capability register
+- [x] **TASK 8:** Rebuild `dist/`, re-render installed mirrors and `.bkit/version`, and refresh the capability register
   - **UPDATE:** `dist/cli.js`: rebuilt with the rest of `dist/` by `pnpm bkit:generate` (`pnpm build`)
   - **UPDATE:** `.bkit/templates.md`: re-rendered from `.bkit/core/.bkit/templates.md` by `pnpm bkit:generate` (`pnpm bkit upgrade`)
   - **UPDATE:** `.bkit/providers.md`: re-rendered from `.bkit/core/.bkit/providers.md` by `pnpm bkit:generate`
@@ -642,6 +657,96 @@ Code-only — `git revert` sufficient. Reverting the feature merge commit restor
 <!-- bkit:task 8 end -->
 
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Unreadable or symlink-looped MCP configs and `.agents/plugins/` directories throw uncaught `EACCES`/`ELOOP`/`EISDIR` in `detect.ts`, aborting `bkit tips`, `bkit check`, `bkit install` and `bkit upgrade`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:24` · **Round:** 1
+  - **DONE WHEN:** `readJsonObjectAt`, `readText` and `antigravityPluginMcpServers` in `.bkit/core/engine/checks/tips/detect.ts` fail open through `.bkit/core/engine/shared/json.ts` (`readJsonFile`, `readTextFile`, `readDirNames` plus a fail-open regular-file/directory `stat`/`lstat` guard that rejects symlinks, directories, FIFOs, `ELOOP` and `EACCES` without throwing), returning `null` / `""` / `[]` so `listMcpServers`, `listAntigravityGlobalMcpServers`, `missingMcpHosts`, `unlockedMcpServers` and `codexUnapprovedMcpServers` never throw on unreadable files/directories, circular symlinks or directory-shaped config paths (matching `shared/json.ts` and `docs/security.md`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `fails open on unreadable or symlink-looped global and repo MCP configs and directory config.toml` fails on `listAntigravityGlobalMcpServers` throwing `EACCES` on a mode-000 `BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` file and `ELOOP` on a circular symlink, and `listMcpServers` throwing `EISDIR` when `.codex/config.toml` is a directory
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `fails open when .agents/plugins or a plugin directory is unreadable` fails on `listMcpServers` throwing `EACCES` from `fs.readdirSync` when `.agents/plugins` has mode 000 and from `fs.lstatSync` when `.agents/plugins/<name>` has mode 000
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** TOML multi-line and triple-quoted strings in `.codex/config.toml` corrupt `parseCodexMcpTables`, fabricating servers from `developer_instructions` and dropping `default_tools_approval_mode`, `url` and `enabled = false` after `[ ... ]` lines
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:105` · **Round:** 1
+  - **DONE WHEN:** `parseCodexMcpTables` in `.bkit/core/engine/checks/tips/detect.ts` tracks open TOML multi-line strings (`"""` and `'''`, respecting escapes inside `"""` and literal text inside `'''`) so lines inside multi-line strings never start/close table headers or assign keys, and `parseTomlStringAssign` decodes single-line triple-quoted `"""..."""` and `'''...'''` values alongside single- and double-quoted strings (consistent with `.bkit/providers.md` § MCP servers and § MCP project scope).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `tracks TOML multi-line strings in .codex/config.toml so embedded brackets do not drop approval or fabricate servers` fails on `codexUnapprovedMcpServers` falsely flagging `serena` after a multi-line `'''...'''` script containing `[ -x "$HOME/.local/bin/serena" ]`, and on `listMcpServers` / `missingMcpHosts` fabricating `serena` from a `[mcp_servers.serena]` block inside `developer_instructions = """..."""`
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `parses triple-quoted TOML url and default_tools_approval_mode values in .codex/config.toml` fails on `parseTomlStringAssign` returning `null` for `url = '''https://mcp.sentry.dev/mcp'''` and `default_tools_approval_mode = """approve"""`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Unsanitized Antigravity plugin directory names and quoted Codex server keys inject Markdown, quote breakouts, and ANSI control escapes into `.bkit/advisories.md` and `## bkit Tips` prompts
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/catalogue.ts:148` · **Round:** 1
+  - **DONE WHEN:** `antigravityPluginMcpServers` in `.bkit/core/engine/checks/tips/detect.ts` rejects or sanitizes unsafe `.agents/plugins/<name>` directory names containing ASCII control characters, newlines, quotes, or backticks, and `codexApprovalTipText` / `mcpScopeTipText` in `.bkit/core/engine/checks/tips/catalogue.ts` strip or escape control characters, newlines, backticks, and double quotes (and TOML-quote non-bare Codex server keys) before interpolating into unfenced first-party `ask` strings in `.bkit/advisories.md` and `## bkit Tips` (per `docs/security.md` § Trust boundaries and § Untrusted Content & Prompt Injection)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/catalogue.test.ts` `mcp-scope resolve sanitizes crafted Antigravity plugin directory names containing newlines, quotes and ANSI escapes` fails on `tip("mcp-scope").resolve!(cwd).ask` interpolating raw newline, double-quote, and `\x1b[31m` characters from `.agents/plugins/<crafted>/mcp_config.json` into the unfenced `ask` string
+    - `.bkit/core/engine/checks/tips/catalogue.test.ts` `codex-mcp-approval resolve sanitizes quoted Codex server names containing backticks, quotes and ANSI escapes` fails on `tip("codex-mcp-approval").resolve!(cwd).ask` interpolating raw backtick, double-quote, and `\x1b[31m` characters from `[mcp_servers.'...']` into the inline code span and quoted `ask` string
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Repo-local MCP config probes follow committed symlinks outside `cwd` for `.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, and `.codex/config.toml`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:32` · **Round:** 1
+  - **DONE WHEN:** Repo-local reads in `listMcpServers(cwd)` and `codexUnapprovedMcpServers(cwd)` (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`) verify every relative path segment under `cwd` with `fs.lstatSync` (rejecting symlinks, directories, and non-regular files so committed symlinks cannot read `~/.gemini/config/mcp_config.json` or `~/.codex/config.toml` outside `cwd`), while `listAntigravityGlobalMcpServers()` keeps reading user-managed global configs via `readJsonObjectAt` (per `docs/security.md` § Trust boundaries)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `listMcpServers and codexUnapprovedMcpServers skip symlinked repo-local MCP config files pointing outside cwd` fails on `listMcpServers(cwd)`, `unlockedMcpServers(cwd)`, and `codexUnapprovedMcpServers(cwd)` following symlinks at `.mcp.json`, `.cursor`, `.opencode/opencode.json`, and `.codex/config.toml` to read configs outside `cwd`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Unconditional `chmodSync(..., 0o000)` assertions in `detect.test.ts` fail under `uid === 0` (`CAP_DAC_OVERRIDE` in root/cloud containers), while `isSafePluginDirName` accepts whitespace, Markdown links, HTML tags, dotfiles, and Unicode bidi overrides in `.agents/plugins/<name>`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:316` · **Round:** 2
+  - **DONE WHEN:** `isSafePluginDirName` in `.bkit/core/engine/checks/tips/detect.ts` enforces a strict slug allowlist (`/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/` — preserving standard plugin directory names and legacy negative numeric Marketplace IDs like `-1870732469773246571` while rejecting `.`, `..`, dotfiles, whitespace, Markdown/HTML syntax, quotes, backticks, backslashes, control characters, and Unicode bidi overrides per `docs/security.md` § Input validation and § Untrusted Content & Prompt Injection), and Task 9's two tests in `.bkit/core/engine/checks/tips/detect.test.ts` guard only their `chmodSync(..., 0o000)` blocks behind a top-level `process.getuid?.() === 0` helper (outside `it(...)` so `oxlint` `vitest/no-conditional-in-test` and `vitest/no-conditional-expect` pass, keeping `ELOOP`, `EISDIR`, and unsafe plugin-dir assertions unguarded so they execute under both root and non-root environments, matching `docs/testing.md` and `run-facts.test.ts:856`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `fails open on unreadable or symlink-looped global and repo MCP configs and directory config.toml` fails on `listMcpServers(cwd)` and `unlockedMcpServers(cwd)` returning a crafted `.agents/plugins/demo [click](mailto:a@b) **override**/mcp_config.json` entry (red pre-fix on non-root macOS because `isSafePluginDirName` allows whitespace and Markdown syntax) while guarding `chmodSync(..., 0o000)` assertions via a top-level `process.getuid?.() === 0` helper and keeping `ELOOP` and `EISDIR` unguarded
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `fails open when .agents/plugins or a plugin directory is unreadable` fails on `listMcpServers(cwd)` returning entries from `.agents/plugins/.hidden/mcp_config.json` and `.agents/plugins/evil \u202eok/mcp_config.json` (red pre-fix on non-root macOS because `isSafePluginDirName` allows dotfiles, spaces, and Unicode bidi overrides) while guarding `chmodSync(..., 0o000)` assertions via the top-level `process.getuid?.() === 0` helper
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `parseCodexMcpTables` drops multi-line triple-quoted `url` / `default_tools_approval_mode` assignments and aborts `[mcp_servers.<name>]` parsing on nested `[...]` lines inside multi-line arrays
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:253` · **Round:** 2
+  - **DONE WHEN:** `parseCodexMcpTables` in `.bkit/core/engine/checks/tips/detect.ts` accumulates and decodes multi-line `"""..."""` and `'''...'''` string assignments for `url` and `default_tools_approval_mode` (trimming the single immediate leading newline after the opening delimiter per TOML 1.0) and tracks unquoted array bracket depth (`[` / `]`) so nested `[...]` lines inside an open multi-line array never close the active `[mcp_servers.<name>]` table or drop subsequent `url`, `enabled = false`, and `default_tools_approval_mode` keys (consistent with `.bkit/providers.md` § MCP servers and § MCP project scope).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `decodes multi-line triple-quoted url and default_tools_approval_mode assignments in .codex/config.toml` fails on `listMcpServers(cwd)` and `unlockedMcpServers(cwd)` dropping `url = """\nhttps://mcp.sentry.dev/mcp"""` to `null` and `codexUnapprovedMcpServers(cwd)` falsely flagging servers with `default_tools_approval_mode = '''\napprove'''`
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `tracks open TOML array bracket depth in .codex/config.toml so nested bracketed lines do not reset the active MCP server table` fails on `parseCodexMcpTables` treating a nested `["a", "b"]` line inside a multi-line array as a table header and dropping the following `url` and `default_tools_approval_mode = "approve"` keys
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `stripUnsafeTipChars` passes Unicode bidirectional override and isolate characters from quoted Codex server names into unfenced `codex-mcp-approval` `.bkit/advisories.md` and `## bkit Tips` prompts
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/catalogue.ts:153` · **Round:** 2
+  - **DONE WHEN:** `stripUnsafeTipChars` in `.bkit/core/engine/checks/tips/catalogue.ts` strips Unicode bidirectional formatting characters (`U+061C`, `U+200E`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`) alongside ANSI escapes, C0/C1 controls, U+2028/U+2029, backticks, and quotes, so `codex-mcp-approval` and `mcp-scope` cannot emit Trojan Source bidi overrides into `.bkit/advisories.md` or `## bkit Tips` (per `docs/security.md` § Trust boundaries and § Untrusted Content & Prompt Injection).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/catalogue.test.ts` `codex-mcp-approval resolve strips Unicode bidi override and isolate characters from quoted Codex server names` fails on `tip("codex-mcp-approval").resolve!(cwd).ask` preserving raw `\u202e` and `\u2066` characters from `[mcp_servers.'foo\u202ebar\u2066']`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `parseCodexMcpTables` misses valid TOML 1.0 server definitions (quoted prefixes/keys, `[mcp_servers]` inline/dotted tables, multiline `url`, Unicode escapes, and nested array brackets), bypassing `unlockedMcpServers` (`mcp-scope`) and `codexUnapprovedMcpServers`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/checks/tips/detect.ts:211` · **Round:** 2
+  - **DONE WHEN:** `parseCodexMcpTables` and its TOML helpers (`unescapeTomlBasic`, `parseCodexMcpHeader`, `parseTomlStringAssign`, `scanTomlLine`) in `.bkit/core/engine/checks/tips/detect.ts` recognize quoted `mcp_servers` table prefixes (`["mcp_servers".<name>]` / `['mcp_servers'.<name>]`), quoted property keys (`"url"`, `'url'`, `"enabled"`, `'enabled'`, `"default_tools_approval_mode"`, `'default_tools_approval_mode'`), `[mcp_servers]` inline-table and dotted-key server declarations (including top-level `mcp_servers.<name>.<key>`), multi-line triple-quoted `url` and `default_tools_approval_mode` values (trimming the TOML-spec immediate newline after opening `"""` / `'''`), `\uXXXX` / `\UXXXXXXXX` Unicode escapes in basic strings, and multi-line array nesting so bracketed elements like `["nested"]` inside an array do not clear `current`, matching Codex TOML 1.0 parsing for `listMcpServers`, `unlockedMcpServers`, and `codexUnapprovedMcpServers` (per `docs/security.md` § Input validation and `.bkit/providers.md` § MCP project scope and § MCP servers)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `parseCodexMcpTables reads quoted mcp_servers headers, quoted property keys, and [mcp_servers] inline-table or dotted-key definitions` fails on `unlockedMcpServers(cwd)` and `codexUnapprovedMcpServers(cwd)` missing account-wide URLs and unapproved servers declared via `["mcp_servers".qprefix]`, `[mcp_servers.qkey]` with `"url" = "..."`, and `[mcp_servers]` inline-table or dotted-key syntax
+    - `.bkit/core/engine/checks/tips/detect.test.ts` `parseCodexMcpTables decodes multiline triple-quoted url values, Unicode escapes, and preserves table state across nested array brackets` fails on `unlockedMcpServers(cwd)` returning `[]` for `url = """\nhttps://mcp.sentry.dev/mcp"""`, `url = "https://\u006dcp.sentry.dev/mcp"`, and a `url` or `default_tools_approval_mode = "approve"` following a multi-line `extra = [\n  ["nested"]\n]` array
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

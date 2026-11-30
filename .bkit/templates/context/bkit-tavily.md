@@ -11,7 +11,7 @@ Fits: any repo. The `context=web` block runs a web search for known upstream cau
 - Non-secret: `QUERY`. `/bkit-debug` substitutes 3-6 external terms from the error signature on each attempt.
 - CLI: none (`curl` and `jq`), so there is no provision block.
 - Domains: none beyond bkit's derived set (`tavily.com`).
-- When the block skips itself, it names a fallback: the host's own web tools (Claude WebSearch and WebFetch).
+- When the block skips itself, it names a fallback: the host's own web tools across Claude, Codex, Antigravity, Cursor and OpenCode.
 - **If** no fallback is available → the external signal is unchecked. It never means "no known upstream issue".
 
 Copy the block below into `.agents/context.md`, below `<!-- bkit:end -->`.
@@ -28,7 +28,7 @@ QUERY="${QUERY:-}"
 [ -n "$QUERY" ] \
   || { echo "[context-fetch:tavily] skipped — QUERY unset; substitute error-signature keywords into this block before running it" >&2; exit 0; }
 [ -n "${BKIT_TAVILY_API_KEY:-}" ] \
-  || { echo "[context-fetch:tavily] skipped — BKIT_TAVILY_API_KEY unset. FALLBACK: run this same query with your host's own web tools (Claude WebSearch + WebFetch; Cursor / OpenCode equivalent) and record url + verbatim quote per claim. No such tool available => external signal is UNCHECKED this attempt, NEVER 'no known upstream issue'." >&2; exit 0; }
+  || { echo "[context-fetch:tavily] skipped — BKIT_TAVILY_API_KEY unset. FALLBACK: run this same query with your host's own web tools (Claude WebSearch + WebFetch; Codex, Antigravity, Cursor or OpenCode equivalent) and record url + verbatim quote per claim. No such tool available => external signal is UNCHECKED this attempt, NEVER 'no known upstream issue'." >&2; exit 0; }
 RESP=$(mktemp)
 # include_answer stays false, because a generated summary has no quotable source and cannot
 # satisfy the url + verbatim-quote rule. include_raw_content:true adds the full page text

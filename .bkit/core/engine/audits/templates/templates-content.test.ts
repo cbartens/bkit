@@ -3,10 +3,12 @@
 // Sibling of audits/templates/templates.test.ts which enforces marker PRESENCE; this file
 // enforces template CONTENT (renovate baseBranchPatterns, etc.).
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as prettier from "prettier";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { parse as parseYamlText } from "yaml";
 import { listFilesRecursive } from "../../install/template-copies";
 import { BKIT_GATE_SCRIPTS } from "../../install/manifest";
@@ -885,5 +887,309 @@ describe(".bkit/templates.md gate tool scripts (consumers copy and run them)", (
 
   it("lists every script the default gates chain, except test and build", () => {
     expect(chainedScriptsMissingFrom(scripts)).toEqual([]);
+  });
+});
+
+function stripTomlLineComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote === '"') {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#") {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseTomlStringArray(rawArrayBody: string): string[] {
+  const items: string[] = [];
+  let i = 0;
+  while (i < rawArrayBody.length) {
+    const ch = rawArrayBody[i]!;
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let j = i + 1;
+      let buf = "";
+      while (j < rawArrayBody.length) {
+        const c = rawArrayBody[j]!;
+        if (quote === '"' && c === "\\") {
+          const next = rawArrayBody[j + 1] ?? "";
+          buf += next === "n" ? "\n" : next === "t" ? "\t" : next;
+          j += 2;
+          continue;
+        }
+        if (c === quote) break;
+        buf += c;
+        j++;
+      }
+      items.push(buf);
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return items;
+}
+
+function parseCodexSerenaSnippet(toml: string): {
+  hasTable: boolean;
+  command: string | null;
+  args: string[];
+  approvalMode: string | null;
+} {
+  const cleaned = toml.split(/\r?\n/).map(stripTomlLineComment).join("\n");
+  const hasTable = /^\s*\[mcp_servers\.serena\]\s*$/m.test(cleaned);
+  const cmdMatch = /^\s*command\s*=\s*(?:"([^"]*)"|'([^']*)')\s*$/m.exec(cleaned);
+  const command = cmdMatch ? (cmdMatch[1] ?? cmdMatch[2] ?? null) : null;
+  const approvalMatch = /^\s*default_tools_approval_mode\s*=\s*(?:"([^"]*)"|'([^']*)')\s*$/m.exec(
+    cleaned,
+  );
+  const approvalMode = approvalMatch ? (approvalMatch[1] ?? approvalMatch[2] ?? null) : null;
+  const argsStart = cleaned.search(/^\s*args\s*=\s*\[/m);
+  if (argsStart === -1) return { hasTable, command, args: [], approvalMode };
+  const openBracket = cleaned.indexOf("[", argsStart);
+  let quote: '"' | "'" | null = null;
+  let closeBracket = -1;
+  for (let i = openBracket + 1; i < cleaned.length; i++) {
+    const ch = cleaned[i]!;
+    if (quote === '"') {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "]") {
+      closeBracket = i;
+      break;
+    }
+  }
+  const args =
+    closeBracket === -1 ? [] : parseTomlStringArray(cleaned.slice(openBracket + 1, closeBracket));
+  return { hasTable, command, args, approvalMode };
+}
+
+function valeSectionBody(ini: string, header: string): string {
+  const idx = ini.indexOf(header);
+  if (idx === -1) return "";
+  const after = ini.slice(idx + header.length);
+  const next = after.search(/\n\[/);
+  return next === -1 ? after : after.slice(0, next);
+}
+
+describe("multi-host Serena and harness ignore templates", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-serena-tpl-"));
+  afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  it("ships Serena MCP snippets for Claude, Codex, OpenCode and Antigravity and executes their /bin/bash -c fallback against a stub serena binary", () => {
+    const serenaDir = path.resolve(".bkit/templates/scripts/serena");
+    const claudePath = path.join(serenaDir, "bkit-serena.mcp.json");
+    const codexPath = path.join(serenaDir, "bkit-serena.codex.toml");
+    const opencodePath = path.join(serenaDir, "bkit-serena.opencode.json");
+    const antigravityPath = path.join(serenaDir, "bkit-serena.antigravity.json");
+    const wrapperPath = path.join(serenaDir, "bkit-serena-mcp.sh");
+
+    expect(fs.existsSync(claudePath)).toBe(true);
+    expect(fs.existsSync(codexPath)).toBe(true);
+    expect(fs.existsSync(opencodePath)).toBe(true);
+    expect(fs.existsSync(antigravityPath)).toBe(true);
+    expect(fs.existsSync(wrapperPath)).toBe(true);
+
+    const claude = JSON.parse(fs.readFileSync(claudePath, "utf-8")) as {
+      mcpServers: { serena: { type: string; command: string; args: string[] } };
+    };
+    expect(claude.mcpServers.serena).toEqual({
+      type: "stdio",
+      command: "${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh",
+      args: ["start-mcp-server", "--context", "claude-code", "--project-from-cwd"],
+    });
+
+    const codexRaw = fs.readFileSync(codexPath, "utf-8");
+    expect(codexRaw).toMatch(/^#.*Example/m);
+    expect(codexRaw).toMatch(/bkit install does not write this file/);
+    const codex = parseCodexSerenaSnippet(codexRaw);
+    expect(codex.hasTable).toBe(true);
+    expect(codex.command).toBe("/bin/bash");
+    expect(codex.args[0]).toBe("-c");
+    expect(codex.approvalMode).toBe("approve");
+    expect(codex.args.join(" ")).toContain("$HOME/.local/bin/serena");
+    expect(codex.args.join(" ")).toContain("/usr/local/bin/serena");
+    expect(codex.args.join(" ")).toContain("serena");
+
+    const opencode = JSON.parse(fs.readFileSync(opencodePath, "utf-8")) as {
+      mcp: { serena: { type: string; command: string[] } };
+    };
+    expect(opencode.mcp.serena.type).toBe("local");
+    expect(opencode.mcp.serena.command[0]).toBe("/bin/bash");
+    expect(opencode.mcp.serena.command[1]).toBe("-c");
+    expect(opencode.mcp.serena.command.join(" ")).toContain("$HOME/.local/bin/serena");
+    expect(opencode.mcp.serena.command.join(" ")).toContain("/usr/local/bin/serena");
+
+    const antigravityRaw = fs.readFileSync(antigravityPath, "utf-8");
+    expect(antigravityRaw).not.toContain("CLAUDE_PROJECT_DIR");
+    const antigravity = JSON.parse(antigravityRaw) as {
+      mcpServers: { serena: { command: string; args: string[] } };
+    };
+    expect(antigravity.mcpServers.serena.command).toBe("/bin/bash");
+    expect(antigravity.mcpServers.serena.args[0]).toBe("-c");
+    expect(antigravity.mcpServers.serena.args.join(" ")).toContain("$HOME/.local/bin/serena");
+    expect(antigravity.mcpServers.serena.args.join(" ")).toContain("/usr/local/bin/serena");
+
+    const homeDir = fs.mkdtempSync(path.join(scratch, "home-"));
+    const stubBinDir = path.join(homeDir, ".local", "bin");
+    fs.mkdirSync(stubBinDir, { recursive: true });
+    const stubSerena = path.join(stubBinDir, "serena");
+    fs.writeFileSync(stubSerena, '#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n', { mode: 0o755 });
+
+    const restrictedEnv = { HOME: homeDir, PATH: "/usr/bin:/bin" };
+
+    const claudeRun = spawnSync("/bin/bash", [wrapperPath, ...claude.mcpServers.serena.args], {
+      cwd: homeDir,
+      encoding: "utf-8",
+      env: restrictedEnv,
+    });
+    expect(claudeRun.status, claudeRun.stderr).toBe(0);
+    expect(claudeRun.stdout.trim().split("\n")).toEqual([
+      stubSerena,
+      "start-mcp-server",
+      "--context",
+      "claude-code",
+      "--project-from-cwd",
+    ]);
+
+    const codexRun = spawnSync(codex.command!, codex.args, {
+      cwd: homeDir,
+      encoding: "utf-8",
+      env: restrictedEnv,
+    });
+    expect(codexRun.status, codexRun.stderr).toBe(0);
+    expect(codexRun.stdout.trim().split("\n")).toEqual([
+      stubSerena,
+      "start-mcp-server",
+      "--context",
+      "codex",
+      "--project-from-cwd",
+    ]);
+
+    const opencodeRun = spawnSync(
+      opencode.mcp.serena.command[0]!,
+      opencode.mcp.serena.command.slice(1),
+      {
+        cwd: homeDir,
+        encoding: "utf-8",
+        env: restrictedEnv,
+      },
+    );
+    expect(opencodeRun.status, opencodeRun.stderr).toBe(0);
+    expect(opencodeRun.stdout.trim().split("\n")).toEqual([
+      stubSerena,
+      "start-mcp-server",
+      "--context",
+      "ide",
+      "--project-from-cwd",
+    ]);
+
+    const antigravityRun = spawnSync(
+      antigravity.mcpServers.serena.command,
+      antigravity.mcpServers.serena.args,
+      {
+        cwd: homeDir,
+        encoding: "utf-8",
+        env: restrictedEnv,
+      },
+    );
+    expect(antigravityRun.status, antigravityRun.stderr).toBe(0);
+    expect(antigravityRun.stdout.trim().split("\n")).toEqual([
+      stubSerena,
+      "start-mcp-server",
+      "--context",
+      "ide",
+      "--project-from-cwd",
+    ]);
+  });
+
+  it("excludes .codex and .agents/plugins paths across Serena, graphify, Vale and Renovate templates", () => {
+    const serena = parseYamlText(
+      fs.readFileSync(path.resolve(".bkit/templates/.serena/project.yml"), "utf-8"),
+    ) as { ignored_paths: string[] };
+    expect(serena.ignored_paths).toEqual(
+      expect.arrayContaining([
+        ".claude/**",
+        ".codex/**",
+        ".cursor/**",
+        ".opencode/**",
+        ".bkit/**",
+        ".agents/skills/**",
+        ".agents/plugins/**",
+      ]),
+    );
+
+    const graphifyLines = fs
+      .readFileSync(path.resolve(".bkit/templates/.graphifyignore"), "utf-8")
+      .split("\n")
+      .map((line) => line.trim());
+    expect(graphifyLines).toEqual(
+      expect.arrayContaining([
+        ".agents/skills/",
+        ".agents/plugins/",
+        ".bkit/",
+        ".claude/",
+        ".codex/",
+        ".cursor/",
+        ".opencode/",
+        ".serena/",
+      ]),
+    );
+
+    const vale = fs.readFileSync(path.resolve(".bkit/templates/.vale.ini"), "utf-8");
+    expect(vale).toContain("[**/.agents/plugins/**/skills/**/*.md]");
+    const pluginSkillsSection = valeSectionBody(vale, "[**/.agents/plugins/**/skills/**/*.md]");
+    expect(pluginSkillsSection).toContain("Bkit.LLMSlop = NO");
+    expect(pluginSkillsSection).toContain("Bkit.Hedging = NO");
+    expect(pluginSkillsSection).toContain("Bkit.Filler = NO");
+    expect(pluginSkillsSection).toContain("Bkit.Verbose = NO");
+
+    const renovate = fs.readFileSync(CONSUMER_RENOVATE_TEMPLATE, "utf-8");
+    expect(renovate).toMatch(/ignorePaths:\s*\[[\s\S]*?"\.bkit\/templates\/\*\*"/);
+    expect(renovate).toMatch(/ignorePaths:\s*\[[\s\S]*?"\.agents\/skills\/\*\*"/);
+    expect(renovate).toMatch(/ignorePaths:\s*\[[\s\S]*?"\.agents\/plugins\/bkit\/\*\*"/);
+  });
+
+  it("names all five macOS GUI hosts in bkit-launchd.env.example and drops stale header residue in bkit-serena-mcp.sh", () => {
+    const envExample = fs.readFileSync(
+      path.resolve(".bkit/templates/scripts/launchd/bkit-launchd.env.example"),
+      "utf-8",
+    );
+    expect(envExample).toMatch(/Claude desktop/i);
+    expect(envExample).toMatch(/\bCodex\b/i);
+    expect(envExample).toMatch(/\bAntigravity\b/i);
+    expect(envExample).toMatch(/opencode desktop/i);
+    expect(envExample).toMatch(/\bCursor\b/i);
+
+    const serenaSh = fs.readFileSync(
+      path.resolve(".bkit/templates/scripts/serena/bkit-serena-mcp.sh"),
+      "utf-8",
+    );
+    expect(serenaSh).not.toContain("Adapt app roots");
+    expect(serenaSh).toMatch(/\bClaude\b/i);
+    expect(serenaSh).toMatch(/\bCodex\b/i);
+    expect(serenaSh).toMatch(/\bOpenCode\b/i);
+    expect(serenaSh).toMatch(/\bAntigravity\b/i);
+    expect(serenaSh).toContain("codex.toml");
+    expect(serenaSh).toContain("opencode.json");
+    expect(serenaSh).toContain("antigravity.json");
   });
 });

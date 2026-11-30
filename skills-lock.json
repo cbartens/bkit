@@ -48,6 +48,13 @@
       "skillPath": "skills/finishing-a-development-branch/SKILL.md",
       "computedHash": "d6627142a1e17471fe2609cfc6be9511c469dc3ae2fe439419ab8cbb6fe0984b"
     },
+    "mcp-builder": {
+      "source": "anthropics/skills",
+      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "sourceType": "github",
+      "skillPath": "skills/mcp-builder/SKILL.md",
+      "computedHash": "5a699fa929d99d7e6b1ebe10f13bf960d9ad452b70bd0733efd5d1de9524e285"
+    },
     "perl-patterns": {
       "source": "affaan-m/ECC",
       "sourceType": "github",
@@ -73,6 +80,20 @@
       "sourceType": "github",
       "skillPath": "skills/requesting-code-review/SKILL.md",
       "computedHash": "1e71fff95a1b2ba2c9ef10ef45db2063587d44f734a12940583e7e5fd0c2b68a"
+    },
+    "setup": {
+      "source": "vale-cli/agent-tools",
+      "commit": "38310a02f0c57d5f72e68ac79186bbc426df0f76",
+      "sourceType": "github",
+      "skillPath": "skills/setup/SKILL.md",
+      "computedHash": "c862013204e1534ac6932229624f5d3203b77f790d369f7d315387465024e029"
+    },
+    "setup-serena-mcp": {
+      "source": "NeoLabHQ/context-engineering-kit",
+      "commit": "23e2428e809d77717f8acc9659c374a3a1fcb93e",
+      "sourceType": "github",
+      "skillPath": "skills/setup-serena-mcp/SKILL.md",
+      "computedHash": "d52fe21d8a2efa7225d919cb0711d6d15b3e0a181586cef2ec24bc01cd637b0b"
     },
     "subagent-driven-development": {
       "source": "obra/superpowers",

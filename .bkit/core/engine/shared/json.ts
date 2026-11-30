@@ -49,3 +49,21 @@ export function readJsonFile(file: string): JsonRead {
   const read = readTextFile(file);
   return read.ok ? parseJson(read.text) : { ok: false };
 }
+
+export type StatRead = { ok: true; stats: fs.Stats } | { ok: false };
+
+/**
+ * `fs.lstatSync(target)` (or `fs.statSync(target)` when `followSymlinks` is true) as a
+ * result, or `{ ok: false }` when missing, unreadable or a circular symlink.
+ */
+export function statPath(target: string, followSymlinks = false): StatRead {
+  try {
+    return {
+      ok: true,
+      stats: followSymlinks ? fs.statSync(target) : fs.lstatSync(target),
+    };
+  } catch {
+    // Missing, unreadable or circular symlink: the result says so, and the caller reports it.
+    return { ok: false };
+  }
+}

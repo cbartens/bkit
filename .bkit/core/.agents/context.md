@@ -133,16 +133,18 @@ Declare apex domains only, one bare domain per line, with no `#` group headers a
 
 ## Allowed MCP servers
 
-These are the MCP servers whose every tool, reads and writes alike, agents run without a prompt on every host. Declare them in `<!-- mcp-servers:start --> … <!-- mcp-servers:end -->` after `<!-- bkit:end -->`, one server name per line. `#` comments are allowed. `bkit install` / `bkit upgrade` render each name `<s>` into:
+Declare the MCP servers whose tools (reads and writes alike) agents may run without interactive prompts in `<!-- mcp-servers:start --> … <!-- mcp-servers:end -->` after `<!-- bkit:end -->`, one server name per line. `#` comments are allowed. `bkit install` / `bkit upgrade` render each name `<s>` into Claude, Cursor CLI and OpenCode rules, while Codex and Antigravity configure approval in their own host settings:
 
 <!-- prettier-ignore -->
 | Host | File | Rule |
 | --- | --- | --- |
 | Claude | `.claude/settings.json` `permissions.allow` | `mcp__<s>__*` + `mcp__claude_ai_<s>__*` |
+| Codex | `.codex/config.toml` `[mcp_servers.<s>]` (consumer-owned) | `default_tools_approval_mode = "approve"` (checked against `mcp-servers` by `codex-mcp-approval`) |
+| Antigravity | UI Permission Grants (user-level) | Grant tool permissions per server in the Antigravity UI |
 | Cursor CLI / cloud agents | `.cursor/cli.json` (generated — do not hand-edit) | `Mcp(<s>:*)` |
 | OpenCode | `.opencode/opencode.json` `permission` | `"<s>_*": "allow"` |
 
-- Spell each name exactly as the host's tool ids do, and list every spelling in use: `.mcp.json` / `.cursor/mcp.json` / `opencode.json` keys (`sentry`) and claude.ai connector names (`Sentry`).
+- Spell each name exactly as its host config or tool ids do, and list every spelling in use: `.mcp.json` / `.codex/config.toml` / `.cursor/mcp.json` / `opencode.json` keys (`sentry`) and claude.ai connector names (`Sentry`).
 - A name dropped from the block is pruned from Claude on the next install.
 - Personal connectors (mail, calendar, drive) belong in user settings, NEVER here.
 - **If** you declare no server → add `<!-- mcp-servers:none intentional -->` after `<!-- bkit:end -->`.

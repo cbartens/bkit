@@ -142,10 +142,12 @@ ignored_paths:
   # language server reaches first: `serena project health-check` picked
   # alreadyWarned() out of gateguard as the repo's sample symbol.
   - ".claude/**"
+  - ".codex/**"
   - ".cursor/**"
   - ".opencode/**"
   - ".bkit/**"
   - ".agents/skills/**"
+  - ".agents/plugins/**"
   # Committed compiler output that duplicates TypeScript source. Drop the
   # line if this repo has none.
   - "apps/mobile/dist-plugins/**"

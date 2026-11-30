@@ -89,7 +89,7 @@ Not applicable: bkit runs as a CLI. Its integration tests create disposable loca
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | The pre-push hook reports an untrusted `.envrc`. | direnv authorizes each checkout separately. | Review the file and run `direnv allow .` in the folder you push from. `bkit worktrees setup` can authorize a linked worktree when both copies match. |
-| GitHub works in a terminal but the host cannot see its token. | A macOS app started from the Dock can miss the shell environment. | Launch the host from the direnv-loaded shell. For Cursor, quit it first and run `pnpm bkit cursor`. |
+| GitHub works in a terminal but the host cannot see its token. | A macOS app started from the Dock can miss the shell environment. | Launch the host from the direnv-loaded shell, or quit the app first and run `pnpm bkit cursor`, `pnpm bkit opencode` or `pnpm bkit antigravity`. |
 | A clean checkout reports missing Vale styles. | The downloaded `write-good` directory is ignored by Git. | Run `vale sync` with access to the style package, then `pnpm bkit:lint:prose`. |
 | `bkit check` reports drift after a package update. | The managed files still reflect the previous install. | Review and refresh them with `pnpm bkit upgrade`, then rerun `pnpm bkit check`. |
 | A bare `bkit install` exits with a usage error. | A new installation needs a host or tracker selection. | Select the desired host from [the installation guide](../.bkit/install.md). Use `pnpm bkit upgrade` to refresh the hosts already installed. |

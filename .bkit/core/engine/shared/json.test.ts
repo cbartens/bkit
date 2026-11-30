@@ -1,10 +1,11 @@
+import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseJson, readDirNames, readJsonFile } from "./json";
+import { parseJson, readDirNames, readJsonFile, statPath } from "./json";
 
 describe("readDirNames", () => {
   it("the directory's entry names, or { ok: false } when it is missing or a file", () => {
@@ -70,5 +71,45 @@ describe("readJsonFile", () => {
 
   it("returns { ok: false } when the path is a directory", () => {
     expect(readJsonFile(dir())).toEqual({ ok: false });
+  });
+});
+
+describe("statPath", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  function dir(): string {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-stat-"));
+    dirs.push(d);
+    return d;
+  }
+
+  it("distinguishes symlinks under lstat and resolves valid targets when followSymlinks is true", () => {
+    const d = dir();
+    const target = path.join(d, "a.json");
+    const link = path.join(d, "link.json");
+    fs.writeFileSync(target, "{}");
+    fs.symlinkSync(target, link);
+
+    const noFollow = statPath(link);
+    assert(noFollow.ok);
+    expect(noFollow.stats.isSymbolicLink()).toBe(true);
+
+    const followed = statPath(link, true);
+    assert(followed.ok);
+    expect(followed.stats.isFile()).toBe(true);
+  });
+
+  it("fails open on missing paths and circular symlinks", () => {
+    const d = dir();
+    const loopA = path.join(d, "loop-a");
+    const loopB = path.join(d, "loop-b");
+    fs.symlinkSync(loopB, loopA);
+    fs.symlinkSync(loopA, loopB);
+
+    expect(statPath(path.join(d, "missing"))).toEqual({ ok: false });
+    expect(statPath(loopA, true)).toEqual({ ok: false });
   });
 });

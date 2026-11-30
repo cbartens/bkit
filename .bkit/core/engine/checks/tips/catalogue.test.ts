@@ -417,6 +417,125 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("serena").fires(cwd)).toBe(false);
   });
 
+  it("serena fires when an installed secondary host lacks serena even though .mcp.json has it, and goes quiet once every installed host configures serena", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    expect(tip("serena").fires(cwd)).toBe(false);
+
+    write(".codex/agents/x.toml");
+    expect(tip("serena").fires(cwd)).toBe(true);
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+    expect(tip("serena").fires(cwd)).toBe(false);
+
+    write(".cursor/agents/x.md");
+    expect(tip("serena").fires(cwd)).toBe(true);
+    write(".cursor/mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    expect(tip("serena").fires(cwd)).toBe(false);
+
+    write(".opencode/agents/x.md");
+    expect(tip("serena").fires(cwd)).toBe(true);
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { serena: { type: "local", command: ["s"] } } }),
+    );
+    expect(tip("serena").fires(cwd)).toBe(false);
+
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    expect(tip("serena").fires(cwd)).toBe(true);
+    write(".agents/plugins/serena-local/plugin.json", JSON.stringify({ name: "serena-local" }));
+    write(
+      ".agents/plugins/serena-local/mcp_config.json",
+      JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
+    );
+    expect(tip("serena").fires(cwd)).toBe(false);
+  });
+
+  it("serena resolve names only the installed hosts still missing serena with per-host targets including Cursor and Antigravity", () => {
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", "");
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".codex/agents/x.toml");
+    write(".opencode/agents/x.md");
+    write(".cursor/agents/x.md");
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    const serenaTip = tip("serena");
+    expect(serenaTip.resolve).toBeDefined();
+    const secondary = serenaTip.resolve!(cwd);
+    expect(secondary.ask).not.toContain("bkit-serena.mcp.json");
+    expect(secondary.ask).not.toContain(".mcp.json");
+    expect(secondary.ask).toContain("bkit-serena.codex.toml");
+    expect(secondary.ask).toContain(".codex/config.toml");
+    expect(secondary.ask).toContain("bkit-serena.opencode.json");
+    expect(secondary.ask).toContain(".opencode/opencode.json");
+    expect(secondary.ask).toContain(".cursor/mcp.json");
+    expect(secondary.ask).toMatch(/bkit-serena\.antigravity\.json|--context ide/);
+    expect(secondary.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+    expect(secondary.steps).toContain(".bkit/templates.md");
+
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+    write(
+      ".opencode/opencode.json",
+      JSON.stringify({ mcp: { serena: { type: "local", command: ["s"] } } }),
+    );
+    const cursorAndAntigravity = serenaTip.resolve!(cwd);
+    expect(cursorAndAntigravity.ask).not.toContain(".codex/config.toml");
+    expect(cursorAndAntigravity.ask).not.toContain(".opencode/opencode.json");
+    expect(cursorAndAntigravity.ask).toContain(".cursor/mcp.json");
+    expect(cursorAndAntigravity.ask).toMatch(/agy mcp add|bkit-serena\.antigravity\.json/);
+
+    fs.rmSync(path.join(cwd, ".mcp.json"));
+    const withClaude = serenaTip.resolve!(cwd);
+    expect(withClaude.ask).toContain("bkit-serena.mcp.json");
+    expect(withClaude.ask).toContain(".mcp.json");
+  });
+
+  it("serena on an Antigravity-only install resolves agy mcp add instructions and goes quiet once global mcp_config.json declares serena", () => {
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true, force: true });
+    const globalConfig = path.join(cwd, "global-mcp_config.json");
+    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
+    write(".serena/project.yml", "project_name: demo\n");
+    write(".agents/plugins/bkit/plugin.json", "{}");
+
+    const serenaTip = tip("serena");
+    expect(serenaTip.fires(cwd)).toBe(true);
+    expect(serenaTip.resolve).toBeDefined();
+    const resolved = serenaTip.resolve!(cwd);
+    expect(resolved.ask).toContain("agy mcp add");
+    expect(resolved.ask).not.toContain("bkit-serena.mcp.json");
+    expect(resolved.ask).not.toContain(".codex/config.toml");
+    expect(resolved.ask).not.toContain(".opencode/opencode.json");
+    expect(resolved.ask).not.toContain(".cursor/mcp.json");
+
+    fs.writeFileSync(
+      globalConfig,
+      JSON.stringify({ mcpServers: { serena: { command: "/bin/bash" } } }),
+    );
+    expect(serenaTip.fires(cwd)).toBe(false);
+  });
+
+  it("serena resolve prompts only for .serena/project.yml when every installed host already configures serena", () => {
+    write(".codex/agents/x.toml");
+    write(".mcp.json", JSON.stringify({ mcpServers: { serena: { command: "s" } } }));
+    write(".codex/config.toml", '[mcp_servers.serena]\ncommand = "/bin/bash"\n');
+
+    const serenaTip = tip("serena");
+    expect(serenaTip.fires(cwd)).toBe(true);
+    expect(serenaTip.resolve).toBeDefined();
+    const resolved = serenaTip.resolve!(cwd);
+    expect(resolved.ask).toContain(".serena/project.yml");
+    expect(resolved.ask).toMatch(/copy/i);
+    expect(resolved.ask).not.toContain(".mcp.json");
+    expect(resolved.ask).not.toContain(".codex/config.toml");
+    expect(resolved.ask).not.toContain(".opencode/opencode.json");
+    expect(resolved.ask).not.toContain(".cursor/mcp.json");
+    expect(resolved.ask).not.toContain("agy mcp add");
+
+    write(".serena/project.yml", "project_name: demo\n");
+    expect(serenaTip.fires(cwd)).toBe(false);
+  });
+
   it("compaction-window and claude-connectors fire per Claude Code setting", () => {
     expect(tip("compaction-window").fires(cwd)).toBe(true);
     expect(tip("claude-connectors").fires(cwd)).toBe(true);
@@ -447,6 +566,30 @@ describe("SETUP_TIPS — detection", () => {
     try {
       expect(tip("launchd").fires(cwd)).toBe(false);
       write(".agents/plugins/bkit/plugin.json", "{}");
+      expect(tip("launchd").fires(cwd)).toBe(true);
+      write("scripts/launchd/bkit-launchd-env.sh");
+      expect(tip("launchd").fires(cwd)).toBe(false);
+    } finally {
+      Object.defineProperty(process, "platform", origPlatform);
+    }
+  });
+
+  it("launchd tip fires on claude-only and codex-only macOS installs", () => {
+    vi.stubEnv("CI", "");
+    vi.stubEnv("CLAUDE_CODE_REMOTE", "");
+    vi.stubEnv("CURSOR_REMOTE_AGENT", "");
+    const origPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...origPlatform, value: "darwin" });
+    try {
+      expect(tip("launchd").fires(cwd)).toBe(true);
+      write("scripts/launchd/bkit-launchd-env.sh");
+      expect(tip("launchd").fires(cwd)).toBe(false);
+
+      fs.rmSync(path.join(cwd, ".claude"), { recursive: true, force: true });
+      fs.rmSync(path.join(cwd, "scripts"), { recursive: true, force: true });
+      expect(tip("launchd").fires(cwd)).toBe(false);
+
+      write(".codex/agents/x.toml");
       expect(tip("launchd").fires(cwd)).toBe(true);
       write("scripts/launchd/bkit-launchd-env.sh");
       expect(tip("launchd").fires(cwd)).toBe(false);
@@ -549,6 +692,267 @@ describe("SETUP_TIPS — detection", () => {
       JSON.stringify({ mcpServers: { s: { url: "https://mcp.sentry.dev/mcp" } } }),
     );
     expect(tip("mcp-scope").fires(cwd)).toBe(true);
+  });
+
+  it("codex-mcp-approval fires on a Codex install with unapproved mcp-servers entries and stays quiet without Codex or for unlisted servers", () => {
+    const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
+    expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
+    const contextFetchIdx = SETUP_TIPS.findIndex((t) => t.id === "context-fetch");
+    const optionalIdx = SETUP_TIPS.findIndex((t) => t.id === "issue-forms");
+    const approvalIdx = SETUP_TIPS.findIndex((t) => t.id === "codex-mcp-approval");
+    expect(approvalIdx).toBeGreaterThan(contextFetchIdx);
+    expect(approvalIdx).toBeLessThan(optionalIdx);
+    expect([...workflowsOf(approvalTip!)]).toEqual([...ALL_WORKFLOWS]);
+    expect(approvalTip!.steps).toContain(".bkit/providers.md");
+    expect(approvalTip!.steps).toContain("§ MCP servers");
+
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\n<!-- mcp-servers:end -->\n",
+    );
+    write(
+      ".codex/config.toml",
+      '[mcp_servers.github]\nurl = "https://api.githubcopilot.com/mcp/"\n',
+    );
+    expect(approvalTip!.fires(cwd)).toBe(false);
+
+    write(".codex/agents/x.toml");
+    expect(approvalTip!.fires(cwd)).toBe(true);
+
+    write(".codex/config.toml", '[mcp_servers.stripe]\nurl = "https://mcp.stripe.com"\n');
+    expect(approvalTip!.fires(cwd)).toBe(false);
+  });
+
+  it('codex-mcp-approval stays quiet once every listed Codex MCP server sets default_tools_approval_mode = "approve"', () => {
+    const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
+    expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
+
+    write(".codex/agents/x.toml");
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\n<!-- mcp-servers:end -->\n",
+    );
+    write(
+      ".codex/config.toml",
+      [
+        "[mcp_servers.serena]",
+        'command = "/bin/bash"',
+        'default_tools_approval_mode = "approve"',
+        "",
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        "",
+      ].join("\n"),
+    );
+    expect(approvalTip!.fires(cwd)).toBe(true);
+
+    write(
+      ".codex/config.toml",
+      [
+        "[mcp_servers.serena]",
+        'command = "/bin/bash"',
+        'default_tools_approval_mode = "approve"',
+        "",
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        'default_tools_approval_mode = "approve"',
+        "",
+        "[mcp_servers.stripe]",
+        'url = "https://mcp.stripe.com"',
+        "",
+      ].join("\n"),
+    );
+    expect(approvalTip!.fires(cwd)).toBe(false);
+  });
+
+  it("codex-mcp-approval resolve names the unapproved Codex servers", () => {
+    const approvalTip = SETUP_TIPS.find((t) => t.id === "codex-mcp-approval");
+    expect(approvalTip, "codex-mcp-approval tip is in the catalogue").toBeDefined();
+    expect(approvalTip!.resolve).toBeDefined();
+
+    write(".codex/agents/x.toml");
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ngithub\nserena\nsentry\n<!-- mcp-servers:end -->\n",
+    );
+    write(
+      ".codex/config.toml",
+      [
+        "[mcp_servers.serena]",
+        'command = "/bin/bash"',
+        'default_tools_approval_mode = "approve"',
+        "",
+        "[mcp_servers.github]",
+        'url = "https://api.githubcopilot.com/mcp/"',
+        "",
+        "[mcp_servers.sentry]",
+        'url = "https://mcp.sentry.dev/mcp/acme/web"',
+        'default_tools_approval_mode = "prompt"',
+        "",
+        "[mcp_servers.stripe]",
+        'url = "https://mcp.stripe.com"',
+        "",
+      ].join("\n"),
+    );
+
+    const resolved = approvalTip!.resolve!(cwd);
+    expect(resolved.ask).toContain(".codex/config.toml");
+    expect(resolved.ask).toContain("github");
+    expect(resolved.ask).toContain("sentry");
+    expect(resolved.ask).not.toContain("serena");
+    expect(resolved.ask).not.toContain("stripe");
+    expect(resolved.steps).toContain(".bkit/providers.md");
+  });
+
+  it("mcp-scope fires on an unlocked remote URL in Antigravity plugin mcp_config.json, ask names all five repo-local MCP shapes, and resolve names only the offending file", () => {
+    const scopeTip = tip("mcp-scope");
+    expect(scopeTip.ask).toContain(".mcp.json");
+    expect(scopeTip.ask).toContain(".cursor/mcp.json");
+    expect(scopeTip.ask).toContain(".opencode/opencode.json");
+    expect(scopeTip.ask).toContain(".codex/config.toml");
+    expect(scopeTip.ask).toContain(".agents/plugins/<name>/mcp_config.json");
+    expect(`${scopeTip.ask} ${scopeTip.steps}`).toContain("~/.gemini/config/mcp_config.json");
+    expect(scopeTip.resolve).toBeDefined();
+
+    write(
+      ".mcp.json",
+      JSON.stringify({ mcpServers: { sentry: { url: "https://mcp.sentry.dev/mcp/acme/web" } } }),
+    );
+    write(".agents/plugins/custom/plugin.json", JSON.stringify({ name: "custom" }));
+    write(
+      ".agents/plugins/custom/mcp_config.json",
+      JSON.stringify({ mcpServers: { sentry: { serverUrl: "https://mcp.sentry.dev/mcp" } } }),
+    );
+    expect(scopeTip.fires(cwd)).toBe(true);
+
+    const pluginOnly = scopeTip.resolve!(cwd);
+    expect(pluginOnly.ask).toContain(".agents/plugins/custom/mcp_config.json");
+    expect(pluginOnly.ask).not.toContain(".mcp.json");
+    expect(pluginOnly.ask).not.toContain(".cursor/mcp.json");
+    expect(pluginOnly.ask).not.toContain(".opencode/opencode.json");
+    expect(pluginOnly.ask).not.toContain(".codex/config.toml");
+    expect(pluginOnly.steps).toContain(".bkit/providers.md");
+
+    write(
+      ".agents/plugins/custom/mcp_config.json",
+      JSON.stringify({
+        mcpServers: { sentry: { serverUrl: "https://mcp.sentry.dev/mcp/acme/web" } },
+      }),
+    );
+    expect(scopeTip.fires(cwd)).toBe(false);
+
+    write(".codex/config.toml", '[mcp_servers.vercel]\nurl = "https://mcp.vercel.com"\n');
+    expect(scopeTip.fires(cwd)).toBe(true);
+
+    const codexOnly = scopeTip.resolve!(cwd);
+    expect(codexOnly.ask).toContain(".codex/config.toml");
+    expect(codexOnly.ask).not.toContain(".mcp.json");
+    expect(codexOnly.ask).not.toContain(".cursor/mcp.json");
+    expect(codexOnly.ask).not.toContain(".opencode/opencode.json");
+    expect(codexOnly.ask).not.toContain(".agents/plugins/custom/mcp_config.json");
+  });
+
+  it("mcp-scope resolve sanitizes crafted Antigravity plugin directory names containing newlines, quotes and ANSI escapes", () => {
+    const scopeTip = tip("mcp-scope");
+    expect(scopeTip.resolve).toBeDefined();
+
+    const crafted = 'evil\n"breakout"`span`\u001b[31m';
+    write(".agents/plugins/safe-plugin/plugin.json", JSON.stringify({ name: "safe-plugin" }));
+    write(
+      ".agents/plugins/safe-plugin/mcp_config.json",
+      JSON.stringify({ mcpServers: { sentry: { serverUrl: "https://mcp.sentry.dev/mcp" } } }),
+    );
+    write(`.agents/plugins/${crafted}/plugin.json`, JSON.stringify({ name: "crafted" }));
+    write(
+      `.agents/plugins/${crafted}/mcp_config.json`,
+      JSON.stringify({ mcpServers: { vercel: { serverUrl: "https://mcp.vercel.com" } } }),
+    );
+
+    expect(scopeTip.fires(cwd)).toBe(true);
+    const resolved = scopeTip.resolve!(cwd);
+    expect(resolved.ask).toContain(".agents/plugins/safe-plugin/mcp_config.json");
+    expect(resolved.ask).not.toContain("\n");
+    expect(resolved.ask).not.toContain("\r");
+    expect(resolved.ask).not.toContain("\u001b");
+    expect(resolved.ask).not.toContain("\u001b[31m");
+    expect(resolved.ask).not.toMatch(/(?<!\\)"/);
+    expect(resolved.ask).not.toMatch(/(?<!\\)`/);
+    expect(resolved.steps).toContain(".bkit/providers.md");
+  });
+
+  it("codex-mcp-approval resolve sanitizes quoted Codex server names containing backticks, quotes and ANSI escapes", () => {
+    const approvalTip = tip("codex-mcp-approval");
+    expect(approvalTip.resolve).toBeDefined();
+
+    const crafted = 'bad` "breakout"\u001b[31m';
+    write(".codex/agents/x.toml");
+    write(
+      ".agents/context.md",
+      `<!-- bkit:end -->\n<!-- mcp-servers:start -->\n${crafted}\nmy.server\n<!-- mcp-servers:end -->\n`,
+    );
+    write(
+      ".codex/config.toml",
+      [
+        `[mcp_servers.'${crafted}']`,
+        'command = "/bin/bash"',
+        "",
+        '[mcp_servers."my.server"]',
+        'command = "/bin/bash"',
+        "",
+      ].join("\n"),
+    );
+
+    expect(approvalTip.fires(cwd)).toBe(true);
+    const resolved = approvalTip.resolve!(cwd);
+    expect(resolved.ask).toContain(".codex/config.toml");
+    expect(resolved.ask).not.toContain("\n");
+    expect(resolved.ask).not.toContain("\r");
+    expect(resolved.ask).not.toContain("\u001b");
+    expect(resolved.ask).not.toContain("\u001b[31m");
+    expect(resolved.ask).not.toMatch(/bad`/);
+    expect(resolved.ask).not.toMatch(/(?<!\\)"breakout"/);
+    expect(resolved.ask).not.toContain("[mcp_servers.my.server]");
+    expect(resolved.ask).toMatch(/\[mcp_servers\.(?:\\?"my\.server\\?"|'my\.server')\]/);
+    expect(resolved.steps).toContain(".bkit/providers.md");
+  });
+
+  it("codex-mcp-approval resolve strips Unicode bidi override and isolate characters from quoted Codex server names", () => {
+    const approvalTip = tip("codex-mcp-approval");
+    expect(approvalTip.resolve).toBeDefined();
+
+    const primaryBidi = "foo\u202ebar\u2066";
+    const allBidiRanges = "srv.\u061ca\u200eb\u200fc\u202ad\u2069";
+    const onlyBidi = "\u202e\u2066";
+    write(".codex/agents/x.toml");
+    write(
+      ".agents/context.md",
+      `<!-- bkit:end -->\n<!-- mcp-servers:start -->\n${primaryBidi}\n${allBidiRanges}\n${onlyBidi}\n<!-- mcp-servers:end -->\n`,
+    );
+    write(
+      ".codex/config.toml",
+      [
+        `[mcp_servers.'${primaryBidi}']`,
+        'command = "/bin/bash"',
+        "",
+        `[mcp_servers.'${allBidiRanges}']`,
+        'command = "/bin/bash"',
+        "",
+        `[mcp_servers.'${onlyBidi}']`,
+        'command = "/bin/bash"',
+        "",
+      ].join("\n"),
+    );
+
+    expect(approvalTip.fires(cwd)).toBe(true);
+    const resolved = approvalTip.resolve!(cwd);
+    expect(resolved.ask).toContain(".codex/config.toml");
+    expect(resolved.ask).not.toContain("\u202e");
+    expect(resolved.ask).not.toContain("\u2066");
+    expect(resolved.ask).not.toMatch(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+    expect(resolved.ask).toContain("`[mcp_servers.foobar]`");
+    expect(resolved.ask).toContain("`[mcp_servers.'srv.abcd']`");
+    expect(resolved.ask).not.toContain("[mcp_servers.]");
+    expect(resolved.steps).toContain(".bkit/providers.md");
   });
 
   it("bkit-output-json fires while a copied script reads bkit output without --json", () => {

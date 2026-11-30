@@ -71,6 +71,7 @@
 # .serena/ self-ignores only its cache and project.local.yml, so the rest of it
 # is visible to graphify; it is another agent's working state either way.
 .agents/skills/
+.agents/plugins/
 .bkit/
 .claude/
 .codex/

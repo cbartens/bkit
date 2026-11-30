@@ -130,6 +130,7 @@ Subscription hosts keep the eager mapping, because on a plan you already paid fo
 - The wildcard grants every tool Serena advertises, so the template `.serena/project.yml` `excluded_tools` list is what keeps Serena lookup-only. That matters because Serena edits bypass GateGuard (`Edit|Write|MultiEdit` matcher). Measured with that template, the `claude-code` and `ide` contexts advertise lookups only, and `codex` advertises the excluded tools but refuses each call.
 - Serena is named by product only here, because the template ships with bkit (`.bkit/templates.md` § Serena). Prompt bodies and the `.agents/rules.md` `Language server first` / `Code reads` rules stay capability-worded.
 - Codex ignores `tools:`, so a wired server is reachable regardless.
+- Antigravity keeps `mcp__serena__*` in the read-by-path prompt frontmatter, and each subagent spawned via `invoke_subagent` or `swarm` inherits the active workspace and user MCP servers (`~/.gemini/config/mcp_config.json` and enabled `.agents/plugins/<name>/mcp_config.json`; with `--context ide`, `.serena/project.yml` offers lookups only).
 - Cursor passes the entry through verbatim and ignores `tools:`, so a wired server is reachable regardless (probed Cursor CLI 2026.10.01; with the template `.serena/project.yml`, `--context ide` offers lookups only).
 - OpenCode respells `mcp__<server>__<tool>` as `<server>_<tool>` (its MCP tool ids) in its `tools` map → `serena_*`.
 

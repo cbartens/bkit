@@ -80,13 +80,15 @@ delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
 
-// No test reads or writes the developer's real bkit config and cache folders: a real
-// `~/.config/bkit/disk-prune.mjs` holds delete steps, and any test that mints a worktree
-// runs `bkit disk prune`'s low-disk check (`commands/workflow/disk.ts`). Each worker gets
-// an empty folder of its own; a test that needs one sets its own.
+// No test reads or writes the developer's real bkit config, cache or global Antigravity MCP
+// folders: a real `~/.config/bkit/disk-prune.mjs` holds delete steps, any test that mints a
+// worktree runs `bkit disk prune`'s low-disk check (`commands/workflow/disk.ts`), and MCP tip
+// probes inspect `BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` before `~/.gemini/config/mcp_config.json`.
+// Each worker gets an empty folder of its own; a test that needs one sets its own.
 const xdg = path.join(os.tmpdir(), `bkit-test-xdg-${process.pid}`);
 process.env.XDG_CONFIG_HOME = path.join(xdg, "config");
 process.env.XDG_CACHE_HOME = path.join(xdg, "cache");
+process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG = path.join(xdg, "gemini-mcp_config.json");
 
 // The GateGuard hooks keep per-session state in `os.tmpdir()/bkit-gateguard-<uid>` and scan
 // that whole folder on every call to drop old session files. The hook suites leave tens of

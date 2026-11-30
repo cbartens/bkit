@@ -93,8 +93,9 @@
   // (pulled in by `config:best-practices`), so that preset's entries are repeated
   // here. `docs/plans/**` holds archived plans and spike code, never live
   // dependencies. `**/tests/**` and `**/__fixtures__/**` hold fixture manifests.
-  // `.bkit/templates/**` and `.agents/skills/**` are bkit-owned and stay out of
-  // the scan. To keep Renovate off a file entirely, list it here:
+  // `.bkit/templates/**`, `.agents/skills/**` and `.agents/plugins/bkit/**` are
+  // bkit-owned and stay out of the scan. To keep Renovate off a file entirely,
+  // list it here:
   // a packageRule `enabled: false` suppresses version bumps, but the github-actions
   // manager still scans the file and applies tag->SHA pinDigests. Workflows you
   // copied from `.bkit/templates/` (bkit-ci.yml, bkit-cloud.yml, bkit-renovate.yml,
@@ -114,6 +115,7 @@
     "docs/plans/**",
     ".bkit/templates/**",
     ".agents/skills/**",
+    ".agents/plugins/bkit/**",
   ],
 
   // Caps on open and hourly PRs.
