@@ -333,12 +333,21 @@ describe("consumer renovate template (.bkit/templates/.github/renovate.json5)", 
     expect(content).not.toMatch(/\{\{REPO_SLUG\}\}/);
   });
 
-  it("enables osvVulnerabilityAlerts (CVE-driven PRs bypass schedule)", () => {
+  it("holds routine updates on the dependency dashboard and disables automerge by default", () => {
+    expect(content).toMatch(/\n {2}dependencyDashboardApproval:\s*true,/);
+    expect(content).toMatch(/\n {2}automerge:\s*false,/);
+    expect(content).not.toMatch(/automerge:\s*true/);
+    expect(content).not.toMatch(/platformAutomerge:\s*true/);
+  });
+
+  it("enables osvVulnerabilityAlerts (CVE-driven PRs bypass dashboard approval and schedule)", () => {
     expect(content).toMatch(/osvVulnerabilityAlerts:\s*true/);
   });
 
-  it("enables lockFileMaintenance", () => {
-    expect(content).toMatch(/lockFileMaintenance:\s*\{\s*enabled:\s*true/);
+  it("enables lockFileMaintenance behind dashboard approval with automerge off", () => {
+    expect(content).toMatch(
+      /lockFileMaintenance:\s*\{[\s\S]*?enabled:\s*true[\s\S]*?automerge:\s*false[\s\S]*?dependencyDashboardApproval:\s*true/,
+    );
   });
 
   it("ships the pnpm-11 OOM mitigation: worker-cap env + Renovate minimumReleaseAge (#308)", () => {
@@ -407,11 +416,11 @@ describe("consumer renovate template (.bkit/templates/.github/renovate.json5)", 
     expect(content).toMatch(/matchManagers:\s*\[\s*"github-actions"\s*\][\s\S]*pinDigests:\s*true/);
   });
 
-  it("collapses auto-mergeable non-major bumps into one shared group with automerge", () => {
+  it("collapses routine non-major bumps into one shared group with automerge disabled", () => {
     // devDeps non-major + prod patch + @types + eslint share a single
-    // groupName so they land in ONE PR.
+    // groupName so they land in ONE reviewed PR when approved on the dashboard.
     expect(content).toMatch(
-      /matchDepTypes:\s*\[\s*"devDependencies",\s*"packageManager"\s*\][\s\S]*?groupName:\s*"non-major dependencies"[\s\S]*?automerge:\s*true/,
+      /matchDepTypes:\s*\[\s*"devDependencies",\s*"packageManager"\s*\][\s\S]*?groupName:\s*"non-major dependencies"[\s\S]*?automerge:\s*false/,
     );
     // No per-type group names — the four dependency types share one group.
     expect(content).not.toMatch(/groupName:\s*"devDependencies \(non-major\)"/);
@@ -420,7 +429,7 @@ describe("consumer renovate template (.bkit/templates/.github/renovate.json5)", 
   });
 
   it("scopes multi-package ecosystem groups to majors only (non-majors fold into the unified group)", () => {
-    // vitest/playwright/tanstack non-major bumps ride the unified auto-merge PR;
+    // vitest/playwright/tanstack non-major bumps ride the unified non-major PR;
     // only a coordinated MAJOR bump gets a dedicated lockstep PR (reviewed,
     // never auto-merged).
     expect(content).toMatch(
@@ -431,20 +440,17 @@ describe("consumer renovate template (.bkit/templates/.github/renovate.json5)", 
     expect(content).not.toMatch(/groupName:\s*"playwright"\s*,/);
   });
 
-  // The daily bkit-renovate.yml cron starts hours late, so the windows cover whole days.
-  it("renovate schedule covers the whole Monday", () => {
-    expect(content).toMatch(/\n {2}schedule:\s*\[\s*"\* \* \* \* 1"\s*\]/);
+  // With dependencyDashboardApproval on, approved checkboxes open on the next wake.
+  it("sets root and lockfile schedules to at any time so approved ticks open on the next wake", () => {
+    expect(content).toMatch(/\n {2}schedule:\s*\[\s*"at any time"\s*\]/);
+    expect(content).toMatch(/lockFileMaintenance:\s*\{[\s\S]*?schedule:\s*\["at any time"\]/);
     expect(content).not.toMatch(/before 6am/);
-  });
-
-  it("renovate lockfile maintenance covers the whole first day of the month", () => {
-    expect(content).toMatch(/lockFileMaintenance:\s*\{[\s\S]*?schedule:\s*\["\* \* 1 \* \*"\]/);
   });
 
   it("renovate groups custom.regex updates into one pinned-tools PR, pnpm into the non-major group", () => {
     const pinned = content.indexOf('groupName: "pinned tools"');
     const pnpm = content.search(
-      /matchManagers:\s*\["custom\.regex"\],\s*matchDepNames:\s*\["pnpm"\],\s*matchUpdateTypes:\s*\["minor", "patch"\],\s*groupName:\s*"non-major dependencies",\s*automerge:\s*true/,
+      /matchManagers:\s*\["custom\.regex"\],\s*matchDepNames:\s*\["pnpm"\],\s*matchUpdateTypes:\s*\["minor", "patch"\],\s*groupName:\s*"non-major dependencies",\s*automerge:\s*false/,
     );
     expect(content).toMatch(
       /matchManagers:\s*\["custom\.regex"\],\s*groupName:\s*"pinned tools",\s*automerge:\s*false/,
@@ -663,6 +669,12 @@ describe("example dependabot template (.bkit/templates/.github/dependabot.yml)",
 
   it("holds new releases behind a 7-day cooldown", () => {
     expect(content).toMatch(/cooldown:\s*\n\s+default-days:\s*7/);
+  });
+
+  it("disables automatic version-update PRs by default (open-pull-requests-limit: 0) while keeping security updates", () => {
+    expect(content).toMatch(/^ {4}open-pull-requests-limit:\s*0$/m);
+    expect(content).toMatch(/^ {2}#\s+open-pull-requests-limit:\s*0$/m);
+    expect(content).not.toMatch(/open-pull-requests-limit:\s*[1-9]/);
   });
 
   it("never rebases a Dependabot PR by itself (no CI re-run when another PR merges)", () => {

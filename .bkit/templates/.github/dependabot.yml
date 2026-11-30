@@ -22,7 +22,11 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    # 0 disables automatic version-update PRs so Dependabot does not trigger
+    # unrequested CI runs; Dependabot security updates still open PRs using this
+    # entry's target-branch, cooldown, rebase-strategy and commit-message.
+    # Raise this limit (e.g. 5 or 10) to opt into scheduled version-update PRs.
+    open-pull-requests-limit: 0
     # Hold a release this many days before opening its PR, so a bad publish is
     # pulled before it reaches the queue. Security updates skip the cooldown.
     cooldown:
@@ -47,7 +51,7 @@ updates:
   #   target-branch: dev
   #   schedule:
   #     interval: weekly
-  #   open-pull-requests-limit: 10
+  #   open-pull-requests-limit: 0
   #   cooldown:
   #     default-days: 7
   #   rebase-strategy: disabled

@@ -42,14 +42,24 @@
   // See docs/deployments.md § Dependency updaters.
   useBaseBranchConfig: "merge",
 
-  // Weekly batched runs: every hour of Monday (UTC). The daily bkit-renovate.yml cron
-  // can start hours after its set time, so a window of a few hours would miss it.
-  // CVE-driven updates are not held to this schedule (`osvVulnerabilityAlerts` below).
-  schedule: ["* * * * 1"],
+  // Hold every routine update on the Dependency Dashboard until someone ticks
+  // its checkbox — no branch, PR or CI run before approval. Security fixes
+  // (`osvVulnerabilityAlerts` below) still open PRs immediately via Renovate's
+  // built-in `vulnerabilityAlerts` default (`dependencyDashboardApproval: false`).
+  dependencyDashboardApproval: true,
+
+  // Manual merge by default on every approved PR.
+  automerge: false,
+
+  // Routine updates wait for a dashboard tick rather than a weekly window, so
+  // an approved checkbox opens on the next daily wake (or manual dispatch).
+  // Explicit `"at any time"` also overrides any older schedule on the default
+  // branch under `useBaseBranchConfig: "merge"`.
+  schedule: ["at any time"],
   timezone: "UTC",
 
-  // CVE alerts → Renovate opens a PR immediately, outside the weekly schedule.
-  // These PRs target `dev` (baseBranchPatterns above).
+  // CVE alerts → Renovate opens a PR immediately, bypassing dashboard approval
+  // and release-age checks. These PRs target `dev` (baseBranchPatterns above).
   osvVulnerabilityAlerts: true,
 
   // Conventional-commit prefix.
@@ -75,12 +85,14 @@
   minimumReleaseAge: "7 days",
 
   // Lockfile maintenance — picks up indirect-dependency updates that a
-  // direct-dependency bump alone wouldn't catch. Monthly: it rewrites the whole
-  // lockfile, so a weekly PR is mostly churn. Every hour of the 1st (UTC), for the
-  // same late-start reason as `schedule` above.
+  // direct-dependency bump alone wouldn't catch. Held on the Dependency
+  // Dashboard until someone ticks its checkbox, never auto-merged, and opens on
+  // the next wake once approved.
   lockFileMaintenance: {
     enabled: true,
-    schedule: ["* * 1 * *"],
+    automerge: false,
+    dependencyDashboardApproval: true,
+    schedule: ["at any time"],
   },
 
   // Renovate never rebases or updates an open PR by itself, so each update runs CI
@@ -190,9 +202,9 @@
     },
 
     // ─────────────────────────────────────────────────────────────────────
-    // Every auto-mergeable non-major npm bump lands in ONE PR: the auto-merge
-    // rules below share one groupName. Manual-review groups (prod minor,
-    // tanstack, vitest, playwright, majors) stay separate.
+    // Every routine non-major npm bump lands in ONE reviewed PR when approved:
+    // the rules below share one groupName. Prod minor, multi-package majors and
+    // other majors stay in their own dashboard groups.
     // ─────────────────────────────────────────────────────────────────────
     {
       matchManagers: ["npm"],
@@ -200,18 +212,14 @@
       // `packageManager` is the pnpm pin in package.json; its bumps join the group.
       matchDepTypes: ["devDependencies", "packageManager"],
       groupName: "non-major dependencies",
-      automerge: true,
-      automergeType: "pr",
-      platformAutomerge: true,
+      automerge: false,
     },
     {
       matchManagers: ["npm"],
       matchUpdateTypes: ["patch"],
       matchDepTypes: ["dependencies"],
       groupName: "non-major dependencies",
-      automerge: true,
-      automergeType: "pr",
-      platformAutomerge: true,
+      automerge: false,
     },
     {
       matchManagers: ["npm"],
@@ -232,28 +240,25 @@
       labels: ["dep-major"],
     },
 
-    // @types/* and the eslint family fold into the unified non-major
-    // auto-merge PR above. Scoped to minor/patch; a major bump falls to the
-    // majors rule (own PR, no auto-merge).
+    // @types/* and the eslint family fold into the unified non-major group above.
+    // Scoped to minor/patch; a major bump falls to the majors rule (own PR).
     {
       matchPackageNames: ["@types/**"],
       matchUpdateTypes: ["minor", "patch"],
       groupName: "non-major dependencies",
-      automerge: true,
-      platformAutomerge: true,
+      automerge: false,
     },
     {
       matchPackageNames: ["eslint*", "@eslint/**", "@typescript-eslint/**"],
       matchUpdateTypes: ["minor", "patch"],
       groupName: "non-major dependencies",
-      automerge: true,
-      platformAutomerge: true,
+      automerge: false,
     },
 
-    // Multi-package ecosystems. NON-major bumps fold into the unified
-    // auto-merge PR above. A MAJOR bump of each ecosystem (e.g.
-    // @tanstack/react-query + @tanstack/query-core, or vitest + @vitest/*)
-    // lands as one lockstep PR, reviewed, never auto-merged.
+    // Multi-package ecosystems. NON-major bumps fold into the unified non-major
+    // group above. A MAJOR bump of each ecosystem (e.g. @tanstack/react-query +
+    // @tanstack/query-core, or vitest + @vitest/*) lands as one lockstep PR,
+    // reviewed, never auto-merged.
     {
       matchPackageNames: ["@tanstack/**"],
       matchUpdateTypes: ["major"],
@@ -322,9 +327,7 @@
       matchDepNames: ["pnpm"],
       matchUpdateTypes: ["minor", "patch"],
       groupName: "non-major dependencies",
-      automerge: true,
-      automergeType: "pr",
-      platformAutomerge: true,
+      automerge: false,
     },
 
     // ─────────────────────────────────────────────────────────────────────
@@ -335,7 +338,5 @@
   ],
 
   // Where to send PRs. `dev` per baseBranchPatterns above.
-  // Auto-merge config: Renovate uses GitHub's native auto-merge when
-  // `platformAutomerge: true` is set (above), which respects branch
-  // protection — required checks must pass before auto-merge fires.
+  // Manual merge on every PR after review and required checks.
 }

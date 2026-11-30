@@ -535,8 +535,8 @@ gh secret set BKIT_GH_TOKEN
 
 - The examples ignore `.bkit/templates/**`, `.agents/skills/**` and `.agents/plugins/bkit/**` (bkit rewrites them), `docs/plans/**` and the `tests` / `__fixtures__` trees. Your copied workflows (`bkit-ci.yml`, `bkit-cloud.yml`) stay in scope so their pins refresh.
 - The examples extend `config:best-practices`:
-  - Major bumps wait for a tick on the Dependency Dashboard (`dependencyDashboardApproval`).
-  - `lockFileMaintenance` runs monthly.
+  - Routine updates and `lockFileMaintenance` wait for a tick on the Dependency Dashboard (`dependencyDashboardApproval: true`), and every approved PR merges manually (`automerge: false`). Security vulnerability PRs (`osvVulnerabilityAlerts: true`) bypass dashboard approval and open immediately.
+  - The Dependabot example sets `open-pull-requests-limit: 0` so routine version-update PRs stay off by default while Dependabot security updates still open PRs. Raise the limit to opt into scheduled version-update PRs.
   - Renovate never rebases an open PR by itself (`rebaseWhen: "never"`). A PR that conflicts waits until you tick its rebase checkbox.
 - A `# renovate: datasource=<ds> depName=<name>` comment above a pinned CLI version (Dockerfile, `bkit-cloud.md`, workflows) lets the example `customManagers` entry bump it.
 - For checksum-paired pins (Vale, gh, jq, Node, actionlint), update the sha256 by hand in the same PR. `Check Pinned Checksums` in `bkit-ci.yml` (`bkit ci pins`) fails the PR until the Dockerfile's hashes match.
