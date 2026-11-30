@@ -130,7 +130,7 @@ The npm package contains the built CLI and its install payload. A consumer insta
 | Compiler output | `dist/` | Generated JavaScript mirrors the engine source paths. |
 | Project knowledge, design and verification evidence | `docs/` | Topic documents and ledgers, dated `plans/` and `audits/`, and `templates/` for rendered managed templates. |
 | Engine tests and fixtures | Beside the engine code, under `.bkit/core/engine/audits/`, or under `tests/` | Vitest suffixes, `tests/shell/*.bats`, reusable `tests/fixtures/` and manual `tests/experiments/`. See `docs/testing.md`. |
-| Operational, authoring and maintenance scripts | `scripts/` | Group under the existing function, such as `ci/`, `gate/`, `graphify/`, `harvest/`, `readme/` or `secrets/`. |
+| Operational, authoring and maintenance scripts | `scripts/` | Group under the existing function, such as `ci/`, `gate/`, `graphify/`, `harvest/`, `readme/`, `secrets/` or `serena/`. |
 | Workflow automation, issue forms and dependency configuration | `.github/` | `workflows/*.yml`, issue templates and `renovate.json5`. |
 | Git hooks, dependency patches and local tool rules | `.husky/`, `patches/`, `.vale/`, `.serena/` and repository root | Use the tool's native name. Root configs include `vitest.*.ts`, TypeScript configs, the package manifest and lockfile. |
 | Published guides and local architecture viewer | Repository root and `floorplan/` | Root README, full guide, changelog and license. The viewer, graph and editable descriptions follow `floorplan/README.md`. |

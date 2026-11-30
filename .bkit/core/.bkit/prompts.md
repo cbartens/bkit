@@ -51,7 +51,7 @@ Pinning `model:` locks an agent's model, whatever model the orchestrator session
 
 **Effort → host thinking (canonical):** a prompt's `effort:` is the row key in the Default column.
 
-- The table is keyed on host, not provider. The field name and its ladder come from the host's config format, not from the model: `effort:` for claude / cursor, a `variant:` field for OpenCode, and `model_reasoning_effort` for codex, so every OpenCode provider shares the one OpenCode column.
+- The table is keyed on host, not provider. The field name and its ladder come from the host's config format, not from the model: `effort:` for claude / cursor / antigravity, a `variant:` field for OpenCode, and `model_reasoning_effort` for codex, so every OpenCode provider shares the one OpenCode column.
 - A provider key in this table throws an error. It is an axis confusion, and nothing falls back.
 - Codex caps `max` at `xhigh`, because it has no higher rung.
 - Install parses this table, and no ladder is hardcoded in TS.
@@ -164,7 +164,7 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 
 > **`Google` column — measured pins.** Antigravity splits the 40 agents along the same judge / builder boundary as `OpenAI`: `gemini-4-neon` (82.6 Long Agentic, 89.7 Coding, $3/$15/$0.15, `low/medium/high/xhigh`, 65k output) on the 12 judges, and `gemini-4-carbon` (71.8 Long Agentic, 91.0 Coding — highest Coding score in the Gemini 4 family — $2/$10/$0.10, `low/medium/high`) on the 28 builders. `gemini-4-hydrogen` (61.8 Long Agentic, 78.5 Coding, $1.50/$7.50/$0.075, `low/medium/high/xhigh`, 65k output) is the lower-quota alternative via § Model Overrides. `gemini-4-argon` (58.5 Long Agentic, 85.7 Coding, same $2/$10/$0.10 price as Carbon) is superseded on Google and remains pinned only on `OpenCode Go`, which serves no newer Gemini 4 model yet. All four are live on Antigravity (`agy models`) and the `google` provider (models.dev). `gemini-3.8-pro` is unmeasured on 2.0, and `gemini-3.8-flash` (16.5) is not a candidate.
 
-`Effort` and `Max Turns` across hosts: `Effort` = the Claude `effort:`, which install maps to the OpenCode `variant:` field / Codex `model_reasoning_effort`. `Max Turns` = the runaway cap (Claude today). The `Anthropic` / `Effort` / `Max Turns` columns restate the prompt-file frontmatter, and `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` enforces that parity. The workload rationale is in § `maxTurns` calibration.
+`Effort` and `Max Turns` across hosts: `Effort` = the Claude `effort:`, which install maps to the OpenCode `variant:` field, Codex `model_reasoning_effort` and Antigravity `effort:` (clamped to each model's top rung). `Max Turns` = the runaway cap (Claude today). The `Anthropic` / `Effort` / `Max Turns` columns restate the prompt-file frontmatter, and `.bkit/core/engine/audits/workflows/models-table-parity.test.ts` enforces that parity. The workload rationale is in § `maxTurns` calibration.
 
 > **Context-window note:** Claude `model:` is the API ID. `claude-opus-5-5` and `claude-sonnet-5-5` are 1M context. Haiku pins `claude-haiku-5-5` (1M context).
 >

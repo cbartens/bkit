@@ -226,7 +226,7 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 
 The defaults match GitHub's Kanban and Team planning board templates. A `/orgs/` URL → MCP `owner_type: "org"`, and a `/users/` URL → `"user"`.
 
-Board sync needs the `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and a `BKIT_GH_TOKEN` that reaches the board:
+Board sync needs the `projects` toolset in the GitHub MCP server's `X-MCP-Toolsets` header (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json` or `~/.gemini/config/mcp_config.json` on Antigravity — see `.bkit/providers.md` § MCP config asymmetry — GitHub tracker) and a `BKIT_GH_TOKEN` that reaches the board:
 
 - An org board needs a fine-grained PAT with org Projects R/W.
 - A personal board, or a token spanning owners, needs a classic PAT with `project`.
