@@ -165,7 +165,9 @@
     },
     "testing": {
       "minPushPaths": [
-        "docs/**"
+        "docs/**",
+        "floorplan/**",
+        ".agents/*.md"
       ],
       "ciWorkflow": "bkit-ci.yml",
       "ciCapstone": "bkit-tests-check",
