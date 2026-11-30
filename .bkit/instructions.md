@@ -336,7 +336,7 @@ Clause section lines:
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
   - `bkit-ship-conflict-resolve:108`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
-    - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
+    - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
 **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
@@ -1570,6 +1570,14 @@ Clause section lines:
 **Reproduce first:** NEVER fix reported failures you cannot reproduce; ALWAYS add failing tests and see them fail (red) before touching code. Scope = failure remediation; build tasks follow the plan's `Test first` (red → green).
 ```
 
+### test-first
+
+- rule: Universal Rules › Testing & Debugging
+
+```text
+**Test first:** For a behaviour change outside a `/bkit-*` workflow, write or update the test, see it fail (red), then edit the code until it passes (green).
+```
+
 ### no-downgrades
 
 - rule: Universal Rules › Testing & Debugging
@@ -1693,33 +1701,6 @@ Clause section lines:
 **Cloud setup gaps:** Cloud session → read `.bkit/.unavailable` first when present; each line = provision recipe that failed setup + reason → treat what it provides as absent, NEVER retry its install; name it wherever it leaves a check not run.
 ```
 
-### local-tests-first
-
-- rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`, `bkit-build-plan-tasks`, `bkit-build-plan-verify`
-- prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-verify`
-  - applies: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-reproduce`
-- drift:
-  - `bkit-build-plan-gaps-remediate:110`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
-    - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
-
-```text
-**Local tests first:** While you work, run the tests `Local pre-commit` names plus a targeted repro. Do not wait for remote CI to find a failure. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
-```
-
-```retired
-**Local tests first:** Before remote CI, run the tests `Local pre-commit` names plus a targeted repro. Run nothing by hand before a push: the pre-push hook runs the full suite and the gates. **If** the hook is not installed → run them by hand. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
-**Local tests first:** Run only the tests the change affects and a targeted repro before remote CI; the full suite runs only in the pre-push hook. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
-**Local tests first:** Exhaust the local test suite and a targeted repro before remote CI. **If** a deployed-boundary / `@live` failure cannot be reproduced locally → review existing evidence first.
-**Local tests first:** ALWAYS exhaust the local test suite and a targeted repro before remote CI. A deployed-boundary / `@live` failure that cannot be reproduced locally → review existing evidence first.
-**Local tests first:** ALWAYS exhaust local test suite and targeted repro before remote CI. Deployed-boundary / `@live` that cannot reproduce locally → review existing evidence first.
-**Local pre-push:** Run nothing by hand before a push; the pre-push hook runs the gates. **If** the hook is not installed → run them by hand.
-**Local pre-push:** Run nothing by hand before a push; the pre-push hook runs the gates. If the hook is not installed → run them by hand.
-**Local pre-push:** Run nothing by hand before a push; the pre-push hook runs the gates. Hook not installed → run them by hand.
-**Local pre-push:** `pnpm bkit:gate:static-unit-integration` when declared, else `pnpm bkit:gate:static-unit`, then `bkit check`. Gate scripts MUST not run tests needing a deployed boundary or remote service; local services (a database in Docker) are fine.
-```
-
 ### existing-evidence-first
 
 - rule: Universal Rules › Testing & Debugging
@@ -1745,49 +1726,25 @@ Clause section lines:
 **Existing evidence first:** ALWAYS search / read existing reports / logs / artifacts before requesting new remote CI runs; request new runs ONLY when existing evidence insufficient, stale, or absent.
 ```
 
-### local-pre-commit
+### local-tests
 
 - rule: Universal Rules › Testing & Debugging
 - carry: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+- drift:
+  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+    - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
-**Local pre-commit:** Before a commit and while working, run only the tests the change affects (tests importing changed code or naming a changed file's path), naming each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, and run static checks on changed files. A `/bkit-*` step's named command is the only wider run.
+**Local tests:** While working and before a commit, run only affected tests (importing changed code or naming a changed file's path), targeted repros, and static checks on changed files. Name each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, because the pre-push hook and CI run the full suite and gates. A `/bkit-*` step's named command is the only wider run.
 ```
 
 ```retired
+**Local pre-commit:** Before a commit and while working, run only the tests the change affects (tests importing changed code or naming a changed file's path), naming each test file, never a folder, a pattern, the full suite or a `bkit:gate:*` script, and run static checks on changed files. A `/bkit-*` step's named command is the only wider run.
 **Local pre-commit:** Before a commit, run only the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files, not a full suite or a `bkit:gate:*` script. `/bkit-*` steps run their own gates.
 **Local pre-commit:** Before a commit → run ONLY the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files; NEVER a full suite or a `bkit:gate:*` script. `/bkit-*` steps run their own gates.
 **Local pre-commit:** Before a commit → ONLY the tests the change affects (tests importing changed code or naming a changed file's path) and static checks on changed files; NEVER a full suite or `bkit:gate:*` script. `/bkit-*` steps run their own gates.
-```
-
-### ci-on-pr-to-dev-main
-
-- rule: Universal Rules › Testing & Debugging
-
-```text
-**CI on PR to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → static, unit, integration (incl. service / DB-backed) and E2E lanes, plus an always-on migration lane in repos with migrations (replay when planned), run as parallel lanes plus a `bkit-tests-check` capstone. E2E `needs:` the migration lane when that lane owns remote migration apply. No `@live` tests.
-```
-
-```retired
-**CI on PR to `dev` / `main`:** Static, unit, integration (incl. service / DB-backed) and E2E lanes, plus an always-on migration lane in repos with migrations (replay when planned), run as parallel lanes plus a `bkit-tests-check` capstone. E2E `needs:` the migration lane when that lane owns remote migration apply. No `@live` tests.
-**CI on PR to `dev` / `main`:** Static, unit, integration (incl. service / DB-backed), E2E, always-on migration lane in repos with migrations (replay when planned) — parallel lanes + `bkit-tests-check` capstone. E2E `needs:` migration when that lane owns remote migration apply. no `@live` tests.
-**CI on PR to `dev` / `main`:** Static, unit, integration (incl. service / DB-backed), E2E, ALWAYS-on migration lane in repos with migrations (replay when planned) — parallel lanes + `bkit-tests-check` capstone. E2E `needs:` migration when that lane owns remote migration apply. no `@live` tests.
-```
-
-### ci-on-push-to-dev-main
-
-- rule: Universal Rules › Testing & Debugging
-
-```text
-**CI on push to `dev` / `main`:** **If** the repo has adopted bkit's CI workflow template → the PR lanes, plus remote migration apply inside the migration lane and the `@live` canary (both wait on migration != failure).
-```
-
-```retired
-**CI on push to `dev` / `main`:** The PR lanes, plus remote migration apply inside the migration lane and the `@live` canary (both wait on migration != failure).
-**CI on push to `dev` / `main`:** PR lanes plus remote migration apply inside migration lane + `@live` canary (both wait on migration != failure).
-**CI on push to `dev` / `main`:** PR lanes plus remote migration apply inside migration lane + `@live` canary (both wait on migration ≠ failure).
 ```
 
 ### name-the-suites-you-ran
@@ -1845,7 +1802,7 @@ Clause section lines:
   - applies: `bkit-debug-failure-remediate`
 - drift:
   - `bkit-debug-failure-remediate:93`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
-    - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
+    - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
 **Debug on demand:** When an E2E / `@live` failure is still unexplained after local tests and existing evidence, re-run the failing tests against the deployed boundary, not only locally.
@@ -4567,7 +4524,7 @@ Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. T
 ### remediate-gate-static-unit
 
 - prompt: where-used
-- tags: local-tests-first, local-pre-commit, debug-on-demand
+- tags: local-tests, debug-on-demand
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 
 ```text
@@ -4582,7 +4539,7 @@ Run `pnpm bkit:gate:static-unit`. Every local test must pass.
 ### tests-changed-lock-wait
 
 - prompt: where-used
-- tags: local-tests-first
+- tags: local-tests
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 
 ```text
@@ -10985,7 +10942,7 @@ Parent design and audit reports appended
 **If** the draft still holds `PENDING` → invoke `@bkit-plan-generate` once more with Context `"Fill only the sections still marked PENDING and the empty groups; leave every finished section as it is."` and the plan caps and workstreams above, Read: the same inputs, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
 Check the draft's groups and task blocks, that every symbol it names exists, and that every `key` on its `**Ledger rows:**` line is on disk:
 **If** this is the second exit 1 → **Failure Path**.
-[local-tests-first; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
+[local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
 Draft check passed or only formatting findings carried to review (`tests plan-check`)
 `QUERY` = 3-6 keywords from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` (touched surfaces and feature nouns, no stopwords), separated by spaces. Keep only letters, digits, `_`, `.` and `-` in each keyword, because sub-step 3 passes `QUERY` inside a quoted shell argument.
 [deferred-work; discovered-bugs] Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps → write `related-deferrals.md` and `related-failures.md`. The first writer resets the clamp log:
@@ -10993,7 +10950,7 @@ Apply **Interrupted review** recovery, then finish — `verdict` = worst of the 
 Subagents invoked (`@bkit-plan-review-1`, `@bkit-plan-review-2`, `@bkit-plan-scope-check`, no inline work)
 **If** any of `plan-review-1.md`, `plan-review-2.md`, `plan-scope-check.md` is missing from `docs/plans/{YYYYMM}/logs/{FID}/` → Step 5.
 Check the reviewed plan's groups and task blocks, that every symbol it names exists, and that every `key` on its `**Ledger rows:**` line is on disk:
-[local-tests-first; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
+[local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
 Review critiques present
 Reviewed plan checked (`tests plan-check`)
 Routed correctly
@@ -11450,7 +11407,7 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 [improve-over-duplicate] For an `EXTEND` row, modify the named artifact, and never add a parallel file.
 **If** the brief says rows or entries were left out → read the plan section it names.
 [improve-over-duplicate] **If** you find a reusable artifact mid-build → fold it in and log it, and never fork it.
-[local-pre-commit] Run `bkit tests changed --fallback=bkit:gate:static`. Every local lint and typecheck must pass.
+[local-tests] Run `bkit tests changed --fallback=bkit:gate:static`. Every local lint and typecheck must pass.
 `PASS` = every pending task has a `DONE` log entry, and local lint and typecheck pass.
 `HANDOVER` = at least one pending task has neither a `DONE` nor a `BLOCKED` log entry, whether or not another task ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
 `FAIL` = every pending task has a `DONE` or `BLOCKED` log entry, and at least one of these holds: a task ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** local lint or typecheck fails.
@@ -11682,7 +11639,7 @@ Pick the lowest tier that reaches the reported behaviours: unit before integrati
 Co-locate them with the tests that cover the affected areas, and match those tests' imports, helpers and naming.
 Write one test per reported behaviour, named for it and built from the reported steps, the affected areas and the `context-*` evidence. Assert the outcome the report expects, not the broken behaviour it describes.
 **If** `Mode` in the input Context = `SOAK` → make the tests repeat the reported scenarios (loop, concurrency, timing) until they fail reliably, within the suite's normal time budget.
-[local-tests-first] Run only those tests via Bash, by naming each test file: through `bkit:test:file` when `package.json` declares it, otherwise with the repo's test runner given the file path. Add a name filter only on top of the file, never alone. Then append `DONE — run {N}: {command} — {outcome}` at EOF with Bash `echo {log entry} >> {output}`.
+[local-tests] Run only those tests via Bash, by naming each test file: through `bkit:test:file` when `package.json` declares it, otherwise with the repo's test runner given the file path. Add a name filter only on top of the file, never alone. Then append `DONE — run {N}: {command} — {outcome}` at EOF with Bash `echo {log entry} >> {output}`.
 Check the result:
 [reproduce-first] **If** they fail on the reported symptoms → the bug is reproduced.
 **If** any test fails for another reason (missing fixture, typo, wrong import, unreachable boundary) → fix only the tests, and run them again. Allow at most 3 rewrites.
@@ -12033,7 +11990,7 @@ High-risk surfaces: base classes, shared utilities, schema migrations, auth midd
 [verify-changes-first] Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
 Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.
 Test-coverage gaps: a touched surface that no `Derived Test Matrix` row exercises → `CRITICAL`.
-[ci-on-pr-to-dev-main; ci-on-push-to-dev-main] Mock-only coverage: a task crossing an external boundary (DB, API, model, network, migration) whose `DONE WHEN` lacks non-mock boundary tests → `CRITICAL`. A non-mock test reaches the real boundary and asserts a ground-truth signal, with `@live` for an external or deployed boundary.
+[tests-discriminate] Mock-only coverage: a task crossing an external boundary (DB, API, model, network, migration) whose `DONE WHEN` lacks non-mock boundary tests → `CRITICAL`. A non-mock test reaches the real boundary and asserts a ground-truth signal, with `@live` for an external or deployed boundary.
 Unpassable checks: a `TEST FIRST` or `DONE WHEN` check that the current code cannot pass (a value always emitted, a shape never returned) and that no task changes → `CRITICAL`. Cite the ruling `file:line`.
 Tests that cannot fail: a `TEST FIRST` test that already passes, read against the current code or the code an earlier task lands → `CRITICAL`. A task that adds behaviour names a new test for it, never an existing passing one. Cite the code that satisfies the test as `file:line`.
 Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, declared non-goals aside.
@@ -12488,7 +12445,7 @@ Run `git fetch origin main dev` first, so the checks below read the current remo
 `git rev-parse --abbrev-ref HEAD` == `dev`, NEVER a worktree or feature branch.
 `git status --porcelain` is empty.
 `git rev-list --count origin/dev..dev` == 0 **and** `git rev-list --count dev..origin/dev` == 0, so local `dev` matches `origin/dev`.
-[polls-loops; local-tests-first; existing-evidence-first] Gates are green at `HEAD`, local first: `pnpm bkit:gate:static-unit-integration` exits 0. Then CI: `gh run list --workflow bkit-ci --branch dev --event push --commit $(git rev-parse HEAD) --json databaseId,status,conclusion`.
+[polls-loops; local-tests; existing-evidence-first] Gates are green at `HEAD`, local first: `pnpm bkit:gate:static-unit-integration` exits 0. Then CI: `gh run list --workflow bkit-ci --branch dev --event push --commit $(git rev-parse HEAD) --json databaseId,status,conclusion`.
 **If** it shows `completed` **and** `success` → record the run id.
 **If** it shows `in_progress` / `queued` → `timeout 1800 gh run watch {id} --exit-status`, then re-check.
 **Else** (no run for `HEAD`, timed out, or any other conclusion) → **STOP** and ask (`docs/deployments.md` § Release test runs).
@@ -12546,7 +12503,7 @@ Confirm the inputs:
 `OPEN_ISSUE`: whether to file the report as a tracker issue or report it inline. It defaults to inline.
 Read the `{BASE}..HEAD` diff and the top changelog entry.
 **If** a major bump omits a breaking change, removed option, or migration note → finding.
-[local-tests-first] Run the baseline gates, local first: `pnpm bkit:gate:static-unit-integration` exits 0, else `CRITICAL`.
+[local-tests] Run the baseline gates, local first: `pnpm bkit:gate:static-unit-integration` exits 0, else `CRITICAL`.
 [polls-loops; existing-evidence-first] Then check the `bkit-ci` push run on `dev` at the candidate (`HEAD`, already pushed to `origin/dev`): `gh run list --workflow bkit-ci --branch dev --event push --commit $(git rev-parse HEAD) --json databaseId,status,conclusion`. The run covers the build, the full test suite, type-check, format-check, committed-build and lockfile freshness.
 Judge the run, first match wins:
 **If** it shows `completed` **and** `success` → pass, and record the run id.

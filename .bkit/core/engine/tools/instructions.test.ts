@@ -1415,11 +1415,11 @@ describe("ledgers query readers", () => {
   });
 });
 
-describe("the local-pre-commit rule", () => {
-  const rule = parseRuleEntries(STORE, "Rules").find((r) => r.name === "local-pre-commit");
+describe("the local-tests rule", () => {
+  const rule = parseRuleEntries(STORE, "Rules").find((r) => r.name === "local-tests");
   const promptsDir = path.join(REPO_ROOT, ".bkit/core/prompts");
 
-  it("every build and debug prompt that runs tests carries local-pre-commit", () => {
+  it("every build and debug prompt that runs tests carries local-tests", () => {
     expect(rule).toBeDefined();
     const prompts = CORPUS.filter((f) => f.surface === "prompt");
     const names = prompts.map((f) => f.name);
@@ -1448,7 +1448,7 @@ describe("the local-pre-commit rule", () => {
     }
   });
 
-  it("every debug prompt that runs tests by file or name filter carries local-pre-commit", () => {
+  it("every debug prompt that runs tests by file or name filter carries local-tests", () => {
     expect(rule).toBeDefined();
     const prompts = CORPUS.filter((f) => f.surface === "prompt");
     const names = prompts.map((f) => f.name);
@@ -1465,15 +1465,20 @@ describe("the local-pre-commit rule", () => {
     }
   });
 
-  it("local-tests-first does not ask for the full local suite that local-pre-commit forbids while working", () => {
-    const entry = parseRuleEntries(STORE, "Rules").find((r) => r.name === "local-tests-first");
-    expect(entry).toBeDefined();
-    expect(entry!.text).not.toMatch(/Exhaust the local test suite/i);
-    expect(entry!.text).toMatch(/targeted repro/i);
-    const prePush = parseRuleEntries(STORE, "Rules").find((r) => r.name === "pre-push");
+  it("local-tests-first and CI lane rules are absent, test-first is uncarried, and local-tests covers targeted repros without asking for the full local suite", () => {
+    const entries = parseRuleEntries(STORE, "Rules");
+    expect(entries.find((r) => r.name === "local-tests-first")).toBeUndefined();
+    expect(entries.find((r) => r.name === "ci-on-pr-to-dev-main")).toBeUndefined();
+    expect(entries.find((r) => r.name === "ci-on-push-to-dev-main")).toBeUndefined();
+    const testFirst = entries.find((r) => r.name === "test-first");
+    expect(testFirst).toBeDefined();
+    expect(testFirst!.carry).toBeUndefined();
+    expect(rule).toBeDefined();
+    expect(rule!.text).not.toMatch(/Exhaust the local test suite/i);
+    expect(rule!.text).toMatch(/targeted repros/i);
+    const prePush = entries.find((r) => r.name === "pre-push");
     expect(prePush).toBeDefined();
     expect(prePush!.text).toMatch(/pre-push hook/i);
-    expect(entry!.retired.join("\n")).toMatch(/Exhaust the local test suite/);
     const rules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
     expect(rules).not.toMatch(/Exhaust the local test suite/i);
     for (const name of [
@@ -1483,8 +1488,8 @@ describe("the local-pre-commit rule", () => {
       "bkit-debug-failure-reproduce",
     ]) {
       const body = fs.readFileSync(path.join(promptsDir, `${name}.md`), "utf-8");
+      expect(body, name).not.toMatch(/Local tests first/i);
       expect(body, name).not.toMatch(/Exhaust the local test suite/i);
-      expect(body, name).toContain(entry!.text);
     }
   });
 
@@ -1498,11 +1503,11 @@ describe("the local-pre-commit rule", () => {
     expect(body).not.toMatch(/other tests are unaffected/i);
   });
 
-  it("local-pre-commit covers test runs made while working, not only before a commit", () => {
+  it("local-tests covers test runs made while working, not only before a commit", () => {
     expect(rule).toBeDefined();
-    expect(rule!.text).toMatch(/before a commit and while working/i);
+    expect(rule!.text).toMatch(/while working and before a commit/i);
     // Each run names its test files: never a folder, a pattern, the full suite or a gate script.
-    expect(rule!.text).toMatch(/naming each test file/i);
+    expect(rule!.text).toMatch(/name each test file/i);
     expect(rule!.text).toMatch(
       /never a folder, a pattern, the full suite or a `bkit:gate:\*` script/i,
     );
@@ -1511,7 +1516,10 @@ describe("the local-pre-commit rule", () => {
     // The store entry and the shipped rules file hold the same bullet.
     const rules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
     expect(rules).toContain(`- ${rule!.text}`);
-    // The old text, limited to a commit, is retired rather than current.
+    // The old Local pre-commit wordings are retired rather than current.
+    expect(rule!.retired.join("\n")).toContain(
+      "**Local pre-commit:** Before a commit and while working, run only the tests the change affects",
+    );
     expect(rule!.retired.join("\n")).toContain(
       "Before a commit, run only the tests the change affects",
     );
