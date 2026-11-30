@@ -335,7 +335,7 @@ Clause section lines:
   - specialised: all except `bkit-audit-adoption`, `bkit-audit-analytics`, `bkit-audit-config`, `bkit-audit-security`, `bkit-audit-slop`
   - applies: `bkit-audit-agents`, `bkit-audit-dead-code`, `bkit-audit-deferrals`, `bkit-audit-models`
 - drift:
-  - `bkit-ship-conflict-resolve:107`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
+  - `bkit-ship-conflict-resolve:108`: "Run `pnpm bkit:gate:install-static-unit-build`." Runs `pnpm bkit:gate:install-static-unit-build`, not the push gate the pre-push hook runs
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -413,9 +413,9 @@ Clause section lines:
 ### read-files-first
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-build-plan-tests`
+- carry: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-convert`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-ship-conflict-resolve`, `bkit-ship-update-docs`
 - prompt:
-  - verbatim: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+  - verbatim: `bkit-plan-generate`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-ship-conflict-resolve`, `bkit-ship-update-docs`
   - specialised: `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-plan-scope-check`, `bkit-plan-update`, `bkit-utility-compress-markdown`, `bkit-utility-update-documentation`, `bkit-utility-update-roadmap`, `bkit-utility-update-tracker`
 - repo-agent:
   - specialised: all
@@ -529,10 +529,11 @@ Clause section lines:
   - partial: `readguard-repeat-read`
 
 ```text
-**Code reads:** Locate first (language server, else text search), then read only the line range you need (the file-read tool's offset and limit, or `sed -n 'A,Bp'`). Read a whole file only when it is short or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
+**Code reads:** Locate source code first (language server, else text search), then read only the line range you need. Read a whole source file only when it has at most 200 lines or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
 ```
 
 ```retired
+**Code reads:** Locate first (language server, else text search), then read only the line range you need (the file-read tool's offset and limit, or `sed -n 'A,Bp'`). Read a whole file only when it is short or you will rewrite it. Do not re-read a file unchanged since your last read, unless the context was summarised since.
 **Code reads:** ALWAYS locate first (language server, else text search), then read ONLY the needed line range (file-read tool offset / limit, or `sed -n 'A,Bp'`). Whole-file reads are ONLY for short files or files you will rewrite. NEVER re-read a file unchanged since your last read, unless the context was summarised since.
 **Code reads:** ALWAYS locate first (language server, else text search) before reading ONLY the needed line range (file-read tool offset / limit, or `sed -n 'A,Bp'`). Whole-file reads ONLY for short files or files you will rewrite. NEVER re-read files unchanged since your last read, unless context was summarised since.
 ```
@@ -608,10 +609,11 @@ Clause section lines:
   - applies: `bkit-debug-failure-soak`
 
 ```text
-**Dead code:** Comments explain what, not why. Do not narrate the diff or leave placeholders, commented-out code or dead stubs. Match the surrounding comment density.
+**Dead code:** A comment states what the code does or a constraint it must keep, not the history of a change or why a design was chosen. In the code you write or change, fix each comment that breaks this rule, and remove placeholders, commented-out code and dead stubs. Match the surrounding comment density.
 ```
 
 ```retired
+**Dead code:** Comments explain what, not why. Do not narrate the diff or leave placeholders, commented-out code or dead stubs. Match the surrounding comment density.
 **Dead code:** Comments explain what, not why; NEVER narrate the diff or leave placeholders / commented-out code / dead stubs. Match the surrounding comment density.
 **Dead code:** comments explain what, not why; NEVER narrate diff, leave placeholders / commented-out code / dead stubs. Match surrounding comment density.
 ```
@@ -654,11 +656,11 @@ Clause section lines:
 ### ui-design
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - refs:
   - `docs/design.md`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 
 ```text
 **UI design:** Build every user interface to `docs/design.md` when it is present and the change touches UI; if it is missing or still the starter, follow the existing UI conventions.
@@ -674,9 +676,9 @@ Clause section lines:
 ### dependencies
 
 - rule: Universal Rules › Code Changes
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 
 ```text
 **Dependencies:** Declare every package the code uses, and keep the dependency manifest and its lockfile in sync (e.g. `package.json` and `pnpm-lock.yaml`).
@@ -685,9 +687,9 @@ Clause section lines:
 ### keep-current
 
 - rule: Universal Rules › Documentation
-- carry: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+- carry: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 - prompt:
-  - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
   - applies: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`
 - repo-agent:
   - applies: `utility-pre-release-check`
@@ -924,7 +926,7 @@ Clause section lines:
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
   - `bkit-build-plan-gaps-remediate:33`: "NEVER append to `docs/deferrals.jsonl`" Says never append to docs/deferrals.jsonl; consistent with `finish-over-deferrals` (blocked in-scope work is not a deferral) but reads as the inverse of `deferred-work`'s ALWAYS-append
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
-  - `bkit-ship-update-docs:67`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
+  - `bkit-ship-update-docs:68`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
@@ -1842,7 +1844,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:92`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:93`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-pre-commit`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2143,9 +2145,9 @@ Clause section lines:
 ### server-side-validation
 
 - rule: Universal Rules › Security & Data
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 
 ```text
 **Server-side validation:** Each new input schema runs in the backend handler that receives the input (e.g. a Zod `parse()` call), not only in the client.
