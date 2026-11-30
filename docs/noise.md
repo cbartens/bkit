@@ -26,6 +26,7 @@
 | 2026-11-18 | Trivy finding | `.trivyignore.yaml`, rule `DS-0002` | Renew the path-specific acceptance. | The sandbox still uses the default user. | The same path and rule bound the exception. | On 2026-12-18 or when Cursor supports the non-root setup. |
 | 2026-11-18 | Dependency advisory | `scripts/ci/bkit-accepted-advisories.json`, `GHSA-fc5q-39xc-vjpf` | Accept the finding until expiry. | Development tools resolve the affected picomatch dependency. | These tools read this repository's own patterns. The package runtime does not use this dependency. | On 2026-12-18, on a dependency update or if the source of patterns changes. |
 | 2026-11-19 | Dependency advisory | `scripts/ci/bkit-accepted-advisories.json`, `GHSA-fc5q-39xc-vjpf` | Remove the acceptance. | GitHub withdrew the advisory on 2026-11-18, so `pnpm audit` reports no finding for picomatch. | The audit gate fails on an acceptance for an advisory it no longer reports, and fails again if the advisory returns. | No recheck is needed. |
+| 2026-11-30 | Trivy finding | `.trivyignore.yaml`, rule `DS-0002` | Remove the acceptance and delete `.trivyignore.yaml`. | `.cursor/Dockerfile` and `.bkit/templates/.cursor/Dockerfile` now switch to the non-root `ubuntu` user, so Trivy reports no `DS-0002` finding. | Removing the ignore file restores full Trivy enforcement on `.cursor/Dockerfile`. | Re-check only if a live Cursor cloud agent run fails under `ubuntu`. |
 
 ## Open questions
 

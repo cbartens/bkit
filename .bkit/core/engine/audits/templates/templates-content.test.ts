@@ -603,6 +603,32 @@ describe("trivy scan workflow template (.bkit/templates/.github/workflows/bkit-t
   });
 });
 
+describe("cursor cloud agent Dockerfile template (.bkit/templates/.cursor/Dockerfile) (#1126)", () => {
+  const content = fs.readFileSync(path.resolve(".bkit/templates/.cursor/Dockerfile"), "utf-8");
+
+  it("switches to a non-root USER after the consumer-extensions section (Trivy DS-0002)", () => {
+    const userDirectives = [...content.matchAll(/^[ \t]*USER[ \t]+(\S+)/gm)].map((m) => m[1]);
+    expect(userDirectives.length).toBeGreaterThan(0);
+    const finalUser = userDirectives.at(-1)!;
+    expect(finalUser).not.toMatch(/^(root|0)(:.*)?$/);
+
+    const extIdx = content.indexOf("# --- Consumer extensions");
+    const lastUserIdx = content.lastIndexOf(`USER ${finalUser}`);
+    expect(extIdx).toBeGreaterThan(-1);
+    expect(lastUserIdx).toBeGreaterThan(extIdx);
+  });
+
+  it("ensures the ubuntu user exists, sets a writable WORKDIR, and exposes Corepack/pnpm paths for non-root installs", () => {
+    expect(content).toContain("ENV COREPACK_HOME=/usr/local/share/corepack");
+    expect(content).toContain("id -u ubuntu");
+    expect(content).toContain('chown -R ubuntu:ubuntu "$COREPACK_HOME"');
+    expect(content).toContain("ENV PNPM_HOME=/home/ubuntu/.local/share/pnpm");
+    expect(content).toContain('ENV PATH="${PNPM_HOME}:/home/ubuntu/.local/bin:${PATH}"');
+    expect(content).toMatch(/^WORKDIR \/home\/ubuntu$/m);
+    expect(content).not.toMatch(/NOPASSWD:ALL/);
+  });
+});
+
 /** A step's `run:` body, empty for a `uses:` step. */
 const stepRun = (step: { run?: string }): string => step.run ?? "";
 

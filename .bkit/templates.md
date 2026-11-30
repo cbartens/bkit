@@ -507,7 +507,7 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
 
 These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-snapshot `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://cursor.com/docs/cloud-agent/setup.
 
-- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball. Adapt `FROM`, the Node version and the repo extras outside the toolchain section.
+- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
 - `environment.json` `install`: `pnpm install --frozen-lockfile`, then `vale sync` when `.vale.ini` exists.
 - Secrets: Cloud Agents dashboard → Runtime Secrets (`.bkit/cloud.md`).
 - Traps:
@@ -590,7 +590,7 @@ vulnerabilities:
 misconfigurations:
   - id: DS-0002
     paths:
-      - .cursor/Dockerfile
+      - Dockerfile
     statement: Why it stays.
     expired_at: 2026-11-18
 ```
@@ -600,7 +600,7 @@ misconfigurations:
 - Keep `--include-dev-deps`. Without it, Trivy drops npm / yarn / pnpm dev dependencies, and a dev-tooling lockfile scans zero packages and passes.
 - The pin is the image tag plus its `sha256:` digest, and Renovate bumps both.
 - Never use `aquasecurity/trivy-action` or `setup-trivy` by tag, because those tags are known to have pointed at a credential stealer. Never use releases 0.69.4-0.69.6.
-- The `.cursor/Dockerfile` template runs as root, which raises `DS-0002`. Add a non-root `USER` or accept it.
+- The `.cursor/Dockerfile` template ends with `USER ubuntu`, so it passes `DS-0002` out of the box. Keep root-only install steps above that line.
 - It reads Dockerfiles, not built images.
   - **If** an image you build has OS packages → add a step after your build that runs the same pinned image with `image <your-image-ref>`.
 - Results print in the job log. Security-tab upload (SARIF) is free on public repos only.
