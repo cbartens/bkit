@@ -5,12 +5,13 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { callWords, stepSections } from "../../checks/status-holes";
 import { COMMANDS } from "../../commands/registry";
 import { WORKFLOW_STEPS } from "../../commands/workflow/step-table";
-import { blockedTests } from "../../commands/workflow/tests";
+import { applyCodexSkill } from "../../install/modules/codex";
+import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
 import { substituteWorkflow } from "../../render/trackers";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
@@ -3092,142 +3093,122 @@ describe("questions never re-run a check without a change", () => {
   });
 });
 
-describe("planned tests a code step changed", () => {
-  const prompt = (name: string) =>
-    fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
-  /** A BLOCKED test line form (`{N}`, `{file}`, `{name}`, `{why}`) filled in the way an agent fills it. */
-  const filled = (form: string) =>
-    form
-      .replaceAll("{N}", "1")
-      .replaceAll("{file}", "src/a.test.ts")
-      .replaceAll("{name}", "adds a row")
-      .replaceAll("{why}", "the new setup line");
-  const FORM = (kind: "TASK" | "Gap") =>
-    new RegExp(`BLOCKED — ${kind} \\{N\\}: test \`\\{file\\}\` \`\\{name\\}\` — \\{why\\}`);
-  /** The line holding the keep-and-log case (a correct code change forces a planned-test edit), with the lines under it. */
-  const keepCase = (text: string) => {
-    const lines = text.split("\n");
-    const at = lines.findIndex((l) => /\bkeep\b/i.test(l) && /\bforces?\b|\bforced\b/i.test(l));
-    expect(
-      at,
-      "no line says a code change that forces a planned-test edit keeps the edit",
-    ).toBeGreaterThanOrEqual(0);
-    return lines.slice(at, at + 5).join("\n");
-  };
+describe("rendered build planned-test lock", () => {
+  let renders: readonly Readonly<{ label: string; body: string }>[] = [];
 
-  it("an exit 11 re-ask offers the BLOCKED test line the engine reads", () => {
-    const reasks = workflow("build")
-      .split("\n")
-      .filter((l) => l.includes("**If** exit 11 →"))
-      .filter((l) => l.includes("planned test case"));
-    expect(reasks).toHaveLength(3);
-    const kinds = ["TASK", "Gap", "Gap"] as const;
-    /** The task a filled line names: `TASK {N}` names task 1, a `Gap {N}` line names none. */
-    const taskOf = { TASK: 1, Gap: null } as const;
-    reasks.forEach((line, i) => {
-      const kind = kinds[i]!;
-      const form = FORM(kind).exec(line.replaceAll("``", ""));
-      expect(form, `exit 11 re-ask ${i + 1} offers no ${kind} test line form`).not.toBeNull();
-      expect(blockedTests(filled(form![0]))).toEqual([
-        {
-          test: "src/a.test.ts",
-          name: "adds a row",
-          reason: "the new setup line",
-          task: taskOf[kind],
-        },
-      ]);
-      // The agent appends its DONE line again after the BLOCKED one.
-      const after = line.slice(line.indexOf(form![0]) + form![0].length);
-      expect(after).toMatch(new RegExp(`DONE — ${kind} \\{N\\}`));
-      expect(after).toMatch(/again/);
-    });
+  beforeAll(() => {
+    const source = workflow("build");
+    renders = Object.freeze(
+      (["github", "linear", "jira", "none"] as const).flatMap((tracker) => {
+        const resolved = substituteWorkflow(source, tracker);
+        expect(resolved.orphans, tracker).toEqual([]);
+        return [
+          { host: "claude", body: resolved.output },
+          { host: "cursor", body: applyT2(applyT1(resolved.output)) },
+          { host: "codex", body: applyCodexSkill(source, "bkit-build", tracker) },
+          { host: "antigravity", body: applyAntigravitySkill(resolved.output, "bkit-build") },
+          { host: "opencode", body: applyOpencodeCommand(resolved.output) },
+        ].map(({ host, body }) => Object.freeze({ label: `${tracker}/${host}`, body }));
+      }),
+    );
   });
 
-  it("Step 15 asks once about planned tests a code step changed, before the unproven ones", () => {
-    const step = stepBody(workflow("build"), /Step 15 — Summary/);
-    const skip = step.split("\n").find((l) => l.includes("**Skip if**"))!;
-    expect(skip).toContain("`Question: CHANGED_TESTS`");
-    expect(skip).toContain("`Question: UNPROVEN`");
-    expect(step).toMatch(/Hold `changed` as `CHANGED_TESTS`/);
-    const changedAt = step.indexOf("`PAUSE_QUESTION` = `CHANGED_TESTS`");
-    const unprovenAt = step.indexOf("`PAUSE_QUESTION` = `UNPROVEN`");
-    expect(changedAt).toBeGreaterThanOrEqual(0);
-    expect(unprovenAt).toBeGreaterThan(changedAt);
-    // A CHANGED_TESTS answer alone never skips `tests green`: the opening skip needs both answers.
-    expect(skip).toMatch(/both/i);
-  });
-
-  it("a changed-test item offers Accept or Stop, recommended Accept", () => {
-    const pause = section(workflow("build"), /Decision Pause/);
-    const rule = pause.split("\n").find((l) => l.includes("`PAUSE_QUESTION` = `CHANGED_TESTS`"));
-    expect(rule, "§ Decision Pause has no CHANGED_TESTS item rule").toBeDefined();
-    expect(rule).toContain("Options `Accept` and `Stop`");
-    expect(rule).toMatch(/recommended `Accept`/);
-  });
-
-  it("the execute prompt's BLOCKED test line is one the engine reads", () => {
-    const text = keepCase(prompt("bkit-build-plan-tasks"));
-    const form = FORM("TASK").exec(text.replaceAll("``", ""));
-    expect(form, "the keep-and-log case has no TASK test line form").not.toBeNull();
-    expect(blockedTests(filled(form![0]))).toHaveLength(1);
-    expect(text).toMatch(/DONE/);
-    expect(text).toMatch(/prettier/);
-  });
-
-  it("the remediate prompt's BLOCKED test line is one the engine reads", () => {
-    const whole = prompt("bkit-build-plan-gaps-remediate");
-    const text = keepCase(whole);
-    const form = FORM("Gap").exec(text.replaceAll("``", ""));
-    expect(form, "the keep-and-log case has no Gap test line form").not.toBeNull();
-    expect(blockedTests(filled(form![0]))).toHaveLength(1);
-    expect(text).toMatch(/DONE/);
-    expect(text).toMatch(/prettier/);
-    const log = whole.slice(whole.indexOf("## Remediation Log"));
-    expect(FORM("Gap").test(log.replaceAll("``", ""))).toBe(true);
-  });
-
-  it("a changed-test item shows the test's line diff since its baseline", () => {
-    const pause = section(workflow("build"), /Decision Pause/);
-    const rule = pause.split("\n").find((l) => l.includes("`PAUSE_QUESTION` = `CHANGED_TESTS`"));
-    expect(rule, "§ Decision Pause has no CHANGED_TESTS item rule").toBeDefined();
-    expect(rule).toMatch(/\bdiff\b/);
-    expect(rule).toMatch(/baseline/);
-  });
-
-  it("the code prompts say a BLOCKED line lets through only a change that adds lines", () => {
-    for (const name of ["bkit-build-plan-tasks", "bkit-build-plan-gaps-remediate"]) {
-      const text = keepCase(prompt(name));
-      expect(text, `${name}: no add-only guidance`).toMatch(/adds? lines|only adds|additive/i);
-      expect(text, `${name}: no refusal of removed lines`).toMatch(
-        /(removes?|rewrites?)[^.\n]*(planned test's lines|lines)[^.\n]*refused|refused[^.\n]*(removes?|rewrites?)/i,
-      );
+  it("build exit 11 re-asks pass the engine problem without the planned-test escape", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const reasks = body.split("\n").filter((line) => /\*\*If\*\* exit 11 →/.test(line));
+      // Tests, execution, group remediation and holistic remediation each handle the refusal.
+      expect(reasks, label).toHaveLength(4);
+      for (const [index, line] of reasks.entries()) {
+        const context = `${label}: exit 11 route ${index + 1}`;
+        expect(line, context).toMatch(/invoke/i);
+        expect(line, context).toMatch(/"<problem>"/);
+        expect(line, context).toMatch(/re-run the block/);
+        expect(line, context).toContain("Failure Path");
+        expect(line, context).not.toMatch(/BLOCKED|DONE —|keep (?:it|the edit)|Put each test/i);
+      }
     }
   });
 
-  it("the verify prompt notes a planned test a code step changed and raises no gap", () => {
-    const lines = prompt("bkit-build-plan-verify").split("\n");
-    const at = lines.findIndex((l) => l.includes("`Changed by a code step` section"));
-    expect(at, "no `Changed by a code step` section rule").toBeGreaterThanOrEqual(0);
-    const rule = lines.slice(at, at + 2).join("\n");
-    expect(rule).toContain("`Notes`");
-    expect(rule).toMatch(/No gap/);
-    expect(rule).not.toMatch(/append ``?TASK/);
+  it("the build summary asks about unproven tests without creating a changed-test question", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const summary = stepBody(body, /Step 15 — Summary/);
+      const skip = summary.split("\n").find((line) => line.includes("**Skip if**"));
+      expect(skip, label).toContain("`Question: UNPROVEN`");
+      expect(commandLines(summary, "tests green"), label).toHaveLength(1);
+      expect(summary, label).toMatch(/Hold `unproven` as `UNPROVEN_TESTS`/);
+      expect(summary, label).toMatch(/`PAUSE_QUESTION` = `UNPROVEN` → \*\*Decision Pause\*\*/);
+      expect(summary, label).not.toMatch(/CHANGED_TESTS|Hold `changed`/);
+      const pause = section(body, /Decision Pause/);
+      expect(pause, label).not.toMatch(/`PAUSE_QUESTION` = `CHANGED_TESTS`/);
+      expect(pause, label).toMatch(/`PAUSE_QUESTION` = `UNPROVEN`/);
+      expect(pause, label).toContain("TEST EXCEPTION");
+    }
   });
 
-  it("the verify prompt reads a changed test's added lines for a skip, an early return or a reassignment", () => {
-    const lines = prompt("bkit-build-plan-verify").split("\n");
-    const at = lines.findIndex((l) => l.includes("`Changed by a code step` section"));
-    expect(at, "no `Changed by a code step` section rule").toBeGreaterThanOrEqual(0);
-    const rule = lines
-      .slice(at)
-      .join("\n")
-      .split(/\n {3}- `Updated tests`/)[0]!;
-    expect(rule).toMatch(/added lines?/);
-    expect(rule).toMatch(/\bdiff\b/);
-    expect(rule).toMatch(/early `?return/);
-    expect(rule).toMatch(/skip/);
-    expect(rule).toMatch(/reassign/);
-    expect(rule).toContain("test-loosened");
+  it("Pending takeovers loops until every pending takeover group is recorded", () => {
+    const loopConstruct =
+      /\*\*While\*\*\s+`?pending`?\s*!=\s*`?null`?|\buntil\s+`?pending`?\s*(?:=|==|is)\s*`?null`?/i;
+    const loopBack =
+      /(?:re-run|repeat|re-check|loop(?: back)?(?: to)?|go back to|return to|→)\s*(?:from\s+)?(?:sub-steps? 1\b|step 1\b|item 1\b|1\b|`?"{BKIT}" tasks takeover|`?tasks takeover)/i;
+    const installed = [
+      ".bkit/core/workflows/bkit-build.md",
+      ".claude/commands/bkit-build.md",
+      ".cursor/commands/bkit-build.md",
+      ".opencode/commands/bkit-build.md",
+      ".agents/skills/bkit-build/SKILL.md",
+      ".agents/plugins/bkit/skills/bkit-build/SKILL.md",
+    ].map((rel) => ({
+      label: rel,
+      body: fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8"),
+    }));
+    for (const { label, body } of [...installed, ...renders]) {
+      const pending = section(body, /Pending takeovers/);
+      expect(pending, label).toContain("tasks takeover --pending");
+      const recordAt = pending.indexOf("Step 7 sub-steps 3-6");
+      expect(recordAt, label).toBeGreaterThan(-1);
+      const afterRecord = pending.slice(recordAt);
+      expect(afterRecord, label).toContain("TAKEOVER_RETURN");
+      expect(
+        [loopConstruct.test(pending), loopBack.test(afterRecord)].some(Boolean),
+        `${label}: Pending takeovers must loop back to tasks takeover --pending until pending is null`,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("recorded planned-test instructions", () => {
+  const prompt = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
+
+  it("code agents follow the engine refusal and preserve source changes", () => {
+    for (const name of ["bkit-build-plan-tasks", "bkit-build-plan-gaps-remediate"]) {
+      const text = prompt(name);
+      expect(text).toContain("refuses changes to recorded tests, including formatting");
+      expect(text).toContain("restore the recorded test and preserve the source changes");
+      expect(text).toContain("whether its owner is done or open");
+      expect(text).not.toContain("Under a `BLOCKED` line");
+      expect(text).not.toContain("keeps the edit");
+      expect(text).not.toContain("keep the edit");
+    }
+  });
+
+  it("summary creates only the unproven test question", () => {
+    const summary = stepBody(workflow("build"), /Step 15 — Summary/);
+    expect(summary).toContain("`PAUSE_QUESTION` = `UNPROVEN`");
+    expect(summary).not.toContain("CHANGED_TESTS");
+    expect(section(workflow("build"), /Decision Pause/)).not.toContain("CHANGED_TESTS");
+  });
+
+  it("verify reviews updates made before a recorded baseline for loosened expectations", () => {
+    const text = prompt("bkit-build-plan-verify");
+    expect(text).not.toContain("`Changed by a code step` section");
+    const updated = text.slice(text.indexOf("`Updated tests` section"));
+    expect(updated).toContain("test-loosened");
+    expect(updated).toContain("an early return, a reassignment");
+    expect(updated).toContain("`Loosened` line");
+    expect(updated).toContain("Fixable: false");
   });
 });
 
@@ -3242,7 +3223,7 @@ describe("build planned-test takeovers", () => {
       l.includes("@bkit-build-plan-tests"),
     );
     expect(testsStep).toHaveLength(1);
-    expect(testsStep[0]).toContain("<tests>");
+    expect(testsStep[0]).toContain("<problem>");
     expect(testsStep[0]).toMatch(/\*\*Failure Path\*\*/);
     // Step 9's restore routes its exits the same way, by pointing at Step 7 sub-step 5.
     expect(stepBody(build, /Step 9 — Plan Gaps Remediate/)).toContain(

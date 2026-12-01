@@ -1220,7 +1220,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:522`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:521`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:209`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -4262,6 +4262,10 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
 
 ```text
+**If** a correct {{change}} requires a planned-test rewrite → report the required rewrite in your log. `steps finish` refuses changes to recorded tests, including formatting.
+```
+
+```retired
 **If** a correct {{change}} forces an edit to a planned test (for example new setup lines, with the assertions unchanged) → keep the edit, and finish the code first. Then append ``BLOCKED — {{label}} {N}: test `{file}` `{name}` — {why}`` (why the edit is needed) and the {{unit}}'s `DONE` line{{reason?}}. Formatting a planned test file (for example `prettier --write`) counts as an edit. Under a `BLOCKED` line the engine passes an edit that only adds lines to the test's own lines; an edit that removes or rewrites any of the test's lines is refused, whatever the line says. The owner answers the edit at the end of the build.
 ```
 
@@ -4271,10 +4275,11 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
 
 ```text
-**If** a correct {{change}} must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the {{refused}} and adds a task that takes the test over and rewrites it. When you are asked again, put that test back as the tests step left it: the `BLOCKED` line does not keep it.
+**If** the engine refuses the {{refused}} → follow its `problem`: restore the recorded test and preserve the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
 ```
 
 ```retired
+**If** a correct {{change}} must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the {{refused}} and adds a task that takes the test over and rewrites it. When you are asked again, put that test back as the tests step left it: the `BLOCKED` line does not keep it.
 **If** a correct {{change}} must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the {{refused}}, and the build adds a task that takes the test over and asks you to put the test back.
 ```
 
@@ -10593,7 +10598,12 @@ Record the reds, before any task code exists:
 **If** exit 3 → the repo declares no `bkit:test:file` script; test-first is not enforced → step 7.
 **If** exit 1 **and** `WRITE_RETRIED` is not held for `GROUP` → a planned test passes, is absent from its report, fails lint or is missing: `WRITE_RETRIED` = `GROUP`, `RED_REPORT` = `docs/plans/{YYYYMM}/logs/{FID}/build-tests-red-{GROUP}-{RED_ATTEMPT}.md` → step 3.
 **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
-**If** exit 11 → the code step edited a planned test case the tests step recorded (`tests`; the engine logs an `agent-rework` friction row): invoke `@bkit-build-plan-tasks` again with ``"<problem> Put each test in <tests> back as the tests step left it; your other edits to those files stay. Or, when a correct code change forces the edit, keep it and append the line BLOCKED — TASK {N}: test `{file}` `{name}` — {why} to '<reask.artifact>', then append DONE — TASK {N} again. Do not redo other tasks."`` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+**If** exit 11 → invoke `@bkit-build-plan-tests` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+**If** exit >= 2 → **Failure Path**. Hold `unproven` as `UNPROVEN_TESTS`.
+**If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+**If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+**If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → sub-step 2.
 Read the group's open tasks:
 **If** `TASKS_RESUMED` is not held for `GROUP` **and** either `TASKS_VERDICT` = HANDOVER **or** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
 `TASKS_RESUMED` = `GROUP`.
@@ -10633,7 +10643,6 @@ Read status.jsonl and derive the next `STRATEGY`:
 **Else** → read the group gate's verdict:
 **If** exit 0, 1 or 3 → re-run Step 8: the next verify round judges the restored diff, and a test the restore left unproven waits for Step 15 like any other.
 Finish. The command records the header's `Strategy`:
-**If** exit 11 → the fix edited a planned test case the tests step recorded (`tests`; the engine logs an `agent-rework` friction row): invoke `@bkit-build-plan-gaps-remediate` again with ``"<problem> Put each test in <tests> back as the tests step left it; your other edits to those files stay. Or, when a correct code change forces the edit, keep it and append the line BLOCKED — Gap {N}: test `{file}` `{name}` — {why} to your log, then append DONE — Gap {N} again. Correct the Fixed count and verdict in your log to match."`` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 Check that the attempt changed source files, as Step 9 sub-step 5 does:
 Check that the attempt changed source files, not only logs and ledgers:
 Strategy computed before invocation
@@ -10676,8 +10685,6 @@ Tests executed
 Exhausted test loop asked in a session, or sent to the Failure Path
 Finish, then re-run Step 12:
 Strategy read before invocation
-Ask once about the planned tests a code step changed, then once about the planned tests that never failed before their code existed. **Skip if** `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` files hold both the line `Question: CHANGED_TESTS` and the line `Question: UNPROVEN`, because the owner already answered both this run → sub-step 2.
-**If** exit >= 2 → **Failure Path**. Hold `changed` as `CHANGED_TESTS` and `unproven` as `UNPROVEN_TESTS`.
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → sub-step 2.
 **If** `PUBLISH` = false → sub-step 5.
@@ -10713,22 +10720,19 @@ Re-read the issue's labels after the push, to report a removed `bkit:auto`:
 Labels re-read before the close commit
 Lock released
 PR created
-**If** `PAUSE_QUESTION` = `CHANGED_TESTS` → write one item per entry of `CHANGED_TESTS`, titled with its task number and test name. Each item is a planned test a code step had to change, with the step's reason and the entry's `diff` (the test's own-line diff since its baseline, shown in a diff fence). Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept the change?`
 **If** the file is a reopened `DECIDED` / `ASSUMED` one → an item `"{BKIT}" decisions answers --file=…` lists as answered was applied in an earlier pass: write nothing already written — no second `docs/decisions.jsonl` row, no second title suffix, no second `TEST EXCEPTION`; a plan tick already made stays.
 **If** `decisions answers` already lists the item with a `fixTask` → reuse that task and write no second block.
 Right after the task block is written or rewritten, before `tests plan-check`, record `{N}`, the task that carries the fix. Drop `--answer` when `decisions answers` already lists the item answered `Fix now`:
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
 **If** it exits non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
-**If** `CHANGED_TESTS` is not empty **and** no decision file holds the line `Question: CHANGED_TESTS` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `CHANGED_TESTS` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
-Changed planned tests asked once, or none left
 Read the takeover group whose tests are not recorded yet:
 **If** `pending` != null → record the group's tests now:
 Hold `GROUP` as `TAKEOVER_RETURN`, then set `GROUP` = `pending.group`.
 Run Step 7 sub-steps 3-6 for that group. Where they route to step 7, come back here instead: the Group Loop writes the group's code later.
 Set `GROUP` = `TAKEOVER_RETURN`.
+Re-run from step 1.
 Go back to where this section was run from.
-**If** exit 11 → the diff changes an earlier task's recorded test that no open task of the group names (`tests`): invoke `@bkit-build-plan-tests` again with `"<problem> Put each test in <tests> back as it was committed; change only the tests a TEST FIRST line of group {GROUP} names."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 ```
 
 #### bkit-debug
@@ -11588,11 +11592,6 @@ Set `Verdict` from the `Fixable` values you decided, never from the report's `nu
 **If** any unresolved gap is `Fixable: true` → `CONCERNS`.
 **If** `Mode` = `Holistic` **and** the `Groups Verified` count differs from the plan's group count → `CONCERNS`.
 **Else** → `PASS`.
-`Changed by a code step` section → list each test and its reason in `Notes`; its entry carries the engine's line diff since its baseline, and you read the added lines of that diff the way the `Updated tests` rule reads an update.
-**If** the added lines only add setup or expectations → No gap, because the owner answers the change once, at the end of the build.
-**Else** → an added line disables or loosens the test (an early `return`, a skip, a comment pair around assertions, `expect.assertions(0)`, a reassignment of the value under test):
-**If** a supplied earlier verify report of the group already logged `test-loosened` for that test, **or** the test belongs to a task of an earlier group (the tests step cannot record a restore of it in this group) → append ``TASK {N}: `{file}` `{name}` — test-loosened: {what} — Fixable: false``, so the owner decides.
-**Else** → raise a `test-loosened` gap: ``TASK {N}: `{file}` `{name}` — test-loosened: {what} — Fixable: true``, and name the test on the header's `Loosened` line, which sends it back to the tests step to restore.
 `Taken over` section → each test is an earlier task's planned test that a later task rewrote, with the line diff since its owner's red. It is never a gap by itself: judge the rewritten test as you judge a new planned test of its task, against that task's `DONE WHEN` and its `Derived Test Matrix` row, and list it in `Notes`.
 ```
 
@@ -15661,7 +15660,7 @@ Default if unanswered: [the plan assumes A | the plan stops at Gate 1 until you 
 **Extensions landed:** every `EXTEND` landed in the artifact its row names.
 **No gate weakened:** no gate was weakened.
 **Red before code:** the tests step recorded every planned test of the group red, or as an `updated` existing test, before its code step ran. A later task that names an earlier task's test takes it over: the build reports the takeover and does not refuse it.
-**Tests unchanged:** every planned test case matches the lines its red row recorded, or a code step's `BLOCKED` line names the change for the owner.
+**Tests unchanged:** every planned test case matches the lines its red row recorded.
 **Unproven tests:** each planned test with no proven red is cleared only by a human-committed `TEST EXCEPTION` field.
 [fit `audit-gate-2-verified` 0.81; keep: plan gates verify against the plan] **Gate 2 — Verified:** every box above is checked.
 **Verify test coverage against Derived Test Matrix:** each row's test is in one task's `DONE WHEN`.

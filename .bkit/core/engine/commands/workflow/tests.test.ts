@@ -22,7 +22,6 @@ import { getCoreRoot } from "../../shared/package-roots";
 import { taskCapDefaultsNamed } from "../../checks/before/repo";
 import {
   blockHash,
-  blockedTests,
   checkPlanText,
   gateScope,
   planTakeovers,
@@ -3457,7 +3456,7 @@ describe("testBlock — a planned test's own lines, by name and indentation", ()
       const lockRepo = (
         base: string,
         name: string,
-        extra: (blob: string) => object[] = () => [],
+        extra: (blob: string, top: string) => object[] = () => [],
       ) => {
         const top = tmp("bkit-touched-each-");
         const TEST = "src/a.test.ts";
@@ -3478,7 +3477,7 @@ describe("testBlock — a planned test's own lines, by name and indentation", ()
           tests: [{ task: 1, test: TEST, testName: name, state: "red", blob, block: null }],
         };
         const file = path.join(top, "status.jsonl");
-        const rows = [red, ...extra(blob)];
+        const rows = [red, ...extra(blob, top)];
         fs.writeFileSync(file, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
         return (text: string) => {
           expect(text).not.toBe(base);
@@ -3697,69 +3696,76 @@ describe("testBlock — a planned test's own lines, by name and indentation", ()
 
       it("derives a change record's missing block from its after blob: no edit since it is no touch", () => {
         const name = "build: commits a thing";
-        const touched = lockRepo(EACH, name, (blob) => [
-          {
-            type: "step-done",
-            workflow: "build",
-            step: "build-plan-tasks",
-            status: "DONE",
-            group: 1,
-            changedTests: [
-              {
-                task: 1,
-                test: "src/a.test.ts",
-                testName: name,
-                block: null,
-                reason: "needs a new row",
-                blob,
-                after: blob,
-              },
-            ],
-          },
-        ]);
+        const touched = lockRepo(EACH, name, (blob, top) => {
+          fs.writeFileSync(
+            path.join(top, "build-decision-1-1.md"),
+            [
+              "Question: CHANGED_TESTS",
+              "From: summary",
+              "Pause step: 15",
+              "Plan: plan.md",
+              "",
+              `**Q1 — Task 1 \`src/a.test.ts\` \`${name}\`:** Planned test \`src/a.test.ts\` \`${name}\` was modified by a code step (needs a new row). Accept the change?`,
+              "A) Accept — keep the recorded test change",
+              "B) Stop — stop the build and hand over",
+              "Recommended: A) Accept — legacy changedTests approval",
+              "Default if unanswered: the run waits for you",
+              "",
+            ].join("\n"),
+          );
+          spawnSync("git", ["add", "build-decision-1-1.md"], { cwd: top });
+          spawnSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "decision"], {
+            cwd: top,
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: "t",
+              GIT_AUTHOR_EMAIL: "t@t",
+              GIT_COMMITTER_NAME: "t",
+              GIT_COMMITTER_EMAIL: "t@t",
+            },
+          });
+          return [
+            {
+              type: "step-done",
+              workflow: "build",
+              step: "build-plan-tasks",
+              status: "DONE",
+              group: 1,
+              changedTests: [
+                {
+                  task: 1,
+                  test: "src/a.test.ts",
+                  testName: name,
+                  block: null,
+                  reason: "needs a new row",
+                  blob,
+                  after: blob,
+                },
+              ],
+            },
+            {
+              type: "decision-counts",
+              workflow: "build",
+              at: "2026-11-01T05:10:00Z",
+              file: "build-decision-1-1.md",
+            },
+            {
+              type: "decision-answer",
+              workflow: "build",
+              at: "2026-11-01T05:10:01Z",
+              file: "build-decision-1-1.md",
+              q: 1,
+              answer: "Accept — keep the recorded test change",
+              by: "owner",
+            },
+          ];
+        });
         expect(touched(otherEdit(`${EACH}\n${OTHER.join("\n")}`))).toEqual([]);
         expect(touched(`${EACH.replace("toBe(1)", "toBe(2)")}\n${OTHER.join("\n")}`)).toEqual([
           name,
         ]);
       });
     });
-  });
-});
-
-describe("blockedTests", () => {
-  it("reads the file, name, reason and task from a TASK or Gap BLOCKED test line", () => {
-    const log = [
-      "# Log",
-      "BLOCKED — TASK 2: test `src/a.test.ts` `adds a row` — new setup line",
-      "BLOCKED — Gap 3: test `src/b.test.ts` `suite > counts` — fixture moved",
-      "BLOCKED - TASK 4: test `src/c.test.ts` `plain hyphen` — x",
-    ].join("\n");
-    expect(blockedTests(log)).toEqual([
-      { test: "src/a.test.ts", name: "adds a row", reason: "new setup line", task: 2 },
-      { test: "src/b.test.ts", name: "suite > counts", reason: "fixture moved", task: null },
-      { test: "src/c.test.ts", name: "plain hyphen", reason: "x", task: 4 },
-    ]);
-  });
-
-  it("reads a name holding escaped backticks whole, with real backticks", () => {
-    const log =
-      "BLOCKED — TASK 2: test `src/a.test.ts` `ASK on \\`git reset HEAD~1 --soft\\` — all five hosts` — rows moved";
-    expect(blockedTests(log)).toEqual([
-      {
-        test: "src/a.test.ts",
-        name: "ASK on `git reset HEAD~1 --soft` — all five hosts",
-        reason: "rows moved",
-        task: 2,
-      },
-    ]);
-  });
-
-  it("ignores a BLOCKED line that names no test", () => {
-    const log = [
-      "BLOCKED — TASK 1: Add a row — the fixture cannot be built",
-      "BLOCKED — TASK 2: test `src/a.test.ts` `adds a row`",
-    ].join("\n");
-    expect(blockedTests(log)).toEqual([]);
   });
 });
 
@@ -4099,21 +4105,64 @@ describe("bkit tests red / green", () => {
     vi.stubEnv("FAKE_EXIT", "1");
     vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
     expect((await red()).code).toBe(0);
-    // A code step changed the test's lines under a BLOCKED line, and its row recorded them.
+    // A code step changed the test's lines under an approved legacy CHANGED_TESTS pause.
     fs.writeFileSync(path.join(cwd, TEST), body(6));
+    fs.writeFileSync(
+      path.join(cwd, "logs/build-decision-1-1.md"),
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${TEST}\` \`${NAME}\`:** Planned test \`${TEST}\` \`${NAME}\` was modified by a code step (setup). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    spawnSync("git", ["-C", cwd, "add", "logs/build-decision-1-1.md"], { env: GIT_ENV });
+    spawnSync("git", ["-C", cwd, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "decision"], {
+      env: GIT_ENV,
+    });
     fs.appendFileSync(
       path.join(cwd, STATUS),
-      `${JSON.stringify({
-        type: "step-done",
-        workflow: "build",
-        step: "build-plan-tasks",
-        status: "DONE",
-        group: 1,
-        attempt: 1,
-        changedTests: [
-          { task: 1, test: TEST, testName: NAME, block: blockHash(body(6), NAME), reason: "setup" },
-        ],
-      })}\n`,
+      [
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tasks",
+          status: "DONE",
+          group: 1,
+          attempt: 1,
+          changedTests: [
+            {
+              task: 1,
+              test: TEST,
+              testName: NAME,
+              block: blockHash(body(6), NAME),
+              reason: "setup",
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-11-01T05:10:00Z",
+          file: "logs/build-decision-1-1.md",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-11-01T05:10:01Z",
+          file: "logs/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — keep the recorded test change",
+          by: "owner",
+        }),
+      ].join("\n") + "\n",
     );
     const second = await red([], "logs/build-tests-red-1-2.md");
     expect(second.code).toBe(0);
@@ -4547,8 +4596,62 @@ describe("bkit tests red / green", () => {
   describe("tests a code step changed", () => {
     const body = (n: number) =>
       `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(${n});\n});\n`;
+    /** Approve legacy `changedTests` entries through an answered `CHANGED_TESTS` decision. */
+    const approveChanged = (
+      changed: Array<{ task?: number; test: string; testName: string; reason: string }>,
+    ) => {
+      const items = changed.flatMap((c, i) => [
+        `**Q${i + 1} — Task ${c.task ?? 1} \`${c.test}\` \`${c.testName}\`:** Planned test \`${c.test}\` \`${c.testName}\` was modified by a code step (${c.reason}). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ]);
+      fs.writeFileSync(
+        path.join(cwd, "logs/build-decision-1-1.md"),
+        [
+          "Question: CHANGED_TESTS",
+          "From: summary",
+          "Pause step: 15",
+          "Plan: plan.md",
+          "",
+          ...items,
+        ].join("\n"),
+      );
+      spawnSync("git", ["-C", cwd, "add", "logs/build-decision-1-1.md"], { env: GIT_ENV });
+      spawnSync(
+        "git",
+        ["-C", cwd, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "decision"],
+        { env: GIT_ENV },
+      );
+      fs.appendFileSync(
+        path.join(cwd, STATUS),
+        [
+          JSON.stringify({
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-11-01T05:10:00Z",
+            file: "logs/build-decision-1-1.md",
+          }),
+          ...changed.map((_, i) =>
+            JSON.stringify({
+              type: "decision-answer",
+              workflow: "build",
+              at: "2026-11-01T05:10:01Z",
+              file: "logs/build-decision-1-1.md",
+              q: i + 1,
+              answer: "Accept — keep the recorded test change",
+              by: "owner",
+            }),
+          ),
+        ].join("\n") + "\n",
+      );
+    };
     /** A `build-plan-tasks` row carrying `changedTests`, written by the row builder `steps finish` uses. */
-    const codeStepRow = (changed: Array<{ test: string; testName: string; reason: string }>) =>
+    const codeStepRow = (
+      changed: Array<{ task?: number; test: string; testName: string; reason: string }>,
+    ) => {
       writeStepRow(
         cwd,
         {
@@ -4560,7 +4663,7 @@ describe("bkit tests red / green", () => {
           artifacts: [],
           extras: {
             changedTests: changed.map((c) => ({
-              task: 1,
+              task: c.task ?? 1,
               test: c.test,
               testName: c.testName,
               block: blockHash(fs.readFileSync(path.join(cwd, c.test), "utf-8"), c.testName),
@@ -4571,6 +4674,8 @@ describe("bkit tests red / green", () => {
         },
         () => {},
       );
+      approveChanged(changed);
+    };
     /** The red body with one setup line added before its expectation: a change that only adds. */
     const withSetup = (n: number) => body(n).replace("  expect(", "  setup();\n  expect(");
     const provenRed = async () => {
@@ -4630,6 +4735,7 @@ describe("bkit tests red / green", () => {
         },
         () => {},
       );
+      approveChanged([{ test: TEST, testName: NAME, reason: "an added check" }]);
       vi.stubEnv("FAKE_EXIT", "0");
       vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
       const r = await green();
@@ -5110,5 +5216,643 @@ describe("bkit tests red / green", () => {
       expect(r.json.gaps).toEqual([]);
       expect(report()).toMatch(/- Task 1 — honoured; cleared /);
     });
+  });
+});
+
+describe("lockBaselines across build restarts", () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const git = (...args: string[]) => {
+    const res = spawnSync("git", args, { cwd, env: GIT_ENV, encoding: "utf-8" });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+
+  it("lockBaselines retains a prior run's approved CHANGED_TESTS decision after a new build run starts", () => {
+    git("config", "commit.gpgsign", "false");
+    const TEST = "src/a.test.ts";
+    const NAME = "adds a row";
+    const STATUS = "logs/status.jsonl";
+    const PLAN_REL = "plan.md";
+    const body = (n: number) => `it('${NAME}', () => {\n  expect(rows()).toBe(${n});\n});\n`;
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Add rows",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`${NAME}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, PLAN_REL), planBody);
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    git("add", "-A");
+    git("commit", "-q", "-m", "initial");
+
+    const statusAbs = path.join(cwd, STATUS);
+    const planAbs = path.join(cwd, PLAN_REL);
+    const redBlob = git("hash-object", "-w", TEST);
+    fs.writeFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: TEST,
+              testName: NAME,
+              state: "red",
+              blob: redBlob,
+              block: blockHash(body(1), NAME),
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): tests-red group 1");
+
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    const afterRun1Blob = git("hash-object", "-w", TEST);
+    const run1ApprovedBlock = blockHash(body(2), NAME)!;
+    fs.appendFileSync(
+      statusAbs,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-11-01T05:05:00Z",
+        parentSha: git("rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        artifacts: ["logs/build-plan-tasks-1-log.md"],
+        changedTests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: NAME,
+            reason: "run 1 setup update",
+            blob: redBlob,
+            after: afterRun1Blob,
+            block: run1ApprovedBlock,
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): plan-tasks group 1");
+
+    fs.writeFileSync(
+      path.join(cwd, "logs/build-decision-1-1.md"),
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${TEST}\` \`${NAME}\`:** Planned test \`${TEST}\` \`${NAME}\` was modified by a code step (run 1 setup update). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-11-01T05:10:00Z",
+          file: "logs/build-decision-1-1.md",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-11-01T05:10:01Z",
+          file: "logs/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — the owner's choice (owner, 2026-11-01)",
+          by: "owner",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-decision",
+          status: "DONE",
+          at: "2026-11-01T05:10:02Z",
+          parentSha: git("rev-parse", "HEAD"),
+          attempt: 1,
+          route: "summary",
+          artifacts: ["logs/build-decision-1-1.md"],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "logs/build-decision-1-1.md", STATUS);
+    git("commit", "-q", "-m", "chore(1-x): changed-tests decision");
+    expect(touchedTests(cwd, STATUS, "build", planBody, planAbs)).toEqual([]);
+
+    fs.appendFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "workflow-failed",
+          workflow: "build",
+          at: "2026-11-01T05:20:00Z",
+        }),
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T06:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          decisionLayout: "rows",
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", STATUS);
+    git("commit", "-q", "-m", "chore(1-x): restart build run 2");
+
+    const buildRows = () =>
+      fs
+        .readFileSync(statusAbs, "utf-8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .filter((r) => r.workflow === "build");
+
+    expect(touchedTests(cwd, STATUS, "build", planBody, planAbs)).toEqual([]);
+    expect(
+      lockBaselines(buildRows(), null, {
+        top: cwd,
+        statusFile: statusAbs,
+        workflow: "build",
+        planText: planBody,
+        planFile: planAbs,
+      }).get(redKey(1, TEST, NAME)),
+    ).toEqual(
+      expect.objectContaining({
+        fromChange: true,
+        block: run1ApprovedBlock,
+      }),
+    );
+
+    // Run 1's approval must not pre-approve a newer changedTests row written in Run 2.
+    fs.writeFileSync(path.join(cwd, TEST), body(3));
+    const afterRun2Blob = git("hash-object", "-w", TEST);
+    fs.appendFileSync(
+      statusAbs,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-11-01T06:05:00Z",
+        parentSha: git("rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        artifacts: ["logs/build-plan-tasks-1-log.md"],
+        changedTests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: NAME,
+            reason: "unapproved run 2 change",
+            blob: afterRun1Blob,
+            after: afterRun2Blob,
+            block: blockHash(body(3), NAME),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): unapproved run 2 changedTests");
+
+    expect(
+      lockBaselines(buildRows(), null, {
+        top: cwd,
+        statusFile: statusAbs,
+        workflow: "build",
+        planText: planBody,
+        planFile: planAbs,
+      }).get(redKey(1, TEST, NAME)),
+    ).toEqual(
+      expect.objectContaining({
+        fromChange: true,
+        block: run1ApprovedBlock,
+      }),
+    );
+    expect(touchedTests(cwd, STATUS, "build", planBody, planAbs).map((t) => t.name)).toEqual([
+      NAME,
+    ]);
+  });
+});
+
+describe("changedTests approval matching and ordering", () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+
+  interface SeedTest {
+    test: string;
+    name: string;
+  }
+
+  function setupDecisionRepo(tests: SeedTest[], itemLines: string[]) {
+    const repo = tmp("bkit-tests-g6-");
+    const gitIn = (...args: string[]) => {
+      const res = spawnSync("git", args, { cwd: repo, env: GIT_ENV, encoding: "utf-8" });
+      expect(res.status, res.stderr).toBe(0);
+      return res.stdout.trim();
+    };
+    gitIn("init", "-q");
+    gitIn("config", "commit.gpgsign", "false");
+
+    const STATUS = "logs/status.jsonl";
+    const PLAN_REL = "plan.md";
+    const statusAbs = path.join(repo, STATUS);
+    const planAbs = path.join(repo, PLAN_REL);
+    const lineFor = (name: string, n: number) =>
+      `it(${JSON.stringify(name)}, () => {\n  expect(rows()).toBe(${n});\n});\n`;
+    const renderFile = (file: string, n: number) =>
+      tests
+        .filter((t) => t.test === file)
+        .map((t) => lineFor(t.name, n))
+        .join("\n");
+
+    const uniqueFiles = [...new Set(tests.map((t) => t.test))];
+    for (const file of uniqueFiles) {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), renderFile(file, 1));
+    }
+    fs.mkdirSync(path.join(repo, "logs"), { recursive: true });
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Update tests",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      ...tests.map((t) => `    - \`${t.test}\` \`${t.name}\` fails on the stub`),
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    fs.writeFileSync(planAbs, planBody);
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "initial");
+
+    const redBlobs = new Map<string, string>();
+    for (const file of uniqueFiles) {
+      redBlobs.set(file, gitIn("hash-object", "-w", file));
+    }
+    fs.writeFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          parentSha: gitIn("rev-parse", "HEAD"),
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: gitIn("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: tests.map((t) => ({
+            task: 1,
+            test: t.test,
+            testName: t.name,
+            state: "red",
+            blob: redBlobs.get(t.test)!,
+            block: blockHash(renderFile(t.test, 1), t.name),
+          })),
+        }),
+      ].join("\n") + "\n",
+    );
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "chore(1-x): tests-red group 1");
+
+    const afterBlobs = new Map<string, string>();
+    for (const file of uniqueFiles) {
+      fs.writeFileSync(path.join(repo, file), renderFile(file, 2));
+      afterBlobs.set(file, gitIn("hash-object", "-w", file));
+    }
+    fs.appendFileSync(
+      statusAbs,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-11-01T05:05:00Z",
+        parentSha: gitIn("rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        artifacts: ["logs/build-plan-tasks-1-log.md"],
+        changedTests: tests.map((t) => ({
+          task: 1,
+          test: t.test,
+          testName: t.name,
+          reason: "setup update",
+          blob: redBlobs.get(t.test)!,
+          after: afterBlobs.get(t.test)!,
+          block: blockHash(renderFile(t.test, 2), t.name),
+        })),
+      }) + "\n",
+    );
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "chore(1-x): plan-tasks group 1");
+
+    fs.writeFileSync(
+      path.join(repo, "logs/build-decision-1-1.md"),
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        ...itemLines,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-11-01T05:10:00Z",
+          file: "logs/build-decision-1-1.md",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-11-01T05:10:01Z",
+          file: "logs/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — the owner's choice (owner, 2026-11-01)",
+          by: "owner",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-decision",
+          status: "DONE",
+          at: "2026-11-01T05:10:02Z",
+          parentSha: gitIn("rev-parse", "HEAD"),
+          attempt: 1,
+          route: "summary",
+          artifacts: ["logs/build-decision-1-1.md"],
+        }),
+      ].join("\n") + "\n",
+    );
+    gitIn("add", "logs/build-decision-1-1.md", STATUS);
+    gitIn("commit", "-q", "-m", "chore(1-x): changed-tests decision");
+
+    const buildRows = () =>
+      fs
+        .readFileSync(statusAbs, "utf-8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .filter((r) => r.workflow === "build");
+    const baselines = () =>
+      lockBaselines(buildRows(), null, {
+        top: repo,
+        statusFile: statusAbs,
+        workflow: "build",
+        planText: planBody,
+        planFile: planAbs,
+      });
+    const touched = () =>
+      touchedTests(repo, STATUS, "build", planBody, planAbs).map((t) => `${t.test}:${t.name}`);
+
+    return {
+      repo,
+      gitIn,
+      statusAbs,
+      planBody,
+      planAbs,
+      STATUS,
+      renderFile,
+      afterBlobs,
+      buildRows,
+      baselines,
+      touched,
+    };
+  }
+
+  it("changedTestItemMatches rejects substring cross-test approvals and accepts name-before-file legacy titles", () => {
+    const plain = setupDecisionRepo(
+      [
+        { test: "src/a.test.ts", name: "adds a row when empty" },
+        { test: "src/b.test.ts", name: "adds a row" },
+      ],
+      [
+        "**Q1 — Task 1 — adds a row when empty:** Planned test was modified by a code step.",
+        "Updated `adds a row when empty` in `src/a.test.ts`. Accept the change?",
+        "```diff",
+        "- // `src/b.test.ts` `adds a row`",
+        "+ expect(rows()).toBe(2);",
+        "```",
+      ],
+    );
+    expect(
+      plain.baselines().get(redKey(1, "src/a.test.ts", "adds a row when empty"))?.fromChange,
+    ).toBe(true);
+    expect(plain.baselines().get(redKey(1, "src/b.test.ts", "adds a row"))?.fromChange).toBe(false);
+    expect(plain.touched()).toEqual(["src/b.test.ts:adds a row"]);
+
+    const noSpans = setupDecisionRepo(
+      [
+        { test: "src/a.test.ts", name: "adds a row when empty" },
+        { test: "src/b.test.ts", name: "adds a row" },
+      ],
+      [
+        "**Q1 — Task 1 — adds a row when empty:** Planned test adds a row when empty was modified by a code step. Accept the change?",
+      ],
+    );
+    expect(noSpans.baselines().get(redKey(1, "src/b.test.ts", "adds a row"))?.fromChange).toBe(
+      false,
+    );
+    expect(noSpans.touched()).toContain("src/b.test.ts:adds a row");
+
+    const nameFirst = setupDecisionRepo(
+      [
+        { test: "src/a.test.ts", name: "adds a row" },
+        { test: "src/b.test.ts", name: "adds a row" },
+      ],
+      [
+        "**Q1 — Task 1 `adds a row` in `src/a.test.ts`:** Planned test `adds a row` in `src/a.test.ts` was modified by a code step. Accept the change?",
+      ],
+    );
+    expect(nameFirst.baselines().get(redKey(1, "src/a.test.ts", "adds a row"))?.fromChange).toBe(
+      true,
+    );
+    expect(nameFirst.baselines().get(redKey(1, "src/b.test.ts", "adds a row"))?.fromChange).toBe(
+      false,
+    );
+    expect(nameFirst.touched()).toEqual(["src/b.test.ts:adds a row"]);
+  });
+
+  it("changedTestItemMatches does not approve a different file or substring test name from a prose or single-span CHANGED_TESTS item", () => {
+    const prose = setupDecisionRepo(
+      [
+        { test: "src/auth.test.ts", name: "validates user session" },
+        { test: "src/admin.test.ts", name: "validates user" },
+        { test: "src/other.test.ts", name: "validates user session" },
+      ],
+      [
+        "**Q1 — Task 1 — validates user session:** Planned test in `src/auth.test.ts` was modified by a code step. Accept the change?",
+      ],
+    );
+    expect(
+      prose.baselines().get(redKey(1, "src/admin.test.ts", "validates user"))?.fromChange,
+    ).toBe(false);
+    expect(
+      prose.baselines().get(redKey(1, "src/other.test.ts", "validates user session"))?.fromChange,
+    ).toBe(false);
+    expect(prose.touched()).toContain("src/admin.test.ts:validates user");
+    expect(prose.touched()).toContain("src/other.test.ts:validates user session");
+
+    const rowsWithEmptyName = prose.buildRows();
+    (rowsWithEmptyName[2]!.changedTests as Array<Record<string, unknown>>).push({
+      task: 1,
+      test: "src/auth.test.ts",
+      testName: "",
+      reason: "empty name",
+      blob: null,
+      after: null,
+      block: null,
+    });
+    expect(
+      lockBaselines(rowsWithEmptyName, null, {
+        top: prose.repo,
+        statusFile: prose.statusAbs,
+        workflow: "build",
+        planText: prose.planBody,
+        planFile: prose.planAbs,
+      }).has(redKey(1, "src/auth.test.ts", "")),
+    ).toBe(false);
+
+    const singleSpan = setupDecisionRepo(
+      [{ test: "src/other.test.ts", name: "checks permissions" }],
+      [
+        "**Q1 — Task 1 `checks permissions`:** Planned test `checks permissions` was modified by a code step. Accept the change?",
+      ],
+    );
+    expect(
+      singleSpan.baselines().get(redKey(1, "src/other.test.ts", "checks permissions"))?.fromChange,
+    ).toBe(false);
+    expect(singleSpan.touched()).toEqual(["src/other.test.ts:checks permissions"]);
+  });
+
+  it("a CHANGED_TESTS decision does not retroactively approve a later changedTests row recorded after the decision", () => {
+    const TEST = "src/a.test.ts";
+    const NAME = "adds a row";
+    const fixture = setupDecisionRepo(
+      [{ test: TEST, name: NAME }],
+      [
+        `**Q1 — Task 1 \`${TEST}\` \`${NAME}\`:** Planned test \`${TEST}\` \`${NAME}\` was modified by a code step (setup update). Accept the change?`,
+      ],
+    );
+    const approvedBlock = blockHash(fixture.renderFile(TEST, 2), NAME)!;
+    expect(fixture.touched()).toEqual([]);
+    expect(fixture.baselines().get(redKey(1, TEST, NAME))).toEqual(
+      expect.objectContaining({
+        fromChange: true,
+        block: approvedBlock,
+      }),
+    );
+
+    fs.writeFileSync(path.join(fixture.repo, TEST), fixture.renderFile(TEST, 3));
+    const afterPostDecisionBlob = fixture.gitIn("hash-object", "-w", TEST);
+    const postDecisionBlock = blockHash(fixture.renderFile(TEST, 3), NAME)!;
+    fs.appendFileSync(
+      fixture.statusAbs,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-gaps-remediate",
+        status: "DONE",
+        at: "2026-11-01T05:20:00Z",
+        parentSha: fixture.gitIn("rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        artifacts: ["logs/build-plan-gaps-remediate-1-log.md"],
+        changedTests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: NAME,
+            reason: "post-decision weakening",
+            blob: fixture.afterBlobs.get(TEST)!,
+            after: afterPostDecisionBlob,
+            block: postDecisionBlock,
+          },
+        ],
+      }) + "\n",
+    );
+    fixture.gitIn("add", TEST, fixture.STATUS);
+    fixture.gitIn("commit", "-q", "-m", "chore(1-x): post-decision changedTests");
+
+    expect(fixture.baselines().get(redKey(1, TEST, NAME))).toEqual(
+      expect.objectContaining({
+        fromChange: true,
+        block: approvedBlock,
+        reasons: ["setup update"],
+      }),
+    );
+    expect(fixture.touched()).toEqual([`${TEST}:${NAME}`]);
   });
 });

@@ -2915,7 +2915,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
       artifact: "logs/execute-1-log.md",
     });
     expect(r.json.problem).toContain(TEST.file);
-    expect(r.json.problem).toContain("BLOCKED");
+    expect(r.json.problem).toContain("recorded planned-test baseline");
     unchanged(cwd, head, status);
   });
 
@@ -3031,7 +3031,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
     expect(r.json.touched).toEqual([TEST.file]);
     expect(r.json.problem).toContain(`"${TEST.name}"`);
-    expect(r.json.problem).toContain("other edits to the file stay");
+    expect(r.json.problem).toContain("Other edits to those files stay");
     const friction = fs
       .readFileSync(path.join(cwd, ".bkit/friction.jsonl"), "utf-8")
       .trim()
@@ -3276,6 +3276,69 @@ describe("bkit steps finish — the tests step touches only tests, the code step
   const later = (argv: string[], from: string, to: string) => argv.map((a) => a.replace(from, to));
   const textOfTest = (cwd: string) => fs.readFileSync(path.join(cwd, TEST.file), "utf-8");
 
+  /** A persisted code-step change written by an earlier engine and accepted at CHANGED_TESTS. */
+  const legacyChange = (cwd: string) => {
+    const blob = git(cwd, "rev-parse", `HEAD:${TEST.file}`);
+    write(
+      cwd,
+      "logs/build-decision-1-1.md",
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${TEST.file}\` \`${TEST.name}\`:** Planned test \`${TEST.file}\` \`${TEST.name}\` was modified by a code step (legacy setup). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      [
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tasks",
+          status: "DONE",
+          group: 1,
+          attempt: 1,
+          changedTests: [
+            {
+              task: 1,
+              test: TEST.file,
+              testName: TEST.name,
+              block: blockHash(textOfTest(cwd), TEST.name),
+              reason: "legacy setup",
+              blob,
+              after: blobOf(cwd, TEST.file),
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-11-01T05:10:00Z",
+          file: "logs/build-decision-1-1.md",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-11-01T05:10:01Z",
+          file: "logs/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — keep the recorded test change",
+          by: "owner",
+        }),
+      ].join("\n") + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "legacy recorded change");
+  };
+
   /** The two-test file with `a` expectation lines added to the planned test and `b` to the other (changes that only add). */
   const grown = (body: (p: string, o: string) => string, a: number, b: number) =>
     body("1", "0")
@@ -3294,7 +3357,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
         ].join("\n"),
       );
 
-  it("lets a code step through when its log's BLOCKED line names the changed planned test, and records the change on its row", async () => {
+  it("refuses a code step whose BLOCKED line names its changed planned test", async () => {
     const { cwd, body } = twoTests();
     write(
       cwd,
@@ -3306,22 +3369,12 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     );
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "new setup line"));
     const r = await run(cwd, EXECUTE);
-    expect(r.code).toBe(0);
-    const [row] = stepRows(cwd, "build-plan-tasks");
-    expect(row!.changedTests).toEqual([
-      {
-        task: 1,
-        test: TEST.file,
-        testName: TEST.name,
-        block: blockHash(textOfTest(cwd), TEST.name),
-        reason: "new setup line",
-        blob: expect.any(String),
-        after: expect.any(String),
-      },
-    ]);
+    expect(r.code).toBe(11);
+    expect(stepRows(cwd, "build-plan-tasks")).toEqual([]);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
   });
 
-  it("lets a code step through when its BLOCKED line names the changed test by the last segment of its name", async () => {
+  it("refuses a changed planned test named by its last segment in a BLOCKED line", async () => {
     const { cwd, body } = twoTests();
     const status = path.join(cwd, STATUS);
     fs.writeFileSync(
@@ -3333,27 +3386,19 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
     const r = await run(cwd, EXECUTE);
-    expect(r.code).toBe(0);
-    const [row] = stepRows(cwd, "build-plan-tasks");
-    expect(row!.changedTests).toEqual([
-      expect.objectContaining({ testName: `rows > ${TEST.name}`, reason: "needs a 2" }),
-    ]);
+    expect(r.code).toBe(11);
+    expect(stepRows(cwd, "build-plan-tasks")).toEqual([]);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: `rows > ${TEST.name}` }]);
   });
 
-  it("lets a gaps-remediate step through when its log's Gap BLOCKED line names the changed planned test", async () => {
+  it("refuses a gaps-remediate step whose Gap BLOCKED line names the changed planned test", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/remediate-1-log.md", blockedLine("Gap", 1, TEST.name, "gap fix needs a 2"));
     const r = await run(cwd, REMEDIATE);
-    expect(r.code).toBe(0);
-    const [row] = stepRows(cwd, "build-plan-gaps-remediate");
-    expect(row!.changedTests).toEqual([
-      expect.objectContaining({
-        test: TEST.file,
-        testName: TEST.name,
-        reason: "gap fix needs a 2",
-      }),
-    ]);
+    expect(r.code).toBe(11);
+    expect(stepRows(cwd, "build-plan-gaps-remediate")).toEqual([]);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
   });
 
   /** twoTests, plus a second planned test ("counts rows") recorded red at its committed lines. */
@@ -3376,7 +3421,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     return fx;
   }
 
-  it("records only the changed test when a BLOCKED line also names an unchanged one", async () => {
+  it("refuses only the changed test when a BLOCKED line also names an unchanged one", async () => {
     const { cwd, body } = withCountsRow();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
@@ -3386,38 +3431,41 @@ describe("bkit steps finish — the tests step touches only tests, the code step
       blockedLine("TASK", 2, "counts rows", "thought it changed"),
     );
     const r = await run(cwd, EXECUTE);
-    expect(r.code).toBe(0);
-    const [row] = stepRows(cwd, "build-plan-tasks");
-    expect(row!.changedTests).toEqual([expect.objectContaining({ testName: TEST.name })]);
+    expect(r.code).toBe(11);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
   });
 
-  it("refuses only the changed planned tests no BLOCKED line of the log names", async () => {
+  it("refuses all changed planned tests whether a BLOCKED line names them", async () => {
     const { cwd, body } = withCountsRow();
     write(cwd, TEST.file, grown(body, 1, 1));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 2, "counts rows", "needs a 3"));
     const r = await run(cwd, EXECUTE);
     expect(r.code).toBe(11);
-    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
+    expect(r.json.tests).toEqual([
+      { test: TEST.file, name: TEST.name },
+      { test: TEST.file, name: "counts rows" },
+    ]);
   });
 
-  it("the refusal names the BLOCKED line the engine reads", async () => {
+  it("the refusal names the recorded baseline to restore", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 1));
     const r = await run(cwd, EXECUTE);
     expect(r.code).toBe(11);
-    expect(r.json.problem).toMatch(/BLOCKED — TASK [^:]+: test `src\/a\.test\.ts` `adds a row` — /);
+    expect(r.json.problem).toContain("git show ");
   });
 
-  it("the exit 11 help names the BLOCKED line that lets a change through", () => {
+  it("the exit 11 help names restoration and takeover", () => {
     const codes = stepsCommand.verbs.finish!.exitCodes as Record<number, string>;
-    expect(codes[11]).toMatch(/BLOCKED — [^`]*test `/);
+    expect(codes[11]).toContain("restore the recorded baseline");
+    expect(codes[11]).toContain("takeover");
   });
 
   it("passes a later code step that leaves a BLOCKED change as it is", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     expect(stepRows(cwd, "build-plan-tasks")[0]!.changedTests).toHaveLength(1);
     write(cwd, "src/b.ts", "export const b = 2;\n");
     const r = await run(cwd, REMEDIATE);
@@ -3428,7 +3476,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     expect(stepRows(cwd, "build-plan-tasks")[0]!.changedTests).toEqual([
       expect.objectContaining({ testName: TEST.name }),
     ]);
@@ -3439,11 +3487,11 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
   });
 
-  it("records the newer lines when a later code step re-changes a recorded test under a new BLOCKED line", async () => {
+  it("refuses a new BLOCKED reason for another edit of a legacy recorded change", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     write(cwd, TEST.file, grown(body, 2, 0));
     copyLog(
       cwd,
@@ -3452,22 +3500,16 @@ describe("bkit steps finish — the tests step touches only tests, the code step
       blockedLine("TASK", 1, TEST.name, "needs a 3 after all"),
     );
     const r = await run(cwd, later(EXECUTE, "execute-1-log", "execute-2-log"));
-    expect(r.code).toBe(0);
-    const rows = stepRows(cwd, "build-plan-tasks");
-    expect(rows.at(-1)!.changedTests).toEqual([
-      expect.objectContaining({
-        testName: TEST.name,
-        block: blockHash(textOfTest(cwd), TEST.name),
-        reason: "needs a 3 after all",
-      }),
-    ]);
+    expect(r.code).toBe(11);
+    expect(stepRows(cwd, "build-plan-tasks")).toHaveLength(1);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
   });
 
   it("uses a red the tests step recorded after a code step's change as the baseline", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, grown(body, 1, 0));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     expect(stepRows(cwd, "build-plan-tasks")[0]!.changedTests).toEqual([
       expect.objectContaining({ testName: TEST.name }),
     ]);
@@ -3525,7 +3567,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, addsLines(body("1", "0"), "expect(addRow()).toBeDefined();"));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a check"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     expect(stepRows(cwd, "build-plan-tasks")[0]!.changedTests).toHaveLength(1);
     // A later remediate step puts the test back as the tests step wrote it.
     write(cwd, TEST.file, body("1", "0"));
@@ -3539,11 +3581,11 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(r.json.problem).toMatch(/recorded change|changedTests/);
   });
 
-  it("the refusal of a re-change says the logged reason is already recorded", async () => {
+  it("a repeated BLOCKED reason cannot permit an edit to a legacy recorded change", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, addsLines(body("1", "0"), "expect(addRow()).toBeDefined();"));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "needs a 2"));
-    expect((await run(cwd, EXECUTE)).code).toBe(0);
+    legacyChange(cwd);
     write(
       cwd,
       TEST.file,
@@ -3557,9 +3599,8 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const r = await run(cwd, later(EXECUTE, "execute-1-log", "execute-2-log"));
     expect(r.code).toBe(11);
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
-    expect(r.json.problem).toContain("needs a 2");
-    expect(r.json.problem).toMatch(/already recorded/);
-    expect(r.json.problem).toMatch(/new reason/);
+    expect(r.json.problem).toContain("recorded change");
+    expect(r.json.problem).toContain("git show ");
   });
 
   it("refuses a code step whose BLOCKED-named change removes a line from a planned test, exit 11", async () => {
@@ -3570,11 +3611,9 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const r = await run(cwd, EXECUTE);
     expect(r.code).toBe(11);
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
-    expect(r.json.problem).toMatch(/refuses a BLOCKED-named change that removes a line/);
-    expect(r.json.problem).toMatch(
-      /the engine refuses a BLOCKED-named change that removes a line of a planned test/,
-    );
+    expect(r.json.problem).toContain("recorded planned-test baseline");
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(stepRows(cwd, "build-plan-tasks")).toEqual([]);
   });
 
   /**
@@ -3606,26 +3645,28 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(r.code).toBe(11);
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
     expect(r.json.contradicts).toEqual([
-      { test: TEST.file, name: TEST.name, from: 1, task: 2, takeover: 3 },
+      { test: TEST.file, name: TEST.name, from: 1, task: 1, takeover: 3 },
     ]);
     const plan = planOf(cwd);
     expect(plan).toContain("<!-- bkit:group 3 start -->");
     expect(plan).toContain("- [ ] **TASK 3:** Take over `adds a row` from TASK 1");
-    expect(plan).toContain("  - **DEPENDS ON:** 2");
+    expect(plan).toContain("  - **DEPENDS ON:** 1");
     expect(stepRows(cwd, "build-takeover")).toEqual([
       expect.objectContaining({ task: 3, from: 1, test: TEST.file, name: TEST.name }),
     ]);
-    expect(stepRows(cwd, "build-takeover")[0]!.reason).toBe("rows now start at 0");
+    expect(stepRows(cwd, "build-takeover")[0]!.reason).toContain(
+      "changed the recorded planned test from TASK 1",
+    );
     expect(stepRows(cwd, "build-plan-tasks")).toEqual([]);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
   it("the contradiction's problem says the takeover task rewrites the test and no BLOCKED line keeps it", async () => {
     const r = await contradicting(true).finish();
-    expect(r.json.problem).toContain("owned by an earlier, ticked task (TASK 1)");
-    expect(r.json.problem).toContain("the build added takeover TASK 3");
-    expect(r.json.problem).toContain("put it back as the tests step left it");
-    expect(r.json.problem).toContain("a BLOCKED line does not keep it");
+    expect(r.json.problem).toContain("recorded planned-test baseline");
+    expect(r.json.problem).toContain("The build assigned takeover TASK 3");
+    expect(r.json.problem).toContain("Restore each test's recorded lines");
+    expect(r.json.problem).toContain("rewrite the tests in its tests step");
     expect(r.json.problem).not.toContain("or keep the edit and log");
   });
 
@@ -3636,20 +3677,20 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const again = await finish();
     expect(again.code).toBe(11);
     expect(again.json.contradicts).toEqual([
-      { test: TEST.file, name: TEST.name, from: 1, task: 2, takeover: 3 },
+      { test: TEST.file, name: TEST.name, from: 1, task: 1, takeover: 3 },
     ]);
     expect(planOf(cwd)).toBe(once);
     expect(stepRows(cwd, "build-takeover")).toHaveLength(1);
   });
 
-  it("exit 11 names no contradiction and adds no task while the owning task is open", async () => {
+  it("exit 11 adds a takeover while the owning task is open", async () => {
     const { cwd, finish } = contradicting(false);
     const before = planOf(cwd);
     const r = await finish();
     expect(r.code).toBe(11);
-    expect(r.json.contradicts).toEqual([]);
-    expect(planOf(cwd)).toBe(before);
-    expect(stepRows(cwd, "build-takeover")).toEqual([]);
+    expect(r.json.contradicts).toEqual([expect.objectContaining({ from: 1, takeover: 3 })]);
+    expect(planOf(cwd)).not.toBe(before);
+    expect(stepRows(cwd, "build-takeover")).toHaveLength(1);
   });
 
   it("a mixed refusal names both tests and words the problem for each kind", async () => {
@@ -3682,17 +3723,13 @@ describe("bkit steps finish — the tests step touches only tests, the code step
       { test: TEST.file, name: "counts rows" },
     ]);
     expect(r.json.contradicts).toEqual([
-      { test: TEST.file, name: TEST.name, from: 1, task: 2, takeover: 3 },
+      expect.objectContaining({ test: TEST.file, name: TEST.name, from: 1, takeover: 3 }),
+      expect.objectContaining({ test: TEST.file, name: "counts rows", from: 2, takeover: 4 }),
     ]);
-    expect(r.json.problem).toContain(
-      `\`${TEST.file}\` "${TEST.name}" is owned by an earlier, ticked task`,
-    );
-    expect(r.json.problem).toContain(
-      `\`${TEST.file}\` "counts rows" differs from what the group's tests step recorded at its red`,
-    );
-    expect(r.json.problem).toContain("or keep the edit and log one line per test");
-    expect(r.json.problem).toContain("BLOCKED — TASK {N}: test `src/a.test.ts` `counts rows`");
-    expect(r.json.problem).not.toContain("BLOCKED — TASK {N}: test `src/a.test.ts` `adds a row`");
+    expect(r.json.problem).toContain("Restore each test's recorded lines");
+    expect(r.json.problem).toContain("The build assigned takeover TASK 3, 4");
+    expect(r.json.problem).toContain("git show ");
+    expect(r.json.problem).not.toContain("or keep the edit");
   });
 
   it("a chain of takeovers gives one contradiction, from the latest owner", async () => {
@@ -3739,16 +3776,15 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     const r = await run(cwd, EXECUTE);
     expect(r.code).toBe(11);
     expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
-    expect(r.json.problem).toMatch(/refuses a BLOCKED-named change that removes a line/);
+    expect(r.json.problem).toContain("recorded planned-test baseline");
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
-  it("records the baseline blob on a BLOCKED-named change that only adds lines", async () => {
+  it("preserves the baseline blob in a legacy additive change record", async () => {
     const { cwd, body } = twoTests();
     write(cwd, TEST.file, addsLines(body("1", "0"), "expect(addRow()).toBeDefined();"));
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "an added check"));
-    const r = await run(cwd, EXECUTE);
-    expect(r.code).toBe(0);
+    legacyChange(cwd);
     const [row] = stepRows(cwd, "build-plan-tasks");
     const [record] = row!.changedTests as Array<Record<string, unknown>>;
     expect(typeof record!.blob).toBe("string");
@@ -3935,8 +3971,8 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     appendTo(cwd, "logs/execute-1-log.md", blockedLine("TASK", 1, TEST.name, "the check is wrong"));
     const r = await run(cwd, EXECUTE);
     expect(r.code).toBe(11);
-    expect(r.json.problem).toMatch(/verify reads[^.]*added lines?/);
-    expect(r.json.problem).not.toMatch(/cannot remove or loosen/);
+    expect(r.json.problem).toContain("Restore each test's recorded lines");
+    expect(r.json.problem).toContain("git show ");
   });
 
   it("exit codes list 11 as planned tests touched and 15 as source touched in the tests step", () => {
@@ -3945,6 +3981,313 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(codes[11]).not.toMatch(/red/);
     expect(codes[15]).toMatch(/tests step/);
     expect(codes[15]).toMatch(/TEST FIRST/);
+  });
+
+  it("latest owner follows plan order when an earlier group holds a higher-numbered Decision Pause task", async () => {
+    const { cwd, body } = twoTests();
+    const decisionPlan = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Setup",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:** n/a — docs only",
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:task 5 start -->",
+      "- [x] **TASK 5:** Decision Pause row",
+      "  - **CREATE:** `src/a.ts`: the row",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 5 end -->",
+      "<!-- bkit:group 1 end -->",
+      "<!-- bkit:group 2 start -->",
+      "### GROUP 2: Takeover owner",
+      "<!-- bkit:task 2 start -->",
+      "- [x] **TASK 2:** Later owner",
+      "  - **CREATE:** `src/c.ts`: other",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    write(cwd, "plan.md", decisionPlan);
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    git(cwd, "commit", "-qam", "decision plan");
+    redRow(cwd, {
+      group: 1,
+      tests: [
+        {
+          task: 5,
+          test: TEST.file,
+          testName: TEST.name,
+          state: "red",
+          blob: blobOf(cwd, TEST.file),
+          block: blockHash(textOfTest(cwd), TEST.name),
+        },
+      ],
+    });
+    redRow(cwd, {
+      group: 2,
+      tests: [
+        {
+          task: 2,
+          from: 5,
+          test: TEST.file,
+          testName: TEST.name,
+          state: "taken-over",
+          blob: blobOf(cwd, TEST.file),
+          block: blockHash(textOfTest(cwd), TEST.name),
+        },
+      ],
+    });
+    write(cwd, TEST.file, body("1", "0").replace("    expect(addRow()).toBe(1);\n", ""));
+    const r = await run(cwd, [...REMEDIATE, "--plan=plan.md"]);
+    expect(r.code).toBe(11);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
+    expect(r.json.contradicts).toEqual([
+      { test: TEST.file, name: TEST.name, from: 2, task: null, takeover: 6 },
+    ]);
+    expect(planOf(cwd)).toContain("- [ ] **TASK 6:** Take over `adds a row` from TASK 2");
+  });
+
+  it("a takeover chain switching from suite path to bare name collapses to one takeover from the latest owner", async () => {
+    const { cwd, body } = twoTests();
+    const chainPlan = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Initial row",
+      "  - **CREATE:** `src/a.ts`: the row",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`rows > ${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "<!-- bkit:group 2 start -->",
+      "### GROUP 2: Bare owner",
+      "<!-- bkit:task 2 start -->",
+      "- [x] **TASK 2:** Takeover owner",
+      "  - **CREATE:** `src/c.ts`: other",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    write(cwd, "plan.md", chainPlan);
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    git(cwd, "commit", "-qam", "suite path to bare name plan");
+    redRow(cwd, {
+      group: 1,
+      tests: [
+        {
+          task: 1,
+          test: TEST.file,
+          testName: `rows > ${TEST.name}`,
+          state: "red",
+          blob: blobOf(cwd, TEST.file),
+          block: blockHash(textOfTest(cwd), `rows > ${TEST.name}`),
+        },
+      ],
+    });
+    redRow(cwd, {
+      group: 2,
+      tests: [
+        {
+          task: 2,
+          from: 1,
+          test: TEST.file,
+          testName: TEST.name,
+          state: "taken-over",
+          blob: blobOf(cwd, TEST.file),
+          block: blockHash(textOfTest(cwd), TEST.name),
+        },
+      ],
+    });
+    write(cwd, TEST.file, body("1", "0").replace("    expect(addRow()).toBe(1);\n", ""));
+    const r = await run(cwd, [...REMEDIATE, "--plan=plan.md"]);
+    expect(r.code).toBe(11);
+    expect(r.json.tests).toEqual([{ test: TEST.file, name: TEST.name }]);
+    expect(r.json.contradicts).toEqual([
+      { test: TEST.file, name: TEST.name, from: 2, task: null, takeover: 3 },
+    ]);
+    const once = planOf(cwd);
+    expect(once).toContain("- [ ] **TASK 3:** Take over `adds a row` from TASK 2");
+    expect(once).not.toContain("TASK 4");
+    expect(stepRows(cwd, "build-takeover")).toHaveLength(1);
+
+    const again = await run(cwd, [...REMEDIATE, "--plan=plan.md"]);
+    expect(again.code).toBe(11);
+    expect(again.json.contradicts).toEqual(r.json.contradicts);
+    expect(planOf(cwd)).toBe(once);
+    expect(stepRows(cwd, "build-takeover")).toHaveLength(1);
+  });
+
+  it("code-step refusal rejects a non-SHA recorded blob instead of interpolating it into git show or takeover reason", async () => {
+    const injected = "deadbeef; touch pwned #";
+    const { cwd, body } = twoTests();
+    write(cwd, "plan.md", TWO_GROUP_PLAN);
+    git(cwd, "commit", "-qam", "plan");
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        status: "DONE",
+        at: "2026-11-01T05:00:00Z",
+        parentSha: git(cwd, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        enforced: true,
+        artifacts: ["logs/build-tests-red-1-1.md"],
+        tests: [
+          {
+            task: 1,
+            test: TEST.file,
+            testName: TEST.name,
+            state: "red",
+            blob: injected,
+            block: blockHash(textOfTest(cwd), TEST.name),
+          },
+        ],
+      })}\n`,
+    );
+    write(cwd, TEST.file, body("2", "0"));
+    const r = await run(cwd, [...EXECUTE, "--plan=plan.md"]);
+    expect(r.code).toBe(EXIT_TESTS_TOUCHED);
+    expect(r.json.problem).toContain(
+      "`src/a.test.ts` `adds a row` has no recorded file blob. Read its TASK 1 red record before restoring it.",
+    );
+    expect(r.json.problem).not.toContain(injected);
+    expect(r.json.problem).not.toContain("git show");
+    expect(fs.existsSync(path.join(cwd, "pwned"))).toBe(false);
+    const takeovers = stepRows(cwd, "build-takeover");
+    expect(takeovers).toHaveLength(1);
+    expect(takeovers[0]!.reason).toBe(
+      "build-plan-tasks in group 1 changed the recorded planned test from TASK 1",
+    );
+    expect(String(takeovers[0]!.reason)).not.toContain("at blob");
+    expect(String(takeovers[0]!.reason)).not.toContain(injected);
+    const updatedPlan = planOf(cwd);
+    expect(updatedPlan).toContain("changed the recorded planned test from TASK 1");
+    expect(updatedPlan).not.toContain("at blob");
+    expect(updatedPlan).not.toContain(injected);
+
+    // Non-SHA git revspecs must also be rejected in blobText when deriving an unrecorded block.
+    const revspecRepo = planned();
+    redRow(revspecRepo, {
+      tests: [
+        {
+          task: 1,
+          test: TEST.file,
+          testName: TEST.name,
+          state: "red",
+          blob: `HEAD:${TEST.file}`,
+          block: null,
+        },
+      ],
+    });
+    write(revspecRepo, "src/a.ts", "export const addRow = () => 1;\n");
+    const revspecResult = await run(revspecRepo, [...EXECUTE, "--plan=plan.md"]);
+    expect(revspecResult.code).toBe(EXIT_TESTS_TOUCHED);
+    expect(revspecResult.json.problem).toContain("has no recorded file blob");
+    expect(revspecResult.json.problem).not.toContain(`HEAD:${TEST.file}`);
+    expect(revspecResult.json.problem).not.toContain("git show");
+  });
+
+  it("tests-step refusal rejects a non-SHA recorded blob instead of interpolating it into git show", async () => {
+    const injected = "--output=pwned HEAD";
+    const { cwd, body, args } = testsStepInGroup2();
+    const statusPath = path.join(cwd, STATUS);
+    fs.writeFileSync(
+      statusPath,
+      fs.readFileSync(statusPath, "utf-8").replace(/"blob":"[0-9a-f]+"/, `"blob":"${injected}"`),
+    );
+    write(cwd, TEST.file, body("2", "1"));
+    const head = git(cwd, "rev-parse", "HEAD");
+    const r = await run(cwd, args);
+    expect(r.code).toBe(EXIT_TESTS_TOUCHED);
+    expect(r.json.problem).toContain(
+      "`src/a.test.ts` `adds a row` has no recorded file blob. Read its TASK 1 red record before restoring it.",
+    );
+    expect(r.json.problem).not.toContain(injected);
+    expect(r.json.problem).not.toContain("git show");
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("refuses a bkit.workflows.tasks edit with exit 13 before allocating takeovers or writing plan and status", async () => {
+    const { cwd, body } = twoTests();
+    const capsPkg = (maxTestsPerGroup: number) =>
+      `${JSON.stringify(
+        {
+          name: "x",
+          bkit: {
+            workflows: {
+              tasks: {
+                maxPerGroup: 5,
+                maxTestsPerGroup,
+                maxTestsPerTask: 10,
+                maxTestFilesPerTask: 3,
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`;
+    write(cwd, "plan.md", SHARED_FILE_PLAN);
+    write(cwd, "package.json", capsPkg(1));
+    git(cwd, "add", "plan.md", "package.json");
+    git(cwd, "commit", "-qm", "plan and head task caps");
+    redRow(cwd, {
+      group: 2,
+      tests: [
+        {
+          task: 2,
+          test: TEST.file,
+          testName: "counts rows",
+          state: "red",
+          blob: blobOf(cwd, TEST.file),
+          block: blockHash(textOfTest(cwd), "counts rows"),
+        },
+      ],
+    });
+    const head = git(cwd, "rev-parse", "HEAD");
+    const planBefore = planOf(cwd);
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write(cwd, "package.json", capsPkg(10));
+    write(cwd, TEST.file, body("2", "5"));
+    const r = await run(cwd, [...EXECUTE, "--plan=plan.md"]);
+    expect(r.code).toBe(13);
+    expect(r.json.changed).toContain("tasks.maxTestsPerGroup");
+    expect(planOf(cwd)).toBe(planBefore);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+    expect(stepRows(cwd, "build-takeover")).toEqual([]);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+
+    // Even when package.json was pre-dirty in a shared checkout, takeover allocation reads HEAD caps.
+    write(cwd, TEST.file, body("1", "0"));
+    writeRecord(cwd, newRecord(cwd, "1-x", "feat/1-x"));
+    const sharedStatus = "docs/plans/202611/logs/1-x/status.jsonl";
+    fs.mkdirSync(path.join(cwd, path.dirname(sharedStatus)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, sharedStatus), statusBefore);
+    write(cwd, TEST.file, body("2", "5"));
+    const shared = await run(cwd, [...later(EXECUTE, STATUS, sharedStatus), "--plan=plan.md"]);
+    expect(shared.code).toBe(1);
+    expect(shared.err).toContain("takeover allocation conflict");
+    expect(planOf(cwd)).toBe(planBefore);
+    expect(fs.readFileSync(path.join(cwd, sharedStatus), "utf-8")).toBe(statusBefore);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 });
 

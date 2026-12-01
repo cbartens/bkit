@@ -133,7 +133,7 @@ function buildPublish(raw) {
     };
 }
 /** `bkit.workflows.tasks` read key by key; a missing or invalid key takes its default. */
-function taskCaps(raw) {
+export function taskCaps(raw) {
     const set = record(raw);
     const caps = { ...CONFIG_DEFAULTS.tasks };
     for (const k of TASK_CAP_KEYS)

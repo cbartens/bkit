@@ -39,7 +39,7 @@ import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
-import { CONFIG_DEFAULTS, readBkitConfig, type TaskCaps } from "../../shared/settings.js";
+import { CONFIG_DEFAULTS, readBkitConfig, taskCaps, type TaskCaps } from "../../shared/settings.js";
 import {
   FILE_FLAG,
   GROUP_FLAG,
@@ -58,10 +58,12 @@ import {
   isEngineAppendedGroupTitle,
   parsePlanBlocks,
   reuseInventory,
+  spansOf,
   spanValue,
   supersessionInventory,
   type PlanTaskBlock,
 } from "./plan-blocks.js";
+import { decisionFileHeader, decisionItems, type ReadText } from "./open-decision.js";
 import { writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
 import {
@@ -456,7 +458,7 @@ export interface TouchedTest {
   name: string;
 }
 
-/** A changed planned test, with what `finish` records when a BLOCKED line lets it through. */
+/** A changed planned test with its recorded baseline and any retained change history. */
 export interface TouchedDetail extends TouchedTest {
   task: number;
   /** The test's current block hash; null when no line names it. */
@@ -483,24 +485,349 @@ export interface LockBaseline extends RedTest {
   origin: string | null;
 }
 
+/** Context needed to check whether a retained `changedTests` entry was approved by the owner. */
+export interface LockApprovalContext {
+  top: string;
+  statusFile: string;
+  workflow: string;
+  planText?: string;
+  planFile?: string;
+}
+
+const ACCEPTED_DECISION = /^Accept(?: \(assumed\))?(?:$|[ \t]+—)/;
+
+const ITEM_BODY_STOP =
+  /^\s*(?:`{3,}|~{3,}|[A-Z]\)[ \t]+|(?:Options|Recommended|Default if unanswered|Decision|Fix task|Rejected|Deferred):[ \t]*)/;
+
+const TEST_FILE_SPAN = /(?:^|\/)(?:__tests__\/|test_)|(?:\.(?:test|spec)|_test)\.[^/\s]+$|\.bats$/i;
+
+function strippedTaskTitle(title: string, withSingleSpan = false): string | null {
+  const pattern = withSingleSpan
+    ? new RegExp(String.raw`^\s*Task\s+\d+\s*\(?${CODE_SPAN}\)?\s*(?:[—–:-]\s*|\s+)(.+?)\s*$`, "i")
+    : /^\s*Task\s+\d+\s*(?:[—–:-]\s*|\s+)(.+?)\s*$/i;
+  const m = pattern.exec(title);
+  const candidate = (withSingleSpan ? m?.[2] : m?.[1])?.trim() ?? "";
+  return candidate === "" ? null : candidate;
+}
+
+function changedTestItemMatches(
+  title: string,
+  itemText: string,
+  task: number,
+  test: string,
+  testName: string,
+): boolean {
+  if (test.trim() === "" || testName.trim() === "") return false;
+  const proseLines: string[] = [];
+  for (const line of itemText.split(/\r?\n/)) {
+    if (ITEM_BODY_STOP.test(line)) break;
+    proseLines.push(line);
+  }
+  const proseText = proseLines.join("\n");
+  const taskMatch = /\bTask\s+(\d+)\b/i.exec(title) ?? /\bTask\s+(\d+)\b/i.exec(proseText);
+  if (taskMatch === null || Number(taskMatch[1]) !== task) return false;
+
+  const normTest = path.posix.normalize(test);
+  const titleSpans = spansOf(title).filter((s) => s !== "");
+  if (titleSpans.length >= 2) {
+    const s0 = titleSpans[0]!;
+    const s1 = titleSpans[1]!;
+    return (
+      (path.posix.normalize(s0) === normTest && sameTestName(s1, testName)) ||
+      (sameTestName(s0, testName) && path.posix.normalize(s1) === normTest)
+    );
+  }
+
+  const headPrefix = /^\*\*Q\d+ — .+?:\*\*[ \t]*/.exec(proseText);
+  const bodyProse = headPrefix === null ? proseText : proseText.slice(headPrefix[0].length);
+  const bodySpans = spansOf(bodyProse).filter((s) => s !== "");
+
+  if (titleSpans.length === 1) {
+    const only = titleSpans[0]!;
+    if (sameTestName(only, testName)) {
+      const otherSpans = bodySpans.filter((s) => !sameTestName(s, testName));
+      return (
+        otherSpans.some((s) => path.posix.normalize(s) === normTest) &&
+        !otherSpans.some((s) => TEST_FILE_SPAN.test(s) && path.posix.normalize(s) !== normTest)
+      );
+    }
+    if (path.posix.normalize(only) === normTest) {
+      if (bodySpans.some((s) => TEST_FILE_SPAN.test(s) && path.posix.normalize(s) !== normTest))
+        return false;
+      const proseName = strippedTaskTitle(title, true);
+      return (
+        (proseName !== null && sameTestName(proseName, testName)) ||
+        bodySpans.some((s) => path.posix.normalize(s) !== normTest && sameTestName(s, testName))
+      );
+    }
+    return false;
+  }
+
+  if (bodySpans.length >= 2) {
+    const b0 = bodySpans[0]!;
+    const b1 = bodySpans[1]!;
+    if (
+      (path.posix.normalize(b0) === normTest && sameTestName(b1, testName)) ||
+      (sameTestName(b0, testName) && path.posix.normalize(b1) === normTest)
+    ) {
+      const rest = bodySpans.slice(2);
+      return !rest.some((s) => TEST_FILE_SPAN.test(s) && path.posix.normalize(s) !== normTest);
+    }
+  }
+
+  const proseName = strippedTaskTitle(title);
+  if (proseName === null || !sameTestName(proseName, testName)) return false;
+  const otherSpans = bodySpans.filter((s) => !sameTestName(s, testName));
+  return (
+    otherSpans.some((s) => path.posix.normalize(s) === normTest) &&
+    !otherSpans.some((s) => TEST_FILE_SPAN.test(s) && path.posix.normalize(s) !== normTest)
+  );
+}
+
+function decisionCommitAllowed(top: string, rel: string, statusRel: string): boolean {
+  const lastSha = git(top, ["log", "-n", "1", "--format=%H", "HEAD", "--", rel]);
+  if (lastSha === null || !isGitObjectSha(lastSha)) return false;
+  const blame = git(top, ["blame", "--porcelain", "HEAD", "--", rel]);
+  if (blame === null) return false;
+  const shas = new Set<string>([
+    lastSha,
+    ...[...blame.matchAll(/^([0-9a-f]{40,64}) \d+ \d+/gm)].map((m) => m[1]!),
+  ]);
+  if ([...shas].some((s) => /^0+$/.test(s))) return false;
+  for (const sha of shas) {
+    const files = (git(top, ["show", "--name-only", "--format=", sha]) ?? "")
+      .split("\n")
+      .filter(Boolean);
+    if (!files.includes(statusRel)) continue;
+    const afterRes = runGit(top, ["show", `${sha}:${statusRel}`]);
+    if (!afterRes.ok) return false;
+    const parentRes = runGit(top, ["rev-parse", "--verify", `${sha}^`]);
+    const beforeRes = parentRes.ok
+      ? runGit(top, ["show", `${parentRes.stdout}:${statusRel}`])
+      : null;
+    const beforeText = beforeRes !== null && beforeRes.ok ? beforeRes.stdout : "";
+    if (!afterRes.stdout.startsWith(beforeText)) return false;
+    const addedLines = afterRes.stdout
+      .slice(beforeText.length)
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== "");
+    if (addedLines.length === 0) continue;
+    const addedRows: Array<Record<string, unknown>> = [];
+    for (const line of addedLines) {
+      const parsed = parseJson(line);
+      if (!parsed.ok || typeof parsed.value !== "object" || parsed.value === null) return false;
+      addedRows.push(parsed.value as Record<string, unknown>);
+    }
+    const lastRow = addedRows.at(-1);
+    if (
+      lastRow !== undefined &&
+      lastRow.type === "step-done" &&
+      CODE_STEPS.has(String(lastRow.step))
+    )
+      return false;
+  }
+  return true;
+}
+
+function decisionApprovalRowIndex(
+  rows: Array<Record<string, unknown>>,
+  workflow: string,
+  decisionFileName: string,
+  questionNumber: number,
+): number {
+  const decisionStep = `${workflow}-decision`;
+  let firstCountsIdx = -1;
+  let stepIdx = -1;
+  let answerIdx = -1;
+  for (const [i, r] of rows.entries()) {
+    if (r.workflow !== undefined && r.workflow !== workflow) continue;
+    if (
+      r.type === "decision-counts" &&
+      typeof r.file === "string" &&
+      path.basename(r.file) === decisionFileName &&
+      firstCountsIdx < 0
+    ) {
+      firstCountsIdx = i;
+    } else if (
+      r.type === "decision-answer" &&
+      typeof r.file === "string" &&
+      path.basename(r.file) === decisionFileName &&
+      (r.q === undefined || Number(r.q) === questionNumber) &&
+      r.rejected !== true &&
+      answerIdx < 0
+    ) {
+      answerIdx = i;
+    } else if (
+      r.type === "step-done" &&
+      r.step === decisionStep &&
+      Array.isArray(r.artifacts) &&
+      r.artifacts.some((a) => typeof a === "string" && path.basename(a) === decisionFileName)
+    ) {
+      stepIdx = i;
+    }
+  }
+  if (stepIdx >= 0) return stepIdx;
+  if (firstCountsIdx >= 0) return firstCountsIdx;
+  return answerIdx;
+}
+
+function buildChangedTestApprovals(
+  rows: Array<Record<string, unknown>>,
+  approval: LockApprovalContext | undefined,
+): (
+  task: number,
+  test: string,
+  testName: string,
+  rowRun: number,
+  changedRowIndex: number,
+) => boolean {
+  if (approval === undefined) return () => false;
+  const statusAbs = path.resolve(approval.top, approval.statusFile);
+  const logDir = path.dirname(statusAbs);
+  const logDirRel = repoRel(approval.top, approval.top, logDir);
+  const statusRel = repoRel(approval.top, approval.top, statusAbs);
+  const startedCount = rows.filter(
+    (r) =>
+      r.type === "workflow-started" &&
+      (r.workflow === undefined || r.workflow === approval.workflow),
+  ).length;
+  const currentRun = startedCount > 0 ? startedCount : 1;
+  const decisionPattern = new RegExp(
+    `^${escapeRegExp(approval.workflow)}-decision-([1-9][0-9]*)-([0-9]+)\\.md$`,
+  );
+  const headCache = new Map<string, string | null>();
+  const readHead = (normRel: string): string | null => {
+    if (!headCache.has(normRel)) {
+      const shown = runGit(approval.top, ["show", `HEAD:${normRel}`]);
+      headCache.set(normRel, shown.ok ? shown.stdout : null);
+    }
+    return headCache.get(normRel)!;
+  };
+  const read: ReadText = (relPath) => {
+    const norm = path.posix.normalize(relPath.split(path.sep).join("/"));
+    if (norm === statusRel) {
+      return fs.existsSync(statusAbs) ? fs.readFileSync(statusAbs, "utf-8") : null;
+    }
+    return readHead(norm);
+  };
+  const decisionApprovedItems: Array<{
+    run: number;
+    rowIndex: number;
+    title: string;
+    text: string;
+  }> = [];
+  if (!logDirRel.startsWith("../") && !path.isAbsolute(logDirRel)) {
+    const treeSpec = logDirRel === "" ? "HEAD" : `HEAD:${logDirRel}`;
+    const tree = runGit(approval.top, ["ls-tree", "--name-only", treeSpec]);
+    if (tree.ok) {
+      const files = tree.stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((f) => {
+          const m = decisionPattern.exec(f);
+          return m === null ? null : { f, run: Number(m[1]), seq: Number(m[2]) };
+        })
+        .filter(
+          (x): x is { f: string; run: number; seq: number } =>
+            x !== null && x.run >= 1 && x.run <= currentRun,
+        )
+        .sort((a, b) => a.run - b.run || a.seq - b.seq);
+      for (const { f, run } of files) {
+        const rel = logDirRel === "" ? f : `${logDirRel}/${f}`;
+        if (!decisionCommitAllowed(approval.top, rel, statusRel)) continue;
+        if (decisionFileHeader(read, rel).Question !== "CHANGED_TESTS") continue;
+        for (const item of decisionItems(read, rel)) {
+          if (item.rejected || item.decision === null || !ACCEPTED_DECISION.test(item.decision))
+            continue;
+          const rowIndex = decisionApprovalRowIndex(rows, approval.workflow, f, item.n);
+          if (rowIndex < 0) continue;
+          decisionApprovedItems.push({
+            run,
+            rowIndex,
+            title: item.title,
+            text: item.text,
+          });
+        }
+      }
+    }
+  }
+  const exceptionApproved: Array<{ task: number; test: string; name: string }> = [];
+  const candidatePlanFile =
+    approval.planFile ??
+    (fs.existsSync(runPlanPath(statusAbs)) ? runPlanPath(statusAbs) : undefined);
+  const planText =
+    approval.planText ??
+    (candidatePlanFile !== undefined && fs.existsSync(candidatePlanFile)
+      ? fs.readFileSync(candidatePlanFile, "utf-8")
+      : undefined);
+  if (
+    planText !== undefined &&
+    candidatePlanFile !== undefined &&
+    fs.existsSync(candidatePlanFile)
+  ) {
+    const planRel = repoRel(approval.top, approval.top, candidatePlanFile);
+    for (const s of readTestFirst(planText)) {
+      if (s.kind !== "test" || s.exception === undefined) continue;
+      if (exceptionRefusal(approval.top, planRel, s.exception.lines, statusRel) !== null) continue;
+      for (const t of s.exception.tests) {
+        exceptionApproved.push({ task: s.task, test: path.posix.normalize(t.test), name: t.name });
+      }
+    }
+  }
+  return (task, test, testName, rowRun, changedRowIndex) => {
+    const norm = path.posix.normalize(test);
+    if (
+      exceptionApproved.some(
+        (e) => e.task === task && e.test === norm && sameTestName(e.name, testName),
+      )
+    )
+      return true;
+    return decisionApprovedItems.some(
+      (it) =>
+        it.run >= rowRun &&
+        it.run <= currentRun &&
+        it.rowIndex > changedRowIndex &&
+        changedTestItemMatches(it.title, it.text, task, norm, testName),
+    );
+  };
+}
+
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
  * entry (a proven red is never replaced by an unproven result for the same lines) and every
- * `changedTests` record of a code step; the latest per key wins. `planned` (the plan-named key
- * set) limits the keys; null keeps them all.
+ * approved `changedTests` record of a code step; the latest per key wins. `planned` (the
+ * plan-named key set) limits the keys; null keeps them all.
  */
 export function lockBaselines(
   rows: Array<Record<string, unknown>>,
   planned: Set<string> | null,
+  approval?: LockApprovalContext,
 ): Map<string, LockBaseline> {
   const out = new Map<string, LockBaseline>();
   /** The newest blob any red recorded per test file (a later tests step's additions included). */
   const newestBlob = new Map<string, string>();
-  for (const row of rows) {
+  let startedRuns = 0;
+  let approvedChange:
+    | ((
+        task: number,
+        test: string,
+        testName: string,
+        rowRun: number,
+        changedRowIndex: number,
+      ) => boolean)
+    | undefined;
+  for (const [rowIndex, row] of rows.entries()) {
+    if (
+      row.type === "workflow-started" &&
+      (approval === undefined || row.workflow === undefined || row.workflow === approval.workflow)
+    ) {
+      startedRuns += 1;
+      continue;
+    }
     if (row.type !== "step-done") continue;
     if (row.step === RED_STEP && typeof row.group === "number") {
       for (const t of redTestsOf(row)) {
-        if (t.blob !== null) newestBlob.set(t.test, t.blob);
+        if (isGitObjectSha(t.blob)) newestBlob.set(t.test, t.blob);
         const key = redKey(t.task, t.test, t.testName);
         if (planned !== null && !planned.has(key)) continue;
         const earlier = out.get(key);
@@ -535,10 +862,14 @@ export function lockBaselines(
       }
     }
     if (CODE_STEPS.has(String(row.step)) && Array.isArray(row.changedTests)) {
+      const rowRun = startedRuns > 0 ? startedRuns : 1;
+      approvedChange ??= buildChangedTestApprovals(rows, approval);
       for (const c of row.changedTests as Array<Record<string, unknown>>) {
-        if (typeof c.task !== "number" || typeof c.test !== "string") continue;
-        if (typeof c.testName !== "string") continue;
+        if (typeof c.task !== "number" || typeof c.test !== "string" || c.test.trim() === "")
+          continue;
+        if (typeof c.testName !== "string" || c.testName.trim() === "") continue;
         if (typeof c.reason !== "string" || c.reason === "") continue;
+        if (!approvedChange(c.task, c.test, c.testName, rowRun, rowIndex)) continue;
         const key = redKey(c.task, c.test, c.testName);
         if (planned !== null && !planned.has(key)) continue;
         const earlier = out.get(key);
@@ -612,6 +943,7 @@ export function touchedTests(
   file: string,
   workflow: string,
   plan?: string,
+  planFile?: string,
 ): Array<TouchedDetail & { reasons: string[] }> {
   const touched: Array<TouchedDetail & { reasons: string[] }> = [];
   const texts = new Map<string, string | null>();
@@ -622,7 +954,18 @@ export function touchedTests(
     }
     return texts.get(test)!;
   };
-  for (const t of lockBaselines(workflowRows(file, workflow), plannedKeys(plan)).values()) {
+  const statusAbs = path.isAbsolute(file)
+    ? file
+    : fs.existsSync(path.join(top, file))
+      ? path.join(top, file)
+      : path.resolve(file);
+  for (const t of lockBaselines(workflowRows(statusAbs, workflow), plannedKeys(plan), {
+    top,
+    statusFile: statusAbs,
+    workflow,
+    planText: plan,
+    planFile,
+  }).values()) {
     const now = blockHash(textOf(t.test), t.testName);
     const hit = (wholeFile: boolean) =>
       touched.push({
@@ -670,9 +1013,13 @@ export function baselineDiff(
   return { additive: d.removed === 0, diff: d.text };
 }
 
-/** The text a recorded blob holds, untrimmed; null when the object store lacks it. */
+/** Strict Git object hash: 40-hex SHA-1 or 64-hex SHA-256. */
+export const isGitObjectSha = (blob: string | null | undefined): blob is string =>
+  typeof blob === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(blob);
+
+/** The text a recorded blob holds, untrimmed; null when it is not a SHA or the object store lacks it. */
 function blobText(top: string, blob: string | null): string | null {
-  if (blob === null) return null;
+  if (!isGitObjectSha(blob)) return null;
   const res = spawnSync("git", ["cat-file", "-p", blob], { cwd: top, encoding: "utf-8" });
   return res.status === 0 ? res.stdout : null;
 }
@@ -1068,8 +1415,18 @@ export type TestFirst =
 export const TEST_FIRST = "**TEST FIRST:**";
 export const TEST_EXCEPTION = "**TEST EXCEPTION:**";
 
-/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in. */
-export const planCaps = (cwd: string): TaskCaps => readBkitConfig(toplevel(cwd)).tasks;
+const asObject = (v: unknown): Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
+export function planCaps(cwd: string, side: "work" | "head" = "work"): TaskCaps {
+  const top = toplevel(cwd);
+  if (side === "work") return readBkitConfig(top).tasks;
+  if (!runGit(top, ["cat-file", "-e", "HEAD:package.json"]).ok) return { ...CONFIG_DEFAULTS.tasks };
+  const parsed = parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout);
+  const workflows = parsed.ok ? asObject(asObject(parsed.value).bkit).workflows : undefined;
+  return taskCaps(asObject(workflows).tasks);
+}
 
 /** `ledgers check` on the plan text as plan-check problems: the line absent or unfilled, or each key with no row. */
 function ledgerRowProblems(root: string, text: string): PlanProblem[] {
@@ -1902,7 +2259,7 @@ interface Unproven {
   detail: string;
 }
 
-/** A planned test a code step changed under a BLOCKED line: the owner answers it at the end of the build. */
+/** A planned-test change retained from an earlier code-step record. */
 interface Changed {
   task: number;
   test: string;
@@ -1993,31 +2350,10 @@ interface PassesLine extends PlannedTest {
   reason: string;
 }
 
-/** A ``BLOCKED — {TASK N|Gap N}: test `{file}` `{name}` — {why}`` line of a code step's log. */
-export interface BlockedTest extends PlannedTest {
-  reason: string;
-  /** The task a `TASK N` line names; null for a `Gap N` line. */
-  task: number | null;
-}
-
-const BLOCKED_LINE = new RegExp(
-  String.raw`^BLOCKED\s*[—–-]+\s*(TASK|Gap)\s+(\d+):\s*test\s+${CODE_SPAN}\s+${CODE_SPAN}\s*[—–-]+\s*(.+)$`,
-  "gm",
-);
 const PASSES_LINE = new RegExp(
   String.raw`^PASSES\s*[—–-]+\s*TASK\s+(\d+):\s*${CODE_SPAN}\s+${CODE_SPAN}\s*:\s*(.+)$`,
   "gm",
 );
-
-/** Every BLOCKED line of a code step's log that names a planned test, with its reason. */
-export function blockedTests(log: string): BlockedTest[] {
-  return [...log.matchAll(BLOCKED_LINE)].map((m) => ({
-    test: spanValue(m[3]!).trim(),
-    name: spanValue(m[4]!).trim(),
-    reason: m[5]!.trim(),
-    task: m[1] === "TASK" ? Number(m[2]) : null,
-  }));
-}
 
 /** Every PASSES line of a tests step's log: the tests the writer saw passing and vouches for. */
 function passesLines(log: string): PassesLine[] {
@@ -2187,9 +2523,7 @@ function writeAuditReport(
     );
   if (o.changed.length > 0) out.push("", "## Changed by a code step", "");
   for (const c of o.changed) {
-    out.push(
-      `- Task ${c.task} \`${c.test}\` "${c.name}" — a code step changed it under a BLOCKED line: ${c.reason}; the owner answers it at the end of the build`,
-    );
+    out.push(`- Task ${c.task} \`${c.test}\` "${c.name}" — recorded code-step change: ${c.reason}`);
     if (c.diff !== null) {
       const fence = fenceFor(c.diff);
       out.push("", `  ${fence}diff`, ...c.diff.split("\n").map((l) => `  ${l}`), `  ${fence}`, "");
@@ -2761,7 +3095,13 @@ export const testsCommand: CommandSpec = {
         // retry, a handover or a task added to the group runs only what is left, and an edit
         // to another test of the same file costs no proof. A test whose lines could not be
         // found, and rows from before per-test locking, stand while the whole file is unchanged.
-        const proven = lockBaselines(workflowRows(status, workflow), null);
+        const proven = lockBaselines(workflowRows(status, workflow), null, {
+          top,
+          statusFile: status,
+          workflow,
+          planText,
+          planFile: plan === undefined ? undefined : path.resolve(ctx.cwd, plan),
+        });
         const textOf = (test: string) => {
           const abs = path.join(top, test);
           return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
@@ -3036,7 +3376,7 @@ export const testsCommand: CommandSpec = {
         unproven:
           "[{task, test, name, detail}]: tests with no proven red (no build-tests-red row, or a state other than red, red-not-loaded, updated or passed-accepted) and no honoured TEST EXCEPTION; never a gap — the owner answers them once, at the end of the build",
         changed:
-          "[{task, test, name, reason, diff, additive}]: plan-named tests (every group) a code step changed under a BLOCKED line naming them (the step's changedTests record), with the diff of the test's own lines since its baseline and whether it only adds lines; never a gap — the owner answers them once, at the end of the build",
+          "[{task, test, name, reason, diff, additive}]: retained changedTests records from earlier code steps, with each test's own-line diff and whether it only adds lines; advisory evidence",
         takenOver:
           "[{task, from, test, name, state, diff, additive}]: planned tests a later task took over (a red entry with from); diff / additive compare the test's own lines at the earlier owner's red with the file now (null when a side cannot be read); never a gap, never unproven",
         updated:
@@ -3072,8 +3412,21 @@ export const testsCommand: CommandSpec = {
           (resolveGate(top, [BKIT_TEST_FILE_SCRIPT]) === null
             ? `\`${BKIT_TEST_FILE_SCRIPT}\` is not declared in package.json`
             : undefined);
+        const statusPath = statusFile(ctx);
+        const planAbs = plan === undefined ? undefined : path.resolve(ctx.cwd, plan);
+        const approval: LockApprovalContext = {
+          top,
+          statusFile: statusPath,
+          workflow,
+          planText,
+          planFile: planAbs,
+        };
         const changed: Changed[] = [
-          ...lockBaselines(workflowRows(statusFile(ctx), workflow), plannedKeys(planText)).values(),
+          ...lockBaselines(
+            workflowRows(statusPath, workflow),
+            plannedKeys(planText),
+            approval,
+          ).values(),
         ]
           .filter((b) => b.fromChange && b.reasons.length > 0)
           .map((b) => ({
@@ -3117,7 +3470,12 @@ export const testsCommand: CommandSpec = {
           return refusal === undefined ? EXIT.OK : EXIT.NO;
         }
 
-        const reds = redEntries(statusFile(ctx), workflow);
+        const reds = redEntries(statusPath, workflow);
+        const drifted = new Set(
+          touchedTests(top, statusPath, workflow, planText, planAbs).map((c) =>
+            redKey(c.task, c.test, c.name),
+          ),
+        );
         const groupOf = (task: number) => parsed.tasks.find((b) => b.task === task)?.group;
         const landed: Landed[] = [];
         const unproven: Unproven[] = [];
@@ -3218,12 +3576,21 @@ export const testsCommand: CommandSpec = {
                 clearing.cleared.push(`the red for \`${t.test}\` "${t.name}"`);
               else unproven.push({ task: s.task, test: t.test, name: t.name, detail });
             };
-            const red = reds.get(redKey(s.task, t.test, t.name));
+            const key = redKey(s.task, t.test, t.name);
+            const red = reds.get(key);
             if (red === undefined)
               noRed(
                 `no tests step recorded a red for it (\`bkit tests red --group=${groupOf(s.task) ?? "N"}\`)`,
               );
-            else if (red.state === "passed-accepted") {
+            else if (
+              (red.state === "passed-accepted" || RED_PROVEN.has(red.state)) &&
+              drifted.has(key)
+            ) {
+              row.red = "changed";
+              noRed(
+                "the test's lines changed after its recorded red without an approved takeover, CHANGED_TESTS decision or TEST EXCEPTION",
+              );
+            } else if (red.state === "passed-accepted") {
               row.red = red.state;
               landed.push({ task: s.task, test: t.test, name: t.name, reason: red.reason ?? "" });
             } else if (RED_PROVEN.has(red.state)) {

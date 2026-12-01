@@ -933,6 +933,252 @@ describe("bkit tasks takeover", () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it("a refusal batch opens one fresh takeover group when the last group is at the task cap", () => {
+    setup();
+    for (let i = 0; i < 5; i++) takeover(`old case ${i}`);
+    const before = parsePlanBlocks(plan());
+    expect(before.tasks.filter((t) => t.group === 3)).toHaveLength(5);
+    const allocated = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      ["batch first", "batch second"].map((name) => ({
+        test: TEST,
+        name,
+        from: 1,
+        task: 2,
+        reason: "new row contract",
+      })),
+      () => {},
+    );
+    const after = parsePlanBlocks(plan());
+    expect(allocated.map((n) => after.tasks.find((t) => t.task === n)?.group)).toEqual([4, 4]);
+    expect(after.tasks.filter((t) => t.group === 3)).toHaveLength(5);
+    expect(checkPlanText(plan()).problems).toEqual([]);
+  });
+
+  it("a refusal batch opens one fresh takeover group when the last group is at the test cap", () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } } }),
+    );
+    takeover("old case");
+    const text = plan()
+      .replace(
+        `    - \`${TEST}\` \`old case\` fails until`,
+        `    - \`${TEST}\` \`old extra\` fails on old behavior\n    - \`${TEST}\` \`old case\` fails until`,
+      )
+      .replace(
+        "## Implementation Tasks",
+        `| old extra | Unit | \`${TEST}\` | 3 |\n\n## Implementation Tasks`,
+      );
+    fs.writeFileSync(path.join(cwd, "plan.md"), text);
+    const allocated = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      ["batch first", "batch second"].map((name) => ({
+        test: TEST,
+        name,
+        from: 1,
+        task: 2,
+        reason: "new row contract",
+      })),
+      () => {},
+    );
+    const after = parsePlanBlocks(plan());
+    expect(allocated.map((n) => after.tasks.find((t) => t.task === n)?.group)).toEqual([4, 4]);
+  });
+
+  it("pending takeovers recognizes a red recorded under the same key in another group", async () => {
+    setup();
+    takeover("adds a row");
+    recordRed(2, 3, "adds a row");
+    expect((await pending()).json.pending).toBeNull();
+  });
+
+  it("a takeover reuses an open later task whose TEST FIRST already names the test", () => {
+    setup();
+    expect(takeover("counts rows")).toEqual([3]);
+    const purePlan = plan();
+    expect(purePlan).toContain("- [ ] **TASK 3:** Take over `counts rows` from TASK 1");
+    expect(rows()).toEqual([expect.objectContaining({ task: 3, test: TEST, name: "counts rows" })]);
+    expect(takeover("counts rows")).toEqual([3]);
+    expect(plan()).toBe(purePlan);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("a conflicting takeover allocation preserves the plan and status", () => {
+    setup();
+    const regularText = PLAN.replace(
+      "## Tail",
+      [...group(3, testTask(3, "later case", " ")), "", "## Tail"].join("\n"),
+    ).replace(
+      "## Implementation Tasks",
+      `| later case | Unit | \`${TEST}\` | 3 |\n\n## Implementation Tasks`,
+    );
+    fs.writeFileSync(path.join(cwd, "plan.md"), regularText);
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    const nonConflicting = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      ["fresh case", "counts rows", "later case"].map((name) => ({
+        test: TEST,
+        name,
+        from: 1,
+        task: 1,
+        reason: "new row contract",
+      })),
+      () => {},
+    );
+    expect(nonConflicting).toEqual([4, 5, 6]);
+
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+    );
+    fs.writeFileSync(path.join(cwd, "plan.md"), PLAN);
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    expect(takeover("alpha")).toEqual([3]);
+    expect(takeover("beta")).toEqual([4]);
+    const beforePlan = plan();
+    const beforeStatus = read(path.join(cwd, STATUS));
+    const allocate = () =>
+      addTakeoverTasks(
+        cwd,
+        path.join(cwd, "plan.md"),
+        path.join(cwd, STATUS),
+        ["alpha", "beta", "gamma"].map((name) => ({
+          test: TEST,
+          name,
+          from: 1,
+          task: 1,
+          reason: "new row contract",
+        })),
+        () => {},
+      );
+    expect(allocate).toThrow(/takeover allocation conflict/);
+    expect(plan()).toBe(beforePlan);
+    expect(read(path.join(cwd, STATUS))).toBe(beforeStatus);
+  });
+
+  it("packs a refusal larger than the task cap and records every test exactly once", () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        bkit: {
+          workflows: {
+            tasks: {
+              maxPerGroup: 3,
+              maxTestsPerGroup: 6,
+              maxTestsPerTask: 2,
+              maxTestFilesPerTask: 1,
+            },
+          },
+        },
+      }),
+    );
+    const entries = Array.from({ length: 6 }, (_, i) => ({
+      test: TEST,
+      name: `batch case ${i}`,
+      from: 1,
+      task: 2,
+      reason: "new contract",
+    }));
+    const allocate = () =>
+      addTakeoverTasks(cwd, path.join(cwd, "plan.md"), path.join(cwd, STATUS), entries, () => {});
+    const assigned = allocate();
+    expect(new Set(assigned).size).toBe(3);
+    const tasks = parsePlanBlocks(plan()).tasks.filter((t) => assigned.includes(t.task));
+    expect(tasks.map((t) => t.group)).toEqual([3, 3, 3]);
+    expect(tasks.map((t) => t.testFirst?.tests.length)).toEqual([2, 2, 2]);
+    expect(rows()).toHaveLength(6);
+    const once = plan();
+    expect(allocate()).toEqual(assigned);
+    expect(plan()).toBe(once);
+    expect(rows()).toHaveLength(6);
+    expect(checkPlanText(plan()).problems).toEqual([]);
+  });
+
+  it("packs a feasible mixed-file refusal after reconsidering an earlier task", () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        bkit: {
+          workflows: {
+            tasks: {
+              maxPerGroup: 2,
+              maxTestsPerGroup: 6,
+              maxTestsPerTask: 3,
+              maxTestFilesPerTask: 2,
+            },
+          },
+        },
+      }),
+    );
+    const entries = ["a", "b", "c", "c", "d", "d"].map((file, index) => ({
+      test: `src/${file}.test.ts`,
+      name: `mixed case ${index}`,
+      from: 1,
+      task: 2,
+      reason: "new contract",
+    }));
+    const allocate = () =>
+      addTakeoverTasks(cwd, path.join(cwd, "plan.md"), path.join(cwd, STATUS), entries, () => {});
+    const assigned = allocate();
+    const tasks = parsePlanBlocks(plan()).tasks.filter((task) => assigned.includes(task.task));
+    expect(tasks).toHaveLength(2);
+    expect(tasks.map((task) => task.group)).toEqual([3, 3]);
+    expect(tasks.map((task) => task.testFirst?.tests.length)).toEqual([3, 3]);
+    for (const task of tasks) {
+      expect(new Set(task.testFirst?.tests.map((test) => test.test)).size).toBeLessThanOrEqual(2);
+    }
+    expect(rows()).toHaveLength(6);
+    const once = plan();
+    expect(allocate()).toEqual(assigned);
+    expect(plan()).toBe(once);
+    expect(rows()).toHaveLength(6);
+    expect(checkPlanText(plan()).problems).toEqual([]);
+  });
+
+  it("an oversized refusal leaves the plan and status byte-identical", () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        bkit: { workflows: { tasks: { maxTestsPerGroup: 2 } } },
+      }),
+    );
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    const before = plan();
+    expect(() =>
+      addTakeoverTasks(
+        cwd,
+        path.join(cwd, "plan.md"),
+        path.join(cwd, STATUS),
+        ["one", "two", "three"].map((name) => ({
+          test: TEST,
+          name,
+          from: 1,
+          task: 2,
+          reason: "new contract",
+        })),
+        () => {},
+      ),
+    ).toThrow(/takeover allocation conflict/);
+    expect(plan()).toBe(before);
+    expect(read(path.join(cwd, STATUS))).toBe("");
+  });
+
   /** The tests step's red row for the takeover task, as `steps finish` records it. */
   const recordRed = (group: number, task: number, name: string) =>
     fs.appendFileSync(
@@ -987,10 +1233,10 @@ describe("bkit tasks takeover", () => {
   it("addTakeoverTasks puts a second contradiction into the same pending group", () => {
     setup();
     expect(takeover("adds a row")).toEqual([3]);
-    expect(takeover("counts rows", null)).toEqual([4]);
+    expect(takeover("fresh rows", null)).toEqual([4]);
     const text = plan();
     expect(text).not.toContain("<!-- bkit:group 4 start -->");
-    expect(text).toContain("- [ ] **TASK 4:** Take over `counts rows` from TASK 1");
+    expect(text).toContain("- [ ] **TASK 4:** Take over `fresh rows` from TASK 1");
     expect(checkPlanText(text).problems).toEqual([]);
   });
 
@@ -1041,6 +1287,524 @@ describe("bkit tasks takeover", () => {
       })}\n`,
     );
     expect((await pending()).json).toEqual({ plan: "plan.md", pending: null });
+  });
+
+  it("a refusal whose changing task sits in a later group than the reused owner does not write an invalid DEPENDS ON", () => {
+    setup();
+    const laterPlan = [
+      "# Plan",
+      "",
+      "## Derived Test Matrix",
+      "",
+      "| Test description | Type | Target file | Task |",
+      "| --- | --- | --- | --- |",
+      `| adds a row | Unit | \`${TEST}\` | 1 |`,
+      `| counts rows | Unit | \`${TEST}\` | 1 |`,
+      `| Take over adds a row from TASK 1 | Unit | \`${TEST}\` | 2 |`,
+      `| later work | Unit | \`${TEST}\` | 3 |`,
+      "",
+      "## Implementation Tasks",
+      "",
+      ...group(1, [
+        "<!-- bkit:task 1 start -->",
+        "- [x] **TASK 1:** Task 1 title.",
+        "  - **DONE WHEN:** passes",
+        "  - **TEST FIRST:**",
+        `    - \`${TEST}\` \`adds a row\` fails on the stub`,
+        `    - \`${TEST}\` \`counts rows\` fails on the stub`,
+        "<!-- bkit:task 1 end -->",
+      ]),
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### TASK GROUP 2: Planned tests the build took over",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Take over `adds a row` from TASK 1",
+      "  - **DEPENDS ON:** 1",
+      "  - **DONE WHEN:** `src/a.test.ts` `adds a row` passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails until TASK 1's code exists: prior change`,
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:group 2 end -->",
+      "",
+      ...group(3, testTask(3, "later work", "x")),
+      "",
+      "## Tail",
+      "",
+      "Kept as written.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, "plan.md"), laterPlan);
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-takeover",
+        status: "DONE",
+        task: 2,
+        from: 1,
+        test: TEST,
+        name: "adds a row",
+        reason: "prior change",
+      })}\n`,
+    );
+    expect(checkPlanText(plan()).problems).toEqual([]);
+
+    const assigned = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      [
+        { test: TEST, name: "adds a row", from: 1, task: 3, reason: "group 3 change" },
+        { test: TEST, name: "counts rows", from: 1, task: 3, reason: "group 3 change" },
+      ],
+      () => {},
+    );
+    expect(assigned).toEqual([2, 4]);
+    const task4 = parsePlanBlocks(plan()).tasks.find((t) => t.task === 4);
+    expect(task4?.group).toBe(2);
+    expect(task4?.dependsOn).toEqual([]);
+    expect(plan()).not.toContain("**DEPENDS ON:** 3");
+    expect(checkPlanText(plan()).problems).toEqual([]);
+  });
+
+  it("addTakeoverTasks compares open later owners by plan order when an earlier group holds a higher-numbered task", () => {
+    setup();
+    const laterLowerPlan = [
+      "# Plan",
+      "",
+      "## Derived Test Matrix",
+      "",
+      "| Test description | Type | Target file | Task |",
+      "| --- | --- | --- | --- |",
+      `| adds a row | Unit | \`${TEST}\` | 5 |`,
+      `| Take over adds a row from TASK 5 | Unit | \`${TEST}\` | 2 |`,
+      "",
+      "## Implementation Tasks",
+      "",
+      ...group(1, task(1, "x"), testTask(5, "adds a row", "x")),
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### TASK GROUP 2: Planned tests the build took over",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Take over `adds a row` from TASK 5",
+      "  - **DEPENDS ON:** 5",
+      "  - **DONE WHEN:** `src/a.test.ts` `adds a row` passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails until TASK 5's code exists: prior change`,
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:group 2 end -->",
+      "",
+      "## Tail",
+      "",
+      "Kept as written.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, "plan.md"), laterLowerPlan);
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-takeover",
+        status: "DONE",
+        task: 2,
+        from: 5,
+        test: TEST,
+        name: "adds a row",
+        reason: "prior change",
+      })}\n`,
+    );
+    expect(checkPlanText(plan()).problems).toEqual([]);
+    const reused = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      [{ test: TEST, name: "adds a row", from: 5, task: 5, reason: "decision pause change" }],
+      () => {},
+    );
+    expect(reused).toEqual([2]);
+    expect(plan()).toBe(laterLowerPlan);
+    expect(rows()).toHaveLength(1);
+
+    const earlierHigherPlan = [
+      "# Plan",
+      "",
+      "## Derived Test Matrix",
+      "",
+      "| Test description | Type | Target file | Task |",
+      "| --- | --- | --- | --- |",
+      `| initial row | Unit | \`${TEST}\` | 1 |`,
+      `| Take over adds a row from TASK 1 | Unit | \`${TEST}\` | 5 |`,
+      `| group 2 row | Unit | \`${TEST}\` | 2 |`,
+      "",
+      "## Implementation Tasks",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Planned tests the build took over",
+      "",
+      ...testTask(1, "adds a row", "x"),
+      "",
+      "<!-- bkit:task 5 start -->",
+      "- [ ] **TASK 5:** Take over `adds a row` from TASK 1",
+      "  - **DEPENDS ON:** 1",
+      "  - **DONE WHEN:** `src/a.test.ts` `adds a row` passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails until TASK 1's code exists: earlier pause`,
+      "<!-- bkit:task 5 end -->",
+      "",
+      "<!-- bkit:group 1 end -->",
+      "",
+      ...group(2, testTask(2, "adds a row", "x")),
+      "",
+      "## Tail",
+      "",
+      "Kept as written.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, "plan.md"), earlierHigherPlan);
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-takeover",
+        status: "DONE",
+        task: 5,
+        from: 1,
+        test: TEST,
+        name: "adds a row",
+        reason: "earlier pause",
+      })}\n`,
+    );
+    expect(checkPlanText(plan()).problems).toEqual([]);
+    const allocated = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      [{ test: TEST, name: "adds a row", from: 2, task: 2, reason: "group 2 change" }],
+      () => {},
+    );
+    expect(allocated).toEqual([6]);
+    expect(parsePlanBlocks(plan()).tasks.find((t) => t.task === 6)?.group).toBe(3);
+    expect(checkPlanText(plan()).problems).toEqual([]);
+  });
+
+  it("addTakeoverTasks deduplicates suite-path and bare-name entries for the same test", () => {
+    setup();
+    const entries = [
+      { test: TEST, name: "rows > adds a row", from: 1, task: 2, reason: "suite path ref" },
+      { test: TEST, name: "adds a row", from: 1, task: 2, reason: "bare name ref" },
+    ];
+    const assigned = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      entries,
+      () => {},
+    );
+    expect(assigned).toEqual([3, 3]);
+    expect(
+      parsePlanBlocks(plan())
+        .tasks.filter((t) => t.group === 3)
+        .map((t) => t.task),
+    ).toEqual([3]);
+    expect(rows()).toHaveLength(1);
+    expect(checkPlanText(plan()).problems).toEqual([]);
+    const once = plan();
+    expect(
+      addTakeoverTasks(cwd, path.join(cwd, "plan.md"), path.join(cwd, STATUS), entries, () => {}),
+    ).toEqual([3, 3]);
+    expect(plan()).toBe(once);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("pendingTakeovers returns the earliest pending takeover group while addTakeoverTasks still reuses an unrecorded last group", async () => {
+    setup();
+    for (let i = 0; i < 5; i++) expect(takeover(`g3-${i}`)).toEqual([3 + i]);
+    const overflow = addTakeoverTasks(
+      cwd,
+      path.join(cwd, "plan.md"),
+      path.join(cwd, STATUS),
+      ["g4-0", "g4-1"].map((name) => ({
+        test: TEST,
+        name,
+        from: 1,
+        task: 2,
+        reason: "overflow batch",
+      })),
+      () => {},
+    );
+    expect(overflow).toEqual([8, 9]);
+    expect((await pending()).json.pending).toEqual({
+      group: 3,
+      tasks: [3, 4, 5, 6, 7],
+    });
+
+    expect(takeover("g4-2")).toEqual([10]);
+    expect(parsePlanBlocks(plan()).tasks.find((t) => t.task === 10)?.group).toBe(4);
+    expect(plan()).not.toContain("<!-- bkit:group 5 start -->");
+    expect(checkPlanText(plan()).problems).toEqual([]);
+
+    for (let i = 0; i < 5; i++) recordRed(3, 3 + i, `g3-${i}`);
+    expect((await pending()).json.pending).toEqual({
+      group: 4,
+      tasks: [8, 9, 10],
+    });
+    for (let i = 0; i < 3; i++) recordRed(4, 8 + i, `g4-${i}`);
+    expect((await pending()).json.pending).toBeNull();
+  });
+
+  const worktreeRoot = path.resolve(__dirname, "../../../../..");
+  const runBoundedTakeover = (
+    entries: Array<{
+      test: string;
+      name: string;
+      from: number;
+      task: number | null;
+      reason: string;
+    }>,
+  ) => {
+    const script = [
+      'import "./.bkit/core/engine/commands/registry.ts";',
+      'import { addTakeoverTasks } from "./.bkit/core/engine/commands/workflow/tasks.ts";',
+      'const entries = JSON.parse(process.env.BKIT_TAKEOVER_ENTRIES ?? "[]");',
+      "try {",
+      "  addTakeoverTasks(process.env.BKIT_REPO_CWD, process.env.BKIT_PLAN_FILE, process.env.BKIT_STATUS_FILE, entries, () => {});",
+      "  process.stdout.write(JSON.stringify({ threw: false }));",
+      "} catch (err) {",
+      "  const message = err instanceof Error ? err.message : String(err);",
+      '  const code = typeof err === "object" && err !== null && "code" in err ? err.code : null;',
+      "  process.stdout.write(JSON.stringify({ threw: true, code, message }));",
+      "}",
+    ].join("\n");
+    return spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+      cwd: worktreeRoot,
+      encoding: "utf-8",
+      timeout: 2000,
+      env: {
+        ...process.env,
+        BKIT_REPO_CWD: cwd,
+        BKIT_PLAN_FILE: path.join(cwd, "plan.md"),
+        BKIT_STATUS_FILE: path.join(cwd, STATUS),
+        BKIT_TAKEOVER_ENTRIES: JSON.stringify(entries),
+      },
+    });
+  };
+
+  it("pack rejects an infeasible multi-file refusal batch without exponential backtracking", () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({
+        bkit: {
+          workflows: {
+            tasks: {
+              maxPerGroup: 5,
+              maxTestsPerGroup: 30,
+              maxTestsPerTask: 6,
+              maxTestFilesPerTask: 3,
+            },
+          },
+        },
+      }),
+    );
+    commit(cwd, "caps");
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    const singleFileEntries = Array.from({ length: 12 }, (_, i) => ({
+      test: `src/f${String(i + 1).padStart(2, "0")}.test.ts`,
+      name: "single case",
+      from: 1,
+      task: 2,
+      reason: "infeasible multi-file batch",
+    }));
+    const fiveTestFileEntries = Array.from({ length: 3 }, (_, f) =>
+      Array.from({ length: 5 }, (__, j) => ({
+        test: `src/z${String(f + 1).padStart(2, "0")}.test.ts`,
+        name: `five case ${j + 1}`,
+        from: 1,
+        task: 2,
+        reason: "infeasible multi-file batch",
+      })),
+    ).flat();
+    const entries = [...singleFileEntries, ...fiveTestFileEntries];
+    expect(entries).toHaveLength(27);
+    expect(new Set(entries.map((e) => e.test)).size).toBe(15);
+
+    const beforePlan = plan();
+    const beforeStatus = read(path.join(cwd, STATUS));
+    const res = runBoundedTakeover(entries);
+    expect(res.error).toBeUndefined();
+    expect(res.signal).toBeNull();
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual({
+      threw: true,
+      code: 1,
+      message: expect.stringContaining("takeover allocation conflict"),
+    });
+    expect(plan()).toBe(beforePlan);
+    expect(read(path.join(cwd, STATUS))).toBe(beforeStatus);
+  });
+
+  it("rejects an infeasible 25-test 15-file refusal under default caps without exponential backtracking", () => {
+    setup();
+    fs.writeFileSync(path.join(cwd, STATUS), "");
+    const singleFileEntries = Array.from({ length: 14 }, (_, i) => ({
+      test: `src/f${String(i + 1).padStart(2, "0")}.test.ts`,
+      name: "single case",
+      from: 1,
+      task: 2,
+      reason: "default-cap infeasible batch",
+    }));
+    const elevenTestFileEntries = Array.from({ length: 11 }, (_, j) => ({
+      test: "src/z01.test.ts",
+      name: `heavy case ${j + 1}`,
+      from: 1,
+      task: 2,
+      reason: "default-cap infeasible batch",
+    }));
+    const entries = [...singleFileEntries, ...elevenTestFileEntries];
+    expect(entries).toHaveLength(25);
+    expect(new Set(entries.map((e) => e.test)).size).toBe(15);
+
+    const beforePlan = plan();
+    const beforeStatus = read(path.join(cwd, STATUS));
+    const res = runBoundedTakeover(entries);
+    expect(res.error).toBeUndefined();
+    expect(res.signal).toBeNull();
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual({
+      threw: true,
+      code: 1,
+      message: expect.stringContaining("takeover allocation conflict"),
+    });
+    expect(plan()).toBe(beforePlan);
+    expect(read(path.join(cwd, STATUS))).toBe(beforeStatus);
+  });
+
+  it("addTakeoverTasks rejects placing a new takeover task into an earlier reused group ahead of its from owner", () => {
+    setup();
+    const mixedGroupPlan = [
+      "# Plan",
+      "",
+      "## Derived Test Matrix",
+      "",
+      "| Test description | Type | Target file | Task |",
+      "| --- | --- | --- | --- |",
+      `| adds a row | Unit | \`${TEST}\` | 1 |`,
+      `| Take over adds a row from TASK 1 | Unit | \`${TEST}\` | 2 |`,
+      `| counts rows | Unit | \`${TEST}\` | 3 |`,
+      "",
+      "## Implementation Tasks",
+      "",
+      ...group(1, testTask(1, "adds a row", "x")),
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### TASK GROUP 2: Planned tests the build took over",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Take over `adds a row` from TASK 1",
+      "  - **DEPENDS ON:** 1",
+      `  - **DONE WHEN:** \`${TEST}\` \`adds a row\` passes`,
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails until TASK 1's code exists: earlier takeover`,
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:group 2 end -->",
+      "",
+      ...group(3, testTask(3, "counts rows", " ")),
+      "",
+      "## Tail",
+      "",
+      "Kept as written.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(cwd, "plan.md"), mixedGroupPlan);
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-takeover",
+        status: "DONE",
+        task: 2,
+        from: 1,
+        test: TEST,
+        name: "adds a row",
+        reason: "earlier takeover",
+      })}\n`,
+    );
+    expect(checkPlanText(plan()).problems).toEqual([]);
+    const beforePlan = plan();
+    const beforeStatus = read(path.join(cwd, STATUS));
+    const allocate = () =>
+      addTakeoverTasks(
+        cwd,
+        path.join(cwd, "plan.md"),
+        path.join(cwd, STATUS),
+        [
+          { test: TEST, name: "adds a row", from: 1, task: 3, reason: "reused earlier takeover" },
+          { test: TEST, name: "counts rows", from: 3, task: 3, reason: "contradicts later owner" },
+        ],
+        () => {},
+      );
+    expect(allocate).toThrow(/takeover allocation conflict/);
+    expect(plan()).toBe(beforePlan);
+    expect(read(path.join(cwd, STATUS))).toBe(beforeStatus);
+  });
+
+  it("pendingTakeovers skips ticked takeover tasks and advances to later open takeover groups", async () => {
+    setup();
+    writeIn(
+      cwd,
+      "package.json",
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+    );
+    expect(takeover("adds a row")).toEqual([3]);
+    expect(takeover("counts rows")).toEqual([4]);
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      plan().replace("- [ ] **TASK 3:**", "- [x] **TASK 3:**"),
+    );
+    expect((await pending()).json.pending).toEqual({
+      group: 4,
+      tasks: [4],
+    });
+
+    setup();
+    expect(takeover("adds a row")).toEqual([3]);
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      plan().replace("- [ ] **TASK 3:**", "- [x] **TASK 3:**"),
+    );
+    expect((await pending()).json.pending).toBeNull();
+    expect(takeover("fresh case")).toEqual([4]);
+    expect(parsePlanBlocks(plan()).tasks.find((t) => t.task === 4)?.group).toBe(4);
+    expect((await pending()).json.pending).toEqual({
+      group: 4,
+      tasks: [4],
+    });
+
+    expect(takeover("second fresh")).toEqual([5]);
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      plan().replace("- [ ] **TASK 4:**", "- [x] **TASK 4:**"),
+    );
+    expect((await pending()).json.pending).toEqual({
+      group: 4,
+      tasks: [5],
+    });
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      plan().replace("- [ ] **TASK 5:**", "- [x] **TASK 5:**"),
+    );
+    expect((await pending()).json.pending).toBeNull();
+    expect(checkPlanText(plan()).problems).toEqual([]);
   });
 
   it("addTakeoverTasks output passes checkPlanText under default caps after an open tail group", () => {

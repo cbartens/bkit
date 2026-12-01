@@ -14,7 +14,13 @@ import {
   EXIT_HARD_BLOCKERS,
 } from "./decisions";
 import { EXIT_ROW_REFUSED } from "./ledgers";
-import { decisionHeader, decisionItems, parseDecisionItems, pauseStatus } from "./open-decision";
+import {
+  decisionHeader,
+  decisionItems,
+  openDecision,
+  parseDecisionItems,
+  pauseStatus,
+} from "./open-decision";
 
 const dirs: string[] = [];
 const runtimeBefore = process.env.BKIT_RUNTIME;
@@ -539,6 +545,37 @@ describe("bkit decisions skip", () => {
 });
 
 describe("bkit decisions apply --by=headless", () => {
+  it("an answered legacy CHANGED_TESTS pause resumes at summary without another changed-test question", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, [ITEMS[0]!]);
+    fs.writeFileSync(
+      out,
+      fs
+        .readFileSync(out, "utf-8")
+        .replace("Question: CHALLENGE", "Question: CHANGED_TESTS")
+        .replace("From: challenge", "From: summary\nPause step: 15"),
+    );
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const applied = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    expect(applied.code, applied.err).toBe(0);
+    const before = fs.readFileSync(out, "utf-8");
+    expect(openDecision(logs, root, "build", 1)).toMatchObject({
+      question: "CHANGED_TESTS",
+      from: "summary",
+      pauseStep: 15,
+      status: "ASSUMED",
+    });
+    expect(pauseItems(out)[0]).toMatchObject({
+      decision: expect.stringMatching(/^Accept \(assumed\)/),
+      by: "headless",
+    });
+    expect(fs.readFileSync(out, "utf-8")).toBe(before);
+    expect(statusRows(out).filter((row) => row.type === "decision-answer")).toHaveLength(1);
+    expect(fs.readdirSync(logs).filter((name) => /^build-decision-/.test(name))).toEqual([
+      path.basename(out),
+    ]);
+  });
+
   it("takes each recommendation: an Accept is assumed, Fix now is written as such", async () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, ITEMS);

@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 80087,
+    "ceiling": 79619,
     "reason": "1113 wave 12: related issues are written with their URL"
   },
   "workflows": {
-    "ceiling": 57135,
+    "ceiling": 56706,
     "reason": "1113 wave 12: related issues are written with their URL"
   }
 }

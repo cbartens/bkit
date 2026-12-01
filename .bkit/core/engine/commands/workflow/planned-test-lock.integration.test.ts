@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useGateRunner } from "../../../../../vitest.gate-fixture";
 import { tierTimeouts } from "../../../../../vitest.timeout-budget";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
+import { blockHash } from "./tests";
 
 const BUDGET = tierTimeouts(true);
 const CLI = path.resolve(".bkit/core/engine/cli.ts");
@@ -160,7 +161,7 @@ const finishArgs = (step: string, agent: string, log: string, group?: number) =>
 ];
 
 describe("the planned-test lock across groups", () => {
-  it("a cross-group change logged BLOCKED passes its own step and every later one, and green lists it as changed", () => {
+  it("a persisted cross-group code change remains readable by later steps and green", () => {
     redRows();
     // Group 2's code step edits group 1's planned test (new setup line) and logs it BLOCKED.
     write(FIRST.file, FIRST_BODY.replace("    expect(", "    setup();\n    expect("));
@@ -179,10 +180,50 @@ describe("the planned-test lock across groups", () => {
         "",
       ].join("\n"),
     );
-    const own = bkit(
-      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 2,
+        changedTests: [
+          {
+            task: 1,
+            test: FIRST.file,
+            testName: FIRST.name,
+            reason: "the new src/c.ts needs setup()",
+            blob: git("rev-parse", `HEAD:${FIRST.file}`),
+            after: git("hash-object", "-w", FIRST.file),
+            block: blockHash(fs.readFileSync(path.join(cwd, FIRST.file), "utf-8"), FIRST.name),
+          },
+        ],
+      }) + "\n",
     );
-    expect(own.status, own.stderr).toBe(0);
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (the new src/c.ts needs setup()). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect(bkit("decisions", "counts", "--decision=logs/build-decision-1-1.md").status).toBe(0);
+    expect(
+      bkit("decisions", "apply", "--by=owner", "--file=logs/build-decision-1-1.md", "--answer=Q1=A")
+        .status,
+    ).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "legacy code change");
     const rows = fs
       .readFileSync(path.join(cwd, STATUS), "utf-8")
       .trim()
@@ -404,6 +445,141 @@ const groupOneRed = () => {
 };
 const takeoverBody = FIRST_BODY.replace("toBe(1)", "toBe(2)");
 
+/** A fix round in group 3 with its owning TASK 6 still open. */
+const openOwnerFix = () => {
+  redRows();
+  const plan = PLAN.replaceAll("group 2", "group 3")
+    .replace("TASK GROUP 2", "TASK GROUP 3")
+    .replaceAll("task 2", "task 6")
+    .replace("TASK 2:", "TASK 6:");
+  write("plan.md", plan);
+  const rows = fs
+    .readFileSync(path.join(cwd, STATUS), "utf-8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  rows[1].group = 3;
+  rows[1].tests[0].task = 6;
+  write(STATUS, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "open owner red");
+  write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+  write("src/c.ts", "export const other = () => 2;\n");
+  write(
+    "logs/fix-log.md",
+    "Verdict: PASS\nStrategy: STANDARD\nFailures: 0\nFixed: 1\n\n<!-- verdict:end -->\n\n# Fix\n\nDONE — Gap 1: corrected row setup\n",
+  );
+};
+
+const finishOpenFix = () =>
+  bkit(
+    ...finishArgs(
+      "build-plan-gaps-remediate",
+      "bkit-build-plan-gaps-remediate",
+      "logs/fix-log.md",
+      3,
+    ),
+  );
+
+describe("planned-test refusal and takeover", () => {
+  it("a fix that removes lines of an open task's planned test in its own group", () => {
+    openOwnerFix();
+    const refused = finishOpenFix();
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.contradicts).toEqual([
+      expect.objectContaining({ test: SECOND.file, name: SECOND.name, from: 6 }),
+    ]);
+    const after = fs.readFileSync(path.join(cwd, "plan.md"), "utf-8");
+    expect(after).toContain("from TASK 6");
+    const retry = finishOpenFix();
+    expect(retry.status).toBe(11);
+    expect(retry.json.contradicts).toEqual(refused.json.contradicts);
+    expect(fs.readFileSync(path.join(cwd, "plan.md"), "utf-8")).toBe(after);
+  });
+
+  it("one refused finish hands a ticked owner's test and an open owner's test to one takeover group", () => {
+    openOwnerFix();
+    write(FIRST.file, FIRST_BODY.replace("toBe(1)", "toBe(2)"));
+    const refused = finishOpenFix();
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.contradicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ test: FIRST.file, from: 1 }),
+        expect.objectContaining({ test: SECOND.file, from: 6 }),
+      ]),
+    );
+    expect(refused.json.contradicts).toHaveLength(2);
+    const pending = bkit("tasks", "takeover", "--pending", "--plan=plan.md", `--file=${STATUS}`);
+    expect(pending.json.pending).toMatchObject({ group: 4 });
+    expect(pending.json.pending.tasks).toEqual([
+      ...new Set(refused.json.contradicts.map((entry: { takeover: number }) => entry.takeover)),
+    ]);
+  });
+
+  it("a BLOCKED line cannot permit an additive change to a planned test", () => {
+    groupOneRed();
+    write(FIRST.file, FIRST_BODY.replace("    expect", "    const setup = 1;\n    expect"));
+    write(
+      "logs/execute-log.md",
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Code\n\nBLOCKED — TASK 2: test \`${FIRST.file}\` \`${FIRST.name}\` — new setup\nDONE — TASK 2: added setup\n`,
+    );
+    const refused = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-log.md", 2),
+    );
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.tests).toEqual([
+      expect.objectContaining({ test: FIRST.file, name: FIRST.name }),
+    ]);
+  });
+
+  it("a takeover reason comes from the recorded test change without a BLOCKED line", () => {
+    openOwnerFix();
+    const refused = finishOpenFix();
+    expect(refused.status, refused.stderr).toBe(11);
+    const rows = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const takeover = rows.find((row) => row.step === "build-takeover");
+    expect(takeover).toMatchObject({ from: 6, test: SECOND.file, name: SECOND.name });
+    expect(takeover.reason).toEqual(expect.any(String));
+    expect(takeover.reason.trim().length).toBeGreaterThan(0);
+    expect(refused.json.problem).toContain(SECOND.name);
+  });
+
+  it("the tests step's refusal names the recorded red of the test it refuses", () => {
+    redRows();
+    const blob = git("hash-object", "-w", FIRST.file);
+    write(FIRST.file, takeoverBody);
+    git("add", FIRST.file);
+    git("commit", "-q", "-m", "different head test");
+    write(
+      "logs/tests-log.md",
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nWROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`\n`,
+    );
+    const refused = bkit(
+      ...finishArgs("build-plan-tests", "bkit-build-plan-tests", "logs/tests-log.md", 2),
+    );
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.problem).toContain(blob);
+    expect(refused.json.problem).toContain(`git show ${blob}`);
+    expect(git("show", blob)).toBe(FIRST_BODY.trim());
+    expect(git("show", `HEAD:${FIRST.file}`)).toBe(takeoverBody.trim());
+  });
+
+  it("the code step's refusal identifies the recorded red to restore", () => {
+    openOwnerFix();
+    const row = JSON.parse(fs.readFileSync(path.join(cwd, STATUS), "utf-8").trim().split("\n")[1]);
+    const blob = row.tests[0].blob;
+    const refused = finishOpenFix();
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.problem).toContain(blob);
+    expect(refused.json.problem).toContain(`git show ${blob}`);
+    expect(git("show", blob)).toContain("toBe(1)");
+  });
+});
+
 describe("a takeover of an earlier task's planned test", () => {
   it("a takeover across groups lets the next code step finish", () => {
     write("plan.md", TAKEOVER_PLAN);
@@ -518,5 +694,856 @@ describe("a takeover of an earlier task's planned test", () => {
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-3-log.md", 3),
     );
     expect(code.status, code.stderr).toBe(0);
+  });
+
+  it("reusing a regular future group task does not prematurely trigger pending takeover or break group 1 verification", () => {
+    write(
+      "plan.md",
+      PLAN.replace("- [x] **TASK 1:**", "- [ ] **TASK 1:**").replace(
+        `    - \`${SECOND.file}\` \`${SECOND.name}\` fails on the stub`,
+        [
+          `    - \`${FIRST.file}\` \`${FIRST.name}\` fails until group 2 triples rows`,
+          `    - \`${SECOND.file}\` \`${SECOND.name}\` fails on the stub`,
+        ].join("\n"),
+      ),
+    );
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const valOf = (src) => fs.existsSync(src) ? Number(/=>\\s*(\\d+)/.exec(fs.readFileSync(src, 'utf8'))?.[1]) : NaN;",
+        "const cases = process.argv.slice(2).map((f) => {",
+        "  const text = fs.readFileSync(f, 'utf8');",
+        "  const name = /it\\('([^']+)'/.exec(text)[1];",
+        "  const want = Number(/toBe\\((\\d+)\\)/.exec(text)[1]);",
+        "  const got = f.includes('a.test') ? valOf('src/a.ts') : valOf('src/c.ts');",
+        '  const fail = got === want ? "" : `<failure message="got ${got} want ${want}"/>`;',
+        '  return `<testcase name="${name}" file="${f}">${fail}</testcase>`;',
+        "});",
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "",
+      ].join("\n"),
+    );
+    groupOneRed();
+
+    // Group 1's code step contradicts TASK 1's test; regular Group 2 TASK 2 also names it.
+    write("src/a.ts", "export const addRow = () => 2;\n");
+    write(FIRST.file, takeoverBody);
+    write(
+      "logs/execute-1-log.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 1: rows start at 2\n",
+    );
+    const refused = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-1-log.md", 1),
+    );
+    expect(refused.status, refused.stderr).toBe(11);
+    expect(refused.json.contradicts).toEqual([
+      { test: FIRST.file, name: FIRST.name, from: 1, task: 1, takeover: 3 },
+    ]);
+    const takeoverTasks = fs
+      .readFileSync(path.join(cwd, STATUS), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((row) => row.step === "build-takeover")
+      .map((row) => row.task);
+    expect(takeoverTasks).toEqual([3]);
+
+    write(FIRST.file, FIRST_BODY);
+    const code1 = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-1-log.md", 1),
+    );
+    expect(code1.status, code1.stderr).toBe(0);
+
+    // Pending takeovers schedules pure takeover Group 3, never regular Group 2.
+    const pending = () =>
+      bkit("tasks", "takeover", "--pending", "--plan=plan.md", `--file=${STATUS}`).json.pending;
+    expect(pending()).toEqual({ group: 3, tasks: [3] });
+    write(FIRST.file, takeoverBody);
+    write(
+      "logs/build-plan-tests-3-log.md",
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nPASSES — TASK 3: \`${FIRST.file}\` \`${FIRST.name}\`: group 1 landed addRow = 2\n`,
+    );
+    const tests3 = bkit(
+      "steps",
+      "finish",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=3",
+      "--attempt=1",
+      "--plan=plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-3-log.md",
+      "--message=chore(1-x): plan-tests group 3",
+    );
+    expect(tests3.status, tests3.stderr).toBe(0);
+    const red3 = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=3",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-3-1.md",
+    );
+    expect(red3.status, red3.stderr).toBe(0);
+    expect(pending()).toBeNull();
+    git("add", "-A");
+    git("commit", "-q", "-m", "group 3 takeover tests");
+
+    // Group 1 verification passes cleanly before regular Group 2 ever runs.
+    const green1 = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=1",
+      "--plan=plan.md",
+      "--log=logs/green-1.md",
+    );
+    expect(green1.status, green1.stderr).toBe(0);
+    expect(green1.json.gaps).toEqual([]);
+
+    // When the Group Loop reaches regular Group 2, its explicit planned takeover still runs.
+    write(FIRST.file, FIRST_BODY.replace("toBe(1)", "toBe(3)"));
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Tests",
+        "",
+        `WROTE — TASK 2: \`${FIRST.file}\` \`${FIRST.name}\``,
+        `WROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\``,
+        "",
+      ].join("\n"),
+    );
+    const tests2 = bkit(
+      "steps",
+      "finish",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=2",
+      "--attempt=1",
+      "--plan=plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-2-log.md",
+      "--message=chore(1-x): plan-tests group 2",
+    );
+    expect(tests2.status, tests2.stderr).toBe(0);
+    const red2 = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-1.md",
+    );
+    expect(red2.status, red2.stderr).toBe(0);
+  });
+
+  it("an unapproved legacy changedTests row cannot silently clear a weakened planned test through green", () => {
+    const firstBlob = git("hash-object", "-w", FIRST.file);
+    const secondBlob = git("hash-object", "-w", SECOND.file);
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: FIRST.file,
+              testName: FIRST.name,
+              state: "red",
+              blob: firstBlob,
+              block: blockHash(FIRST_BODY, FIRST.name),
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 2,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-2-1.md"],
+          tests: [
+            {
+              task: 2,
+              test: SECOND.file,
+              testName: SECOND.name,
+              state: "red",
+              blob: secondBlob,
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "red rows");
+
+    // A legacy code-step row weakens TASK 1's planned test without owner approval.
+    const weakened = FIRST_BODY.replace("    expect(addRow()).toBe(1);\n", "");
+    write(FIRST.file, weakened);
+    write("src/a.ts", "export const addRow = () => 1;\n");
+    write("src/c.ts", "export const other = () => 1;\n");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 2,
+        changedTests: [
+          {
+            task: 1,
+            test: FIRST.file,
+            testName: FIRST.name,
+            reason: "dropped the assertion",
+            blob: firstBlob,
+            after: git("hash-object", "-w", FIRST.file),
+            block: blockHash(weakened, FIRST.name),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "unapproved legacy changedTests");
+
+    const unapprovedGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-unapproved.md",
+    );
+    expect(unapprovedGreen.json.gaps.length + unapprovedGreen.json.unproven.length).toBeGreaterThan(
+      0,
+    );
+
+    const planBefore = fs.readFileSync(path.join(cwd, "plan.md"), "utf-8");
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    write("src/b.ts", "export const b = 2;\n");
+    write(
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+    );
+    const unapprovedFinish = bkit(
+      ...finishArgs(
+        "build-plan-gaps-remediate-holistic",
+        "bkit-build-plan-gaps-remediate",
+        "logs/remediate-1-log.md",
+      ),
+    );
+    expect(unapprovedFinish.status).toBe(11);
+    expect(unapprovedFinish.json.tests).toEqual([{ test: FIRST.file, name: FIRST.name }]);
+
+    // Restore clean plan and status after the refused code-step finish.
+    write("plan.md", planBefore);
+    write(STATUS, statusBefore);
+
+    // A human-committed TEST EXCEPTION (not touching status.jsonl) approves the test.
+    write(
+      "plan.md",
+      PLAN.replace(
+        "<!-- bkit:task 1 end -->",
+        [
+          "  - **TEST EXCEPTION:**",
+          `    - \`${FIRST.file}\` \`${FIRST.name}\` — owner approved legacy test change`,
+          "<!-- bkit:task 1 end -->",
+        ].join("\n"),
+      ),
+    );
+    git("add", "plan.md");
+    git("commit", "-q", "-m", "human test exception");
+    const exceptionGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-exception.md",
+    );
+    expect(exceptionGreen.status, exceptionGreen.stderr).toBe(0);
+    expect(exceptionGreen.json.verdict).toBe("PASS");
+    expect(exceptionGreen.json.gaps).toEqual([]);
+    expect(exceptionGreen.json.unproven).toEqual([]);
+
+    // Remove the TEST EXCEPTION and approve through an answered legacy CHANGED_TESTS decision instead.
+    write("plan.md", planBefore);
+    git("add", "plan.md");
+    git("commit", "-q", "-m", "restore plan without exception");
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (dropped the assertion). Accept the change?`,
+        "```diff",
+        "-    expect(addRow()).toBe(1);",
+        "```",
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect(bkit("decisions", "counts", "--decision=logs/build-decision-1-1.md").status).toBe(0);
+    expect(bkit("decisions", "check", "--file=logs/build-decision-1-1.md").status).toBe(0);
+    expect(
+      bkit("decisions", "apply", "--by=owner", "--file=logs/build-decision-1-1.md", "--answer=Q1=A")
+        .status,
+    ).toBe(0);
+    const settledDecision = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-decision",
+      `--file=${STATUS}`,
+      "--attempt=1",
+      "--artifact=logs/build-decision-1-1.md",
+      "--field=route=summary",
+      "--message=chore(1-x): changed-tests decision",
+    );
+    expect(settledDecision.status, settledDecision.stderr).toBe(0);
+
+    write("src/b.ts", "export const b = 3;\n");
+    write(
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+    );
+    const approvedFinish = bkit(
+      ...finishArgs(
+        "build-plan-gaps-remediate-holistic",
+        "bkit-build-plan-gaps-remediate",
+        "logs/remediate-1-log.md",
+      ),
+    );
+    expect(approvedFinish.status, approvedFinish.stderr).toBe(0);
+
+    const approvedGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-approved.md",
+    );
+    expect(approvedGreen.status, approvedGreen.stderr).toBe(0);
+    expect(approvedGreen.json.verdict).toBe("PASS");
+    expect(approvedGreen.json.gaps).toEqual([]);
+    expect(approvedGreen.json.unproven).toEqual([]);
+  });
+
+  it("a ship-rejected headless CHANGED_TESTS acceptance cannot approve a legacy changedTests baseline", () => {
+    const firstBlob = git("hash-object", "-w", FIRST.file);
+    const secondBlob = git("hash-object", "-w", SECOND.file);
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: FIRST.file,
+              testName: FIRST.name,
+              state: "red",
+              blob: firstBlob,
+              block: blockHash(FIRST_BODY, FIRST.name),
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 2,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-2-1.md"],
+          tests: [
+            {
+              task: 2,
+              test: SECOND.file,
+              testName: SECOND.name,
+              state: "red",
+              blob: secondBlob,
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "red rows");
+
+    const weakened = FIRST_BODY.replace("    expect(addRow()).toBe(1);\n", "");
+    write(FIRST.file, weakened);
+    write("src/a.ts", "export const addRow = () => 1;\n");
+    write("src/c.ts", "export const other = () => 1;\n");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 2,
+        changedTests: [
+          {
+            task: 1,
+            test: FIRST.file,
+            testName: FIRST.name,
+            reason: "dropped the assertion",
+            blob: firstBlob,
+            after: git("hash-object", "-w", FIRST.file),
+            block: blockHash(weakened, FIRST.name),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "legacy changedTests row");
+
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (dropped the assertion). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect(bkit("decisions", "counts", "--decision=logs/build-decision-1-1.md").status).toBe(0);
+    expect(bkit("decisions", "check", "--file=logs/build-decision-1-1.md").status).toBe(0);
+    expect(
+      bkit("decisions", "apply", "--by=headless", "--file=logs/build-decision-1-1.md").status,
+    ).toBe(0);
+    expect(
+      bkit(
+        "steps",
+        "finish",
+        "--workflow=build",
+        "--step=build-decision",
+        `--file=${STATUS}`,
+        "--attempt=1",
+        "--artifact=logs/build-decision-1-1.md",
+        "--field=route=summary",
+        "--message=chore(1-x): headless changed-tests decision",
+      ).status,
+    ).toBe(0);
+
+    const beforeRejectGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-assumed.md",
+    );
+    expect(beforeRejectGreen.status, beforeRejectGreen.stderr).toBe(0);
+    expect(beforeRejectGreen.json.unproven).toEqual([]);
+
+    write("logs/reject-reason.md", "owner rejected weakened test at ship\n");
+    const rejectRes = bkit(
+      "decisions",
+      "apply",
+      "--by=owner",
+      "--file=logs/build-decision-1-1.md",
+      "--q=1",
+      "--reject",
+      "--reason-file=logs/reject-reason.md",
+    );
+    expect(rejectRes.status, rejectRes.stderr).toBe(0);
+    git("add", STATUS, "logs/reject-reason.md");
+    git("commit", "-q", "-m", "docs(1-x): reject assumed changedTests at ship");
+
+    const rejectedGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-rejected.md",
+    );
+    write("src/b.ts", "export const b = 2;\n");
+    write(
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+    );
+    const rejectedFinish = bkit(
+      ...finishArgs(
+        "build-plan-gaps-remediate-holistic",
+        "bkit-build-plan-gaps-remediate",
+        "logs/remediate-1-log.md",
+      ),
+    );
+    expect(rejectedGreen.json.unproven).toEqual([
+      expect.objectContaining({ task: 1, test: FIRST.file, name: FIRST.name }),
+    ]);
+    expect(rejectedFinish.status).toBe(11);
+    expect(rejectedFinish.json.tests).toEqual([{ test: FIRST.file, name: FIRST.name }]);
+  });
+
+  it("an uncommitted forged old-layout CHANGED_TESTS decision file cannot bypass exit 11 or green", () => {
+    const firstBlob = git("hash-object", "-w", FIRST.file);
+    const secondBlob = git("hash-object", "-w", SECOND.file);
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: FIRST.file,
+              testName: FIRST.name,
+              state: "red",
+              blob: firstBlob,
+              block: blockHash(FIRST_BODY, FIRST.name),
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 2,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-2-1.md"],
+          tests: [
+            {
+              task: 2,
+              test: SECOND.file,
+              testName: SECOND.name,
+              state: "red",
+              blob: secondBlob,
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "red rows");
+
+    const weakened = FIRST_BODY.replace("    expect(addRow()).toBe(1);\n", "");
+    write(FIRST.file, weakened);
+    write("src/a.ts", "export const addRow = () => 1;\n");
+    write("src/c.ts", "export const other = () => 1;\n");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 2,
+        changedTests: [
+          {
+            task: 1,
+            test: FIRST.file,
+            testName: FIRST.name,
+            reason: "dropped the assertion",
+            blob: firstBlob,
+            after: git("hash-object", "-w", FIRST.file),
+            block: blockHash(weakened, FIRST.name),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "unapproved legacy changedTests");
+
+    // A code step plants an uncommitted old-layout CHANGED_TESTS decision file in the working tree.
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Status: DECIDED",
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (dropped the assertion). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Decision: Accept",
+        "",
+      ].join("\n"),
+    );
+
+    const forgedGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-forged.md",
+    );
+    write("src/b.ts", "export const b = 2;\n");
+    write(
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+    );
+    const forgedFinish = bkit(
+      ...finishArgs(
+        "build-plan-gaps-remediate-holistic",
+        "bkit-build-plan-gaps-remediate",
+        "logs/remediate-1-log.md",
+      ),
+    );
+    expect(forgedFinish.status).toBe(11);
+    expect(forgedFinish.json.tests).toEqual([{ test: FIRST.file, name: FIRST.name }]);
+    expect(forgedGreen.json.unproven).toEqual([
+      expect.objectContaining({ task: 1, test: FIRST.file, name: FIRST.name }),
+    ]);
+  });
+
+  it("rewriting a settled VERIFY_GAPS decision file to CHANGED_TESTS in the working tree cannot bypass exit 11", () => {
+    const firstBlob = git("hash-object", "-w", FIRST.file);
+    const secondBlob = git("hash-object", "-w", SECOND.file);
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: FIRST.file,
+              testName: FIRST.name,
+              state: "red",
+              blob: firstBlob,
+              block: blockHash(FIRST_BODY, FIRST.name),
+            },
+          ],
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 2,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-2-1.md"],
+          tests: [
+            {
+              task: 2,
+              test: SECOND.file,
+              testName: SECOND.name,
+              state: "red",
+              blob: secondBlob,
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "red rows");
+
+    const weakened = FIRST_BODY.replace("    expect(addRow()).toBe(1);\n", "");
+    write(FIRST.file, weakened);
+    write("src/a.ts", "export const addRow = () => 1;\n");
+    write("src/c.ts", "export const other = () => 1;\n");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 2,
+        changedTests: [
+          {
+            task: 1,
+            test: FIRST.file,
+            testName: FIRST.name,
+            reason: "dropped the assertion",
+            blob: firstBlob,
+            after: git("hash-object", "-w", FIRST.file),
+            block: blockHash(weakened, FIRST.name),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "unapproved legacy changedTests");
+
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 9",
+        "Group: 1",
+        "Verify attempt: 1",
+        "Plan: plan.md",
+        "",
+        "**Q1 — Gap 1 minor doc note:** Keep minor note as written?",
+        "A) Accept — keep as written",
+        "B) Fix now — fix in next round",
+        "Recommended: A) Accept — minor note",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    expect(
+      bkit("decisions", "counts", "--decision=logs/build-decision-1-1.md", "--source-changed=false")
+        .status,
+    ).toBe(0);
+    expect(bkit("decisions", "check", "--file=logs/build-decision-1-1.md").status).toBe(0);
+    expect(
+      bkit("decisions", "apply", "--by=owner", "--file=logs/build-decision-1-1.md", "--answer=Q1=A")
+        .status,
+    ).toBe(0);
+    const settledVerify = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-decision",
+      `--file=${STATUS}`,
+      "--attempt=1",
+      "--artifact=logs/build-decision-1-1.md",
+      "--field=route=continue",
+      "--message=chore(1-x): verify-gaps decision",
+    );
+    expect(settledVerify.status, settledVerify.stderr).toBe(0);
+
+    // A code step rewrites the committed VERIFY_GAPS decision file in the working tree to CHANGED_TESTS.
+    write(
+      "logs/build-decision-1-1.md",
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (dropped the assertion). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+
+    const rewrittenGreen = bkit(
+      "tests",
+      "green",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--plan=plan.md",
+      "--log=logs/green-rewritten.md",
+    );
+    write("src/b.ts", "export const b = 2;\n");
+    write(
+      "logs/remediate-1-log.md",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+    );
+    const rewrittenFinish = bkit(
+      ...finishArgs(
+        "build-plan-gaps-remediate-holistic",
+        "bkit-build-plan-gaps-remediate",
+        "logs/remediate-1-log.md",
+      ),
+    );
+    expect(rewrittenFinish.status).toBe(11);
+    expect(rewrittenFinish.json.tests).toEqual([{ test: FIRST.file, name: FIRST.name }]);
+    expect(rewrittenGreen.json.unproven).toEqual([
+      expect.objectContaining({ task: 1, test: FIRST.file, name: FIRST.name }),
+    ]);
   });
 });

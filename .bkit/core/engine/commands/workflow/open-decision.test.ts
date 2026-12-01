@@ -122,6 +122,22 @@ const pause = (o: { headers: string[]; loop?: string | null; answer?: string | n
 const SETTLED = ["Status: DECIDED", "From: verify", "Group: 1", "Source changed: false"];
 
 describe("decision file readers", () => {
+  it("an existing CHANGED_TESTS pause remains readable after the summary stops creating it", () => {
+    const text = orchestratorFile({ from: "summary" }).replace(
+      "Question: CHALLENGE",
+      "Question: CHANGED_TESTS",
+    );
+    const { tree, logDir, read, rel } = rowDir(text, [startRow(true)]);
+    expect(openDecision(logDir, tree, "build", 1)).toMatchObject({
+      question: "CHANGED_TESTS",
+      from: "summary",
+      status: "OPEN",
+      counted: false,
+    });
+    expect(decisionItems(read, rel)).toEqual([expect.objectContaining({ n: 2, decision: null })]);
+    expect(pauseStatus(read, rel)).toBe("OPEN");
+  });
+
   it("decisionHeader reads the header block only, first value winning", () => {
     const text = pause({ headers: [...SETTLED, "From: tests"], answer: "Gate: FAIL" });
     expect(decisionHeader(text)).toEqual({
