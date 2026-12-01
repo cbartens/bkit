@@ -124,7 +124,7 @@ autoCompactWindow: 300000
    - **Labels:**
      - **If** a workflow label (`bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship`) is present → remove every `next:*`.
      - **Else** → exactly one `next:*`, from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
-       - Shape to label: idea → `next:design`, change → `next:plan`, change with `Tasks` → `next:build`, bug → `next:debug`.
+       - Shape to label: idea → `next:design`, change with `Tasks` (or settled single-PR change meeting no `/bkit-plan` trigger in `.bkit/workflows.md` § When to Run) → `next:build`, change meeting a `/bkit-plan` trigger → `next:plan`, bug → `next:debug`.
        - An existing single `next:*` stands unless `REPORT` corrects it.
      - **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
      - **If** a label is not in the repo or team labels → `Unapplied`.

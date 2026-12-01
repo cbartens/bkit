@@ -11,9 +11,9 @@ body:
       value: |
         Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
-        Write this issue as the plan. A build with no plan converts this issue into one.
-        - `/bkit-plan #<issue number>` turns this issue into a checked plan. The build then proves each **TEST FIRST** test fails before its code exists.
-        - `/bkit-build #<issue number>` converts this issue into a plan, then builds it. It proves each **TEST FIRST** test fails before its code exists.
+        Write this issue as the plan. Settled single-PR work defaults to `/bkit-build` (`next:build`); a build with no plan converts this issue into one.
+        - `/bkit-build #<issue number>` (default) converts this issue into a checked plan, then builds it and proves each **TEST FIRST** test fails before its code exists.
+        - `/bkit-plan #<issue number>` is reserved for multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run).
 
         Keep the title short, because it names the feature folder. Nothing ticks boxes in an issue.
   - type: textarea
@@ -59,7 +59,7 @@ body:
       label: Tasks
       description: |
         List the tasks in build order. The preferred shape is the same group and task blocks a plan uses:
-        - Each group holds up to `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and `bkit.workflows.tasks.maxTestsPerGroup` **TEST FIRST** tests (default 25).
+        - Pack tasks into the fewest groups that stay within `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and `bkit.workflows.tasks.maxTestsPerGroup` **TEST FIRST** tests (default 25), without splitting off a 0-test docs or rebuild tail group when the preceding group has room.
         - Each task is a block. Task numbers are unique across the issue.
         - **CREATE** / **READ** / **UPDATE** / **DELETE**: one line per file the task touches, as `` `symbol` in `file`: what to do `` or `` `file`: what to do ``.
         - **DEPENDS ON**: the numbers of the tasks it builds on, in the same group or an earlier one.
