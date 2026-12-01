@@ -1,0 +1,171 @@
+{
+  "receipt": "1052-plan-repair-1",
+  "kind": "supplemental-local-plan-repair",
+  "engineResume": false,
+  "sourceCommit": "b05a44589f9d3be37d0e47b4fdf82176bfe55b2f",
+  "planCommit": "7e08cf60fffebdff247c0a551b9f537a9777d2e8",
+  "branch": "feat/1052-gate-evidence-plan",
+  "pinnedBase": "224c20accf62f32de6f867963cce3fba5ce95aa7",
+  "heldBuild": "23e46b6944b3d46e4e563baeba87108b67c50ca9",
+  "heldBuildTrackedClean": true,
+  "publish": false,
+  "delivery": "open-for-manager-independent-check",
+  "historicalWorkflowEnding": "held",
+  "historicalFilesVerifiedUnchanged": [
+    ".bkit/friction.jsonl",
+    ".bkit/stats.jsonl",
+    "docs/decisions.jsonl",
+    "docs/deferrals.jsonl",
+    "docs/failures.jsonl",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-generate-check.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-input-1.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-local-evidence.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-related-issues.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-review-1.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-review-2.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-scope-check.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-summary.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-update-check.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-v1-draft.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/plan-v2-reviewed.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/related-deferrals.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/related-failures.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/related-knowledge.md",
+    "docs/plans/202611/logs/1052-gate-evidence-plan/status.jsonl"
+  ],
+  "previousCanonicalArchivedByteForByte": true,
+  "canonicalEqualsFormattedReviewedDraft": true,
+  "checks": {
+    "staticDraft": {
+      "exit": 0,
+      "tasks": 3,
+      "testFirst": 16,
+      "problems": 0,
+      "existence": 0
+    },
+    "staticCanonical": {
+      "exit": 0,
+      "tasks": 3,
+      "testFirst": 16,
+      "problems": 0,
+      "existence": 0
+    },
+    "formatting": {
+      "initialExit": 1,
+      "finalExit": 0
+    },
+    "textCeiling": {
+      "exit": 0,
+      "prompts": 81157,
+      "workflows": 57160
+    },
+    "readerOrderProbe": {
+      "exit": 0,
+      "countEach": 2,
+      "original": [
+        "root failure",
+        "nested failure"
+      ],
+      "held": [
+        "nested failure",
+        "root failure"
+      ],
+      "scope": "report readers only; full CLI acceptance tests remain implementation work"
+    },
+    "review1": {
+      "verdict": "PASS",
+      "failures": 0
+    },
+    "review2": {
+      "initialVerdict": "CONCERNS",
+      "initialFailures": 1,
+      "recheckVerdict": "PASS",
+      "recheckFailures": 0
+    },
+    "scope": {
+      "initialVerdict": "CONCERNS",
+      "initialFailures": 1,
+      "recheckVerdict": "PASS",
+      "recheckFailures": 0
+    }
+  },
+  "acceptedFindings": [],
+  "newLedgerRows": [],
+  "receiptPreparation": {
+    "initialExit": 1,
+    "reason": "ENOBUFS reading a historical ledger before any receipt write",
+    "recovery": "Compare Git blob identities instead of buffering historical ledger content; one corrected attempt"
+  },
+  "artifacts": [
+    {
+      "path": "docs/plans/202611/1052-gate-evidence-plan-plan.md",
+      "sha256": "3632b792877f8df05abb19b5c17d642a66dc1e16fc5f24861f81dbe1dfc8d8a9",
+      "bytes": 74954
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-v3-repair-1.md",
+      "sha256": "40d3ac741c4bda22557c53ca8abea7d412873e215c2b4d11fa33c13e7f3a6474",
+      "bytes": 74953
+    },
+    {
+      "path": "docs/plans/202611/archive/20261127T074932Z-1052-gate-evidence-plan-plan.md",
+      "sha256": "7749f4726c488e4028044c0ea5b88082467fc08a6036f8d4dd396e86bde38d2a",
+      "bytes": 57526
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-canonical-check.md",
+      "sha256": "9ab121d61a830c989802e7d9084e4fa2fc76c7cc43c1d89bd7362b1c11a6d93b",
+      "bytes": 565
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-input.md",
+      "sha256": "6d3b6e5a50b2a7d117b19d8d9ae45a65e79954575594a2fe2d70b835aaae15e4",
+      "bytes": 4722
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-order-evidence.json",
+      "sha256": "a7b4c03698269202dd95f3f918ae2842893b2fe82de321b2f7212efe1f5192b0",
+      "bytes": 410
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-result.md",
+      "sha256": "f3c1d480e15651980f094be3c637eae2488a5d544563a094de9c20da56542d8c",
+      "bytes": 5984
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-review-1.md",
+      "sha256": "5d459994d8371eb452503399ddacb3ac369b0eb9c75feb371859b85b93f54469",
+      "bytes": 7341
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-review-2-recheck.md",
+      "sha256": "3c25e08c0c39ffc7d3fe5ced26f33e923acc6610d2c368da61fa3e27ac0417c1",
+      "bytes": 5940
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-review-2.md",
+      "sha256": "8905ff2047146b9478e8b1aeaf6157e680aebd05221c7dee29b3e2c9a292eecb",
+      "bytes": 7352
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-scope-check.md",
+      "sha256": "f655db446b471b58810c95b842e1bd751231f5fcb8ffa99ab1eb4f6ba377a2b6",
+      "bytes": 2176
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-scope-recheck.md",
+      "sha256": "cbd1fea1908899b59c4a951554ca8db8c75326a19bd9a7b45beefbe515e531c0",
+      "bytes": 1759
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-structure-final.md",
+      "sha256": "8c3471fd40bfe78693be5e00e1806494434b40e7353ef0db308ae5b4f9ad3e7f",
+      "bytes": 582
+    },
+    {
+      "path": "docs/plans/202611/logs/1052-gate-evidence-plan/plan-repair-1-structure-initial.md",
+      "sha256": "e022fc1ac0fbca463cf30d0f785fd084d401ef7847c8e3e02a2cf553e484798b",
+      "bytes": 600
+    }
+  ]
+}
