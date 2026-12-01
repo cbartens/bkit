@@ -652,6 +652,47 @@ describe("bkit roadmap feature", () => {
     expect(res.code).toBe(1);
     expect(res.json.appended).toBe(false);
   });
+
+  it("roadmap feature stamps summary on new feature rows and refuses summaryless row input", async () => {
+    const r = root();
+    const created = await feat(r, "--workflow=build", "--fid=1102-summaries");
+    expect(created.code).toBe(0);
+    expect(created.json.row).toMatchObject({
+      kind: "feature",
+      key: "1102-summaries",
+      status: "BUILT",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(created.json.row.summary)).toContain("1102-summaries");
+    expect(rows(r)).toEqual([created.json.row]);
+
+    const withoutSummary = { ...(created.json.row as Record<string, unknown>) };
+    delete withoutSummary["summary"];
+    const missing = await feat(root(), `--row=${JSON.stringify(withoutSummary)}`);
+    expect(missing.code).toBe(2);
+    expect(missing.err).toContain("summary");
+
+    const blank = await feat(
+      root(),
+      `--row=${JSON.stringify({ ...withoutSummary, summary: "   " })}`,
+    );
+    expect(blank.code).toBe(2);
+    expect(blank.err).toContain("summary");
+
+    const legacyRoot = root();
+    ledger(
+      legacyRoot,
+      feature(1001, "101-no-summary", "PLANNED", { summary: undefined }),
+      feature(1002, "102-null-summary", "BUILT", { summary: null }),
+      feature(1003, "103-empty-summary", "SHIPPED", { summary: "" }),
+    );
+    const folded = await fold(legacyRoot);
+    expect(folded.code).toBe(0);
+    const rendered = board(legacyRoot);
+    expect(rendered).toContain("101-no-summary");
+    expect(rendered).toContain("102-null-summary");
+    expect(rendered).toContain("103-empty-summary");
+  });
 });
 
 describe("bkit roadmap mirror", () => {

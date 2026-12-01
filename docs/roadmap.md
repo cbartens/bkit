@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-01T08:32:53Z)_
+_(refreshed 2026-12-01T12:19:23Z)_
 
 ### Design
 
@@ -80,6 +80,7 @@ _(refreshed 2026-12-01T08:32:53Z)_
 | 1058-cleanup-check-reads | 1058-cleanup-check-reads | 1795066034776 |
 | 1061-takeover-unbuilt-planned | 1061-takeover-unbuilt-planned | 1795052683803 |
 | 1063-fix-loop-pause | 1063-fix-loop-pause | 1795064387258 |
+| 1102-ledgers-summaries-good | 1102-ledgers-summaries-good | 1796119568059 |
 | 1103-shell-cancellation-test | 1103-shell-cancellation-test | 1796113973865 |
 | 1117-retire-stale-antigravity | 1117-retire-stale-antigravity | 1795955478002 |
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |

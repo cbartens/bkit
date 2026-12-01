@@ -564,7 +564,12 @@ export interface AnalysisReport {
   reportLines: string[];
 }
 
-/** Analyse the folded rows of `paths`, leaving out rows of `skipKinds`. */
+/**
+ * Analyse the folded rows of `paths`, leaving out rows of `skipKinds`.
+ * Folds whole rows in memory rather than querying `--brief` because the report
+ * aggregates numeric `time`, `lines`, `steps`, `counter`, `rule`, `build` and
+ * `reason` payloads that `--brief` omits.
+ */
 export function runAnalysis(
   paths: string[],
   skipKinds: ReadonlySet<string> = new Set(),

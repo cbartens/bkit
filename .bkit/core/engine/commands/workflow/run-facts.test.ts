@@ -609,6 +609,7 @@ describe("restateOutcome", () => {
         {
           kind: "outcome",
           by: { workflow: "build", step: "build-close-workflow" },
+          summary: `Workflow build close ended done at ${SHA}.`,
           run: { parentSha: SHA },
           time: timeBlock(T0, T0 + 60_000),
           ending: "done",
@@ -674,6 +675,89 @@ describe("restateOutcome", () => {
     );
     expect(log.join("\n")).toContain(`no build outcome row for ${SHA.slice(0, 12)}`);
     expect(fs.existsSync(noOutcome.stats)).toBe(false);
+  });
+
+  it("restateOutcome writes an updated summary and handles older summaryless outcome rows", () => {
+    const initialSummary = "Initial build close outcome before CI dispatch.";
+    const treeA = tmp();
+    const statusA = path.join(treeA, "status.jsonl");
+    const statsA = path.join(treeA, ".bkit", "stats.jsonl");
+    fs.writeFileSync(
+      statusA,
+      `${JSON.stringify({ type: "workflow-done", workflow: "build", at: at(5), parentSha: SHA })}\n`,
+    );
+    appendLedgerRows(treeA, "stats", [
+      {
+        kind: "outcome",
+        by: { workflow: "build", step: "build-close-workflow" },
+        summary: initialSummary,
+        run: { parentSha: SHA },
+        time: timeBlock(T0, T0 + 60_000),
+        ending: "done",
+        ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      },
+    ]);
+
+    const logA: string[] = [];
+    expect(
+      restateOutcome(
+        treeA,
+        statusA,
+        "build",
+        { outcome: "unresolved", reason: "gh-error", attempts: 2 },
+        (m) => logA.push(m),
+      ),
+    ).toBe(true);
+    expect(logA).toEqual([]);
+    const restatedA = readRows(statsA).at(-1)!;
+    expect(restatedA["summary"]).not.toBe(initialSummary);
+    expect(restatedA).toMatchObject({
+      ending: "close-failed",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(restatedA["summary"])).toContain("close-failed");
+    expect(String(restatedA["summary"])).toContain("unresolved");
+    expect(validate(restatedA)).toEqual({ ok: true });
+
+    const treeB = tmp();
+    const statusB = path.join(treeB, "status.jsonl");
+    const statsB = path.join(treeB, ".bkit", "stats.jsonl");
+    fs.writeFileSync(
+      statusB,
+      `${JSON.stringify({ type: "workflow-done", workflow: "build", at: at(5), parentSha: SHA })}\n`,
+    );
+    fs.mkdirSync(path.dirname(statsB), { recursive: true });
+    fs.writeFileSync(
+      statsB,
+      `${JSON.stringify({
+        schema: SCHEMA,
+        ts: T0 + 60_001,
+        kind: "outcome",
+        repo: "cbartens/bkit",
+        bkit: { version: "6.2.0" },
+        by: { workflow: "build", step: "build-close-workflow" },
+        run: { parentSha: SHA },
+        time: timeBlock(T0, T0 + 60_000),
+        ending: "done",
+        ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+      })}\n`,
+    );
+
+    const logB: string[] = [];
+    expect(
+      restateOutcome(treeB, statusB, "build", { outcome: "dispatched", attempts: 1 }, (m) =>
+        logB.push(m),
+      ),
+    ).toBe(true);
+    expect(logB).toEqual([]);
+    const restatedB = readRows(statsB).at(-1)!;
+    expect(restatedB).toMatchObject({
+      ending: "done",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(restatedB["summary"])).toContain("done");
+    expect(String(restatedB["summary"])).toContain("dispatched");
+    expect(validate(restatedB)).toEqual({ ok: true });
   });
 });
 
@@ -892,6 +976,7 @@ describe("agentContextBlock", () => {
       repo: "o/r",
       bkit: { version: "1.0.0" },
       by: { workflow: "build", step: "build-close-workflow" },
+      summary: "Workflow build close ended done.",
       run: { parentSha: "a".repeat(40) },
       time: null,
       ending: "done",
@@ -1001,6 +1086,7 @@ describe("agentContextBlock", () => {
       repo: "o/r",
       bkit: { version: "1.0.0" },
       by: { workflow: "build", step: "build-close-workflow" },
+      summary: "Workflow build close ended done.",
       run: { parentSha: "a".repeat(40) },
       time: null,
       ending: "done",

@@ -316,7 +316,12 @@ function runFigureLines(label, f) {
     }
     return lines;
 }
-/** Analyse the folded rows of `paths`, leaving out rows of `skipKinds`. */
+/**
+ * Analyse the folded rows of `paths`, leaving out rows of `skipKinds`.
+ * Folds whole rows in memory rather than querying `--brief` because the report
+ * aggregates numeric `time`, `lines`, `steps`, `counter`, `rule`, `build` and
+ * `reason` payloads that `--brief` omits.
+ */
 export function runAnalysis(paths, skipKinds = new Set()) {
     const { state, rowCount, malformedLineCount } = foldFrom(paths);
     const events = [...state.values()].filter((ev) => !skipKinds.has(ev.kind));

@@ -295,6 +295,44 @@ describe("buildComplianceRows", () => {
       expect(line.includes("\n")).toBe(false);
     }
   });
+
+  it("buildComplianceRows writes a one-sentence summary per rule row", () => {
+    const rows = buildComplianceRows({
+      violations: [
+        {
+          ruleId: "no-mirror-edit",
+          description: "mirror edit found",
+          evidence: ".claude/agents/bkit-design.md",
+          result: "fail",
+        },
+      ],
+      workflow: "build",
+      parentSha: "abc1234",
+      step: "build-close-workflow",
+    });
+    const mirrorRow = rows.find((r) => r.rule.id === "no-mirror-edit")!;
+    const skipCiRow = rows.find((r) => r.rule.id === "skip-ci-not-head")!;
+
+    expect(mirrorRow).toMatchObject({
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(mirrorRow).toMatchObject({ summary: expect.stringContaining("build") });
+    expect(mirrorRow).toMatchObject({ summary: expect.stringContaining("no-mirror-edit") });
+    expect(mirrorRow).toMatchObject({ summary: expect.stringContaining("fail") });
+    expect(mirrorRow).toMatchObject({
+      summary: expect.stringContaining(".claude/agents/bkit-design.md"),
+    });
+
+    expect(skipCiRow).toMatchObject({
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(skipCiRow).toMatchObject({ summary: expect.stringContaining("build") });
+    expect(skipCiRow).toMatchObject({ summary: expect.stringContaining("skip-ci-not-head") });
+    expect(skipCiRow).toMatchObject({ summary: expect.stringContaining("pass") });
+    expect(skipCiRow).not.toMatchObject({
+      summary: expect.stringMatching(/[.!?]\s+[A-Z]/),
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -376,6 +414,7 @@ describe("appendComplianceRows", () => {
     return {
       kind: "compliance",
       by: { workflow: "ship", step: "close-gate" },
+      summary: `Compliance rule ${rule} recorded verdict pass for ship.`,
       run: { parentSha: "abc1234" },
       rule: { id: rule, verdict: "pass" },
     };
@@ -548,5 +587,41 @@ describe("gradeCompliance — the grade bkit workflows close runs before its rep
     const log: string[] = [];
     expect(gradeCompliance(d, "build", (m) => log.push(m))).toEqual([]);
     expect(log.join("\n")).toContain("[bkit-comply] append failed");
+  });
+});
+
+describe("buildComplianceRows — linear-time whitespace sanitization", () => {
+  it("buildComplianceRows sanitizes large whitespace-padded evidence in linear time without ReDoS", () => {
+    const paddedEvidence = `HEAD subject: docs(1-x): ship [skip ci]\n  detail${" ".repeat(50_000)}`;
+    const start = performance.now();
+    const rows = buildComplianceRows({
+      violations: [
+        {
+          ruleId: "skip-ci-not-head",
+          description: "HEAD commit carries `[skip ci]` at ship close.",
+          evidence: paddedEvidence,
+          result: "fail",
+        },
+      ],
+      workflow: "ship",
+      parentSha: "abc1234",
+      step: "ship-close-workflow",
+    });
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(500);
+    const skipCiRow = rows.find((r) => r.rule.id === "skip-ci-not-head")!;
+    expect(skipCiRow.summary).toBe(
+      "Compliance rule skip-ci-not-head recorded verdict fail for ship (HEAD subject: docs(1-x): ship [skip ci] detail).",
+    );
+    expect(
+      validate({
+        schema: 3,
+        ts: 1000,
+        repo: "o/r",
+        bkit: { version: "6.2.0" },
+        ...skipCiRow,
+      }),
+    ).toEqual({ ok: true });
   });
 });

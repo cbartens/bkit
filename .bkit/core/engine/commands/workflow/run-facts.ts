@@ -592,10 +592,24 @@ export function restateOutcome(
   const { schema: _s, ts: _t, bkit: _b, ...draft } = outcome;
   const entry = ciEntry(dispatch);
   const ci = [...(draft.ci ?? []), entry];
+  const ending = entry.status === "unresolved" ? "close-failed" : "done";
+  const ciStatus =
+    (entry.status ?? "unknown")
+      .split(/[\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" ") || "unknown";
+  const cleanReason = entry.reason
+    ? entry.reason
+        .split(/[\r\n]+/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const reasonSuffix = cleanReason ? ` (${cleanReason})` : "";
+  const summary = `Workflow ${workflow} close restated as ${ending} after CI dispatch ${ciStatus}${reasonSuffix} at ${sha}.`;
   try {
-    appendLedgerRows(tree, "stats", [
-      { ...draft, ending: entry.status === "unresolved" ? "close-failed" : "done", ci },
-    ]);
+    appendLedgerRows(tree, "stats", [{ ...draft, summary, ending, ci }]);
     return true;
   } catch (err) {
     // Telemetry never gates a dispatch: report the refused append and carry on.

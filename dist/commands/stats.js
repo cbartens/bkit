@@ -16,7 +16,12 @@ import * as path from "node:path";
 import { markdownTable } from "../shared/text.js";
 import { ROW_SOURCES, runAnalysis, } from "./analysis.js";
 import { CHALLENGE_SMALL } from "./workflow/challenge.js";
-/** The ledgers `bkit stats` reads, relative to the repo root. */
+/**
+ * The ledgers `bkit stats` reads, relative to the repo root.
+ * Reads whole rows in memory rather than `--brief` because repository stats
+ * aggregate numeric `lines`, `steps`, `time`, `rule`, `counter` and `reason`
+ * blocks that `--brief` omits.
+ */
 export const STATS_SOURCES = [
     ".bkit/stats.jsonl",
     ".bkit/friction.jsonl",

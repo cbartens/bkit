@@ -19,11 +19,14 @@ import { readBkitVersion } from "../../install/version-file.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import {
   APPEND_LEDGERS,
+  COMPOSITE_KEY_KINDS,
   SCHEMA,
   UNJUSTIFIED_REASON,
   gitEnv,
+  normalize,
   parse,
   queryLedger,
+  resolvedRowKey,
   mintTs,
   resolveRepoSlug,
   defaultStatus,
@@ -31,6 +34,7 @@ import {
   withLineage,
   writerProblem,
   type AppendLedger,
+  type TelemetryEvent,
 } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers, type CompactLedger } from "../../ledgers/compact.js";
 import {
@@ -1047,14 +1051,18 @@ export const ledgersCommand: CommandSpec = {
           name: "ledger",
           type: "string",
           required: true,
-          help: Object.keys(APPEND_LEDGERS).join(" | "),
+          help: [...Object.keys(APPEND_LEDGERS), "issues"].join(" | "),
         },
-        { name: "key", type: "string", help: "only the winner with this key" },
+        {
+          name: "key",
+          type: "string",
+          help: "only the winner with this key (or composite identity on stats rows)",
+        },
         { name: "status", type: "string", help: "only winners whose status is this (e.g. ACTIVE)" },
         {
           name: "brief",
           type: "boolean",
-          help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description; read one whole row with --key",
+          help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description or a synthesized stats summary; read one whole row with --key",
         },
         {
           name: "limit",
@@ -2211,14 +2219,93 @@ const BRIEF_DESCRIPTION_CHARS = 200;
 const filled = (value: unknown): boolean =>
   value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
 
-/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
- * A row with no summary lists the start of its description, so every ledger lists every row by its text. */
-function briefRow(row: unknown): Record<string, unknown> {
-  const stored = (row ?? {}) as Record<string, unknown>;
-  const brief: Record<string, unknown> = {};
-  for (const field of ["key", "status"]) {
-    if (stored[field] !== undefined) brief[field] = stored[field];
+const plainObj = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** Coerce a scalar field to a trimmed single-line string, treating null, blank and non-primitives as absent. */
+function cleanScalar(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const collapsed = value
+      .split(/[\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" ");
+    return collapsed === "" ? undefined : collapsed;
   }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : undefined;
+  }
+  if (typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return undefined;
+}
+
+/** Ledgers readable through `bkit ledgers query`: all append ledgers plus `.bkit/issues.jsonl`. */
+const QUERY_LEDGERS: Record<string, { file: string }> = {
+  ...APPEND_LEDGERS,
+  issues: { file: COMPACT_LEDGERS.issues },
+};
+
+/** Synthesize a single-line fallback summary for an older stats row without `summary` or `description`. */
+function statsFallbackSummary(norm: Record<string, unknown>): string | undefined {
+  const rec = plainObj(norm);
+  const kind = cleanScalar(rec["kind"]);
+  const wf = cleanScalar(plainObj(rec["by"])["workflow"]) ?? "workflow";
+  if (kind === "compliance") {
+    const rule = plainObj(rec["rule"]);
+    const ruleId = cleanScalar(rule["id"]) ?? "rule";
+    const verdict = cleanScalar(rule["verdict"]) ?? "unknown";
+    return `Compliance rule ${ruleId} recorded verdict ${verdict} for ${wf}.`;
+  }
+  if (kind === "counter") {
+    const c = plainObj(rec["counter"]);
+    const name = cleanScalar(c["name"]) ?? "counter";
+    const val = cleanScalar(c["value"]) ?? "?";
+    return `Workflow ${wf} close recorded counter ${name}=${val}.`;
+  }
+  if (kind === "outcome") {
+    const ending = cleanScalar(rec["ending"]) ?? "done";
+    const parentSha = cleanScalar(plainObj(rec["run"])["parentSha"]);
+    const sha = parentSha !== undefined ? ` at ${parentSha}` : "";
+    return `Workflow ${wf} close ended ${ending}${sha}.`;
+  }
+  if (kind === "chat") {
+    const session = plainObj(rec["session"]);
+    const platform = cleanScalar(session["platform"]) ?? "agent";
+    const scan = plainObj(rec["scan"]);
+    const state = scan["settled"] === false ? "open" : "settled";
+    const key = cleanScalar(rec["key"]);
+    const keyPart = key !== undefined ? ` ${key}` : "";
+    return `${platform.charAt(0).toUpperCase() + platform.slice(1)} chat${keyPart} (${state}).`;
+  }
+  if (kind === "run") {
+    const r = plainObj(rec["run"]);
+    const n = cleanScalar(r["n"]);
+    const ordinal = n !== undefined ? ` #${n}` : "";
+    const fidVal = cleanScalar(r["fid"]);
+    const fid = fidVal !== undefined ? ` for ${fidVal}` : "";
+    const ending = cleanScalar(rec["ending"]) ?? "done";
+    return `Workflow ${wf} run${ordinal}${fid} ended ${ending}.`;
+  }
+  return undefined;
+}
+
+/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
+ * A row with no summary lists the start of its description (or a fallback summary on older stats rows). */
+function briefRow(row: unknown): Record<string, unknown> {
+  const stored = plainObj(row);
+  const norm = normalize(stored);
+  const brief: Record<string, unknown> = {};
+  const kind = typeof norm["kind"] === "string" ? norm["kind"] : "";
+  if (COMPOSITE_KEY_KINDS.has(kind)) {
+    brief.key = resolvedRowKey(norm as TelemetryEvent);
+  } else if (stored["key"] !== undefined) {
+    brief.key = stored["key"];
+  }
+  if (stored["status"] !== undefined) brief.status = stored["status"];
   if (filled(stored.summary)) {
     brief.summary = stored.summary;
   } else if (typeof stored.description === "string" && filled(stored.description)) {
@@ -2227,6 +2314,9 @@ function briefRow(row: unknown): Record<string, unknown> {
       text.length > BRIEF_DESCRIPTION_CHARS
         ? `${text.slice(0, BRIEF_DESCRIPTION_CHARS).join("")}…`
         : text.join("");
+  } else {
+    const fallback = statsFallbackSummary(norm);
+    if (fallback !== undefined) brief.summary = fallback;
   }
   return brief;
 }
@@ -2234,13 +2324,13 @@ function briefRow(row: unknown): Record<string, unknown> {
 function query(ctx: RunContext): number {
   const root = rootOf(ctx);
   const ledger = String(ctx.flags.ledger);
-  if (!Object.hasOwn(APPEND_LEDGERS, ledger)) {
+  if (!Object.hasOwn(QUERY_LEDGERS, ledger)) {
     throw new CommandError(
       EXIT.USAGE,
-      `--ledger must be one of ${Object.keys(APPEND_LEDGERS).join(", ")} (got '${ledger}')`,
+      `--ledger must be one of ${Object.keys(QUERY_LEDGERS).join(", ")} (got '${ledger}')`,
     );
   }
-  const { file } = APPEND_LEDGERS[ledger as AppendLedger];
+  const { file } = QUERY_LEDGERS[ledger]!;
   const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status) };
   const limit = wholeNumber(ctx.flags.limit, "limit", QUERY_PAGE, 1);
   const filterId = JSON.stringify([filter.key ?? null, filter.status ?? null]);
@@ -2757,9 +2847,18 @@ export function unjustifiedRow(
     if (k === "schema" || k === "ts" || k === "bkit" || k === "by" || k === "description") continue;
     out[k] = v;
   }
+  const priorSummary =
+    typeof row["summary"] === "string" &&
+    row["summary"].trim() !== "" &&
+    !/[\r\n]/.test(row["summary"])
+      ? row["summary"]
+      : undefined;
+  const keyLabel = typeof row["key"] === "string" && row["key"] !== "" ? row["key"] : "deferral";
   out["kind"] = "deferral";
   out["reason"] = UNJUSTIFIED_REASON;
   out["status"] = "TRIAGED";
+  out["summary"] =
+    priorSummary ?? `Deferral ${keyLabel} adjudicated unjustified during triage for ${fid}.`;
   out["description"] =
     `Adjudicated unjustified by bkit ledgers triage for ${fid}: every deferral test holds (${held.join(", ")}).`;
   // The ship orchestrator's sweep step is the writer, so the row clears the kind's writer check.

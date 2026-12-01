@@ -3266,6 +3266,127 @@ await test("report shows per-run tokens and owner waits", () => {
   assert.match(md, /\| design \| done \| 21 \| 3\.0 \(1\.0 \/ 2\.0\) \| 1 \+ open \| 13 \| 60 \|/);
 });
 
+await test("chatRow and runRows stamp privacy-safe one-sentence summaries", () => {
+  const mainCounts = counts({
+    cwd: "/secret/path/acme/widget",
+    turns: 3,
+    workflows: [{ workflow: "build", issue: 650 }],
+    mentions: [650],
+    models: {
+      "claude-opus-4-6": {
+        turns: 3,
+        input: 100,
+        cacheWrite: 0,
+        cacheRead: 0,
+        output: 50,
+        outputEst: 0,
+        read: 100,
+      },
+    },
+  });
+  const chatSettled = chatRow(
+    "claude-code",
+    "s-priv",
+    mainCounts,
+    [],
+    { slug: "acme/widget", root: repoDir },
+    [],
+    { files: 1, bytes: 20, settled: true },
+  );
+  const chatOpen = chatRow(
+    "claude-code",
+    "s-priv-open",
+    mainCounts,
+    [],
+    { slug: "acme/widget", root: repoDir },
+    [],
+    { files: 1, bytes: 20, settled: false },
+  );
+  for (const c of [chatSettled, chatOpen]) {
+    assert.equal(typeof c.summary, "string");
+    assert.match(c.summary, /^\S[^\r\n]*$/);
+    assert.match(c.summary, /claude-code/i);
+    assert.match(c.summary, /3/);
+    assert.match(c.summary, /build/i);
+    for (const leak of [
+      "acme",
+      "widget",
+      "secret",
+      "650",
+      "feat/",
+      "/secret",
+      "prompt text",
+      repoDir,
+    ]) {
+      assert.ok(!c.summary.includes(leak), `chat summary leaked ${leak}: ${c.summary}`);
+    }
+  }
+  assert.notEqual(chatSettled.summary, chatOpen.summary);
+
+  const runs = runRows(logDir, { slug: "acme/widget", root: repoDir }, []);
+  assert.ok(runs.length >= 3);
+  for (const r of runs) {
+    assert.equal(typeof r.summary, "string");
+    assert.match(r.summary, /^\S[^\r\n]*$/);
+    assert.match(r.summary, new RegExp(r.by.workflow, "i"));
+    assert.ok(r.summary.includes(String(r.run.n)));
+    assert.ok(r.summary.includes(r.ending));
+    assert.ok(r.summary.includes(r.run.fid));
+    const withoutFp = r.summary.replaceAll(r.run.fid, "");
+    for (const leak of ["acme", "widget", "secret", "650", logDir, repoDir]) {
+      assert.ok(!withoutFp.includes(leak), `run summary leaked ${leak}: ${r.summary}`);
+    }
+  }
+
+  const scanned = readLedger(statsFile).filter((r) => r.kind === "chat" || r.kind === "run");
+  assert.ok(scanned.length >= 6);
+  for (const r of scanned) {
+    assert.equal(typeof r.summary, "string");
+    assert.match(r.summary, /^\S[^\r\n]*$/);
+  }
+});
+
+await test("writableRows skips a chat or run row missing a summary", () => {
+  const goodChat = {
+    ...writtenChat(),
+    summary: "Claude-code chat with 2 turns on build (settled).",
+  };
+  const goodRun = {
+    ...writtenRun(),
+    summary: "Build run #2 for fp:000000000000 ended done.",
+  };
+
+  const missingChat = structuredClone(goodChat);
+  delete missingChat.summary;
+  const blankChat = { ...structuredClone(goodChat), summary: "   " };
+  const multilineChat = { ...structuredClone(goodChat), summary: "First sentence.\nSecond line." };
+
+  const missingRun = structuredClone(goodRun);
+  delete missingRun.summary;
+  const blankRun = { ...structuredClone(goodRun), summary: "" };
+  const multilineRun = { ...structuredClone(goodRun), summary: "First sentence.\rSecond line." };
+
+  const said = [];
+  const kept = writableRows(
+    [
+      goodChat,
+      missingChat,
+      blankChat,
+      multilineChat,
+      goodRun,
+      missingRun,
+      blankRun,
+      multilineRun,
+    ],
+    (m) => said.push(m),
+  );
+  assert.deepEqual(kept, [goodChat, goodRun]);
+  assert.equal(said.length, 6);
+  for (const line of said) {
+    assert.match(line, /^\[bkit-telemetry\] (chat|run) row \S+ not written: .*summary/i);
+  }
+});
+
 /** The Cursor transcript has no folder, so its issue is fingerprinted under the "none" repo. */
 function fingerprintNone(n) {
   return issueFp("none", n);

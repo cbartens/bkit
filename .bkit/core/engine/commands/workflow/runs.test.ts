@@ -3884,6 +3884,7 @@ describe(
         {
           kind: "outcome",
           by: { workflow: "build", step: "build-close-workflow" },
+          summary: `Workflow build close ended done at ${sha}.`,
           run: { parentSha: sha },
           time: null,
           ending: "done",

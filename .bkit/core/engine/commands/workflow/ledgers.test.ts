@@ -1252,6 +1252,7 @@ describe("bkit ledgers append", () => {
   const outcome = (o: Record<string, unknown> = {}) => ({
     kind: "outcome",
     by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Workflow build close ended done.",
     run: { parentSha: "a".repeat(40) },
     time: null,
     ending: "done",
@@ -1372,12 +1373,14 @@ describe("bkit ledgers append", () => {
       {
         kind: "compliance",
         by,
+        summary: "Compliance rule no-mirror-edit recorded verdict pass for build.",
         run: { parentSha: sha },
         rule: { id: "no-mirror-edit", verdict: "pass" },
       },
       {
         kind: "counter",
         by,
+        summary: "Workflow build close recorded counter BUILD_ATTEMPT=1.",
         run: { parentSha: sha },
         counter: { name: "BUILD_ATTEMPT", value: 1, source: "shell-bus" },
       },
@@ -1592,6 +1595,128 @@ describe("bkit ledgers append", () => {
     const [given, defaulted] = lines(r, "docs/failures.jsonl");
     expect(given).toMatchObject({ key: "given", status: "TRIAGED" });
     expect(defaulted).toMatchObject({ key: "no-status", status: "OPEN" });
+  });
+
+  it("append refuses missing or blank summary across all append ledgers and accepts long summaries", async () => {
+    const sha = "a".repeat(40);
+    const longSummary = `One-sentence summary without any character cap ${"x".repeat(280)}.`;
+    const cases: Array<{ ledger: string; file: string; row: Record<string, unknown> }> = [
+      {
+        ledger: "decisions",
+        file: "docs/decisions.jsonl",
+        row: {
+          kind: "decision",
+          key: "1102-dec",
+          by: { workflow: "build", step: "build-decision" },
+        },
+      },
+      {
+        ledger: "deferrals",
+        file: "docs/deferrals.jsonl",
+        row: {
+          kind: "deferral",
+          key: "1102-def",
+          by: { workflow: "build", step: "build-challenge" },
+          type: "issue",
+          category: "correctness",
+          severity: "LOW",
+          reason: "low-severity",
+          description: "deferred detail",
+        },
+      },
+      {
+        ledger: "failures",
+        file: "docs/failures.jsonl",
+        row: {
+          kind: "failure",
+          key: "1102-fail",
+          by: { workflow: "build", step: "build-challenge" },
+          severity: "HIGH",
+          description: "failure detail",
+        },
+      },
+      {
+        ledger: "knowledge",
+        file: "docs/knowledge.jsonl",
+        row: {
+          kind: "knowledge",
+          key: "1102-kn",
+          by: { workflow: "build", step: "build-plan-tests" },
+        },
+      },
+      {
+        ledger: "friction",
+        file: ".bkit/friction.jsonl",
+        row: {
+          kind: "friction",
+          key: "1102-fric",
+          by: { workflow: "build", step: "build-close-workflow" },
+          category: "tool-failure",
+          scope: "bkit-repo",
+          severity: "LOW",
+          description: "friction detail",
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "compliance",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "counter",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          counter: { name: "verifyAttempt", value: 1, source: "shell-bus" },
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "outcome",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const okRepo = repo();
+      const accepted = await append(okRepo, c.ledger, [{ ...c.row, summary: longSummary }]);
+      expect(accepted.code).toBe(0);
+      expect(lines(okRepo, c.file)[0]).toMatchObject({ summary: longSummary });
+
+      const missingRepo = repo();
+      const missing = await append(missingRepo, c.ledger, [c.row]);
+      expect(missing.code).toBe(EXIT_ROW_REFUSED);
+      expect(missing.err).toContain("summary");
+      expect(fs.existsSync(path.join(missingRepo, c.file))).toBe(false);
+
+      const blankRepo = repo();
+      const blank = await append(blankRepo, c.ledger, [{ ...c.row, summary: "   " }]);
+      expect(blank.code).toBe(EXIT_ROW_REFUSED);
+      expect(blank.err).toContain("summary");
+      expect(fs.existsSync(path.join(blankRepo, c.file))).toBe(false);
+
+      const multilineRepo = repo();
+      const multiline = await append(multilineRepo, c.ledger, [
+        { ...c.row, summary: "First sentence.\nSecond line." },
+      ]);
+      expect(multiline.code).toBe(EXIT_ROW_REFUSED);
+      expect(multiline.err).toContain("summary");
+      expect(fs.existsSync(path.join(multilineRepo, c.file))).toBe(false);
+    }
   });
 });
 
@@ -2292,6 +2417,46 @@ describe("bkit ledgers triage", () => {
       "701-own-declaration",
     ]);
   });
+
+  it("triage backfills summary when adjudicating an older summaryless deferral row", async () => {
+    const legacy = deferral({ key: "701-legacy-guard" }) as Record<string, unknown>;
+    delete legacy["summary"];
+    const blank = deferral({ key: "701-blank-guard", summary: "   " });
+    const kept = deferral({ key: "701-kept-guard", summary: "Existing deferral summary." });
+
+    const r = triageRepo([legacy, blank, kept]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json).toMatchObject({ total: 3, written: 3 });
+
+    const wrote = lines(r).slice(3);
+    expect(wrote).toHaveLength(3);
+
+    expect(wrote[0]).toMatchObject({
+      key: "701-legacy-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(wrote[0]!["summary"])).toContain("701-engine-work-build");
+    expect(String(wrote[0]!["summary"])).toContain("701-legacy-guard");
+
+    expect(wrote[1]).toMatchObject({
+      key: "701-blank-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(wrote[1]!["summary"])).toContain("701-engine-work-build");
+    expect(String(wrote[1]!["summary"])).toContain("701-blank-guard");
+
+    expect(wrote[2]).toMatchObject({
+      key: "701-kept-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: "Existing deferral summary.",
+    });
+  });
 });
 
 describe("bkit ledgers append --invocation", () => {
@@ -2904,6 +3069,183 @@ describe("bkit ledgers query", () => {
     expect(whole.json.nextCursor).toBeNull();
     expect(whole.json.coverage).toMatchObject({ clean: true, status: "clean" });
   });
+
+  it("query brief lists issues and stats ledgers including older summaryless rows and opens stats rows by key", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/issues.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 1001,
+          kind: "feature",
+          key: "900-legacy",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship", step: "ship-close-workflow" },
+          category: "correctness",
+          description: "Legacy feature description without summary.",
+          status: "SHIPPED",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 1002,
+          kind: "feature",
+          key: "1102-ledgers",
+          repo: "o/r",
+          bkit: { version: "6.2.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          category: "correctness",
+          summary: "Require one-sentence summaries across all 11 ledger kinds.",
+          description: "Build closed for 1102-ledgers",
+          status: "BUILT",
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const issuesBrief = await run(r, ["query", `--root=${r}`, "--ledger=issues", "--brief"]);
+    expect(issuesBrief.code).toBe(0);
+    expect(issuesBrief.json.file).toBe(".bkit/issues.jsonl");
+    expect(issuesBrief.json.rows).toEqual([
+      {
+        key: "900-legacy",
+        status: "SHIPPED",
+        summary: "Legacy feature description without summary.",
+      },
+      {
+        key: "1102-ledgers",
+        status: "BUILT",
+        summary: "Require one-sentence summaries across all 11 ledger kinds.",
+      },
+    ]);
+
+    const issuesOne = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=issues",
+      "--key=1102-ledgers",
+    ]);
+    expect(issuesOne.code).toBe(0);
+    expect(issuesOne.json.rows).toHaveLength(1);
+    expect(issuesOne.json.rows[0]).toMatchObject({
+      kind: "feature",
+      key: "1102-ledgers",
+      category: "correctness",
+    });
+
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 2001,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2002,
+          kind: "counter",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          counter: { name: "verifyAttempt", value: 2, source: "shell-bus" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2003,
+          kind: "outcome",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2004,
+          kind: "chat",
+          key: "claude-code:s1",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "claude-code", id: "s1" },
+          time: { start: 0, end: 60_000, totalMinutes: 1 },
+          issue: { id: null, all: [], mentioned: [] },
+          run: { parentShas: [] },
+          scan: { files: 1, bytes: 100, settled: true },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2005,
+          kind: "run",
+          key: "fp:000000000000:build:1000",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "scan" },
+          run: {
+            fid: "fp:000000000000",
+            issue: null,
+            n: 1,
+            parentSha: "sha1",
+            parentShas: ["sha1"],
+          },
+          time: { start: 0, end: 60_000, totalMinutes: 1 },
+          ending: "done",
+          scan: { rows: 5, afterEnd: 0, settled: true },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const statsBrief = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(statsBrief.code).toBe(0);
+    expect(statsBrief.json.rows).toHaveLength(5);
+    expect(statsBrief.json.rows.map((x: { key: string }) => x.key)).toEqual([
+      "compliance o/r build sha1 no-mirror-edit",
+      "counter o/r build sha1 verifyAttempt",
+      "outcome o/r build sha1",
+      "claude-code:s1",
+      "fp:000000000000:build:1000",
+    ]);
+    for (const brief of statsBrief.json.rows as Array<Record<string, unknown>>) {
+      expect(brief).toMatchObject({
+        key: expect.stringMatching(/^\S[^\r\n]*$/),
+        summary: expect.stringMatching(/^\S[^\r\n]*$/),
+      });
+    }
+
+    const compKey = "compliance o/r build sha1 no-mirror-edit";
+    const openedComp = await run(r, ["query", `--root=${r}`, "--ledger=stats", `--key=${compKey}`]);
+    expect(openedComp.code).toBe(0);
+    expect(openedComp.json.rows).toHaveLength(1);
+    expect(openedComp.json.rows[0]).toMatchObject({
+      kind: "compliance",
+      rule: { id: "no-mirror-edit", verdict: "pass" },
+    });
+
+    const outcomeKey = "outcome o/r build sha1";
+    const openedOutcome = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=stats",
+      `--key=${outcomeKey}`,
+    ]);
+    expect(openedOutcome.code).toBe(0);
+    expect(openedOutcome.json.rows).toHaveLength(1);
+    expect(openedOutcome.json.rows[0]).toMatchObject({
+      kind: "outcome",
+      ending: "done",
+    });
+  });
 });
 
 describe("bkit ledgers append --operation", () => {
@@ -3190,5 +3532,220 @@ describe("the bookkeeping sinks check month and fid for every caller", () => {
     expect(err.message).toContain("../../../..");
     expect(head(r)).toBe(before);
     expect(staged(r)).toBe("");
+  });
+});
+
+describe("bkit ledgers query --brief stats fallback and composite key edge cases", () => {
+  it("query brief synthesizes clean single-line fallback summaries for schema-1 null ordinals and blank or multiline stats fields", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          ts: 3001,
+          kind: "run",
+          key: "fp:000000000000:build:3001",
+          repo: "fp:000000000000",
+          workflow: "build",
+          fid: "fp:000000000000",
+          ending: "done",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3002,
+          kind: "counter",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "", step: "build-close-workflow" },
+          run: { parentSha: "sha-cnt" },
+          counter: { name: "   ", value: null },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3003,
+          kind: "chat",
+          key: "codex:s-blank",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "", id: "s-blank" },
+          scan: { settled: false },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3004,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "   ", step: "build-close-workflow" },
+          run: { parentSha: "sha-comp-blank" },
+          rule: { id: "", verdict: "  " },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3005,
+          kind: "outcome",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship\n  retry", step: "ship-close-workflow" },
+          run: { parentSha: "sha2\r\n  next" },
+          time: null,
+          ending: "   ",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3006,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build\n  close", step: "build-close-workflow" },
+          run: { parentSha: "sha-comp-nl" },
+          rule: { id: "no-mirror\n  edit", verdict: "fail\r\n  late" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3007,
+          kind: "run",
+          key: "fp:000000000000:build:3007",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "debug\n  1", step: "scan" },
+          run: { fid: "fp:111\r\n  222", issue: null, n: 2, parentSha: null, parentShas: [] },
+          ending: "close\n  failed",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3008,
+          kind: "chat",
+          key: "claude-code:s\n  1",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "claude\r\n  code", id: "s1" },
+          scan: { settled: true },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const res = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(res.code).toBe(0);
+    const summaries: string[] = res.json.rows.map((row: { summary: string }) => row.summary);
+    expect(summaries).toEqual([
+      "Workflow build run for fp:000000000000 ended done.",
+      "Workflow workflow close recorded counter counter=?.",
+      "Agent chat codex:s-blank (open).",
+      "Compliance rule rule recorded verdict unknown for workflow.",
+      "Workflow ship retry close ended done at sha2 next.",
+      "Compliance rule no-mirror edit recorded verdict fail late for build close.",
+      "Workflow debug 1 run #2 for fp:111 222 ended close failed.",
+      "Claude code chat claude-code:s 1 (settled).",
+    ]);
+    for (const s of summaries) {
+      expect(s).toMatch(/^\S[^\r\n]*$/);
+      expect(s).not.toContain("#null");
+      expect(s).not.toContain("=null");
+    }
+  });
+
+  it("query brief and key filter resolve null or empty key on composite stats rows to composite identity", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 4001,
+          kind: "compliance",
+          key: null,
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha-null" },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+          summary: "Compliance rule no-mirror-edit recorded verdict pass for build.",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 4002,
+          kind: "counter",
+          key: "",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha-empty" },
+          counter: { name: "verifyAttempt", value: 1, source: "shell-bus" },
+          summary: "Workflow build close recorded counter verifyAttempt=1.",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 4003,
+          kind: "outcome",
+          key: "   ",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship", step: "ship-close-workflow" },
+          run: { parentSha: "sha-ws" },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+          summary: "Workflow ship close ended done at sha-ws.",
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const expectedKeys = [
+      "compliance o/r build sha-null no-mirror-edit",
+      "counter o/r build sha-empty verifyAttempt",
+      "outcome o/r ship sha-ws",
+    ];
+    const brief = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(brief.code).toBe(0);
+    expect(brief.json.rows.map((row: { key: unknown }) => row.key)).toEqual(expectedKeys);
+
+    for (const compositeKey of expectedKeys) {
+      const opened = await run(r, [
+        "query",
+        `--root=${r}`,
+        "--ledger=stats",
+        `--key=${compositeKey}`,
+      ]);
+      expect(opened.code).toBe(0);
+      expect(opened.json.rows).toHaveLength(1);
+    }
+  });
+});
+
+describe("bkit ledgers query --brief — linear-time stats fallback sanitization", () => {
+  it("query brief synthesizes stats fallback summaries for large whitespace-padded fields in linear time without ReDoS", async () => {
+    const r = repo();
+    const paddedRuleId = `no-mirror\n  edit${" ".repeat(60_000)}`;
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      JSON.stringify({
+        schema: 3,
+        ts: 5001,
+        kind: "compliance",
+        repo: "o/r",
+        bkit: { version: "6.0.0" },
+        by: { workflow: "build", step: "build-close-workflow" },
+        run: { parentSha: "sha-redos" },
+        rule: { id: paddedRuleId, verdict: "fail" },
+      }) + "\n",
+    );
+
+    const start = performance.now();
+    const res = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    const elapsedMs = performance.now() - start;
+
+    expect(res.code).toBe(0);
+    expect(elapsedMs).toBeLessThan(500);
+    expect(res.json.rows).toHaveLength(1);
+    expect(res.json.rows[0].summary).toBe(
+      "Compliance rule no-mirror edit recorded verdict fail for build.",
+    );
   });
 });

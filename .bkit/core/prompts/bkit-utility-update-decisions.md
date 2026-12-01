@@ -56,44 +56,48 @@ autoCompactWindow: 300000
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
 2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`.
-3. Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine does the fold, so run `bkit ledgers query --ledger=decisions --status=ACTIVE` and follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report.
+3. Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; run `bkit ledgers query --ledger=decisions --status=ACTIVE`, follow `nextCursor` until null, and route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report.
+   - Read whole rows, not `--brief`, to check each winning row's full claims, locators and `summary`.
 4. Check each remaining entry against `docs/` and the codebase, never trusting the entry's own claims. Classify it, then apply its class:
-   - `HOLDS` = docs or code confirm what the entry states, and none of them state otherwise → no change.
+   - `HOLDS` = docs or code confirm the entry, and none state otherwise → no change.
    - `CONTRADICTED` = docs or code now state otherwise and one replacement is unambiguous → correct the decision, and set `status` to `ACTIVE`, with `references` naming the evidence.
-   - `OBSOLETE` = code paths, dependency versions, or tools the entry describes are gone and nothing replaced them → set `status` to `SUPERSEDED`, with `references` naming the evidence.
-   - `AMBIGUOUS` = cannot be judged from docs or code, no single replacement, or describes external / upstream behaviour → make no change, and record the entry under `Left`. Do not retract an entry because local evidence is absent.
-5. For each remaining entry, check its file paths, symbols, flags, and commands against the codebase:
+   - `OBSOLETE` = code paths, versions or tools the entry describes are gone with no replacement → set `status` to `SUPERSEDED`, with `references` naming the evidence.
+   - `AMBIGUOUS` = cannot be judged from docs or code, lacks one replacement, or describes upstream behaviour → make no change, and record under `Left`. Never retract for absent local evidence.
+5. Check each remaining entry's paths, symbols, flags and commands against the codebase:
    - **If** one replacement is unambiguous → replace the locators.
-   - **If** a locator is stale and has no single replacement → record `unresolved` under `Locators`. Do not guess.
+   - **If** a stale locator lacks one replacement → record `unresolved` under `Locators`. Do not guess.
    - A locator fix does not change `status` or `classification`.
-6. For each `key` changed above, append one row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), with the same `key` and the updated values.
+6. Check each remaining or changed entry's `summary` against `.bkit/jsonl.md` § Summary vs Description and § Updating a Row:
+   - **If** `summary` is missing, vague, multi-sentence, overly long or stale → rewrite `summary` as one sentence stating what it covers and when it applies.
+   - Keep `status` and `classification` unchanged on a `summary`-only fix.
+7. For each changed `key`, append a same-`key` row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) carrying the updated values.
    - Issue one runless invocation first with `bkit status invocation --standalone=utility --name=bkit-utility-update-decisions` and hold its `invocation`.
    - Pass it as `--invocation` with a fresh `--operation` on each `bkit ledgers append`, and retry a lost response with the same `--operation`; `receipt.replayed: true` means the rows are already on disk.
    - The engine fills `by` and the model fields from the invocation; never write `by` or a model name into a row.
    - Copy unchanged field values verbatim.
-7. For each `key` appended above, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl`, `docs/knowledge.jsonl` for rows pointing at it: `references` holding the `key`, a `hard-blocked` deferral whose `description` names that row as its blocker, or any field carrying a locator the append replaced.
-   - Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with the highest `ts` winning.
+8. For each appended `key`, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl` and `docs/knowledge.jsonl` for rows citing `key` in `references`, `hard-blocked` deferrals naming it in `description`, or fields carrying a replaced locator.
+   - Query whole rows in each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with highest `ts` winning, because `--brief` omits `references`, `description` and locators.
    - Skip rows whose winning `status` is `CLOSED|SUPERSEDED`.
-8. Classify each row found against the append:
-   - `blocker-cleared` = the row waits on the appended row and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
-   - `evidence-superseded` = the row cites the appended row as evidence or rationale and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
-   - `shared-locator` = the row carries the stale locator the append replaced → record under `Cross-Ledger Impact`.
+9. Classify each row found against the append:
+   - `blocker-cleared` = waits on an appended row now closed, corrected or superseded → record under `Cross-Ledger Impact`.
+   - `evidence-superseded` = cites an appended row now closed, corrected or superseded as evidence → record under `Cross-Ledger Impact`.
+   - `shared-locator` = carries a stale locator the append replaced → record under `Cross-Ledger Impact`.
    - `UNAFFECTED` → no record.
-9. Edit only the doc passages that state facts you just corrected, to match the appended rows:
-   - Do not run a full doc sync.
-10. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
-11. Drop the ledger's superseded rows:
+10. Edit only the doc passages that state facts you just corrected, to match the appended rows:
+    - Do not run a full doc sync.
+11. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
+12. Drop the ledger's superseded rows:
     ```bash
     "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" ledgers compact --ledger=decisions
     ```
     **If** it exits non-zero → continue. NEVER remove ledger lines by hand.
-12. Collect setup tips:
+13. Collect setup tips:
     ```bash
     "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" tips --workflow=utility
     ```
     - Hold stdout as `BKIT_TIPS`. It is plain text, not JSON.
     - **If** it prints nothing or exits non-zero → `BKIT_TIPS` is empty.
-13. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
+14. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
     - Append a `## Suggested Replies` heading.
     - Append `Would you like me to explain any of this in plain English? Then write 'yes, explain in plain english'.`
     - **If** `BKIT_TIPS` is not empty:
@@ -107,7 +111,7 @@ autoCompactWindow: 300000
 
 ## Updated
 
-[Each `CONTRADICTED|OBSOLETE` append or doc edit: `key`, `classification`, what changed, evidence (`file:line`). **If** none → `None`.]
+[Each `CONTRADICTED|OBSOLETE` append, `summary` fix or doc edit: `key`, `classification`, change, evidence (`file:line`). **If** none → `None`.]
 
 ## Locators
 
@@ -115,15 +119,15 @@ autoCompactWindow: 300000
 
 ## Left
 
-[Each `AMBIGUOUS` row: `key`, why it could not be judged. **If** none → `None`.]
+[Each `AMBIGUOUS` row: `key`, why unjudged. **If** none → `None`.]
 
 ## Cross-Ledger Impact
 
-[Each row recorded: its `key`, its ledger, the appended `key` it points at, `blocker-cleared|evidence-superseded|shared-locator`, evidence (`file:line`). The caller hands it to that ledger's updater. **If** none → `None`.]
+[Each impacted row: `key`, ledger, target `key`, `blocker-cleared|evidence-superseded|shared-locator`, evidence (`file:line`), for that ledger's updater. **If** none → `None`.]
 
 ## Memories
 
-[Each memory rewrite: memory path, pointer. **If** none → `None`.]
+[Each memory rewrite: path, pointer. **If** none → `None`.]
 ```
 
 > ⛔ **STOP** once the final return is displayed with its appended lines. Do not write code or expand scope.

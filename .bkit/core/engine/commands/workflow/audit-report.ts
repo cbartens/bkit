@@ -51,6 +51,13 @@ const kebab = (text: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
 
+const singleLine = (text: string): string =>
+  text
+    .split(/[\r\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+
 export interface AuditEntry extends AuditFinding {
   /** Report-local, stable under reordering: `<slug>-<n>` over the severity/location/title order. */
   id: string;
@@ -87,11 +94,16 @@ export function auditEntries(
   return ordered.map((f, i) => {
     let key = f.priorKey;
     if (key === undefined) {
+      const title = singleLine(f.title) || "finding";
       const base = `audit-${result.slug}-${kebab(f.title) || "finding"}`;
       key = base;
       const same = (k: string) => {
         const row = held.get(k);
-        return row !== undefined && row.summary === f.title && row.locations.includes(f.location);
+        return (
+          row !== undefined &&
+          (row.summary === f.title || row.summary === title) &&
+          row.locations.includes(f.location)
+        );
       };
       for (let n = 2; used.has(key) || (held.has(key) && !same(key)); n += 1) key = `${base}-${n}`;
       used.add(key);
@@ -124,10 +136,18 @@ function carriedRow(
     const next = text.indexOf("; audit ", from + mark.length);
     text = text.slice(0, from) + (next < 0 ? "" : text.slice(next));
   }
+  const title = singleLine(e.title) || "Audit finding";
+  const priorSummary =
+    typeof prior["summary"] === "string" &&
+    prior["summary"].trim() !== "" &&
+    !/[\r\n]/.test(prior["summary"])
+      ? prior["summary"]
+      : title;
   return {
     ...Object.fromEntries(Object.entries(prior).filter(([k]) => !WRITER_FIELDS.includes(k))),
+    summary: priorSummary,
     severity: rank(prior["severity"]) <= rank(e.severity) ? prior["severity"] : e.severity,
-    description: `${text || e.title}${mark}${e.id}: ${e.title} (${e.location})`,
+    description: `${text || title}${mark}${e.id}: ${title} (${e.location})`,
   };
 }
 
@@ -142,12 +162,13 @@ export function auditLedgerRows(
   return auditEntries(result, held).map((e) => {
     const prior = e.key.startsWith(`audit-${result.slug}-`) ? undefined : held.get(e.key)?.row;
     if (prior !== undefined) return carriedRow(prior, e, result.slug);
+    const title = singleLine(e.title) || "Audit finding";
     return {
       kind: "failure",
       key: e.key,
-      summary: e.title,
+      summary: title,
       severity: e.severity,
-      description: `${e.title} (${e.location}); audit ${result.slug} finding ${e.id}`,
+      description: `${title} (${e.location}); audit ${result.slug} finding ${e.id}`,
       status: "OPEN",
     };
   });
@@ -283,7 +304,9 @@ export function parseAuditReport(text: string, slug: string): AuditReport {
 /**
  * Every key the failures ledger (the working directory's `docs/failures.jsonl`, the file
  * `ledgers append` and `ledgers query` use) already holds, with the finding each row records,
- * so a derived audit key never lands on a different finding's row.
+ * so a derived audit key never lands on a different finding's row. Reads whole rows rather than
+ * `--brief` because deduplication inspects `references` and `description` locations and
+ * `carriedRow` preserves all prior fields on updates.
  */
 export function ledgerKeys(cwd: string): Map<string, HeldRow> {
   const file = path.resolve(cwd, "docs", "failures.jsonl");

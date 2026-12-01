@@ -4858,10 +4858,11 @@ Per remaining entry → check against `docs/` and codebase; never trust entry cl
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
 
 ```text
-`HOLDS` = docs or code confirm what the entry states, and none of them state otherwise → no change.
+`HOLDS` = docs or code confirm the entry, and none state otherwise → no change.
 ```
 
 ```retired
+`HOLDS` = docs or code confirm what the entry states, and none of them state otherwise → no change.
 `HOLDS` → no change.
 ```
 
@@ -4871,10 +4872,11 @@ Per remaining entry → check against `docs/` and codebase; never trust entry cl
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
 
 ```text
-`OBSOLETE` = code paths, dependency versions, or tools the entry describes are gone and nothing replaced them → set `status` to `SUPERSEDED`, with `references` naming the evidence.
+`OBSOLETE` = code paths, versions or tools the entry describes are gone with no replacement → set `status` to `SUPERSEDED`, with `references` naming the evidence.
 ```
 
 ```retired
+`OBSOLETE` = code paths, dependency versions, or tools the entry describes are gone and nothing replaced them → set `status` to `SUPERSEDED`, with `references` naming the evidence.
 `OBSOLETE` = code paths, dependency versions, or tools the entry describes are gone and nothing replaced them → set `status` to `SUPERSEDED`, `references` naming evidence.
 ```
 
@@ -4885,10 +4887,11 @@ Per remaining entry → check against `docs/` and codebase; never trust entry cl
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-knowledge`
 
 ```text
-`AMBIGUOUS` = cannot be judged from docs or code, no single replacement, or describes external / upstream behaviour → make no change, and record the entry under `Left`. Do not retract an entry because local evidence is absent.
+`AMBIGUOUS` = cannot be judged from docs or code, lacks one replacement, or describes upstream behaviour → make no change, and record under `Left`. Never retract for absent local evidence.
 ```
 
 ```retired
+`AMBIGUOUS` = cannot be judged from docs or code, no single replacement, or describes external / upstream behaviour → make no change, and record the entry under `Left`. Do not retract an entry because local evidence is absent.
 `AMBIGUOUS` = cannot be judged from docs or code, no single replacement, or describes external / upstream behaviour → no change; record under `Left`. never retract on absence of local evidence.
 ```
 
@@ -4899,10 +4902,11 @@ Per remaining entry → check against `docs/` and codebase; never trust entry cl
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
-For each remaining entry, check its file paths, symbols, flags, and commands against the codebase:
+Check each remaining entry's paths, symbols, flags and commands against the codebase:
 ```
 
 ```retired
+For each remaining entry, check its file paths, symbols, flags, and commands against the codebase:
 Per remaining entry → check file paths, symbols, flags, and commands against the codebase. **If** one replacement is unambiguous → replace locators. **If** stale and no single replacement → record `unresolved` under `Locators`; never guess. A locator fix does not change `status`{{fields?}}.
 ```
 
@@ -4922,6 +4926,10 @@ Per remaining entry → check file paths, symbols, flags, and commands against t
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
+**If** a stale locator lacks one replacement → record `unresolved` under `Locators`. Do not guess.
+```
+
+```retired
 **If** a locator is stale and has no single replacement → record `unresolved` under `Locators`. Do not guess.
 ```
 
@@ -4932,6 +4940,42 @@ Per remaining entry → check file paths, symbols, flags, and commands against t
 
 ```text
 A locator fix does not change `status`{{fields?}}.
+```
+
+### ledger-fold-whole-rows
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
+
+```text
+Read whole rows, not `--brief`, to check each winning row's full claims, locators and `summary`.
+```
+
+### ledger-summary-check
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
+
+```text
+Check each remaining or changed entry's `summary` against `.bkit/jsonl.md` § Summary vs Description and § Updating a Row:
+```
+
+### ledger-summary-rewrite
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
+
+```text
+**If** `summary` is missing, vague, multi-sentence, overly long or stale → rewrite `summary` as one sentence stating what it covers and when it applies.
+```
+
+### ledger-summary-status
+
+- prompt: where-used
+- carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
+
+```text
+Keep `status`{{fields?}} unchanged on a `summary`-only fix.
 ```
 
 ### ledger-doc-passages
@@ -4974,10 +5018,11 @@ Do not run a full doc sync.
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
-For each remaining entry, check in the codebase whether its work is done, never trusting the entry's own claims:
+Check in the codebase whether each remaining entry is done, never trusting its claims:
 ```
 
 ```retired
+For each remaining entry, check in the codebase whether its work is done, never trusting the entry's own claims:
 Per remaining entry → check whether work is done; always check codebase; never trust entry claims. **If** done in code → set `status` to `CLOSED`, `references` naming evidence. **Else** → leave open (not done **or** cannot be judged from code).
 ```
 
@@ -5088,10 +5133,11 @@ Search for matching tracker issues.
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
-For each remaining entry whose `status` is not `TRIAGED|CLOSED`, match it against the held titles, with no further list call.
+Match each remaining entry whose `status` is not `TRIAGED|CLOSED` against held titles, without listing again.
 ```
 
 ```retired
+For each remaining entry whose `status` is not `TRIAGED|CLOSED`, match it against the held titles, with no further list call.
 **If** a tracker is wired → for each remaining entry whose `status` is not `TRIAGED|CLOSED`:
 **If** tracker wired → per remaining entry with `status` not `TRIAGED|CLOSED` → search for matching tracker issues. **If** matching issue found → set `status` to `TRIAGED`, add issue id to `references`; never create, close or relabel issues.
 ```
@@ -5150,10 +5196,11 @@ Read an issue's body only to confirm a likely match:
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
-**If** a match is confirmed → set `status` to `TRIAGED`, and add the issue's id and URL to `references`.
+**If** confirmed → set `status` to `TRIAGED`, adding the issue id and URL to `references`.
 ```
 
 ```retired
+**If** a match is confirmed → set `status` to `TRIAGED`, and add the issue's id and URL to `references`.
 **If** a matching issue is found → set `status` to `TRIAGED`, and add the issue id to `references`.
 ```
 
@@ -5173,10 +5220,11 @@ Rank what remains by `severity`, then age.
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
-For each `key` changed above, append one row to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), with the same `key` and the updated values.
+For each changed `key`, append a same-`key` row to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) carrying the updated values.
 ```
 
 ```retired
+For each `key` changed above, append one row to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), with the same `key` and the updated values.
 Per `key` changed above → append one row to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), same `key` and updated values; copy unchanged field values verbatim.
 ```
 
@@ -5231,6 +5279,10 @@ The engine fills `by` and the model fields from the invocation; never write `by`
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
+Query whole rows in each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with highest `ts` winning, because `--brief` omits `references`, `description` and locators.
+```
+
+```retired
 Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with the highest `ts` winning.
 ```
 
@@ -5253,10 +5305,11 @@ Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
-For each `key` appended above, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl`, `docs/knowledge.jsonl` for rows pointing at it: `references` holding the `key`, a `hard-blocked` deferral whose `description` names that row as its blocker, or any field carrying a locator the append replaced.
+For each appended `key`, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl` and `docs/knowledge.jsonl` for rows citing `key` in `references`, `hard-blocked` deferrals naming it in `description`, or fields carrying a replaced locator.
 ```
 
 ```retired
+For each `key` appended above, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl`, `docs/knowledge.jsonl` for rows pointing at it: `references` holding the `key`, a `hard-blocked` deferral whose `description` names that row as its blocker, or any field carrying a locator the append replaced.
 Per `key` appended above → search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl`, `docs/knowledge.jsonl` for rows pointing at it: `references` holding the `key`, a `hard-blocked` deferral whose `description` names that row as its blocker, or any field carrying a locator the append replaced. Fold each ledger by `key`, highest `ts` wins; skip rows whose winning `status` is `CLOSED|SUPERSEDED`.
 ```
 
@@ -5288,6 +5341,10 @@ Per row found → classify against the append:
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
+`blocker-cleared` = waits on an appended row now closed, corrected or superseded → record under `Cross-Ledger Impact`.
+```
+
+```retired
 `blocker-cleared` = the row waits on the appended row and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
 ```
 
@@ -5297,6 +5354,10 @@ Per row found → classify against the append:
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
+`evidence-superseded` = cites an appended row now closed, corrected or superseded as evidence → record under `Cross-Ledger Impact`.
+```
+
+```retired
 `evidence-superseded` = the row cites the appended row as evidence or rationale and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
 ```
 
@@ -5306,6 +5367,10 @@ Per row found → classify against the append:
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
+`shared-locator` = carries a stale locator the append replaced → record under `Cross-Ledger Impact`.
+```
+
+```retired
 `shared-locator` = the row carries the stale locator the append replaced → record under `Cross-Ledger Impact`.
 ```
 
@@ -10929,8 +10994,8 @@ Check the draft's groups and task blocks, that every symbol it names exists, and
 **If** this is the second exit 1 → **Failure Path**.
 [local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
 Draft check passed or only formatting findings carried to review (`tests plan-check`)
-`QUERY` = 3-6 keywords from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` (touched surfaces and feature nouns, no stopwords), separated by spaces. Keep only letters, digits, `_`, `.` and `-` in each keyword, because sub-step 3 passes `QUERY` inside a quoted shell argument.
-[deferred-work; discovered-bugs] Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps → write `related-deferrals.md` and `related-failures.md`. The first writer resets the clamp log:
+`QUERY` = 3-6 space-separated keywords from `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` (touched surfaces and nouns, no stopwords). Keep only letters, digits, `_`, `.` and `-` per keyword, because sub-step 3 quotes `QUERY` in shell.
+[deferred-work; discovered-bugs] Scan `docs/deferrals.jsonl` and `docs/failures.jsonl` for `QUERY` overlaps → write whole matching rows to `related-deferrals.md` and `related-failures.md` so shell-less reviewers inspect full row fields. The first writer resets the clamp log:
 Apply **Interrupted review** recovery, then finish — `verdict` = worst of the three (`FAIL > CONCERNS > PASS`), `failures` = their sum:
 Subagents invoked (`@bkit-plan-review-1`, `@bkit-plan-review-2`, `@bkit-plan-scope-check`, no inline work)
 **If** any of `plan-review-1.md`, `plan-review-2.md`, `plan-scope-check.md` is missing from `docs/plans/{YYYYMM}/logs/{FID}/` → Step 5.
@@ -10957,7 +11022,7 @@ Check that the latest review did not fail:
 **If** `verdict` = FAIL → Step 5. Step 6 applied that review, so the applied plan gets its one re-review.
 Latest review checked (`status route`)
 Save the active knowledge rows for the reviewers, who have no shell:
-**If** the saved output's `nextCursor` is not null → run the same command again with `--limit` set to the saved output's `total`, so `related-knowledge.md` holds every row and never a truncated page.
+**If** the saved output's `nextCursor` is not null → re-run with `--limit` set to `total`, so `related-knowledge.md` holds every row and never a truncated page.
 ```
 
 #### bkit-ship
@@ -11029,7 +11094,7 @@ Path classified
 `origin/dev` merged locally (`branches sync --merge`), never rebased
 Merged branch pushed plain
 Check for the plan:
-Write the FID's deferral lines to the artifact the docs agent reads `Pending Items` from:
+Write the FID's whole deferral lines, with `reason`, `references` and `description`, to the `Pending Items` artifact:
 Wait for the subagent to complete. Then append the `SHIPPED` row to the worktree ledger, re-render the mechanical `roadmap-status` board from it, and finish the step (bookkeeping to `$BOOK_ROOT`). The block exits 1 when the row did not land:
 Ledger row appended and roadmap board re-rendered
 Prune the feature-specific skills: uninstall any skill not listed in `.agents/skills.md`. A missing registry skips the prune, and a failed uninstall is warned and listed in `failed`:
@@ -11239,7 +11304,7 @@ Require evidence for secrets, permissions and untrusted input.
 Write ledger entries to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom).
 Run `bkit ledgers findings --report=<Create>` and append its printed `ledgerRows`. The engine reads the `Findings` table, so the rows match the report. **If** it exits non-zero → fix the table row it names and run it again.
 **Else** → `Key` = `new`; the engine derives `audit-{slug}-{content-slug}`.
-Open rows = the winners of `bkit ledgers query --ledger=failures` (follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report), `status` != `CLOSED`, covering every `key`, whichever workflow wrote it.
+Open rows = whole winners from `bkit ledgers query --ledger=failures` (follow `nextCursor` until null, then route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report), `status` != `CLOSED` across every `key` and workflow, read whole because `--brief` omits `references` and `description`.
 ```
 
 #### bkit-build-challenge-1
@@ -11555,8 +11620,8 @@ Answer explicitly: does this re-apply a prior commit SHA or debug log?
 **If** yes → state what new evidence makes it work this time.
 Take a different angle, and do not repeat an earlier attempt word for word.
 Read the historical gotchas:
-Search those rows by symptom, error class or workflow step.
-**If** any rows match → add them to `Prior Knowledge`.
+Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
+**If** any opened rows match → add them to `Prior Knowledge`.
 Read the scar tissue: search the reverted commits that touch the candidate files.
 **If** a match shows what was tried and why it was reverted → add it to `Prior Knowledge`.
 [existing-evidence-first] Investigate the inputs: CI logs, the diff against the last passing CI run, local and E2E test results, runtime logs and related issues.
@@ -12137,7 +12202,7 @@ Set the counts in **Create** with `Edit`:
 `Lazy` = the number of `Lazy Deferrals` entries.
 `PASS` = no `Planned` items remain, every intended deliverable is `Delivered`, `Exempt` or `Lazy`, every scanner hit is adjudicated, and there are no `Blocking Deferrals`.
 `FAIL` = any intended deliverable is `Blocked`, **or** there is a scan error or unresolved scanner hit, **or** there are any `Blocking Deferrals`.
-For each of them, look for a deferral row of the FID in your Context that already defers the item, reading the canonical rows from `bkit ledgers query --ledger=deferrals` (follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report):
+For each item, look for an existing FID deferral row by reading whole rows from `bkit ledgers query --ledger=deferrals`, because `--brief` omits `references`, `reason` and `description` (follow `nextCursor` until null, then route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report):
 ```
 
 #### bkit-ship-update-docs
@@ -12282,6 +12347,7 @@ Refresh `docs/roadmap.md` with `bkit roadmap fold` (the main checkout's `node_mo
 [read-files-first] Read the refreshed file in full. Its `bkit` block is a list of `FID`s.
 For each `FID` under `Design` / `Plan` / `Build` / `Debug` in the `bkit` block, read its matching `docs/plans/**` design and plan artifacts.
 Skip `Shipped`.
+Read whole rows rather than `--brief`, because ranking and domain grouping need `severity`, `firstTs`, `ts`, `category`, `references` and `description`.
 **If** a tracker is wired:
 [command-output; tracker-mcps] Read open issue titles and links only, never comments. <!-- bkit:tracker github start --><!-- bkit:tracker github end --><!-- bkit:tracker linear start --><!-- bkit:tracker linear end --><!-- bkit:tracker jira start -->Jira calls pass `cloudId` = `package.json` `bkit.tracker.jira.site` and search `project = <bkit.tracker.jira.project>`.<!-- bkit:tracker jira end --><!-- bkit:tracker false start --><!-- bkit:tracker false end -->
 Pick the next milestone and the next umbrella (a parent issue other than the milestone).

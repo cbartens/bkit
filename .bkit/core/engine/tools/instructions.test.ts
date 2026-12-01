@@ -1451,6 +1451,179 @@ describe("ledgers query readers", () => {
       expect(text, name).toMatch(/`unreadable`[^\n]*stop/i);
     }
   });
+
+  it(
+    "ledger update utilities check and repair row summaries across all four ledgers",
+    CORPUS_CASE,
+    () => {
+      const utilities = [
+        "bkit-utility-update-decisions",
+        "bkit-utility-update-deferrals",
+        "bkit-utility-update-failures",
+        "bkit-utility-update-knowledge",
+      ];
+      const summaryClauses = CLAUSES.filter((c) => !c.fullyRetired)
+        .filter((c) => c.modes.prompt !== undefined)
+        .filter((c) => c.texts.some((t) => t.includes("`summary`")));
+      expect(summaryClauses.length).toBeGreaterThan(0);
+
+      const promptCorpus = CORPUS.filter((f) => f.surface === "prompt");
+      for (const name of utilities) {
+        const file = promptCorpus.find((f) => f.name === name);
+        expect(file, name).toBeDefined();
+        const lines = file!.content.split("\n");
+        const prose = proseLineIndexes(file!).map((i) => lines[i]!);
+        const matched = summaryClauses.filter((c) => {
+          const forms = c.texts.map(compileText);
+          return prose.some((line) => forms.some((r) => [...line.matchAll(r.re)].length > 0));
+        });
+        expect(matched.length, `${name} must carry a shared summary-check clause`).toBeGreaterThan(
+          0,
+        );
+
+        const body = fs.readFileSync(path.join(PROMPTS, `${name}.md`), "utf-8");
+        const step3 = [...body.matchAll(/\n3\. [\s\S]*?(?=\n4\. )/g)].map((m) => m[0]).join("\n");
+        expect(step3, `${name} step 3`).toMatch(/\bwhole\b/i);
+        expect(step3, `${name} step 3`).toMatch(/`summary`|--brief|locator/i);
+
+        expect(body, name).toMatch(/Summary vs Description|Updating a Row/);
+        expect(body, name).toMatch(/\b(missing|absent|empty)\b|no `summary`/i);
+        expect(body, name).toMatch(/\bvague\b|topic label/i);
+        expect(body, name).toMatch(
+          /multi-sentence|multiple sentences|more than one sentence|overly long/i,
+        );
+        expect(body, name).toMatch(/\b(stale|outdated)\b|out of date|meaning change/i);
+        expect(body, name).toMatch(/one[- ]sentence|single[- ]sentence/i);
+        expect(body, name).toMatch(
+          /`summary`[\s\S]{0,120}`status`|`status`[\s\S]{0,120}`summary`/i,
+        );
+      }
+
+      const summaryNames = new Set(summaryClauses.map((c) => c.name));
+      expect(
+        checkClauses(CLAUSES, CORPUS)
+          .filter((f) => summaryNames.has(f.clause))
+          .map(formatFinding),
+      ).toEqual([]);
+    },
+  );
+
+  it("ledger-query-each states why cross-ledger impact queries whole rows", CORPUS_CASE, () => {
+    const utilities = [
+      "bkit-utility-update-decisions",
+      "bkit-utility-update-deferrals",
+      "bkit-utility-update-failures",
+      "bkit-utility-update-knowledge",
+    ];
+    const entry = clause("ledger-query-each");
+    const text = entry.texts[0]!;
+    expect(text).toContain("bkit ledgers query --ledger=<name>");
+    expect(text).toMatch(/\bwhole\b/i);
+    expect(text).toContain("--brief");
+    expect(text).toContain("`references`");
+    expect(text).toContain("`description`");
+    expect(text).toMatch(/locator/i);
+    for (const name of utilities) {
+      const body = fs.readFileSync(path.join(PROMPTS, `${name}.md`), "utf-8");
+      expect(body, name).toContain(text);
+    }
+    expect(carriersLine(entry, CORPUS)).toBe(
+      "prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`",
+    );
+    expect(
+      checkClauses(CLAUSES, CORPUS)
+        .filter((f) => f.clause === entry.name)
+        .map(formatFinding),
+    ).toEqual([]);
+  });
+
+  it(
+    "prompt and workflow ledger reads use brief with key or state why whole rows are needed",
+    CORPUS_CASE,
+    () => {
+      const readPrompt = (name: string) =>
+        fs.readFileSync(path.join(PROMPTS, `${name}.md`), "utf-8");
+      const readWorkflow = (name: string) =>
+        fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/workflows/${name}.md`), "utf-8");
+      const matchText = (text: string, re: RegExp) =>
+        [...text.matchAll(re)].map((m) => m[0]).join("\n");
+
+      const diagnose = readPrompt("bkit-debug-failure-diagnose");
+      const diagnoseStep6 = matchText(diagnose, /\n6\. [\s\S]*?(?=\n7\. )/g);
+      expect(diagnoseStep6).toContain(
+        "bkit ledgers query --ledger=knowledge --status=ACTIVE --brief",
+      );
+      expect(diagnoseStep6).not.toMatch(
+        /bkit ledgers query --ledger=knowledge --status=ACTIVE(?! --brief)/,
+      );
+      expect(diagnoseStep6).toContain("`summary`");
+      expect(diagnoseStep6).toContain("--key=");
+
+      const sweep = readPrompt("bkit-ship-deferred-sweep");
+      const sweepStep7 = matchText(sweep, /\n7\. [\s\S]*?(?=\n8\. )/g);
+      const sweepQuery = matchText(
+        sweepStep7,
+        /- [^\n]*bkit ledgers query --ledger=deferrals[\s\S]*?(?=\n\s*- \*\*If\*\*)/g,
+      );
+      expect(sweepQuery).toContain("bkit ledgers query --ledger=deferrals");
+      expect(sweepQuery).toMatch(/\bwhole\b/i);
+      expect(sweepQuery).toContain("--brief");
+      expect(sweepQuery).toContain("`references`");
+      expect(sweepQuery).toContain("`reason`");
+      expect(sweepQuery).toContain("`description`");
+
+      const audit = readPrompt("bkit-audit-generate");
+      const auditStep9 = matchText(audit, /\n9\. [\s\S]*?(?=\n10\. )/g);
+      expect(auditStep9).toContain("bkit ledgers query --ledger=failures");
+      expect(auditStep9).toMatch(/\bwhole\b/i);
+      expect(auditStep9).toContain("--brief");
+      expect(auditStep9).toContain("`references`");
+      expect(auditStep9).toContain("`description`");
+
+      const roadmap = readPrompt("bkit-utility-update-roadmap");
+      const roadmapStep5 = matchText(roadmap, /\n5\. [\s\S]*?(?=\n6\. )/g);
+      expect(roadmapStep5).toContain("bkit ledgers query --ledger=deferrals");
+      expect(roadmapStep5).toContain("bkit ledgers query --ledger=failures");
+      expect(roadmapStep5).toMatch(/\bwhole\b/i);
+      expect(roadmapStep5).toContain("--brief");
+      expect(roadmapStep5).toContain("`severity`");
+      expect(roadmapStep5).toContain("`category`");
+      expect(roadmapStep5).toContain("`references`");
+      expect(roadmapStep5).toContain("`description`");
+
+      const plan = readWorkflow("bkit-plan");
+      const planStep4 = matchText(
+        plan,
+        /## [^\n]*Step 4 — Fetch Context[\s\S]*?(?=### [^\n]*Gate 4)/g,
+      );
+      const planScan = matchText(planStep4, /\n3\. [\s\S]*?(?=\n4\. )/g);
+      expect(planScan).toContain("context ledger-scan");
+      expect(planScan).toMatch(/\b(whole|full)\b/i);
+      expect(planScan).toMatch(/reviewer|generator|subagent|downstream/i);
+
+      const ship = readWorkflow("bkit-ship");
+      const shipStep5 = matchText(
+        ship,
+        /## [^\n]*Step 5 — Deferred Sweep[\s\S]*?(?=### [^\n]*Gate 5)/g,
+      );
+      const shipStep5Read = matchText(shipStep5, /\bRead:[^\n]+/g);
+      expect(shipStep5Read).toContain("docs/deferrals.jsonl");
+      expect(shipStep5Read).toMatch(/\b(whole|full)\b/i);
+      expect(shipStep5Read).toMatch(/`reason`|`references`|`description`/);
+
+      const shipStep6 = matchText(
+        ship,
+        /## [^\n]*Step 6 — Update Docs & Summary[\s\S]*?(?=### [^\n]*Gate 6)/g,
+      );
+      const shipStep6Scan = matchText(shipStep6, /\n1\. [\s\S]*?(?=\n2\. )/g);
+      expect(shipStep6Scan).toContain("context ledger-scan");
+      expect(shipStep6Scan).toMatch(/\b(whole|full)\b/i);
+      expect(shipStep6Scan).toMatch(/`reason`|`references`|`description`/);
+
+      expect(checkClauses(CLAUSES, CORPUS).map(formatFinding)).toEqual([]);
+      expect(syncStore(STORE, CORPUS)).toBe(STORE);
+    },
+  );
 });
 
 describe("the local-tests rule", () => {

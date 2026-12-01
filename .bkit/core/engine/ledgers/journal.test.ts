@@ -232,6 +232,81 @@ describe("appendFrictionRow", () => {
     expect(result.ok).toBe(false);
     expect(fs.existsSync(path.join(root, ".bkit", "friction.jsonl"))).toBe(false);
   });
+
+  it("appendFrictionRow backfills summary while preserving triaged fields on an older summaryless winner", () => {
+    const root = tmp();
+    const incoming = own(root);
+    const legacyTriaged: Record<string, unknown> = {
+      ...incoming,
+      ts: (incoming["ts"] as number) - 5_000,
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order in journal.ts.",
+      references: ["1102"],
+    };
+    delete legacyTriaged["summary"];
+    fs.mkdirSync(path.dirname(ledger(root)), { recursive: true });
+    fs.writeFileSync(ledger(root), `${JSON.stringify(legacyTriaged)}\n`);
+
+    expect(appendFrictionRow(root, incoming)).toMatchObject({ ok: true });
+    const last = JSON.parse(lines(root).at(-1)!) as Record<string, unknown>;
+    expect(last).toMatchObject({
+      key: incoming["key"],
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order in journal.ts.",
+      references: ["1102"],
+      recurrenceCount: 2,
+      summary: incoming["summary"],
+    });
+    expect(validate(last)).toEqual({ ok: true });
+
+    const rootBlank = tmp();
+    const incomingBlank = own(rootBlank);
+    const blankTriaged: Record<string, unknown> = {
+      ...incomingBlank,
+      ts: (incomingBlank["ts"] as number) - 5_000,
+      summary: "   ",
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order.",
+    };
+    fs.mkdirSync(path.dirname(ledger(rootBlank)), { recursive: true });
+    fs.writeFileSync(ledger(rootBlank), `${JSON.stringify(blankTriaged)}\n`);
+
+    expect(appendFrictionRow(rootBlank, incomingBlank)).toMatchObject({ ok: true });
+    const lastBlank = JSON.parse(lines(rootBlank).at(-1)!) as Record<string, unknown>;
+    expect(lastBlank).toMatchObject({
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order.",
+      recurrenceCount: 2,
+      summary: incomingBlank["summary"],
+    });
+    expect(validate(lastBlank)).toEqual({ ok: true });
+
+    const rootKept = tmp();
+    const incomingKept = own(rootKept);
+    const keptTriaged: Record<string, unknown> = {
+      ...incomingKept,
+      ts: (incomingKept["ts"] as number) - 5_000,
+      summary: "Curated triaged friction summary.",
+      status: "TRIAGED",
+      remediation: "Curated remediation.",
+    };
+    fs.mkdirSync(path.dirname(ledger(rootKept)), { recursive: true });
+    fs.writeFileSync(ledger(rootKept), `${JSON.stringify(keptTriaged)}\n`);
+
+    expect(appendFrictionRow(rootKept, incomingKept)).toMatchObject({ ok: true });
+    const lastKept = JSON.parse(lines(rootKept).at(-1)!) as Record<string, unknown>;
+    expect(lastKept).toMatchObject({
+      status: "TRIAGED",
+      remediation: "Curated remediation.",
+      recurrenceCount: 2,
+      summary: "Curated triaged friction summary.",
+    });
+    expect(validate(lastKept)).toEqual({ ok: true });
+  });
 });
 
 describe("engineCallRow", () => {

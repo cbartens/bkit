@@ -1921,7 +1921,8 @@ bkit emits JSONL telemetry to six append-only ledgers. Row format (top section, 
 
 Orchestrator behavior:
 
-- **Append route:** `bkit ledgers append --ledger=… --rows=…` writes `decision` / `deferral` / `failure` / `knowledge` / `friction` rows (`--ledger=stats`: `compliance` / `counter` / `outcome`); sets `schema: 3`, mints `ts`, fills `repo` (when absent) / `bkit.version`, refuses the whole batch on one bad row (`.bkit/jsonl.md` § Write Idiom). Every row carries `by: {workflow?, step, subagent?, model?}` (`.bkit/jsonl.md` § Who Wrote It).
+- **Append route:** `bkit ledgers append --ledger=… --rows=…` writes `decision` / `deferral` / `failure` / `knowledge` / `friction` rows (`--ledger=stats`: `compliance` / `counter` / `outcome`); sets `schema: 3`, mints `ts`, fills `repo` (when absent) / `bkit.version`, requires a single-line one-sentence `summary` with no hard character cap across every ledger kind, and refuses the whole batch on one bad row (`.bkit/jsonl.md` § Write Idiom, § Summary vs Description). Every row carries `by: {workflow?, step, subagent?, model?}` (`.bkit/jsonl.md` § Who Wrote It).
+- **Query route:** `bkit ledgers query --ledger=<decisions|deferrals|failures|knowledge|friction|stats|issues> --brief` lists folded winners across all six telemetry ledgers plus `.bkit/issues.jsonl` by `key`, `status` and `summary` (exposing composite keys and fallback summaries on older `stats` rows), so readers pick candidate rows first and open each relevant entry with `--key=<key>`. A step or prompt that reads whole rows without `--brief` states in place why it needs full row fields.
 - **Never-drop:** never silently drop deferred work → append `kind:"deferral"` to `docs/deferrals.jsonl`.
 - **Found-bug:** never silently drop discovered bug → append `kind:"failure"` to `docs/failures.jsonl` immediately.
 - **Path idiom (all JSONL ledgers):** resolve once per bash block:

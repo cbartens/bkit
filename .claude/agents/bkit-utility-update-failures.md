@@ -57,14 +57,15 @@ autoCompactWindow: 300000
 
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
 2. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, always including `.bkit/jsonl.md`.
-3. Fold the `docs/failures.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is not `CLOSED`; the engine does the fold, so run `bkit ledgers query --ledger=failures`, follow `nextCursor` until it is null, skip the `CLOSED` rows, and route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report.
-4. For each remaining entry, check in the codebase whether its work is done, never trusting the entry's own claims:
+3. Fold the `docs/failures.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is not `CLOSED`; run `bkit ledgers query --ledger=failures`, follow `nextCursor` until null, skip `CLOSED` rows, and route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report.
+   - Read whole rows, not `--brief`, to check each winning row's full claims, locators and `summary`.
+4. Check in the codebase whether each remaining entry is done, never trusting its claims:
    - For `category` `testing`, the winning row's `updates` is the flake count. Only a landed deterministic fix counts as done, never a recent green run.
    - **If** it is done in code → set `status` to `CLOSED`, with `references` naming the evidence.
    - **Else** → leave it open (not done **or** cannot be judged from code).
-5. For each remaining entry, check its file paths, symbols, flags, and commands against the codebase:
+5. Check each remaining entry's paths, symbols, flags and commands against the codebase:
    - **If** one replacement is unambiguous → replace the locators.
-   - **If** a locator is stale and has no single replacement → record `unresolved` under `Locators`. Do not guess.
+   - **If** a stale locator lacks one replacement → record `unresolved` under `Locators`. Do not guess.
    - A locator fix does not change `status`.
 6. Read repo facts:
    ```bash
@@ -75,37 +76,40 @@ autoCompactWindow: 300000
    - Read the open issues, never their comments, in full pages until the tracker reports no next page. Hold each issue's id, title and URL:
      `mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN", perPage: 100, fields: ["number", "title"] })`, passing `after` = `pageInfo.endCursor` while `pageInfo.hasNextPage` → id `#{number}`, URL `https://github.com/{OWNER}/{REPO}/issues/{number}`.
    - **If** a list call fails → record the part not read under `Triaged`.
-   - For each remaining entry whose `status` is not `TRIAGED|CLOSED`, match it against the held titles, with no further list call. A match is an open issue that covers the same item.
+   - Match each remaining entry whose `status` is not `TRIAGED|CLOSED` against held titles, without listing again. A match is an open issue that covers the same item.
    - Read an issue's body only to confirm a likely match:
      `mcp__github__issue_read({ method: "get", owner: "{OWNER}", repo: "{REPO}", issue_number: {number} })` → `body`.
-   - **If** a match is confirmed → set `status` to `TRIAGED`, and add the issue's id and URL to `references`.
-7. For each `key` changed above, append one row to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), with the same `key` and the updated values.
+   - **If** confirmed → set `status` to `TRIAGED`, adding the issue id and URL to `references`.
+7. Check each remaining or changed entry's `summary` against `.bkit/jsonl.md` § Summary vs Description and § Updating a Row:
+   - **If** `summary` is missing, vague, multi-sentence, overly long or stale → rewrite `summary` as one sentence stating what it covers and when it applies.
+   - Keep `status` unchanged on a `summary`-only fix.
+8. For each changed `key`, append a same-`key` row to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom) carrying the updated values.
    - Issue one runless invocation first with `bkit status invocation --standalone=utility --name=bkit-utility-update-failures` and hold its `invocation`.
    - Pass it as `--invocation` with a fresh `--operation` on each `bkit ledgers append`, and retry a lost response with the same `--operation`; `receipt.replayed: true` means the rows are already on disk.
    - The engine fills `by` and the model fields from the invocation; never write `by` or a model name into a row.
    - Copy unchanged field values verbatim.
-8. For each `key` appended above, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl`, `docs/knowledge.jsonl` for rows pointing at it: `references` holding the `key`, a `hard-blocked` deferral whose `description` names that row as its blocker, or any field carrying a locator the append replaced.
-   - Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with the highest `ts` winning.
+9. For each appended `key`, search the other three of `docs/decisions.jsonl`, `docs/deferrals.jsonl`, `docs/failures.jsonl` and `docs/knowledge.jsonl` for rows citing `key` in `references`, `hard-blocked` deferrals naming it in `description`, or fields carrying a replaced locator.
+   - Query whole rows in each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key` with highest `ts` winning, because `--brief` omits `references`, `description` and locators.
    - Skip rows whose winning `status` is `CLOSED|SUPERSEDED`.
-9. Classify each row found against the append:
-   - `blocker-cleared` = the row waits on the appended row and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
-   - `evidence-superseded` = the row cites the appended row as evidence or rationale and the append closed, corrected or superseded it → record under `Cross-Ledger Impact`.
-   - `shared-locator` = the row carries the stale locator the append replaced → record under `Cross-Ledger Impact`.
-   - `UNAFFECTED` → no record.
-10. Rank what remains by `severity`, then age.
-11. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
-12. Drop the ledger's superseded rows:
+10. Classify each row found against the append:
+    - `blocker-cleared` = waits on an appended row now closed, corrected or superseded → record under `Cross-Ledger Impact`.
+    - `evidence-superseded` = cites an appended row now closed, corrected or superseded as evidence → record under `Cross-Ledger Impact`.
+    - `shared-locator` = carries a stale locator the append replaced → record under `Cross-Ledger Impact`.
+    - `UNAFFECTED` → no record.
+11. Rank what remains by `severity`, then age.
+12. Ensure agent memories (`MEMORY.md` / `memory/*.md`) do not duplicate content and only contain pointers (path, section, one-line hook) to relevant `docs/*.md` sections / `docs/*.jsonl` entries. **If** memory contains duplicate / stale content → update memory.
+13. Drop the ledger's superseded rows:
     ```bash
     "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" ledgers compact --ledger=failures
     ```
     **If** it exits non-zero → continue. NEVER remove ledger lines by hand.
-13. Collect setup tips:
+14. Collect setup tips:
     ```bash
     "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" tips --workflow=utility
     ```
     - Hold stdout as `BKIT_TIPS`. It is plain text, not JSON.
     - **If** it prints nothing or exits non-zero → `BKIT_TIPS` is empty.
-14. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
+15. Final return: Display the output format verbatim as the final message to the user. Do not summarise or trim it.
     - Append a `## Suggested Replies` heading.
     - Append `Would you like me to explain any of this in plain English? Then write 'yes, explain in plain english'.`
     - **If** `BKIT_TIPS` is not empty:
@@ -119,11 +123,11 @@ autoCompactWindow: 300000
 
 ## Closed
 
-[Each row closed: `key`, what the codebase shows, evidence path / commit / PR. **If** none → `None`.]
+[Each closed row: `key`, codebase state, evidence path / commit / PR. **If** none → `None`.]
 
 ## Triaged
 
-[Each triaged entry, sorted by severity: `key`, `severity`, issue id, title and URL. **If** none → `None`.]
+[Each triaged entry by severity: `key`, `severity`, issue id, title and URL. **If** none → `None`.]
 
 ## Locators
 
@@ -131,15 +135,15 @@ autoCompactWindow: 300000
 
 ## Open
 
-[Each open entry, sorted by severity: `key`, `severity`, what remains, why it could not be closed. **If** none → `None`.]
+[Each open entry by severity: `key`, `severity`, any `summary` fix, what remains, why unclosed. **If** none → `None`.]
 
 ## Cross-Ledger Impact
 
-[Each row recorded: its `key`, its ledger, the appended `key` it points at, `blocker-cleared|evidence-superseded|shared-locator`, evidence (`file:line`). The caller hands it to that ledger's updater. **If** none → `None`.]
+[Each impacted row: `key`, ledger, target `key`, `blocker-cleared|evidence-superseded|shared-locator`, evidence (`file:line`), for that ledger's updater. **If** none → `None`.]
 
 ## Memories
 
-[Each memory rewrite: memory path, pointer. **If** none → `None`.]
+[Each memory rewrite: path, pointer. **If** none → `None`.]
 ```
 
 > ⛔ **STOP** once the final return is displayed with its appended lines. Do not write code or expand scope.

@@ -777,6 +777,23 @@ describe("bkit context ledger-scan (#427 T3)", () => {
         .map((l) => JSON.parse(l).artifact),
     ).toEqual(["a.md", "b.md"]);
   });
+
+  it("ledger-scan help states why whole matching ledger lines are written", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand(["context", "ledger-scan", "--help"], [contextCommand], {
+      classicVerbs: new Set(),
+      cwd: tmpDir,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    const help = out.join("");
+    expect(code).toBe(0);
+    expect(err.join("")).toBe("");
+    expect(help).toContain("bkit context ledger-scan —");
+    expect(help).toMatch(/\bwhole\b/i);
+    expect(help).toContain("--brief");
+    expect(help).toMatch(/reader|subagent|downstream|field|full|omit/i);
+  });
 });
 
 // ---------------------------------------------------------------------------

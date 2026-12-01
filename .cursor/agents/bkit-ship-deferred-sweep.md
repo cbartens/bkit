@@ -76,7 +76,7 @@ tools:
      - In **Create**, set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
    - **If** any items are still `Planned`:
      - Mark them `Lazy`, and move them to `Lazy Deferrals`.
-     - For each of them, look for a deferral row of the FID in your Context that already defers the item, reading the canonical rows from `bkit ledgers query --ledger=deferrals` (follow `nextCursor` until it is null, then route on `coverage.status`: `missing` = the ledger has no rows, `partial` = use the rows and report the diagnosed lines, `unreadable` = stop and report):
+     - For each item, look for an existing FID deferral row by reading whole rows from `bkit ledgers query --ledger=deferrals`, because `--brief` omits `references`, `reason` and `description` (follow `nextCursor` until null, then route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report):
        - **If** one exists → append nothing. The triage below tests that row and writes its `unjustified` / `TRIAGED` row, so a row of your own would record the item twice.
        - **Else** → append one deferral row, with `reason` `unjustified`, `status` `TRIAGED` and `references` naming the FID, to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. The FID reference lets the triage read the row as already settled, so it writes no second one.
          - **If** your Context names an invocation id:

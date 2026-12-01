@@ -349,6 +349,23 @@ export function identity(event) {
             return `${event.kind} ${event.repo} ${event.key ?? event.ts}`;
     }
 }
+export const COMPOSITE_KEY_KINDS = new Set([
+    "compliance",
+    "counter",
+    "outcome",
+]);
+/**
+ * Resolve the lookup `key` of a normalized row: on composite-key kinds (`compliance`,
+ * `counter`, `outcome`), `null`, empty or whitespace-only `key` values are treated as
+ * absent and fall back to {@link identity}.
+ */
+export function resolvedRowKey(event) {
+    const kind = typeof event.kind === "string" ? event.kind : "";
+    if (COMPOSITE_KEY_KINDS.has(kind)) {
+        return typeof event.key === "string" && event.key.trim() !== "" ? event.key : identity(event);
+    }
+    return event.key ?? identity(event);
+}
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 /** `o` without its undefined fields, so an absent value stays absent. */
 const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
@@ -1219,6 +1236,18 @@ export function validate(event) {
             return { ok: false, reason: "feature row missing required payload field: description" };
         }
     }
+    // summary — required on write across all 11 kinds: single-line non-empty string with no
+    // character cap; `parse`, `normalize`, `fold` and `queryLedger` stay tolerant of older rows.
+    const summary = e["summary"];
+    if (summary === undefined || summary === null || typeof summary !== "string") {
+        return { ok: false, reason: `${kind} row missing required string field: summary` };
+    }
+    if (summary.trim() === "") {
+        return { ok: false, reason: `${kind} summary must be a non-empty string` };
+    }
+    if (/[\r\n]/.test(summary)) {
+        return { ok: false, reason: `${kind} summary must be a single line` };
+    }
     const totals = totalsProblem(e);
     if (totals !== undefined)
         return { ok: false, reason: `totals: ${totals}` };
@@ -1320,7 +1349,7 @@ export function queryLedger(raw, filter = {}) {
     const rows = winners
         .map(([, e]) => e)
         .filter((e) => {
-        if (filter.key !== undefined && e.key !== filter.key)
+        if (filter.key !== undefined && resolvedRowKey(e) !== filter.key)
             return false;
         if (filter.status === undefined)
             return true;

@@ -1215,13 +1215,16 @@ export function closeWorkflow(cwd, o, log) {
         : runLines(where.tree, base, parentSha);
     const startedRows = new Set(events.filter((e) => e.type === "workflow-started" && e.workflow === workflow).map((e) => e.at)).size;
     const by = { workflow, step };
+    const counterName = `${workflow.toUpperCase()}_ATTEMPT`;
+    const counterValue = Math.max(1, startedRows);
     const counterRow = {
         kind: "counter",
         by,
+        summary: `Workflow ${workflow} close recorded counter ${counterName}=${counterValue}.`,
         run: { parentSha },
         counter: {
-            name: `${workflow.toUpperCase()}_ATTEMPT`,
-            value: Math.max(1, startedRows),
+            name: counterName,
+            value: counterValue,
             source: "shell-bus",
         },
     };
@@ -1247,6 +1250,7 @@ export function closeWorkflow(cwd, o, log) {
     const outcomeRow = {
         kind: "outcome",
         by,
+        summary: `Workflow ${workflow} close ended ${ending} at ${parentSha}${o.prNumber === undefined ? "" : ` (PR ${o.prNumber})`}.`,
         run: { parentSha, ...(o.prNumber === undefined ? {} : { pr: o.prNumber }) },
         time: startKnown === undefined ? null : timeBlock(startKnown, Math.max(startKnown, endMs)),
         ending,

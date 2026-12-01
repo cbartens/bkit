@@ -292,6 +292,7 @@ export function featureRow(root, o) {
         },
         by: { workflow: o.workflow, step: o.step },
         category: "agentic",
+        summary: `Feature ${o.fid} reached ${o.status} after ${o.workflow} close.`,
         description: `${phase} closed for ${o.fid}`,
         status: o.status,
     };

@@ -516,6 +516,7 @@ export function mintTs(after?: number): number {
 
 // compliance — one row per run x rule (kind:"compliance")
 export interface CompliancePayload {
+  summary: string;
   run: { parentSha: string };
   rule: { id: string; verdict: "pass" | "fail" | "n/a"; evidence?: string };
 }
@@ -639,6 +640,7 @@ export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "he
 // outcome — one row per WORKFLOW RUN, keyed by (repo, by.workflow, run.parentSha), written
 // by `bkit workflows close`. Blocks that do not apply to the workflow are absent.
 export interface OutcomePayload {
+  summary: string;
   run: RunRef;
   /** null when the run's start row is missing. */
   time: TimeBlock | null;
@@ -671,6 +673,7 @@ export interface OutcomePayload {
 
 // counter — attempt/failure counts, keyed by (repo, by.workflow, run.parentSha, counter.name)
 export interface CounterPayload {
+  summary: string;
   run: { parentSha: string };
   counter: {
     name: string;
@@ -693,7 +696,7 @@ export interface FrictionPayload {
   /** How much this friction hurts — see TelemetrySeverity. */
   severity: TelemetrySeverity;
   /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
-  summary?: string;
+  summary: string;
   description: string;
   remediation?: string;
   /** Who observed it: agent | human | phase | orchestrator. Mirrors DeferralPayload.source. */
@@ -720,7 +723,7 @@ export interface DeferralPayload {
   /** Triage severity of the deferred work — see TelemetrySeverity. */
   severity: TelemetrySeverity;
   /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
-  summary?: string;
+  summary: string;
   description: string;
   remediation?: string;
   source?: string;
@@ -741,7 +744,7 @@ export interface FailurePayload {
    * via same-`key` append is the flake signal, counted by `updates`. See § Categories.
    */
   category?: string;
-  summary?: string;
+  summary: string;
   /** Triage severity of the discovered bug — see TelemetrySeverity. */
   severity: TelemetrySeverity;
   description: string;
@@ -765,7 +768,7 @@ export interface KnowledgePayload {
 }
 
 // decision — keyed by explicit `key` field (P5)
-interface DecisionPayload {
+export interface DecisionPayload {
   summary: string;
   description?: string;
   rationale?: string;
@@ -782,7 +785,7 @@ export interface FeaturePayload {
   /** DOMAIN category (shared vocabulary with deferral/failure). */
   category: string;
   /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
-  summary?: string;
+  summary: string;
   description: string;
   /** The phase ladder — REQUIRED, closed six-value enum. See FeatureStatus. */
   status: FeatureStatus;
@@ -806,6 +809,7 @@ export interface FeaturePayload {
 // field reference (its header); the codec checks the join fields and every total.
 export interface ChatPayload {
   key: string;
+  summary: string;
   session: { platform: string; id: string; [field: string]: unknown };
   time: TimeBlock & { spans?: number[][] };
   issue: { id: string | null; all: string[]; mentioned: string[]; source?: string | null };
@@ -820,6 +824,7 @@ export interface ChatPayload {
 // A run whose log grew is a same-`key` append; last row wins.
 export interface RunPayload {
   key: string;
+  summary: string;
   run: {
     fid: string;
     issue: string | null;
@@ -894,6 +899,25 @@ export function identity(event: TelemetryEvent): string {
       // keyed kinds: identity = kind + key
       return `${event.kind} ${event.repo} ${event.key ?? event.ts}`;
   }
+}
+
+export const COMPOSITE_KEY_KINDS: ReadonlySet<string> = new Set([
+  "compliance",
+  "counter",
+  "outcome",
+]);
+
+/**
+ * Resolve the lookup `key` of a normalized row: on composite-key kinds (`compliance`,
+ * `counter`, `outcome`), `null`, empty or whitespace-only `key` values are treated as
+ * absent and fall back to {@link identity}.
+ */
+export function resolvedRowKey(event: TelemetryEvent): unknown {
+  const kind = typeof event.kind === "string" ? event.kind : "";
+  if (COMPOSITE_KEY_KINDS.has(kind)) {
+    return typeof event.key === "string" && event.key.trim() !== "" ? event.key : identity(event);
+  }
+  return event.key ?? identity(event);
 }
 
 // ---------------------------------------------------------------------------
@@ -1886,6 +1910,19 @@ export function validate(event: unknown): ValidationResult {
     }
   }
 
+  // summary — required on write across all 11 kinds: single-line non-empty string with no
+  // character cap; `parse`, `normalize`, `fold` and `queryLedger` stay tolerant of older rows.
+  const summary = e["summary"];
+  if (summary === undefined || summary === null || typeof summary !== "string") {
+    return { ok: false, reason: `${kind} row missing required string field: summary` };
+  }
+  if (summary.trim() === "") {
+    return { ok: false, reason: `${kind} summary must be a non-empty string` };
+  }
+  if (/[\r\n]/.test(summary)) {
+    return { ok: false, reason: `${kind} summary must be a single line` };
+  }
+
   const totals = totalsProblem(e);
   if (totals !== undefined) return { ok: false, reason: `totals: ${totals}` };
 
@@ -2031,7 +2068,7 @@ export function queryLedger(raw: string, filter: LedgerQuery = {}): LedgerQueryR
   const rows = winners
     .map(([, e]) => e)
     .filter((e) => {
-      if (filter.key !== undefined && e.key !== filter.key) return false;
+      if (filter.key !== undefined && resolvedRowKey(e) !== filter.key) return false;
       if (filter.status === undefined) return true;
       const status = e.status ?? defaultStatus(String(e.kind));
       return status === filter.status;

@@ -675,10 +675,11 @@ export interface LedgerScan {
 }
 
 /**
- * Lines of `source` sharing query terms, strongest overlap first, ties newest
- * first; top 40 kept and the total footered. A line matches when it holds >= 2
- * distinct terms, or the sole term when only one was given. Case-insensitive
- * substrings, lines kept verbatim.
+ * Whole JSONL lines of `source` sharing query terms, strongest overlap first,
+ * ties newest first; top 40 kept and the total footered. Writes whole rows
+ * rather than `--brief` so downstream readers inspect full row fields. A line
+ * matches when it holds >= 2 distinct terms, or the sole term when only one was
+ * given. Case-insensitive substrings, lines kept verbatim.
  */
 export function ledgerScan(source: string | undefined, terms: string): LedgerScan {
   const words = [
@@ -1448,7 +1449,7 @@ export const contextCommand: CommandSpec = {
     },
     "ledger-scan": {
       summary:
-        "Write a ledger's lines matching query terms, strongest first, then clamp (ledger profile).",
+        "Write whole ledger lines matching query terms (not --brief, so downstream readers inspect full fields), strongest first, then clamp (ledger profile).",
       use: "workflow",
       flags: [
         { name: "terms", type: "string", required: true, help: "space-separated query terms" },

@@ -206,7 +206,12 @@ function recurrence(prior, row) {
         : row["ts"];
     const raised = { recurrenceCount: count + 1, lastConfirmed: ts };
     const reopened = prior["status"] === "CLOSED" ? { status: row["status"] } : {};
-    const carried = { ...prior, ts, ...raised, ...reopened };
+    const backfilledSummary = typeof prior["summary"] === "string" &&
+        prior["summary"].trim() !== "" &&
+        !/[\r\n]/.test(prior["summary"])
+        ? {}
+        : { summary: row["summary"] };
+    const carried = { ...prior, ts, ...raised, ...reopened, ...backfilledSummary };
     return validate(carried).ok ? carried : { ...row, ts, ...raised };
 }
 /** The same-`key` friction row in `text` that `fold` keeps: highest `ts`, the later line on a tie. */

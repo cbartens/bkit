@@ -190,6 +190,7 @@ function baseEnvelope(kind: TelemetryEvent["kind"], overrides: Row = {}): Teleme
 function complianceEvent(overrides: Row = {}): EventOf<"compliance"> {
   return {
     ...baseEnvelope("compliance"),
+    summary: "Compliance rule no-mirror-edit recorded verdict pass for build.",
     run: { parentSha: "abc123" },
     rule: { id: "no-mirror-edit", verdict: "pass" },
     ...overrides,
@@ -204,6 +205,7 @@ function ruleRow(id: string, overrides: Row = {}, verdict = "pass"): EventOf<"co
 function outcomeEvent(overrides: Row = {}): EventOf<"outcome"> {
   return {
     ...baseEnvelope("outcome"),
+    summary: "Workflow build close ended done (PR 42).",
     run: { pr: 42 },
     time: timeOf(60),
     ending: "done",
@@ -222,6 +224,7 @@ function outcomeEvent(overrides: Row = {}): EventOf<"outcome"> {
 function counterEvent(overrides: Row = {}): TelemetryEvent {
   return {
     ...baseEnvelope("counter"),
+    summary: "Workflow build close recorded counter verifyAttempt=1.",
     run: { parentSha: "abc123" },
     counter: { name: "verifyAttempt", value: 1, source: "model-self-report" },
     ...overrides,
@@ -235,6 +238,7 @@ function frictionEvent(key: string, overrides: Row = {}): EventOf<"friction"> {
     category: "agent-rework" as const,
     scope: "bkit-repo" as const,
     severity: "MEDIUM" as const,
+    summary: "Agent reworked step 3 during build.",
     description: "agent reworked step 3",
     ...overrides,
   } as EventOf<"friction">;
@@ -247,6 +251,7 @@ function deferralEvent(key: string, overrides: Row = {}): EventOf<"deferral"> {
     type: "issue" as const,
     category: "agentic",
     severity: "LOW" as const,
+    summary: "Deferred out-of-scope follow-up item.",
     description: "deferred for later",
     reason: "scope-declared" as const,
     ...overrides,
@@ -258,6 +263,7 @@ function failureEvent(key: string, overrides: Row = {}): TelemetryEvent {
     ...baseEnvelope("failure"),
     key,
     severity: "HIGH" as const,
+    summary: "Discovered bug during build verification.",
     description: "found a bug",
     ...overrides,
   } as TelemetryEvent;
@@ -298,6 +304,7 @@ function chatEvent(key: string, overrides: Row = {}): TelemetryEvent {
     ...baseEnvelope("chat"),
     by: { workflow: "chat-stats", step: "scan" },
     key,
+    summary: "Claude-code chat scan summary.",
     session: { platform: "claude-code", id: key.split(":")[1] },
     time: timeOf(10),
     issue: { id: null, all: [], mentioned: [] },
@@ -312,6 +319,7 @@ function runEvent(key: string, overrides: Row = {}): TelemetryEvent {
     ...baseEnvelope("run"),
     by: { workflow: "plan", step: "scan" },
     key,
+    summary: "Workflow plan run 1 for fp:000000000000 ended done.",
     run: {
       fid: "fp:000000000000",
       issue: null,
@@ -1571,6 +1579,7 @@ describe("outcome — shape and inline-jq parity", () => {
       repo: "cbartens/bkit",
       bkit: { version: "4.1.4" },
       by: { workflow: "ship", step: "ship-close-gate" },
+      summary: "Workflow ship close ended done at abc123 (PR 100).",
       run: { parentSha: "abc123", pr: 100 },
       time: timeOf(30),
       ending: "done",
@@ -2308,8 +2317,12 @@ describe("normalize — schema-1 rows to schema 2", () => {
     bkit: { version: "4.1.4" },
     by: { workflow: "build", step: "build-close-workflow" },
   };
-  /** A normalized row restamped with {@link SCHEMA}: schema 2 and 3 differ only in the outcome plan block. */
-  const restamped = (row: Row): Row => ({ ...row, schema: SCHEMA });
+  /** A normalized row restamped with {@link SCHEMA} (and a summary when absent): schema 2 and 3 differ only in the outcome plan block. */
+  const restamped = (row: Row): Row => ({
+    summary: "Normalized row summary.",
+    ...row,
+    schema: SCHEMA,
+  });
 
   it("compliance: rule / result / evidence / parentSha move into run and rule; phase is dropped", () => {
     const old = v1("compliance", {
@@ -3194,5 +3207,150 @@ describe("provenance compatibility through the ledger read paths", () => {
       { line: 1, reason: "invalid-timestamp" },
       { line: 2, reason: "invalid-identity" },
     ]);
+  });
+});
+
+describe("summary validation across all 11 kinds and legacy read tolerance", () => {
+  const withoutSummary = (row: object): Record<string, unknown> => {
+    const copy = { ...(row as Record<string, unknown>) };
+    delete copy["summary"];
+    return copy;
+  };
+
+  it("validate requires a single-line non-empty summary across all 11 kinds with no length cap", () => {
+    const validSummary = "One-sentence summary stating what this row records and when it applies.";
+    const longSummary = `One-sentence summary with no character cap ${"x".repeat(420)}.`;
+    const rowsByKind: TelemetryEvent[] = [
+      complianceEvent({ summary: validSummary }),
+      outcomeEvent({ summary: validSummary }),
+      counterEvent({ summary: validSummary }),
+      frictionEvent("f-sum", { summary: validSummary }),
+      deferralEvent("d-sum", { summary: validSummary }),
+      failureEvent("x-sum", { summary: validSummary }),
+      knowledgeEvent("k-sum", { summary: validSummary }),
+      decisionEvent("dec-sum", { summary: validSummary }),
+      featureEvent("1102-sum", { summary: validSummary }),
+      chatEvent("claude-code:s-sum", { summary: validSummary }),
+      runEvent("fp:000000000000:plan:1700000000000", { summary: validSummary }),
+    ];
+    expect(rowsByKind.map((r) => r.kind).sort()).toEqual([...VALID_KINDS].sort());
+
+    for (const row of rowsByKind) {
+      expect(validate(row)).toEqual({ ok: true });
+      expect(validate({ ...(row as Record<string, unknown>), summary: longSummary })).toEqual({
+        ok: true,
+      });
+
+      expect(validate(withoutSummary(row))).toEqual({
+        ok: false,
+        reason: expect.stringContaining("summary"),
+      });
+
+      for (const bad of [
+        null,
+        42,
+        "",
+        "   \t  ",
+        "First sentence.\nSecond line.",
+        "First sentence.\rSecond line.",
+      ]) {
+        expect(validate({ ...(row as Record<string, unknown>), summary: bad })).toEqual({
+          ok: false,
+          reason: expect.stringContaining("summary"),
+        });
+      }
+    }
+  });
+
+  it("older rows without summary remain readable through parse fold and queryLedger", () => {
+    const compSample = complianceEvent({ summary: "Sample compliance summary." });
+    const compId = identity(compSample);
+    const legacyRows: Array<Record<string, unknown>> = [
+      withoutSummary(compSample),
+      withoutSummary(outcomeEvent({ summary: "Sample outcome summary." })),
+      withoutSummary(counterEvent({ summary: "Sample counter summary." })),
+      withoutSummary(frictionEvent("f-legacy", { summary: "Sample friction summary." })),
+      withoutSummary(deferralEvent("d-legacy", { summary: "Sample deferral summary." })),
+      withoutSummary(failureEvent("x-legacy", { summary: "Sample failure summary." })),
+      withoutSummary(featureEvent("1102-legacy", { summary: "Sample feature summary." })),
+      withoutSummary(chatEvent("claude-code:s-legacy", { summary: "Sample chat summary." })),
+      withoutSummary(
+        runEvent("fp:000000000000:plan:1700000000000", { summary: "Sample run summary." }),
+      ),
+    ];
+
+    const raw = `${legacyRows.map((r) => JSON.stringify(r)).join("\n")}\n`;
+    const parsed = parse(raw);
+    expect(parsed.malformedLineCount).toBe(0);
+    expect(parsed.events).toHaveLength(legacyRows.length);
+    for (const ev of parsed.events) {
+      expect(Object.hasOwn(ev, "summary")).toBe(false);
+    }
+
+    const folded = fold(parsed.events);
+    expect(folded.size).toBe(legacyRows.length);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-telemetry-legacy-"));
+    try {
+      const ledgerFile = path.join(dir, "legacy.jsonl");
+      fs.writeFileSync(ledgerFile, raw);
+      const fromDisk = foldFrom([ledgerFile]);
+      expect(fromDisk.malformedLineCount).toBe(0);
+      expect(fromDisk.state.size).toBe(legacyRows.length);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    const allQueried = queryLedger(raw);
+    expect(allQueried.diagnostics).toEqual([]);
+    expect(allQueried.rows).toHaveLength(legacyRows.length);
+    expect(queryLedger(raw, { key: "d-legacy" }).rows).toHaveLength(1);
+
+    for (const legacy of legacyRows) {
+      expect(validate(legacy)).toEqual({
+        ok: false,
+        reason: expect.stringContaining("summary"),
+      });
+      expect(
+        validate({ ...legacy, summary: "Backfilled single-sentence summary on new write." }),
+      ).toEqual({ ok: true });
+    }
+
+    expect(queryLedger(raw, { key: compId }).rows).toHaveLength(1);
+  });
+});
+
+describe("queryLedger — composite stats identity on empty or blank key fields", () => {
+  it("queryLedger matches composite identity when a stats row carries an empty string key", () => {
+    const comp = complianceEvent({ ts: 5001, run: { parentSha: "sha-comp" } });
+    const cnt = counterEvent({ ts: 5002, run: { parentSha: "sha-cnt" } });
+    const out = outcomeEvent({ ts: 5003, run: { parentSha: "sha-out" } });
+    const compId = identity(comp);
+    const cntId = identity(cnt);
+    const outId = identity(out);
+
+    const raw =
+      [
+        JSON.stringify({ ...comp, key: "" }),
+        JSON.stringify({ ...cnt, key: "   " }),
+        JSON.stringify({ ...out, key: null }),
+      ].join("\n") + "\n";
+
+    expect(queryLedger(raw, { key: compId }).rows).toHaveLength(1);
+    expect(queryLedger(raw, { key: compId }).rows[0]).toMatchObject({
+      kind: "compliance",
+      run: { parentSha: "sha-comp" },
+    });
+    expect(queryLedger(raw, { key: cntId }).rows).toHaveLength(1);
+    expect(queryLedger(raw, { key: cntId }).rows[0]).toMatchObject({
+      kind: "counter",
+      run: { parentSha: "sha-cnt" },
+    });
+    expect(queryLedger(raw, { key: outId }).rows).toHaveLength(1);
+    expect(queryLedger(raw, { key: outId }).rows[0]).toMatchObject({
+      kind: "outcome",
+      run: { parentSha: "sha-out" },
+    });
+    expect(queryLedger(raw, { key: "" }).rows).toEqual([]);
   });
 });

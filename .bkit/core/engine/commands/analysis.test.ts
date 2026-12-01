@@ -68,6 +68,7 @@ function outcomeRow(
     repo: "cbartens/bkit",
     bkit: { version: "4.1.4" },
     by: { workflow: "ship", step: "ship-close-workflow" },
+    summary: `Workflow ship close ended done at sha-${ts}.`,
     run: { parentSha: `sha-${ts}`, pr: ts % 10000 },
     time: { start: ts - minutes * 60_000, end: ts, totalMinutes: minutes },
     ending: "done",
@@ -93,6 +94,7 @@ function counterRowFor(
     repo: over.repo ?? outcome.repo,
     bkit: outcome.bkit,
     by: { ...outcome.by, workflow: over.workflow ?? outcome.by.workflow },
+    summary: "Workflow ship close recorded counter SHIP_ATTEMPT=1.",
     run: { parentSha: over.parentSha ?? outcome.run.parentSha ?? "" },
     counter: { name: "SHIP_ATTEMPT", value: 1, source },
   };
@@ -111,6 +113,7 @@ function complianceRow(
     repo: "cbartens/bkit",
     bkit: { version },
     by: { workflow: "ship", step: "ship-close-workflow" },
+    summary: `Compliance rule ${rule} recorded verdict ${verdict} for ship.`,
     run: { parentSha: "abc123" },
     rule: { id: rule, verdict },
   };

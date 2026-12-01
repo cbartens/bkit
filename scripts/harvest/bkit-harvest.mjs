@@ -36,13 +36,14 @@
  * applies them: per-task test counts are stored per task, each agent's largest turn per agent.
  *
  * Row format (`schema: 3`). Every row starts with the same top section:
- *   schema, ts, kind, key, repo, bkit: {version, ...}, by: {workflow, step}
+ *   schema, ts, kind, key, repo, bkit: {version, ...}, by: {workflow, step}, summary
  * `by` = `chat-stats` / `scan` on a `chat` row, the run's workflow / `scan` on a `run` row.
+ * Every row carries a single-line, privacy-preserving `summary` (fingerprints and counts only).
  * Durations are minutes, named `totalMinutes` / `activeMinutes`; timestamps are unix ms. A field
  * that is absent does not apply; `null` = it applies but could not be measured. A total sits
  * beside its parts (`code` / `tests` / `docs`) or beside a `by<What>` map, and is computed from
- * them just before the write; validateTotals() checks every total, and a row that fails is not
- * written (`[bkit-telemetry] ... not written: <reason>` on stderr).
+ * them just before the write; writableRows() checks `summary` and validateTotals(), and a row that
+ * fails is not written (`[bkit-telemetry] ... not written: <reason>` on stderr).
  *
  * `chat` row = one chat with its subagents folded in. key = `<platform>:<session id>`.
  *   bkit     version (null = none found), versionSource (`repo-history` | `prompt` | `none`),
@@ -899,6 +900,19 @@ export function usageByRun(main, subs, runs) {
   return out;
 }
 
+function chatSummary(platform, turns, wfNames, settled) {
+  const host =
+    String(platform || "agent")
+      .split(/[\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" ") || "agent";
+  const turnWord = turns === 1 ? "1 turn" : `${turns} turns`;
+  const wfClause = wfNames.length > 0 ? ` on ${wfNames.join(", ")}` : "";
+  const state = settled === false ? "open" : "settled";
+  return `${host.charAt(0).toUpperCase() + host.slice(1)} chat with ${turnWord}${wfClause} (${state}).`;
+}
+
 /**
  * @param {string} platform  key of HOSTS
  * @param {string} sessionId
@@ -1017,6 +1031,7 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
   const key = `${platform}:${sessionId}`;
   const issueAll = issueNums.map((n) => issueFp(repo.slug, n));
   const worked = chatRuns({ key, repo: repoFp(repo.slug), issues: issueAll, start, end }, runs);
+  const totalTurns = sumOf(Object.values(byModel).map((m) => m.turns));
 
   return {
     schema: SCHEMA,
@@ -1033,6 +1048,7 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
       cli: { total: sumOf(Object.values(byVerb)), byVerb },
     },
     by: { workflow: "chat-stats", step: "scan" },
+    summary: chatSummary(platform, totalTurns, wfNames, source.settled),
     session: {
       platform,
       id: sessionId,
@@ -1729,6 +1745,7 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
       build.redTests =
         (steps.byStep["build-task-red"]?.n ?? 0) + (steps.byStep["build-tests-red"]?.n ?? 0);
     }
+    const ending = endingOf(run, dir, ordinal);
     return {
       schema: SCHEMA,
       ts: end,
@@ -1737,6 +1754,7 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
       repo: repoFp(repo.slug),
       bkit: { version: versionAt(history, start) ?? null },
       by: { workflow: run.workflow, step: "scan" },
+      summary: `Workflow ${run.workflow} run #${ordinal} for ${fidFp} ended ${ending}.`,
       run: {
         fid: fidFp,
         issue,
@@ -1753,7 +1771,7 @@ export function runRows(dir, repo, history, activity = () => null, usage = () =>
         // The log's last row of any kind, rows after the end row included: what `settled` is judged on.
         lastActivity: msOf(run.last.at) || end,
       },
-      ending: endingOf(run, dir, ordinal),
+      ending,
       ci: run.rows
         .filter((r) => r.type === "step-done" && /-close-workflow$/.test(r.step ?? ""))
         .filter((r) => r.ciDispatch)
@@ -2437,9 +2455,21 @@ export function validateTotals(row) {
   return problems.length ? { ok: false, reason: problems[0] } : { ok: true };
 }
 
-/** The rows that pass validateTotals(); each other one is logged and left out. */
+function summaryProblem(r) {
+  if (typeof r?.summary !== "string") return "missing required string field: summary";
+  if (r.summary.trim() === "") return "summary must be a non-empty string";
+  if (/[\r\n]/.test(r.summary)) return "summary must be a single line";
+  return null;
+}
+
+/** The rows that carry a single-line non-empty summary and pass validateTotals(); each other one is logged and left out. */
 export function writableRows(rows, log = console.error) {
   return rows.filter((r) => {
+    const s = summaryProblem(r);
+    if (s !== null) {
+      log(`[bkit-telemetry] ${r.kind} row ${r.key} not written: ${s}`);
+      return false;
+    }
     const v = validateTotals(r);
     if (!v.ok) log(`[bkit-telemetry] ${r.kind} row ${r.key} not written: ${v.reason}`);
     return v.ok;
@@ -3437,7 +3467,7 @@ export async function scan({
         subs,
         repo,
         versionHistory(repo.root),
-        chat,
+        { ...chat, settled },
         windows,
       );
       row.time.lastActivity = Number.isFinite(chat.mtime) ? Math.round(chat.mtime) : now;
