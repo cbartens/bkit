@@ -15292,7 +15292,7 @@ A disabled hook-dependency rule (e.g., `react-hooks/exhaustive-deps`) whose effe
 [empty-is-inconclusive] **Step 4 — Verdicts:** Read each suppressed site, not only its rule name, and give it a verdict. `DELETE` needs a reference check: language-server references where available, plus a text search for the basename (for script and config references the language server lacks). Text search over-reports and the language server under-reports, so agreement between them is the signal. Re-run every empty result once before `DELETE`. Give each suppression entry with a hide count of 0 the verdict `PRUNE`. **Done when:** every suppressed finding and every `PRUNE` entry has a verdict and evidence.
 **Step 5 — Code Suppressions:** Search the source for disable comments, type-checker ignores, escape-hatch types, double casts, single casts and non-null assertions on boundary values, test-weakening markers, stray debug output, and `TODO` / `FIXME` / `HACK`. Split product code from test code. In type-level tests, an expected-error directive is an assertion, not a suppression. Drop comment-only hits and import renames. Then:
 **If** a disable names a rule the resolved config lacks → it suppresses nothing, so it is `FIX`.
-Commented-out code is `FIX`, unless a comment says why it stays.
+Commented-out code is `FIX`.
 A `TODO` that cites a closed tracker item is `FIX`.
 For each suppression, record the introducing commit, date and PR (`git blame`), and whether an agent wrote it (agent branch prefix or `Co-authored-by`).
 **Done when:** every hit has a verdict, and `Counts` holds the counts per kind, the age distribution and the agent share.
