@@ -891,7 +891,13 @@ function bookkeepingPush(ctx: RunContext): number {
     );
   }
   // Every plan month: the hook knows the branch, not the run's `{YYYYMM}`.
-  const check = checkOnlyBookkeeping(top.stdout, { month: "*", fid, from, to: toRef });
+  const check = checkOnlyBookkeeping(top.stdout, {
+    month: "*",
+    fid,
+    from,
+    to: toRef,
+    allowAnyMonth: true,
+  });
   switch (check.kind) {
     case "ok":
       return result(null, EXIT.OK, [], `every file changed in ${from}..${toRef} is bookkeeping`);

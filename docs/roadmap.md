@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-01T12:53:32Z)_
+_(refreshed 2026-12-01T14:26:08Z)_
 
 ### Design
 
@@ -78,6 +78,7 @@ _(refreshed 2026-12-01T12:53:32Z)_
 | 1054-plan-review-use | 1054-plan-review-use | 1795605987335 |
 | 1055-worktree-removal-says | 1055-worktree-removal-says | 1795006893761 |
 | 1056-finish-derived-artifact | 1056-finish-derived-artifact | 1795606808880 |
+| 1057-ledger-commit-leftovers | Feature 1057-ledger-commit-leftovers reached BUILT after build close. | 1796133854453 |
 | 1058-cleanup-check-reads | 1058-cleanup-check-reads | 1795066034776 |
 | 1061-takeover-unbuilt-planned | 1061-takeover-unbuilt-planned | 1795052683803 |
 | 1063-fix-loop-pause | 1063-fix-loop-pause | 1795064387258 |

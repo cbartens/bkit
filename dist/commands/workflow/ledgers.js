@@ -127,7 +127,7 @@ const required = (ctx, name) => {
  * The shape check every bookkeeping path is built from: a six-digit month and a lowercase slug
  * FID, so neither can widen a pathspec or climb out of the log folder. `commitBookkeeping` and
  * `checkOnlyBookkeeping` run it themselves, so every caller is covered; `month` = `*` is the
- * one exemption, for the CI hook. `FID_PATTERNS` is read at call time only, because `fids.ts`
+ * one exemption, explicitly enabled by `ci bookkeeping-push`. `FID_PATTERNS` is read at call time only, because `fids.ts`
  * imports this module through `locks.ts`.
  */
 export const checkMonthFid = (month, fid, anyMonth = false) => {
@@ -705,7 +705,7 @@ export const ledgersCommand = {
                 {
                     name: "path",
                     type: "string",
-                    help: "commit this one path alone, relative to --root (commit modes only; no --scope)",
+                    help: "commit this one literal file, relative to --root (commit modes only; no --scope; directories refused)",
                 },
                 {
                     name: "squash-of",
@@ -957,14 +957,65 @@ export const ledgersCommand = {
         },
     },
 };
-/** Commit one named path alone: `git add` it, then `git commit -- <path>`. */
+/** Commit one literal file, preserving every other index entry. */
 function commitOnePath(o, log) {
     const { root, mode, message } = o;
     const rel = o.path;
     const abs = path.resolve(root, rel);
     const inside = path.relative(root, abs);
-    if (inside === "" || inside.startsWith("..") || path.isAbsolute(inside)) {
+    if (inside === "" ||
+        inside === ".." ||
+        inside.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(inside)) {
         throw new CommandError(EXIT_EMPTY, `--path is outside the checkout: ${rel}`);
+    }
+    const tracked = gitRaw(root, ["--literal-pathspecs", "ls-files", "-z", "--", inside]);
+    const hasHead = gitRaw(root, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0;
+    const headEntry = hasHead
+        ? gitRaw(root, ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", inside])
+        : undefined;
+    let stat;
+    try {
+        stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+    }
+    catch (err) {
+        const code = typeof err === "object" && err !== null && "code" in err && typeof err.code === "string"
+            ? err.code
+            : undefined;
+        if (code !== "ENOENT") {
+            throw new CommandError(EXIT_STAGE, `--path cannot be inspected${code ? ` (${code})` : ""}: ${inside}`);
+        }
+    }
+    const posixInside = path.sep === "/" ? inside : inside.split(path.sep).join("/");
+    if (tracked.status !== 0 ||
+        tracked.stdout.split("\0").some((name) => name !== "" && name !== posixInside) ||
+        (headEntry !== undefined &&
+            (headEntry.status !== 0 || headEntry.stdout.startsWith("040000 tree "))) ||
+        (stat !== undefined && !stat.isFile() && !stat.isSymbolicLink()) ||
+        (stat === undefined && tracked.stdout !== `${posixInside}\0`)) {
+        throw new CommandError(EXIT_STAGE, `--path must name one file: ${inside}`);
+    }
+    const top = gitRaw(root, ["rev-parse", "--show-toplevel"]);
+    const prefixRes = gitRaw(root, ["rev-parse", "--show-prefix"]);
+    const topRoot = top.stdout.replace(/\r?\n$/, "");
+    const prefix = prefixRes.stdout.replace(/\r?\n$/, "");
+    if (top.status !== 0 || topRoot === "" || prefixRes.status !== 0) {
+        throw new CommandError(EXIT_STAGE, `--path requires a git worktree: ${inside}`);
+    }
+    const normalizedPrefix = prefix === "" || prefix.endsWith("/") ? prefix : `${prefix}/`;
+    const repoInside = `${normalizedPrefix}${posixInside}`;
+    for (let parent = path.posix.dirname(repoInside); parent !== "." && parent !== "/"; parent = path.posix.dirname(parent)) {
+        const indexedParent = gitRaw(topRoot, ["--literal-pathspecs", "ls-files", "-z", "--", parent]);
+        const headParent = hasHead
+            ? gitRaw(topRoot, ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", parent])
+            : undefined;
+        if (indexedParent.status !== 0 ||
+            indexedParent.stdout.split("\0").includes(parent) ||
+            (headParent !== undefined &&
+                (headParent.status !== 0 ||
+                    (headParent.stdout !== "" && !headParent.stdout.startsWith("040000 tree "))))) {
+            throw new CommandError(EXIT_STAGE, `--path replaces a tracked file ancestor: ${parent}`);
+        }
     }
     const done = (outcome, sha) => ({
         outcome,
@@ -976,15 +1027,16 @@ function commitOnePath(o, log) {
     if (isIgnoredPath(root, inside)) {
         throw new CommandError(EXIT_STAGE, `--path is gitignored, refusing to stage it: ${inside}`);
     }
-    const add = gitRaw(root, ["add", "--", inside]);
+    const add = gitRaw(root, ["--literal-pathspecs", "add", "--", inside]);
     if (add.status !== 0)
         throw new CommandError(EXIT_STAGE, `'git add' failed: ${add.stderr}`);
     if (mode === "commit" &&
-        gitRaw(root, ["diff", "--cached", "--quiet", "--", inside]).status === 0) {
+        gitRaw(root, ["--literal-pathspecs", "diff", "--cached", "--quiet", "--", inside]).status === 0) {
         log(`nothing to commit at ${inside}`);
         return done("nothing-to-commit", null);
     }
     const made = gitRaw(root, [
+        "--literal-pathspecs",
         "commit",
         ...(mode === "commit-allow-empty" ? ["--allow-empty"] : []),
         "-m",
@@ -2107,7 +2159,7 @@ function copy(from, to) {
  * check for `ledgers only-bookkeeping` and the ship gate's carry-forward.
  */
 export function checkOnlyBookkeeping(root, o) {
-    checkMonthFid(o.month, o.fid, true);
+    checkMonthFid(o.month, o.fid, o.allowAnyMonth === true);
     for (const ref of [o.from, o.to]) {
         if (gitRaw(root, ["cat-file", "-e", `${ref}^{commit}`]).status !== 0) {
             return { kind: "unknown-commit", ref };

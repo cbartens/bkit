@@ -70,6 +70,7 @@ import { fetchRemoteRef, pushBranch } from "./branches.js";
 import {
   activeRecord,
   appendRecordCommit,
+  checkMonthFid,
   checkOnlyBookkeeping,
   commitOwnSet,
   markRecordPushed,
@@ -2382,6 +2383,12 @@ function logResolvedPrRepo(
 
 async function runGate(ctx: RunContext): Promise<number> {
   const f = ctx.flags;
+  const month = str(f.month);
+  const fid = str(f.fid);
+  if (month !== undefined && !/^[0-9]{6}$/.test(month))
+    throw new CommandError(EXIT.USAGE, "--month must be six digits (YYYYMM)");
+  if (fid !== undefined && !FID_PATTERNS.none.test(fid))
+    throw new CommandError(EXIT.USAGE, "--fid must be a lowercase slug (letters, digits, hyphens)");
   if (f.wait === true && f.squashOf === undefined)
     throw new CommandError(EXIT.USAGE, "--wait needs --squash-of");
   const freshBase = f.freshBase === true;
@@ -2812,6 +2819,7 @@ async function runGate(ctx: RunContext): Promise<number> {
 
 async function runRevalidate(ctx: RunContext): Promise<number> {
   const f = ctx.flags;
+  checkMonthFid(String(f.month), String(f.fid));
   const repoFlag = str(f.repo);
   const d = deps(ctx, repoFlag);
   const foreign = isForeignRepo(ctx.cwd, repoFlag);

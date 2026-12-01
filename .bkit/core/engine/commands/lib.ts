@@ -553,6 +553,12 @@ export function resolveActiveRun(opts: {
   month?: string;
   workflow?: string;
 }): ActiveRun | undefined {
+  if (
+    (opts.fid !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(opts.fid)) ||
+    (opts.month !== undefined && !/^[0-9]{6}$/.test(opts.month))
+  ) {
+    return undefined;
+  }
   // A `--file` that is a run's `status.jsonl` names that run; any other file (a plan or
   // design doc) says nothing about the run and falls through to `--fid` and the scan.
   if (opts.file !== undefined && path.basename(opts.file) === "status.jsonl") {

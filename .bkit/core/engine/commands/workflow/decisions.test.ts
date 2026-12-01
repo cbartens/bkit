@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
@@ -21,6 +21,8 @@ import {
   parseDecisionItems,
   pauseStatus,
 } from "./open-decision";
+
+vi.mock("node:fs", { spy: true });
 
 const dirs: string[] = [];
 const runtimeBefore = process.env.BKIT_RUNTIME;
@@ -1163,32 +1165,38 @@ describe("bkit decisions apply --by=owner and pending", () => {
     expect(row.description).toContain("Options: A) Accept / B) Fix now");
   });
 
-  it("pending refuses a --fid that climbs out of the log folder and reads and writes nothing", async () => {
-    const { root } = checkout();
-    const other = path.join(root, "docs/plans/202610/logs/other-run");
-    fs.mkdirSync(other, { recursive: true });
-    fs.writeFileSync(
-      path.join(other, "build-decision-1-1.md"),
-      [
-        "Status: ASSUMED",
-        "",
-        "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
-        "A) Accept — the item is recorded as accepted",
-        "B) Fix now — a fix task is added to the plan",
-        "Recommended: A) Accept — the caller already caps it",
-        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
-        "Decision: A) Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-10-28)",
-        "",
-      ].join("\n"),
-    );
-    const r = await run(
-      ["decisions", "pending", "--fid=../other-run", "--month=202610", "--defer"],
-      root,
-    );
+  it("pending refuses an invalid slug before decision lookup and leaves the fixture unchanged", async () => {
+    const { root, out } = await assumed();
+    const invalidLogs = path.join(root, "docs/plans/202610/logs/INVALID");
+    fs.cpSync(path.dirname(out), invalidLogs, { recursive: true });
+    const invalidDecision = path.join(invalidLogs, path.basename(out));
+    const before = fs.readFileSync(invalidDecision);
+    const statusFile = path.join(invalidLogs, "status.jsonl");
+    const statusBefore = fs.readFileSync(statusFile);
+    const lookup = vi.spyOn(fs, "readdirSync").mockImplementation(() => {
+      throw new Error("unexpected decision lookup");
+    });
+    let r;
+    try {
+      r = await run(["decisions", "pending", "--fid=INVALID", "--month=202610", "--defer"], root);
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
     expect(r.code).toBe(2);
     expect(r.err).toContain("--fid");
     expect(r.json?.items).toBeUndefined();
+    expect(fs.readFileSync(invalidDecision)).toEqual(before);
+    expect(fs.readFileSync(statusFile)).toEqual(statusBefore);
     expect(fs.existsSync(path.join(root, "docs/deferrals.jsonl"))).toBe(false);
+    const valid = await pending(root);
+    expect(valid.code).toBe(0);
+    expect(valid.json).toMatchObject({ count: 2, deferred: [] });
+    expect(valid.json.items[0]).toMatchObject({
+      file: "docs/plans/202610/logs/7-x/build-decision-1-1.md",
+      q: 1,
+      state: "pending",
+    });
   });
 
   it("refuses a malformed --month", async () => {

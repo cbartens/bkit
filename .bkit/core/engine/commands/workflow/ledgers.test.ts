@@ -631,6 +631,46 @@ describe("bkit ledgers commit --path", () => {
     expect(staged(r)).toBe("src.ts");
   });
 
+  it("commits a deleted literal file and a filename beginning with two dots", async () => {
+    const r = planRepo();
+    fs.unlinkSync(path.join(r, "src.ts"));
+    const removed = await run(r, args(r, "--mode=commit", "--path=src.ts", "--message=delete"));
+    expect(removed.code).toBe(0);
+    expect(git(r, "show", "--name-status", "--format=", "HEAD")).toBe("D\tsrc.ts");
+    put(r, "..notes", "literal\n");
+    const added = await run(r, args(r, "--mode=commit", "--path=..notes", "--message=add"));
+    expect(added.code).toBe(0);
+    expect(git(r, "show", "--name-only", "--format=", "HEAD")).toBe("..notes");
+  });
+
+  it("commits a new dangling symlink as one file", async () => {
+    const r = planRepo();
+    fs.symlinkSync("missing-target", path.join(r, "note-link"));
+    const result = await run(r, args(r, "--mode=commit", "--path=note-link", "--message=link"));
+    expect(result.code).toBe(0);
+    expect(git(r, "show", "HEAD:note-link")).toBe("missing-target");
+    expect(git(r, "show", "--name-only", "--format=", "HEAD")).toBe("note-link");
+  });
+
+  it("refuses removed directories and staged directory replacements without changing the index", async () => {
+    const r = planRepo();
+    const dir = "docs/plans/202610";
+    fs.rmSync(path.join(r, dir), { recursive: true });
+    const beforeHead = head(r);
+    const index = path.join(r, ".git/index");
+    const beforeIndex = fs.readFileSync(index);
+    const removed = await run(r, args(r, "--mode=commit", `--path=${dir}`, "--message=directory"));
+    expect(removed.code).toBe(4);
+    expect(fs.readFileSync(index)).toEqual(beforeIndex);
+    put(r, dir, "file replacement\n");
+    git(r, "add", "--", dir);
+    const stagedIndex = fs.readFileSync(index);
+    const replaced = await run(r, args(r, "--mode=commit", `--path=${dir}`, "--message=directory"));
+    expect(replaced.code).toBe(4);
+    expect(fs.readFileSync(index)).toEqual(stagedIndex);
+    expect(head(r)).toBe(beforeHead);
+  });
+
   it("an unchanged path is nothing-to-commit under --mode=commit", async () => {
     const r = planRepo();
     const before = head(r);
