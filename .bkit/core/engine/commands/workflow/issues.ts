@@ -27,6 +27,7 @@ import {
   GENERATED_MARKER,
   POST_FLAG,
   TRACKER_OUTPUT,
+  TrackerError,
   attempt,
   classifyFailure,
   commentDiagnostic,
@@ -44,6 +45,7 @@ import {
   trackerTarget,
   writeLabels,
   type TrackerOutcome,
+  type TrackerTarget,
 } from "./tracker.js";
 
 /** Exit code: an input file is missing or not in the expected shape. */
@@ -795,6 +797,17 @@ function readHits(cwd: string, file: string): string[] {
 const RELATED_INCONCLUSIVE =
   "Search inconclusive. The tracker search returned no hits, which does not prove that no related issue exists.\n";
 
+/** Tracker-level failures where no related hit can be read, so MCP fallback applies immediately. */
+function isImmediateTrackerFailure(own: TrackerTarget, err: unknown): boolean {
+  if (!(err instanceof TrackerError)) return false;
+  if (err.reason === "auth") return true;
+  if (own.tracker === "none") return true;
+  if (own.tracker === "jira" && !own.jiraSite) return true;
+  return false;
+}
+
+const TRANSPORT_FAILURE_REASONS = new Set(["auth", "network", "scope", "rate-limit"]);
+
 async function relatedVerb(ctx: RunContext): Promise<number> {
   const hitsFile = String(ctx.flags.hitsFile);
   const outFile = String(ctx.flags.out);
@@ -806,17 +819,45 @@ async function relatedVerb(ctx: RunContext): Promise<number> {
     .filter((id) => id !== own.issue)
     .slice(0, top);
   const sections: string[] = [];
+  let readable = 0;
+  let perHitFailures = 0;
+  let firstTransportError: unknown;
   for (const id of hits) {
-    let issue;
-    try {
-      issue = await fetchIssue({ ...own, issue: id });
-    } catch (err) {
-      return useMcp(ctx, err);
-    }
     const ref = own.tracker === "github" ? `#${id}` : id;
-    const { text } = issueText(issue.body, sortOldestFirst(issue.comments).comments);
-    const parts = [`## ${ref} — ${issue.title} (${issue.state})`, issue.url, text];
-    sections.push(`${parts.filter(Boolean).join("\n\n")}\n`);
+    try {
+      const issue = await fetchIssue({ ...own, issue: id });
+      const { text } = issueText(issue.body, sortOldestFirst(issue.comments).comments);
+      const parts = [`## ${ref} — ${issue.title} (${issue.state})`, issue.url, text];
+      sections.push(`${parts.filter(Boolean).join("\n\n")}\n`);
+      readable++;
+    } catch (err) {
+      if (isImmediateTrackerFailure(own, err)) return useMcp(ctx, err);
+      const isTransport = err instanceof TrackerError && TRANSPORT_FAILURE_REASONS.has(err.reason);
+      if (isTransport) {
+        if (
+          readable === 0 &&
+          perHitFailures === 0 &&
+          (err.reason === "network" || err.reason === "rate-limit")
+        ) {
+          return useMcp(ctx, err);
+        }
+        firstTransportError ??= err;
+      } else {
+        perHitFailures++;
+      }
+      const reason = err instanceof TrackerError ? err.reason : "unreadable";
+      const detail = err instanceof Error ? err.message : String(err);
+      ctx.log(redact(`skipped related issue ${ref} (${reason}): ${detail}`));
+      sections.push(`## ${ref}\n\nSkipped: could not read this issue (${reason}).\n`);
+    }
+  }
+  if (
+    hits.length > 0 &&
+    readable === 0 &&
+    perHitFailures === 0 &&
+    firstTransportError !== undefined
+  ) {
+    return useMcp(ctx, firstTransportError);
   }
   let body: Buffer = Buffer.from(
     sections.length === 0 ? RELATED_INCONCLUSIVE : sections.join("\n"),
@@ -933,10 +974,10 @@ export const issuesCommand: CommandSpec = {
         { name: "issue", type: "string", help: "the run's issue id (instead of --fid)" },
       ],
       output: {
-        path: "the file written: one `## {ref} — {title} ({state})` section per hit, its URL on its own line, else `Search inconclusive.` and why",
+        path: "the file written: one `## {ref} — {title} ({state})` section per hit (or `## {ref}` with a skipped note when unreadable), its URL on its own line, else `Search inconclusive.` and why",
         bytes: "its size in bytes",
         hits: "hits fetched",
-        reason: "exit 80: why a hit could not be read; nothing was written",
+        reason: "exit 80: why the tracker could not be read; nothing was written",
       },
       exitCodes: { [EXIT_BAD_INPUT]: "--hits-file is missing or not a JSON list of issue ids" },
       run: relatedVerb,

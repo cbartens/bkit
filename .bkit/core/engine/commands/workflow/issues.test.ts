@@ -1582,6 +1582,78 @@ describe("bkit issues related", () => {
     expect(written).not.toContain("None.");
   });
 
+  it("skips and names unreadable or malformed hits while writing readable hits inside the fence", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "lin_secret_token_9999";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const issueResponse = (id: string, title: string, description: string) =>
+      new Response(
+        JSON.stringify({
+          data: {
+            issue: {
+              identifier: id,
+              title,
+              url: `https://linear.app/x/issue/${id}`,
+              description,
+              state: { name: "Todo" },
+              labels: { nodes: [] },
+              comments: { nodes: [] },
+            },
+          },
+        }),
+      );
+    const responses: Record<string, () => Response> = {
+      "ENG-9": () => issueResponse("ENG-9", "Nine", "nine body"),
+      "ENG-MISSING": () => new Response(JSON.stringify({ data: { issue: null } })),
+      "ENG-MALFORMED": () => new Response("not-json lin_secret_token_9999", { status: 200 }),
+      "ENG-500": () => new Response("server error lin_secret_token_9999", { status: 500 }),
+      "ENG-2": () => issueResponse("ENG-2", "Two", "two body"),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { id: string } };
+        return responses[q.variables.id]!();
+      }),
+    );
+    write(cwd, "hits.json", '["ENG-9", "ENG-MISSING", "ENG-MALFORMED", "ENG-500", "ENG-2"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=related.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "related.md"), "utf-8");
+    expect(r.json).toEqual({ path: "related.md", bytes: Buffer.byteLength(text), hits: 5 });
+    expect(text).not.toContain("lin_secret_token_9999");
+    expect(r.err).not.toContain("lin_secret_token_9999");
+    expect(text).toBe(
+      [
+        ...FENCE_INSTRUCTION_LINES,
+        FENCE_OPEN,
+        "## ENG-9 — Nine (Todo)\n\nhttps://linear.app/x/issue/ENG-9\n\nnine body\n\n" +
+          "## ENG-MISSING\n\nSkipped: could not read this issue (not-found).\n\n" +
+          "## ENG-MALFORMED\n\nSkipped: could not read this issue (http-200).\n\n" +
+          "## ENG-500\n\nSkipped: could not read this issue (http-500).\n\n" +
+          "## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body",
+        FENCE_CLOSE,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("skips a single unreadable hit with a per-hit error instead of exiting 80", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ errors: [{ message: "Malformed comment node" }] })),
+      ),
+    );
+    write(cwd, "hits.json", '["ENG-BAD"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain("## ENG-BAD\n\nSkipped: could not read this issue (http-400).");
+  });
+
   it("a hit that cannot be fetched exits 80 and writes nothing", async () => {
     delete process.env.BKIT_LINEAR_API_KEY;
     const cwd = dir({ tracker: { default: "linear" } });
@@ -1590,6 +1662,69 @@ describe("bkit issues related", () => {
     expect(r.code).toBe(80);
     expect(r.json).toEqual({ reason: "auth" });
     expect(fs.existsSync(path.join(cwd, "r.md"))).toBe(false);
+  });
+
+  it("exits 80 and writes nothing when tracker transport or scope fails for every hit", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    write(cwd, "hits.json", '["ENG-9", "ENG-2"]');
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+      }),
+    );
+    const net = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=net.md"]);
+    expect(net.code).toBe(80);
+    expect(net.json).toEqual({ reason: "network" });
+    expect(fs.existsSync(path.join(cwd, "net.md"))).toBe(false);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("forbidden", { status: 403 })),
+    );
+    const scope = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=scope.md"]);
+    expect(scope.code).toBe(80);
+    expect(scope.json).toEqual({ reason: "scope" });
+    expect(fs.existsSync(path.join(cwd, "scope.md"))).toBe(false);
+  });
+
+  it("skips a single 403 hit when another related hit is readable", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const responses: Record<string, () => Response> = {
+      "ENG-PRIVATE": () => new Response("forbidden", { status: 403 }),
+      "ENG-2": () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              issue: {
+                identifier: "ENG-2",
+                title: "Two",
+                url: "https://linear.app/x/issue/ENG-2",
+                description: "two body",
+                state: { name: "Todo" },
+                labels: { nodes: [] },
+                comments: { nodes: [] },
+              },
+            },
+          }),
+        ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { id: string } };
+        return responses[q.variables.id]!();
+      }),
+    );
+    write(cwd, "hits.json", '["ENG-PRIVATE", "ENG-2"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain("## ENG-PRIVATE\n\nSkipped: could not read this issue (scope).");
+    expect(text).toContain("## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body");
   });
 
   it("a hits file that is not a list of ids exits 3", async () => {
