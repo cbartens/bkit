@@ -64,7 +64,7 @@ tools:
 - **Authoring:** Follow `.bkit/authoring.md` § All Agent-Read Files when you write or edit an agent-read file, plus § Docs for a doc and § Doc Templates for a template, and follow each doc's `Rules` header. Follow the same sections for a shell edit that `Edit tools` allows.
 - **Format:** In docs, write plain, complete sentences that keep their grammar words (articles, plurals), and cut filler, hedges and repetition. Prefer tables to prose, and bullets to paragraphs.
 - **Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
-- **Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item. Every row MUST carry a `reason` from the closed enum; a deferral with no valid reason is not a deferral, so finish the work.
+- **Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Every row MUST carry a `reason` from `.bkit/jsonl.md` § Deferral Reason. **If** none fits → finish the work instead.
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
 - **Tests discriminate:** Assert on the surface the behaviour changes, so the test fails when the behaviour breaks. Do not assert only a transport status (e.g. HTTP 200) or a proxy surface, and do not mock away the boundary under test.
@@ -91,10 +91,10 @@ tools:
 9. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
 10. Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
 11. **If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
-12. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+12. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
     - **If** `reason` = `scope-declared` → `references` must contain the plan item that declares it out of scope. The row itself is not that declaration.
     - **If** `reason` = `own-cycle` → state what makes it plan-sized.
-13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
     - **If** a decision changed → write a new row with the same `key`.
 14. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
 15. Shape the open questions:

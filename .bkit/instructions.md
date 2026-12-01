@@ -930,10 +930,11 @@ Clause section lines:
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
-**Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item. Every row MUST carry a `reason` from the closed enum; a deferral with no valid reason is not a deferral, so finish the work.
+**Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Every row MUST carry a `reason` from `.bkit/jsonl.md` § Deferral Reason. **If** none fits → finish the work instead.
 ```
 
 ```retired
+**Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item. Every row MUST carry a `reason` from the closed enum; a deferral with no valid reason is not a deferral, so finish the work.
 **Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first. Every row MUST carry a `reason` from the closed enum; a deferral with no valid reason is not a deferral, so finish the work.
 **Deferred work:** NEVER silently drop deferred work; ALWAYS append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first. All rows MUST carry a `reason` from the closed enum; no valid justification = not a valid deferral → finish the work.
 **Deferred work:** NEVER silently drop deferred work, ALWAYS append rows to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first. All rows MUST carry `reason` from closed enum; no valid justification = not valid deferral → finish work.
@@ -951,44 +952,21 @@ Clause section lines:
   - applies: `bkit-plan`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-build-plan-verify`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
-  - specialised: `bkit-audit-generate`
+  - specialised: `bkit-audit-generate`, `bkit-utility-update-failures`
   - applies: `bkit-audit-generate`, `bkit-debug-abort-handover`, `bkit-utility-update-failures`
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-failures`, `bkit-audit-flakes`, `bkit-audit-repo`, `bkit-audit-testing`
   - applies: `bkit-audit-cost`, `bkit-audit-logs`
 
 ```text
-**Discovered bugs:** Record each discovered bug instead of dropping it silently: append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+**Discovered bugs:** Record each discovered bug or flaky test (passing only on retry or failing intermittently) instead of dropping it silently: append one row per item to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 ```
 
 ```retired
+**Discovered bugs:** Record each discovered bug instead of dropping it silently: append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
 **Discovered bugs:** Record each discovered bug instead of dropping it silently: append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
 **Discovered bugs:** NEVER silently drop discovered bugs; ALWAYS append one row per bug to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
 **Discovered bugs:** NEVER silently drop discovered bugs, ALWAYS append rows to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
-```
-
-### flaky-tests
-
-- rule: Universal Rules › Workflows & Process
-- carry: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-soak`
-- refs:
-  - `docs/failures.jsonl`
-  - `.bkit/jsonl.md`
-- prompt:
-  - verbatim: `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-soak`
-  - specialised: `bkit-utility-update-failures`
-  - applies: `bkit-utility-update-failures`
-- audit:
-  - specialised: `bkit-audit-flakes`
-
-```text
-**Flaky tests:** For each test that passes only on retry or fails intermittently, append one row per test to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
-```
-
-```retired
-**Flaky tests:** For each test that passes only on retry or fails intermittently, append one row per test to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
-**Flaky tests:** For any test passing ONLY on retry or failing intermittently, ALWAYS append one row per test to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
-**Flaky tests:** Any tests passing ONLY on retry / failing intermittently, ALWAYS append rows to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
 ```
 
 ### discovered-gotchas
@@ -1003,6 +981,10 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tests`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 
 ```text
+**Discovered gotchas:** Record each discovered gotcha instead of dropping it silently: append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+```
+
+```retired
 **Discovered gotchas:** Record each discovered gotcha instead of dropping it silently: append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
 ```
 
@@ -1733,7 +1715,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:108`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1801,7 +1783,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:93`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:92`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -3821,10 +3803,11 @@ by `key`, highest `ts` wins → search ONLY winning rows where `status` is {{sta
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-abort-handover`, `bkit-debug-failure-remediate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-update`, `bkit-ship-deferred-sweep`; rules
 
 ```text
-to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
+to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 ```
 
 ```retired
+to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing the `key` of any existing entry for the same item.
 to `docs/{{ledger}}.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom); check existing entries first.
 to `docs/{{ledger}}.jsonl` in `.bkit/jsonl.md` format; check existing entries first.
 ```
@@ -4986,7 +4969,7 @@ Do not run a full doc sync.
 ### ledger-close-done
 
 - prompt: where-used
-- tags: honest-reporting, flaky-tests
+- tags: honest-reporting, discovered-bugs
 - carriers: prompt `bkit-utility-update-deferrals`, `bkit-utility-update-failures`
 
 ```text
@@ -5185,7 +5168,7 @@ Rank what remains by `severity`, then age.
 ### ledger-append-changed-key
 
 - prompt: where-used
-- tags: deferred-work, discovered-bugs, flaky-tests
+- tags: deferred-work, discovered-bugs
 - carriers: prompt `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`
 
 ```text
@@ -12275,7 +12258,7 @@ Record the coverage result in `Project Documentation Coverage`, one row per topi
 - source: `.bkit/core/prompts/bkit-utility-update-failures.md`
 
 ```text
-[flaky-tests] For `category` `testing`, the winning row's `updates` is the flake count. Only a landed deterministic fix counts as done, never a recent green run.
+[discovered-bugs] For `category` `testing`, the winning row's `updates` is the flake count. Only a landed deterministic fix counts as done, never a recent green run.
 ```
 
 #### bkit-utility-update-knowledge
@@ -14292,7 +14275,7 @@ The language server cannot see a mock-factory key. For fixture wiring that is no
 **Step 9 — Native:** **If** a flake is on a device runner (e.g., Maestro, EAS) → Steps 5-6 target the browser, so also check that boot finished before the flow started, device-cloud retries, and animation and keyboard timing. Record the artifact locations (screenshots, recordings, logs). **Done when:** `Native` holds the answers, or the skip with evidence.
 **Step 10 — Mechanism:** Teardown deletes the rows an event points at, so most diagnoses are corroborated by the mechanism, not by the row. Tell "fits" apart from "proven". Give one root-cause class: async wait, concurrency, order dependency, shared fixture state, resource leak, network, external service, time and date, randomness, unordered collection, infrastructure, or other (described). In Luo et al., async wait, concurrency and order dependency cover about 78% of classified flakes. Record the per-class counts across open flakes as a series. Before settling on a timing mechanism, run the floating-promise and missing-await rules on the spec and its helpers (e.g., `@typescript-eslint/no-floating-promises`, `playwright/missing-playwright-await`), and record the hits, so a missing `await` is not hidden behind timing. **If** a real defect is behind the flake → the verdict is `BUG`. **Done when:** `Mechanism` holds the class, what is not established, and the await hits.
 **Step 11 — Fix:** Name the cause and the change that removes it; making the change is the next step. Never `.skip`, quarantine, delete an assertion or widen a timeout. Before the repaired test is trusted, the next step puts the bug back, watches the test go red, restores the fix, and confirms `git diff` on the source file is empty. That is not optional for anything touching row-level access control or a cross-tenant boundary. A change to a shared helper or fixture is a signature change, so check references first. A one-spec fix made through a shared fixture causes the next unattributable failure. Putting the bug back proves a deterministic fix. A flaky fix also repeats Step 4: at rate p, about 3/p runs with no failure gives 95% confidence that the rate is below p (the rule of three), and the report states the count. Give one verdict from `Verdicts`. **Done when:** `Fix` holds the verdict, the change or why there is none, and the run count.
-[honest-reporting; empty-is-inconclusive; discovered-bugs; flaky-tests] **Step 12 — Route:** No finding goes in without evidence someone can check again: a `file:line`, or a query, run id or measurement with its tool. An empty language-server result is inconclusive, so corroborate it with text search. The report names the destinations. This run writes the `docs/failures.jsonl` rows. Sending to every other destination is the next step's job. Every flake gets a `docs/failures.jsonl` row with its class, rate and age. A named mechanism gets the recommended fix and the proof runs (Step 11). A real defect gets its own issue and a ledger row. A fix that waits on a decision gets the named decision. A mechanism the error tracker also saw goes to `bkit-audit-logs`. A retry-pass or warning that CI annotated goes to `bkit-audit-annotations`. A missing trace or capture setting, a third-party stub, or a missing `await` gets a recommended change (Steps 5, 10). **Done when:** every finding's Expected names its destination, including the ledger row.
+[honest-reporting; empty-is-inconclusive; discovered-bugs] **Step 12 — Route:** No finding goes in without evidence someone can check again: a `file:line`, or a query, run id or measurement with its tool. An empty language-server result is inconclusive, so corroborate it with text search. The report names the destinations. This run writes the `docs/failures.jsonl` rows. Sending to every other destination is the next step's job. Every flake gets a `docs/failures.jsonl` row with its class, rate and age. A named mechanism gets the recommended fix and the proof runs (Step 11). A real defect gets its own issue and a ledger row. A fix that waits on a decision gets the named decision. A mechanism the error tracker also saw goes to `bkit-audit-logs`. A retry-pass or warning that CI annotated goes to `bkit-audit-annotations`. A missing trace or capture setting, a third-party stub, or a missing `await` gets a recommended change (Steps 5, 10). **Done when:** every finding's Expected names its destination, including the ledger row.
 [fix-code-not-gates] **Verdicts:** every triaged flake has one verdict from `Verdicts`.
 **No masking:** no verdict is a skip, a quarantine or a widened timeout.
 [honest-reporting] **Rates:** every triaged flake records N and k, or why the rate was not measured.
