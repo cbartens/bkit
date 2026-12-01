@@ -128,11 +128,17 @@ The set of phase labels, and how additive labels work, are in `.bkit/workflows.m
 
 Workflows read an issue's body and comments (`bkit issues text`), never its title. The title feeds only the FID slug. An issue takes one of three shapes. People file them through the example forms (`.bkit/templates.md` § Issue forms). An issue an agent drafts is filed only once a person confirms it (`.agents/rules.md` § Tracker issue creation), and uses the same section names as `###` headings.
 
+- Settled single-PR work defaults to a `change`-shape issue with `next:build` and `/bkit-build`.
+- Reserve `/bkit-plan` (`next:plan`) for concrete triggers: cross-step workflow contract changes, schema or API breaks, `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run).
+- Choose `/bkit-design` (`idea` shape, `next:design`) from the work alone (open-ended exploration where options need deep research, or multi-PR splits needing `Suggested Plans`), never from whether a human is live (attended or unattended mode).
+- When only 2-3 bounded questions remain before a workflow starts, ask the human upfront, wait for the answers if needed, record the decisions in the issue, and go straight to `/bkit-build` or `/bkit-plan`.
+- Add no unscheduled mid-workflow pauses, while keeping scheduled decision points (such as `/bkit-design` Step 3 — Grill) as defined.
+
 <!-- prettier-ignore -->
 | Shape | When | Next command | Sections (**required**) |
 | --- | --- | --- | --- |
-| idea | how it should work still open | `/bkit-design #N` | **Problem**, **Outcome**, Success criteria, Constraints and non-goals, Decisions already made, Open questions, References |
-| change | what to build + how to tell done both known | `/bkit-plan #N`; or `/bkit-build #N` straight from issue | **Narrative**, **Success Criteria**, Edge Cases, **Derived Test Matrix**, **Tasks**, Open Questions & Assumptions, Breaking Changes & Naming, Out of Scope, References |
+| idea | open-ended exploration needing deep option research, or multi-PR split needing `Suggested Plans`, chosen by the work alone rather than live attendance | `/bkit-design #N` (`next:design`) | **Problem**, **Outcome**, Success criteria, Constraints and non-goals, Decisions already made, Open questions, References |
+| change | what to build + how to tell done both known, after settling any 2-3 bounded questions upfront | `/bkit-build #N` (`next:build`, default for settled single-PR work); `/bkit-plan #N` (`next:plan`) on cross-step workflow contract changes, schema or API breaks, `> 10` tasks, or explicit pre-build human review | **Narrative**, **Success Criteria**, Edge Cases, **Derived Test Matrix**, **Tasks**, Open Questions & Assumptions, Breaking Changes & Naming, Out of Scope, References |
 | bug | worked / should work, does not | test or CI run already fails → `/bkit-debug #N` on branch fix lands on (`[soak]` if intermittent); nothing fails → `/bkit-debug #N [repro]` (failing test first; `[soak]` too if intermittent) | **Failing test or CI run** (`none yet` allowed), **What happened**, **What should happen**, **Steps to reproduce**, How often, Affected area, Where and when, Evidence, References |
 
 **Change shape syntax** (the plan keeps it word for word):
@@ -141,7 +147,7 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 - Edge Cases: `| Scenario | Expected Behavior |`.
 - Derived Test Matrix: `| Test description | Type | Target file |` in the issue; the plan form is the four columns `Test description | Type | Target file | Task`, with `Task` last. Type = the lowest tier that exercises the test, named as in `docs/testing.md`. Exactly one task covers each row.
 - Tasks, in build order, as task group and task blocks (`docs/templates/bkit-plan.md` § Agent Execution Runbook), sized by `package.json` `bkit.workflows.tasks`:
-  - Each group holds <= `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and <= `bkit.workflows.tasks.maxTestsPerGroup` `TEST FIRST` tests (default 25).
+  - Pack tasks into the fewest groups where each group holds <= `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and <= `bkit.workflows.tasks.maxTestsPerGroup` `TEST FIRST` tests (default 25), without splitting off a 0-test docs or rebuild tail group when the preceding group has room.
   - Each task has 1 to `bkit.workflows.tasks.maxTestsPerTask` tests (default 10) across <= `bkit.workflows.tasks.maxTestFilesPerTask` test files (default 3), or `n/a — {reason}` for docs, config, a pure refactor, or E2E / @live only.
   - The fields are the plan's: `CREATE` / `READ` / `UPDATE` / `DELETE` (`` `{symbol}` in `{file}`: {what} `` or `` `{file}`: {what} ``, one line per reference), `DEPENDS ON` (task numbers, in the same or an earlier group), `DONE WHEN`, `TEST FIRST`, and `TEST EXCEPTION` (owner only), which counts once it is committed alone in the plan.
   - An issue's `TEST EXCEPTION` is a request. Convert copies it word for word, `bkit tests green` refuses it (`exception-refused`, or its tests stay `unproven`), and the owner confirms it at the build's Decision Pause, where Accept rewrites it with the owner's reason and date.

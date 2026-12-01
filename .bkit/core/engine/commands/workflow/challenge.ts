@@ -31,6 +31,7 @@ import { defaultRange } from "./feature-base.js";
 import { decisionItems } from "./open-decision.js";
 import { EXIT_ROW_REFUSED, EXIT_STAGE, appendLedgerRows } from "./ledgers.js";
 import {
+  challengeGroupTitle,
   derivedTestMatrix,
   nextFence,
   parsePlanBlocks,
@@ -343,7 +344,7 @@ function findingGroups(
   const lines = chunks.flatMap((chunk, g) => [
     ...(g === 0 ? [] : [""]),
     `<!-- bkit:group ${firstGroup + g} start -->`,
-    `### TASK GROUP ${firstGroup + g}: Challenge round ${round} findings`,
+    `### TASK GROUP ${firstGroup + g}: ${challengeGroupTitle(round)}`,
     ...chunk.flatMap((f) => taskBlock(next++, f, round)),
     `<!-- bkit:group ${firstGroup + g} end -->`,
   ]);
@@ -423,7 +424,9 @@ function planProblems(text: string, written: Written, added: number[], caps: Tas
   const problems = [
     ...written.refused,
     ...checkPlanText(text, caps)
-      .problems.filter((p) => at(p.line, written) || at(p.line, written.rows))
+      .problems.filter(
+        (p) => p.kind !== "packing" && (at(p.line, written) || at(p.line, written.rows)),
+      )
       .map((p) => `line ${p.line}: ${p.message}`),
   ];
   const kinds = readTestFirst(text);

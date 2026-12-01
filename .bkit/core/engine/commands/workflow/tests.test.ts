@@ -1997,6 +1997,117 @@ describe("checkPlanText", () => {
       .replace(/\n/g, "\r\n");
     expect(checkPlanText(text).problems).toEqual([]);
   });
+
+  it("flags adjacent unticked groups that fit in one group", () => {
+    const twoTested = [
+      groupBlock(1, okTask(1, 4), okTask(2, 5)),
+      groupBlock(2, okTask(3, 3), okTask(4, 2)),
+    ].join("\n");
+    const group2Line = twoTested.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    const testedCheck = checkPlanText(twoTested);
+    expect(testedCheck.problems).toEqual([
+      expect.objectContaining({ line: group2Line, kind: "packing" }),
+    ]);
+    expect(testedCheck.problems[0]!.message).toMatch(/groups?\s+1\b/i);
+    expect(testedCheck.problems[0]!.message).toMatch(/\b2\b/);
+    expect(testedCheck.problems[0]!.message).toMatch(/merg/i);
+
+    const trailingZeroTest = [
+      groupBlock(1, okTask(1, 4), okTask(2, 5)),
+      groupBlock(
+        2,
+        taskBlock(3, ["  - **DONE WHEN:** done", "  - **TEST FIRST:** n/a — docs only."]),
+        taskBlock(4, ["  - **DONE WHEN:** done", "  - **TEST FIRST:** n/a — rebuild only."]),
+      ),
+    ].join("\n");
+    const tailLine = trailingZeroTest.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    const tailCheck = checkPlanText(trailingZeroTest);
+    expect(tailCheck.problems).toEqual([
+      expect.objectContaining({ line: tailLine, kind: "packing" }),
+    ]);
+    expect(tailCheck.problems[0]!.message).toMatch(/groups?\s+1\b/i);
+    expect(tailCheck.problems[0]!.message).toMatch(/\b2\b/);
+    expect(tailCheck.problems[0]!.message).toMatch(/merg/i);
+  });
+
+  it("allows adjacent groups whose merged tasks or tests exceed caps", () => {
+    const atCap = [
+      groupBlock(1, okTask(1, 8), okTask(2, 7)),
+      groupBlock(2, okTask(3, 5), okTask(4, 3), okTask(5, 2)),
+    ].join("\n");
+    const atCapLine = atCap.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    expect(checkPlanText(atCap).problems).toEqual([
+      expect.objectContaining({ line: atCapLine, kind: "packing" }),
+    ]);
+
+    const overTasks = [
+      groupBlock(1, okTask(1), okTask(2), okTask(3)),
+      groupBlock(2, okTask(4), okTask(5), okTask(6)),
+    ].join("\n");
+    expect(checkPlanText(overTasks).problems).toEqual([]);
+
+    const overTests = [
+      groupBlock(1, okTask(1, 8), okTask(2, 8)),
+      groupBlock(2, okTask(3, 5), okTask(4, 5)),
+    ].join("\n");
+    expect(checkPlanText(overTests).problems).toEqual([]);
+
+    const customCaps: TaskCaps = {
+      ...CONFIG_DEFAULTS.tasks,
+      maxPerGroup: 3,
+      maxTestsPerGroup: 10,
+    };
+    const customOverTasks = [
+      groupBlock(1, okTask(1, 2), okTask(2, 2)),
+      groupBlock(2, okTask(3, 2), okTask(4, 2)),
+    ].join("\n");
+    expect(checkPlanText(customOverTasks, customCaps).problems).toEqual([]);
+
+    const customOverTests = [
+      groupBlock(1, okTask(1, 6)),
+      groupBlock(2, okTask(2, 3), okTask(3, 2)),
+    ].join("\n");
+    expect(checkPlanText(customOverTests, customCaps).problems).toEqual([]);
+  });
+
+  it("ignores packing when an adjacent group has completed tasks", () => {
+    const unticked = [groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3))].join("\n");
+    const group2Line = unticked.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    expect(checkPlanText(unticked).problems).toEqual([
+      expect.objectContaining({ line: group2Line, kind: "packing" }),
+    ]);
+
+    const firstAllDone = [
+      groupBlock(1, okTask(1, 1, 1, [], "x"), okTask(2, 1, 1, [], "x")),
+      groupBlock(2, okTask(3)),
+    ].join("\n");
+    expect(checkPlanText(firstAllDone).problems).toEqual([]);
+
+    const firstPartialDone = [
+      groupBlock(1, okTask(1, 1, 1, [], "x"), okTask(2)),
+      groupBlock(2, okTask(3)),
+    ].join("\n");
+    expect(checkPlanText(firstPartialDone).problems).toEqual([]);
+
+    const secondDone = [
+      groupBlock(1, okTask(1), okTask(2)),
+      groupBlock(2, okTask(3, 1, 1, [], "x")),
+    ].join("\n");
+    expect(checkPlanText(secondDone).problems).toEqual([]);
+
+    const threeGroups = [
+      groupBlock(1, okTask(1, 1, 1, [], "x")),
+      groupBlock(2, okTask(2)),
+      groupBlock(3, okTask(3)),
+    ].join("\n");
+    const group3Line = threeGroups.split("\n").indexOf("<!-- bkit:group 3 start -->") + 1;
+    const threeCheck = checkPlanText(threeGroups);
+    expect(threeCheck.problems).toEqual([
+      expect.objectContaining({ line: group3Line, kind: "packing" }),
+    ]);
+    expect(threeCheck.problems[0]!.message).toMatch(/groups?\s+2\b/i);
+    expect(threeCheck.problems[0]!.message).toMatch(/\b3\b/);
+  });
 });
 
 /** The first ```text fence in `md`, its indent removed; "" when there is none. */
@@ -2345,6 +2456,10 @@ describe("bkit tests plan-check", () => {
   });
 
   it("plan-check refuses DEPENDS ON a later group", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+    );
     write(
       "plan.md",
       groupBlock(1, okTask(1, 1, 1, ["  - **DEPENDS ON:** TASK 2"])),
@@ -2852,6 +2967,10 @@ describe("bkit tests plan-check", () => {
   });
 
   it("plan-check report lists groups, not a verdict", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }),
+    );
     write("plan.md", groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3)));
     const r = await check();
     expect(r.code).toBe(0);
@@ -2899,7 +3018,7 @@ describe("bkit tests plan-check", () => {
       groupBlock(1, okTask(1), okTask(2), okTask(3), okTask(4), okTask(5)),
       groupBlock(2, okTask(6, 11, 1), okTask(7, 10, 1)),
       groupBlock(3, okTask(8, 13, 1)),
-      groupBlock(4, okTask(9, 5, 5)),
+      groupBlock(4, okTask(9, 8, 5)),
     );
     r = await check();
     expect(r.code).toBe(1);
@@ -2928,6 +3047,42 @@ describe("bkit tests plan-check", () => {
 
   it("a missing plan file is a usage error", async () => {
     expect((await check()).code).toBe(2);
+  });
+
+  it("plan-check --no-packing skips packing problems while keeping cap and format checks", async () => {
+    write("plan.md", groupBlock(1, okTask(1, 2), okTask(2, 2)), groupBlock(2, okTask(3, 1)));
+    const unpacked = await check("--existence=report");
+    expect(unpacked.code).toBe(1);
+    expect(unpacked.json.problems).toEqual([expect.objectContaining({ kind: "packing" })]);
+
+    const skipped = await check("--existence=report", "--no-packing");
+    expect(skipped.code).toBe(0);
+    expect(skipped.json.problems).toEqual([]);
+    expect(report()).toContain("Problems: 0");
+
+    write(
+      "plan.md",
+      matrix(MATRIX, ["orphan", "Unit", "`t0.test.ts`", "99"]),
+      groupBlock(
+        1,
+        okTask(1, 1, 1, ["  - **DELETE:** `src/old.ts`: gone"]),
+        okTask(2),
+        okTask(3),
+        okTask(4),
+        okTask(5),
+        taskBlock(6, testFirstField(1)),
+      ),
+      groupBlock(2, okTask(7)),
+      groupBlock(3, okTask(8)),
+      okTask(9),
+    );
+    const bad = await check("--existence=report", "--no-packing");
+    expect(bad.code).toBe(1);
+    const kinds = bad.json.problems.map((p: { kind: string }) => p.kind);
+    expect(kinds).not.toContain("packing");
+    expect(kinds).toEqual(
+      expect.arrayContaining(["cap", "field", "format", "matrix", "supersession"]),
+    );
   });
 
   describe("--ledger-rows", () => {

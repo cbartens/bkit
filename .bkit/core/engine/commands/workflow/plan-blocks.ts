@@ -35,6 +35,16 @@ export type PlanField = (typeof PLAN_FIELDS)[number];
 export const NO_MARKERS_REASON =
   "this plan has no task markers; run /bkit-build again to convert it";
 
+/** Heading title of an engine-appended test-takeover group. */
+export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
+
+/** Heading title of an engine-appended build-challenge group for `round`. */
+export const challengeGroupTitle = (round: number): string => `Challenge round ${round} findings`;
+
+/** True when `title` names an engine-appended takeover or build-challenge group. */
+export const isEngineAppendedGroupTitle = (title: string): boolean =>
+  title === TAKEOVER_GROUP_TITLE || /^Challenge round \d+ findings$/.test(title);
+
 /** A CREATE / READ / UPDATE / DELETE line: `` `symbol` in `file`: what ``, or `` `file`: what ``. */
 export interface PlanRef {
   /** Absent on the file-only form. A Markdown section is `§ heading text`. */

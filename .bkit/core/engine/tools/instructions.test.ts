@@ -321,6 +321,44 @@ describe("the external-skills clause limits skill authority", () => {
   });
 });
 
+describe("the plan-runbook-tasks clause", () => {
+  it("plan-runbook-tasks requires packing groups within caps", CORPUS_CASE, () => {
+    const entry = clause("plan-runbook-tasks");
+    const text = entry.texts[0]!;
+    expect(text).toContain("within the per-group plan caps your Context names");
+    expect(text).not.toMatch(/\(default\s+\d+\)/i);
+    expect(text).toMatch(/\bpack/i);
+    expect(text).toMatch(/fewest groups/i);
+    expect(text).toMatch(/\b(?:0|zero)-test\b/i);
+    expect(text).toMatch(/\bdocs\b/i);
+    expect(text).toMatch(/\brebuild\b/i);
+    expect(text).toMatch(/\b(?:tail|trailing)\s+group\b/i);
+    expect(text).toMatch(/\broom\b/i);
+    expect(entry.retired.join("\n")).toMatch(
+      /within the per-group plan caps your Context names[^\n]*Behaviour tests come only from/,
+    );
+    for (const name of [
+      "bkit-plan-generate",
+      "bkit-plan-review-1",
+      "bkit-plan-review-2",
+      "bkit-plan-scope-check",
+      "bkit-plan-update",
+      "bkit-build-plan-convert",
+      "bkit-build-plan-tasks",
+      "bkit-build-plan-tests",
+      "bkit-build-plan-verify",
+    ]) {
+      const body = fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`), "utf-8");
+      expect(body, name).toContain(text);
+    }
+    expect(entry.modes.prompt).toBe("where-used");
+    expect(carriersLine(entry, CORPUS)).toBe(
+      "prompt `bkit-plan-*`, `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-verify`",
+    );
+    expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+  });
+});
+
 describe("the prompts.md untrusted-input doctrine row", () => {
   // `.bkit/core/.bkit/prompts.md` ships to consumers, and its doctrine row is the
   // deliverable the universal-coverage decision names — the artifact IS prose, so

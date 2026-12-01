@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCommand } from "../lib";
 import { acceptedLocations, CHALLENGE_SMALL, challengeCommand, challengeGate } from "./challenge";
 import { derivedTestMatrix, parsePlanBlocks } from "./plan-blocks";
-import { checkPlanText, readTestFirst } from "./tests";
+import { checkPlanText, planCaps, readTestFirst } from "./tests";
 
 const MONTH = "202610";
 const FID = "682-challenge-fold";
@@ -43,7 +43,7 @@ const read = (rel: string) => fs.readFileSync(path.join(cwd, rel), "utf-8");
 const planTask = (n: number) =>
   [
     `<!-- bkit:task ${n} start -->`,
-    `- [ ] **TASK ${n}:** Step ${n}.`,
+    `- [x] **TASK ${n}:** Step ${n}.`,
     `  - **DONE WHEN:** step ${n} done.`,
     "  - **TEST FIRST:**",
     `    - \`src/s${n}.test.ts\` \`step ${n}\` fails on step ${n} missing.`,
@@ -256,7 +256,7 @@ describe("bkit challenge merge", () => {
       [3, [6]],
     ]);
     expect(blocks.groups[1]!.title).toBe("Challenge round 1 findings");
-    expect(checkPlanText(read(PLAN)).problems).toEqual([]);
+    expect(checkPlanText(read(PLAN), planCaps(cwd)).problems).toEqual([]);
   });
 
   it("appends findings as TASK GROUP headings", async () => {
@@ -291,7 +291,7 @@ describe("bkit challenge merge", () => {
     expect(r.json.fixTasks).toBe("3,4");
     const merged = read(PLAN);
     expect(derivedTestMatrix(merged)?.rows.map((row) => row.tasks)).toEqual([[1], [2], [3], [4]]);
-    expect(checkPlanText(merged).problems).toEqual([]);
+    expect(checkPlanText(merged, planCaps(cwd)).problems).toEqual([]);
   });
 
   it("challenge merge reads a test name holding escaped backticks whole for its matrix row", async () => {
@@ -719,7 +719,7 @@ describe("bkit challenge merge", () => {
       [6, [15, 16, 17]],
       [7, [18]],
     ]);
-    expect(checkPlanText(read(PLAN)).problems).toEqual([]);
+    expect(checkPlanText(read(PLAN), planCaps(cwd)).problems).toEqual([]);
   });
 
   it("challenge merge splits groups at the configured maxPerGroup", async () => {
@@ -854,6 +854,39 @@ describe("bkit challenge merge", () => {
     expect(JSON.parse(out.join(""))).toMatchObject({ deferred: 1 });
     expect(deferrals()).toHaveLength(1);
     expect(fs.existsSync(path.join(cwd, "sub", "docs"))).toBe(false);
+  });
+
+  it("appends fresh round-2 findings without exit 23 when round-1 challenge group is still open", async () => {
+    write(
+      PLAN,
+      [
+        plan(2),
+        "",
+        "## Derived Test Matrix",
+        "",
+        "<!-- prettier-ignore -->",
+        "| Test description | Type | Target file | Task |",
+        "| --- | --- | --- | --- |",
+        "| case 1 | Unit | `src/s1.test.ts` | 1 |",
+        "| case 2 | Unit | `src/s2.test.ts` | 2 |",
+        "",
+      ].join("\n"),
+    );
+    write(R1, report({ sev: "HIGH", loc: "src/a.ts:10" }));
+    const r1 = await merge(...args([R1], 1));
+    expect(r1.code).toBe(0);
+    expect(r1.json).toMatchObject({ route: "fix", fixTasks: "3", appended: 1, round: 1 });
+
+    // Round-1 challenge group (GROUP 2, TASK 3) remains open when round 2 reports a fresh finding.
+    write(R2, report({ sev: "HIGH", loc: "src/b.ts:20" }));
+    const r2 = await merge(...args([R2], 2));
+    expect(r2.code).toBe(0);
+    expect(r2.json).toMatchObject({ route: "fix", fixTasks: "4", appended: 1, round: 2 });
+    const merged = read(PLAN);
+    expect(merged).toContain("### TASK GROUP 2: Challenge round 1 findings");
+    expect(merged).toContain("### TASK GROUP 3: Challenge round 2 findings");
+    expect(checkPlanText(merged, planCaps(cwd)).problems).toEqual([]);
+    expect(checkPlanText(merged.replaceAll("- [x]", "- [ ]"), planCaps(cwd)).problems).toEqual([]);
   });
 });
 

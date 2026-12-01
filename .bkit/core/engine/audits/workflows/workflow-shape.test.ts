@@ -1420,6 +1420,31 @@ describe("build", () => {
     expect(step5.indexOf("--fix-task")).toBeLessThan(step5.lastIndexOf("tests plan-check"));
   });
 
+  it("mid-build plan-check calls in Decision Pause Fix now and Step 8 pass --no-packing", () => {
+    const pause = section(build, /Decision Pause/);
+    const step5 = pause.slice(
+      pause.indexOf("5. Apply each decision"),
+      pause.indexOf("6. Write the decisions"),
+    );
+    const fixChecks = commandLines(step5, "tests plan-check");
+    expect(fixChecks).toHaveLength(1);
+    expect(fixChecks[0]).toContain("--no-packing");
+
+    const step8 = stepBody(build, /Step 8 — Plan Verify/);
+    const sub7 = step8.slice(step8.indexOf("7. Route:"), step8.indexOf("8. Test group files"));
+    const step8Checks = commandLines(sub7, "tests plan-check");
+    expect(step8Checks).toHaveLength(1);
+    expect(step8Checks[0]).toContain("--no-packing");
+
+    const step4Checks = commandLines(section(build, /Step 4 — Plan Convert/), "tests plan-check");
+    expect(step4Checks.length).toBeGreaterThanOrEqual(2);
+    for (const line of step4Checks) expect(line).not.toContain("--no-packing");
+
+    const planChecks = commandLines(workflow("plan"), "tests plan-check");
+    expect(planChecks.length).toBeGreaterThanOrEqual(3);
+    for (const line of planChecks) expect(line).not.toContain("--no-packing");
+  });
+
   it("the owner decisions contract names the task block as the Fix now carrier", () => {
     const bullet = build.split("\n").find((l) => l.startsWith("- **Owner decisions:**"));
     expect(bullet).toBeDefined();

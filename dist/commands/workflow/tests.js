@@ -30,7 +30,7 @@ import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
 import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
 import { FILE_FLAG, GROUP_FLAG, WORKFLOW_FLAG, positiveInt, readStatusRows, readRuns, statusFile, str, } from "./status.js";
-import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
+import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
 import { writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
 import { REPORT_ENV, reportFailures, runGateUnderLock, runTestFile, runToLog, } from "./junit.js";
@@ -941,11 +941,12 @@ const kb1 = (bytes) => Math.round((bytes / 1024) * 10) / 10;
  * One plan's groups and tasks against the caps and the block format: parse errors and
  * task-like text outside every block, a task without DONE WHEN or without TEST FIRST and
  * TEST EXCEPTION, a malformed TEST FIRST, a DEPENDS ON naming a missing task or one in a
- * later group, a group or task over a cap in `caps`, a CREATE file with no NEW Reuse
- * Inventory row, a `Derived Test Matrix` row naming no task / an undefined task / two
- * tasks or a test-bearing task no row names, and a DELETE file with no Supersession row.
+ * later group, a group or task over a cap in `caps`, adjacent unticked groups whose combined
+ * tasks and tests fit within `caps`, a CREATE file with no NEW Reuse Inventory row, a
+ * `Derived Test Matrix` row naming no task / an undefined task / two tasks or a test-bearing
+ * task no row names, and a DELETE file with no Supersession row.
  */
-export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks) {
+export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks, opts) {
     const blocks = parsePlanBlocks(text);
     const lines = text.split(/\r?\n/);
     const problems = blocks.errors.map((e) => ({
@@ -1106,6 +1107,27 @@ export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks) {
                 kind: "cap",
                 message: `GROUP ${g.group} has ${g.tests} TEST FIRST tests, over the cap of ${caps.maxTestsPerGroup}`,
             });
+    }
+    if (opts?.packing !== false) {
+        for (let i = 1; i < blocks.groups.length; i++) {
+            const prev = blocks.groups[i - 1];
+            const curr = blocks.groups[i];
+            const prevSize = groups[i - 1];
+            const currSize = groups[i];
+            if (prev.tasks.length > 0 &&
+                curr.tasks.length > 0 &&
+                !isEngineAppendedGroupTitle(prev.title) &&
+                !isEngineAppendedGroupTitle(curr.title) &&
+                prev.tasks.every((t) => !t.done) &&
+                curr.tasks.every((t) => !t.done) &&
+                prevSize.tasks + currSize.tasks <= caps.maxPerGroup &&
+                prevSize.tests + currSize.tests <= caps.maxTestsPerGroup)
+                problems.push({
+                    line: curr.line,
+                    kind: "packing",
+                    message: `GROUP ${prev.group} and GROUP ${curr.group} have ${prevSize.tasks + currSize.tasks} tasks and ${prevSize.tests + currSize.tests} TEST FIRST tests combined (within caps of ${caps.maxPerGroup} tasks and ${caps.maxTestsPerGroup} tests); merge them into one group`,
+                });
+        }
     }
     problems.sort((a, b) => a.line - b.line);
     return { groups, sizes, overCap, problems };
@@ -2628,12 +2650,17 @@ export const testsCommand = {
                     type: "boolean",
                     help: "also refuse a plan whose `**Ledger rows:**` line is absent, unfilled or names a key with no docs/decisions.jsonl or docs/deferrals.jsonl row (the `ledgers check` test)",
                 },
+                {
+                    name: "no-packing",
+                    type: "boolean",
+                    help: "skip the adjacent-group packing check (mid-build checks)",
+                },
             ],
             output: {
                 plan: "the plan file checked (as given)",
                 groups: "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
                 tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
-                problems: "[{line, kind, message}]: format | stray | field | depends | cap | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
+                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
                 existence: "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
                 existing: "[{line, task, test, name}]: planned tests of open tasks whose name a test in their file already carries, takeovers left out; reported only, never refuses",
                 takeovers: "[{task, from, test, name, line, sameGroup}]: planned tests a later task names that an earlier task (`from`, the nearest) also names; reported only, never refuses",
@@ -2652,7 +2679,9 @@ export const testsCommand = {
                     throw new CommandError(EXIT.USAGE, `--plan ${plan} does not exist`);
                 const text = fs.readFileSync(planAbs, "utf-8");
                 const caps = planCaps(ctx.cwd);
-                const { groups, sizes, problems } = checkPlanText(text, caps);
+                const { groups, sizes, problems } = checkPlanText(text, caps, {
+                    packing: ctx.flags.noPacking !== true,
+                });
                 if (ctx.flags.ledgerRows === true)
                     problems.push(...ledgerRowProblems(toplevel(ctx.cwd), text));
                 const existence = planExistence(text, toplevel(ctx.cwd));

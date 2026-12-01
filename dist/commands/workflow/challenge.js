@@ -28,7 +28,7 @@ import { EXIT_BASE, diffNumstat } from "./context.js";
 import { defaultRange } from "./feature-base.js";
 import { decisionItems } from "./open-decision.js";
 import { EXIT_ROW_REFUSED, EXIT_STAGE, appendLedgerRows } from "./ledgers.js";
-import { derivedTestMatrix, nextFence, parsePlanBlocks, spansOf, testTier, } from "./plan-blocks.js";
+import { challengeGroupTitle, derivedTestMatrix, nextFence, parsePlanBlocks, spansOf, testTier, } from "./plan-blocks.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { grantCount } from "./counters.js";
 import { checkPlanText, planCaps, readTestFirst } from "./tests.js";
@@ -276,7 +276,7 @@ function findingGroups(findings, firstTask, firstGroup, round, caps) {
     const lines = chunks.flatMap((chunk, g) => [
         ...(g === 0 ? [] : [""]),
         `<!-- bkit:group ${firstGroup + g} start -->`,
-        `### TASK GROUP ${firstGroup + g}: Challenge round ${round} findings`,
+        `### TASK GROUP ${firstGroup + g}: ${challengeGroupTitle(round)}`,
         ...chunk.flatMap((f) => taskBlock(next++, f, round)),
         `<!-- bkit:group ${firstGroup + g} end -->`,
     ]);
@@ -335,7 +335,7 @@ function planProblems(text, written, added, caps) {
     const problems = [
         ...written.refused,
         ...checkPlanText(text, caps)
-            .problems.filter((p) => at(p.line, written) || at(p.line, written.rows))
+            .problems.filter((p) => p.kind !== "packing" && (at(p.line, written) || at(p.line, written.rows)))
             .map((p) => `line ${p.line}: ${p.message}`),
     ];
     const kinds = readTestFirst(text);

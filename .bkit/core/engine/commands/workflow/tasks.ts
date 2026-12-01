@@ -28,6 +28,7 @@ import {
   type PlanGroup,
   type PlanRef,
   type PlanTaskBlock,
+  TAKEOVER_GROUP_TITLE,
   testTier,
 } from "./plan-blocks.js";
 import { positiveInt, readStatusRows, str } from "./status.js";
@@ -326,7 +327,7 @@ function withTakeoverTask(
     "",
     `<!-- bkit:group ${group} start -->`,
     "",
-    `### TASK GROUP ${group}: Planned tests the build took over`,
+    `### TASK GROUP ${group}: ${TAKEOVER_GROUP_TITLE}`,
     "",
     ...task,
     "",

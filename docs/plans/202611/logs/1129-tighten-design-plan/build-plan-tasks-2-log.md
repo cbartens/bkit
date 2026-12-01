@@ -1,0 +1,10 @@
+Verdict: PASS
+
+<!-- verdict:end -->
+
+# Build Plan
+
+## Execution Log
+DONE — TASK 6: `checkPlanText` rejects engine-appended `addTakeoverTasks` groups as `packing` problems under default caps, aborting Step 8 to Failure Path — shared `TAKEOVER_GROUP_TITLE` across `plan-blocks.ts`, `tasks.ts` and `tests.ts`, skipped `packing` on adjacent takeover groups, removed the `maxPerGroup: 1` test override, rebuilt `dist/commands/workflow/tests.js`, and passed 54/54 unit tests in `tasks.test.ts` (.bkit/core/engine/commands/workflow/plan-blocks.ts, .bkit/core/engine/commands/workflow/tasks.ts, .bkit/core/engine/commands/workflow/tests.ts, .bkit/core/engine/commands/workflow/tasks.test.ts, dist/commands/workflow/tests.js)
+DONE — TASK 7: `bkit challenge merge` exits 23 on `packing` when appending fresh findings after an open prior challenge group, triggering a futile reviewer retry and Failure Path — excluded engine-appended `Challenge round N findings` groups in `checkPlanText` and `challenge merge` `planProblems`, rebuilt `dist/`, and passed 44/44 unit tests in `challenge.test.ts` (.bkit/core/engine/commands/workflow/plan-blocks.ts, .bkit/core/engine/commands/workflow/challenge.ts, .bkit/core/engine/commands/workflow/tests.ts, dist/commands/workflow/challenge.js)
+DONE — TASK 8: Mid-build `tests plan-check` in `bkit-build` Decision Pause `Fix now` and Step 8 aborts to Failure Path on `packing` after inserting a fix group or resuming an unpacked plan — added `--no-packing` to `bkit tests plan-check`, updated Decision Pause step 5 (`Fix now`) and Step 8 sub-step 7 in `bkit-build.md` and `workflows.md`, synced `dist/`, `cli.md`, `instructions.md`, render snapshots, host mirrors and capability graph, and passed 759/759 unit tests across `tests.test.ts`, `workflow-shape.test.ts`, `cli-doc.test.ts`, `instructions.test.ts` and `instructions-coverage.test.ts` (.bkit/core/engine/commands/workflow/tests.ts, .bkit/core/workflows/bkit-build.md, .bkit/core/.bkit/workflows.md, .bkit/core/.bkit/cli.md, dist/commands/workflow/tests.js)

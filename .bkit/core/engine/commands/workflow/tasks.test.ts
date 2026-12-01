@@ -16,6 +16,7 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CONFIG_DEFAULTS } from "../../shared/settings";
 import { runCommand } from "../lib";
 import { parsePlanBlocks } from "./plan-blocks";
 import { addTakeoverTasks, gappedTasks, tasksCommand } from "./tasks";
@@ -850,7 +851,7 @@ describe("bkit tasks takeover", () => {
     `    - \`${TEST}\` \`${name}\` fails on the stub`,
     `<!-- bkit:task ${n} end -->`,
   ];
-  /** GROUP 1 TASK 1 (ticked) owns `adds a row`, GROUP 2 TASK 2 (open) owns `counts rows`; a matrix row each. */
+  /** GROUP 1 TASK 1 (ticked) owns `adds a row`, GROUP 2 TASK 2 (ticked) owns `counts rows`; a matrix row each. */
   const PLAN = [
     "# Plan",
     "",
@@ -865,7 +866,7 @@ describe("bkit tasks takeover", () => {
     "",
     ...group(1, testTask(1, "adds a row", "x")),
     "",
-    ...group(2, testTask(2, "counts rows", " ")),
+    ...group(2, testTask(2, "counts rows", "x")),
     "",
     "## Tail",
     "",
@@ -1040,5 +1041,48 @@ describe("bkit tasks takeover", () => {
       })}\n`,
     );
     expect((await pending()).json).toEqual({ plan: "plan.md", pending: null });
+  });
+
+  it("addTakeoverTasks output passes checkPlanText under default caps after an open tail group", () => {
+    const openTailPlan = [
+      "# Plan",
+      "",
+      "## Derived Test Matrix",
+      "",
+      "| Test description | Type | Target file | Task |",
+      "| --- | --- | --- | --- |",
+      `| adds a row | Unit | \`${TEST}\` | 1 |`,
+      `| counts rows | Unit | \`${TEST}\` | 2 |`,
+      "",
+      "## Implementation Tasks",
+      "",
+      ...group(1, testTask(1, "adds a row", "x")),
+      "",
+      ...group(2, testTask(2, "counts rows", " ")),
+      "",
+      "## Tail",
+      "",
+      "Kept as written.",
+      "",
+    ].join("\n");
+    cwd = repo({ "plan.md": openTailPlan, [TEST]: "it('adds a row', () => {});\n" });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    expect(checkPlanText(plan(), CONFIG_DEFAULTS.tasks).problems).toEqual([]);
+
+    expect(takeover("adds a row")).toEqual([3]);
+    const text = plan();
+    expect(text).toContain("### TASK GROUP 3: Planned tests the build took over");
+    expect(checkPlanText(text, CONFIG_DEFAULTS.tasks).problems).toEqual([]);
+  });
+
+  it("addTakeoverTasks output passes checkPlanText under default caps after a red-recorded takeover group", () => {
+    setup();
+    expect(takeover("adds a row")).toEqual([3]);
+    recordRed(3, 3, "adds a row");
+    expect(takeover("adds a row")).toEqual([4]);
+    const text = plan();
+    expect(text).toContain("### TASK GROUP 3: Planned tests the build took over");
+    expect(text).toContain("### TASK GROUP 4: Planned tests the build took over");
+    expect(checkPlanText(text, CONFIG_DEFAULTS.tasks).problems).toEqual([]);
   });
 });

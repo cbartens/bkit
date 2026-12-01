@@ -29,6 +29,12 @@ export const PLAN_FIELDS = [
 ];
 /** Why every plan reader (`tests`, `tasks`, `ledgers triage`) refuses a plan with no task blocks. */
 export const NO_MARKERS_REASON = "this plan has no task markers; run /bkit-build again to convert it";
+/** Heading title of an engine-appended test-takeover group. */
+export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
+/** Heading title of an engine-appended build-challenge group for `round`. */
+export const challengeGroupTitle = (round) => `Challenge round ${round} findings`;
+/** True when `title` names an engine-appended takeover or build-challenge group. */
+export const isEngineAppendedGroupTitle = (title) => title === TAKEOVER_GROUP_TITLE || /^Challenge round \d+ findings$/.test(title);
 const tableCells = (row) => row
     .split("|")
     .slice(1, -1)

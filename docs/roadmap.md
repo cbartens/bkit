@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-11-30T05:35:24Z)_
+_(refreshed 2026-12-01T01:07:54Z)_
 
 ### Design
 
@@ -112,6 +112,7 @@ _(none)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1129-tighten-design-plan | 1129-tighten-design-plan | 1796087274025 |
 | 1011-rules-ship-project | 1011-rules-ship-project | 1794893226286 |
 | 957-workflows-skip-re | 957-workflows-skip-re | 1794774301354 |
 | 921-tests-lock-default | 921-tests-lock-default | 1794772838726 |
@@ -121,7 +122,6 @@ _(none)_
 | 920-build-agents-run | 920-build-agents-run | 1794637457684 |
 | 917-docs-node-test | 917-docs-node-test | 1794615636061 |
 | 915-min-push-ignores | 915-min-push-ignores | 1794610198037 |
-| 929-hung-test-never | 929-hung-test-never | 1794608796745 |
 <!-- bkit:roadmap-status end -->
 
 <!-- bkit:roadmap-analysis start -->
