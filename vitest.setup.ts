@@ -80,6 +80,18 @@ delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
 
+// Corepack resolves its cache under `XDG_CACHE_HOME` when `COREPACK_HOME` is unset, so pin
+// `COREPACK_HOME` before redirecting `XDG_CACHE_HOME` to reuse the host's cached pnpm across
+// workers, and disable silent network downloads and latest-version fallback inside test workers.
+process.env.COREPACK_HOME ??= path.join(
+  process.env.XDG_CACHE_HOME ??
+    process.env.LOCALAPPDATA ??
+    path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache"),
+  "node/corepack",
+);
+process.env.COREPACK_ENABLE_NETWORK ??= "0";
+process.env.COREPACK_DEFAULT_TO_LATEST ??= "0";
+
 // No test reads or writes the developer's real bkit config, cache or global Antigravity MCP
 // folders: a real `~/.config/bkit/disk-prune.mjs` holds delete steps, any test that mints a
 // worktree runs `bkit disk prune`'s low-disk check (`commands/workflow/disk.ts`), and MCP tip
