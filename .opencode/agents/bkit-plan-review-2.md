@@ -72,7 +72,7 @@ tools:
    - Fake data: a planned test whose faked or fixture value differs from what the code it stands in for produces → `CRITICAL`. Read the code that produces each value the test checks or fakes, and cite it as `file:line`.
    - Baseline tests: a `TEST FIRST` test that only compares output against a regenerated baseline (a snapshot, a coverage list, a generated doc) → `CRITICAL`. Regenerating the baseline makes it pass, so it cannot fail first.
 7. Design-coverage: **If** a design artifact exists (`docs/plans/{YYYYMM}/{FID}-design.md`, or one the input references):
-   - Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, declared non-goals aside.
+   - Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, its `Out of Scope` aside.
    - A touched surface parked out of scope or missing → `CRITICAL`.
 8. Cross-reference knowledge:
    - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine has done the fold and you have no shell, so read its query output in `related-knowledge.md`, never the ledger file.

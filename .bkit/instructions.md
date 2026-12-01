@@ -687,7 +687,7 @@ Clause section lines:
 ### keep-current
 
 - rule: Universal Rules › Documentation
-- carry: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
   - applies: `bkit-ship-update-docs`, `bkit-utility-update-decisions`, `bkit-utility-update-documentation`, `bkit-utility-update-knowledge`
@@ -887,9 +887,9 @@ Clause section lines:
 ### check-gates-first
 
 - rule: Universal Rules › Workflows & Process
-- carry: `bkit-audit-generate`, `bkit-build-plan-tasks`, `bkit-design-organise`, `bkit-plan-generate`
+- carry: `bkit-audit-generate`, `bkit-design-organise`, `bkit-plan-generate`
 - prompt:
-  - verbatim: `bkit-audit-generate`, `bkit-build-plan-tasks`, `bkit-design-organise`, `bkit-plan-generate`
+  - verbatim: `bkit-audit-generate`, `bkit-design-organise`, `bkit-plan-generate`
   - condensed: `bkit-audit-generate`
   - specialised: `bkit-design-organise`
 - repo-agent:
@@ -926,7 +926,7 @@ Clause section lines:
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
   - `bkit-build-plan-gaps-remediate:33`: "NEVER append to `docs/deferrals.jsonl`" Says never append to docs/deferrals.jsonl; consistent with `finish-over-deferrals` (blocked in-scope work is not a deferral) but reads as the inverse of `deferred-work`'s ALWAYS-append
     - kept: a blocked in-scope plan task is not a deferral; it is reported to the orchestrator, which routes it
-  - `bkit-ship-update-docs:68`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
+  - `bkit-ship-update-docs:67`: "Do not write `docs/deferrals.jsonl`." Forbids writing `docs/deferrals.jsonl`; deferrals are surfaced for human review only
     - kept: the rows it surfaces already sit in `docs/deferrals.jsonl`; it reads them for human review and adds no deferral of its own
 
 ```text
@@ -1612,7 +1612,7 @@ Clause section lines:
   - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`
   - specialised: `bkit-utility-update-decisions`
 - drift:
-  - `bkit-utility-update-decisions:60`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:59`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
@@ -4097,10 +4097,11 @@ Write each open question, what each option does and the reason for the recommend
 - carriers: prompt `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update`
 
 ```text
-**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (non-goals aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
+**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (`Out of Scope` aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 ```
 
 ```retired
+**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (non-goals aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 **Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` only when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (non-goals aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 ```
 
@@ -11892,7 +11893,7 @@ List the workstream dependencies the plan needs at the top of the plan.
 The plan covers only the findings the input names.
 Treat the rest of the audit report as context only, not as backlog.
 **Related Issues:** List each tracker reference from the plan input as `#N — title (state) — URL`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
-**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does; a required item missing stops the plan. Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
+**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each scheduled task in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row recording it in the project's cron / scheduled-jobs doc when it has one (resolve via `.agents/docs.md`).
 **Integration Shape:** A runbook may suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is always fine, and the runbook names no merge method.
 Write each section group below before you read for the next group. Do not leave the writing to a final pass.
@@ -11938,7 +11939,7 @@ Find an existing entry before reusing its `key` with `bkit ledgers query --ledge
 ```text
 **Role:** Senior reviewer prioritising plan tightness, task dependency order, and design-coverage.
 Check that the plan reflects its source, with no drift, no omissions and no silent expansion:
-Each design section maps to a plan task or an out-of-scope note, declared non-goals aside.
+Each design section maps to a plan task or an out-of-scope note, its `Out of Scope` aside.
 [scope-discipline; no-speculative-scope] Expansion: a plan task with no source justification → `CRITICAL`.
 Drift: a plan task that contradicts its source design → `CRITICAL`.
 [check-gotchas-first] Cross-check the plan against the architecture docs, the knowledge rows and `docs/decisions.jsonl`:
@@ -11977,7 +11978,7 @@ Test-coverage gaps: a touched surface that no `Derived Test Matrix` row exercise
 [tests-discriminate] Mock-only coverage: a task crossing an external boundary (DB, API, model, network, migration) whose `DONE WHEN` lacks non-mock boundary tests → `CRITICAL`. A non-mock test reaches the real boundary and asserts a ground-truth signal, with `@live` for an external or deployed boundary.
 Unpassable checks: a `TEST FIRST` or `DONE WHEN` check that the current code cannot pass (a value always emitted, a shape never returned) and that no task changes → `CRITICAL`. Cite the ruling `file:line`.
 Tests that cannot fail: a `TEST FIRST` test that already passes, read against the current code or the code an earlier task lands → `CRITICAL`. A task that adds behaviour names a new test for it, never an existing passing one. Cite the code that satisfies the test as `file:line`.
-Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, declared non-goals aside.
+Each design section that names a touched surface needs a plan task with regression-test coverage, or an out-of-scope note, its `Out of Scope` aside.
 Cross-reference knowledge:
 Search those rows and `related-failures.md` for past regressions and known failures in the touched surfaces.
 A plan task that re-enters a known-broken pattern, or touches a surface with an unacknowledged known failure or without acknowledging its prior fixes → `CRITICAL`.

@@ -578,7 +578,7 @@ The rows are indented here for readability. On disk, each row is a single physic
   "remediation": "note the pin workaround in the README install snippet",
   "source": "phase",
   "status": "OPEN",
-  "references": ["ISSUE-131", "ISSUE-130", "README.md", "docs/plans/202607/131-install-snippet-design.md § Non-goals"]
+  "references": ["ISSUE-131", "ISSUE-130", "README.md", "docs/plans/202607/131-install-snippet-design.md § Out of Scope"]
 }
 ```
 

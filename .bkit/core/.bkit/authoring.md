@@ -546,7 +546,7 @@ A doc template is the skeleton of a document an agent fills in: the plan (`docs/
     <!-- prettier-ignore -->
     | Excluded item | Why `Exempt` | Where it belongs |
     | --- | --- | --- |
-    | [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design non-goal, a follow-up issue or a future phase] |
+    | [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design `Out of Scope` item, a follow-up issue or a future phase] |
     | [e.g., bulk status change] | [e.g., single changes meet the goal, and bulk changes add to it] | [e.g., follow-up #N] |
     ```
 

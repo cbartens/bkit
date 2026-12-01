@@ -114,6 +114,10 @@ autoCompactWindow: 300000
 
 [The narrative's happy path and key edge cases in process form: 3-7 lines of `WHEN X → THEN Y` flow, with no prose and the same examples as `Acceptance Scenario`. Outcomes, not implementation steps. Initially set to `PENDING`.]
 
+## Out of Scope
+
+[What this design deliberately excludes, one bullet per item with why. **If** none → `None`. Initially set to `PENDING`.]
+
 ## Reuse & Prior Art
 
 [Table: Capability / Prior art (`path/to/existing`, a library, or `None` plus what was searched) / `Verdict` (`EXTEND|NEW`) / Why. **If** the design adds no capability → `None`. Initially set to `PENDING`.]
