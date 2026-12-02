@@ -1,6 +1,10 @@
 // render/trackers.test.ts — inline tracker-block resolution unit tests (true/false model).
 import { describe, expect, it } from "vitest";
-import { substituteWorkflow } from "./trackers";
+import {
+  WORKFLOW_HEADER_CHAR_CEILING,
+  renderedWorkflowHeader,
+  substituteWorkflow,
+} from "./trackers";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -645,4 +649,25 @@ describe("issue-scan call sites (#135)", () => {
       expect(out).not.toContain("mcp__jira__searchJiraIssuesUsingJql");
     });
   }
+});
+
+describe("renderedWorkflowHeader", () => {
+  it("strips optional YAML frontmatter and slices before the first ## heading", () => {
+    expect(WORKFLOW_HEADER_CHAR_CEILING).toBe(20_000);
+    expect(
+      renderedWorkflowHeader(
+        "---\ndescription: test\n---\n# Title\n\n**Role:** Orchestrator.\n\n## Step 1\nBody.\n",
+      ),
+    ).toBe("# Title\n\n**Role:** Orchestrator.\n");
+    expect(renderedWorkflowHeader("# No frontmatter\n\n## Step 1\nBody.\n")).toBe(
+      "# No frontmatter\n",
+    );
+  });
+
+  it("returns the full body when no ## heading is present", () => {
+    expect(renderedWorkflowHeader("---\r\ndescription: crlf\r\n---\r\n# Header only\n")).toBe(
+      "# Header only\n",
+    );
+    expect(renderedWorkflowHeader("# Plain body only\n")).toBe("# Plain body only\n");
+  });
 });

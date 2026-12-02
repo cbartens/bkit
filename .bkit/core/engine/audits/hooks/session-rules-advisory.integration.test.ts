@@ -162,6 +162,42 @@ async function runV1(
   return { threw: false, advice: outputText(output) };
 }
 
+function requireHookFn(
+  fn: unknown,
+  label: string,
+): (input: unknown, output?: unknown) => Promise<void> {
+  if (typeof fn !== "function") throw new Error(`expected ${label} hook function`);
+  return async (input: unknown, output?: unknown) => {
+    await Reflect.apply(fn, undefined, [input, output]);
+  };
+}
+
+async function setupV2WithEvents(plugin: RulesPlugin): Promise<{
+  after: (input: unknown, output?: unknown) => Promise<void>;
+  compactListeners: Array<(payload: unknown) => unknown>;
+}> {
+  const hooks: Record<string, HookFn> = {};
+  const events: Record<string, Array<(payload: unknown) => unknown>> = {};
+  await plugin.setup({
+    tool: {
+      hook: async (name: string, cb: HookFn) => {
+        hooks[name] = cb;
+      },
+    },
+    event: {
+      subscribe: async (name: string, cb: (payload: unknown) => unknown) => {
+        const list = events[name] ?? [];
+        list.push(cb);
+        events[name] = list;
+      },
+    },
+  });
+  return {
+    after: requireHookFn(hooks["execute.after"], "execute.after"),
+    compactListeners: events["session.compaction.ended"] ?? [],
+  };
+}
+
 describe("opencode plugin — the rules-read advisory", () => {
   let plugin: RulesPlugin;
   beforeEach(async () => {
@@ -252,6 +288,78 @@ describe("opencode plugin — the rules-read advisory", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("opencode bkit-rules.js re-arms with compact advisory on 1.x session.compacted and 2.x session.compaction.ended", async () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshPath = path.join(GENERATED, `bkit-rules-compact-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPath,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loaded: { default: RulesPlugin } = await import(pathToFileURL(freshPath).href);
+    const freshPlugin = loaded.default;
+
+    const v1Hooks = await freshPlugin.server();
+    expect(typeof v1Hooks["tool.execute.after"]).toBe("function");
+    expect(typeof v1Hooks["event"]).toBe("function");
+    const v1After = requireHookFn(v1Hooks["tool.execute.after"], "tool.execute.after");
+    const v1Event = requireHookFn(v1Hooks["event"], "event");
+
+    const s1 = newSession();
+    const out1 = { title: "", output: "", metadata: {} };
+    await v1After({ tool: "read", sessionID: s1, callID: "1", args: {} }, out1);
+    expect(out1.output).toBe(shellAdvisory());
+
+    const out2 = { title: "", output: "", metadata: {} };
+    await v1After({ tool: "read", sessionID: s1, callID: "2", args: {} }, out2);
+    expect(out2.output).toBe("");
+
+    await v1Event({ event: { type: "session.compacted", properties: { sessionID: s1 } } });
+
+    await v1After({ tool: "read", sessionID: s1, callID: "3", args: {} }, null);
+
+    const out3 = { title: "", output: "", metadata: {} };
+    await v1After({ tool: "read", sessionID: s1, callID: "4", args: {} }, out3);
+    expect(out3.output).toContain("Your context was just summarised");
+    expect(out3.output).toBe(compactAdvisory);
+
+    const out4 = { title: "", output: "", metadata: {} };
+    await v1After({ tool: "read", sessionID: s1, callID: "5", args: {} }, out4);
+    expect(out4.output).toBe("");
+
+    const { after: v2After, compactListeners: v2CompactListeners } =
+      await setupV2WithEvents(freshPlugin);
+    expect(v2CompactListeners.length).toBeGreaterThan(0);
+
+    const s2 = newSession();
+    const res1: { content: { type: string; text: string }[] } = { content: [] };
+    await v2After({ tool: "read", sessionID: s2, status: "completed", result: res1 }, {});
+    expect(res1.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+
+    const res2: { content: { type: string; text: string }[] } = { content: [] };
+    await v2After({ tool: "read", sessionID: s2, status: "completed", result: res2 }, {});
+    expect(res2.content.map((p) => p.text).join("")).toBe("");
+
+    for (const listener of v2CompactListeners) {
+      await listener({ sessionID: s2 });
+    }
+
+    await v2After({ tool: "read", sessionID: s2, status: "completed" }, {});
+
+    const res3: { content: { type: string; text: string }[] } = { content: [] };
+    await v2After({ tool: "read", sessionID: s2, status: "completed", result: res3 }, {});
+    const v2CompactText = res3.content.map((p) => p.text).join("");
+    expect(v2CompactText).toContain("Your context was just summarised");
+    expect(v2CompactText).toBe(compactAdvisory);
+
+    const res4: { content: { type: string; text: string }[] } = { content: [] };
+    await v2After({ tool: "read", sessionID: s2, status: "completed", result: res4 }, {});
+    expect(res4.content.map((p) => p.text).join("")).toBe("");
   });
 });
 
@@ -349,6 +457,69 @@ describe("codex hook — the rules-read advisory", () => {
     const runs = Array.from({ length: 5 }, () => runHook(CODEX_HOOK, payload, env));
     expect(runs.map((r) => r.status)).toEqual([0, 0, 0, 0, 0]);
     expect(runs.filter((r) => r.stdout.includes(".agents/rules.md"))).toHaveLength(1);
+  });
+
+  it("codex bkit-rules.cjs emits compact advisory on SessionStart source compact and startup advisory otherwise", () => {
+    const hooksJsonPath = path.join(HOOK_SOURCES, "..", "shared", ".codex", "hooks.json");
+    const hooksDoc = JSON.parse(fs.readFileSync(hooksJsonPath, "utf-8")) as {
+      hooks: Record<string, unknown>;
+    };
+    expect(Array.isArray(hooksDoc.hooks.SessionStart)).toBe(true);
+    expect(JSON.stringify(hooksDoc.hooks.SessionStart)).toContain(".codex/hooks/bkit-rules.cjs");
+
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshCodexHook = renderHook(path.join(".codex", "hooks", "bkit-rules.cjs"));
+    const session = newSession();
+
+    const startup = runHook(
+      freshCodexHook,
+      JSON.stringify({
+        hook_event_name: "SessionStart",
+        source: "startup",
+        session_id: session,
+        cwd: "/w",
+      }),
+    );
+    expect(startup.status).toBe(0);
+    expect(JSON.parse(startup.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: shellAdvisory(),
+      },
+    });
+
+    const preTool = runHook(
+      freshCodexHook,
+      JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        session_id: session,
+        cwd: "/w",
+      }),
+    );
+    expect(preTool.status).toBe(0);
+    expect(preTool.stdout.trim()).toBe("");
+
+    const compact = runHook(
+      freshCodexHook,
+      JSON.stringify({
+        hook_event_name: "SessionStart",
+        source: "compact",
+        session_id: session,
+        cwd: "/w",
+      }),
+    );
+    expect(compact.status).toBe(0);
+    expect(JSON.parse(compact.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: compactAdvisory,
+      },
+    });
   });
 });
 
@@ -491,5 +662,376 @@ describe("the shared rules-read advisory", () => {
 
   it("the shell part and the JS part hold the byte-identical advisory string", () => {
     expect(jsAdvisory()).toBe(shellAdvisory());
+  });
+
+  it("RULES_COMPACT_ADVISORY matches BKIT_RULES_COMPACT_ADVISORY in preflight-rules.sh byte for byte", () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const shellMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(
+      shellMatch,
+      "BKIT_RULES_COMPACT_ADVISORY not found in preflight-rules.sh",
+    ).not.toBeNull();
+
+    const jsSrc = fs.readFileSync(path.join(PARTS_DIR, "session-rules-advisory.js"), "utf-8");
+    const jsMatch = /^const RULES_COMPACT_ADVISORY =\s*"([^"]*)";$/m.exec(jsSrc);
+    expect(jsMatch, "RULES_COMPACT_ADVISORY not found in session-rules-advisory.js").not.toBeNull();
+
+    expect(shellMatch![1]).toContain(".agents/rules.md");
+    expect(jsMatch![1]).toContain(".agents/rules.md");
+    expect(jsMatch![1]).not.toContain("AGENTS.md");
+    expect(jsMatch![1]).toBe(shellMatch![1]);
+  });
+});
+
+describe("group 2 — post-compaction advisory resilience and state-dir hardening", () => {
+  it("delivers compact advisory once when an existing session state file cannot be overwritten", async () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshPathA = path.join(GENERATED, `bkit-rules-ro-a-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPathA,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loadedA: { default: RulesPlugin } = await import(pathToFileURL(freshPathA).href);
+    const { after: afterA, compactListeners: listenersA } = await setupV2WithEvents(
+      loadedA.default,
+    );
+
+    const s1 = newSession();
+    const stateFile1 = path.join(STATE_DIR, `${safeKey(s1)}.json`);
+
+    const res1: { content: { type: string; text: string }[] } = { content: [] };
+    await afterA({ tool: "read", sessionID: s1, status: "completed", result: res1 }, {});
+    expect(res1.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+    expect(fs.existsSync(stateFile1)).toBe(true);
+
+    try {
+      fs.chmodSync(stateFile1, 0o400);
+      for (const listener of listenersA) {
+        await listener({ sessionID: s1 });
+      }
+
+      const res2: { content: { type: string; text: string }[] } = { content: [] };
+      await afterA({ tool: "read", sessionID: s1, status: "completed", result: res2 }, {});
+      expect(res2.content.map((p) => p.text).join("")).toBe(compactAdvisory);
+
+      const res3: { content: { type: string; text: string }[] } = { content: [] };
+      await afterA({ tool: "read", sessionID: s1, status: "completed", result: res3 }, {});
+      expect(res3.content.map((p) => p.text).join("")).toBe("");
+    } finally {
+      fs.chmodSync(stateFile1, 0o600);
+    }
+
+    const s2 = newSession();
+    const stateFile2 = path.join(STATE_DIR, `${safeKey(s2)}.json`);
+    const resB1: { content: { type: string; text: string }[] } = { content: [] };
+    await afterA({ tool: "read", sessionID: s2, status: "completed", result: resB1 }, {});
+    expect(resB1.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+
+    for (const listener of listenersA) {
+      await listener({ sessionID: s2 });
+    }
+    expect(fs.readFileSync(stateFile2, "utf-8")).toContain('"compactPending":true');
+
+    const freshPathB = path.join(GENERATED, `bkit-rules-ro-b-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPathB,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loadedB: { default: RulesPlugin } = await import(pathToFileURL(freshPathB).href);
+    const { after: afterB } = await setupV2WithEvents(loadedB.default);
+
+    try {
+      fs.chmodSync(stateFile2, 0o400);
+
+      const resB2: { content: { type: string; text: string }[] } = { content: [] };
+      await afterB({ tool: "read", sessionID: s2, status: "completed", result: resB2 }, {});
+      expect(resB2.content.map((p) => p.text).join("")).toBe(compactAdvisory);
+
+      const resB3: { content: { type: string; text: string }[] } = { content: [] };
+      await afterB({ tool: "read", sessionID: s2, status: "completed", result: resB3 }, {});
+      expect(resB3.content.map((p) => p.text).join("")).toBe("");
+    } finally {
+      fs.chmodSync(stateFile2, 0o600);
+    }
+  });
+
+  it("refuses symlink state files and untrusted state dirs without clobbering targets or reading symlinks", async () => {
+    const shellSrc = fs.readFileSync(path.join(PARTS_DIR, "preflight-rules.sh"), "utf-8");
+    const compactMatch = /^BKIT_RULES_COMPACT_ADVISORY='([^']*)'$/m.exec(shellSrc);
+    expect(compactMatch).not.toBeNull();
+    const compactAdvisory = compactMatch![1]!;
+
+    const freshCodex = path.join(GENERATED, `codex-bkit-rules-sec-${Date.now()}.cjs`);
+    fs.writeFileSync(
+      freshCodex,
+      readTemplate(path.join(HOOK_SOURCES, ".codex", "hooks", "bkit-rules.cjs")),
+    );
+
+    const freshOpencodePath = path.join(GENERATED, `bkit-rules-sec-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshOpencodePath,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loaded: { default: RulesPlugin } = await import(pathToFileURL(freshOpencodePath).href);
+    const { after: v2After, compactListeners } = await setupV2WithEvents(loaded.default);
+
+    const tmpMode = fs.mkdtempSync(path.join(GENERATED, "tmp-mode-"));
+    const tmpSym = fs.mkdtempSync(path.join(GENERATED, "tmp-sym-"));
+    const tmpWorld = fs.mkdtempSync(path.join(GENERATED, "tmp-world-"));
+    const stateDirWorld = path.join(tmpWorld, STATE_DIR_NAME);
+    fs.mkdirSync(stateDirWorld, { mode: 0o700 });
+
+    try {
+      const sMode = newSession();
+      const modeRun = runHook(
+        freshCodex,
+        JSON.stringify({
+          hook_event_name: "SessionStart",
+          source: "startup",
+          session_id: sMode,
+          cwd: "/w",
+        }),
+        { ...process.env, TMPDIR: tmpMode },
+      );
+      expect(modeRun.status).toBe(0);
+      const stateDirMode = path.join(tmpMode, STATE_DIR_NAME);
+      const stateFileMode = path.join(stateDirMode, `${safeKey(sMode)}.json`);
+      expect(fs.lstatSync(stateDirMode).mode & 0o777).toBe(0o700);
+      expect(fs.lstatSync(stateFileMode).mode & 0o777).toBe(0o600);
+
+      const stateDirSym = path.join(tmpSym, STATE_DIR_NAME);
+      fs.mkdirSync(stateDirSym, { mode: 0o700 });
+      fs.chmodSync(stateDirSym, 0o700);
+      const victimFile = path.join(tmpSym, "victim.txt");
+      fs.writeFileSync(victimFile, "DO_NOT_CLOBBER", "utf-8");
+
+      const sCodexCompact = newSession();
+      fs.symlinkSync(victimFile, path.join(stateDirSym, `${safeKey(sCodexCompact)}.json`));
+      const codexCompact = runHook(
+        freshCodex,
+        JSON.stringify({
+          hook_event_name: "SessionStart",
+          source: "compact",
+          session_id: sCodexCompact,
+          cwd: "/w",
+        }),
+        { ...process.env, TMPDIR: tmpSym },
+      );
+      expect(codexCompact.status).toBe(0);
+      expect(emittedAdvisory(codexCompact.stdout)).toBe(compactAdvisory);
+      expect(fs.readFileSync(victimFile, "utf-8")).toBe("DO_NOT_CLOBBER");
+
+      const sCodexPre = newSession();
+      fs.symlinkSync(victimFile, path.join(stateDirSym, `${safeKey(sCodexPre)}.json`));
+      const codexPre = runHook(
+        freshCodex,
+        JSON.stringify({
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          session_id: sCodexPre,
+          cwd: "/w",
+        }),
+        { ...process.env, TMPDIR: tmpSym },
+      );
+      expect(codexPre.status).toBe(0);
+      expect(emittedAdvisory(codexPre.stdout)).toBe(shellAdvisory());
+      expect(fs.readFileSync(victimFile, "utf-8")).toBe("DO_NOT_CLOBBER");
+
+      vi.stubEnv("TMPDIR", tmpSym);
+      const sOpen = newSession();
+      fs.symlinkSync(victimFile, path.join(stateDirSym, `${safeKey(sOpen)}.json`));
+
+      const symRes1: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sOpen, status: "completed", result: symRes1 }, {});
+      expect(symRes1.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+      expect(fs.readFileSync(victimFile, "utf-8")).toBe("DO_NOT_CLOBBER");
+
+      const symRes2: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sOpen, status: "completed", result: symRes2 }, {});
+      expect(symRes2.content.map((p) => p.text).join("")).toBe("");
+
+      for (const listener of compactListeners) {
+        await listener({ sessionID: sOpen });
+      }
+      expect(fs.readFileSync(victimFile, "utf-8")).toBe("DO_NOT_CLOBBER");
+
+      const symRes3: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sOpen, status: "completed", result: symRes3 }, {});
+      expect(symRes3.content.map((p) => p.text).join("")).toBe(compactAdvisory);
+      expect(fs.readFileSync(victimFile, "utf-8")).toBe("DO_NOT_CLOBBER");
+
+      const symRes4: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sOpen, status: "completed", result: symRes4 }, {});
+      expect(symRes4.content.map((p) => p.text).join("")).toBe("");
+
+      fs.chmodSync(stateDirWorld, 0o777);
+      expect(fs.lstatSync(stateDirWorld).mode & 0o777).toBe(0o777);
+
+      vi.stubEnv("TMPDIR", tmpWorld);
+      const sW = newSession();
+      const wRes1: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sW, status: "completed", result: wRes1 }, {});
+      expect(wRes1.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+      expect(fs.readdirSync(stateDirWorld)).toEqual([]);
+
+      const wRes2: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sW, status: "completed", result: wRes2 }, {});
+      expect(wRes2.content.map((p) => p.text).join("")).toBe("");
+
+      for (const listener of compactListeners) {
+        await listener({ sessionID: sW });
+      }
+      expect(fs.readdirSync(stateDirWorld)).toEqual([]);
+
+      const wRes3: { content: { type: string; text: string }[] } = { content: [] };
+      await v2After({ tool: "read", sessionID: sW, status: "completed", result: wRes3 }, {});
+      expect(wRes3.content.map((p) => p.text).join("")).toBe(compactAdvisory);
+      expect(fs.readdirSync(stateDirWorld)).toEqual([]);
+
+      const codexWorld = runHook(
+        freshCodex,
+        JSON.stringify({
+          hook_event_name: "SessionStart",
+          source: "compact",
+          session_id: newSession(),
+          cwd: "/w",
+        }),
+        { ...process.env, TMPDIR: tmpWorld },
+      );
+      expect(codexWorld.status).toBe(0);
+      expect(emittedAdvisory(codexWorld.stdout)).toBe(compactAdvisory);
+      expect(fs.readdirSync(stateDirWorld)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.chmodSync(stateDirWorld, 0o700);
+    }
+  });
+
+  it("opencode bkit-rules.js fails open on null v1 event payload and rejecting v2 event.subscribe", async () => {
+    const freshPath = path.join(GENERATED, `bkit-rules-failopen-${Date.now()}.mjs`);
+    fs.writeFileSync(
+      freshPath,
+      readTemplate(path.join(HOOK_SOURCES, ".opencode", "plugin", "bkit-rules.js")),
+    );
+    const loaded: { default: RulesPlugin } = await import(pathToFileURL(freshPath).href);
+    const freshPlugin = loaded.default;
+
+    const v1Hooks = await freshPlugin.server();
+    const v1Event = requireHookFn(v1Hooks["event"], "event");
+    await expect(v1Event(null)).resolves.toBeUndefined();
+
+    const hooks: Record<string, HookFn> = {};
+    await expect(
+      freshPlugin.setup({
+        tool: {
+          hook: async (name: string, cb: HookFn) => {
+            hooks[name] = cb;
+          },
+        },
+        event: {
+          subscribe: () => Promise.reject(new Error("boom")),
+        },
+      }),
+    ).resolves.toBeUndefined();
+
+    const after = requireHookFn(hooks["execute.after"], "execute.after");
+    const res: { content: { type: string; text: string }[] } = { content: [] };
+    await after({ tool: "read", sessionID: newSession(), status: "completed", result: res }, {});
+    expect(res.content.map((p) => p.text).join("")).toBe(shellAdvisory());
+  });
+});
+
+function evalNonPosixRulesOnce(
+  vmMod: typeof import("node:vm"),
+  advisorySrc: string,
+  tmpRoot: string,
+  sessionId: string,
+): unknown {
+  const winFs = {
+    ...fs,
+    lstatSync(target: fs.PathLike, options?: { throwIfNoEntry?: boolean }) {
+      const realStat =
+        options?.throwIfNoEntry === false
+          ? fs.lstatSync(target, { throwIfNoEntry: false })
+          : fs.lstatSync(target);
+      if (!realStat) return undefined;
+      const proto = Object.getPrototypeOf(realStat);
+      const mode = (realStat.mode & ~0o777) | 0o777;
+      return Object.assign(Object.create(proto), realStat, { mode });
+    },
+  };
+  const winOs = { ...os, tmpdir: () => tmpRoot };
+  const winProcess = { pid: process.pid, env: process.env };
+  const script = `${advisorySrc}\nrulesReadAdviceOnce(${JSON.stringify(sessionId)});`;
+  const sandbox = { Buffer, fs: winFs, os: winOs, path, process: winProcess };
+  return vmMod.runInNewContext(script, sandbox);
+}
+
+describe("group 4 — non-POSIX rules advisory state persistence", () => {
+  it("persists rules advisory state across invocations on non-POSIX platforms without process.getuid and synthetic 0o777 dir mode", async () => {
+    const vmMod = await import("node:vm");
+    const advisoryPath = path.join(PARTS_DIR, "session-rules-advisory.js");
+    const advisorySrc = fs.readFileSync(advisoryPath, "utf-8");
+    const winTmp = fs.mkdtempSync(path.join(GENERATED, "tmp-win-"));
+    const stateFile = path.join(winTmp, "bkit-rules-advisory", "win-s1.json");
+
+    const first = evalNonPosixRulesOnce(vmMod, advisorySrc, winTmp, "win-s1");
+    expect(first).toBe(jsAdvisory());
+
+    const second = evalNonPosixRulesOnce(vmMod, advisorySrc, winTmp, "win-s1");
+    expect(second).toBeNull();
+    expect(fs.existsSync(stateFile)).toBe(true);
+  });
+
+  it("tightens a pre-existing 0o775 uid-owned state dir to 0o700 and persists state across calls while rejecting 0o777", () => {
+    const freshCodex = renderHook(path.join(".codex", "hooks", "bkit-rules.cjs"));
+    const uid = process.getuid!();
+
+    const tmpGroup = fs.mkdtempSync(path.join(GENERATED, "tmp-umask0002-"));
+    const stateDirGroup = path.join(tmpGroup, `bkit-rules-advisory-${uid}`);
+    fs.mkdirSync(stateDirGroup);
+    fs.chmodSync(stateDirGroup, 0o775);
+    expect(fs.lstatSync(stateDirGroup).mode & 0o777).toBe(0o775);
+
+    const tmpWorld = fs.mkdtempSync(path.join(GENERATED, "tmp-world0777-"));
+    const stateDirWorld = path.join(tmpWorld, `bkit-rules-advisory-${uid}`);
+    fs.mkdirSync(stateDirWorld);
+    fs.chmodSync(stateDirWorld, 0o777);
+    expect(fs.lstatSync(stateDirWorld).mode & 0o777).toBe(0o777);
+
+    try {
+      const sGroup = newSession();
+      const payloadGroup = JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        session_id: sGroup,
+        cwd: "/w",
+      });
+      const firstGroup = runHook(freshCodex, payloadGroup, { ...process.env, TMPDIR: tmpGroup });
+      expect(firstGroup.status).toBe(0);
+      expect(emittedAdvisory(firstGroup.stdout)).toBe(shellAdvisory());
+      expect(fs.lstatSync(stateDirGroup).mode & 0o777).toBe(0o700);
+
+      const secondGroup = runHook(freshCodex, payloadGroup, { ...process.env, TMPDIR: tmpGroup });
+      expect(secondGroup.status).toBe(0);
+      expect(secondGroup.stdout.trim()).toBe("");
+
+      const payloadWorld = JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        session_id: newSession(),
+        cwd: "/w",
+      });
+      const firstWorld = runHook(freshCodex, payloadWorld, { ...process.env, TMPDIR: tmpWorld });
+      expect(firstWorld.status).toBe(0);
+      expect(fs.lstatSync(stateDirWorld).mode & 0o777).toBe(0o777);
+      expect(fs.readdirSync(stateDirWorld)).toEqual([]);
+    } finally {
+      fs.chmodSync(stateDirWorld, 0o700);
+    }
   });
 });

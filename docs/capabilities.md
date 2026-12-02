@@ -126,14 +126,14 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>302 symbols · 18 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>2170 symbols · 59 files"]
+    n_bkit_core_engine_commands["commands<br/>2182 symbols · 59 files"]
     n_bkit_core_engine_install["install<br/>384 symbols · 21 files"]
-    n_bkit_core_engine_ledgers["ledgers<br/>250 symbols · 6 files"]
-    n_bkit_core_engine_render["render<br/>66 symbols · 4 files"]
+    n_bkit_core_engine_ledgers["ledgers<br/>252 symbols · 6 files"]
+    n_bkit_core_engine_render["render<br/>68 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>161 symbols · 13 files<br/>1 open finding"]
   end
-  nscripts_harvest["scripts/harvest<br/>212 symbols · 2 files"]
-  n_bkit_core_engine_commands -->|519| n_bkit_core_engine_ledgers
+  nscripts_harvest["scripts/harvest<br/>216 symbols · 2 files"]
+  n_bkit_core_engine_commands -->|525| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|452| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|226| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|187| n_bkit_core_engine_shared
@@ -229,11 +229,11 @@ flowchart LR
     n_bkit_core_engine_shared_package_roots[".bkit/core/engine/shared/package-roots<br/>16 symbols · 1 files"]
   end
   subgraph gncustom_telemetry["Telemetry"]
-    n_bkit_core_engine_commands_analysis[".bkit/core/engine/commands/analysis<br/>36 symbols · 1 files"]
+    n_bkit_core_engine_commands_analysis[".bkit/core/engine/commands/analysis<br/>48 symbols · 1 files"]
     n_bkit_core_engine_commands_comply[".bkit/core/engine/commands/comply<br/>20 symbols · 1 files"]
     n_bkit_core_engine_commands_stats[".bkit/core/engine/commands/stats<br/>13 symbols · 1 files"]
     n_bkit_core_engine_install_placeholders[".bkit/core/engine/install/placeholders<br/>6 symbols · 1 files"]
-    n_bkit_core_engine_ledgers_telemetry[".bkit/core/engine/ledgers/telemetry<br/>125 symbols · 1 files"]
+    n_bkit_core_engine_ledgers_telemetry[".bkit/core/engine/ledgers/telemetry<br/>127 symbols · 1 files"]
   end
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     subgraph gn_bkit_core_engine_checks[".bkit/core/engine/checks"]
@@ -342,7 +342,7 @@ flowchart LR
       n_bkit_core_engine_tools_instructions_sources["instructions-sources<br/>50 symbols · 1 files"]
     end
   end
-  nscripts_harvest["scripts/harvest<br/>212 symbols · 2 files"]
+  nscripts_harvest["scripts/harvest<br/>216 symbols · 2 files"]
   n_bkit_core_engine_commands_workflow_branches -->|128| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_workflows -->|81| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_runs -->|76| n_bkit_core_engine_commands_lib
@@ -393,6 +393,7 @@ flowchart LR
   n_bkit_core_engine_commands_lib -->|18| n_bkit_core_engine_ledgers_journal
   n_bkit_core_engine_commands_workflow_prs -->|18| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_workflows -->|18| n_bkit_core_engine_ledgers_telemetry
+  n_bkit_core_engine_commands_analysis -->|17| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_workflow_branches -->|17| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_challenge -->|17| n_bkit_core_engine_commands_workflow_plan_blocks
   n_bkit_core_engine_commands_workflow_context -->|17| n_bkit_core_engine_commands_workflow_plan_blocks
@@ -449,7 +450,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_steps -->|12| n_bkit_core_engine_commands_workflow_ledgers
   n_bkit_core_engine_commands_workflow_workflows -->|12| n_bkit_core_engine_commands_workflow_branches
   n_bkit_core_engine_commands_workflow_workflows -->|12| n_bkit_core_engine_commands_land
-  n_bkit_core_engine_commands_analysis -->|11| n_bkit_core_engine_ledgers_telemetry
   n_bkit_core_engine_commands_install_uninstall -->|11| n_bkit_core_engine_install_write
   n_bkit_core_engine_commands_workflow_decisions -->|11| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_decisions -->|11| n_bkit_core_engine_ledgers_status
@@ -787,7 +787,7 @@ flowchart LR
   linkStyle 81 stroke:#59636e,stroke-width:6px
   linkStyle 82 stroke:#59636e,stroke-width:6px
   linkStyle 83 stroke:#59636e,stroke-width:6px
-  linkStyle 84 stroke:#59636eb3,stroke-width:3px
+  linkStyle 84 stroke:#59636e,stroke-width:6px
   linkStyle 85 stroke:#59636eb3,stroke-width:3px
   linkStyle 86 stroke:#59636eb3,stroke-width:3px
   linkStyle 87 stroke:#59636eb3,stroke-width:3px

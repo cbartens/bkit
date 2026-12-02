@@ -153,6 +153,29 @@ describe("bkit stats", () => {
     const md = buildRepoStats(root);
     expect(md).toContain("### Agent context peaks");
     expect(md).toContain("No context data.");
+    expect(md).toContain("### Post-compaction rules re-reads");
+    expect(md).toContain("No compactions recorded (0/0, n/a).");
+  });
+
+  it("renders post-compaction rules re-reads counts and rate when compactions are recorded", () => {
+    fs.writeFileSync(
+      path.join(root, ".bkit", "stats.jsonl"),
+      [
+        row(1_700_000_000_001, "outcome", {
+          run: { parentSha: "a".repeat(40) },
+          compactions: 2,
+          compactionRulesRereads: 1,
+        }),
+        row(1_700_000_000_002, "outcome", {
+          run: { parentSha: "b".repeat(40) },
+          context: { host: "claude-code", byAgent: {}, compactions: 1, compactionRulesRereads: 1 },
+        }),
+      ].join("\n") + "\n",
+    );
+    const md = buildRepoStats(root);
+    expect(md).toContain("### Post-compaction rules re-reads");
+    expect(md).toContain("| Compactions | Rules re-reads | Re-read rate |");
+    expect(md).toContain("| 3 | 2 | 66.7% |");
   });
 
   it("reports a direct chat's outcome rows in their own section, never in the workflow figures", () => {

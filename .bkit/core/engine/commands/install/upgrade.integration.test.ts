@@ -3226,4 +3226,272 @@ describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUs
     expect(check.status, combinedOutput(check)).toBe(0);
     expect(check.stdout).toContain("0 write(s) would occur");
   });
+
+  it("upgrades legacy codex and opencode bkit-rules drivers idempotently and preserves customised drivers", () => {
+    const LEGACY_CODEX_RULES =
+      "#!/usr/bin/env node\n" +
+      "// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Codex CLI).\n" +
+      "//\n" +
+      "// Codex's hook contract is the same family as Claude Code's — same stdin envelope\n" +
+      "// (`tool_name`, `tool_input`, `session_id`, `cwd`), same stdout shape\n" +
+      "// (`hookSpecificOutput` with `additionalContext`). bkit generates the advisory text and\n" +
+      "// its once-per-session helper into it at install (bkit's\n" +
+      "// `core/hooks/session-rules-advisory.js`), the same source as the opencode and\n" +
+      "// Antigravity hooks.\n" +
+      "//\n" +
+      "// Codex has no session-start event, so the advisory rides the FIRST tool call instead:\n" +
+      "// the hook writes it as `additionalContext` once per session, and every later call writes\n" +
+      "// nothing. `additionalContext` is advisory only — no call is ever blocked.\n" +
+      "//\n" +
+      "// REGISTRATION: `.codex/hooks.json`, two single-value `PreToolUse` groups — `apply_patch`\n" +
+      "// and `Bash`, the shape every shipped Codex matcher uses (alternation is not verified on\n" +
+      "// that host). Codex loads project-local hooks only once the project `.codex/` layer is\n" +
+      "// TRUSTED — until then this does not run. See .bkit/providers.md § GateGuard.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - ADVISORY ONLY: emits `additionalContext`, never a permission decision.\n" +
+      "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+      "//   - ONCE PER SESSION: dedup is by `session_id`, state in the OS temp dir, GC'd after\n" +
+      "//     24h. Codex reports the parent's session_id inside a subagent and no agent id, so a\n" +
+      "//     subagent can miss an advisory its parent already consumed — the same limit\n" +
+      "//     GateGuard records. A payload carrying no session id falls back to one shared bucket.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+      "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+      "\n" +
+      '"use strict";\n' +
+      "\n" +
+      "// bkit:start\n" +
+      "// old block\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "function emit(payload) {\n" +
+      "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+      "}\n" +
+      "\n" +
+      "try {\n" +
+      '  const raw = fs.readFileSync(0, "utf-8");\n' +
+      "  if (raw.trim()) {\n" +
+      "    const advisory = rulesReadAdviceOnce(JSON.parse(raw).session_id);\n" +
+      '    if (advisory) emit({ hookEventName: "PreToolUse", additionalContext: advisory });\n' +
+      "  }\n" +
+      "} catch {\n" +
+      "  process.exitCode = 0; // fail open — never block, never error out\n" +
+      "}\n";
+
+    const LEGACY_OPENCODE_RULES =
+      "// bkit-rules.js — bkit rules-read advisory plugin for opencode.\n" +
+      "//\n" +
+      "// Fires on opencode's tool hooks. On the FIRST tool call of a session it appends the\n" +
+      "// rules-read advisory to the tool result, so the model is told to read `.agents/rules.md`\n" +
+      "// before any other action; every later call appends nothing.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - ADVISORY ONLY: appends the advisory to the tool RESULT in the after-execute hook —\n" +
+      "//     never blocks. stderr is NOT a model channel on 2.0's detached server.\n" +
+      "//   - FAIL OPEN: a top-level try/catch swallows every error; the plugin never throws.\n" +
+      "//   - ONCE PER SESSION: dedup is by sessionID, state in the OS temp dir, GC'd after 24h.\n" +
+      "//     A subagent runs in its own session, so it gets its own advisory; a payload carrying\n" +
+      "//     no session id falls back to one shared bucket. The token is spent only once the call\n" +
+      "//     is known to carry the advisory, so a call whose result never arrived leaves it for\n" +
+      "//     the next call instead of losing the nudge for the whole session.\n" +
+      "//   - NO SESSION-START EVENT: opencode has none, so the advisory rides the first tool\n" +
+      "//     call's result instead.\n" +
+      "//\n" +
+      "// The advisory text and its once-per-session helper are generated at install from bkit's\n" +
+      "// `core/hooks/session-rules-advisory.js`, the same source as the Codex and Antigravity\n" +
+      "// hooks.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers below is bkit-managed and is overwritten on\n" +
+      "// every `bkit install` / `bkit upgrade`. It is a pure advisory only — no client calls, no\n" +
+      "// stderr write, no throw — so it composes with your own checks in the exported plugin\n" +
+      "// that follows the managed block.\n" +
+      "\n" +
+      "// bkit:start\n" +
+      "// old block\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "// Driver — the one export shape OpenCode 1.x and 2.0 both load (same as\n" +
+      "// `bkit-gateguard.js`): 2.0 calls `setup(ctx)` and registers `execute.after`; 1.18.29+\n" +
+      '// calls `server()` and uses `"tool.execute.after"`. Both call the shared\n' +
+      "// rulesReadAdviceOnce() above, so once-per-session behaviour is identical across the two.\n" +
+      "// The file deliberately imports NOTHING from `@opencode/plugin`: that package only exists\n" +
+      "// on 2.0, and importing it would break the module load on 1.x.\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "\n" +
+      "/** OpenCode 1.x after hook: append the advisory to `output.output`, the result text. */\n" +
+      "async function bkitRulesAfterV1(hookInput, output) {\n" +
+      "  try {\n" +
+      "    // Check the delivery shape BEFORE spending the session's one advisory: a call that\n" +
+      "    // cannot carry it must leave the token for the next call.\n" +
+      '    if (!output || typeof output !== "object") return;\n' +
+      "    const advisory = rulesReadAdviceOnce(hookInput?.sessionID);\n" +
+      "    if (!advisory) return;\n" +
+      '    const existing = typeof output.output === "string" ? output.output : "";\n' +
+      "    output.output = existing.length > 0 ? `${existing}\\n\\n${advisory}` : advisory;\n" +
+      "  } catch {\n" +
+      "    // fail-open: never let an advisory error reach the host\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "/** OpenCode 2.0 after hook: append the advisory to `event.result.content`. */\n" +
+      "async function bkitRulesAfterV2(event) {\n" +
+      "  try {\n" +
+      "    // Check the delivery shape BEFORE spending the session's one advisory: a call that\n" +
+      "    // cannot carry it must leave the token for the next call.\n" +
+      '    if (!event || event.status !== "completed" || !event.result) return;\n' +
+      "    const advisory = rulesReadAdviceOnce(event?.sessionID);\n" +
+      "    if (!advisory) return;\n" +
+      "    const content = Array.isArray(event.result.content) ? event.result.content : [];\n" +
+      '    event.result.content = [...content, { type: "text", text: advisory }];\n' +
+      "  } catch {\n" +
+      "    // fail-open: never let an advisory error reach the host\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "const bkitRulesPlugin = {\n" +
+      '  id: "bkit-rules",\n' +
+      "  async setup(ctx) {\n" +
+      '    await ctx.tool.hook("execute.after", bkitRulesAfterV2);\n' +
+      "  },\n" +
+      "  async server() {\n" +
+      '    return { "tool.execute.after": bkitRulesAfterV1 };\n' +
+      "  },\n" +
+      "};\n" +
+      "\n" +
+      "export default bkitRulesPlugin;\n";
+
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--codex", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const codexRulesPath = path.join(tmpDir, ".codex/hooks/bkit-rules.cjs");
+    const codexHooksJsonPath = path.join(tmpDir, ".codex/hooks.json");
+    const opencodeRulesPath = path.join(tmpDir, ".opencode/plugin/bkit-rules.js");
+
+    fs.writeFileSync(codexRulesPath, LEGACY_CODEX_RULES, "utf-8");
+    fs.writeFileSync(opencodeRulesPath, LEGACY_OPENCODE_RULES, "utf-8");
+
+    const legacyCodexHooks = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "apply_patch",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-gateguard.cjs && node .codex/hooks/bkit-gateguard.cjs || true",
+                statusMessage: "bkit GateGuard",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-guardrails.cjs && node .codex/hooks/bkit-guardrails.cjs || true",
+                statusMessage: "bkit guardrails",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+          {
+            matcher: "apply_patch",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+                statusMessage: "bkit rules",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+                statusMessage: "bkit rules",
+              },
+            ],
+          },
+        ],
+        PreCompact: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(codexHooksJsonPath, JSON.stringify(legacyCodexHooks, null, 2) + "\n", "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const hooksAfter = JSON.parse(fs.readFileSync(codexHooksJsonPath, "utf-8")) as {
+      hooks: Record<string, unknown>;
+    };
+    expect(Array.isArray(hooksAfter.hooks.SessionStart)).toBe(true);
+    expect(JSON.stringify(hooksAfter.hooks.SessionStart)).toContain(".codex/hooks/bkit-rules.cjs");
+
+    const codexOuterAfter = outerDriver(fs.readFileSync(codexRulesPath, "utf-8"));
+    expect(codexOuterAfter).toContain('"compact"');
+    expect(codexOuterAfter).toContain('"SessionStart"');
+
+    const opencodeOuterAfter = outerDriver(fs.readFileSync(opencodeRulesPath, "utf-8"));
+    expect(opencodeOuterAfter).toContain('"session.compacted"');
+    expect(opencodeOuterAfter).toContain('"session.compaction.ended"');
+
+    const repeatUpgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(repeatUpgrade.status, combinedOutput(repeatUpgrade)).toBe(0);
+
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(check.stdout).toContain("0 write(s) would occur");
+
+    // Customised legacy drivers below `// bkit:end` are preserved with a manual wiring warning.
+    fs.writeFileSync(codexRulesPath, `${LEGACY_CODEX_RULES}// consumer custom line\n`, "utf-8");
+    fs.writeFileSync(
+      opencodeRulesPath,
+      `${LEGACY_OPENCODE_RULES}// consumer custom line\n`,
+      "utf-8",
+    );
+
+    const customUpgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(customUpgrade.status, combinedOutput(customUpgrade)).toBe(0);
+    expect(fs.readFileSync(codexRulesPath, "utf-8")).toContain("// consumer custom line");
+    expect(fs.readFileSync(opencodeRulesPath, "utf-8")).toContain("// consumer custom line");
+    const out = combinedOutput(customUpgrade);
+    expect(out).toContain("your driver below `// bkit:end`");
+    expect(out).toContain(".codex/hooks/bkit-rules.cjs");
+    expect(out).toContain(".opencode/plugin/bkit-rules.js");
+  });
 });

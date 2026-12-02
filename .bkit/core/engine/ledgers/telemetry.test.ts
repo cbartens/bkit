@@ -2856,6 +2856,63 @@ describe("totals — validate refuses a total that does not match its parts", ()
     ).toEqual(refused("usage.total.compactions"));
   });
 
+  it("accepts additive compactionRulesRereads and rejects mismatched totals while keeping older rows valid", () => {
+    expect(
+      validate(
+        chatEvent("claude-code:legacy", {
+          usage: { total: { compactions: 2 }, main: { compactions: 1 } },
+          agents: { byAgent: { x: { usage: { compactions: 1 } } } },
+        }),
+      ),
+    ).toEqual({ ok: true });
+    expect(validate(outcomeEvent({ ts: 6_001, run: { parentSha: "sha-legacy-out" } }))).toEqual({
+      ok: true,
+    });
+
+    const agents = {
+      byAgent: { x: { usage: { compactions: 2, compactionRulesRereads: 1 } } },
+    };
+    expect(
+      totalsOf(
+        {
+          usage: {
+            total: { compactions: 3, compactionRulesRereads: 2 },
+            main: { compactions: 1, compactionRulesRereads: 1 },
+          },
+          agents,
+        },
+        {
+          usage: {
+            total: { compactions: 3, compactionRulesRereads: 1 },
+            main: { compactions: 1, compactionRulesRereads: 1 },
+          },
+          agents,
+        },
+      ),
+    ).toEqual(refused("usage.total.compactionRulesRereads"));
+
+    expect(
+      validate(
+        chatEvent("claude-code:over", {
+          usage: {
+            total: { compactions: 1, compactionRulesRereads: 2 },
+            main: { compactions: 1, compactionRulesRereads: 2 },
+          },
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validate(
+        chatEvent("claude-code:neg", {
+          usage: {
+            total: { compactions: 1, compactionRulesRereads: -1 },
+            main: { compactions: 1, compactionRulesRereads: -1 },
+          },
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
   it("usage.total.context.peak = the max of usage.main and every agent instance", () => {
     const usage = { total: { context: { peak: 900 } }, main: { context: { peak: 900 } } };
     expect(
@@ -3352,5 +3409,113 @@ describe("queryLedger — composite stats identity on empty or blank key fields"
       run: { parentSha: "sha-out" },
     });
     expect(queryLedger(raw, { key: "" }).rows).toEqual([]);
+  });
+});
+
+describe("validate — compactionRulesRereads requires compactions", () => {
+  it("rejects compactionRulesRereads when compactions is omitted", () => {
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_101,
+          run: { parentSha: "sha-no-comp" },
+          compactionRulesRereads: 2,
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validate(
+        chatEvent("claude-code:no-comp", {
+          usage: {
+            total: { compactionRulesRereads: 2 },
+            main: { compactionRulesRereads: 2 },
+          },
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(validate(outcomeEvent({ ts: 6_102, run: { parentSha: "sha-legacy-ok" } }))).toEqual({
+      ok: true,
+    });
+    expect(
+      validate(
+        chatEvent("claude-code:legacy-ok", {
+          usage: { total: { compactions: 2 }, main: { compactions: 2 } },
+        }),
+      ),
+    ).toEqual({ ok: true });
+  });
+
+  it("rejects compactionRulesRereads when compactions is omitted on outcome and chat rows", () => {
+    const cases = [
+      outcomeEvent({
+        ts: 6_201,
+        run: { parentSha: "sha-orphan-out" },
+        compactionRulesRereads: 2,
+      }),
+      outcomeEvent({
+        ts: 6_202,
+        run: { parentSha: "sha-orphan-ctx" },
+        context: { host: "claude-code", byAgent: {}, compactionRulesRereads: 2 },
+      }),
+      chatEvent("claude-code:orphan-total", {
+        usage: {
+          total: { compactionRulesRereads: 2 },
+          main: { compactions: 2, compactionRulesRereads: 2 },
+        },
+      }),
+      chatEvent("claude-code:orphan-main", {
+        usage: {
+          main: { compactionRulesRereads: 2 },
+        },
+      }),
+      chatEvent("claude-code:orphan-agent", {
+        agents: {
+          total: { n: 1, errors: 0 },
+          byAgent: { x: { n: 1, errors: 0, usage: { compactionRulesRereads: 2 } } },
+        },
+      }),
+    ];
+
+    for (const row of cases) {
+      const res = validate(row);
+      expect(res.ok).toBe(false);
+      expect(res.reason).toContain(".compactions");
+    }
+  });
+});
+
+describe("validate — chat usage.byRun object maps and sub-blocks", () => {
+  it("rejects malformed compaction fields inside chat usage.byRun object maps and sub-blocks", () => {
+    const badStr = chatEvent("claude-code:byrun-str", { usage: { byRun: "invalid" } });
+    const badMain = chatEvent("claude-code:byrun-main", {
+      usage: { byRun: { "run-1": { main: { turns: 1, compactionRulesRereads: 1 } } } },
+    });
+    const badRun = chatEvent("claude-code:byrun-run", {
+      usage: { byRun: { "run-1": { compactions: 1, compactionRulesRereads: 3 } } },
+    });
+    const badAgents = chatEvent("claude-code:byrun-agents", {
+      usage: { byRun: { "run-1": { agents: { turns: 1, compactionRulesRereads: 1 } } } },
+    });
+    expect(validate(badStr).ok).toBe(false);
+    expect(validate(badMain).ok).toBe(false);
+    expect(validate(badRun).ok).toBe(false);
+    expect(validate(badAgents).ok).toBe(false);
+
+    const okNull = chatEvent("claude-code:byrun-null", { usage: { byRun: null } });
+    const okEmpty = chatEvent("claude-code:byrun-empty", { usage: { byRun: {} } });
+    const okMap = chatEvent("claude-code:byrun-ok", {
+      usage: {
+        byRun: {
+          "run-1": {
+            main: { turns: 1, compactions: 1, compactionRulesRereads: 1 },
+            agents: { turns: 0, compactions: 0, compactionRulesRereads: 0 },
+          },
+        },
+      },
+    });
+    expect(validate(okNull)).toEqual({ ok: true });
+    expect(validate(okEmpty)).toEqual({ ok: true });
+    expect(validate(okMap)).toEqual({ ok: true });
   });
 });

@@ -56,23 +56,25 @@
  *   issue    id, all, mentioned, source (`command` | `summary` | `mention` | `none`)
  *   run      parentShas (printed by `bkit workflows close` in the chat)
  *   effort   turns per effort level
- *   usage    total {turns, tokens, context {start, peak}, compactions}, main {turns, tokens,
- *            context {peak}, compactions, mix}, byModel {<model>: {turns, tokens}}, byRun
- *            {<run key>: {main {turns, tokens}, agents {turns, tokens}}}. context = what one model
- *            call sent: input + cacheWrite + cacheRead. byRun = the chat's calls split by run, each
- *            call counted for the run whose window (its first to its last status row) holds the
- *            call's time, the later-started run when two do; the chat worked on a run its
- *            `session` rows name, or one of its repo and issue it overlaps. `{}` = no run; null =
- *            the host records no call times. tokens =
- *            {input (sent without the cache), cacheWrite (sent and stored in the cache),
- *            cacheRead (from the cache), output, outputEst (characters written / 4), read (all
- *            three sent types)}. mix = calls by what they did: read, edit, grep, shellRead,
+ *   usage    total {turns, tokens, context {start, peak}, compactions, compactionRulesRereads},
+ *            main {turns, tokens, context {peak}, compactions, compactionRulesRereads, mix},
+ *            byModel {<model>: {turns, tokens}}, byRun {<run key>: {main {turns, tokens}, agents
+ *            {turns, tokens}}}. context = what one model call sent: input + cacheWrite + cacheRead.
+ *            compactionRulesRereads = compactions followed by a `.agents/rules.md` read before the
+ *            next compaction. byRun = the chat's calls split by run, each call counted for the run
+ *            whose window (its first to its last status row) holds the call's time, the
+ *            later-started run when two do; the chat worked on a run its `session` rows name, or
+ *            one of its repo and issue it overlaps. `{}` = no run; null = the host records no call
+ *            times. tokens = {input (sent without the cache), cacheWrite (sent and stored in the
+ *            cache), cacheRead (from the cache), output, outputEst (characters written / 4), read
+ *            (all three sent types)}. mix = calls by what they did: read, edit, grep, shellRead,
  *            shellList, tests, serena.
  *   agents   total {n, errors}, byAgent {<agent type>: {n, errors, instances [{turns,
- *            contextPeak, contextAt10}], usage {turns, tokens, context {peak}, compactions}, mix,
- *            planReads {full, partial}}}. contextAt10 = the 10th call's context, null under 10
- *            calls. planReads = reads of `docs/plans/<YYYYMM>/<fid>-plan.md`: full = a read of the
- *            whole file or `cat`, partial = a read with a line range or `sed` / `head` / `tail`.
+ *            contextPeak, contextAt10}], usage {turns, tokens, context {peak}, compactions,
+ *            compactionRulesRereads}, mix, planReads {full, partial}}}. contextAt10 = the 10th
+ *            call's context, null under 10 calls. planReads = reads of
+ *            `docs/plans/<YYYYMM>/<fid>-plan.md`: full = a read of the whole file or `cat`,
+ *            partial = a read with a line range or `sed` / `head` / `tail`.
  *   tools    total {calls, errors}, byTool {<tool>: {calls, errors, byCategory?}}, filesRead.
  *            byCategory = the tool's shell commands by kind (git, grep / rg, test runner, ...).
  *   scan     files, bytes, settled, tokensRecorded (false: the host records no token counts)
@@ -427,6 +429,45 @@ export function bashClass(cmd) {
 /** A plan file: `docs/plans/<YYYYMM>/<fid>-plan.md` or an old split plan's `-plan-<n>.md`; never a run log. */
 export const PLAN_FILE = /(?:^|\/)docs\/plans\/\d{6}\/[^/\s"']+-plan(?:-\d+)?\.md$/;
 const PLAN_IN_SHELL = /(?:^|[\s"'=/])docs\/plans\/\d{6}\/[^/\s"']+-plan(?:-\d+)?\.md(?=$|[\s"';|&)])/;
+const RULES_MD_REF = /(?:^|[\\/\s"'=<])\.agents[\\/]rules\.md(?=$|[\s"';|&>)])/;
+const RULES_INPUT_REDIR =
+  /(?<!<)<(?!<)\s*["']?(?:[^\s"';|&]*[\\/])?\.agents[\\/]rules\.md(?=$|[\s"';|&)])/;
+const SHELL_READ_VERBS = new Set(["cat", "head", "tail", "nl", "awk", "less", "more"]);
+
+function isSedRead(tokens, argStart) {
+  for (let i = argStart; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === "--") return true;
+    if (!tok.startsWith("-") || tok === "-") continue;
+    if (tok.startsWith("--in-place") || /^-[Enru]*i/.test(tok)) return false;
+    if (tok === "-e" || tok === "-f") i++;
+  }
+  return true;
+}
+
+function shellSegmentReadsRulesMd(part) {
+  if (!RULES_MD_REF.test(part)) return false;
+  if (RULES_INPUT_REDIR.test(part)) return true;
+  const withoutOutRedir = part.replace(
+    />>?\s*["']?(?:[^\s"';|&]*[\\/])?\.agents[\\/]rules\.md(?=$|[\s"';|&)])/g,
+    "",
+  );
+  if (!RULES_MD_REF.test(withoutOutRedir)) return false;
+  const tokens = withoutOutRedir.trim().split(/\s+/);
+  let idx = 0;
+  while (idx < tokens.length && /^[A-Za-z_]\w*=/.test(tokens[idx])) idx++;
+  if (tokens[idx] === "command") idx++;
+  const verb = (tokens[idx] ?? "").replace(/^.*\//, "");
+  if (SHELL_READ_VERBS.has(verb)) return true;
+  return verb === "sed" && isSedRead(tokens, idx + 1);
+}
+
+function shellReadsRulesMd(cmd) {
+  for (const part of cmd.split(/&&|\|\||[;|\n]/)) {
+    if (shellSegmentReadsRulesMd(part)) return true;
+  }
+  return false;
+}
 
 /**
  * Plan-file reads in one shell command, one entry per command part that reads a plan: `full`
@@ -521,6 +562,8 @@ export class Tally {
     this.parentShas = new Set();
     this.userPrompts = 0;
     this.compactions = 0;
+    this.compactionRulesRereads = 0;
+    this.pendingCompactionRulesReread = false;
     this.chars = 0;
     this.start = null;
     this.end = null;
@@ -598,6 +641,14 @@ export class Tally {
       this.filesRead.add(readPath);
       if (PLAN_FILE.test(readPath)) this.planReads[partial ? "partial" : "full"]++;
     }
+    if (
+      this.pendingCompactionRulesReread &&
+      ((typeof readPath === "string" && RULES_MD_REF.test(readPath)) ||
+        (typeof shell === "string" && shellReadsRulesMd(shell)))
+    ) {
+      this.compactionRulesRereads++;
+      this.pendingCompactionRulesReread = false;
+    }
   }
 
   /** The result of tool call `useId`. `output` is only searched for a close step's `parentSha`. */
@@ -654,6 +705,7 @@ export class Tally {
 
   compaction() {
     this.compactions++;
+    this.pendingCompactionRulesReread = true;
   }
 
   /**
@@ -699,6 +751,7 @@ export class Tally {
       turns: this.msgs.size,
       userPrompts: this.userPrompts,
       compactions: this.compactions,
+      compactionRulesRereads: this.compactionRulesRereads,
       tokens: {
         input: sum("input"),
         cacheWrite: sum("cacheWrite"),
@@ -962,7 +1015,13 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
       n: 0,
       errors: 0,
       instances: [],
-      usage: { turns: 0, tokens: blankTokens(), context: { peak: 0 }, compactions: 0 },
+      usage: {
+        turns: 0,
+        tokens: blankTokens(),
+        context: { peak: 0 },
+        compactions: 0,
+        compactionRulesRereads: 0,
+      },
       mix: {},
       planReads: { full: 0, partial: 0 },
     });
@@ -977,6 +1036,7 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
     a.usage.turns += c.turns;
     addTokens(a.usage.tokens, c.tokens);
     a.usage.compactions += c.compactions;
+    a.usage.compactionRulesRereads += c.compactionRulesRereads ?? 0;
     for (const [k, v] of Object.entries(toolMix(c))) bump(a.mix, k, v);
   }
   for (const a of Object.values(byAgent)) {
@@ -1024,6 +1084,7 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
     tokens: addTokens(blankTokens(), main.tokens),
     context: { peak: main.tokens.contextPeak },
     compactions: main.compactions,
+    compactionRulesRereads: main.compactionRulesRereads ?? 0,
     mix: toolMix(main),
   };
   const timed = Number.isFinite(start) && Number.isFinite(end) && end >= start;
@@ -1083,6 +1144,9 @@ export function chatRow(platform, sessionId, main, subs, repo, history, source, 
           ),
         },
         compactions: main_.compactions + sumOf(agentList.map((a) => a.usage.compactions)),
+        compactionRulesRereads:
+          main_.compactionRulesRereads +
+          sumOf(agentList.map((a) => a.usage.compactionRulesRereads)),
       },
       main: main_,
       byModel,
@@ -1982,12 +2046,13 @@ function normalizeChat(r) {
         turns: (a.n ?? 1) === 1 ? (a.turns ?? null) : null,
         contextPeak: p,
       })),
-      usage: {
+      usage: defined({
         turns: a.turns ?? 0,
         tokens: oldTokens(a),
         context: { peak: a.ctxPeakMax ?? Math.max(0, ...peaks) },
         compactions: a.compactions ?? 0,
-      },
+        compactionRulesRereads: a.compactionRulesRereads,
+      }),
       mix: oldMix(a.mix),
     });
   }
@@ -2052,12 +2117,16 @@ function normalizeChat(r) {
           : oldTokens(r.tokens),
         context: { start: r.tokens?.ctxStart ?? 0, peak: r.tokens?.ctxPeak ?? 0 },
         compactions: r.compactions ?? 0,
+        ...(r.compactionRulesRereads !== undefined
+          ? { compactionRulesRereads: r.compactionRulesRereads }
+          : {}),
       },
       main: defined({
         turns: m.turns ?? 0,
         tokens: oldTokens(m),
         context: { peak: m.ctxPeak ?? 0 },
         compactions: m.compactions ?? 0,
+        compactionRulesRereads: m.compactionRulesRereads,
         mix: oldMix(m.mix),
       }),
       byModel,
@@ -2358,6 +2427,18 @@ export function validateTotals(row) {
         u.total.compactions,
         u.main.compactions + sumOf(agents.map(([, a]) => a.usage?.compactions)),
       );
+      if (
+        u.total.compactionRulesRereads !== undefined ||
+        u.main.compactionRulesRereads !== undefined ||
+        agents.some(([, a]) => a.usage?.compactionRulesRereads !== undefined)
+      ) {
+        same(
+          "usage.total.compactionRulesRereads",
+          u.total.compactionRulesRereads,
+          (u.main.compactionRulesRereads ?? 0) +
+            sumOf(agents.map(([, a]) => a.usage?.compactionRulesRereads)),
+        );
+      }
       if (u.main.context)
         same(
           "usage.total.context.peak",

@@ -143,6 +143,17 @@ export function substituteWorkflow(workflowContent, tracker) {
     }
     return { output, pairs, conditionals, orphans: findOrphanMarkers(output) };
 }
+/** Maximum character length of a rendered workflow header before its first `## ` section. */
+export const WORKFLOW_HEADER_CHAR_CEILING = 20_000;
+/**
+ * Extract the rendered workflow header (Role, Scope, Protocol, Contract/Resume and Rules):
+ * strip optional leading YAML frontmatter, then slice up to the first `\n## ` heading.
+ */
+export function renderedWorkflowHeader(rendered) {
+    const body = rendered.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+    const idx = body.indexOf("\n## ");
+    return idx === -1 ? body : body.slice(0, idx);
+}
 /**
  * Find tracker markers that didn't participate in a successful resolution — a
  * block outside a complete group, a group lacking the chosen tracker, or an unbalanced

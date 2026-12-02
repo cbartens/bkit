@@ -102,6 +102,14 @@ function runFigureSections(f, source) {
         out.push(`Cap: ${context.cap} tokens per agent. ${context.recorded} of ${context.outcomes} runs recorded context.`, "");
         out.push(...table(["Agent type", "Subagents", "Runs", "Peak (tokens)", "Runs over cap"], context.byAgent.map((a) => [a.agent, a.subagents, a.runs, a.peak, a.overCap])));
     }
+    const { compactionRereads } = f;
+    out.push("### Post-compaction rules re-reads", "");
+    if (compactionRereads.rate === null) {
+        out.push("No compactions recorded (0/0, n/a).", "");
+    }
+    else {
+        out.push(...table(["Compactions", "Rules re-reads", "Re-read rate"], [[compactionRereads.compactions, compactionRereads.rereads, pct(compactionRereads.rate)]]));
+    }
     if (complianceRates.length > 0) {
         out.push("### Compliance by rule", "");
         out.push(...table(["Rule", "Pass", "Fail", "n/a", "Pass rate"], complianceRates.map((r) => [r.rule, r.passCount, r.failCount, r.naCount, pct(r.passRate)])));

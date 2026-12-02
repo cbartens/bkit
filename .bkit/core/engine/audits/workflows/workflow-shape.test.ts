@@ -12,7 +12,9 @@ import { COMMANDS } from "../../commands/registry";
 import { WORKFLOW_STEPS } from "../../commands/workflow/step-table";
 import { applyCodexSkill } from "../../install/modules/codex";
 import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
-import { substituteWorkflow } from "../../render/trackers";
+import * as trackersMod from "../../render/trackers";
+
+const { substituteWorkflow } = trackersMod;
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const PHASES = ["design", "plan", "build", "debug", "ship"] as const;
@@ -3309,5 +3311,27 @@ describe("Owner Answers comment posts", () => {
     const route = stepBody(workflow("plan"), /Step 8 — Close Workflow/);
     expect(route).toContain("**If** exit 0 → the next bullet.");
     expect(route).not.toContain("the commit below");
+  });
+});
+
+function callRenderedWorkflowHeader(rendered: string): string {
+  const fn: unknown = Reflect.get(trackersMod, "renderedWorkflowHeader");
+  if (typeof fn !== "function") throw new Error("renderedWorkflowHeader is not exported");
+  return String(Reflect.apply(fn, undefined, [rendered]));
+}
+
+describe("rendered workflow header ceiling", () => {
+  it("keeps every rendered workflow header under 20000 characters across trackers and flags an oversized header", () => {
+    expect(typeof Reflect.get(trackersMod, "renderedWorkflowHeader")).toBe("function");
+    for (const name of ALL) {
+      for (const tracker of ["github", "linear", "jira", "none"] as const) {
+        const rendered = substituteWorkflow(workflow(name), tracker).output;
+        const header = callRenderedWorkflowHeader(rendered);
+        expect(header.length, `${name} (${tracker})`).toBeGreaterThan(0);
+        expect(header.length, `${name} (${tracker})`).toBeLessThan(20_000);
+      }
+    }
+    const oversized = `---\nname: synthetic\n---\n${"x".repeat(20_001)}\n## Step 1\nbody\n`;
+    expect(callRenderedWorkflowHeader(oversized).length).toBeGreaterThanOrEqual(20_001);
   });
 });

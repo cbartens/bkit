@@ -157,6 +157,19 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
     );
   }
 
+  const { compactionRereads } = f;
+  out.push("### Post-compaction rules re-reads", "");
+  if (compactionRereads.rate === null) {
+    out.push("No compactions recorded (0/0, n/a).", "");
+  } else {
+    out.push(
+      ...table(
+        ["Compactions", "Rules re-reads", "Re-read rate"],
+        [[compactionRereads.compactions, compactionRereads.rereads, pct(compactionRereads.rate)]],
+      ),
+    );
+  }
+
   if (complianceRates.length > 0) {
     out.push("### Compliance by rule", "");
     out.push(

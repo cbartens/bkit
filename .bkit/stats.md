@@ -12,22 +12,23 @@
 <!-- prettier-ignore -->
 | Kind | Workflow rows | Direct-chat rows |
 | --- | --- | --- |
-| deferral | 77 | 81 |
-| compliance | 71 | 0 |
-| counter | 40 | 0 |
-| outcome | 35 | 0 |
-| friction | 16 | 0 |
+| compliance | 353 | 0 |
+| deferral | 263 | 267 |
+| counter | 181 | 0 |
+| outcome | 176 | 0 |
+| friction | 13 | 0 |
 
 <!-- prettier-ignore -->
 | Workflow | Rows |
 | --- | --- |
-| plan | 88 |
-| utility | 81 |
-| design | 49 |
-| build | 46 |
-| ship | 41 |
-| migrate | 13 |
+| build | 526 |
+| plan | 287 |
+| utility | 267 |
+| design | 88 |
+| ship | 74 |
+| debug | 8 |
 | unknown | 2 |
+| migrate | 1 |
 
 ## Workflow runs
 
@@ -38,22 +39,22 @@ Rows a workflow close wrote at the end of a design, plan, build, debug or ship r
 <!-- prettier-ignore -->
 | Runs | Mean (min) | Median (min) | Min (min) | Max (min) |
 | --- | --- | --- | --- | --- |
-| 35 | 427.5 | 226.7 | 17.4 | 1305 |
+| 176 | 748.1 | 208.7 | 13 | 17630.6 |
 
 ### Change size vs failures
 
-A run counts as an error when it added failures. Dispatch-size threshold: 0 lines added.
+A run counts as an error when it added failures. Dispatch-size threshold: 1000 lines added.
 
 <!-- prettier-ignore -->
 | Lines added | Runs | Errors | Error rate |
 | --- | --- | --- | --- |
-| XS (0–49) | 10 | 6 | 60.0% |
-| S (50–199) | 1 | 0 | 0.0% |
-| M (200–499) | 2 | 1 | 50.0% |
-| L (500–999) | 2 | 1 | 50.0% |
-| XL (1000+) | 20 | 12 | 60.0% |
+| XS (0–49) | 65 | 25 | 38.5% |
+| S (50–199) | 11 | 5 | 45.5% |
+| M (200–499) | 20 | 7 | 35.0% |
+| L (500–999) | 19 | 9 | 47.4% |
+| XL (1000+) | 61 | 31 | 50.8% |
 
-Attempt counters: 32 counted by the shell (trusted), 3 reported by the model (untrusted).
+Attempt counters: 173 counted by the shell (trusted), 3 reported by the model (untrusted).
 
 ### Build challenge size
 
@@ -62,39 +63,59 @@ Small changes (under 300 lines and 10 files) run the security reviewer alone.
 <!-- prettier-ignore -->
 | Runs | Small (challenge-1 skipped) | Large |
 | --- | --- | --- |
-| 3 | 0 | 3 |
+| 84 | 9 | 75 |
 
 ### Agent context peaks
 
-Cap: 160000 tokens per agent. 5 of 35 runs recorded context.
+Cap: 160000 tokens per agent. 112 of 176 runs recorded context.
 
 <!-- prettier-ignore -->
 | Agent type | Subagents | Runs | Peak (tokens) | Runs over cap |
 | --- | --- | --- | --- | --- |
-| bkit-plan-generate | 3 | 3 | 267072 | 3 |
-| bkit-plan-review-2 | 3 | 3 | 264790 | 3 |
-| bkit-plan-update | 3 | 3 | 261700 | 3 |
-| bkit-plan-review-1 | 3 | 3 | 255726 | 2 |
-| bkit-design-generate | 1 | 1 | 215073 | 1 |
-| bkit-plan-scope-check | 3 | 3 | 191657 | 2 |
-| bkit-ship-deferred-sweep | 1 | 1 | 186233 | 1 |
-| bkit-design-review-1 | 1 | 1 | 176188 | 1 |
-| bkit-design-spike | 1 | 1 | 141836 | 0 |
-| bkit-design-brainstorm-ideate-3 | 1 | 1 | 136612 | 0 |
-| bkit-design-brainstorm-ideate-1 | 1 | 1 | 114516 | 0 |
-| bkit-design-update | 1 | 1 | 102920 | 0 |
-| bkit-design-organise | 1 | 1 | 79463 | 0 |
-| bkit-ship-update-docs | 1 | 1 | 64303 | 0 |
-| bkit-design-review-2 | 1 | 1 | 60344 | 0 |
-| bkit-design-brainstorm-ideate-2 | 1 | 1 | 36541 | 0 |
+| orchestrator | 19 | 19 | 605993 | 9 |
+| bkit-build-challenge-2 | 99 | 56 | 271539 | 24 |
+| bkit-plan-generate | 21 | 21 | 267715 | 21 |
+| bkit-plan-review-2 | 21 | 21 | 267082 | 21 |
+| bkit-build-challenge-1 | 87 | 47 | 266956 | 33 |
+| bkit-build-plan-tasks | 212 | 54 | 266231 | 5 |
+| bkit-plan-review-1 | 21 | 21 | 265114 | 20 |
+| bkit-plan-update | 21 | 21 | 264188 | 18 |
+| bkit-build-plan-tests | 212 | 53 | 262237 | 1 |
+| bkit-ship-deferred-sweep | 10 | 10 | 257219 | 4 |
+| bkit-build-plan-gaps-remediate | 206 | 48 | 244501 | 1 |
+| bkit-design-review-1 | 5 | 5 | 238494 | 3 |
+| bkit-build-plan-verify | 551 | 56 | 234249 | 13 |
+| bkit-build-plan-execute | 25 | 2 | 225664 | 2 |
+| bkit-design-generate | 5 | 5 | 215073 | 4 |
+| bkit-plan-scope-check | 21 | 21 | 214691 | 8 |
+| bkit-debug-failure-diagnose | 22 | 18 | 208531 | 1 |
+| bkit-build-plan-current | 20 | 19 | 198068 | 6 |
+| bkit-design-spike | 5 | 5 | 185878 | 2 |
+| bkit-design-update | 5 | 5 | 183872 | 1 |
+| bkit-build-plan-convert | 45 | 45 | 165455 | 1 |
+| bkit-design-review-2 | 5 | 5 | 154172 | 0 |
+| bkit-design-brainstorm-ideate-1 | 5 | 5 | 149471 | 0 |
+| bkit-design-brainstorm-ideate-3 | 5 | 5 | 149027 | 0 |
+| general-purpose | 5 | 2 | 145774 | 0 |
+| claude-code-guide | 1 | 1 | 109513 | 0 |
+| bkit-design-organise | 5 | 5 | 105656 | 0 |
+| bkit-ship-update-docs | 10 | 10 | 83107 | 0 |
+| bkit-design-brainstorm-ideate-2 | 5 | 5 | 69412 | 0 |
+| bkit-debug-failure-remediate | 22 | 18 | 62611 | 0 |
+| bkit-build-install-skills | 57 | 55 | 52878 | 0 |
+| bkit-ship-conflict-resolve | 2 | 2 | 44234 | 0 |
+
+### Post-compaction rules re-reads
+
+No compactions recorded (0/0, n/a).
 
 ### Compliance by rule
 
 <!-- prettier-ignore -->
 | Rule | Pass | Fail | n/a | Pass rate |
 | --- | --- | --- | --- | --- |
-| skip-ci-not-head | 36 | 0 | 0 | 100.0% |
-| no-mirror-edit | 28 | 7 | 0 | 80.0% |
+| skip-ci-not-head | 177 | 0 | 0 | 100.0% |
+| no-mirror-edit | 162 | 14 | 0 | 92.0% |
 
 ### Compliance by bkit version
 
@@ -109,7 +130,9 @@ Cap: 160000 tokens per agent. 5 of 35 runs recorded context.
 | 5.0.3 | 2 | 100.0% |
 | 5.5.0 | 4 | 100.0% |
 | 5.5.1 | 2 | 100.0% |
-| 6.0.0 | 30 | 86.7% |
+| 6.0.0 | 80 | 88.8% |
+| 6.1.1 | 106 | 98.1% |
+| 6.2.0 | 126 | 100.0% |
 
 ## Direct chats (`utility`)
 
@@ -124,23 +147,24 @@ Deferrals adjudicated unjustified, by the writer that deferred.
 <!-- prettier-ignore -->
 | Writer | Model | Deferrals | Unjustified | Rate | Reasons |
 | --- | --- | --- | --- | --- | --- |
-| utility (orchestrator) | claude-opus-5-5 | 49 | 3 | 6.1% | hard-blocked=4 needs-decision=6 own-cycle=9 scope-declared=27 unjustified=3 |
-| bkit-ship-deferred-sweep | deepseek/deepseek-v4.1-flash | 1 | 1 | 100.0% | unjustified=1 |
+| utility (orchestrator) | claude-opus-5-5 | 37 | 3 | 8.1% | hard-blocked=2 needs-decision=5 own-cycle=4 scope-declared=23 unjustified=3 |
+| utility (orchestrator) | unknown | 180 | 3 | 1.7% | hard-blocked=6 low-severity=112 needs-decision=14 own-cycle=13 scope-declared=32 unjustified=3 |
 | unattributed | claude-opus-5 | 2 | 1 | 50.0% | own-cycle=1 unjustified=1 |
-| bkit-utility-update-deferrals | claude-opus-5-5 | 23 | 0 | 0.0% | hard-blocked=3 low-severity=5 needs-decision=6 own-cycle=3 scope-declared=6 |
-| bkit-plan-generate | claude-opus-5-5 | 20 | 0 | 0.0% | own-cycle=1 scope-declared=19 |
-| migrate (orchestrator) | unknown | 13 | 0 | 0.0% | unspecified=13 |
-| build (orchestrator) | unknown | 12 | 0 | 0.0% | low-severity=12 |
+| bkit-utility-update-deferrals | claude-opus-5-5 | 42 | 1 | 2.4% | hard-blocked=3 low-severity=16 needs-decision=7 own-cycle=8 scope-declared=7 unjustified=1 |
+| build (orchestrator) | unknown | 164 | 0 | 0.0% | low-severity=163 needs-decision=1 |
+| bkit-plan-generate | claude-opus-5-5 | 26 | 0 | 0.0% | needs-decision=1 own-cycle=2 scope-declared=23 |
+| bkit-plan-update | claude-opus-5-5 | 14 | 0 | 0.0% | needs-decision=2 scope-declared=12 |
+| bkit-plan-update | gemini-4-carbon | 13 | 0 | 0.0% | own-cycle=7 scope-declared=6 |
+| bkit-plan-generate | unknown | 12 | 0 | 0.0% | own-cycle=2 scope-declared=10 |
+| bkit-plan-generate | gpt-6.1-sol | 11 | 0 | 0.0% | scope-declared=11 |
 | bkit-design-generate | deepseek/deepseek-v4.1-flash | 9 | 0 | 0.0% | scope-declared=9 |
-| utility (orchestrator) | unknown | 9 | 0 | 0.0% | hard-blocked=1 needs-decision=2 own-cycle=3 scope-declared=3 |
-| design (orchestrator) | claude-opus-4-8 | 4 | 0 | 0.0% | unspecified=4 |
-| bkit-plan-generate | deepseek-v4.1-flash | 3 | 0 | 0.0% | scope-declared=3 |
-| bkit-plan-update | claude-opus-5-5 | 3 | 0 | 0.0% | hard-blocked=1 needs-decision=1 scope-declared=1 |
+| bkit-utility-update-deferrals | gpt-6.1-sol | 8 | 0 | 0.0% | low-severity=8 |
 | bkit-plan-update | deepseek/deepseek-v4.1-flash | 3 | 0 | 0.0% | scope-declared=3 |
+| bkit-design-generate | claude-opus-5-5 | 2 | 0 | 0.0% | scope-declared=2 |
 | bkit-design-generate | moonshotai/kimi-k3 | 1 | 0 | 0.0% | scope-declared=1 |
-| bkit-design-generate | claude-opus-5-5 | 1 | 0 | 0.0% | hard-blocked=1 |
-| bkit-plan-generate | claude-opus-4-8 | 1 | 0 | 0.0% | unspecified=1 |
+| bkit-design-generate | gpt-6.1-sol | 1 | 0 | 0.0% | scope-declared=1 |
 | bkit-plan-generate | deepseek/deepseek-v4.1-flash | 1 | 0 | 0.0% | scope-declared=1 |
-| bkit-plan-review-apply | claude-opus-4-8 | 1 | 0 | 0.0% | unspecified=1 |
 | bkit-plan-update | deepseek-v4.1-flash | 1 | 0 | 0.0% | own-cycle=1 |
+| design (orchestrator) | claude-opus-4-8 | 1 | 0 | 0.0% | unspecified=1 |
+| migrate (orchestrator) | unknown | 1 | 0 | 0.0% | unspecified=1 |
 | ship (orchestrator) | unknown | 1 | 0 | 0.0% | needs-decision=1 |

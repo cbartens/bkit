@@ -23,7 +23,9 @@
 import {
   AGENT_CONTEXT_CAP,
   UNJUSTIFIED_REASON,
+  compactionBoundsProblem,
   foldFrom,
+  type ChatPayload,
   type CompliancePayload,
   type CounterPayload,
   type DeferralPayload,
@@ -44,6 +46,9 @@ export type CounterRow = TelemetryEnvelope & CounterPayload;
 
 /** A `kind:"compliance"` ledger row. */
 export type ComplianceRow = TelemetryEnvelope & CompliancePayload;
+
+/** A `kind:"chat"` ledger row. */
+export type ChatRow = TelemetryEnvelope & ChatPayload;
 
 // ---------------------------------------------------------------------------
 // Counts / rates summary
@@ -474,6 +479,174 @@ export function computeDeferralDiscipline(rows: DeferralRow[]): DeferralDiscipli
 // Run figures — one set per row source
 // ---------------------------------------------------------------------------
 
+export interface CompactionRereadStats {
+  compactions: number;
+  rereads: number;
+  rate: number | null;
+}
+
+interface CompactionPairScope {
+  compactions?: unknown;
+  compactionRulesRereads?: unknown;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function measuredCompactionPair(scope: CompactionPairScope | undefined): [number, number] | null {
+  if (!scope) return null;
+  const { compactions: c, compactionRulesRereads: r } = scope;
+  if (
+    typeof c === "number" &&
+    Number.isInteger(c) &&
+    c >= 0 &&
+    typeof r === "number" &&
+    Number.isInteger(r) &&
+    r >= 0 &&
+    r <= c
+  ) {
+    return [c, r];
+  }
+  return null;
+}
+
+function outcomeCompactionPair(r: OutcomeRow): [number, number] | null {
+  if (!isObjectRecord(r) || compactionBoundsProblem("outcome", r) !== undefined) {
+    return null;
+  }
+  if (
+    r.context !== undefined &&
+    (!isObjectRecord(r.context) ||
+      compactionBoundsProblem("outcome.context", r.context) !== undefined)
+  ) {
+    return null;
+  }
+  const scope =
+    r.compactions !== undefined || r.compactionRulesRereads !== undefined ? r : r.context;
+  return measuredCompactionPair(scope);
+}
+
+function chatAgentUsageBlocks(agents: unknown): Record<string, unknown>[] | null {
+  if (agents === undefined) return [];
+  if (!isObjectRecord(agents)) return null;
+  const byAgent = agents["byAgent"];
+  if (byAgent === undefined) return [];
+  if (!isObjectRecord(byAgent)) return null;
+  const blocks: Record<string, unknown>[] = [];
+  for (const [name, entry] of Object.entries(byAgent)) {
+    if (!isObjectRecord(entry)) return null;
+    const usage = entry["usage"];
+    if (usage === undefined) continue;
+    if (
+      !isObjectRecord(usage) ||
+      compactionBoundsProblem(`agents.byAgent.${name}.usage`, usage) !== undefined
+    ) {
+      return null;
+    }
+    blocks.push(usage);
+  }
+  return blocks;
+}
+
+function chatByRunEntryValid(label: string, entry: unknown): boolean {
+  if (!isObjectRecord(entry) || compactionBoundsProblem(label, entry) !== undefined) {
+    return false;
+  }
+  for (const sub of ["main", "agents"] as const) {
+    const block = entry[sub];
+    if (
+      block !== undefined &&
+      (!isObjectRecord(block) || compactionBoundsProblem(`${label}.${sub}`, block) !== undefined)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function chatByRunValid(byRun: unknown): boolean {
+  if (byRun === undefined || byRun === null) return true;
+  if (Array.isArray(byRun)) {
+    return byRun.every((item, i) => chatByRunEntryValid(`usage.byRun[${i}]`, item));
+  }
+  if (!isObjectRecord(byRun)) return false;
+  return Object.entries(byRun).every(([key, entry]) =>
+    chatByRunEntryValid(`usage.byRun.${key}`, entry),
+  );
+}
+
+function componentSumMatches(
+  totalVal: number,
+  parts: Record<string, unknown>[],
+  key: "compactions" | "compactionRulesRereads",
+): boolean {
+  if (!parts.some((p) => p[key] !== undefined)) return true;
+  let sum = 0;
+  for (const p of parts) {
+    const v = p[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) return false;
+    sum += v;
+  }
+  return sum === totalVal;
+}
+
+function chatCompactionPair(c: ChatRow): [number, number] | null {
+  if (!isObjectRecord(c.usage)) return null;
+  const total = c.usage["total"];
+  if (!isObjectRecord(total) || compactionBoundsProblem("usage.total", total) !== undefined) {
+    return null;
+  }
+  const main = c.usage["main"];
+  if (
+    main !== undefined &&
+    (!isObjectRecord(main) || compactionBoundsProblem("usage.main", main) !== undefined)
+  ) {
+    return null;
+  }
+  if (!chatByRunValid(c.usage["byRun"])) return null;
+  const agentBlocks = chatAgentUsageBlocks(c.agents);
+  if (agentBlocks === null) return null;
+  const pair = measuredCompactionPair({
+    compactions: total["compactions"],
+    compactionRulesRereads: total["compactionRulesRereads"],
+  });
+  if (!pair) return null;
+  const parts = [...(main ? [main] : []), ...agentBlocks];
+  if (!componentSumMatches(pair[0], parts, "compactions")) return null;
+  if (!componentSumMatches(pair[1], parts, "compactionRulesRereads")) return null;
+  return pair;
+}
+
+/** Sum post-compaction `.agents/rules.md` re-reads across outcome and optional chat rows. */
+export function computeCompactionRereads(
+  outcomeRows: OutcomeRow[],
+  chatRows: ChatRow[] = [],
+): CompactionRereadStats {
+  let compactions = 0;
+  let rereads = 0;
+  for (const r of outcomeRows) {
+    const pair = outcomeCompactionPair(r);
+    if (pair) {
+      compactions += pair[0];
+      rereads += pair[1];
+    }
+  }
+  for (const c of chatRows) {
+    const pair = chatCompactionPair(c);
+    if (pair) {
+      compactions += pair[0];
+      rereads += pair[1];
+    }
+  }
+  return {
+    compactions,
+    rereads,
+    rate: compactions > 0 ? rereads / compactions : null,
+  };
+}
+
 /** Every figure built from one source's `outcome`, `counter` and `compliance` rows. */
 export interface RunFigures {
   outcomes: number;
@@ -484,12 +657,14 @@ export interface RunFigures {
   versionCompliance: VersionComplianceEntry[];
   challengeGate: ChallengeGateCounts;
   agentContext: AgentContextReport;
+  compactionRereads: CompactionRereadStats;
 }
 
 export function computeRunFigures(
   outcomeRows: OutcomeRow[],
   counterRows: CounterRow[],
   complianceRows: ComplianceRow[],
+  chatRows: ChatRow[] = [],
 ): RunFigures {
   return {
     outcomes: outcomeRows.length,
@@ -500,6 +675,7 @@ export function computeRunFigures(
     versionCompliance: computeVersionCompliance(complianceRows),
     challengeGate: computeChallengeGate(outcomeRows),
     agentContext: computeAgentContext(outcomeRows),
+    compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
   };
 }
 
@@ -549,6 +725,11 @@ function runFigureLines(label: string, f: RunFigures): string[] {
       lines.push(`  v${v.version}: ${(v.passRate * 100).toFixed(1)}% pass (${v.totalRuns} runs)`);
     }
   }
+
+  const { compactions, rereads, rate } = f.compactionRereads;
+  lines.push(
+    `[bkit-analysis] (${label}) Post-compaction rules re-reads: ${rereads}/${compactions} (${rate !== null ? `${(rate * 100).toFixed(1)}%` : "n/a"})`,
+  );
   return lines;
 }
 
@@ -581,6 +762,7 @@ export function runAnalysis(
     outcome: [] as OutcomeRow[],
     counter: [] as CounterRow[],
     compliance: [] as ComplianceRow[],
+    chat: [] as ChatRow[],
   });
   const bySource: Record<RowSource, ReturnType<typeof grouped>> = {
     workflow: grouped(),
@@ -596,6 +778,8 @@ export function runAnalysis(
       g.counter.push(ev);
     } else if (ev.kind === "compliance") {
       g.compliance.push(ev);
+    } else if (ev.kind === "chat") {
+      g.chat.push(ev);
     } else if (ev.kind === "deferral") {
       deferralRows.push(ev);
     }
@@ -607,11 +791,13 @@ export function runAnalysis(
       bySource.workflow.outcome,
       bySource.workflow.counter,
       bySource.workflow.compliance,
+      bySource.workflow.chat,
     ),
     utility: computeRunFigures(
       bySource.utility.outcome,
       bySource.utility.counter,
       bySource.utility.compliance,
+      bySource.utility.chat,
     ),
   };
   const deferralDiscipline = computeDeferralDiscipline(deferralRows);

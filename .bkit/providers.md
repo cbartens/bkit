@@ -327,7 +327,7 @@ Per-action gates on all five hosts, subagents included. This section is an overv
 | `guardrails-read.js` | Antigravity, Cursor `guardrails` | `classifyRead` over `secretFileKind`: deny a private-key file (`mayNameKeyFile`), ask `.env` / `.env.*` (not `.env.example`) |
 | `preflight-tracker.sh` | Claude, Cursor `preflight` | Tracker guard: GitHub (REST), Linear (GraphQL) and Jira (`bkit issues fetch`) key / issue checks, `bkit:auto` + terminal-by-category guards; a session with no issue id is unguarded; a non-digit `GITHUB_ISSUE_ID` or an unknown `bkit.tracker.default` fails |
 | `preflight-rules.sh` | Claude, Cursor `preflight` | the two rules-read advisory sentences (startup, and after a compaction when the payload's `source` is `compact`) and their `emit_context` call, merged into the one SessionStart JSON document |
-| `session-rules-advisory.js` | Codex, Antigravity, OpenCode `rules` | the rules-read advisory sentence plus the once-per-session helper (`rulesReadAdviceOnce`, per-user OS-temp state, 24h GC) |
+| `session-rules-advisory.js` | Codex, Antigravity, OpenCode `rules` | the startup and post-compaction rules-read advisory sentences (`RULES_READ_ADVISORY`, `RULES_COMPACT_ADVISORY`) plus the session helpers (`rulesReadAdviceOnce`, `rulesCompactAdvice`, `rearmRulesCompactAdvice`, per-user OS-temp state with in-process fallback, 24h GC) |
 
 Per host, outside the parts:
 
@@ -353,28 +353,29 @@ Per host, outside the parts:
 
 ### Rules-read advisory
 
-The session-start nudge, on all five hosts (Claude, Codex, Antigravity, Cursor, OpenCode). One constant sentence names `.agents/rules.md` as required reading and never names `AGENTS.md`. It never blocks a session and never changes an exit code. Delivery rides each host's earliest event: `SessionStart` where the host has one (Claude, Cursor, Antigravity), the first tool call where it does not (Codex, OpenCode).
+The session-start nudge, on all five hosts (Claude, Codex, Antigravity, Cursor, OpenCode). One constant sentence names `.agents/rules.md` as required reading and never names `AGENTS.md`. It never blocks a session and never changes an exit code. Delivery rides each host's earliest event: `SessionStart` where the host has one (Claude, Codex, Antigravity, Cursor), and the first tool call where it does not (OpenCode, plus `PreToolUse` fallbacks on Codex and Antigravity).
 
 <!-- prettier-ignore -->
 | Host | File | Registration | Delivery |
 | --- | --- | --- | --- |
 | Claude | `.claude/hooks/bkit-preflight.sh` | `.claude/settings.json` → `hooks.SessionStart` | spliced from the part `preflight-rules.sh`, merged into the one session-start JSON document: the advisory alone on an IDE session, the advisory plus the Linear guard result on a cloud session, from a `printf` path that needs no `python3` |
-| Codex | `.codex/hooks/bkit-rules.cjs` | `.codex/hooks.json` → `hooks.PreToolUse`, two single-value groups (`apply_patch`, `Bash`) | no session-start event: `additionalContext` once per session |
+| Codex | `.codex/hooks/bkit-rules.cjs` | `.codex/hooks.json` → `hooks.SessionStart` + `hooks.PreToolUse`, two single-value groups (`apply_patch`, `Bash`) | `SessionStart` emits `additionalContext` at startup and after each compaction (`source: "compact"`), with `PreToolUse` as a once-per-session fallback |
 | Antigravity | `.agents/plugins/bkit/hooks/bkit-rules.cjs` | `.agents/plugins/bkit/hooks.json` → `hooks.SessionStart` (flat handler list) | `SessionStart` injects `{ injectSteps: [{ systemMessage: { systemMessage } }] }` once per conversation (parent and each `invoke_subagent` child); falls back to deny-once on `PreToolUse` payloads |
 | Cursor | `.cursor/hooks/bkit-preflight.sh` | `.cursor/hooks.json` → `hooks.sessionStart` | same part, same one-document merge, in Cursor's `{ additional_context }` shape |
-| OpenCode | `.opencode/plugin/bkit-rules.js` | `.opencode/opencode.json` → `plugin` array (spec `./plugin/bkit-rules.js`) | no session-start event: appended to the first tool result in `execute.after` |
+| OpenCode | `.opencode/plugin/bkit-rules.js` | `.opencode/opencode.json` → `plugin` array (spec `./plugin/bkit-rules.js`) | no session-start event: appended to the first deliverable tool result in `execute.after` (`tool.execute.after` on 1.x), and re-armed on each session compaction |
 
 **After a compaction:** A compaction replaces the agent's read of `.agents/rules.md` with a summary, so the read must be repeated.
 
-- Claude: `SessionStart` fires again with `source: "compact"`. The hook then sends a second sentence in place of the startup one: the earlier read is gone, read the file again before the next action. Every other `source` gets the startup sentence.
-- Codex, Cursor, OpenCode: no note after a compaction. The advisory reaches a session once, at its start or first tool call.
-- Antigravity: no note after a compaction, because the host has no compaction event (§ ReadGuard).
+- Claude: `SessionStart` fires again with `source: "compact"`. The hook sends `BKIT_RULES_COMPACT_ADVISORY` in place of the startup sentence: the earlier read is gone, read the file again before the next action. Every other `source` gets the startup sentence.
+- Codex: `SessionStart` fires with `source: "compact"`. `bkit-rules.cjs` emits `RULES_COMPACT_ADVISORY` under `hookEventName: "SessionStart"` and marks the session advised so `PreToolUse` stays silent.
+- OpenCode: 1.x fires the `event` hook with `event.type === "session.compacted"` in `server()`, and 2.x fires `ctx.event.subscribe("session.compaction.ended", …)` in `setup(ctx)`. Either event re-arms the session so the next deliverable tool result appends `RULES_COMPACT_ADVISORY` once; an undeliverable call leaves the re-armed nudge unspent for the next valid call.
+- Cursor, Antigravity: neither host exposes a verified native post-compaction context-injection route. Cursor `preCompact` fires before the summary and `sessionStart` is not verified to re-fire after compaction, and Antigravity exposes no compaction hook (§ ReadGuard).
 
-**Codex registration:** two single-value `PreToolUse` groups (`apply_patch`, `Bash`), the shape every shipped Codex matcher uses. Alternation is unverified on that host, where a matcher that never fires still installs and exits 0 silently. Project-local hooks load only once the `.codex/` layer is trusted (§ host table above).
+**Codex registration:** `SessionStart` plus two single-value `PreToolUse` groups (`apply_patch`, `Bash`), the shape every shipped Codex matcher uses. Alternation is unverified on that host, where a matcher that never fires still installs and exits 0 silently. Project-local hooks load only once the `.codex/` layer is trusted (§ Supported hosts).
 
-**Dedup scope:** once per session. Claude and Cursor's SessionStart hooks fire once per session and hold no state. The three JS hooks dedup by the host's session id (Codex `session_id`, Antigravity `conversationId`, OpenCode `sessionID`), with their state in the OS temp dir, GC'd after 24h. A payload with no session id falls back to one shared bucket. Codex reports the parent's `session_id` inside a subagent, and no agent id, so a subagent can miss an advisory its parent already consumed. § GateGuard records the same limit. On Antigravity (`invoke_subagent`) and OpenCode, each subagent runs in its own conversation / session and gets its own advisory.
+**Dedup scope:** once per session at startup, plus once per compaction on Claude, Codex and OpenCode. Claude and Cursor's `SessionStart` hooks hold no state on disk. The three JS hooks dedup by the host's session id (Codex `session_id`, Antigravity `conversationId`, OpenCode `sessionID`), with their state in the OS temp dir (in-process fallback when unwritable), GC'd after 24h. A payload with no session id falls back to one shared bucket. Codex reports the parent's `session_id` inside a subagent, and no agent id, so a subagent can miss a startup advisory its parent already consumed. § GateGuard records the same limit. On Antigravity (`invoke_subagent`) and OpenCode, each subagent runs in its own conversation / session and gets its own advisory.
 
-**Ownership:** as in § GateGuard. bkit owns the advisory sentence and the once-per-session helper between the markers, and the consumer owns the driver below them.
+**Ownership:** as in § GateGuard. bkit owns the advisory sentences and session helpers between the markers, and the consumer owns the driver below them.
 
 ### GateGuard
 

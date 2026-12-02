@@ -705,6 +705,14 @@ export const RETIRED_DRIVER_HASHES = {
     ".codex/hooks/bkit-guardrails.cjs": [
         "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
     ],
+    // 6.1.0-6.2.0: `PreToolUse`-only driver; misses `SessionStart` (`source: "compact"`) advice.
+    ".codex/hooks/bkit-rules.cjs": [
+        "bb7910c523cdcf2c0684a96c1ed2faf5b0bc840c8e0b0016e999a4a1f0784c18",
+    ],
+    // 6.1.0-6.2.0: startup-only driver; subscribes to neither 1.x `session.compacted` nor 2.x `session.compaction.ended`.
+    ".opencode/plugin/bkit-rules.js": [
+        "8eaea2dc56ebe2f651f793e9e7e56e57f51bacf70e9ba8930b604f6a97567466",
+    ],
 };
 const ANTIGRAVITY_DRIVER_FIX = {
     isStale: (driver) => driver.includes("hookSpecificOutput"),
@@ -727,6 +735,14 @@ const EDITED_DRIVER_FIXES = {
     ".codex/hooks/bkit-guardrails.cjs": {
         isStale: (driver) => !driver.includes('"hold"'),
         fix: 'does not handle the `hold` verdict, so Codex runs the first call of every ask-tier command (`git reset`, `git stash`, `git push`) instead of blocking it once. When `bkitGuardrails()` returns `{ verdict: "hold", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }` as for `deny`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+    },
+    ".codex/hooks/bkit-rules.cjs": {
+        isStale: (driver) => !driver.includes('"compact"') || !driver.includes('"SessionStart"'),
+        fix: 'does not handle `SessionStart` (`source === "compact"`), so Codex sessions miss the post-compaction `.agents/rules.md` re-read advisory. On `SessionStart`, emit `{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: payload.source === "compact" ? rulesCompactAdvice(payload.session_id) : rulesReadAdviceOnce(payload.session_id) } }`, or delete the file and re-run `bkit install --codex` to get bkit\'s driver.',
+    },
+    ".opencode/plugin/bkit-rules.js": {
+        isStale: (driver) => !driver.includes('"session.compacted"') || !driver.includes('"session.compaction.ended"'),
+        fix: 'does not subscribe to OpenCode 1.x `session.compacted` and 2.x `session.compaction.ended`, so compacted OpenCode sessions miss the post-compaction `.agents/rules.md` re-read advisory. Call `rearmRulesCompactAdvice(sessionID)` from `server().event` (`event.type === "session.compacted"`) and `ctx.event?.subscribe("session.compaction.ended", …)` in `setup(ctx)`, or delete the file and re-run `bkit install --opencode=<provider>` to get bkit\'s driver.',
     },
 };
 /** The text outside a file's single managed block, or null without exactly one block. */

@@ -3392,5 +3392,102 @@ function fingerprintNone(n) {
   return issueFp("none", n);
 }
 
+await test("counts post-compaction .agents/rules.md re-reads beside compactions", () => {
+  const mainTally = new Tally();
+  mainTally.at(T0);
+  mainTally.turn("m1", {
+    model: "claude-opus-5-5",
+    effort: "high",
+    usage: { input: 100, cacheWrite: 0, cacheRead: 0, output: 20 },
+    at: T0,
+  });
+  // Initial pre-compaction read does not count as a post-compaction re-read.
+  mainTally.toolUse("u1", "Read", { readPath: "/repo/.agents/rules.md" });
+
+  // First compaction followed by two reads before the next compaction counts once.
+  mainTally.compaction();
+  mainTally.toolUse("u2", "Read", { readPath: "/repo/.agents/rules.md" });
+  mainTally.toolUse("u3", "Bash", { shell: "cat .agents/rules.md" });
+
+  // Second compaction with no `.agents/rules.md` read leaves re-reads at 1.
+  mainTally.compaction();
+  mainTally.toolUse("u4", "Read", { readPath: "/repo/src/index.ts" });
+  mainTally.at(T0 + 60_000);
+
+  const mainCounts = mainTally.done();
+  assert.equal(mainCounts.compactions, 2);
+  assert.equal(mainCounts.compactionRulesRereads, 1);
+
+  const subTally = new Tally();
+  subTally.at(T0 + 10_000);
+  subTally.turn("s1", {
+    model: "claude-sonnet-5",
+    effort: "medium",
+    usage: { input: 50, cacheWrite: 0, cacheRead: 0, output: 10 },
+    at: T0 + 10_000,
+  });
+  subTally.compaction();
+  subTally.toolUse("su1", "Bash", { shell: "sed -n '1,120p' .agents/rules.md" });
+  subTally.at(T0 + 20_000);
+
+  const subCounts = subTally.done();
+  assert.equal(subCounts.compactions, 1);
+  assert.equal(subCounts.compactionRulesRereads, 1);
+
+  const row = chatRow(
+    "claude-code",
+    "s-compact-reread",
+    mainCounts,
+    [{ agentType: "bkit-build-code", counts: subCounts }],
+    { slug: "acme/widget", root: null },
+    [],
+    { files: 1, bytes: 100, settled: true },
+  );
+
+  assert.equal(row.usage.main.compactions, 2);
+  assert.equal(row.usage.main.compactionRulesRereads, 1);
+  assert.equal(row.agents.byAgent["bkit-build-code"].usage.compactions, 1);
+  assert.equal(row.agents.byAgent["bkit-build-code"].usage.compactionRulesRereads, 1);
+  assert.equal(row.usage.total.compactions, 3);
+  assert.equal(row.usage.total.compactionRulesRereads, 2);
+  assert.deepEqual(validateTotals(row), { ok: true });
+
+  const bad = structuredClone(row);
+  bad.usage.total.compactionRulesRereads = 3;
+  const badCheck = validateTotals(bad);
+  assert.equal(badCheck.ok, false);
+  assert.match(badCheck.reason, /usage\.total\.compactionRulesRereads/);
+});
+
+await test("ignores non-read shell commands mentioning .agents/rules.md after compaction", () => {
+  const tally = new Tally();
+  tally.at(T0);
+  tally.turn("m1", {
+    model: "claude-opus-5-5",
+    effort: "high",
+    usage: { input: 100, cacheWrite: 0, cacheRead: 0, output: 20 },
+    at: T0,
+  });
+
+  tally.compaction();
+  tally.toolUse("u1", "Bash", { shell: "git status .agents/rules.md" });
+  tally.toolUse("u2", "Bash", { shell: "git diff .agents/rules.md" });
+  tally.toolUse("u3", "Bash", { shell: "ls -la .agents/rules.md" });
+  tally.toolUse("u4", "Bash", { shell: "sed -i 's/a/b/' .agents/rules.md" });
+  tally.toolUse("u5", "Bash", { shell: 'echo ".agents/rules.md"' });
+  tally.at(T0 + 30_000);
+
+  assert.equal(tally.done().compactions, 1);
+  assert.equal(tally.done().compactionRulesRereads, 0);
+
+  tally.compaction();
+  tally.toolUse("u6", "Bash", { shell: "cat .agents/rules.md" });
+  tally.at(T0 + 60_000);
+
+  const finalCounts = tally.done();
+  assert.equal(finalCounts.compactions, 2);
+  assert.equal(finalCounts.compactionRulesRereads, 1);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 endRoot();

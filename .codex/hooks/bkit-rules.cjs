@@ -1,29 +1,31 @@
 #!/usr/bin/env node
-// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Codex CLI).
+// bkit-rules.cjs — bkit rules-read advisory SessionStart + PreToolUse hook (Codex CLI).
 //
 // Codex's hook contract is the same family as Claude Code's — same stdin envelope
-// (`tool_name`, `tool_input`, `session_id`, `cwd`), same stdout shape
-// (`hookSpecificOutput` with `additionalContext`). bkit generates the advisory text and
-// its once-per-session helper into it at install (bkit's
-// `core/hooks/session-rules-advisory.js`), the same source as the opencode and
-// Antigravity hooks.
+// (`hook_event_name`, `source`, `tool_name`, `tool_input`, `session_id`, `cwd`), same stdout
+// shape (`hookSpecificOutput` with `additionalContext`). bkit generates the startup and
+// post-compaction advisory sentences and session helpers into it at install (bkit's
+// `core/hooks/session-rules-advisory.js`), the same source as the OpenCode and Antigravity
+// hooks.
 //
-// Codex has no session-start event, so the advisory rides the FIRST tool call instead:
-// the hook writes it as `additionalContext` once per session, and every later call writes
-// nothing. `additionalContext` is advisory only — no call is ever blocked.
+// `SessionStart` emits the startup advisory once per session and emits the post-compaction
+// re-read advisory whenever `source === "compact"`. `PreToolUse` stays wired as a fallback
+// so a session whose first event is a tool call still receives the startup advisory once.
+// `additionalContext` is advisory only — no call is ever blocked.
 //
-// REGISTRATION: `.codex/hooks.json`, two single-value `PreToolUse` groups — `apply_patch`
-// and `Bash`, the shape every shipped Codex matcher uses (alternation is not verified on
-// that host). Codex loads project-local hooks only once the project `.codex/` layer is
-// TRUSTED — until then this does not run. See .bkit/providers.md § GateGuard.
+// REGISTRATION: `.codex/hooks.json`, `SessionStart` plus two single-value `PreToolUse` groups
+// (`apply_patch` and `Bash`), the shape every shipped Codex matcher uses (alternation is not
+// verified on that host). Codex loads project-local hooks only once the project `.codex/`
+// layer is TRUSTED — until then this does not run. See .bkit/providers.md § Rules-read advisory.
 //
 // CONTRACT — do not regress:
 //   - ADVISORY ONLY: emits `additionalContext`, never a permission decision.
 //   - FAIL OPEN: one top-level catch swallows every error and exits 0.
-//   - ONCE PER SESSION: dedup is by `session_id`, state in the OS temp dir, GC'd after
-//     24h. Codex reports the parent's session_id inside a subagent and no agent id, so a
-//     subagent can miss an advisory its parent already consumed — the same limit
-//     GateGuard records. A payload carrying no session id falls back to one shared bucket.
+//   - ONCE PER SESSION + COMPACTION: startup dedup is by `session_id`, state in the OS temp
+//     dir, GC'd after 24h; `SessionStart` with `source === "compact"` emits the compact
+//     advisory on each compaction. Codex reports the parent's session_id inside a subagent
+//     and no agent id, so a subagent can miss a startup advisory its parent already consumed.
+//     A payload carrying no session id falls back to one shared bucket.
 //
 // OWNERSHIP: everything between the markers is bkit-managed and overwritten on every
 // `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.
@@ -38,15 +40,18 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-// --- Rules-read advisory: the one first-tool-call nudge (bkit renders it from this one
-// source into every host hook whose host has no session-start event: opencode, Codex,
-// Antigravity). Advisory only: it names `.agents/rules.md` and no other file, never blocks
-// and never throws. Needs `fs`, `os` and `path` in scope; the host's own code above
-// declares them. Plain declarations only — no `export` and no `import`: renderParts copies
-// these bytes into each host template, so either would make the rendered CJS hook invalid.
+// --- Rules-read advisory: the startup and post-compaction `.agents/rules.md` nudges (bkit
+// renders them from this one source into Codex, Antigravity and OpenCode `bkit-rules.*`).
+// Advisory only: names `.agents/rules.md` and no other file, never blocks and never throws.
+// Needs `fs`, `os` and `path` in scope; the host's own code above declares them. Plain
+// declarations only — no `export` and no `import`: renderParts copies these bytes into each
+// host template, so either would make the rendered CJS hook invalid.
 
 const RULES_READ_ADVISORY =
   "[bkit] Required reading before any other action: read `.agents/rules.md` and follow every rule in it.";
+
+const RULES_COMPACT_ADVISORY =
+  "[bkit] Your context was just summarised, so your earlier read of `.agents/rules.md` is gone. Read it again now, before your next action, and follow every rule in it.";
 
 /**
  * The OS-temp dir holding one state file per session the advisory already reached. Per
@@ -60,6 +65,12 @@ function rulesAdvisoryStateDir() {
 /** State files this process could not write, standing in for them for the process's life. */
 const rulesAdvisedInProcess = new Set();
 
+/** Sessions with a re-armed post-compaction nudge when the temp dir cannot be written. */
+const rulesCompactPendingInProcess = new Set();
+
+/** Unwritable on-disk `"compactPending":true` files already spent in this process. */
+const rulesCompactConsumedInProcess = new Set();
+
 /** One state file per session id; a payload with no id falls back to one shared bucket. */
 function rulesAdvisoryFile(sessionId) {
   const safe =
@@ -67,33 +78,171 @@ function rulesAdvisoryFile(sessionId) {
   return path.join(rulesAdvisoryStateDir(), `${safe || "no-session"}.json`);
 }
 
-/** Opportunistic TTL: drops state files older than 24h. */
-function rulesAdvisoryGc() {
+function isTrustedRulesStateDir(st) {
+  if (!st || !st.isDirectory() || st.isSymbolicLink()) return false;
+  if (typeof process.getuid === "function") {
+    if (st.uid !== process.getuid()) return false;
+    if ((st.mode & 0o022) !== 0) return false;
+  }
+  return true;
+}
+
+/** Tighten a legacy group-writable (`0o775` under `umask 0002`) uid-owned state dir to `0o700`. */
+function tightenLegacyRulesStateDir(dir, st) {
+  if (!st || !st.isDirectory() || st.isSymbolicLink()) return st;
+  if (
+    typeof process.getuid === "function" &&
+    st.uid === process.getuid() &&
+    (st.mode & 0o022) === 0o020
+  ) {
+    fs.chmodSync(dir, 0o700);
+    return fs.lstatSync(dir, { throwIfNoEntry: false });
+  }
+  return st;
+}
+
+function ensureTrustedRulesStateDir() {
   const dir = rulesAdvisoryStateDir();
-  if (!fs.existsSync(dir)) return;
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  for (const name of fs.readdirSync(dir)) {
-    const file = path.join(dir, name);
-    const stat = fs.statSync(file, { throwIfNoEntry: false });
-    if (stat && stat.mtimeMs < cutoff) fs.rmSync(file, { force: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = tightenLegacyRulesStateDir(dir, fs.lstatSync(dir, { throwIfNoEntry: false }));
+  if (!isTrustedRulesStateDir(st)) {
+    throw new Error("Untrusted rules advisory state dir");
+  }
+  return dir;
+}
+
+function readRulesStateFile(file) {
+  const dir = rulesAdvisoryStateDir();
+  const rawStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!rawStat) return null;
+  const dirStat = tightenLegacyRulesStateDir(dir, rawStat);
+  if (!isTrustedRulesStateDir(dirStat)) throw new Error("Untrusted rules advisory state dir");
+  const flags =
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
+  let fd;
+  try {
+    fd = fs.openSync(file, flags);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    throw err;
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error("Non-regular rules advisory state file");
+    const buf = Buffer.allocUnsafe(4096);
+    const bytes = fs.readSync(fd, buf, 0, 4096, 0);
+    return buf.toString("utf-8", 0, bytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function writeRulesStateFile(file, payload) {
+  ensureTrustedRulesStateDir();
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_CREAT |
+    fs.constants.O_TRUNC |
+    (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(file, flags, 0o600);
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error("Non-regular rules advisory state file");
+    fs.writeSync(fd, Buffer.from(JSON.stringify(payload), "utf-8"));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Opportunistic TTL: drops regular state files older than 24h inside a trusted state dir. */
+function rulesAdvisoryGc() {
+  try {
+    const dir = rulesAdvisoryStateDir();
+    if (!isTrustedRulesStateDir(fs.lstatSync(dir, { throwIfNoEntry: false }))) return;
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (stat && stat.isFile() && !stat.isSymbolicLink() && stat.mtimeMs < cutoff) {
+        fs.unlinkSync(file);
+      }
+    }
+  } catch {
+    // Opportunistic GC never blocks or throws.
   }
 }
 
 /**
- * The advisory the first time `sessionId` is seen, null after. State lives in the OS temp
- * dir — never in the consumer repo — and is GC'd after 24h. Fail-open: a state-file error
- * returns the advisory instead of throwing, so the nudge is never lost to a bad state, and
- * the process remembers it, so a long-lived host (opencode) does not repeat it every call.
+ * Emit the post-compaction advisory immediately (Codex `SessionStart` `source === "compact"`)
+ * while marking `sessionId` startup-advised so a later `PreToolUse` does not emit startup text.
+ */
+function rulesCompactAdvice(sessionId) {
+  const file = rulesAdvisoryFile(sessionId);
+  rulesCompactPendingInProcess.delete(file);
+  rulesCompactConsumedInProcess.add(file);
+  rulesAdvisedInProcess.add(file);
+  try {
+    writeRulesStateFile(file, { at: Date.now() });
+    rulesCompactConsumedInProcess.delete(file);
+    rulesAdvisoryGc();
+  } catch {
+    rulesAdvisedInProcess.add(file);
+  }
+  return RULES_COMPACT_ADVISORY;
+}
+
+/**
+ * Re-arm `sessionId` after a host compaction event (OpenCode 1.x `session.compacted` or 2.x
+ * `session.compaction.ended`) so the next deliverable `rulesReadAdviceOnce()` call returns
+ * `RULES_COMPACT_ADVISORY` once.
+ */
+function rearmRulesCompactAdvice(sessionId) {
+  const file = rulesAdvisoryFile(sessionId);
+  rulesAdvisedInProcess.add(file);
+  rulesCompactConsumedInProcess.delete(file);
+  try {
+    writeRulesStateFile(file, { at: Date.now(), compactPending: true });
+    rulesCompactPendingInProcess.delete(file);
+    rulesAdvisoryGc();
+  } catch {
+    rulesCompactPendingInProcess.add(file);
+  }
+}
+
+/**
+ * The startup advisory the first time `sessionId` is seen, `RULES_COMPACT_ADVISORY` once after
+ * `rearmRulesCompactAdvice(sessionId)`, and null otherwise. State lives in the OS temp dir —
+ * never in the consumer repo — and is GC'd after 24h. Fail-open: a state-file error falls back
+ * to in-process sets instead of throwing.
  */
 function rulesReadAdviceOnce(sessionId) {
   const file = rulesAdvisoryFile(sessionId);
+  let pendingCompact = rulesCompactPendingInProcess.has(file);
   try {
-    if (fs.existsSync(file)) return null;
-    fs.mkdirSync(rulesAdvisoryStateDir(), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ at: Date.now() }), "utf-8");
+    const raw = readRulesStateFile(file);
+    if (raw !== null) {
+      rulesAdvisedInProcess.add(file);
+      const onDiskPending =
+        !rulesCompactConsumedInProcess.has(file) && raw.includes('"compactPending":true');
+      pendingCompact = pendingCompact || onDiskPending;
+      if (!pendingCompact) return null;
+      writeRulesStateFile(file, { at: Date.now() });
+      rulesCompactPendingInProcess.delete(file);
+      rulesCompactConsumedInProcess.delete(file);
+      rulesAdvisoryGc();
+      return RULES_COMPACT_ADVISORY;
+    }
+    writeRulesStateFile(file, { at: Date.now() });
+    rulesAdvisedInProcess.add(file);
+    rulesCompactConsumedInProcess.delete(file);
+    const rearmed = rulesCompactPendingInProcess.delete(file);
     rulesAdvisoryGc();
-    return RULES_READ_ADVISORY;
+    return rearmed ? RULES_COMPACT_ADVISORY : RULES_READ_ADVISORY;
   } catch {
+    if (pendingCompact) {
+      rulesCompactPendingInProcess.delete(file);
+      rulesCompactConsumedInProcess.add(file);
+      rulesAdvisedInProcess.add(file);
+      return RULES_COMPACT_ADVISORY;
+    }
     if (rulesAdvisedInProcess.has(file)) return null;
     rulesAdvisedInProcess.add(file);
     return RULES_READ_ADVISORY;
@@ -109,8 +258,18 @@ function emit(payload) {
 try {
   const raw = fs.readFileSync(0, "utf-8");
   if (raw.trim()) {
-    const advisory = rulesReadAdviceOnce(JSON.parse(raw).session_id);
-    if (advisory) emit({ hookEventName: "PreToolUse", additionalContext: advisory });
+    const payload = JSON.parse(raw);
+    const eventName = payload?.hook_event_name || payload?.hookEventName;
+    if (eventName === "SessionStart") {
+      const advisory =
+        payload?.source === "compact"
+          ? rulesCompactAdvice(payload?.session_id)
+          : rulesReadAdviceOnce(payload?.session_id);
+      if (advisory) emit({ hookEventName: "SessionStart", additionalContext: advisory });
+    } else {
+      const advisory = rulesReadAdviceOnce(payload?.session_id);
+      if (advisory) emit({ hookEventName: "PreToolUse", additionalContext: advisory });
+    }
   }
 } catch {
   process.exitCode = 0; // fail open — never block, never error out

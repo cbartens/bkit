@@ -633,6 +633,8 @@ export const AGENT_CONTEXT_CAP = 160_000;
 export interface ContextBlock {
   host: "claude-code" | "antigravity";
   byAgent: Record<string, { peak: number; runs: number }>;
+  compactions?: number;
+  compactionRulesRereads?: number;
 }
 
 export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held"]);
@@ -666,6 +668,9 @@ export interface OutcomePayload {
   };
   plan?: PlanBlock | StoredPlanBlock;
   build?: BuildBlock;
+  /** Optional run-level compaction and post-compaction `.agents/rules.md` re-read counts. */
+  compactions?: number;
+  compactionRulesRereads?: number;
   /** Absent when the host keeps no transcript bkit can tie to the run. */
   context?: ContextBlock;
   ship?: { coverage?: { unit?: CoverageStats; integration?: CoverageStats; e2e?: CoverageStats } };
@@ -1097,12 +1102,13 @@ function oldChat(r: Obj): Obj {
         turns: n === 1 ? numOr(a["turns"], null) : null,
         contextPeak: p,
       })),
-      usage: {
+      usage: defined({
         turns: numOr(a["turns"]),
         tokens: oldTokens(a),
         context: { peak: numOr(a["ctxPeakMax"], Math.max(0, ...peaks)) },
         compactions: numOr(a["compactions"]),
-      },
+        compactionRulesRereads: a["compactionRulesRereads"],
+      }),
       mix: oldMix(a["mix"]),
     });
   }
@@ -1180,12 +1186,14 @@ function oldChat(r: Obj): Obj {
             : oldTokens(tokens),
         context: { start: numOr(tokens["ctxStart"]), peak: numOr(tokens["ctxPeak"]) },
         compactions: numOr(r["compactions"]),
+        ...defined({ compactionRulesRereads: r["compactionRulesRereads"] }),
       },
       main: defined({
         turns: numOr(m["turns"]),
         tokens: oldTokens(m),
         context: { peak: numOr(m["ctxPeak"]) },
         compactions: numOr(m["compactions"]),
+        compactionRulesRereads: m["compactionRulesRereads"],
         mix: oldMix(m["mix"]),
       }),
       byModel,
@@ -1497,6 +1505,23 @@ export function totalsProblem(row: Obj): string | undefined {
         ),
       );
     }
+    if (
+      isObj(total) &&
+      (total["compactionRulesRereads"] !== undefined ||
+        field(usage, "main", "compactionRulesRereads") !== undefined ||
+        byAgent.some((a) => field(a, "usage", "compactionRulesRereads") !== undefined))
+    ) {
+      checks.push(() =>
+        eq(
+          "usage.total.compactionRulesRereads",
+          total["compactionRulesRereads"],
+          sumOf([
+            field(usage, "main", "compactionRulesRereads"),
+            ...byAgent.map((a) => field(a, "usage", "compactionRulesRereads")),
+          ]),
+        ),
+      );
+    }
     const peak = field(total, "context", "peak");
     if (typeof peak === "number") {
       const peaks = [
@@ -1560,6 +1585,32 @@ export interface ValidationResult {
 // ---------------------------------------------------------------------------
 // Validate — reject malformed + unknown kind before write
 // ---------------------------------------------------------------------------
+
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+
+export function compactionBoundsProblem(
+  label: string,
+  obj: Record<string, unknown>,
+): string | undefined {
+  const comp = obj["compactions"];
+  const rereads = obj["compactionRulesRereads"];
+  if (comp !== undefined && !isNonNegInt(comp)) {
+    return `${label}.compactions must be a non-negative integer`;
+  }
+  if (rereads === undefined) return undefined;
+  if (!isNonNegInt(rereads)) {
+    return `${label}.compactionRulesRereads must be a non-negative integer`;
+  }
+  if (comp === undefined) {
+    return `${label}.compactionRulesRereads requires ${label}.compactions`;
+  }
+  if (rereads > comp) {
+    return `${label}.compactionRulesRereads (${rereads}) cannot exceed ${label}.compactions (${comp})`;
+  }
+  return undefined;
+}
 
 export function validate(event: unknown): ValidationResult {
   if (!event || typeof event !== "object") {
@@ -1829,7 +1880,11 @@ export function validate(event: unknown): ValidationResult {
           };
         }
       }
+      const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
+      if (ctxCompProblem !== undefined) return { ok: false, reason: ctxCompProblem };
     }
+    const outcomeCompProblem = compactionBoundsProblem("outcome", e);
+    if (outcomeCompProblem !== undefined) return { ok: false, reason: outcomeCompProblem };
     const cov = field(e["ship"], "coverage");
     if (cov !== undefined) {
       if (!isObj(cov)) return { ok: false, reason: "outcome ship.coverage must be an object" };
@@ -1864,6 +1919,49 @@ export function validate(event: unknown): ValidationResult {
         ok: false,
         reason: "chat row needs run.parentShas and issue.all arrays (the join keys)",
       };
+    }
+    const chatUsage = e["usage"];
+    if (isObj(chatUsage)) {
+      for (const part of ["total", "main"] as const) {
+        const block = chatUsage[part];
+        if (isObj(block)) {
+          const prob = compactionBoundsProblem(`usage.${part}`, block);
+          if (prob !== undefined) return { ok: false, reason: prob };
+        }
+      }
+      const byRun = chatUsage["byRun"];
+      if (byRun !== undefined && byRun !== null) {
+        if (!Array.isArray(byRun) && !isObj(byRun)) {
+          return { ok: false, reason: "usage.byRun must be an object, array, or null" };
+        }
+        const entries: [string, unknown][] = Array.isArray(byRun)
+          ? byRun.map((block, i) => [`usage.byRun[${i}]`, block])
+          : Object.entries(byRun).map(([k, entry]) => [`usage.byRun.${k}`, entry]);
+        for (const [label, entry] of entries) {
+          if (!isObj(entry)) return { ok: false, reason: `${label} must be an object` };
+          const prob = compactionBoundsProblem(label, entry);
+          if (prob !== undefined) return { ok: false, reason: prob };
+          for (const sub of ["main", "agents"] as const) {
+            const subBlock = entry[sub];
+            if (subBlock === undefined) continue;
+            if (!isObj(subBlock)) {
+              return { ok: false, reason: `${label}.${sub} must be an object` };
+            }
+            const subProb = compactionBoundsProblem(`${label}.${sub}`, subBlock);
+            if (subProb !== undefined) return { ok: false, reason: subProb };
+          }
+        }
+      }
+    }
+    const chatByAgent = field(e, "agents", "byAgent");
+    if (isObj(chatByAgent)) {
+      for (const [name, a] of Object.entries(chatByAgent)) {
+        const agentUsage = field(a, "usage");
+        if (isObj(agentUsage)) {
+          const prob = compactionBoundsProblem(`agents.byAgent.${name}.usage`, agentUsage);
+          if (prob !== undefined) return { ok: false, reason: prob };
+        }
+      }
     }
   }
   if (kind === "run") {
