@@ -4,3 +4,6 @@ blockExoticSubdeps: true
 strictDepBuilds: true
 onlyBuiltDependencies:
   - esbuild
+minimumReleaseAgeExclude:
+  # Renovate security update: cross-spawn@7.1.0
+  - cross-spawn@7.1.0
