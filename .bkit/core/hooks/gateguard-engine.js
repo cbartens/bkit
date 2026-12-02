@@ -408,8 +408,8 @@ function adviceCommand(command) {
 }
 
 // The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its ask and secret
-// tiers ran without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
+// apart from the host name in the deny line and the Codex-only line that its secret tier ran without a
+// prompt (its ask tier is held once, with the shared retry line). `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
 // `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
 // host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
 // blocks in the text, which the caller acknowledges (`acknowledgeSelected`) once its route
@@ -426,7 +426,7 @@ function composeAdvice(v, host, budget, call = {}) {
       return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
     case "ask":
       return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). It is on the PROHIBITED list in every bkit workflow.${noPrompt}\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
+        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
         selected: [],
       };
     case "secret":

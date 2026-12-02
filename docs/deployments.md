@@ -590,7 +590,7 @@ The full pre-push gate checks the same static, unit and integration tiers as CI.
 **CI-suppressor HEAD guard (pre-push, before gates):** it applies on a branch other than `dev` / `main` whose HEAD carries a skip-CI token (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`), which `bkit ci skip-token` reports with exit 0. The hook then probes `gh pr list --head <branch> --state open`. First match wins:
 
 - **If** a PR is open **and** `bkit ci bookkeeping-push --from=<remote head>` exits 0 → allowed. `<remote head>` is the SHA git hands the hook on stdin. Exit 0 means every file changed since that head is on ship's `--scope=pr` allow-list (§ No CI run for ship's own docs commit), so the PR's checks at the remote head still cover the code.
-- **If** a PR is open → blocked, because the PR's checks would stay green without testing the pushed code. This covers any other file, a rewritten head and no remote head. Add a clean trigger commit and push again.
+- **If** a PR is open → blocked, because the PR's checks would stay green without testing the pushed code. This covers any other file, a rewritten head and no remote head. Add a clean trigger commit and push it with `bkit branches push`.
 - **If** no PR is open → allowed. Workflows push `[skip ci]` heads for mid-loop status and the abort handover.
 - **If** `gh` is unavailable → warn and allow. This is the manual-push backstop, and the workflows' CI-Dispatch Gate covers the close push.
 - **If** the lookup returned a full page (1000 open PRs share the head branch name, none from this repo) → blocked, because an open PR cannot be ruled out.

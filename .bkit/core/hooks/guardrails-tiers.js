@@ -13,7 +13,7 @@ function gitAskRule(g) {
   }
   switch (g.sub) {
     case "reset":
-      return g.long.has("--hard") ? "git reset --hard" : null;
+      return g.long.has("--hard") ? "git reset --hard" : "git reset";
     case "clean":
       return g.short.has("n") || g.long.has("--dry-run") ? null : "git clean";
     case "checkout":
@@ -26,7 +26,9 @@ function gitAskRule(g) {
         : null;
     }
     case "stash":
-      return g.args[0] === "drop" || g.args[0] === "clear" ? `git stash ${g.args[0]}` : null;
+      return "git stash";
+    case "push":
+      return "git push";
     case "rebase":
       return g.short.has("i") || g.long.has("--interactive") ? "git rebase -i" : null;
     case "filter-branch":

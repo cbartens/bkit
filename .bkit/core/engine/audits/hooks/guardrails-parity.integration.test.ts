@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeNetworkAllowlist } from "../../install/network-allowlist";
 import { readTemplate } from "../../render/parts";
 
@@ -118,6 +118,7 @@ function normalize(text: string): string {
       /\nIt runs without confirmation, because Codex cannot prompt for one\. Tell the user that you ran it\./,
       "",
     )
+    .replace(AG_RETRY_SUFFIX, "")
     .replace(/\b(?:Codex|Cursor|Antigravity)\b/g, "HOST");
 }
 
@@ -307,10 +308,17 @@ async function verdictByHost(command: string): Promise<Hosts> {
     cwd: GENERATED,
     session_id: session,
   }));
-  const codex = codexOut
-    ? (JSON.parse(codexOut) as { hookSpecificOutput?: { permissionDecision?: string } })
-        .hookSpecificOutput?.permissionDecision
+  const codexHso = codexOut
+    ? (
+        JSON.parse(codexOut) as {
+          hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+        }
+      ).hookSpecificOutput
     : undefined;
+  // A first-call hold is a deny that ends on the retry line; the deny tier never does.
+  const codex = /Repeat the same call to proceed/.test(codexHso?.permissionDecisionReason ?? "")
+    ? "ask"
+    : codexHso?.permissionDecision;
   const cursor = (
     JSON.parse(
       spawnHook(CURSOR, (session) => ({
@@ -352,9 +360,10 @@ const ALL = (verdict: Verdict): Hosts => ({
 
 describe("guardrails verdict parity — all five hosts", () => {
   it("all five installed hooks give one verdict for the same command table", async () => {
-    // Claude Code and OpenCode refuse the deny tier only; Codex cannot prompt, so an ask
-    // runs there with advice; Codex alone refuses `bkit tests jump`.
-    const prompted: Hosts = { ...ALL("allow"), cursor: "ask", antigravity: "ask" };
+    // Claude Code and OpenCode refuse the deny tier only; their permission tables ask, not
+    // their hooks. Codex cannot prompt, so an ask holds the first call; Codex alone refuses
+    // `bkit tests jump`.
+    const prompted: Hosts = { ...ALL("allow"), cursor: "ask", antigravity: "ask", codex: "ask" };
     const table: [string, Hosts][] = [
       ["git push --force origin dev", ALL("deny")],
       [ENV_FORCE_PUSH, ALL("deny")],
@@ -381,8 +390,8 @@ describe("guardrails verdict parity — all five hosts", () => {
       ["rm -rf /.", ALL("deny")],
       ["chmod -R 0777 /", ALL("deny")],
       ["chmod -R a+rwx /", ALL("deny")],
-      ["git push --force-with-lease origin feat/x", ALL("allow")],
-      ["git push origin dev", ALL("allow")],
+      ["git push --force-with-lease origin feat/x", prompted],
+      ["git push origin dev", prompted],
       ['echo "git push -f"', ALL("allow")],
       ['grep -r "rm -rf /" docs', ALL("allow")],
       ["rm -rf ~/projects/x", ALL("allow")],
@@ -407,6 +416,11 @@ describe("guardrails verdict parity — all five hosts", () => {
         verdicts: expected,
       });
     }
+  });
+
+  it("env-wrapped git --attr-source force-push stays denied on all five hooks", async () => {
+    const command = "env -u FOO git --attr-source HEAD push --force origin dev";
+    expect(await verdictByHost(command)).toEqual(ALL("deny"));
   });
 });
 
@@ -507,6 +521,168 @@ describe("private-key shell reads — Codex denies a content read, Cursor and An
       });
     },
   );
+});
+
+/** One Codex hook call that shares `stateDir` (the retry store) with the calls before it. */
+function codexCall(
+  stateDir: string,
+  session: string,
+  command: string,
+): { decision?: string; reason?: string; context?: string; raw: string } {
+  const res = spawnSync("node", [CODEX], {
+    cwd: GENERATED,
+    env: { ...process.env, TMPDIR: stateDir, TMP: stateDir, TEMP: stateDir },
+    input: JSON.stringify({
+      tool_name: "Bash",
+      tool_input: { command },
+      cwd: GENERATED,
+      session_id: session,
+    }),
+    encoding: "utf-8",
+    timeout: 20_000,
+  });
+  const raw = res.stdout.trim();
+  const hso = raw
+    ? (
+        JSON.parse(raw) as {
+          hookSpecificOutput: {
+            permissionDecision?: string;
+            permissionDecisionReason?: string;
+            additionalContext?: string;
+          };
+        }
+      ).hookSpecificOutput
+    : {};
+  return {
+    decision: hso.permissionDecision,
+    reason: hso.permissionDecisionReason,
+    context: hso.additionalContext,
+    raw,
+  };
+}
+
+describe("guardrails ask tier on Codex — held once, then the identical retry passes", () => {
+  let stateDir: string;
+  let session: string;
+  beforeEach(() => {
+    runs += 1;
+    session = `gr-parity-hold-${process.pid}-${runs}`;
+    stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-hold-"));
+  });
+  afterEach(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+
+  it("the ask advice names the rules section and no PROHIBITED list on Codex, Cursor and Antigravity", () => {
+    for (const command of ["git reset --hard", "git stash list", "git push origin dev"]) {
+      const text = adviceByHost(command);
+      for (const [host, advice] of Object.entries(text)) {
+        expect({ command, host, named: advice.includes("Git, CI & Merges") }).toEqual({
+          command,
+          host,
+          named: true,
+        });
+        expect(advice, `${host} still names the retired list for ${command}`).not.toContain(
+          "PROHIBITED list",
+        );
+        expect(advice).toContain(".agents/rules.md");
+      }
+    }
+  });
+
+  it("the Codex hook holds an ask-tier command once with the advice and lets the identical retry pass", () => {
+    const first = codexCall(stateDir, session, "git reset --hard HEAD~1");
+    expect(first.decision).toBe("deny");
+    expect(first.context).toBeUndefined();
+    expect(first.reason).toContain("Git, CI & Merges");
+    expect(first.reason).toContain("(git reset --hard)");
+    expect(first.reason).toContain("Repeat the same call to proceed.");
+    // The identical retry: no output at all, so Codex runs the command.
+    expect(codexCall(stateDir, session, "git reset --hard HEAD~1").raw).toBe("");
+    // The retry used up the hold: the same command asks again on the next call.
+    expect(codexCall(stateDir, session, "git reset --hard HEAD~1").decision).toBe("deny");
+    // A plain push is held the same way.
+    expect(codexCall(stateDir, session, "git push origin dev").decision).toBe("deny");
+    expect(codexCall(stateDir, session, "git push origin dev").raw).toBe("");
+  });
+
+  it("after a retry passes, a different ask-tier command is held again on Codex", () => {
+    expect(codexCall(stateDir, session, "git stash list").decision).toBe("deny");
+    expect(codexCall(stateDir, session, "git stash list").raw).toBe("");
+    const other = codexCall(stateDir, session, "git reset HEAD~1 --soft");
+    expect(other.decision).toBe("deny");
+    expect(other.reason).toContain("Repeat the same call to proceed.");
+    // A different command between the hold and the retry does not let the retry through.
+    expect(codexCall(stateDir, session, "git stash list").decision).toBe("deny");
+  });
+
+  it("the Codex hook still denies a force push on every call", () => {
+    for (const command of ["git push --force origin dev", "git push -f origin dev"]) {
+      for (let call = 0; call < 3; call += 1) {
+        const r = codexCall(stateDir, session, command);
+        expect({ command, call, decision: r.decision }).toEqual({
+          command,
+          call,
+          decision: "deny",
+        });
+        expect(r.reason).not.toContain("Repeat the same call to proceed.");
+      }
+    }
+  });
+
+  it("the Codex hook keeps an .env read advisory", () => {
+    for (let call = 0; call < 2; call += 1) {
+      const r = codexCall(stateDir, session, "cat .env");
+      expect({ call, decision: r.decision }).toEqual({ call, decision: undefined });
+      expect(r.context).toContain(".env");
+      expect(r.reason).toBeUndefined();
+    }
+  });
+
+  function codexCallIn(
+    cwd: string,
+    command: string,
+  ): { decision?: string; reason?: string; raw: string } {
+    const res = spawnSync("node", [CODEX], {
+      cwd,
+      env: { ...process.env, TMPDIR: stateDir, TMP: stateDir, TEMP: stateDir },
+      input: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command },
+        cwd,
+        session_id: session,
+      }),
+      encoding: "utf-8",
+      timeout: 20_000,
+    });
+    const raw = res.stdout.trim();
+    const env = JSON.parse(raw || "{}") as {
+      hookSpecificOutput?: {
+        permissionDecision?: string;
+        permissionDecisionReason?: string;
+      };
+    };
+    return {
+      decision: env.hookSpecificOutput?.permissionDecision,
+      reason: env.hookSpecificOutput?.permissionDecisionReason,
+      raw,
+    };
+  }
+
+  it("holding an ask-tier command in one cwd does not let the first call in another cwd pass on Codex", () => {
+    const dirA = path.join(stateDir, "repo-a");
+    const dirB = path.join(stateDir, "repo-b");
+    fs.mkdirSync(dirA, { recursive: true });
+    fs.mkdirSync(dirB, { recursive: true });
+
+    const firstA = codexCallIn(dirA, "git reset --hard");
+    expect(firstA.decision).toBe("deny");
+    expect(firstA.reason).toContain("Repeat the same call to proceed.");
+
+    const firstB = codexCallIn(dirB, "git reset --hard");
+    expect(firstB.decision).toBe("deny");
+    expect(firstB.reason).toContain("Repeat the same call to proceed.");
+
+    expect(codexCallIn(dirB, "git reset --hard").raw).toBe("");
+  });
 });
 
 type Classify = (command: string, host: string, ctx: unknown) => { tier: string } | null;

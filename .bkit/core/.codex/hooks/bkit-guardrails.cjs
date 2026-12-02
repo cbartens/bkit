@@ -7,11 +7,12 @@
 //
 // TWO THINGS DIFFER FROM THE CURSOR TWIN:
 //
-//   1. NO `ask`. Codex parses `permissionDecision: "ask"` but does not implement it —
+//   1. ASK IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not implement it —
 //      an attempt is recorded as an error and the tool call proceeds anyway. The ask
-//      tier is emitted as `additionalContext`: an advisory the model reads, the command
-//      still runs. The deny tier is a real block. Asserted in bkit's hook parity
-//      tests; see providers.md.
+//      tier is blocked once with the advice as the reason (verdict `hold`); the identical
+//      retry passes. The secret tier is `additionalContext`: an advisory the model reads,
+//      the command still runs. The deny tier is a real block on every call. Asserted in
+//      bkit's hook parity tests; see providers.md.
 //   2. ENVELOPE. Codex is the Claude-family hook contract (stdin `tool_name` /
 //      `tool_input`, stdout `hookSpecificOutput`), not Cursor's `beforeShellExecution`
 //      + `{ permission }` shape.
@@ -38,6 +39,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 // {{BKIT_PART gateguard-engine.js}}
 
@@ -47,6 +49,8 @@ const path = require("node:path");
 
 // {{BKIT_PART guardrails-tiers.js}}
 
+// {{BKIT_PART antigravity-hook.js}}
+
 /** Verdicts mirror the Cursor hook's tiers so the shared gate table reads identically. */
 function allow() {
   return { verdict: "allow" };
@@ -54,6 +58,10 @@ function allow() {
 
 function ask(reason) {
   return { verdict: "ask", reason };
+}
+
+function hold(reason) {
+  return { verdict: "hold", reason };
 }
 
 function deny(reason) {
@@ -70,8 +78,16 @@ function decideShell(cmd, ctx, session) {
   if (!v) return allow();
   const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, { command: c, ctx, session });
   acknowledgeSelected(advice.selected);
-  // Every tier but deny is advisory on this host (Codex cannot prompt).
-  return v.tier === "deny" ? deny(advice.text) : ask(advice.text);
+  if (v.tier === "deny") return deny(advice.text);
+  // Codex cannot prompt: the ask tier is held once (the identical retry in the same cwd
+  // passes); the secret and other advisory tiers are context the model reads while the
+  // command runs.
+  if (v.tier === "ask") {
+    const signature = JSON.stringify([v.tier, ctx && ctx.cwd ? ctx.cwd : "", c]);
+    const held = adviseOnceDelivery("codex-ask", session, signature, advice.text);
+    return held.delivered ? hold(held.decision.reason) : allow();
+  }
+  return ask(advice.text);
 }
 
 /**
@@ -114,14 +130,14 @@ try {
     const result = bkitGuardrails(JSON.parse(raw));
     if (result) {
       emit(
-        result.verdict === "deny"
+        result.verdict === "deny" || result.verdict === "hold"
           ? {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason: result.reason,
             }
-          : // `ask` is parsed-but-unimplemented on Codex; the ask tier is emitted as
-            // advisory context.
+          : // `ask` is parsed-but-unimplemented on Codex; the advisory tiers are emitted as
+            // context.
             { hookEventName: "PreToolUse", additionalContext: result.reason },
       );
     }

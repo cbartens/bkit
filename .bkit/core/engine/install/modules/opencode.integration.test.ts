@@ -489,7 +489,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(perm.task).toBe("allow");
     expect(typeof perm.bash).toBe("object");
     expect(perm.bash["git push --force*"]).toBe("deny");
-    expect(perm.bash["git push --force-with-lease*"]).toBe("allow");
+    expect(perm.bash["git push --force-with-lease*"]).toBe("ask");
     expect(perm.bash["rm -rf /*"]).toBe("deny");
     expect(perm.bash["chmod -R 777 /*"]).toBe("deny");
     expect(perm.bash["sudo *"]).toBe("ask");
@@ -524,12 +524,141 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     ]) {
       expect(perm.bash[cmd], `${cmd} must be gated 'ask'`).toBe("ask");
     }
-    // last-match-wins: the --force-with-lease allow MUST come after the --force deny,
+    // last-match-wins: the --force-with-lease ask MUST come after the --force deny,
     // else force-with-lease (which matches "git push --force*") would be denied.
     const keys = Object.keys(perm.bash);
     expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
       keys.indexOf("git push --force*"),
     );
+  });
+
+  /** opencode's rule: every glob is tried in key order and the LAST match decides. */
+  function lastMatch(table: Record<string, string>, command: string): string {
+    let verdict = "allow";
+    for (const [glob, v] of Object.entries(table)) {
+      const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+      if (re.test(command)) verdict = v;
+    }
+    return verdict;
+  }
+
+  const PUSH_VERDICTS = {
+    plain: "ask",
+    force: "deny",
+    forceShort: "deny",
+    forceAfterArgs: "deny",
+    lease: "ask",
+  };
+
+  function pushVerdicts(table: Record<string, string>): typeof PUSH_VERDICTS {
+    return {
+      plain: lastMatch(table, "git push origin dev"),
+      force: lastMatch(table, "git push --force origin dev"),
+      forceShort: lastMatch(table, "git push -f origin dev"),
+      forceAfterArgs: lastMatch(table, "git push origin dev --force"),
+      lease: lastMatch(table, "git push --force-with-lease origin dev"),
+    } as typeof PUSH_VERDICTS;
+  }
+
+  it("the rendered config ends on ask for a plain push, deny for a force push and ask for a lease push", () => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
+    expect(pushVerdicts(parsed.permission.bash)).toEqual(PUSH_VERDICTS);
+    const keys = Object.keys(parsed.permission.bash);
+    expect(keys.indexOf("git push --force-with-lease*")).toBe(keys.indexOf("git push -f*") + 1);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
+      keys.indexOf("git push --force *"),
+    );
+    expect(parsed.permission.bash["git push*"]).toBe("ask");
+    expect(keys.indexOf("git push*")).toBeLessThan(keys.indexOf("git push --force*"));
+  });
+
+  it("an old consumer config holding the lease allow value gives the same three verdicts after the merge", () => {
+    // The shape an install of the previous release wrote: the lease key held "allow",
+    // right after the force deny rows, with a consumer-only key after the template's keys.
+    const DST = path.join(".opencode", "opencode.json");
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({
+        permission: {
+          bash: {
+            "git push --force*": "deny",
+            "git push -f*": "deny",
+            "git push --force-with-lease*": "allow",
+            "git push --force *": "deny",
+            "git push * --force": "deny",
+            "my-own-tool*": "ask",
+          },
+        },
+      }),
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const bash = JSON.parse(fs.readFileSync(DST, "utf-8")).permission.bash as Record<
+      string,
+      string
+    >;
+    expect(bash["git push --force-with-lease*"]).toBe("ask");
+    expect(bash["my-own-tool*"]).toBe("ask");
+    expect(pushVerdicts(bash)).toEqual(PUSH_VERDICTS);
+    // The template's key order wins, keeping the lease row immediately after "git push -f*"
+    // and ahead of the anywhere-force deny rows so combined force flags stay denied.
+    const keys = Object.keys(bash);
+    expect(keys.indexOf("git push --force-with-lease*")).toBe(keys.indexOf("git push -f*") + 1);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
+      keys.indexOf("git push * --force"),
+    );
+  });
+
+  it("force-push flags combined with --force-with-lease stay denied in permission.bash", () => {
+    const combinedForceCommands = [
+      "git push --force-with-lease --force origin main",
+      "git push --force-with-lease -f origin main",
+      "git push --force-with-lease origin +main",
+      "git push --force-with-lease -vf origin main",
+      "git push --force-with-lease origin dev --force",
+    ];
+
+    const rendered = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
+    const renderedBash = rendered.permission.bash as Record<string, string>;
+    for (const cmd of combinedForceCommands) {
+      expect(lastMatch(renderedBash, cmd), `rendered: ${cmd}`).toBe("deny");
+    }
+
+    const DST = path.join(".opencode", "opencode.json");
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({
+        permission: {
+          bash: {
+            "git push --force*": "deny",
+            "git push -f*": "deny",
+            "git push --force-with-lease*": "allow",
+            "git push --force *": "deny",
+            "git push * --force": "deny",
+            "my-own-tool*": "ask",
+          },
+        },
+      }),
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8"));
+    const mergedBash = merged.permission.bash as Record<string, string>;
+    for (const cmd of combinedForceCommands) {
+      expect(lastMatch(mergedBash, cmd), `merged: ${cmd}`).toBe("deny");
+    }
   });
 
   // The other direction: the Claude side is never weaker than opencode.

@@ -40,10 +40,49 @@ function run(payload: unknown): {
 }
 
 describe("cursor guardrails.cjs — shell", () => {
-  it("denies git push --force (allows --force-with-lease)", () => {
+  it("denies git push --force (asks on --force-with-lease)", () => {
     expect(run({ command: "git push --force origin main" }).permission).toBe("deny");
     expect(run({ command: "git push -f origin main" }).permission).toBe("deny");
-    expect(run({ command: "git push --force-with-lease origin feat/x" }).permission).toBe("allow");
+    expect(run({ command: "git push --force-with-lease origin feat/x" }).permission).toBe("ask");
+  });
+
+  it("asks on git reset, git stash and git push, also after a global option or a wrapper, and allows a commit message naming push", () => {
+    for (const command of [
+      "git reset HEAD~1 --soft",
+      "git reset",
+      "git stash",
+      "git stash list",
+      "git stash show -p",
+      "git push origin dev",
+      "git push --force-with-lease origin feat/x",
+      "git -C ../other reset HEAD~1",
+      "git -C ../other stash list",
+      "git -C ../other push origin dev",
+      "git -c push.default=current push origin dev",
+      "timeout 30 git push origin dev",
+      "env -u FOO git stash pop",
+      "nice -n 5 git reset --mixed HEAD~1",
+      "cd repo && git push origin dev",
+      "bash -c 'git push origin dev'",
+    ]) {
+      expect({ command, permission: run({ command }).permission }).toEqual({
+        command,
+        permission: "ask",
+      });
+    }
+    for (const command of [
+      'git commit -m "docs: explain git push and git reset and git stash"',
+      'echo "git push origin dev"',
+      "git status",
+      "git log --oneline",
+    ]) {
+      expect({ command, permission: run({ command }).permission }).toEqual({
+        command,
+        permission: "allow",
+      });
+    }
+    // A force push keeps the deny tier ahead of the new ask case.
+    expect(run({ command: "git push --force origin dev" }).permission).toBe("deny");
   });
 
   it("denies rm -rf / and asks on git reset --hard", () => {
@@ -101,6 +140,9 @@ describe("cursor guardrails.cjs — shell", () => {
     ["git merge --no-verify feat", "--no-verify on any subcommand"],
     ["timeout 30 git reset --hard", "timeout duration"],
     ["nice -n 5 git clean -fdx", "wrapper option with an argument"],
+    ["git push --force-with-lease=feat:abc123 origin feat", "lease with an expected value"],
+    ["env -u FOO git push --force-with-lease origin feat/x", "wrapped lease push"],
+    ["git push origin dev", "plain push"],
   ])("asks on `%s` (%s)", (command) => {
     expect(run({ command }).permission).toBe("ask");
   });
@@ -111,20 +153,33 @@ describe("cursor guardrails.cjs — shell", () => {
     ['git commit -m "never use --no-verify"', "--no-verify inside the message"],
     ['echo "git reset --hard"', "a destructive command named, not run"],
     ["git checkout -b feat/x", "new branch"],
-    ["git push --force-with-lease=feat:abc123 origin feat", "lease with an expected value"],
     ["timeout 30 pnpm test", "wrapped harmless command"],
-    ["env -u FOO git push --force-with-lease origin feat/x", "wrapped lease push"],
     ["nice -n 5 git status", "wrapped read-only git"],
     ['echo "git push -f origin dev" | grep push', "echo piped into a non-shell"],
     ['echo "rm -rf /" | cat', "echo piped into cat"],
     ["find . -name '*.log' -exec rm {} \\;", "find -exec of a harmless command"],
-    ["git push origin dev", "plain push"],
     ['grep -r "rm -rf /" docs', "quoted pattern"],
     ["git commit -m \"$(cat <<'EOF'\nfix: no git push -f\nEOF\n)\"", "heredoc commit message"],
     ["git commit -F - <<'EOF'\nnever git push -f origin dev\nEOF", "data heredoc"],
     ["bash -c 'echo hi' -- 'git push -f origin dev'", "an argument after the script is not run"],
   ])("allows `%s` (%s)", (command) => {
     expect(run({ command }).permission).toBe("allow");
+  });
+
+  it("blocks force-push and asks on git reset, git stash and git push after space-separated --attr-source", () => {
+    expect(run({ command: "git --attr-source HEAD push --force origin dev" }).permission).toBe(
+      "deny",
+    );
+    for (const command of [
+      "git --attr-source HEAD push origin dev",
+      "git --attr-source HEAD reset --soft HEAD~1",
+      "git --attr-source HEAD stash list",
+    ]) {
+      expect({ command, permission: run({ command }).permission }).toEqual({
+        command,
+        permission: "ask",
+      });
+    }
   });
 });
 

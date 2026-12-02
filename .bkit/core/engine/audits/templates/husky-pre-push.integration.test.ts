@@ -11,6 +11,9 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 const UNWRAP_PUSH_GATE =
   'case "$*" in "-s bkit ci push-gate --gate="*) shift 4; set -- "${1#--gate=}" ;; esac';
 
+const hintLine = (stderr: string) =>
+  stderr.split("\n").find((l) => l.includes("Add a clean trigger commit and re-push")) ?? "";
+
 // ---------------------------------------------------------------------------
 // .husky/pre-push delete-only skip — runs the real hook with a stub `pnpm` on PATH
 // that records each gate call, feeding git's pre-push stdin shape.
@@ -357,6 +360,24 @@ describe(".husky/pre-push CI-suppressor guard", () => {
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("PR #7 is open");
       expect(r.gates).toBe("");
+    });
+
+    it(`${hook}: the open-PR block names bkit branches push, not a raw git push`, () => {
+      const r = pushWithHead(hook, "docs(1): status bkit [skip ci]");
+      expect(r.status).toBe(1);
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
+    });
+
+    it(`${hook}: the full-page PR lookup block names bkit branches push, not a raw git push`, () => {
+      fs.writeFileSync(path.join(tmp, "bin", "gh"), "#!/bin/sh\necho FULL\n", { mode: 0o755 });
+      const r = pushWithHead(hook, "docs(1): status bkit [skip ci]");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("1000 open PRs share this head branch name");
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
     });
 
     it(`${hook}: HEAD without a token → the gates run`, () => {
@@ -1209,6 +1230,16 @@ describe(".husky/pre-push min push", () => {
       expect(r.status).toBe(1);
       expect(r.stderr).toContain(`BLOCKED: ${head} carries a CI-suppressing token`);
       expect(r.calls).toEqual([]);
+    });
+
+    it(`${hook}: the dev-push block names bkit branches push, not a raw git push`, () => {
+      commitFiles({ "src/a.ts": "b\n" }, "feat(1): a");
+      const head = commitFiles(PLAN, "docs(1): status bkit [skip ci]");
+      const r = push(hook, head, "refs/heads/dev");
+      expect(r.status).toBe(1);
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
     });
 
     it(`${hook}: min push to dev under a [skip ci] head → allowed, light gate`, () => {

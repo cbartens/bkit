@@ -1,5 +1,6 @@
 // --- Antigravity hook contract: identical in bkit's three Antigravity hooks (bkit renders
-// it from one source). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
+// it from one source); the Codex guardrails hook also includes it for the hold-once functions
+// (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
 // above declares them.
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,

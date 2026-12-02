@@ -372,6 +372,12 @@ export function trackerEntryInSync(existing, owned) {
     return deepContains(mergeTrackerEntry(existing, owned), existing).ok;
 }
 export const RETIRED_SETTINGS_ENTRIES = [
+    // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push asks, and Claude evaluates ask before allow.
+    {
+        file: ".claude/settings.json",
+        path: "permissions.allow",
+        value: "Bash(git push --force-with-lease:*)",
+    },
     // v3.0.0-v5.4.0, dropped in v5.5.0.
     { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
     // v0.4.0-v2.2.3 (get_issue, list_issues, save_issue, list_comments, save_comment from v0.4.0;
@@ -695,6 +701,10 @@ export const RETIRED_DRIVER_HASHES = {
     ".claude/hooks/bkit-guardrails.cjs": [
         "dae41b58e61b055c816ef50f35a763949ec99d1c532dccab980c88d21f4c84f3",
     ],
+    // 6.2.0: turns every non-deny verdict into advisory context, so a `hold` verdict would run.
+    ".codex/hooks/bkit-guardrails.cjs": [
+        "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
+    ],
 };
 const ANTIGRAVITY_DRIVER_FIX = {
     isStale: (driver) => driver.includes("hookSpecificOutput"),
@@ -713,6 +723,10 @@ const EDITED_DRIVER_FIXES = {
         // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted".
         isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver),
         fix: 'never emits a `permissionDecision`, so Claude Code runs every command the managed block refuses. When `bkitGuardrails()` returns `{ verdict: "deny", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+    },
+    ".codex/hooks/bkit-guardrails.cjs": {
+        isStale: (driver) => !driver.includes('"hold"'),
+        fix: 'does not handle the `hold` verdict, so Codex runs the first call of every ask-tier command (`git reset`, `git stash`, `git push`) instead of blocking it once. When `bkitGuardrails()` returns `{ verdict: "hold", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }` as for `deny`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
     },
 };
 /** The text outside a file's single managed block, or null without exactly one block. */

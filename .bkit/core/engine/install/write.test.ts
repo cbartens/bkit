@@ -619,6 +619,73 @@ describe("writeTier2 — retired Claude Code guardrails driver (docs/migrations.
   });
 });
 
+describe("writeTier2 — retired Codex guardrails driver (docs/migrations.md)", () => {
+  const FIXTURE = path.resolve(
+    __dirname,
+    "../../../../tests/fixtures/codex-6.2.0/bkit-guardrails.cjs.txt",
+  );
+  const SRC = path.resolve(__dirname, "../../.codex/hooks/bkit-guardrails.cjs");
+  const OLD_TEST = 'result.verdict === "deny"';
+  const HOLD_TEST = 'result.verdict === "deny" || result.verdict === "hold"';
+
+  function seed(edit?: (old: string) => string): string {
+    const dst = path.join(tmpDir, ".codex", "hooks", "bkit-guardrails.cjs");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    const old = fs.readFileSync(FIXTURE, "utf-8");
+    fs.writeFileSync(dst, edit ? edit(old) : old, "utf-8");
+    return dst;
+  }
+
+  function outsideBlock(content: string): string {
+    return driverText(content, "slash-comment") ?? "";
+  }
+
+  function runWithWarnings(dst: string): { warned: string; ws: WriteSet } {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = makeWriteSet();
+    writeTier2(SRC, dst, TOKENS, "slash-comment", false, ws);
+    const warned = warn.mock.calls.flat().join("\n");
+    warn.mockRestore();
+    return { warned, ws };
+  }
+
+  it("an unedited 6.2.0 Codex driver is replaced by the whole new file, which denies a held command", () => {
+    const dst = seed();
+    expect(fs.readFileSync(dst, "utf-8")).not.toContain('"hold"');
+    const { warned, ws } = runWithWarnings(dst);
+    const result = fs.readFileSync(dst, "utf-8");
+    expect(result).toContain(HOLD_TEST);
+    expect(ws.writes).toEqual([{ path: dst, action: "write" }]);
+    expect(warned).toBe("");
+
+    const again = makeWriteSet();
+    writeTier2(SRC, dst, TOKENS, "slash-comment", false, again);
+    expect(again.writes).toEqual([]);
+  });
+
+  it("an edited Codex driver is kept and gets a printed fix", () => {
+    const dst = seed((old) => `${old}// consumer's own line\n`);
+    const before = outsideBlock(fs.readFileSync(dst, "utf-8"));
+    const { warned } = runWithWarnings(dst);
+    const result = fs.readFileSync(dst, "utf-8");
+    expect(outsideBlock(result)).toBe(before);
+    expect(result).toContain("// consumer's own line");
+    expect(warned).toContain(".codex/hooks/bkit-guardrails.cjs");
+    expect(warned).toContain("hold");
+    expect(warned).toContain('permissionDecision: "deny"');
+    expect(warned).toContain("bkit install");
+  });
+
+  it("an edited Codex driver that already handles hold is kept with no warning", () => {
+    const dst = seed((old) => `${old.replace(OLD_TEST, HOLD_TEST)}// consumer's own line\n`);
+    expect(fs.readFileSync(dst, "utf-8")).toContain(HOLD_TEST);
+    const before = outsideBlock(fs.readFileSync(dst, "utf-8"));
+    const { warned } = runWithWarnings(dst);
+    expect(outsideBlock(fs.readFileSync(dst, "utf-8"))).toBe(before);
+    expect(warned).toBe("");
+  });
+});
+
 describe("ensurePackageJsonScripts", () => {
   function writePkg(content: object | string): void {
     const body = typeof content === "string" ? content : JSON.stringify(content, null, 2) + "\n";
@@ -1288,7 +1355,27 @@ describe("retired settings entries — find and prune", () => {
     expect(text).toContain(".claude/settings.json");
     expect(text).toContain("permissions.allow");
     expect(text).toContain(RETIRED_LINEAR);
-    expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(11);
+    expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(12);
+    expect(text).toContain("Bash(git push --force-with-lease:*)");
+  });
+
+  it("removes the retired force-with-lease allow row and keeps the person's entries", () => {
+    const lease = "Bash(git push --force-with-lease:*)";
+    const doc = {
+      permissions: {
+        allow: ["Bash(*)", lease, "Bash(git push --force-with-leaseX:*)", "mcp__mine__*"],
+        deny: ["Bash(git push --force:*)"],
+      },
+    };
+    const out = pruneRetiredSettingsEntries(".claude/settings.json", doc as JsonValue);
+    expect(allowOf(out)).toEqual([
+      "Bash(*)",
+      "Bash(git push --force-with-leaseX:*)",
+      "mcp__mine__*",
+    ]);
+    expect((out as typeof doc).permissions.deny).toEqual(["Bash(git push --force:*)"]);
+    const again = pruneRetiredSettingsEntries(".claude/settings.json", out);
+    expect(again).toEqual(out);
   });
 
   it("removes a retired entry and keeps the person's entries beside it", () => {

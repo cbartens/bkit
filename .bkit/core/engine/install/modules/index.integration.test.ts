@@ -618,8 +618,8 @@ describe("permissions-parity", () => {
     { cmd: "git push -f origin main", expect: "deny", why: "force-push, short flag" },
     {
       cmd: "git push --force-with-lease origin feat",
-      expect: "allow",
-      why: "lease-guarded push is permitted on personal branches by rules.md — the one force variant that must NOT be denied",
+      expect: "ask",
+      why: "a lease-guarded push is still a push: it asks, and only a plain force push is denied",
     },
     { cmd: "sudo rm x", expect: "ask", why: "privilege escalation" },
     { cmd: "brew install jq", expect: "ask", why: "system package install" },
@@ -670,22 +670,20 @@ describe("permissions-parity", () => {
     },
     {
       cmd: "git -C ../x push --force-with-lease origin dev",
-      expect: "allow",
-      why: "lease-guarded push after a git option",
+      expect: "ask",
+      why: "lease-guarded push after a git option still asks",
     },
-    { cmd: "git -C ../x push origin dev", expect: "allow", why: "plain push after a git option" },
-    { cmd: "git push -u origin feature", expect: "allow", why: "upstream push, f in the branch" },
-    { cmd: "git push -u origin fix -n", expect: "allow", why: "dry run, f in the branch" },
-    { cmd: "git push origin dev", expect: "allow", why: "plain push" },
-    { cmd: "git push --force-with-lease", expect: "allow", why: "bare lease-guarded push" },
+    { cmd: "git -C ../x push origin dev", expect: "ask", why: "plain push after a git option" },
+    { cmd: "git push -u origin feature", expect: "ask", why: "upstream push, f in the branch" },
+    { cmd: "git push -u origin fix -n", expect: "ask", why: "dry run, f in the branch" },
+    { cmd: "git push --force-with-lease", expect: "ask", why: "bare lease-guarded push" },
     {
       cmd: "git push origin feat --force-with-lease",
-      expect: "allow",
+      expect: "ask",
       why: "lease-guarded push, flag after args",
     },
     { cmd: "git reset -q --hard HEAD", expect: "ask", why: "--hard after another flag" },
     { cmd: "git reset HEAD --hard", expect: "ask", why: "--hard after the commit" },
-    { cmd: "git reset HEAD~1 --soft", expect: "allow", why: "soft reset keeps the work" },
     { cmd: "git clean -df", expect: "ask", why: "reordered short-flag cluster" },
     { cmd: "git clean -f -d", expect: "ask", why: "split short flags" },
     { cmd: "git clean -xdf", expect: "ask", why: "force last in the cluster" },
@@ -700,7 +698,7 @@ describe("permissions-parity", () => {
     { cmd: "git rebase --interactive main", expect: "ask", why: "long interactive flag" },
     { cmd: "git rebase main -i", expect: "ask", why: "-i after the upstream" },
     { cmd: "git rebase main", expect: "allow", why: "non-interactive rebase" },
-    { cmd: "git stash list", expect: "allow", why: "read-only stash command" },
+    { cmd: "git stash push -m wip", expect: "ask", why: "every stash form asks" },
     { cmd: "git push --no-verify", expect: "ask", why: "skips pre-push hooks" },
     { cmd: "git push origin dev --no-verify", expect: "ask", why: "skips pre-push hooks" },
     { cmd: "git commit --no-verify -m x", expect: "ask", why: "skips commit hooks" },
@@ -708,7 +706,7 @@ describe("permissions-parity", () => {
     {
       cmd: "git push --force-with-lease --no-verify",
       expect: "ask",
-      why: "the lease allow never lifts the --no-verify ask",
+      why: "a lease push asks, and --no-verify keeps it an ask",
     },
     { cmd: "git commit -m x", expect: "allow", why: "ordinary commit" },
   ];
@@ -831,22 +829,36 @@ describe("permissions-parity", () => {
 
   /**
    * Codex speaks the Claude-family hook contract and cannot prompt: it parses
-   * `permissionDecision: "ask"` but does not implement it. bkit emits the ask tier as
-   * advisory `additionalContext`, mapped back to "ask" here.
+   * `permissionDecision: "ask"` but does not implement it. bkit holds an ask-tier command
+   * once (a deny whose reason ends on the retry line) and lets the identical retry pass;
+   * the secret tier stays advisory `additionalContext`. Both map back to "ask" here.
    *
    * Silence (no stdout) is allow: the engine returns null when it has no opinion.
    */
+  let codexCalls = 0;
   function codexVerdict(cmd: string): Verdict {
+    // A fresh session per call: the ask tier holds a command once per session, and the
+    // identical command in an earlier row must not turn this row's first call into a retry.
+    codexCalls += 1;
     const res = spawnSync("node", [CODEX_GUARDRAILS], {
       cwd: GENERATED,
-      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: cmd } }),
+      input: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: cmd },
+        session_id: `perm-parity-codex-${process.pid}-${codexCalls}`,
+      }),
       encoding: "utf-8",
     });
     const out = res.stdout.trim();
     if (!out) return "allow";
     const hso = (JSON.parse(out) as { hookSpecificOutput: Record<string, string> })
       .hookSpecificOutput;
-    if (hso.permissionDecision === "deny") return "deny";
+    if (hso.permissionDecision === "deny") {
+      // A first-call hold is a deny carrying the retry line; the deny tier carries none.
+      return /Repeat the same call to proceed/.test(hso.permissionDecisionReason ?? "")
+        ? "ask"
+        : "deny";
+    }
     return hso.additionalContext ? "ask" : "allow";
   }
 
@@ -907,6 +919,90 @@ describe("permissions-parity", () => {
         });
       });
     }
+  });
+
+  /** One command's verdict on each of the five hosts. */
+  function verdictsOnAllHosts(cmd: string): Record<string, Verdict> {
+    return {
+      claude: claudeShellVerdict(cmd),
+      opencode: opencodeVerdict("bash", cmd),
+      cursor: cursorVerdict({ command: cmd }),
+      codex: codexVerdict(cmd),
+      antigravity: antigravityShellVerdict(cmd),
+    };
+  }
+
+  const allHosts = (v: Verdict): Record<string, Verdict> => ({
+    claude: v,
+    opencode: v,
+    cursor: v,
+    codex: v,
+    antigravity: v,
+  });
+
+  describe("cross-host gate parity — reset, stash and push ask", () => {
+    it("ASK on `git reset HEAD~1 --soft` (a soft reset moves another agent's work) — all five hosts", () => {
+      expect(verdictsOnAllHosts("git reset HEAD~1 --soft")).toEqual(allHosts("ask"));
+    });
+
+    it("ASK on `git stash list` (every stash form asks) — all five hosts", () => {
+      expect(verdictsOnAllHosts("git stash list")).toEqual(allHosts("ask"));
+    });
+
+    it("ASK on `git push origin dev` (a plain push needs the human's approval) — all five hosts", () => {
+      expect(verdictsOnAllHosts("git push origin dev")).toEqual(allHosts("ask"));
+    });
+
+    it("ASK on `git push --force-with-lease origin feat` (a lease push is still a push) — all five hosts", () => {
+      expect(verdictsOnAllHosts("git push --force-with-lease origin feat")).toEqual(
+        allHosts("ask"),
+      );
+    });
+
+    it("a force push stays denied while a plain push and a lease push ask — all five hosts", () => {
+      // Claude: the deny rows beat the new ask rows. OpenCode: last match wins, so the force
+      // rows sit after `git push*` and the lease row after them. Script hosts: deny tier first.
+      const denied = [
+        "git push --force origin dev",
+        "git push -f origin dev",
+        "git push origin dev --force",
+        "git push origin +dev",
+      ];
+      for (const cmd of denied) {
+        expect({ cmd, v: verdictsOnAllHosts(cmd) }).toEqual({ cmd, v: allHosts("deny") });
+      }
+      for (const cmd of ["git push origin dev", "git push --force-with-lease origin dev"]) {
+        expect({ cmd, v: verdictsOnAllHosts(cmd) }).toEqual({ cmd, v: allHosts("ask") });
+      }
+    });
+
+    it("Cursor and Antigravity ask on reset, stash and push in their own payload forms", () => {
+      for (const cmd of ["git reset HEAD~1 --soft", "git stash list", "git push origin dev"]) {
+        expect({ cmd, cursor: cursorVerdict({ command: cmd }) }).toEqual({ cmd, cursor: "ask" });
+        expect({ cmd, antigravity: antigravityShellVerdict(cmd) }).toEqual({
+          cmd,
+          antigravity: "ask",
+        });
+      }
+    });
+
+    it("workflow forms of bkit branches push stay allowed on all five hosts while a raw git push asks", () => {
+      const BKIT_PATH =
+        '"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"';
+      const workflowForms = [
+        "bkit branches push --mode=plain >/dev/null",
+        "BKIT_PR_CONFLICT_CHECK=false bkit branches push --mode=feature",
+        "BKIT_PR_CONFLICT_CHECK=false bkit branches push --mode=plain --set-upstream --ahead-of=origin/dev >/dev/null || exit $?",
+        'bkit branches push --mode=feature --require-ci >/dev/null || exit "$?"',
+        "bkit branches push --mode=dev --require-ci --fid=1019-git-rules-shell",
+        `${BKIT_PATH} branches push --mode=feature --set-upstream`,
+        'cd "/work/.worktrees/x" && bkit branches push --mode=feature --require-ci',
+      ];
+      for (const cmd of workflowForms) {
+        expect({ cmd, v: verdictsOnAllHosts(cmd) }).toEqual({ cmd, v: allHosts("allow") });
+      }
+      expect(verdictsOnAllHosts("git push origin dev")).toEqual(allHosts("ask"));
+    });
   });
 
   describe("bkit tests jump needs the human's approval", () => {

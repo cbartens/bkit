@@ -16,6 +16,7 @@ const GIT_GLOBAL_VALUE_OPTS = new Set([
   "--namespace",
   "--config-env",
   "--super-prefix",
+  "--attr-source",
 ]);
 
 /**

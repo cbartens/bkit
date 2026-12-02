@@ -452,8 +452,8 @@ function adviceCommand(command) {
 }
 
 // The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its ask and secret
-// tiers ran without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
+// apart from the host name in the deny line and the Codex-only line that its secret tier ran without a
+// prompt (its ask tier is held once, with the shared retry line). `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
 // `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
 // host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
 // blocks in the text, which the caller acknowledges (`acknowledgeSelected`) once its route
@@ -470,7 +470,7 @@ function composeAdvice(v, host, budget, call = {}) {
       return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
     case "ask":
       return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). It is on the PROHIBITED list in every bkit workflow.${noPrompt}\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
+        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
         selected: [],
       };
     case "secret":
@@ -1770,6 +1770,7 @@ const GIT_GLOBAL_VALUE_OPTS = new Set([
   "--namespace",
   "--config-env",
   "--super-prefix",
+  "--attr-source",
 ]);
 
 /**
@@ -1935,7 +1936,7 @@ function gitAskRule(g) {
   }
   switch (g.sub) {
     case "reset":
-      return g.long.has("--hard") ? "git reset --hard" : null;
+      return g.long.has("--hard") ? "git reset --hard" : "git reset";
     case "clean":
       return g.short.has("n") || g.long.has("--dry-run") ? null : "git clean";
     case "checkout":
@@ -1948,7 +1949,9 @@ function gitAskRule(g) {
         : null;
     }
     case "stash":
-      return g.args[0] === "drop" || g.args[0] === "clear" ? `git stash ${g.args[0]}` : null;
+      return "git stash";
+    case "push":
+      return "git push";
     case "rebase":
       return g.short.has("i") || g.long.has("--interactive") ? "git rebase -i" : null;
     case "filter-branch":
@@ -2297,7 +2300,8 @@ function classifyRead(filePath) {
 }
 
 // --- Antigravity hook contract: identical in bkit's three Antigravity hooks (bkit renders
-// it from one source). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
+// it from one source); the Codex guardrails hook also includes it for the hold-once functions
+// (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
 // above declares them.
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,

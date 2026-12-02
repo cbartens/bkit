@@ -1421,7 +1421,6 @@ Clause section lines:
   - condensed: `guardrails-force-push`
 - permission:
   - condensed: `deny-force-push`
-  - applies: `allow-force-with-lease`
 
 ```text
 **Force push:** NEVER force-push a shared branch (`dev` / `main`). On a personal branch, use only `--force-with-lease`, the sole exception to `Destructive git`.
@@ -9438,12 +9437,12 @@ Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}
 ### guardrails-ask
 
 - hook: Guardrails
-- fires: Ask-tier shell command (destructive or privileged); an advisory on Codex, which has no ask
+- fires: Ask-tier shell command (destructive or privileged); held once on Codex, which has no ask
 - hosts: Cursor, Codex, Antigravity
 - source: `.bkit/core/hooks/gateguard-engine.js` `composeAdvice`
 
 ```text
-bkit guardrails: this is a destructive or privileged command (${v.what}). It is on the PROHIBITED list in every bkit workflow.${noPrompt}
+bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.
 If the user did not ask for this exact command, NEVER run it.
 `git clean` and `git checkout -- .` destroy untracked files and uncommitted work, which no reflog can recover.
 Command: ${shown}
@@ -9683,9 +9682,21 @@ Read(./**/id_rsa)
 
 - tier: ask
 - rule: destructive-git-prohibited
-- count: 19
+- count: 31
 
 ```text
+Bash(git reset:*)
+Bash(git reset *)
+Bash(git -* reset)
+Bash(git -* reset *)
+Bash(git stash:*)
+Bash(git stash *)
+Bash(git -* stash)
+Bash(git -* stash *)
+Bash(git push:*)
+Bash(git push *)
+Bash(git -* push)
+Bash(git -* push *)
 Bash(git reset --hard:*)
 Bash(git clean -fd:*)
 Bash(git clean -fdx:*)
@@ -9778,16 +9789,6 @@ Read(./**/.env.*)
 Read(./.bkit/.env)
 ```
 
-### allow-force-with-lease
-
-- tier: allow
-- rule: force-push
-- count: 1
-
-```text
-Bash(git push --force-with-lease:*)
-```
-
 ### allow-env-example
 
 - tier: allow
@@ -9846,6 +9847,12 @@ WebSearch
     "bun publish*": "ask",
     "curl *": "ask",
     "wget *": "ask",
+    "git reset*": "ask",
+    "git -* reset*": "ask",
+    "git stash*": "ask",
+    "git -* stash*": "ask",
+    "git push*": "ask",
+    "git -* push*": "ask",
     "git reset --hard*": "ask",
     "git clean -fd*": "ask",
     "git clean -fdx*": "ask",
@@ -9885,7 +9892,7 @@ WebSearch
     "rm -fr ${HOME}/*": "deny",
     "git push --force*": "deny",
     "git push -f*": "deny",
-    "git push --force-with-lease*": "allow",
+    "git push --force-with-lease*": "ask",
     "git * --no-verify": "ask",
     "git * --no-verify *": "ask",
     "git commit -n*": "ask",

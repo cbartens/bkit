@@ -124,8 +124,10 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
   it("hands the ask tier to Antigravity's own approval prompt", () => {
     const r = run("git reset --hard HEAD~1");
     expect(r.decision).toBe("ask");
-    expect(r.reason).toContain("PROHIBITED list");
     expect(r.reason).toContain("(git reset --hard)");
+    expect(r.reason).toContain("Git, CI & Merges");
+    expect(r.reason).toContain(".agents/rules.md");
+    expect(r.reason).not.toContain("PROHIBITED list");
   });
 
   it("hands a shell read of a secret file to Antigravity's own approval prompt", () => {
@@ -147,7 +149,8 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
     // A stronger decision is never downgraded by edit context beside it.
     const ask = run("git reset --hard HEAD~1 && sed -i s/a/b/ src/a.ts");
     expect(ask.decision).toBe("ask");
-    expect(ask.reason).toContain("PROHIBITED list");
+    expect(ask.reason).toContain("Git, CI & Merges");
+    expect(ask.reason).not.toContain("PROHIBITED list");
     expect(run("git push --force origin main; echo x > src/a.ts").decision).toBe("deny");
     const secret = run("cat .env > src/copy.ts");
     expect(secret.decision).toBe("ask");
