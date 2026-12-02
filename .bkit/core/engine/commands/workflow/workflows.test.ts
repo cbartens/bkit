@@ -12,6 +12,7 @@ import { substituteWorkflow } from "../../render/trackers";
 import { runCommand } from "../lib";
 import { tipsText } from "../tips";
 import { newRecord, writeRecord } from "./ledgers";
+import { branchesCommand } from "./branches";
 import { EXIT_LOCK_BUSY, locksCommand } from "./locks";
 import { chatFingerprint } from "./run-facts";
 import { sessionPublication } from "./tracker";
@@ -123,11 +124,15 @@ const outsideCopy = {
 async function run(cwd: string, argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCommand([...argv, "--json"], [workflowsCommand, locksCommand], {
-    classicVerbs: new Set(),
-    cwd,
-    io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
-  });
+  const code = await runCommand(
+    [...argv, "--json"],
+    [workflowsCommand, locksCommand, branchesCommand],
+    {
+      classicVerbs: new Set(),
+      cwd,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    },
+  );
   return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
 }
 
@@ -886,6 +891,49 @@ describe("bkit workflows fail", () => {
     ]);
     expect(r.json.handoverNeeded).toBe(true);
     expect(fs.existsSync(path.join(wt, REL, ".rebase-failed"))).toBe(false);
+  });
+
+  it("reports handoverNeeded and clears .rebase-failed after branches sync --merge leaves a pending conflict", async () => {
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    git(cwd, "push", "-q", "origin", "dev");
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    write(wt, "a.txt", "feature\n");
+    git(wt, "add", "a.txt");
+    git(wt, "commit", "-qm", "feat: edit a.txt");
+    write(cwd, "a.txt", "dev\n");
+    git(cwd, "add", "a.txt");
+    git(cwd, "commit", "-qm", "chore: dev edit a.txt");
+    git(cwd, "push", "-q", "origin", "dev");
+    const sentinel = `${REL}/.rebase-failed`;
+    const sync = await run(wt, [
+      "branches",
+      "sync",
+      "--merge",
+      `--fid=${FID}`,
+      `--sentinel=${sentinel}`,
+    ]);
+    expect(sync.code).toBe(24);
+    expect(sync.json).toMatchObject({
+      outcome: "pending",
+      pending: ["a.txt"],
+    });
+    const r = await run(wt, wf("fail", "ship", `--month=${M}`, "--token=t"));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      rebaseAborted: true,
+      sentinels: [{ name: ".rebase-failed", path: path.join(wt, sentinel) }],
+      handoverNeeded: true,
+    });
+    expect(sync.json.sentinel).toBe(sentinel);
+    expect(fs.existsSync(path.join(wt, sentinel))).toBe(false);
+    expect(git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe("");
   });
 
   it("clears ship's .deferred-blocked in the worktree being shipped", async () => {

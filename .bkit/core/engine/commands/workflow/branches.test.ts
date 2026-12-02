@@ -12,6 +12,7 @@ import { runCommand } from "../lib";
 import { LOCKFILE_REGENERATE, PACKAGE_RUNNER } from "../../shared/package-manager";
 import { serializeBkitVersion } from "../../install/version-file";
 import {
+  EXIT_REFUSED,
   INSTALL_RECORD,
   LEDGERS,
   REGISTERS,
@@ -3430,6 +3431,151 @@ describe("branches sync feature reconciliation", { timeout: GIT_TIMEOUT }, () =>
     expect(sha(f.origin, "refs/heads/feat/1-x")).toBe(remote);
     expect(fs.existsSync(path.join(f.clone, "unpublished.txt"))).toBe(false);
   });
+
+  const FEATURE_SENTINEL = "docs/plans/202611/logs/1-x/.rebase-failed";
+
+  it("--reconcile-feature writes --sentinel when a feature merge leaves pending conflicts (24)", async () => {
+    const { clone, other } = published("feature-sentinel-pending");
+    commit(clone, { "src.txt": "laptop\n" }, "feat: laptop edit");
+    const local = sha(clone);
+    const remote = cloudCommit(other, { "src.txt": "cloud\n" });
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(pending.code).toBe(24);
+    expect(pending.json).toMatchObject({
+      outcome: "pending",
+      merged: false,
+      pending: ["src.txt"],
+      target: remote,
+      remoteHead: remote,
+      head: local,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(git(clone, "rev-parse", "MERGE_HEAD").out).toBe(remote);
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature writes --sentinel when a feature merge or pre-merge check is refused", async () => {
+    const lockfile = "uv.lock";
+    const tool = LOCKFILE_REGENERATE[lockfile]![0]!;
+    const bin = stubBin({ [tool]: "exit 1" });
+    const diverged = published("feature-sentinel-refused-merge");
+    commit(diverged.clone, { [lockfile]: "laptop pin\n" }, "feat: laptop pin");
+    const local = sha(diverged.clone);
+    const remote = cloudCommit(diverged.other, { [lockfile]: "cloud pin\n" });
+    const refusedMerge = await run(
+      diverged.clone,
+      ["sync", "--reconcile-feature", "--fid=1-x", `--sentinel=${FEATURE_SENTINEL}`],
+      { PATH: withBin(bin) },
+    );
+    expect(refusedMerge.code).toBe(11);
+    expect(refusedMerge.json).toMatchObject({
+      outcome: "refused",
+      merged: false,
+      aborted: true,
+      head: local,
+      remoteHead: remote,
+      target: remote,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(fs.existsSync(path.join(diverged.clone, ".git/MERGE_HEAD"))).toBe(false);
+    expect(fs.existsSync(path.join(diverged.clone, FEATURE_SENTINEL))).toBe(true);
+
+    const dirty = published("feature-sentinel-refused-precheck");
+    const dirtyBefore = sha(dirty.clone);
+    write(dirty.clone, "src.txt", "uncommitted work\n");
+    const precheck = await reconcile(dirty.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(precheck.code).toBe(EXIT_REFUSED);
+    expect(sha(dirty.clone)).toBe(dirtyBefore);
+    expect(read(dirty.clone, "src.txt")).toBe("uncommitted work\n");
+    expect(fs.existsSync(path.join(dirty.clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature clears a stale --sentinel and emits sentinel null when clean", async () => {
+    const { clone, other } = published("feature-sentinel-clean");
+    const remote = cloudCommit(other, { "cloud.txt": "cloud clean\n" });
+    write(clone, FEATURE_SENTINEL, "");
+    const result = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      head: remote,
+      reconciledHead: remote,
+      remoteHead: remote,
+      basePath: "A",
+      sentinel: null,
+    });
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(false);
+    expect(git(clone, "status", "--porcelain").out).toBe("");
+  });
+
+  it("--reconcile-feature writes --sentinel and emits sentinel when bkit:generate fails after merging (25)", async () => {
+    const { clone, other } = published("feature-sentinel-generate-fail");
+    commit(
+      clone,
+      {
+        "package.json": JSON.stringify({
+          name: "x",
+          scripts: { "bkit:generate": 'node -e "process.exit(1)"' },
+        }),
+      },
+      "chore: failing generate script",
+    );
+    const remote = cloudCommit(other, { "cloud.txt": "cloud work\n" });
+    const r = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(r.code).toBe(25);
+    expect(r.json).toMatchObject({
+      outcome: "merged",
+      merged: true,
+      generated: false,
+      remoteHead: remote,
+      target: remote,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature writes --sentinel when ship-eligibility refuses unpublished local dev ancestry", async () => {
+    const remoteCase = unpublishedDev("remote-inherited-sentinel");
+    const remoteHead = remoteCase.importDev();
+    const remoteRefused = await reconcile(remoteCase.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(remoteRefused.code).toBe(7);
+    expect(remoteRefused.err).toContain(remoteCase.inherited.slice(0, 7));
+    expect(remoteRefused.err).toMatch(/unpublished|unpushed/);
+    expect(sha(remoteCase.clone)).toBe(remoteCase.local);
+    expect(sha(remoteCase.origin, "refs/heads/feat/1-x")).toBe(remoteHead);
+    expect(fs.existsSync(path.join(remoteCase.clone, FEATURE_SENTINEL))).toBe(true);
+
+    const localCase = unpublishedDev("local-inherited-sentinel");
+    expect(git(localCase.clone, "merge", "--no-edit", "dev").ok).toBe(true);
+    const localHead = sha(localCase.clone);
+    const localRefused = await reconcile(localCase.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(localRefused.code).toBe(7);
+    expect(localRefused.err).toContain(localCase.inherited.slice(0, 7));
+    expect(localRefused.err).toMatch(/unpublished|unpushed/);
+    expect(sha(localCase.clone)).toBe(localHead);
+    expect(fs.existsSync(path.join(localCase.clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature refuses to follow a symlink at --sentinel checked out from the remote feature branch on pending conflict", async () => {
+    const { clone, other } = published("feature-sentinel-symlink");
+    const outsideDir = tmp("feature-sentinel-victim");
+    const victim = path.join(outsideDir, "victim.txt");
+    fs.writeFileSync(victim, "precious content\n");
+    commit(clone, { "src.txt": "laptop\n" }, "feat: laptop edit");
+    write(other, "src.txt", "code v0\ncloud\n");
+    fs.mkdirSync(path.dirname(path.join(other, FEATURE_SENTINEL)), { recursive: true });
+    fs.symlinkSync(victim, path.join(other, FEATURE_SENTINEL));
+    expect(git(other, "add", "-A").ok).toBe(true);
+    expect(git(other, "commit", "-q", "-m", "feat: cloud work with sentinel symlink").ok).toBe(
+      true,
+    );
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+
+    const r = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(r.code).not.toBe(0);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
+    expect(fs.lstatSync(path.join(clone, FEATURE_SENTINEL)).isSymbolicLink()).toBe(true);
+    expect(r.json?.sentinel).toBeFalsy();
+  });
 });
 
 describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
@@ -3723,16 +3869,21 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
       pending: ["src.txt"],
       resolved: [{ path: "docs/knowledge.jsonl", how: "union" }],
       aborted: false,
-      sentinel: null,
+      sentinel: SENTINEL,
     });
     expect(inMerge(clone)).toBe(true);
-    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
     expect(first.err).toContain("PENDING src.txt");
     // Run again with nothing resolved: still pending, merge still in progress.
     const again = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
     expect(again.code).toBe(24);
-    expect(again.json).toMatchObject({ outcome: "pending", pending: ["src.txt"] });
+    expect(again.json).toMatchObject({
+      outcome: "pending",
+      pending: ["src.txt"],
+      sentinel: SENTINEL,
+    });
     expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
     // The hand resolution: fix the file, stage it, run again.
     write(clone, "src.txt", "code v0\nbranch\ndev\n");
     git(clone, "add", "src.txt");
@@ -3742,9 +3893,11 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
       outcome: "merged",
       merged: true,
       pending: [],
+      sentinel: null,
       head: sha(clone),
     });
     expect(inMerge(clone)).toBe(false);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
     expect(subject(clone)).toBe(MERGE_MSG);
     expect(read(clone, "src.txt")).toBe("code v0\nbranch\ndev\n");
     expect(ledgerKeys(clone, "docs/knowledge.jsonl")).toEqual(["A", "B", "C"]);
@@ -3921,6 +4074,212 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
     const { clone } = feature("sync-usage");
     expect((await run(clone, ["sync", "--merge-docs", "--head=HEAD"])).code).toBe(2);
     expect((await run(clone, ["sync", "--head=nope"])).code).toBe(2);
+  });
+
+  it("--merge writes --sentinel and emits sentinel when bkit:generate fails after the merge (25)", async () => {
+    const { origin, clone } = feature("merge-generate-fail");
+    commit(
+      clone,
+      {
+        "package.json": JSON.stringify({
+          name: "x",
+          scripts: { "bkit:generate": 'node -e "process.exit(1)"' },
+        }),
+      },
+      "chore: failing generate script",
+    );
+    landOnDev(origin, { "src.txt": "moved\n" });
+    const r = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(r.code).toBe(25);
+    expect(r.json).toMatchObject({
+      outcome: "merged",
+      merged: true,
+      generated: false,
+      sentinel: SENTINEL,
+    });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+  });
+
+  it("--merge preserves an existing --sentinel when fetch or --target validation fails during a pending merge", async () => {
+    const { origin, clone } = feature("merge-preserve-sentinel");
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+    const first = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(first.code).toBe(24);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    const badTarget = await run(clone, [
+      "sync",
+      "--merge",
+      "--target=not-a-commit",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(badTarget.code).toBe(2);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    const emptyTarget = await run(clone, [
+      "sync",
+      "--merge",
+      "--target=",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(emptyTarget.code).toBe(2);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    git(clone, "remote", "set-url", "origin", path.join(tmp("gone"), "missing"));
+    const fetchFailed = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(fetchFailed.code).toBe(10);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+  });
+
+  it("--merge refuses to follow a symlink at --sentinel checked out from the merge target on pending conflict", async () => {
+    const { origin, clone } = feature("merge-sentinel-symlink");
+    const outsideDir = tmp("merge-sentinel-victim");
+    const victim = path.join(outsideDir, "victim.txt");
+    fs.writeFileSync(victim, "precious content\n");
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    const devClone = tmp("merge-sentinel-dev");
+    git(devClone, "clone", "-q", "-b", "dev", origin, ".");
+    write(devClone, "src.txt", "code v0\ndev\n");
+    fs.mkdirSync(path.dirname(path.join(devClone, SENTINEL)), { recursive: true });
+    fs.symlinkSync(victim, path.join(devClone, SENTINEL));
+    git(devClone, "add", "-A");
+    git(devClone, "commit", "-q", "-m", "dev change with sentinel symlink");
+    git(devClone, "push", "-q", "origin", "dev");
+
+    const r = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(r.code).not.toBe(0);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
+    expect(fs.lstatSync(path.join(clone, SENTINEL)).isSymbolicLink()).toBe(true);
+    expect(r.json?.sentinel).toBeFalsy();
+  });
+
+  it("sync rejects --sentinel resolving outside the repository root before deleting or writing", async () => {
+    const { clone } = feature("sync-sentinel-outside");
+    const outsideDir = tmp("sentinel-outside");
+    const externalFile = path.join(outsideDir, "keep.txt");
+    fs.writeFileSync(externalFile, "must survive\n");
+    const relOutside = path.relative(clone, externalFile);
+    fs.mkdirSync(path.join(clone, "docs/plans"), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(clone, "docs/plans/escape"));
+    fs.symlinkSync(externalFile, path.join(clone, "docs/plans/leaf-link"));
+
+    for (const bad of [
+      externalFile,
+      relOutside,
+      "",
+      ".",
+      clone,
+      "docs/plans/escape/keep.txt",
+      "docs/plans/leaf-link",
+    ]) {
+      const mergeAttempt = await run(clone, ["sync", "--merge", `--sentinel=${bad}`]);
+      expect(mergeAttempt.code, `merge sentinel=${bad}`).toBe(2);
+      expect(fs.existsSync(externalFile)).toBe(true);
+      expect(fs.readFileSync(externalFile, "utf-8")).toBe("must survive\n");
+
+      const reconcileAttempt = await run(clone, [
+        "sync",
+        "--reconcile-feature",
+        "--fid=1-x",
+        `--sentinel=${bad}`,
+      ]);
+      expect(reconcileAttempt.code, `reconcile sentinel=${bad}`).toBe(2);
+      expect(fs.existsSync(externalFile)).toBe(true);
+      expect(fs.readFileSync(externalFile, "utf-8")).toBe("must survive\n");
+    }
+    expect(fs.lstatSync(path.join(clone, "docs/plans/leaf-link")).isSymbolicLink()).toBe(true);
+  });
+
+  it("sync rejects --sentinel traversing a regular-file ancestor or symlink loop with usage exit 2", async () => {
+    const { clone } = feature("sync-sentinel-enotdir-eloop");
+    fs.mkdirSync(path.join(clone, "docs/plans"), { recursive: true });
+    fs.symlinkSync(path.join(clone, "src.txt"), path.join(clone, "docs/plans/file-link"));
+    fs.symlinkSync("self-loop", path.join(clone, "docs/plans/self-loop"));
+    fs.symlinkSync("loop-b", path.join(clone, "docs/plans/loop-a"));
+    fs.symlinkSync("loop-a", path.join(clone, "docs/plans/loop-b"));
+
+    for (const bad of [
+      "src.txt/.rebase-failed",
+      "src.txt/nested/.rebase-failed",
+      path.join(clone, "src.txt/.rebase-failed"),
+      "docs/plans/file-link/.rebase-failed",
+      "docs/plans/self-loop",
+      "docs/plans/self-loop/.rebase-failed",
+      path.join(clone, "docs/plans/self-loop/.rebase-failed"),
+      "docs/plans/loop-a/.rebase-failed",
+    ]) {
+      const mergeAttempt = await run(clone, ["sync", "--merge", `--sentinel=${bad}`]);
+      expect(mergeAttempt.code, `merge sentinel=${bad}`).toBe(2);
+      expect(mergeAttempt.err).toContain("--sentinel");
+
+      const reconcileAttempt = await run(clone, [
+        "sync",
+        "--reconcile-feature",
+        "--fid=1-x",
+        `--sentinel=${bad}`,
+      ]);
+      expect(reconcileAttempt.code, `reconcile sentinel=${bad}`).toBe(2);
+      expect(reconcileAttempt.err).toContain("--sentinel");
+    }
+    expect(read(clone, "src.txt")).toBe("code v0\n");
+  });
+
+  it("sync accepts an in-repo relative --sentinel when invoked from a symlinked checkout root", async () => {
+    const { origin, clone } = feature("sync-sentinel-symlink-root");
+    const alias = path.join(tmp("sync-symlink-holder"), "checkout");
+    fs.symlinkSync(clone, alias);
+    fs.mkdirSync(path.join(clone, "sub"), { recursive: true });
+    const subAlias = path.join(alias, "sub");
+    const subSentinel = `../${SENTINEL}`;
+
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+
+    const pending = await run(alias, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(pending.code, pending.err).toBe(24);
+    expect(pending.json).toMatchObject({ outcome: "pending", sentinel: SENTINEL });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    write(clone, "src.txt", "code v0\nbranch\ndev\n");
+    git(clone, "add", "src.txt");
+    const merged = await run(subAlias, ["sync", "--merge", `--sentinel=${subSentinel}`]);
+    expect(merged.code, merged.err).toBe(0);
+    expect(merged.json).toMatchObject({ outcome: "merged", sentinel: null });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
+
+    expect(git(clone, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+    const other = tmp("sync-symlink-cloud");
+    expect(git(other, "clone", "-q", "-b", "feat/1-x", origin, ".").ok).toBe(true);
+    commit(other, { "src.txt": "cloud\n" }, "feat: cloud");
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+    commit(clone, { "src.txt": "local\n" }, "feat: local");
+
+    const recPending = await run(alias, [
+      "sync",
+      "--reconcile-feature",
+      "--fid=1-x",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(recPending.code, recPending.err).toBe(24);
+    expect(recPending.json).toMatchObject({ outcome: "pending", sentinel: SENTINEL });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    write(clone, "src.txt", "code v0\nbranch\ndev\nlocal\ncloud\n");
+    git(clone, "add", "src.txt");
+    const recClean = await run(subAlias, [
+      "sync",
+      "--reconcile-feature",
+      "--fid=1-x",
+      `--sentinel=${subSentinel}`,
+    ]);
+    expect(recClean.code, recClean.err).toBe(0);
+    expect(recClean.json).toMatchObject({ sentinel: null });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
   });
 });
 

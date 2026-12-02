@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-02T01:08:13Z)_
+_(refreshed 2026-12-02T01:46:00Z)_
 
 ### Design
 
@@ -86,6 +86,7 @@ _(refreshed 2026-12-02T01:08:13Z)_
 | 1063-fix-loop-pause | 1063-fix-loop-pause | 1795064387258 |
 | 1102-ledgers-summaries-good | 1102-ledgers-summaries-good | 1796119568059 |
 | 1103-shell-cancellation-test | 1103-shell-cancellation-test | 1796113973865 |
+| 1104-ship-conflict-failure | Feature 1104-ship-conflict-failure reached BUILT after build close. | 1796175244792 |
 | 1117-retire-stale-antigravity | 1117-retire-stale-antigravity | 1795955478002 |
 | 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
 | 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |

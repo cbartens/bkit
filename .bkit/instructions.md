@@ -11108,7 +11108,7 @@ Each unconfirmed item deferred (`decisions pending --defer`)
 **If** `BASE_PATH` = A → Step 5 (skip integration — dev has not moved; no `bkit:generate`, because CI fails on a stale generated file and Step 10 regenerates when that is the only failure).
 **If** `BASE_PATH` = B → Step 4 (integration required; its merge runs `bkit:generate`).
 Ancestor verdict determined
-Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits the run's uncommitted work first, unions the append-only ledgers, regenerates a conflicted lockfile from `dev`'s copy, rebuilds a conflicted generated register from `dev`'s copy, takes `dev`'s copy of the generated block in a conflicted embedding doc (a doc the register's script copies that block into) and merges the rest of that doc, merges a conflicted install record (`.bkit/version`) entry by entry with `dev`'s value where both sides changed an entry, runs a declared `bkit:generate`, and leaves every other conflict in the tree for sub-step 2. GitHub ignores `merge=union`, so the merged commit, not a server-side update or a rebase, is what makes the PR mergeable. No commit the block makes carries a skip token, so the sub-step 3 push starts CI at the merged head and Step 9 waits on that run:
+Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits the run's uncommitted work first, unions the append-only ledgers, regenerates a conflicted lockfile from `dev`'s copy, rebuilds a conflicted generated register from `dev`'s copy, takes `dev`'s copy of the generated block in a conflicted embedding doc (a doc the register's script copies that block into) and merges the rest of that doc, merges a conflicted install record (`.bkit/version`) entry by entry with `dev`'s value where both sides changed an entry, runs a declared `bkit:generate`, and leaves every other conflict in the tree for sub-step 2. GitHub ignores `merge=union`, so the merged commit, not a server-side update or a rebase, makes the PR mergeable. No commit the block makes carries a skip token, so the sub-step 3 push starts CI at the merged head and Step 9 waits on that run:
 **If** exit 0 **and** `MERGE_OUTCOME` = merged → sub-step 3.
 **If** exit 0 **and** `MERGE_OUTCOME` = current → Step 5. `dev` has not moved since Step 3.
 **If** exit 24 → the merge is still in progress with the `PENDING` paths conflicted → sub-step 2.
@@ -12132,11 +12132,11 @@ Record the branch head with `git rev-parse HEAD`, and append a log entry naming 
 Run `git rev-parse -q --verify MERGE_HEAD`.
 Go straight to setting `Verdict`.
 Append a log entry.
-Run the auto-resolver before any hand-classification. It resolves every append-only ledger, the dependency lockfile, a generated register, the generated block of an embedding doc (a doc the register's script copies that block into) and the install record (`.bkit/version`), commits the merge once no conflicted path is left, runs a declared `bkit:generate`, and stops with the merge still in progress when a conflict needs judgement. `{STATUS}` is the `status.jsonl` path the Read list names:
+Run the auto-resolver before classification. It resolves the auto-managed files, commits the merge and runs `bkit:generate`, or pauses when a conflict needs judgement (`{STATUS}` is the Read list's `status.jsonl` path):
 Append a log entry with what it printed and its `resolved` and `pending` paths.
 **If** it printed `MERGE_COMPLETE` → the merge is committed. Skip to the verify gate.
-**If** it printed `HAND_RESOLVE` → the merge is still in progress, and the paths in its `pending` list are still conflicted. Continue to classification.
-**Else** → the resolver could not go on. Either it aborted the merge, because a ledger, lockfile, register, embedding-doc or install-record resolution, the merge commit or `bkit:generate` failed, or it found no merge in progress. Name which in the log entry:
+**If** it printed `HAND_RESOLVE` → the `pending` paths remain conflicted. Continue to classification.
+**Else** → the resolver aborted the merge or found no merge in progress. Name which in the log entry:
 Set `Verdict` = `FAIL` with `Edit`.
 Go straight to setting `Verdict`.
 Classify the conflicts:
@@ -12147,7 +12147,7 @@ Non-overlapping additive edits to the same file → concatenate them, keeping bo
 A dependency manifest bump on one side only (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) → take the bump.
 Additive JSON array entries or object property additions with no key or position overlap → concatenate them.
 `Refused resolutions`:
-An append-only ledger, the dependency lockfile, a generated register, an embedding doc or the install record that is still conflicted. The auto-resolver resolves those, so one left conflicted is a resolution that failed.
+An append-only ledger, the dependency lockfile, a generated register, an embedding doc or `.bkit/version` still conflicted after the auto-resolver ran.
 The same function or method body edited on both sides.
 The same JSON key with different values, except the one-sided bumps above.
 The same line edited on both sides with different content.
@@ -12157,9 +12157,9 @@ Set `Verdict` = `FAIL` with `Edit`.
 Go straight to setting `Verdict`.
 Resolve the `Allowed resolutions` files:
 For each file:
-Replace each conflict-marker hunk in it with the merged result, using `Edit`.
+Replace each conflict-marker hunk with the merged result, using `Edit`.
 Run `git add <file>`.
-Run the auto-resolver again. With no conflicted path left it commits the merge and runs `bkit:generate`. Repeat the auto-resolver, classification and resolution until it prints `MERGE_COMPLETE` or `Verdict` = `FAIL`.
+Run the auto-resolver again to commit the merge and run `bkit:generate`, repeating until it prints `MERGE_COMPLETE` or `Verdict` = `FAIL`.
 **If** `Verdict` != `FAIL` → run the verify gate:
 Run `pnpm bkit:gate:install-static-unit-build`.
 Append a log entry with its exit code.
@@ -12169,11 +12169,11 @@ Append a log entry with its exit code.
 Run `git merge --abort`.
 **If** it exits non-zero → append its error to the log word for word.
 Confirm that the working tree is clean with `git status --short`.
-Leave the `.rebase-failed` sentinel file in place.
+Write the `.rebase-failed` sentinel file:
 Append the log entry `ABORTED — clean tree restored`.
 Resolve the caller's engine-recorded `{MERGE_TARGET}` with `git rev-parse --verify "{MERGE_TARGET}^{commit}"` and compare it with `MERGE_HEAD`.
 **If** either value is unreadable or the values differ → set `Verdict` = `FAIL` with `Edit`, name the target mismatch in the log and go straight to setting `Verdict`.
-**If** it prints nothing → no merge of the recorded target is in progress, so there is no conflict here to resolve:
+**If** it prints nothing → no merge of the recorded target is in progress, so nothing here is conflicted:
 List each side's recent commits with `git log -5 --oneline HEAD` and `git log -5 --oneline "{MERGE_TARGET}"`, then append a log entry.
 Formatting-only drift (whitespace, trailing newline, prettier output) → take the recorded target's format.
 [honest-reporting] `PASS` = a merge of the recorded target was in progress, every conflicted file was resolved by the auto-resolver or classified `Allowed resolutions` and resolved, the merge is committed, and `pnpm bkit:gate:install-static-unit-build` exited 0.

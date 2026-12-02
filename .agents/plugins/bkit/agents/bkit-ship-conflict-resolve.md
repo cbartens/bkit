@@ -57,15 +57,15 @@ tools:
    - Run `git rev-parse -q --verify MERGE_HEAD`.
    - Resolve the caller's engine-recorded `{MERGE_TARGET}` with `git rev-parse --verify "{MERGE_TARGET}^{commit}"` and compare it with `MERGE_HEAD`.
    - **If** either value is unreadable or the values differ → set `Verdict` = `FAIL` with `Edit`, name the target mismatch in the log and go straight to setting `Verdict`.
-   - **If** it prints nothing → no merge of the recorded target is in progress, so there is no conflict here to resolve:
+   - **If** it prints nothing → no merge of the recorded target is in progress, so nothing here is conflicted:
      - Set `Verdict` = `FAIL` with `Edit`.
      - Go straight to setting `Verdict`.
    - Append a log entry.
-6. Run the auto-resolver before any hand-classification. It resolves every append-only ledger, the dependency lockfile, a generated register, the generated block of an embedding doc (a doc the register's script copies that block into) and the install record (`.bkit/version`), commits the merge once no conflicted path is left, runs a declared `bkit:generate`, and stops with the merge still in progress when a conflict needs judgement. `{STATUS}` is the `status.jsonl` path the Read list names:
+6. Run the auto-resolver before classification. It resolves the auto-managed files, commits the merge and runs `bkit:generate`, or pauses when a conflict needs judgement (`{STATUS}` is the Read list's `status.jsonl` path):
    ```bash
    BKIT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit"
    [ -x "$BKIT" ] || BKIT="$(command -v bkit || echo "$BKIT")"
-   "$BKIT" branches sync --merge --target="{MERGE_TARGET}" --file="{STATUS}"
+   "$BKIT" branches sync --merge --target="{MERGE_TARGET}" --file="{STATUS}" --sentinel="$(dirname "{STATUS}")/.rebase-failed"
    case $? in
      0) echo "MERGE_COMPLETE" ;;
      24) echo "HAND_RESOLVE" ;;
@@ -74,8 +74,8 @@ tools:
    ```
    - Append a log entry with what it printed and its `resolved` and `pending` paths.
    - **If** it printed `MERGE_COMPLETE` → the merge is committed. Skip to the verify gate.
-   - **If** it printed `HAND_RESOLVE` → the merge is still in progress, and the paths in its `pending` list are still conflicted. Continue to classification.
-   - **Else** → the resolver could not go on. Either it aborted the merge, because a ledger, lockfile, register, embedding-doc or install-record resolution, the merge commit or `bkit:generate` failed, or it found no merge in progress. Name which in the log entry:
+   - **If** it printed `HAND_RESOLVE` → the `pending` paths remain conflicted. Continue to classification.
+   - **Else** → the resolver aborted the merge or found no merge in progress. Name which in the log entry:
      - Set `Verdict` = `FAIL` with `Edit`.
      - Go straight to setting `Verdict`.
 7. Classify the conflicts:
@@ -88,7 +88,7 @@ tools:
        - A dependency manifest bump on one side only (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) → take the bump.
        - Additive JSON array entries or object property additions with no key or position overlap → concatenate them.
      - `Refused resolutions`:
-       - An append-only ledger, the dependency lockfile, a generated register, an embedding doc or the install record that is still conflicted. The auto-resolver resolves those, so one left conflicted is a resolution that failed.
+       - An append-only ledger, the dependency lockfile, a generated register, an embedding doc or `.bkit/version` still conflicted after the auto-resolver ran.
        - The same function or method body edited on both sides.
        - The same JSON key with different values, except the one-sided bumps above.
        - The same line edited on both sides with different content.
@@ -98,10 +98,10 @@ tools:
      - Go straight to setting `Verdict`.
 8. Resolve the `Allowed resolutions` files:
    - For each file:
-     - Replace each conflict-marker hunk in it with the merged result, using `Edit`.
+     - Replace each conflict-marker hunk with the merged result, using `Edit`.
      - Run `git add <file>`.
      - Append a log entry.
-   - Run the auto-resolver again. With no conflicted path left it commits the merge and runs `bkit:generate`. Repeat the auto-resolver, classification and resolution until it prints `MERGE_COMPLETE` or `Verdict` = `FAIL`.
+   - Run the auto-resolver again to commit the merge and run `bkit:generate`, repeating until it prints `MERGE_COMPLETE` or `Verdict` = `FAIL`.
 9. **If** `Verdict` != `FAIL` → run the verify gate:
    - Run `pnpm bkit:gate:install-static-unit-build`.
    - Append a log entry with its exit code.
@@ -115,7 +115,24 @@ tools:
       - Run `git merge --abort`.
       - **If** it exits non-zero → append its error to the log word for word.
     - Confirm that the working tree is clean with `git status --short`.
-    - Leave the `.rebase-failed` sentinel file in place.
+    - Write the `.rebase-failed` sentinel file:
+      ```bash
+      top="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" || exit 1
+      dir="$(dirname "{STATUS}")"
+      case "$dir" in /*) ;; *) dir="$(pwd -P)/$dir" ;; esac
+      case "$dir/" in "$top/"*) rel="${dir%/}/"; rel="${rel#"$top/"}" ;; *) exit 1 ;; esac
+      case "/$rel" in */../*|*/.[gG][iI][tT]/*) exit 1 ;; esac
+      cur="$top"
+      while [ -n "$rel" ]; do
+        seg="${rel%%/*}"; rel="${rel#*/}"
+        case "$seg" in ""|.) continue ;; esac
+        cur="$cur/$seg"
+        [ ! -L "$cur" ] || exit 1
+        [ -d "$cur" ] || mkdir "$cur" || exit 1
+      done
+      f="$(dirname "{STATUS}")/.rebase-failed"
+      [ ! -L "$f" ] && { [ ! -e "$f" ] || [ -f "$f" ]; } && touch "$(dirname "{STATUS}")/.rebase-failed"
+      ```
     - Append the log entry `ABORTED — clean tree restored`.
 
 **Output format:**
