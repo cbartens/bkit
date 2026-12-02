@@ -4740,6 +4740,14 @@ describe("bkit tests red / green", () => {
           answer: "Accept — keep the recorded test change",
           by: "owner",
         }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          group: 1,
+          attempt: 2,
+        }),
       ].join("\n") + "\n",
     );
     const second = await red([], "logs/build-tests-red-1-2.md");
@@ -4931,8 +4939,18 @@ describe("bkit tests red / green", () => {
         path.join(cwd, "plan.md"),
         `# Plan\n\n${[groupBlock(1, TASK_1), groupBlock(2, testTask(2, [[TEST, NAME]]))].join("\n")}\n`,
       );
-    const red2 = (extra: string[] = [], log = "logs/build-tests-red-2-1.md") =>
-      run(
+    const planTestsDone = (group: number) =>
+      statusRow({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        status: "DONE",
+        group,
+        attempt: 1,
+      });
+    const red2 = (extra: string[] = [], log = "logs/build-tests-red-2-1.md") => {
+      planTestsDone(2);
+      return run(
         [
           `--file=${STATUS}`,
           "--workflow=build",
@@ -4944,8 +4962,10 @@ describe("bkit tests red / green", () => {
         cwd,
         "red",
       );
+    };
     /** Group 1's proven red of TASK 1, on `body(5)`. */
     const groupOneRed = async () => {
+      planTestsDone(1);
       fs.writeFileSync(path.join(cwd, TEST), body(5));
       vi.stubEnv("FAKE_EXIT", "1");
       vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
@@ -5015,12 +5035,14 @@ describe("bkit tests red / green", () => {
           groupBlock(3, testTask(3, [[TEST, NAME]])),
         ].join("\n")}\n`,
       );
-    const groupThree = (verb: "red" | "green", log: string) =>
-      run(
+    const groupThree = (verb: "red" | "green", log: string) => {
+      if (verb === "red") planTestsDone(3);
+      return run(
         [`--file=${STATUS}`, "--workflow=build", "--group=3", "--plan=plan.md", `--log=${log}`],
         cwd,
         verb,
       );
+    };
 
     it("tests red records from as the owner when an unbuilt task between the two names the test", async () => {
       writeUnbuiltPlan();
@@ -5354,6 +5376,17 @@ describe("bkit tests red / green", () => {
       fs.writeFileSync(path.join(cwd, TEST), body(6));
       codeStepRow([{ test: TEST, testName: NAME, reason: "stale reason" }]);
       // The tests step rewrites the test again, so its red is a new baseline.
+      fs.appendFileSync(
+        path.join(cwd, STATUS),
+        `${JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          group: 1,
+          attempt: 2,
+        })}\n`,
+      );
       fs.writeFileSync(path.join(cwd, TEST), body(7));
       vi.stubEnv("FAKE_EXIT", "1");
       vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
@@ -5794,6 +5827,548 @@ describe("bkit tests red / green", () => {
       expect(r.json.gaps).toEqual([]);
       expect(report()).toMatch(/- Task 1 — honoured; cleared /);
     });
+  });
+
+  it("refuses tests red after a group code step until a new build-plan-tests row reopens the group", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tasks",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(99);\n});\n`,
+    );
+    const rewrittenBlob = spawnSync("git", ["-C", cwd, "hash-object", TEST], {
+      encoding: "utf-8",
+    }).stdout.trim();
+    fs.writeFileSync(
+      path.join(cwd, WRITER_LOG),
+      `# Tests\n\nPASSES — TASK 1: \`${TEST}\` \`${NAME}\`: clamp already returns 99\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+
+    const beforeTasks = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterTasks = await red([`--writer-log=${WRITER_LOG}`], "logs/build-tests-red-1-2.md");
+    expect(afterTasks.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(beforeTasks);
+    expect(spawnSync("git", ["-C", cwd, "cat-file", "-e", rewrittenBlob]).status).not.toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    const beforeRemediate = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterRemediate = await red([`--writer-log=${WRITER_LOG}`], "logs/build-tests-red-1-2.md");
+    expect(afterRemediate.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(beforeRemediate);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 2,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red([], "logs/build-tests-red-1-2.md")).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(true);
+  });
+
+  it("refuses tests red in an active build run once build-tests-red consumed the group build-plan-tests row", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    const redGroup2 = (log = "logs/build-tests-red-2-1.md") =>
+      run(
+        [`--file=${STATUS}`, "--workflow=build", "--group=2", "--plan=plan.md", `--log=${log}`],
+        cwd,
+        "red",
+      );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      `# Plan\n\n${[groupBlock(1, TASK_1), groupBlock(2, testTask(2, [[OTHER, "in range"]]))].join(
+        "\n",
+      )}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, OTHER),
+      "it('in range', () => {\n  expect(inRange(5)).toBe(true);\n});\n",
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    const consumedSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const repeatGroup1 = await red([], "logs/build-tests-red-1-2.md");
+    expect(repeatGroup1.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(consumedSnapshot);
+
+    vi.stubEnv("FAKE_JUNIT", junit(failed("in range")));
+    const unreadyGroup2 = await redGroup2();
+    expect(unreadyGroup2.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-1.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(consumedSnapshot);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 2,
+      attempt: 1,
+    });
+    expect((await redGroup2()).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-1.md"))).toBe(true);
+  });
+
+  it("refuses tests red after holistic or failure remediation without an open build-plan-tests row", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate-holistic",
+      status: "DONE",
+      attempt: 1,
+    });
+    const holisticSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterHolistic = await red([], "logs/build-tests-red-1-2.md");
+    expect(afterHolistic.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(holisticSnapshot);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-failure-remediate",
+      status: "DONE",
+      attempt: 1,
+    });
+    const failureSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterFailure = await red([], "logs/build-tests-red-1-3.md");
+    expect(afterFailure.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-3.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failureSnapshot);
+
+    for (const step of ["build-plan-gaps-remediate-holistic", "build-failure-remediate"]) {
+      const singleRow = `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step,
+        status: "DONE",
+        attempt: 1,
+      })}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), singleRow);
+      const onlyRemediation = await red([], `logs/only-${step}.md`);
+      expect(onlyRemediation.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, `logs/only-${step}.md`))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(singleRow);
+    }
+  });
+
+  it("refuses tests red when the only open build-plan-tests row is uncommitted", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+      uncommitted: true,
+    });
+    const uncommittedSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const refused = await red([], "logs/build-tests-red-uncommitted.md");
+    expect(refused.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-uncommitted.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(uncommittedSnapshot);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 2,
+      uncommitted: false,
+    });
+    expect((await red([], "logs/build-tests-red-committed-false.md")).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-committed-false.md"))).toBe(true);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 3,
+    });
+    expect((await red([], "logs/build-tests-red-committed-omitted.md")).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-committed-omitted.md"))).toBe(true);
+  });
+
+  it("refuses tests red after workflow-failed or workflow-done closes a run with an unconsumed build-plan-tests row", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    for (const terminalType of ["workflow-failed", "workflow-done"] as const) {
+      const closedRun = `${[
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:01:00Z",
+          parentSha: "sha1",
+          group: 1,
+          attempt: 1,
+        }),
+        JSON.stringify({ type: terminalType, workflow: "build", at: "2026-11-01T00:02:00Z" }),
+      ].join("\n")}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), closedRun);
+      const logPath = `logs/after-${terminalType}.md`;
+      const res = await red([], logPath);
+      expect(res.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, logPath))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(closedRun);
+    }
+  });
+
+  it("refuses tests red after workflow-failed, workflow-done, or any subsequent step-done row closes the build-plan-tests window", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const closingCases: Array<{ label: string; row: Record<string, unknown> }> = [
+      {
+        label: "workflow-failed",
+        row: { type: "workflow-failed", workflow: "build", at: "2026-11-01T00:02:00Z" },
+      },
+      {
+        label: "workflow-done",
+        row: { type: "workflow-done", workflow: "build", at: "2026-11-01T00:02:00Z" },
+      },
+      {
+        label: "build-plan-verify",
+        row: {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-verify",
+          status: "DONE",
+          at: "2026-11-01T00:02:00Z",
+          parentSha: "sha2",
+          group: 1,
+          attempt: 1,
+        },
+      },
+      {
+        label: "group-2-plan-tests",
+        row: {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:02:00Z",
+          parentSha: "sha2",
+          group: 2,
+          attempt: 1,
+        },
+      },
+    ];
+
+    for (const { label, row } of closingCases) {
+      const snapshot = `${[
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:01:00Z",
+          parentSha: "sha1",
+          group: 1,
+          attempt: 1,
+        }),
+        JSON.stringify(row),
+      ].join("\n")}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), snapshot);
+      const logPath = `logs/window-closed-${label}.md`;
+      const res = await red([], logPath);
+      expect(res.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, logPath))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(snapshot);
+    }
+  });
+
+  it("refuses tests red when a merge-union duplicate or older build-plan-tests row appears after build-tests-red in file order", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const startedAtT0 = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-01T00:00:00Z",
+    };
+    const planTestsAtT1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+    const redAtT2 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at: "2026-11-01T00:02:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+    const tasksAtT3 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tasks",
+      status: "DONE",
+      at: "2026-11-01T00:03:00Z",
+      parentSha: "sha2",
+      group: 1,
+      attempt: 1,
+    };
+    const olderPlanTests = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:00:30Z",
+      parentSha: "sha0",
+      group: 1,
+      attempt: 1,
+    };
+    const sameSecondRed = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+
+    const combinedSnapshot = `${[
+      startedAtT0,
+      planTestsAtT1,
+      redAtT2,
+      tasksAtT3,
+      planTestsAtT1,
+      olderPlanTests,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), combinedSnapshot);
+    const combinedRes = await red([], "logs/build-tests-red-1-2.md");
+    expect(combinedRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(combinedSnapshot);
+
+    const dupOnlySnapshot = `${[startedAtT0, planTestsAtT1, sameSecondRed, planTestsAtT1]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), dupOnlySnapshot);
+    const dupRes = await red([], "logs/build-tests-red-dup.md");
+    expect(dupRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-dup.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(dupOnlySnapshot);
+
+    const olderOnlySnapshot = `${[startedAtT0, planTestsAtT1, redAtT2, tasksAtT3, olderPlanTests]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), olderOnlySnapshot);
+    const olderRes = await red([], "logs/build-tests-red-older.md");
+    expect(olderRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-older.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(olderOnlySnapshot);
+  });
+
+  it("does not collapse distinct uncommitted, status, or group build-plan-tests rows that share parentSha and second", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const startedAtT0 = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-01T00:00:00Z",
+    };
+    const uncommittedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+      uncommitted: true,
+    };
+    const committedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${[startedAtT0, uncommittedGroup1, committedGroup1].map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    const openRes = await red([], "logs/build-tests-red-same-second-open.md");
+    expect(openRes.code).toBe(0);
+
+    const committedGroup2 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 2,
+      attempt: 1,
+    };
+    const group2Snapshot = `${[startedAtT0, committedGroup1, committedGroup2]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), group2Snapshot);
+    const closedByGroup2 = await red([], "logs/build-tests-red-same-second-group2.md");
+    expect(closedByGroup2.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-group2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(group2Snapshot);
+
+    const failedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "FAILED",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 2,
+    };
+    const failedSnapshot = `${[startedAtT0, committedGroup1, failedGroup1]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), failedSnapshot);
+    const closedByFailed = await red([], "logs/build-tests-red-same-second-failed.md");
+    expect(closedByFailed.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-failed.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failedSnapshot);
   });
 });
 

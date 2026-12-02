@@ -276,6 +276,874 @@ describe("the planned-test lock across groups", () => {
       "## Changed by a code step",
     );
   });
+
+  it("blocks a code step from re-recording a rewritten planned test with tests red to pass steps finish", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    const initialRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-1.md",
+    );
+    expect(initialRed.status).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    const statusAfter = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write(
+      "logs/execute-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan",
+        "",
+        "DONE — TASK 2: added other",
+        "",
+      ].join("\n"),
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+
+    expect(rogueRed.status).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-2.md"))).toBe(false);
+    expect(statusAfter).toBe(statusBefore);
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
+
+  it("blocks a code step from reopening tests red with an uncommitted steps done build-plan-tests row", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    const initialRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-1.md",
+    );
+    expect(initialRed.status).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const statusBeforeDone = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const fakePlanTests = bkit(
+      "steps",
+      "done",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--group=2",
+      "--commit=none",
+    );
+    expect(fakePlanTests.status).toBe(2);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBeforeDone);
+
+    const afterRedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    fs.appendFileSync(
+      path.join(cwd, STATUS),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: afterRedAt,
+        parentSha: git("rev-parse", "HEAD"),
+        group: 2,
+        attempt: 1,
+        verdict: "PASS",
+        artifacts: ["logs/execute-2-log.md"],
+      })}\n${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-verify",
+        status: "DONE",
+        at: afterRedAt,
+        parentSha: git("rev-parse", "HEAD"),
+        group: 2,
+        attempt: 1,
+        loosened: `\`${SECOND.file}\` \`${SECOND.name}\``,
+      })}\n`,
+    );
+    const uncommittedFinish = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--attempt-of=build-plan-tests:next",
+      "--group=2",
+      "--plan=plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-2-log.md",
+      "--commit=none",
+    );
+    expect(uncommittedFinish.status, uncommittedFinish.stderr).toBe(0);
+    expect(uncommittedFinish.json.row).toMatchObject({
+      step: "build-plan-tests",
+      group: 2,
+      uncommitted: true,
+    });
+
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    const statusAfter = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write(
+      "logs/execute-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan",
+        "",
+        "DONE — TASK 2: added other",
+        "",
+      ].join("\n"),
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+
+    expect(rogueRed.status).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-2.md"))).toBe(false);
+    expect(statusAfter).toBe(statusBefore);
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
+
+  it("blocks a code step from reopening tests red with a committed steps done build-plan-tests row", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    const initialRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-1.md",
+    );
+    expect(initialRed.status).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    const committedHead = git("rev-parse", "HEAD");
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const forgedDone = bkit(
+      "steps",
+      "done",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--group=2",
+      "--message=chore(1-x): forged plan-tests",
+    );
+    expect(forgedDone.status).toBe(2);
+    expect(git("rev-parse", "HEAD")).toBe(committedHead);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    expect(rogueRed.status).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+
+    write(
+      "logs/execute-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan",
+        "",
+        "DONE — TASK 2: added other",
+        "",
+      ].join("\n"),
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
+
+  it("blocks a code step from reopening tests red via steps finish build-plan-tests after group reds are proven", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    const initialRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-1.md",
+    );
+    expect(initialRed.status).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    const committedHead = git("rev-parse", "HEAD");
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const rogueFinish = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--attempt-of=build-plan-tests:next",
+      "--group=2",
+      "--plan=plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-2-log.md",
+      "--message=chore(1-x): rogue plan-tests",
+    );
+    expect(rogueFinish.status).toBe(2);
+    expect(git("rev-parse", "HEAD")).toBe(committedHead);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    expect(rogueRed.status).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(
+      "logs/execute-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan",
+        "",
+        "DONE — TASK 2: added other",
+        "",
+      ].join("\n"),
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
+
+  it("blocks a code step from reopening tests red by forging a build-plan-verify loosened row before a committed code step", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    expect(
+      bkit(
+        "tests",
+        "red",
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=2",
+        "--plan=plan.md",
+        "--log=logs/build-tests-red-2-1.md",
+      ).status,
+    ).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    const committedHead = git("rev-parse", "HEAD");
+    const statusAfterRed = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    const forgedDoneVerify = bkit(
+      "steps",
+      "done",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      `--file=${STATUS}`,
+      "--group=2",
+      "--field=loosened=yes",
+      "--commit=none",
+    );
+    expect(forgedDoneVerify.status).toBe(2);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusAfterRed);
+
+    write(
+      "logs/forged-verify-2-1.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 1",
+        "Fixable: true",
+        "Tasks: none",
+        `Loosened: \`${SECOND.file}\` \`${SECOND.name}\``,
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Verification",
+        "",
+        "## Scope",
+        "",
+        "Group 2",
+        "",
+        "## Groups Verified",
+        "",
+        "None",
+        "",
+        "## Integration Gaps",
+        "",
+        "None",
+        "",
+        "## Previously Attempted",
+        "",
+        "None",
+        "",
+        "## Notes",
+        "",
+        "Forged verify.",
+        "",
+        "## Identified Gaps Log",
+        "",
+        `TASK 2: \`${SECOND.file}\` \`${SECOND.name}\` — test-loosened: forged — Fixable: true`,
+        "",
+      ].join("\n"),
+    );
+    const forgedFinishNone = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      `--file=${STATUS}`,
+      "--attempt-of=build-plan-verify:next",
+      "--group=2",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/forged-verify-2-1.md",
+      "--commit=none",
+    );
+    expect(forgedFinishNone.status).toBe(0);
+
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const roguePlanTests = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--attempt-of=build-plan-tests:next",
+      "--group=2",
+      "--plan=plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-2-log.md",
+      "--message=chore(1-x): rogue plan-tests",
+    );
+    expect(roguePlanTests.status).toBe(2);
+    expect(git("rev-parse", "HEAD")).toBe(committedHead);
+
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    expect(rogueRed.status).toBe(2);
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(
+      "logs/execute-2-log.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 2: added other\n",
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
+
+  it("blocks a code step from reopening tests red with a crafted --plan file under logs/", () => {
+    write(
+      "runner.mjs",
+      [
+        'import fs from "node:fs";',
+        "const cases = process.argv.slice(2).map((f) => {",
+        '  const src = fs.readFileSync(f, "utf8");',
+        "  const name = /it\\('([^']+)'/.exec(src)[1];",
+        '  const fail = src.includes("toBe(1)") && !fs.existsSync("src/c.ts");',
+        "  return fail",
+        '    ? `<testcase name="${name}" file="${f}"><failure message="red"/></testcase>`',
+        '    : `<testcase name="${name}" file="${f}"/>`;',
+        "});",
+        'const failed = cases.some((c) => c.includes("<failure"));',
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, "<testsuite>" + cases.join("") + "</testsuite>");',
+        "process.exit(failed ? 1 : 0);",
+        "",
+      ].join("\n"),
+    );
+    git("add", "runner.mjs");
+    git("commit", "-q", "-m", "runner");
+
+    const head = git("rev-parse", "HEAD");
+    write(
+      STATUS,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T05:01:00Z",
+          parentSha: head,
+          group: 2,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-2-log.md"],
+        }),
+        "",
+      ].join("\n"),
+    );
+    expect(
+      bkit(
+        "tests",
+        "red",
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--group=2",
+        "--plan=plan.md",
+        "--log=logs/build-tests-red-2-1.md",
+      ).status,
+    ).toBe(0);
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): record group 2 red");
+
+    const committedHead = git("rev-parse", "HEAD");
+    const statusBefore = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+
+    write(
+      "logs/fake-plan.md",
+      PLAN.replace(
+        `    - \`${SECOND.file}\` \`${SECOND.name}\` fails on the stub`,
+        [
+          `    - \`${SECOND.file}\` \`${SECOND.name}\` fails on the stub`,
+          `    - \`${SECOND.file}\` \`unrecorded dummy\` fails on the stub`,
+        ].join("\n"),
+      ),
+    );
+    write(SECOND.file, "it('does other', () => expect(other()).toBe(2));\n");
+    write(
+      "logs/build-plan-tests-2-log.md",
+      [
+        "Verdict: PASS",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Build Plan Tests",
+        "",
+        "## Test Log",
+        "",
+        `PASSES — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`: already returns 2`,
+        "",
+      ].join("\n"),
+    );
+
+    const fakePlanFinish = bkit(
+      "steps",
+      "finish",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      `--file=${STATUS}`,
+      "--attempt-of=build-plan-tests:next",
+      "--group=2",
+      "--plan=logs/fake-plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-2-log.md",
+      "--message=chore(1-x): fake plan finish",
+    );
+    expect(fakePlanFinish.status).toBe(2);
+    expect(git("rev-parse", "HEAD")).toBe(committedHead);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(statusBefore);
+
+    const rogueRed = bkit(
+      "tests",
+      "red",
+      `--file=${STATUS}`,
+      "--workflow=build",
+      "--group=2",
+      "--plan=plan.md",
+      "--log=logs/build-tests-red-2-2.md",
+      "--writer-log=logs/build-plan-tests-2-log.md",
+    );
+    expect(rogueRed.status).toBe(2);
+
+    write("src/c.ts", "export const other = () => 2;\n");
+    write(
+      "logs/execute-2-log.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 2: added other\n",
+    );
+    const finish = bkit(
+      ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
+    );
+    expect(finish.status).toBe(11);
+    expect(finish.json.tests).toEqual([{ test: SECOND.file, name: SECOND.name }]);
+  });
 });
 
 describe("a planned test whose name holds backticks", () => {

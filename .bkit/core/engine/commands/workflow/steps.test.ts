@@ -4279,13 +4279,18 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(cwd, TEST.file, body("1", "0"));
     writeRecord(cwd, newRecord(cwd, "1-x", "feat/1-x"));
     const sharedStatus = "docs/plans/202611/logs/1-x/status.jsonl";
+    const sharedPlan = "docs/plans/202611/1-x-plan.md";
     fs.mkdirSync(path.join(cwd, path.dirname(sharedStatus)), { recursive: true });
     fs.writeFileSync(path.join(cwd, sharedStatus), statusBefore);
+    write(cwd, sharedPlan, planBefore);
     write(cwd, TEST.file, body("2", "5"));
-    const shared = await run(cwd, [...later(EXECUTE, STATUS, sharedStatus), "--plan=plan.md"]);
+    const shared = await run(cwd, [
+      ...later(EXECUTE, STATUS, sharedStatus),
+      `--plan=${sharedPlan}`,
+    ]);
     expect(shared.code).toBe(1);
     expect(shared.err).toContain("takeover allocation conflict");
-    expect(planOf(cwd)).toBe(planBefore);
+    expect(fs.readFileSync(path.join(cwd, sharedPlan), "utf-8")).toBe(planBefore);
     expect(fs.readFileSync(path.join(cwd, sharedStatus), "utf-8")).toBe(statusBefore);
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
@@ -5197,5 +5202,654 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(rows[rows.length - 1]?.["summary"]).toBe("bkit:generate failed at a code step's finish");
     expect(rows[0]?.["summary"]).toBe("a code step edited a planned test case");
+  });
+
+  it("refuses steps done for build-plan-tests in the build workflow", async () => {
+    const cwd = repo();
+    const head = git(cwd, "rev-parse", "HEAD");
+
+    const autoRes = await run(cwd, [
+      "steps",
+      "done",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--message=chore(1-x): forged plan-tests",
+    ]);
+    expect(autoRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+
+    const noneRes = await run(cwd, [
+      "steps",
+      "done",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--commit=none",
+    ]);
+    expect(noneRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+
+    const verifyDoneAuto = await run(cwd, [
+      "steps",
+      "done",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--field=loosened=yes",
+      "--message=chore(1-x): forged verify",
+    ]);
+    expect(verifyDoneAuto.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+
+    const verifyDoneNone = await run(cwd, [
+      "steps",
+      "done",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--field=loosened=yes",
+      "--commit=none",
+    ]);
+    expect(verifyDoneNone.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+
+    write(
+      cwd,
+      "logs/status.jsonl",
+      `${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-01T00:00:00Z",
+        parentSha: head,
+      })}\n`,
+    );
+    git(cwd, "add", "logs/status.jsonl");
+    git(cwd, "commit", "-q", "-m", "start build");
+    const managedHead = git(cwd, "rev-parse", "HEAD");
+    const managedStatus = fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8");
+
+    for (const codeStepName of [
+      "build-plan-tasks",
+      "build-plan-gaps-remediate",
+      "build-plan-gaps-remediate-holistic",
+    ]) {
+      const codeDone = await run(cwd, [
+        "steps",
+        "done",
+        "--file=logs/status.jsonl",
+        "--workflow=build",
+        `--step=${codeStepName}`,
+        "--group=1",
+        "--message=chore(1-x): forged code step",
+      ]);
+      expect(codeDone.code, codeStepName).toBe(2);
+      expect(codeDone.err, codeStepName).toContain("bkit steps finish");
+      expect(git(cwd, "rev-parse", "HEAD"), codeStepName).toBe(managedHead);
+      expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8"), codeStepName).toBe(
+        managedStatus,
+      );
+    }
+  });
+
+  it("refuses steps finish build-plan-tests when the group already has proven reds and no verify loosened restore", async () => {
+    const testFile = "src/clamp.test.ts";
+    const testName = "clamp";
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Clamp",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Clamp input",
+      "  - **CREATE:** `src/clamp.ts`: clamp",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${testFile}\` \`${testName}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+
+    const setupGroup = (state: "red" | "vacuous") => {
+      const cwd = repo();
+      fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+      const initialTest = `it('${testName}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`;
+      write(cwd, "plan.md", planBody);
+      write(cwd, testFile, initialTest);
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-q", "-m", "plan and test");
+
+      const head = git(cwd, "rev-parse", "HEAD");
+      const blob = git(cwd, "hash-object", testFile);
+      const block = blockHash(initialTest, testName);
+      write(
+        cwd,
+        "logs/status.jsonl",
+        [
+          JSON.stringify({
+            type: "workflow-started",
+            workflow: "build",
+            at: "2026-11-01T04:00:00Z",
+            parentSha: head,
+          }),
+          JSON.stringify({
+            type: "step-done",
+            workflow: "build",
+            step: "build-plan-tests",
+            status: "DONE",
+            at: "2026-11-01T04:01:00Z",
+            parentSha: head,
+            group: 1,
+            attempt: 1,
+            agent: "bkit-build-plan-tests",
+            artifacts: ["logs/build-plan-tests-1-1.md"],
+          }),
+          JSON.stringify({
+            type: "step-done",
+            workflow: "build",
+            step: "build-tests-red",
+            status: "DONE",
+            at: "2026-11-01T04:02:00Z",
+            parentSha: head,
+            group: 1,
+            attempt: 1,
+            enforced: true,
+            artifacts: ["logs/build-tests-red-1-1.md"],
+            tests: [{ task: 1, test: testFile, testName, state, blob, block }],
+          }),
+          "",
+        ].join("\n"),
+      );
+      git(cwd, "add", "logs/status.jsonl");
+      git(cwd, "commit", "-q", "-m", "record red");
+      return cwd;
+    };
+
+    const preparePlanTestsAttempt = (cwd: string, artifact: string) => {
+      write(
+        cwd,
+        testFile,
+        `it('${testName}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n  expect(clamp(0, 1, 10)).toBe(1);\n});\n`,
+      );
+      write(
+        cwd,
+        artifact,
+        [
+          "Verdict: PASS",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Build Plan Tests",
+          "",
+          "## Test Log",
+          "",
+          `WROTE — TASK 1: \`${testFile}\` \`${testName}\``,
+          "",
+        ].join("\n"),
+      );
+    };
+
+    const finishPlanTests = (cwd: string, artifact: string) =>
+      run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=build",
+        "--step=build-plan-tests",
+        "--group=1",
+        "--attempt-of=build-plan-tests:next",
+        "--plan=plan.md",
+        "--agent=bkit-build-plan-tests",
+        `--artifact=${artifact}`,
+        "--message=chore(1-x): plan-tests group 1",
+      ]);
+
+    const proven = setupGroup("red");
+    preparePlanTestsAttempt(proven, "logs/build-plan-tests-1-2.md");
+    const headBefore = git(proven, "rev-parse", "HEAD");
+    const statusBefore = fs.readFileSync(path.join(proven, "logs/status.jsonl"), "utf-8");
+    const refused = await finishPlanTests(proven, "logs/build-plan-tests-1-2.md");
+    expect(refused.code).toBe(2);
+    expect(git(proven, "rev-parse", "HEAD")).toBe(headBefore);
+    expect(fs.readFileSync(path.join(proven, "logs/status.jsonl"), "utf-8")).toBe(statusBefore);
+
+    const unproven = setupGroup("vacuous");
+    preparePlanTestsAttempt(unproven, "logs/build-plan-tests-1-2.md");
+    const retryUnproven = await finishPlanTests(unproven, "logs/build-plan-tests-1-2.md");
+    expect(retryUnproven.code, retryUnproven.err).toBe(0);
+
+    const loosenedRepo = setupGroup("red");
+    const writeLoosenedVerifyArtifact = (dir: string, rel: string) =>
+      write(
+        dir,
+        rel,
+        [
+          "Verdict: CONCERNS",
+          "Failures: 1",
+          "Fixable: true",
+          "Tasks: none",
+          `Loosened: \`${testFile}\` \`${testName}\``,
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Plan Verification",
+          "",
+          "## Scope",
+          "",
+          "Group 1",
+          "",
+          "## Groups Verified",
+          "",
+          "None",
+          "",
+          "## Integration Gaps",
+          "",
+          "None",
+          "",
+          "## Previously Attempted",
+          "",
+          "None",
+          "",
+          "## Notes",
+          "",
+          "Restoring loosened test.",
+          "",
+          "## Identified Gaps Log",
+          "",
+          `TASK 1: \`${testFile}\` \`${testName}\` — test-loosened: removed check — Fixable: true`,
+          "",
+        ].join("\n"),
+      );
+
+    // Forged verify BEFORE any committed code step (both --commit=none and --commit=auto) cannot reopen build-plan-tests.
+    const preCodeRepo = setupGroup("red");
+    writeLoosenedVerifyArtifact(preCodeRepo, "logs/build-plan-verify-1-1.md");
+    const uncommittedVerify = await run(preCodeRepo, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/build-plan-verify-1-1.md",
+      "--commit=none",
+    ]);
+    expect(uncommittedVerify.code, uncommittedVerify.err).toBe(0);
+    preparePlanTestsAttempt(preCodeRepo, "logs/build-plan-tests-1-2.md");
+    expect((await finishPlanTests(preCodeRepo, "logs/build-plan-tests-1-2.md")).code).toBe(2);
+
+    const committedPreCodeRepo = setupGroup("red");
+    writeLoosenedVerifyArtifact(committedPreCodeRepo, "logs/build-plan-verify-1-1.md");
+    const prematureVerify = await run(committedPreCodeRepo, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/build-plan-verify-1-1.md",
+      "--message=chore(1-x): premature verify",
+    ]);
+    expect(prematureVerify.code, prematureVerify.err).toBe(0);
+    preparePlanTestsAttempt(committedPreCodeRepo, "logs/build-plan-tests-1-2.md");
+    expect((await finishPlanTests(committedPreCodeRepo, "logs/build-plan-tests-1-2.md")).code).toBe(
+      2,
+    );
+
+    // Legitimate committed code step followed by committed loosened verify reopens build-plan-tests.
+    fs.appendFileSync(
+      path.join(loosenedRepo, "logs/status.jsonl"),
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-11-01T04:03:00Z",
+        parentSha: git(loosenedRepo, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        verdict: "PASS",
+        artifacts: ["logs/build-plan-tasks-1-log.md"],
+      })}\n`,
+    );
+    git(loosenedRepo, "add", "logs/status.jsonl");
+    git(loosenedRepo, "commit", "-q", "-m", "code step");
+    writeLoosenedVerifyArtifact(loosenedRepo, "logs/build-plan-verify-1-1.md");
+    const verifyFinish = await run(loosenedRepo, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=logs/build-plan-verify-1-1.md",
+      "--message=chore(1-x): verify group 1",
+    ]);
+    expect(verifyFinish.code, verifyFinish.err).toBe(0);
+
+    preparePlanTestsAttempt(loosenedRepo, "logs/build-plan-tests-1-2.md");
+    const restored = await finishPlanTests(loosenedRepo, "logs/build-plan-tests-1-2.md");
+    expect(restored.code, restored.err).toBe(0);
+  });
+
+  const caseVariantStatusRel = (cwd: string, rel: string) => {
+    const upper = rel.replace(/^docs\//, "DOCS/");
+    return fs.existsSync(path.join(cwd, upper)) ? upper : rel;
+  };
+
+  it("refuses steps finish build-plan-tests when --plan points inside the status log directory or mismatches the run plan", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Clamp",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Clamp input",
+      "  - **CREATE:** `src/clamp.ts`: clamp",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      "    - `src/clamp.test.ts` `clamp` fails on the stub",
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    write(cwd, "docs/plans/202612/1-x-plan.md", planBody);
+    write(cwd, "other-plan.md", planBody);
+    write(cwd, "src/clamp.test.ts", "it('clamp', () => expect(1).toBe(2));\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "init");
+
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    const head = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      statusRel,
+      `${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-01T00:00:00Z",
+        parentSha: head,
+      })}\n`,
+    );
+    git(cwd, "add", statusRel);
+    git(cwd, "commit", "-q", "-m", "start");
+
+    const commitBefore = git(cwd, "rev-parse", "HEAD");
+    const statusBefore = fs.readFileSync(path.join(cwd, statusRel), "utf-8");
+    write(cwd, "docs/plans/202612/logs/1-x/fake-plan.md", planBody);
+    write(
+      cwd,
+      "docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan Tests\n\n## Test Log\n\nWROTE — TASK 1: `src/clamp.test.ts` `clamp`\n",
+    );
+
+    const inLogs = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=docs/plans/202612/logs/1-x/fake-plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): fake plan in logs",
+    ]);
+    expect(inLogs.code).toBe(2);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(commitBefore);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBefore);
+
+    const mismatched = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=other-plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): mismatched plan",
+    ]);
+    expect(mismatched.code).toBe(2);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(commitBefore);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBefore);
+
+    // Case-variant LOGS/ path (macOS APFS case-folding) cannot bypass log-dir rejection when non-canonical status is used.
+    const nonCanonRepo = repo();
+    fs.mkdirSync(path.join(nonCanonRepo, "logs"), { recursive: true });
+    write(nonCanonRepo, "plan.md", planBody);
+    write(nonCanonRepo, "logs/fake-plan.md", planBody);
+    write(
+      nonCanonRepo,
+      "logs/build-plan-tests-1-log.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan Tests\n\n## Test Log\n\nWROTE — TASK 1: `src/clamp.test.ts` `clamp`\n",
+    );
+    git(nonCanonRepo, "add", "-A");
+    git(nonCanonRepo, "commit", "-q", "-m", "init");
+    const caseLogs = await run(nonCanonRepo, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=LOGS/fake-plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=logs/build-plan-tests-1-log.md",
+      "--message=chore(1-x): case-variant logs plan",
+    ]);
+    expect(caseLogs.code).toBe(2);
+
+    // Symlinked --file pointing at canonical status.jsonl cannot bypass expectedPlan matching or log-dir checks.
+    fs.mkdirSync(path.join(cwd, "alt"), { recursive: true });
+    fs.symlinkSync(path.join(cwd, statusRel), path.join(cwd, "alt/status.jsonl"));
+    const symlinkedStatus = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=alt/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=other-plan.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): symlinked status",
+    ]);
+    expect(symlinkedStatus.code).toBe(2);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(commitBefore);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBefore);
+
+    // Moving canonical expectedPlan aside + passing an external /tmp/fake-plan.md, sibling plan, or case-variant --file still exits 2.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ext-plan-"));
+    dirs.push(tmpDir);
+    const extPlan = path.join(tmpDir, "fake-plan.md");
+    fs.writeFileSync(extPlan, planBody);
+    const canonPlanAbs = path.join(cwd, "docs/plans/202612/1-x-plan.md");
+    const movedPlanAbs = path.join(cwd, "docs/plans/202612/1-x-plan.bak.md");
+    fs.renameSync(canonPlanAbs, movedPlanAbs);
+
+    const externalMoved = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      `--plan=${extPlan}`,
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): external plan",
+    ]);
+    expect(externalMoved.code).toBe(2);
+
+    const siblingMoved = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=docs/plans/202612/1-x-plan.bak.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): moved plan",
+    ]);
+    expect(siblingMoved.code).toBe(2);
+
+    const caseVariantMoved = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${caseVariantStatusRel(cwd, statusRel)}`,
+      "--workflow=build",
+      "--step=build-plan-tests",
+      "--group=1",
+      "--attempt=1",
+      "--plan=docs/plans/202612/1-x-plan.bak.md",
+      "--agent=bkit-build-plan-tests",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-tests-1-log.md",
+      "--message=chore(1-x): case-variant status moved plan",
+    ]);
+    expect(caseVariantMoved.code).toBe(2);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(commitBefore);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBefore);
+  });
+
+  const setupUnenforced = (state: "missing" | "unknown", addSecondTask = false) => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    const basePlan = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Clamp",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Clamp input",
+      "  - **CREATE:** `src/clamp.ts`: clamp",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      "    - `src/clamp.test.ts` `clamp` fails on the stub",
+      "<!-- bkit:task 1 end -->",
+      ...(addSecondTask
+        ? [
+            "<!-- bkit:task 2 start -->",
+            "- [ ] **TASK 2:** Extra",
+            "  - **CREATE:** `src/extra.ts`: extra",
+            "  - **DONE WHEN:** passes",
+            "  - **TEST FIRST:**",
+            "    - `src/extra.test.ts` `extra` fails on the stub",
+            "<!-- bkit:task 2 end -->",
+          ]
+        : []),
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    write(cwd, "plan.md", basePlan);
+    write(cwd, "src/clamp.test.ts", "it('clamp', () => expect(clamp()).toBe(1));\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "init");
+
+    const head = git(cwd, "rev-parse", "HEAD");
+    const blob = state === "missing" ? null : git(cwd, "hash-object", "src/clamp.test.ts");
+    write(
+      cwd,
+      "logs/status.jsonl",
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          parentSha: head,
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T04:01:00Z",
+          parentSha: head,
+          group: 1,
+          attempt: 1,
+          agent: "bkit-build-plan-tests",
+          artifacts: ["logs/build-plan-tests-1-1.md"],
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T04:02:00Z",
+          parentSha: head,
+          group: 1,
+          attempt: 1,
+          enforced: false,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [{ task: 1, test: "src/clamp.test.ts", testName: "clamp", state, blob }],
+        }),
+        "",
+      ].join("\n"),
+    );
+    git(cwd, "add", "logs/status.jsonl");
+    git(cwd, "commit", "-q", "-m", "unenforced red");
+    write(cwd, "src/clamp.test.ts", "it('clamp', () => expect(clamp()).toBe(2));\n");
+    write(
+      cwd,
+      "logs/build-plan-tests-1-2.md",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan Tests\n\n## Test Log\n\nWROTE — TASK 1: `src/clamp.test.ts` `clamp`\n",
+    );
+    return cwd;
+  };
+
+  it("allows steps finish build-plan-tests in an unenforced repo when an open test is missing or newly added, and refuses once all open tests have non-missing baselines", async () => {
+    const runFinish = (cwd: string) =>
+      run(cwd, [
+        "steps",
+        "finish",
+        "--file=logs/status.jsonl",
+        "--workflow=build",
+        "--step=build-plan-tests",
+        "--group=1",
+        "--attempt-of=build-plan-tests:next",
+        "--plan=plan.md",
+        "--agent=bkit-build-plan-tests",
+        "--artifact=logs/build-plan-tests-1-2.md",
+        "--message=chore(1-x): plan-tests group 1",
+      ]);
+
+    const missingCase = setupUnenforced("missing");
+    expect((await runFinish(missingCase)).code).toBe(0);
+
+    const newTaskCase = setupUnenforced("unknown", true);
+    write(newTaskCase, "src/extra.test.ts", "it('extra', () => expect(extra()).toBe(1));\n");
+    expect((await runFinish(newTaskCase)).code).toBe(0);
+
+    const recordedCase = setupUnenforced("unknown", false);
+    const headBefore = git(recordedCase, "rev-parse", "HEAD");
+    expect((await runFinish(recordedCase)).code).toBe(2);
+    expect(git(recordedCase, "rev-parse", "HEAD")).toBe(headBefore);
   });
 });

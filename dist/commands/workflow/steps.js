@@ -32,7 +32,7 @@ import { readHolder, resolveMonth, workflowLockPath } from "./locks.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, extraField, nonNegativeInt, positiveInt, readRuns, readStatusRows, readRunsAt, statusFile, str, } from "./status.js";
 import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForVerb, } from "./tracker.js";
 import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
-import { PLAN_TASKS_STEP, isGitObjectSha, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
+import { PLAN_TASKS_STEP, RED_PROVEN, RED_STEP, isGitObjectSha, lockBaselines, managedActiveWorkflowRows, planCaps, plannedKeys, readTestFirst, redKey, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
 import { addTakeoverTasks } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
 /** The recorded file blob an agent can inspect while restoring one locked test. */
@@ -1121,6 +1121,148 @@ function bodyProblem(ctx, agent, artifact, declared, header, verdict) {
     }
     return undefined;
 }
+function verifyRowLoosened(cwd, row) {
+    if (typeof row.loosened === "string")
+        return row.loosened.trim();
+    const artifact = Array.isArray(row.artifacts) ? row.artifacts[0] : undefined;
+    if (typeof artifact !== "string" || isUrl(artifact))
+        return undefined;
+    const abs = path.resolve(cwd, artifact);
+    if (!fs.existsSync(abs))
+        return undefined;
+    const lines = fs.readFileSync(abs, "utf-8").split(/\r?\n/);
+    const end = lines.indexOf(VERDICT_END);
+    if (end === -1)
+        return undefined;
+    for (const line of lines.slice(0, end)) {
+        const m = /^Loosened:\s*(.*)$/.exec(line.trim());
+        if (m)
+            return m[1].trim();
+    }
+    return undefined;
+}
+const realpathNative = (target) => typeof fs.realpathSync.native === "function"
+    ? fs.realpathSync.native(target)
+    : fs.realpathSync(target);
+function canonicalPath(target) {
+    const abs = path.resolve(target);
+    if (fs.existsSync(abs))
+        return realpathNative(abs);
+    const tail = [];
+    let cur = abs;
+    while (!fs.existsSync(cur)) {
+        const parent = path.dirname(cur);
+        if (parent === cur)
+            return abs;
+        tail.unshift(path.basename(cur));
+        cur = parent;
+    }
+    return path.join(realpathNative(cur), ...tail);
+}
+function requireCanonicalPlanPath(opts) {
+    let stat;
+    try {
+        stat = fs.statSync(opts.planPath);
+    }
+    catch {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) does not exist`);
+    }
+    if (!stat.isFile()) {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must be a file`);
+    }
+    const canonPlan = canonicalPath(opts.planPath);
+    const canonTop = canonicalPath(opts.top);
+    if (canonPlan !== canonTop && !canonPlan.startsWith(`${canonTop}${path.sep}`)) {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must reside inside the repository`);
+    }
+    const canonStatus = canonicalPath(opts.statusAbs);
+    const rawLogsDir = canonicalPath(path.dirname(opts.statusAbs));
+    const canonLogsDir = canonicalPath(path.dirname(canonStatus));
+    if (canonPlan === rawLogsDir ||
+        canonPlan.startsWith(`${rawLogsDir}${path.sep}`) ||
+        canonPlan === canonLogsDir ||
+        canonPlan.startsWith(`${canonLogsDir}${path.sep}`)) {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) cannot point inside the status log directory`);
+    }
+    if (opts.allArtifacts.some((a) => !isUrl(a) && canonicalPath(path.resolve(opts.cwd, a)) === canonPlan)) {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) cannot point at a step artifact`);
+    }
+    const expectedPlan = runPlanPath(canonStatus);
+    if (fidOfStatusFile(canonStatus) !== undefined) {
+        if (!fs.existsSync(expectedPlan) || !fs.statSync(expectedPlan).isFile()) {
+            throw new CommandError(EXIT.USAGE, `run plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan}) is missing`);
+        }
+        if (canonPlan !== canonicalPath(expectedPlan)) {
+            throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must match the run's plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan})`);
+        }
+    }
+    else if (fs.existsSync(expectedPlan) && canonPlan !== canonicalPath(expectedPlan)) {
+        throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must match the run's plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan})`);
+    }
+}
+function requireUnprovenOrLoosenedPlanTests(opts) {
+    const run = managedActiveWorkflowRows(opts.statusAbs, opts.workflow);
+    if (run === null)
+        return;
+    let lastRedIdx = -1;
+    for (let i = run.activeRows.length - 1; i >= 0; i--) {
+        const r = run.activeRows[i];
+        if (r.type === "step-done" &&
+            r.step === RED_STEP &&
+            r.group === opts.group &&
+            (r.status === undefined || r.status === "DONE")) {
+            lastRedIdx = i;
+            break;
+        }
+    }
+    if (lastRedIdx < 0)
+        return;
+    let awaitingVerify = false;
+    let hasLoosenedVerify = false;
+    for (const r of run.activeRows.slice(lastRedIdx + 1)) {
+        if (r.type !== "step-done" || r.uncommitted === true)
+            continue;
+        if (r.status !== undefined && r.status !== "DONE")
+            continue;
+        if (CODE_STEPS.has(String(r.step)) && r.group === opts.group) {
+            awaitingVerify = true;
+            hasLoosenedVerify = false;
+            continue;
+        }
+        if (awaitingVerify && r.step === "build-plan-verify" && r.group === opts.group) {
+            awaitingVerify = false;
+            const loosened = verifyRowLoosened(opts.cwd, r);
+            if (loosened !== undefined && loosened !== "" && loosened.toLowerCase() !== "none") {
+                hasLoosenedVerify = true;
+            }
+        }
+    }
+    if (hasLoosenedVerify)
+        return;
+    const openTests = readTestFirst(opts.planText ?? "", opts.group).flatMap((s) => s.kind === "test" && !opts.done.has(s.task)
+        ? s.tests.map((t) => ({ task: s.task, test: t.test, name: t.name }))
+        : []);
+    const baselines = lockBaselines(run.allRows, plannedKeys(opts.planText), {
+        top: opts.top,
+        statusFile: opts.statusAbs,
+        workflow: opts.workflow,
+        planText: opts.planText,
+        planFile: opts.planPath,
+    });
+    const lastRed = run.activeRows[lastRedIdx];
+    const allOpenProven = lastRed?.enforced === false
+        ? openTests.every((t) => {
+            const b = baselines.get(redKey(t.task, t.test, t.name));
+            return b !== undefined && b.state !== "missing";
+        })
+        : openTests.every((t) => {
+            const b = baselines.get(redKey(t.task, t.test, t.name));
+            return b !== undefined && RED_PROVEN.has(b.state);
+        });
+    if (allOpenProven) {
+        throw new CommandError(EXIT.USAGE, `bkit steps finish --step=${PLAN_TESTS_STEP} --group=${opts.group} is refused: group ${opts.group}'s planned tests are already proven red with no subsequent build-plan-verify Loosened restore`);
+    }
+}
 async function finish(ctx) {
     const f = ctx.flags;
     const file = statusFile(ctx);
@@ -1298,6 +1440,8 @@ async function finish(ctx) {
     }
     if (workflow === "debug" && step === "debug-failure-reproduce" && fields.Reproduced !== undefined)
         extras.reproduced = fields.Reproduced;
+    if (workflow === "build" && step === "build-plan-verify" && fields.Loosened !== undefined)
+        extras.loosened = fields.Loosened;
     const clampLog = str(f.clampLog);
     if (clampLog !== undefined) {
         const [clampStep, clampAttempt] = fill(clampLog, attempt).split(":");
@@ -1480,52 +1624,73 @@ async function finish(ctx) {
     }
     // The tests step writes the group's tests: its commit may change those files, its own
     // artifacts and the run's logs only, and add files no CREATE line of the plan names.
-    if (workflow === "build" && step === PLAN_TESTS_STEP && commit === "auto") {
+    if (workflow === "build" && step === PLAN_TESTS_STEP) {
         const planArg = str(f.plan);
         if (planArg === undefined)
             throw new CommandError(EXIT.USAGE, `--plan is required to finish ${PLAN_TESTS_STEP}`);
         if (group === undefined)
             throw new CommandError(EXIT.USAGE, `--group is required to finish ${PLAN_TESTS_STEP}`);
-        const source = sourceTouched(ctx.cwd, {
-            plan: path.resolve(ctx.cwd, planArg),
-            group,
-            allowed: [...allArtifacts, path.dirname(file)],
-        });
-        if (source.length > 0) {
-            ctx.log(`the tests step changed ${source.join(", ")}: it writes the group's TEST FIRST files only — put the rest back (nothing written)`);
-            ctx.emit({ pass: false, source });
-            return EXIT_SOURCE_TOUCHED;
-        }
-        // An earlier task's planned test stays as its baseline left it, unless an open task of
-        // this group names it (its own test, or one it takes over).
         const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+        const statusAbs = path.resolve(ctx.cwd, file);
         const planPath = path.resolve(ctx.cwd, planArg);
+        requireCanonicalPlanPath({
+            cwd: ctx.cwd,
+            top,
+            statusAbs,
+            planArg,
+            planPath,
+            allArtifacts,
+        });
         const planText = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf-8") : undefined;
         const planTasks = parsePlanBlocks(planText ?? "").tasks;
         const done = new Set(planTasks.filter((t) => t.done).map((t) => t.task));
-        const inGroup = new Set(planTasks.filter((t) => t.group === group).map((t) => t.task));
-        const mine = readTestFirst(planText ?? "", group).flatMap((s) => s.kind === "test" && !done.has(s.task) ? s.tests : []);
-        // Only a per-test lock binds here: an earlier group's test held by its whole file's blob
-        // (no line carries its name, or the file was missing) cannot tell this group's own new
-        // tests in that file from an edit to it.
-        const locked = touchedTests(top, path.resolve(ctx.cwd, file), workflow, planText, planPath)
-            .filter((c) => !c.wholeFile || inGroup.has(c.task))
-            .filter((c) => !mine.some((m) => m.test === c.test && sameTestName(m.name, c.name)));
-        const tests = locked.map((c) => ({ test: c.test, name: c.name }));
-        if (tests.length > 0) {
-            const touched = [...new Set(tests.map((t) => t.test))];
-            const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
-            const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names. Restore its recorded lines; other edits to the file stay. ${locked.map(recordedTestBaseline).join(" ")} To change its assertions, an open task of this group must name it on TEST FIRST (a takeover). (nothing written)`;
-            ctx.log(problem);
-            recordTestLockFriction(top, step, named);
-            ctx.emit({
-                pass: false,
-                reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
-                problem,
-                touched,
-                tests,
+        requireUnprovenOrLoosenedPlanTests({
+            cwd: ctx.cwd,
+            top,
+            statusAbs,
+            workflow,
+            group,
+            planPath,
+            planText,
+            done,
+        });
+        if (commit === "auto") {
+            const source = sourceTouched(ctx.cwd, {
+                plan: planPath,
+                group,
+                allowed: [...allArtifacts, path.dirname(file)],
             });
-            return EXIT_TESTS_TOUCHED;
+            if (source.length > 0) {
+                ctx.log(`the tests step changed ${source.join(", ")}: it writes the group's TEST FIRST files only — put the rest back (nothing written)`);
+                ctx.emit({ pass: false, source });
+                return EXIT_SOURCE_TOUCHED;
+            }
+            // An earlier task's planned test stays as its baseline left it, unless an open task of
+            // this group names it (its own test, or one it takes over).
+            const inGroup = new Set(planTasks.filter((t) => t.group === group).map((t) => t.task));
+            const mine = readTestFirst(planText ?? "", group).flatMap((s) => s.kind === "test" && !done.has(s.task) ? s.tests : []);
+            // Only a per-test lock binds here: an earlier group's test held by its whole file's blob
+            // (no line carries its name, or the file was missing) cannot tell this group's own new
+            // tests in that file from an edit to it.
+            const locked = touchedTests(top, path.resolve(ctx.cwd, file), workflow, planText, planPath)
+                .filter((c) => !c.wholeFile || inGroup.has(c.task))
+                .filter((c) => !mine.some((m) => m.test === c.test && sameTestName(m.name, c.name)));
+            const tests = locked.map((c) => ({ test: c.test, name: c.name }));
+            if (tests.length > 0) {
+                const touched = [...new Set(tests.map((t) => t.test))];
+                const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
+                const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names. Restore its recorded lines; other edits to the file stay. ${locked.map(recordedTestBaseline).join(" ")} To change its assertions, an open task of this group must name it on TEST FIRST (a takeover). (nothing written)`;
+                ctx.log(problem);
+                recordTestLockFriction(top, step, named);
+                ctx.emit({
+                    pass: false,
+                    reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+                    problem,
+                    touched,
+                    tests,
+                });
+                return EXIT_TESTS_TOUCHED;
+            }
         }
     }
     // The attempt finished is the latest one this run saved artifacts for.
@@ -1575,10 +1740,21 @@ async function finish(ctx) {
     }
     if (workflow === "build" && CODE_STEPS.has(step)) {
         const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+        const statusAbs = path.resolve(ctx.cwd, file);
         const planArg = str(f.plan);
         const planFile = planArg === undefined
-            ? runPlanPath(path.resolve(ctx.cwd, file))
+            ? runPlanPath(canonicalPath(statusAbs))
             : path.resolve(ctx.cwd, planArg);
+        if (planArg !== undefined) {
+            requireCanonicalPlanPath({
+                cwd: ctx.cwd,
+                top,
+                statusAbs,
+                planArg,
+                planPath: planFile,
+                allArtifacts,
+            });
+        }
         const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
         const execution = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
         const completed = execution?.ok ? doneTasks(execution.text) : [];
@@ -1810,7 +1986,7 @@ export const stepsCommand = {
     summary: "Write a step's status row, finish a step in one call, read a verdict header, check a gate, seed an artifact header.",
     verbs: {
         done: {
-            summary: "Append a step-done row and commit it (parentSha captured first).",
+            summary: "Append a step-done row and commit it (parentSha captured first). Exit 2 on build-plan-tests, build-plan-verify, or code steps in a build run.",
             use: "workflow",
             flags: [
                 { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -1867,6 +2043,9 @@ export const stepsCommand = {
                 const file = statusFile(ctx);
                 const workflow = String(f.workflow);
                 const step = String(f.step);
+                if (workflow === "build" && (step === PLAN_TESTS_STEP || CODE_STEPS.has(step))) {
+                    throw new CommandError(EXIT.USAGE, `${step} must be recorded via bkit steps finish, not bkit steps done`);
+                }
                 const status = str(f.status) ?? "DONE";
                 if (!["DONE", "FAILED"].includes(status))
                     throw new CommandError(EXIT.USAGE, "--status must be DONE or FAILED");
@@ -1891,6 +2070,14 @@ export const stepsCommand = {
                 const bad = artifacts.map((a) => artifactProblem(ctx.cwd, a)).filter(Boolean);
                 if (bad.length > 0)
                     throw new CommandError(EXIT_ARTIFACT, bad.join("; "));
+                const extras = fieldExtras(list(f.field));
+                if (workflow === "build" && step === "build-plan-verify") {
+                    const loosened = verifyRowLoosened(ctx.cwd, { ...extras, artifacts });
+                    if (managedActiveWorkflowRows(path.resolve(ctx.cwd, file), workflow) !== null ||
+                        (loosened !== undefined && loosened !== "" && loosened.toLowerCase() !== "none")) {
+                        throw new CommandError(EXIT.USAGE, "build-plan-verify must be recorded via bkit steps finish, not bkit steps done");
+                    }
+                }
                 const attempt = f.attempt === "next"
                     ? derivedCounter(file, workflow, `${step}:next`, group)
                     : nonNegativeInt(f.attempt, "attempt");
@@ -1905,7 +2092,7 @@ export const stepsCommand = {
                     group,
                     strategy,
                     artifacts,
-                    extras: fieldExtras(list(f.field)),
+                    extras,
                     parentSha: str(f.parentSha),
                     commit: commit,
                     message: str(f.message),
@@ -1919,7 +2106,7 @@ export const stepsCommand = {
             },
         },
         finish: {
-            summary: "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
+            summary: "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
             use: "workflow",
             flags: [
                 { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -2004,7 +2191,7 @@ export const stepsCommand = {
                 {
                     name: "plan",
                     type: "string",
-                    help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there with --commit=auto); the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
+                    help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there); the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
                 },
                 ...COMMIT_FLAGS.map((c) => c.name === "message"
                     ? {

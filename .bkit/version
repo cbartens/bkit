@@ -251,7 +251,7 @@
     ".codex/hooks/bkit-rules.cjs": "65d998bd5f0299d1eaf33cd18110894f3c4cb95998698c9ccbfc63baec796df8",
     ".opencode/plugin/bkit-rules.js": "02bc8a76a4d1ec4f3fd23f299047270914c72662570964fa22894a7e0e0b04e8",
     ".bkit/router.md": "77538e88a48383850f5ebe0835bc4b80d3b33117c7fa72e49b98faba079d2ef5",
-    ".bkit/cli.md": "ba09404cbfe0af467c1965fd6b52dcf058357e1bcfb5f6839852fe3f08aec85a",
+    ".bkit/cli.md": "ad3b96956189e12719384094fd076cf1b5911983a538f8e262220ed65a591fc1",
     ".claude/agents/bkit-build-plan-tests.md": "5b38b3b61416499594b27d163c2b2b3e67304642907c1608bcc63b7191b4ea00",
     ".cursor/agents/bkit-build-plan-tests.md": "da8e00392da5385b20c2b232fce44b3f140cb4c6c9f3c18c26af245afb32b055",
     ".opencode/agents/bkit-build-plan-tests.md": "5f57fe96fe300bc6a04f94324f5f1d44233bbb0bfc6c18d95baba867b02f99a2",

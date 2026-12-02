@@ -75,7 +75,7 @@ import {
   type PlanTaskBlock,
 } from "./plan-blocks.js";
 import { decisionFileHeader, decisionItems, type ReadText } from "./open-decision.js";
-import { writeStepRow } from "./steps.js";
+import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
 import {
   FAILED_TESTS_CAP,
@@ -1248,12 +1248,104 @@ export function lockBaselines(
   return out;
 }
 
-/** The code steps whose `changedTests` records move the lock's baseline. */
-const CODE_STEPS = new Set([
+/** The code and remediation steps of a build run whose approved `changedTests` records move baselines. */
+export const CODE_STEPS = new Set([
   "build-plan-tasks",
   "build-plan-gaps-remediate",
   "build-plan-gaps-remediate-holistic",
+  "build-failure-remediate",
 ]);
+
+/** Identity key matching `fold` in `ledgers/status.ts` for union-merge deduplication of timestamped rows. */
+function statusRowIdentity(r: Record<string, unknown>): string {
+  if (r.type === "step-done") {
+    return `S\u0000${String(r.workflow)}\u0000${String(r.step)}\u0000${String(r.parentSha)}\u0000${String(r.at)}\u0000${String(r.group ?? "")}\u0000${String(r.status ?? "")}\u0000${r.uncommitted === true ? "1" : "0"}${r.ciGeneration === undefined ? "" : `\u0000${String(r.ciGeneration)}`}`;
+  }
+  if (r.type === "workflow-meta" && r.ciSelection !== undefined) {
+    return `M\u0000${String(r.workflow)}\u0000${String(r.at)}\u0000${String(r.ciGeneration)}\u0000${JSON.stringify(r.ciSelection)}`;
+  }
+  return `W\u0000${String(r.type)}\u0000${String(r.workflow)}\u0000${String(r.at)}`;
+}
+
+/** Deduplicate timestamped rows and stably order them by `at`, keeping untimestamped synthetic rows in place. */
+export function orderWorkflowRows(
+  rows: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const seen = new Set<string>();
+  const deduped = rows.filter((r) => {
+    if (typeof r.at !== "string") return true;
+    const key = statusRowIdentity(r);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const ordered = [...deduped];
+  const slots: number[] = [];
+  const timestamped: Array<{ idx: number; at: string; row: Record<string, unknown> }> = [];
+  for (const [idx, row] of deduped.entries()) {
+    if (typeof row.at === "string") {
+      slots.push(idx);
+      timestamped.push({ idx, at: row.at, row });
+    }
+  }
+  timestamped.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.idx - b.idx));
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const item = timestamped[i];
+    if (slot !== undefined && item !== undefined) ordered[slot] = item.row;
+  }
+  return ordered;
+}
+
+/** Ordered workflow rows and the active run slice when workflow-managed, else null for bare fixtures. */
+export function managedActiveWorkflowRows(
+  file: string,
+  workflow: string,
+): { allRows: Array<Record<string, unknown>>; activeRows: Array<Record<string, unknown>> } | null {
+  const allRows = orderWorkflowRows(workflowRows(file, workflow));
+  let lastStart = -1;
+  for (let i = allRows.length - 1; i >= 0; i--) {
+    if (allRows[i]?.type === "workflow-started") {
+      lastStart = i;
+      break;
+    }
+  }
+  const activeRows = lastStart >= 0 ? allRows.slice(lastStart) : allRows;
+  const managed = activeRows.some(
+    (r) =>
+      r.type === "workflow-started" ||
+      r.type === "workflow-done" ||
+      r.type === "workflow-failed" ||
+      (r.type === "step-done" && (r.step === PLAN_TESTS_STEP || CODE_STEPS.has(String(r.step)))),
+  );
+  return managed ? { allRows, activeRows } : null;
+}
+
+/** Refuse `tests red` in a workflow-managed run unless `group` has an unconsumed committed `build-plan-tests` row. */
+function requireOpenPlanTestsStep(file: string, workflow: string, group: number): void {
+  const run = managedActiveWorkflowRows(file, workflow);
+  if (run === null) return;
+  let open = false;
+  for (const r of run.activeRows) {
+    if (r.type === "workflow-done" || r.type === "workflow-failed") {
+      open = false;
+      continue;
+    }
+    if (r.type !== "step-done") continue;
+    if (r.step === PLAN_TESTS_STEP && r.group === group) {
+      if (r.uncommitted === true) continue;
+      open = r.status === undefined || r.status === "DONE";
+    } else {
+      open = false;
+    }
+  }
+  if (!open) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `bkit tests red --group=${group} requires an unconsumed ${PLAN_TESTS_STEP} step-done row for group ${group} in the active ${workflow} run`,
+    );
+  }
+}
 
 /** The status rows of one workflow. */
 export const workflowRows = (file: string, workflow: string) =>
@@ -1264,7 +1356,7 @@ export const workflowRows = (file: string, workflow: string) =>
     : [];
 
 /** The key set of the tests a plan's `TEST FIRST` lines name (done tasks included), or null with no plan. */
-function plannedKeys(plan: string | undefined): Set<string> | null {
+export function plannedKeys(plan: string | undefined): Set<string> | null {
   return plan === undefined
     ? null
     : new Set(
@@ -4010,7 +4102,7 @@ export const testsCommand: CommandSpec = {
     },
     red: {
       summary:
-        "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
+        "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -4064,11 +4156,12 @@ export const testsCommand: CommandSpec = {
         if (logArg === "") throw new CommandError(EXIT.USAGE, "--log must be non-empty");
         const log = path.resolve(ctx.cwd, logArg);
         const top = toplevel(ctx.cwd);
+        const status = statusFile(ctx);
+        requireOpenPlanTestsStep(status, workflow, group);
         const exists = (p: string) => fs.existsSync(path.resolve(ctx.cwd, p));
         const plan = (ctx.flags.plan as string[]).find(exists);
         const planText = plan ? fs.readFileSync(path.resolve(ctx.cwd, plan), "utf-8") : "";
         const parsed = parsePlanBlocks(planText);
-        const status = statusFile(ctx);
         const attempt = redAttempt(status, workflow, group);
         const refusal = planRefusal(plan, parsed);
         if (refusal !== undefined) {

@@ -111,7 +111,7 @@ async function run(cwd: string, args: string[]) {
 
 const doneArgs = (workflow: string, step: string, ...extra: string[]) => [
   "steps",
-  "done",
+  workflow === "build" && step === "build-plan-verify" ? "finish" : "done",
   `--file=${STATUS}`,
   `--workflow=${workflow}`,
   `--step=${step}`,
@@ -683,10 +683,7 @@ describe("workflow progress command wiring", () => {
     ]);
     expect(gate.code).toBe(0);
     expect(gate.json.progressLine).toBeUndefined();
-    const failed = await run(
-      cwd,
-      doneArgs("build", "build-plan-verify", "--status=FAILED", "--group=1"),
-    );
+    const failed = await run(cwd, doneArgs("build", "build-install-skills", "--status=FAILED"));
     expect(failed.code).toBe(0);
     expect(failed.json.progressLine).toBeUndefined();
 
@@ -704,9 +701,8 @@ describe("workflow progress command wiring", () => {
         "steps",
         "done",
         "--workflow=build",
-        "--step=build-plan-verify",
+        "--step=build-install-skills",
         `--file=${STATUS}`,
-        "--group=1",
         "--message=chore(825-progress): verify",
       ]);
       expect(result.code, bad).not.toBe(0);
@@ -725,9 +721,8 @@ describe("workflow progress command wiring", () => {
       "steps",
       "done",
       "--workflow=build",
-      "--step=build-plan-verify",
+      "--step=build-install-skills",
       `--file=${STATUS}`,
-      "--group=1",
       "--message=chore(825-progress): verify",
     ]);
     expect(refusal.code).not.toBe(0);
