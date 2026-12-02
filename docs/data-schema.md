@@ -18,15 +18,17 @@
 
 bkit owns no production database or database migrations. The installed CLI persists workflow state in the checkout and Git common directory. The maintainer's harvest writes local files and reads agent-host databases in read-only mode. Upgrade migrations rewrite files. [File migration register](migrations.md)
 
-Two joins connect committed workflow records to local evidence. Each arrow names the fields used. Neither join is a database foreign key.
+Two joins connect committed workflow records to local evidence, and a local gate row can also reference its sealed capture. Each arrow names the fields used. None is a database foreign key.
 
 ```mermaid
 flowchart LR
     Status["Workflow status events"]
     Harvest["Local harvest chat records"]
     Receipt["Local invocation receipts"]
+    GateEvidence["Sealed gate captures and diagnostics"]
     Status -->|"session = fingerprint of chat key"| Harvest
     Status -->|"invocation id = receipt id"| Receipt
+    Status -->|"localEvidence.id = capture id"| GateEvidence
 ```
 
 ## Checkout records
@@ -38,11 +40,16 @@ flowchart LR
 | Ledger `repo`, `references` | String, optional string array | No | Repository slug and references to features, issues, PRs, commits or paths. |
 | Status event `session` | String | No | The `session` event stores a fingerprint of the host and chat ID. Status logs live under `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`. |
 | Status invocation event `id`, `worktree`, `bookRoot`, `statusPath` | Strings | The engine generates an ID per invocation. | The event stores a worktree fingerprint and checkout-relative paths. Its ID names a private receipt. |
+| Status `test-run` `localEvidence` | Optional `{version: 1, id, manifest, sha256}` | `id` is generated per executed local gate. | Present on executed local `test-run` rows when capture succeeds (`1052-local-gate-evidence-bound-at-completion` in [decisions.jsonl](decisions.jsonl)); omitted on legacy rows and absent on CI rows. Queue-only lock waits write no `test-run` row. |
 | `.bkit/version` | JSON object | One per checkout | Records the installed version and managed file hashes. The install configuration lives under `package.json` → `bkit`. |
 
 **Indices and access.** The CLI reads and folds ledger files. The writer holds a file lock for append, compact and union. Filesystem permissions and repository access control who can read a checkout. Each ledger kind has designated writers. [Ledger types, fields and writers](../.bkit/jsonl.md)
 
 ## Private outbox records
+
+Helper progress snapshots are private per-dispatch files marked `kind: bkit-helper-progress`. Schema 1 binds `who`, `checkout`, `invocation`, `budgetMs`, host and monotonic clock domain to the latest state and process identity. It stores `startedMs`, `nowMs`, `creditedWaitMs`, `chargedMs` and `remainingMs`. Initialize before dispatch, poll during host waits and remove after the helper ends. A fresh invocation starts fresh accounting. Unknown or ambiguous identity cannot earn waiting credit.
+
+Each local `bkit tests run` allocates invocation-private execution log and report paths before waiting on the tests lock or running the gate. On completion, `--file` seals the raw log and every JUnit report into `bkit-outbox/gate-evidence/{id}/` with `manifest.json` before appending the formal `test-run` row and publishing the requested `--log`, `{log}.reports/` and `--artifact` compatibility views; a raw-75 queue-only contender writes neither a capture nor compatibility views. Optional failed-file diagnosis (`bkit tests base --diagnose`) adds `diagnostic` to the base-check output while leaving top-level plain-base counts on `{log}.reports/`. When the journal, workflow, active-run boundary and normalized `--log` match multiple formal candidates, `diagnostic` returns `verdict: "unknown"`, `sourceStatus: "unverified"`, `evidenceStatus: "unverified"`, `formalFailures: null`, `originalCases: []` and `files: []`, preserving every candidate row and capture. For a single selected candidate, `sourceCommit` names its `tested` snapshot, `sourceStatus` is `verified`, `changed` or `unverified` (exempting proven command-owned formal outputs and unchanged recorded `--out` receipts), `evidenceStatus` is `complete` when the bound capture verifies and accounts for `formalFailures`, `originalCases` preserves captured JUnit failure occurrences in inventory order, and `bkit-outbox/gate-diagnostics/{id}/` stores `runs/diag-*/` per-file logs and `result.json` plus timestamp-sequence-random `receipts/*.json` provenance. Its cause remains `unknown`.
 
 The engine places the outbox under Git's common directory. Linked worktrees share it.
 
@@ -52,6 +59,8 @@ The engine places the outbox under Git's common directory. Linked worktrees shar
 | Invocation `id`, `worktree`, `bookRoot`, `statusPath` | Strings, with nullable book root and status path | `id` names the receipt file. | `bkit-outbox/invocation-context/` holds the issuing checkout and its absolute paths. A standalone invocation has no run status log. |
 | Progress `comment.evidence.authorId`, `source` | Strings | No | `bkit-outbox/progress/` caches the provider identity and locally assembled report text used to recognize and revise an owned comment. |
 | Ledger append intent and receipt | JSONL records | An operation ID identifies the request within its ledger scope. | `bkit-outbox/ledger-operations/` records intent and byte-range evidence so a retried append can verify its earlier write. |
+| Gate capture `id`, `row`, `rawLog`, `artifactOutput`, `clampOutput`, `reportsComplete`, `reports` | JSON manifest and sealed log/XML files | `id` names `gate-evidence/{id}/`. | `bkit-outbox/gate-evidence/{id}/manifest.json` binds the formal row identity (including `tested`, `failures`, `failedTests` and `failedTestsTruncated`), sealed copies and preimage/postimage provenance of requested outputs. |
+| Diagnostic receipt `kind`, `version`, `evidenceId`, `output` (`repoRel`, `resolvedPath`, `preExisted`, `sha256`, `bytes`) | JSON receipt and per-file run logs | Timestamp-sequence-random `receipts/*.json` files under `gate-diagnostics/{id}/`, folded in lexical order by `output.repoRel`. | `bkit-outbox/gate-diagnostics/{id}/` stores `runs/diag-*/` logs and `result.json`, plus `receipts/*.json` (`kind: "bkit-diagnostic-out-receipt"`, `version: 1`) so a later diagnostic recognizes only its unchanged checkout-relative `--out`. |
 
 **Indices and access.** The CLI locates receipts by invocation ID and progress records by a hash of the target and invocation. These files sit outside the tracked worktree. Progress and receipt files are created with owner-only permissions. [Tracker ownership and access](security.md#workflow-comment-ownership)
 

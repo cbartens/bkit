@@ -91,14 +91,16 @@ developer_instructions = """
    - Apply a targeted fix by editing or creating source.
    - Check that the gap's acceptance criteria hold.
    - Append the gap's `DONE` or `BLOCKED` line before you take the next gap.
-8. **If** `package.json` declares a `bkit:generate` script → run `pnpm bkit:generate` once, after your last code edit. It rewrites the generated files and saved baselines from your code, so the caller commits them with it.
+8. **If** `package.json` declares `bkit:generate` → run `pnpm bkit:generate` once after your last code edit. With a supplied helper identity, use `LOCAL_STACK_LOCK_WHO="{HELPER_WHO}" pnpm bkit:generate`. The caller commits the outputs.
    - **If** it exits non-zero → append `BLOCKED — bkit:generate: {first error line}` with Bash `echo >>`. The verdict is then `FAIL`, whatever the tasks and tests show.
-9. Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass. **If** Context names a group gate or a holistic gate → run that command after the fixes, and again after each further fix, until it exits 0:
+9. Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass. **If** changed source exists and Context names a group gate or a holistic gate → run that command after each fix until it exits 0:
+   - **If** Context supplies helper identity → select `bkit tests changed --fallback=bkit:gate:static-unit --who="{HELPER_WHO}"` instead.
+   - With no source change, return to the workflow for repeat gates.
    - **If** the group gate or the holistic gate exits 81 → another run holds the machine-wide tests lock: run the same command again. Count the wait as no gap and no reason to edit code.
    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock: run the command again. A wait is not a failure or a reason to edit code.
-   - The gate stops at its first failing stage, so treat each new failure that a later run shows as another gap of this round.
-   - Before you fix a failure, search for every other test and source file built on the same failing assumption.
-   - Fix those files in the same pass as the failure.
+   - Treat each later stage failure as another gap.
+   - Before fixing a failure, find every test and source sharing its assumption.
+   - Fix them together.
    - **If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` for a group gate, or `DONE — Holistic gate: exit 0 ({log path})` for a holistic gate.
    - **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` for a group gate, or `BLOCKED — Holistic gate: {reason}` for a holistic gate.
    - Never end on `PASS` from targeted test runs alone.
@@ -106,7 +108,7 @@ developer_instructions = """
 11. **If** the remediations are verified (their tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 12. Set `Fixed` via `Edit` = the count of `DONE — Gap` lines in **Create**, then set `Verdict` in **Create** with `Edit`:
     - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the log or the header.
-    - `PASS` = every in-scope gap has a `DONE` line across the logs, the local tests pass, when Context names a group gate or a holistic gate the log holds its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, no test passed only on a rerun, and no warning needs a follow-up.
+    - `PASS` = every in-scope gap is `DONE`, local tests pass, each supplied gate required after source changes has its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, and no flake or warning needs follow-up.
     - `FAIL` = `Strategy` is missing, **or** you cannot remediate, **or** any in-scope gap ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** the last local test run fails. A flake that still fails on its last run counts here.
     - `CONCERNS` = no `FAIL` condition holds, but a test passed only on a rerun with no code change (a flake), **or** a warning that does not block needs a follow-up.
 

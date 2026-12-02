@@ -295,6 +295,40 @@ export type Step = {
   source?: string;
 };
 
+export interface LocalEvidenceRef {
+  version: 1;
+  id: string;
+  manifest: string;
+  sha256: string;
+}
+
+/** Validate an additive local gate evidence reference bounded under `gate-evidence/{id}/`. */
+export function isValidLocalEvidenceRef(value: unknown): value is LocalEvidenceRef {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  if (v.version !== 1) return false;
+  if (
+    typeof v.id !== "string" ||
+    v.id === "" ||
+    v.id === "." ||
+    v.id === ".." ||
+    !/^[A-Za-z0-9._-]+$/.test(v.id)
+  )
+    return false;
+  if (typeof v.manifest !== "string" || v.manifest.includes("\\")) return false;
+  const parts = v.manifest.split("/");
+  if (
+    parts.length < 3 ||
+    parts[0] !== "gate-evidence" ||
+    parts[1] !== v.id ||
+    parts
+      .slice(2)
+      .some((seg) => seg === "" || seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg))
+  )
+    return false;
+  return typeof v.sha256 === "string" && /^[0-9a-f]{64}$/.test(v.sha256);
+}
+
 /** Validate the bounded CI evidence variant without relaxing local exit codes. */
 export function testRunProblem(value: unknown): string | null {
   if (!value || typeof value !== "object") return "test-run must be an object";
@@ -310,6 +344,7 @@ export function testRunProblem(value: unknown): string | null {
     return "failedTestsTruncated must be a boolean";
   if (r.source === "ci") {
     if (r.tested !== undefined) return "a CI evidence round records no tested snapshot";
+    if (r.localEvidence !== undefined) return "a CI evidence round records no localEvidence";
     if (
       r.workflow !== "debug" ||
       r.step !== "debug-run-tests" ||
@@ -344,6 +379,8 @@ export function testRunProblem(value: unknown): string | null {
     return "invalid failure count";
   if (r.tested !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(r.tested)))
     return "tested must be a full commit sha";
+  if (r.localEvidence !== undefined && !isValidLocalEvidenceRef(r.localEvidence))
+    return "invalid localEvidence reference";
   return null;
 }
 

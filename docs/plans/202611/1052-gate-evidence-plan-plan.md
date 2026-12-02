@@ -144,6 +144,22 @@ The approved dispatch names the handoff as its acceptance contract. This maps it
 | A source or evidence mutation during comparison invalidates a provisional passing diagnostic. | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 3 |
 | Resume and retry select a capture only when one formal candidate is established by the existing active-run boundary and CLI inputs; repeated same-path candidates remain ambiguous. | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 2 |
 | A verified bound capture reaches the diagnostic runner and preserves lock-wait/refusal null verdicts, lock outcomes and absence of a formal passing row; synthetic legacy evidence remains unknown without runner entry. Preservation coverage, not a required new red. | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 2 |
+| retries status append lock when a competing holder releases between stat and read | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 4 |
+| refuses to append a test-run row unlocked when the status lock stays held past timeout | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 4 |
+| reports its own execution logBytes even when a concurrent run replaces the shared compatibility log | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 5 |
+| publishes compatibility reports atomically without mixing or crashing on a concurrent clear | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 5 |
+| refuses to overwrite symlink targets at log or artifact paths during tests run | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 6 |
+| does not match an original failure missing classname to a named rerun class | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 7 |
+| keeps source verified after a prior checkout-relative diagnostic output is removed | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 8 |
+| verifies an unchanged checkout and bound capture when invoked through a symlinked checkout alias | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 9 |
+| helper progress credits a verified lock wait when checkout is passed through a symlink | Integration | `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` | 10 |
+| inventoryJunitReports and readFailureReports skip symlinked xml files and symlinked subdirectories | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 11 |
+| checkoutRelPath resolves symlinked directories before checking checkout containment | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 12 |
+| refuses to overwrite a symlink target at --out | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 13 |
+| refuses symlinked or directory status lock files without reading target contents or crashing with EISDIR | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 14 |
+| refuses to append to symlinked status file targets during tests run | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 15 |
+| reportFailures skips live and dangling symlinked xml files while preserving recursive order | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 16 |
+| refuses to overwrite symlink targets under the base rerun log directory | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 17 |
 
 The Task 2 nested-report test is new and exposes the held ordering regression. Other plain-base values remain explicit compatibility assertions. Task 2 also owns the resume/retry scenario at the same red-first stage as candidate-selection changes, and its test writer adapts the actual existing lock test to a real bound capture with refusal variants. Unchanged null-verdict/lock behavior is preservation coverage, not a fabricated new red. Proposed test names below are new unless explicitly identified as existing.
 
@@ -397,19 +413,19 @@ Before Task 1, verify that the implementation checkout includes the reconciled h
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Bind every completed local gate to its captured original evidence
+- [x] **TASK 1:** Bind every completed local gate to its captured original evidence
   - **READ:** `docs/architecture.md`: command, leaf helper and private outbox boundaries.
   - **READ:** `docs/security.md`: path containment, untrusted input and private-file access.
   - **READ:** `docs/testing.md`: local stateful integration and JUnit counting contracts.
   - **READ:** `docs/data-schema.md`: checkout rows and private outbox relationships.
   - **READ:** `docs/observability.md`: correlated results and bounded diagnostics.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: allocate row/generation identity and exclusive outputs in the local gate caller before initialization; count/seal only those outputs, append the row through `appendTestRun`, then publish compatibility views without changing formal fields. Queue-only contenders publish neither views nor a formal row.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: allocate row/generation identity and exclusive outputs in the local gate caller before initialization; count/seal only those outputs, bind formal row identity including `failedTestsTruncated` in the sealed manifest so over-100-failure captures work while row mutations mismatch, append the row through `appendTestRun`, then publish compatibility views without changing formal fields. Queue-only contenders publish neither views nor a formal row.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/junit.ts`: route log/report writes to execution-owned paths before the wrapped child waits; inventory every report and preserve raw occurrences through the existing parser. Do not rely on the child's tests lock to protect parent-side initialization/capture.
   - **UPDATE:** `testRunProblem` in `.bkit/core/engine/ledgers/status.ts`: validate optional local capture references and preserve legacy/CI behavior.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: prove formal-field and capture-failure behavior.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: the Task 1 test writer adds a real `tests run` fixture that returns its appended row and validated bound capture, without replacing synthetic `recordFailedGate` legacy fixtures. Add partial-publication and two-process overlap/queue-only cases using explicit synchronization outside the tested source tree.
   - **UPDATE:** `.bkit/core/engine/ledgers/status.test.ts`: cover the additive reference schema.
-  - **DONE WHEN:** Genuine local failures count and seal only their exclusive execution outputs through row publication; two overlapping legitimate runs retain separate intact results/captures, a raw-75 queue-only contender changes neither another generation nor formal results, missing/interrupted capture preserves formal fields, no row references partial evidence, a retry uses a fresh generation, and the five named tests pass.
+  - **DONE WHEN:** Genuine local failures count and seal only their exclusive execution outputs through row publication, with `failedTestsTruncated` bound in the sealed manifest's row identity; two overlapping legitimate runs retain separate intact results/captures, a raw-75 queue-only contender changes neither another generation nor formal results, missing/interrupted capture preserves formal fields, no row references partial evidence, a retry uses a fresh generation, and the five named tests pass.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `captures the original local gate generation at completion` fails on the row having no bound capture after its report is replaced; variants interrupt a real copy/final publication, preserve the formal result with no partial reference, and require a fresh retry generation.
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `isolates two overlapping executed gates sharing requested output paths` fails on the two ordinary CLI invocations clearing or mixing each other's log/report bytes before capture, or either formal row binding the other's cases. Synchronize a first live writer and second admitted writer, then verify each immutable generation and both formal counts.
@@ -421,18 +437,19 @@ Before Task 1, verify that the implementation checkout includes the reconciled h
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Diagnose captured original case identities without altering plain base comparison
+- [x] **TASK 2:** Diagnose captured original case identities without altering plain base comparison
   - **READ:** `docs/security.md`: report content and runner paths are untrusted data.
   - **READ:** `docs/testing.md`: JUnit identity and real temporary checkout fixtures.
   - **READ:** `docs/data-schema.md`: formal rows and local capture references.
   - **READ:** `docs/observability.md`: formal counts and separately attributed observations.
-  - **UPDATE:** `testsBaseVerb` in `.bkit/core/engine/commands/workflow/tests-base.ts`: reconcile the diagnostic, require one formal candidate under existing journal/workflow/active-run-boundary/normalized-log inputs, and return unknown without a runner or attributed count/cases for competing candidates, including after resume/retry. Read a bound capture only after unambiguous selection; preserve both formal outcomes and existing lock classification.
+  - **UPDATE:** `testsBaseVerb` in `.bkit/core/engine/commands/workflow/tests-base.ts`: reconcile the diagnostic, require one formal candidate under existing journal/workflow/active-run-boundary/normalized-log inputs, and return unknown without a runner or attributed count/cases for competing candidates, including after resume/retry. Read a bound capture only after unambiguous selection, verifying manifest row identity including `failedTestsTruncated` (treating omitted local `source` as `local`) so mutating `failedTestsTruncated` on `status.jsonl` stays unknown while genuine over-100-failure captures remain comparable; preserve both formal outcomes and existing lock classification.
   - **UPDATE:** `reportFailures` in `.bkit/core/engine/commands/workflow/junit.ts`: restore pinned recursive enumeration/flattening for the public plain-base reader; keep capture inventory ordering separate from that contract.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.test.ts`: prove conservative one-to-one multiset matching.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: the Task 2 test writer adds all seven named tests, including the new pinned nested-report fixture, two genuine failed producer calls in one journal using the same normalized log, and the resume/retry scenario before candidate-selection code changes. Keep existing all/some/none/unknown base assertions and use Task 1's real capture fixture for diagnosis; the proposed compatibility title did not previously exist.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: the same Task 2 test writer adapts the actual existing `diagnostic comparison preserves a verified lock wait without a test verdict` to obtain and validate a bound capture before diagnosis, with the lock-status runner configured before the producer snapshot. A marker outside tested source proves runner entry; assert verified evidence reaches that runner and retains null verdict, exit 75/`gave-up`, and no formal passing row. Add refusal variants with existing status mapping. Retain the synthetic helper only in separate legacy-unknown cases, which assert that no runner is reached. These matrix-owned preservation fixtures run with Task 2 and require no new red or exception; the proposed `preserves diagnostic lock-wait and could-not-run outcomes` title did not exist and is not an existing test to run.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: in the Task 2 code step (outside the `TEST FIRST` lock, under `Tests move with code`), adapt the actual existing `diagnostic comparison preserves a verified lock wait without a test verdict` (line 734) to obtain and validate a bound capture before diagnosis with the lock-status runner configured before the producer snapshot, prove runner entry via a marker outside tested source, assert null verdict, exit 75/`gave-up` and no formal passing row, and add refusal variants with existing status mapping; also reconcile the 8 other held `recordFailedGate` tests expecting `PASS` or runner entry (lines 455, 489, 527, 578, 605, 675, 697, 718) to use real producer-bound captures while retaining `recordFailedGate` only in separate legacy-unknown cases asserting no runner entry, reconcile the 2 held `recordedPair()` tests asserting superseded shared-report replacement/mutation or same-journal/same-log behavior (lines 333, 384), and keep line 440's `failedTestsTruncated = true` row-mutation unknown check green. These preservation and reconciliation updates require no new red or exception; the proposed `preserves diagnostic lock-wait and could-not-run outcomes` title did not exist and is not an existing test to run.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.test.ts`: in the Task 2 code step (outside the `TEST FIRST` lock), reconcile existing `a passing diagnostic leaves the original gate failed and its counts unchanged` (line 118) to use a real producer-bound capture rather than a synthetic legacy row so diagnostic `PASS` still verifies the unchanged formal `FAIL` row and counts.
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** Unambiguous replacement retains OriginalSuite or unknown; two distinct classes get proven outcomes from one file run; incomplete/legacy evidence preserves the selected formal denominator; same-journal same-path failures yield unknown with no selected count/cases/rerun and both rows intact, including after resume/retry; plain-base numeric fields and full nested-report case order match the pre-feature pinned oracle. All seven named red-first tests and the adapted bound-capture lock/refusal preservation fixtures pass; legacy fixtures remain unknown without runner entry, and lock outcomes have no diagnostic test verdict or formal passing row.
+  - **DONE WHEN:** Unambiguous replacement retains OriginalSuite or unknown; two distinct classes get proven outcomes from one file run; incomplete/legacy evidence and `failedTestsTruncated` row tamper report unknown while genuine over-100-failure captures remain comparable and the selected formal denominator is preserved; same-journal same-path failures yield unknown with no selected count/cases/rerun and both rows intact, including after resume/retry; plain-base numeric fields and full nested-report case order match the pre-feature pinned oracle. All seven named red-first tests, the adapted bound-capture lock/refusal preservation fixtures, and the reconciled existing held tests in `tests-base.integration.test.ts` and `tests.test.ts` pass; legacy fixtures remain unknown without runner entry, and lock outcomes have no diagnostic test verdict or formal passing row.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `does not attribute a later report generation to the original suite` fails on a LaterSuite pass satisfying the original OriginalSuite failure.
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `compares distinct classes in one file with one runner invocation` fails on distinct original classes being left ambiguous despite two uniquely matching observations.
@@ -446,7 +463,7 @@ Before Task 1, verify that the implementation checkout includes the reconciled h
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Prove generated outputs separately from unchanged source
+- [x] **TASK 3:** Prove generated outputs separately from unchanged source
   - **READ:** `docs/security.md`: canonical containment, safe file types and input validation.
   - **READ:** `docs/architecture.md`: private outbox ownership.
   - **READ:** `docs/testing.md`: Git snapshot and complete report fixtures.
@@ -454,16 +471,16 @@ Before Task 1, verify that the implementation checkout includes the reconciled h
   - **READ:** `docs/deployments.md`: compiled output in the same implementation commit.
   - **READ:** `.bkit/core/.bkit/workflows.md`: current test-run, resume and retry contracts.
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: record exact preimage/postimage provenance for command-owned formal outputs.
-  - **READ:** `changedBetween` in `.bkit/core/engine/commands/workflow/tests-changed.ts`: compare against the original tested snapshot without changing incremental scope behavior.
-  - **UPDATE:** `testsBaseVerb` in `.bkit/core/engine/commands/workflow/tests-base.ts`: validate formal and prior diagnostic outputs by exact provenance and repeat source/evidence checks after comparison.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: exercise passing-only XML, custom log suffix, repeated --out, real edits, unsafe files and mid-run mutation.
+  - **READ:** `changedBetween` in `.bkit/core/engine/commands/workflow/tests-changed.ts`: compare against the original tested snapshot without altering `BOOKKEEPING_PATHS` (`^docs/plans/`, `^docs/audits/`, ledger/roadmap/lock paths) or incremental scope behavior.
+  - **UPDATE:** `testsBaseVerb` in `.bkit/core/engine/commands/workflow/tests-base.ts`: validate command-owned formal outputs (including `--artifact` paths under `docs/plans/` or other `BOOKKEEPING_PATHS` filtered out by `changedBetween`) and prior diagnostic `--out` paths directly against their recorded provenance, containment, regular non-executable type and digest without altering `changedBetween`, and repeat source/evidence checks after comparison.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts`: exercise passing-only XML, custom log suffix, repeated `--out`, real edits, unsafe files and mid-run mutation, keeping Task 3's checkout-relative `--log`, report and `--out` fixtures outside `BOOKKEEPING_PATHS` (for example under `evidence/...`, not `docs/plans/...`) so `changedBetween` exercises them while also verifying that a tampered `--artifact` under `docs/plans/...` prevents unchanged-source verification; in the Task 3 code step (outside the `TEST FIRST` lock), reconcile existing `keeps a source file selected as the raw log in the checkout comparison` (line 415) so `evidence/new-source.mjs` exists in the tested snapshot before the gate overwrites it.
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: document the completed producer/consumer capture, ambiguity, resume and conservative diagnostic contract.
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerate tests command output documentation from its engine schema.
   - **UPDATE:** `docs/data-schema.md`: document capture and diagnostic receipt fields.
   - **UPDATE:** `docs/observability.md`: document correlation, formal counts, explicit unknown and output provenance.
   - **UPDATE:** `docs/testing.md`: document pinned order, real capture/lock fixtures, overlapping invocations and the acceptance regressions.
   - **DEPENDS ON:** 1, 2
-  - **DONE WHEN:** All genuine inventoried outputs remain comparable on unchanged source, a second diagnostic recognizes only its proven previous output, and any real source/unsafe-file/evidence mutation prevents diagnostic PASS; the four named tests and earlier task regressions pass, affected docs describe the complete corrected contract, and the built CLI executes the full acceptance set in a fresh scratch consumer with compiled output current.
+  - **DONE WHEN:** All genuine inventoried outputs remain comparable on unchanged source, a second diagnostic recognizes only its proven previous output, and any real source/unsafe-file/evidence mutation (including a tampered `--artifact` under `docs/plans/` and overwriting a pre-existing source file named as `--log`) prevents diagnostic PASS without altering `changedBetween` incremental scope; the four named tests, the reconciled held test at line 415 and earlier task regressions pass, affected docs describe the complete corrected contract, and the built CLI executes the full acceptance set in a fresh scratch consumer with compiled output current.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `recognizes passing reports and custom logs by captured provenance` fails on an unchanged checkout being classified changed because of a passing-only XML or gate.txt.
     - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `recognizes an unchanged prior diagnostic output on the next invocation` fails on the first diagnostic output preventing a second unchanged-source comparison.
@@ -473,6 +490,152 @@ Before Task 1, verify that the implementation checkout includes the reconciled h
 <!-- bkit:task 3 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 4 start -->
+
+- [x] **TASK 4:** Concurrent lock release in `withStatusAppendLock` throws uncaught `ENOENT` and a 5s lock timeout silently writes `status.jsonl` unlocked
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:315` · **Round:** 1
+  - **DONE WHEN:** `withStatusAppendLock` in `.bkit/core/engine/commands/workflow/tests.ts` tolerates `ENOENT` when a competing holder releases `${statusFile}.bkit-lock` between `statSync`/`existsSync` and `readFileSync`, identifies its own lock token before deleting on release or stale-PID reclaim, and fails closed instead of running `fn()` unlocked when the wait deadline expires while a live holder owns the lock (matching the fail-closed lock contract in `.bkit/core/engine/ledgers/status.ts`, `docs/data-schema.md` § Checkout records, and `docs/testing.md` § Test data).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `retries status append lock when a competing holder releases between stat and read` fails on `tests run` crashing with an uncaught `ENOENT` at `fs.readFileSync(lockPath, "utf8")` when `${status}.bkit-lock` disappears between `existsSync` and `readFileSync`, losing the formal `test-run` row and bound capture.
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `refuses to append a test-run row unlocked when the status lock stays held past timeout` fails on `withStatusAppendLock` exiting its wait loop with `acquired = false` and still executing `fn()` unlocked to append a `test-run` row while a live process holds `${status}.bkit-lock`.
+
+<!-- bkit:task 4 end -->
+<!-- bkit:task 5 start -->
+
+- [x] **TASK 5:** Concurrent `tests run` completions race inside unlocked `freshReportDir(log)` and report another run's `logBytes` via `fs.statSync(log)`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:3274` · **Round:** 1
+  - **DONE WHEN:** Compatibility-view publication in `.bkit/core/engine/commands/workflow/tests.ts` publishes `{log}` and `{log}.reports/` atomically (staging and swapping under serialization per `{log}` target so concurrent completions never crash with `ENOENT` or mix reports from two generations) and emits `logBytes: execLogBuf.byteLength` rather than re-statting the shared `{log}` path (matching `docs/data-schema.md` § Private outbox records, `.bkit/core/.bkit/workflows.md` § Failure count from JUnit reports, and `docs/testing.md` § Test data).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `reports its own execution logBytes even when a concurrent run replaces the shared compatibility log` fails on `tests run` emitting a competing writer's byte length from `fs.statSync(log).size` instead of `execLogBuf.byteLength` when `{log}` is overwritten before `ctx.emit`.
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `publishes compatibility reports atomically without mixing or crashing on a concurrent clear` fails on a competing write/clear to `{log}.reports` mid-publication causing `tests run` to throw `ENOENT` or leave `{log}.reports` containing files mixed from two runs.
+
+<!-- bkit:task 5 end -->
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Symlinked `--log`, `--artifact`, or clamp-log targets let an untrusted branch overwrite arbitrary host files during `tests run` compatibility and artifact publication
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:3273` · **Round:** 1
+  - **DONE WHEN:** Before publishing `log`, `${log}.reports`, `artifactFull`, and `clampLog` in `.bkit/core/engine/commands/workflow/tests.ts`, reject any target whose leaf is a symlink or non-regular file (`fs.lstatSync`) or whose checkout-relative path traverses a symlinked ancestor directory inside `top` (canonical path differs from `path.join(fs.realpathSync(top), ...rel.split("/"))`), leaving external and tracked symlink targets untouched while preserving OS-level symlinks above `top` and legitimate outbox paths (per `docs/security.md` § Trust boundaries and § Input validation), and rebuild `dist/commands/workflow/tests.js` to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `refuses to overwrite symlink targets at log or artifact paths during tests run` fails on `bkit tests run` following pre-existing symlinks at `--log` and `--artifact` (including under `docs/plans/`) and overwriting files outside the checkout.
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Diagnostic `sameCase` matches an original failure with missing `classname` (`null`) against any single named rerun class and reports `PASS`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:803` · **Round:** 1
+  - **DONE WHEN:** `sameCase` in `.bkit/core/engine/commands/workflow/tests-base.ts` requires `candidate.classname === original.classname` so an original failure missing `classname` (`null`) stays `unknown` when the rerun reports a named class (while still matching when both omit `classname`), matching `docs/testing.md` § Test data and `docs/observability.md` § Correlation.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `does not match an original failure missing classname to a named rerun class` fails on `tests base --diagnose` returning `verdict: "PASS"` instead of `"unknown"` when a captured failure omits `classname` and the rerun emits a single passing case with `classname="OtherSuite"`.
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Removing a prior checkout-relative diagnostic `--out` file permanently forces `sourceStatus: "changed"` on an unchanged checkout
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:732` · **Round:** 1
+  - **DONE WHEN:** `evaluateSource` in `.bkit/core/engine/commands/workflow/tests-base.ts` treats a prior diagnostic `--out` receipt whose `preExisted` is `false` (confirmed absent in `sourceCommit`) as clean when that file no longer exists on disk (`fs.lstatSync` is `undefined`), while still rejecting any modified, executable, or symlinked file that remains present at that path (matching `docs/data-schema.md` § Private outbox records and `docs/observability.md` § Correlation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `keeps source verified after a prior checkout-relative diagnostic output is removed` fails on `tests base --diagnose` returning `sourceStatus: "changed"` and `verdict: "unknown"` after deleting a previously recorded checkout-relative `--out` file from an otherwise unchanged checkout.
+
+<!-- bkit:task 8 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Invoking `tests base --diagnose` through a symlinked checkout path fails to exempt `statusPath` and mismatches `manifest.row.resolvedLog`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:738` · **Round:** 1
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/tests-base.ts` matches `statusPath` against `changedBetween` entries using `checkoutRelPath(top, statusPath)` instead of raw `full === statusPath` and compares `gateLog`, `receipt.log`, and `manifest.row.resolvedLog` via `resolvePreservingLeaf`, so invoking `tests run` and `tests base --diagnose` through a symlinked checkout alias verifies unchanged source and bound captures cleanly without dereferencing symlinked leaf files (matching `docs/observability.md` § Correlation and `docs/security.md` § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `verifies an unchanged checkout and bound capture when invoked through a symlinked checkout alias` fails on `tests base --diagnose` returning `sourceStatus: "changed"` for a checkout-relative status file outside `BOOKKEEPING_PATHS` and `evidenceStatus: "unverified"` across real vs symlinked checkout aliases.
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** `tests progress --checkout` compares a raw resolved path against `bkit-machine-lock.sh`'s canonical toplevel, charging verified waits on symlinked checkouts
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:2560` · **Round:** 1
+  - **DONE WHEN:** `tests progress` in `.bkit/core/engine/commands/workflow/tests.ts` canonicalizes an existing `--checkout` directory via `fs.realpathSync` (falling back to `path.resolve` when the path does not exist) so `observeHelper` matches the canonical checkout root recorded by `scripts/ci/bkit-machine-lock.sh` and credits continuously verified tests-lock waits on symlinked checkouts (matching `docs/data-schema.md` § Private outbox records, `docs/observability.md` § Correlation, and `.bkit/core/.bkit/workflows.md` § Helper fallback accounting).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts` `helper progress credits a verified lock wait when checkout is passed through a symlink` fails on `bkit tests progress` returning `state: "unknown"` and `creditedWaitMs: 0` when `--checkout` names a symlink pointing to the helper's checkout.
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Symlinked subdirectories and XML files inside report folders let `inventoryJunitReports` and `readFailureReports` read and copy arbitrary external `.xml` files
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:258` · **Round:** 1
+  - **DONE WHEN:** `inventoryJunitReports` and `readFailureReports` in `.bkit/core/engine/commands/workflow/junit.ts` traverse `dir` without following symlinked directories or symlinked `.xml` files (verifying each entry with `lstatSync` and confirming `fs.realpathSync(full)` remains strictly contained inside `fs.realpathSync(dir)`), so neither sealed gate captures, published `{log}.reports/` compatibility copies, nor legacy `bkit tests base --diagnose` reads disclose external `.xml` files (per `docs/security.md` § Input validation), and rebuild `dist/commands/workflow/junit.js` to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `inventoryJunitReports and readFailureReports skip symlinked xml files and symlinked subdirectories` fails on `inventoryJunitReports` following a symlinked subdirectory into an external directory and `readFailureReports` following both leaf-symlinked and directory-symlinked external `.xml` files.
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `checkoutRelPath` lexical fast-path bypasses canonical path containment for symlinked directories inside the checkout
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:223` · **Round:** 1
+  - **DONE WHEN:** `checkoutRelPath` in `.bkit/core/engine/commands/workflow/junit.ts` canonicalizes existing ancestors of both `top` and `fullPath` (via `fs.realpathSync` / `resolvePreservingLeaf`) before evaluating containment instead of returning early on the lexical `path.relative` check, returning `null` for paths traversing a symlinked directory outside `top` and the canonical repo-relative path for intra-repo directory symlinks so `existedInSnapshot` (`tests.ts:261`) cannot misclassify tracked source files as `preExisted: false` (per `docs/security.md` § Input validation), and rebuild `dist/commands/workflow/junit.js` to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `checkoutRelPath resolves symlinked directories before checking checkout containment` fails on `checkoutRelPath` returning a non-null relative path for a symlinked directory escaping the checkout and returning the uncanonicalized symlink alias for an intra-repo directory symlink.
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `tests base --out` follows a pre-existing symlink (or symlinked checkout directory) to overwrite arbitrary target files even after detecting `sourceStatus: "changed"`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:969` · **Round:** 1
+  - **DONE WHEN:** Before writing `outFull` in `.bkit/core/engine/commands/workflow/tests-base.ts`, refuse (exiting non-zero without writing) when `outFull` already exists as a symlink or non-regular file (`fs.lstatSync`) or when a checkout-relative `--out` traverses a symlinked ancestor directory inside `top`, leaving external and tracked symlink targets untouched while keeping legitimate OS-level symlinks above `top` and non-checkout outbox paths working (per `docs/security.md` § Trust boundaries and § Input validation), and rebuild `dist/commands/workflow/tests-base.js` to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `refuses to overwrite a symlink target at --out` fails on `bkit tests base --diagnose --out=...` following a pre-existing symlink under `docs/plans/` or `evidence/` and overwriting the external target file.
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `withExclusiveFileLock` follows symlinked status locks to leak target file contents in stderr, crashes with uncaught `EISDIR` on directory locks, and hangs on FIFOs
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:313` · **Round:** 2
+  - **DONE WHEN:** `withExclusiveFileLock` in `.bkit/core/engine/commands/workflow/tests.ts` inspects `lockPath` with `fs.lstatSync(lockPath, { throwIfNoEntry: false })`, sets `disappeared = true` when absent (closing the release-before-stat deadline race), fails closed immediately without sleeping or reading when `lockPath` is a symlink or non-regular file (directory, FIFO, socket, or device), and `readLockText` verifies `fs.lstatSync(lockPath, { throwIfNoEntry: false })?.isFile()` before reading so timeout and `finally` paths never follow symlinks, disclose external file contents, throw `EISDIR`, or block on FIFOs (matching `docs/security.md` § Trust boundaries, § Input validation, and § Secrets in output, `docs/data-schema.md` § Checkout records, and `docs/observability.md` § Log Format), with `dist/commands/workflow/tests.js` rebuilt to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `refuses symlinked or directory status lock files without reading target contents or crashing with EISDIR` fails on `withStatusAppendLock` following a symlink at `${status}.bkit-lock` to embed external target file contents in the thrown error message and throwing an uncaught `EISDIR` when `${status}.bkit-lock` is a directory.
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Symlinked `--file` (`status.jsonl`) or symlinked checkout ancestor directory lets an untrusted branch append `test-run` rows to arbitrary host files during `tests run`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests.ts:2937` · **Round:** 2
+  - **DONE WHEN:** Before running the gate or appending a status row in `.bkit/core/engine/commands/workflow/tests.ts` (and re-verified inside `appendTestRun` / `withStatusAppendLock` before `fs.appendFileSync` across all three `tests run` paths: CI round, empty `changed-since`, and local gate), validate `status` with `assertPublishTargetSafe(top, status, "file")` so `bkit tests run` exits non-zero without appending or creating a `.bkit-lock` file when `--file` is a symlink/non-regular file or traverses a symlinked ancestor directory inside `top`, while preserving OS-level symlinks above `top`, symlinked checkout aliases, and legitimate out-of-checkout status paths (per `docs/security.md` § Trust boundaries and § Input validation, and `docs/data-schema.md` § Checkout records), with `dist/commands/workflow/tests.js` rebuilt to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `refuses to append to symlinked status file targets during tests run` fails on `bkit tests run --file=...` following a pre-existing leaf symlink at `docs/plans/202611/logs/1-x/sym-status.jsonl` and a symlinked ancestor `docs/plans/202611/linked-status-dir/status.jsonl` and appending `test-run` JSONL rows directly onto external and tracked target files.
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `reportFailures` follows leaf `.xml` symlinks and crashes uncaught with `ENOENT` on dangling `.xml` symlinks, breaking formal-count vs sealed-capture agreement
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:116` · **Round:** 2
+  - **DONE WHEN:** `reportFailures` in `.bkit/core/engine/commands/workflow/junit.ts` verifies `dir` is an existing non-symlink directory, preserves `fs.readdirSync(dir, { recursive: true })` recursive enumeration order, and filters each `*.xml` entry with `fs.lstatSync(full, { throwIfNoEntry: false })?.isFile()` plus canonical containment (`fs.realpathSync(full) === path.join(realDir, ...relSegments)`), so dangling `.xml` symlinks neither crash `bkit tests run` with uncaught `ENOENT` nor drop valid sibling reports in plain `bkit tests base`, and live leaf `.xml` symlinks cannot leak external testcase names or diverge formal `failures`/`failedTests` from `inventoryJunitReports` (matching `docs/security.md` § Input validation, `docs/testing.md` § JUnit reports for bkit, and `docs/data-schema.md` § Private outbox records), with `dist/commands/workflow/junit.js` rebuilt to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `reportFailures skips live and dangling symlinked xml files while preserving recursive order` fails on `reportFailures` throwing an uncaught `ENOENT` on a dangling `.xml` symlink and reading failing testcases from an external `.xml` file through a live leaf symlink.
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** `tests base` follows pre-existing symlinks at `{log}.base` or `{log}.base/{n}.log` and overwrites arbitrary host files during base test reruns
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1153` · **Round:** 2
+  - **DONE WHEN:** Before writing base-run logs under `logDir` (`${baseEvidenceLog}.base`) in `.bkit/core/engine/commands/workflow/tests-base.ts`, refuse (exiting non-zero without opening or overwriting) when `logDir` is a symlink/non-directory, when any target `path.join(logDir, "${n}.log")` is a symlink/non-regular file, or when a checkout-relative `logDir` traverses a symlinked ancestor directory inside `top`, while keeping legitimate OS-level symlinks above `top` and outbox paths working (per `docs/security.md` § Trust boundaries and § Input validation), with `dist/commands/workflow/tests-base.js` rebuilt to match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `refuses to overwrite symlink targets under the base rerun log directory` fails on `bkit tests base` following pre-existing symlinks at `{log}.base` and `{log}.base/0.log` under the checkout and overwriting external target files via `runToLog`.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -1,0 +1,1555 @@
+diff --git a/.bkit/cli.md b/.bkit/cli.md
+index abb1f2f24..49188f2af 100644
+--- a/.bkit/cli.md
++++ b/.bkit/cli.md
+@@ -384,9 +384,10 @@ Run the deepest declared local gate, or one test file to record a red and audit
+
+<!-- prettier-ignore -->
+ | Verb | Use | Flags | What it does |
+ | --- | --- | --- | --- |
+ | `base` | workflow | `--log` `--file` `--workflow` `--out` | Check whether the failing tests of a red gate also fail on the commit the branch started from; exit 0 for every verdict. |
+-| `changed` | by hand | `--lock-wait-s` `--base` `--fallback` | Check only the files changed since --base: run `bkit:gate:changed` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
++| `changed` | by hand | `--who` `--lock-wait-s` `--base` `--fallback` | Check only the files changed since --base: run `bkit:gate:changed` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
+ | `jump` | by hand | **`--run`** `--checkout` | Move the waiting run named <run> to the front of the tests line; the holder keeps the lock. Every use needs the human's approval, so ask them to approve it; exit 0 moved, 1 no single run matched, 3 the lock script failed. |
+-| `run` | by hand | **`--gate`** **`--log`** `--tail` `--lock-wait-s` `--artifact` `--fid` `--step` `--attempt` `--file` `--workflow` `--changed-since` `--since-pass-of` `--ci-run` `--ci-url` | Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
++| `progress` | by hand | **`--who`** **`--checkout`** **`--invocation`** **`--budget-ms`** **`--snapshot`** | Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits. |
++| `run` | by hand | `--who` **`--gate`** **`--log`** `--tail` `--lock-wait-s` `--artifact` `--fid` `--step` `--attempt` `--file` `--workflow` `--changed-since` `--since-pass-of` `--ci-run` `--ci-url` | Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
+ | `red` | workflow | **`--file`** **`--workflow`** **`--group`** **`--plan`** **`--log`** `--writer-log` | Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run. |
+ | `green` | workflow | **`--file`** **`--workflow`** `--group` **`--plan`** **`--log`** | Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers. |
+ | `plan-check` | by hand | **`--plan`** `--existence` **`--log`** `--ledger-rows` | Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json `bkit.workflows.tasks` (defaults: 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a `Task` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused. |
+diff --git a/.bkit/core/.bkit/cli.md b/.bkit/core/.bkit/cli.md
+index 0f18857d1..f83f78228 100644
+--- a/.bkit/core/.bkit/cli.md
++++ b/.bkit/core/.bkit/cli.md
+@@ -384,9 +384,10 @@ Run the deepest declared local gate, or one test file to record a red and audit
+
+<!-- prettier-ignore -->
+ | Verb | Use | Flags | What it does |
+ | --- | --- | --- | --- |
+ | `base` | workflow | `--log` `--file` `--workflow` `--out` | Check whether the failing tests of a red gate also fail on the commit the branch started from; exit 0 for every verdict. |
+-| `changed` | by hand | `--lock-wait-s` `--base` `--fallback` | Check only the files changed since --base: run `bkit:gate:changed` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
++| `changed` | by hand | `--who` `--lock-wait-s` `--base` `--fallback` | Check only the files changed since --base: run `bkit:gate:changed` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
+ | `jump` | by hand | **`--run`** `--checkout` | Move the waiting run named <run> to the front of the tests line; the holder keeps the lock. Every use needs the human's approval, so ask them to approve it; exit 0 moved, 1 no single run matched, 3 the lock script failed. |
+-| `run` | by hand | **`--gate`** **`--log`** `--tail` `--lock-wait-s` `--artifact` `--fid` `--step` `--attempt` `--file` `--workflow` `--changed-since` `--since-pass-of` `--ci-run` `--ci-url` | Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
++| `progress` | by hand | **`--who`** **`--checkout`** **`--invocation`** **`--budget-ms`** **`--snapshot`** | Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits. |
++| `run` | by hand | `--who` **`--gate`** **`--log`** `--tail` `--lock-wait-s` `--artifact` `--fid` `--step` `--attempt` `--file` `--workflow` `--changed-since` `--since-pass-of` `--ci-run` `--ci-url` | Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone). |
+ | `red` | workflow | **`--file`** **`--workflow`** **`--group`** **`--plan`** **`--log`** `--writer-log` | Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run. |
+ | `green` | workflow | **`--file`** **`--workflow`** `--group` **`--plan`** **`--log`** | Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers. |
+ | `plan-check` | by hand | **`--plan`** `--existence` **`--log`** `--ledger-rows` | Check a plan's group and task blocks: the block format, DONE WHEN and TEST FIRST on every task, DEPENDS ON order, the caps from package.json `bkit.workflows.tasks` (defaults: 5 tasks and 25 TEST FIRST tests per group; 10 tests across 3 test files per task), a Reuse Inventory NEW row per CREATE file, a Supersession Inventory row per DELETE, a `Task` on every Derived Test Matrix row and a row per test-bearing task, and that each READ / UPDATE / DELETE file and symbol exists; lists each later task's TEST FIRST test an earlier task also names under takeovers, reported only; exit 0 no problems, 1 refused. |
+diff --git a/.bkit/core/engine/audits/templates/machine-lock.integration.test.ts b/.bkit/core/engine/audits/templates/machine-lock.integration.test.ts
+index d503ebf7c..8f5cf0e46 100644
+--- a/.bkit/core/engine/audits/templates/machine-lock.integration.test.ts
++++ b/.bkit/core/engine/audits/templates/machine-lock.integration.test.ts
+@@ -2051,6 +2051,117 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
+     holder.release();
+   });
+ 
++  it("structured queue identifies a live waiter and its process instance", async () => {
++    const env = waitEnv();
++    const holder = await queueHolder(env, "tests");
++    const order = path.join(tmp, "order");
++    const waiter = await queuedWaiter("observed", env, order, "tests");
++    const pid = ticketPid(queueOf("tests"), "observed");
++    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
++    expect(result.status, result.stderr).toBe(0);
++    expect(() => JSON.parse(result.stdout)).not.toThrow();
++    const observed: unknown = JSON.parse(result.stdout);
++    expect(observed).toMatchObject({
++      entries: [{ who: "observed", checkout: CHECKOUT, state: "waiting", identity: { pid } }],
++    });
++    expect(observed).toMatchObject({
++      entries: [
++        {
++          identity: {
++            started: expect.stringMatching(/\S/),
++            ticket: expect.stringMatching(/^\d+\.\d{6}-\d+$/),
++          },
++        },
++      ],
++    });
++    expect(readLines(order)).toEqual([]);
++    holder.release();
++    await expectAllExit([waiter]);
++    expect(readLines(order)).toEqual(["observed"]);
++  });
++
++  it("structured queue distinguishes a held place from an active waiter", async () => {
++    const env = waitEnv();
++    const holder = await queueHolder(env, "tests");
++    const order = path.join(tmp, "order");
++    const expired = await queuedWaiter(
++      "parked",
++      { ...env, LOCAL_STACK_LOCK_WAIT_S: "1" },
++      order,
++      "tests",
++    );
++    expect((await expired.done).status).toBe(75);
++    await waitForHeldPlace(queueOf("tests"), "parked");
++    const waiter = await queuedWaiter("live", env, order, "tests");
++    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
++    expect(result.status, result.stderr).toBe(0);
++    expect(() => JSON.parse(result.stdout)).not.toThrow();
++    const observed: unknown = JSON.parse(result.stdout);
++    expect(observed).toMatchObject({
++      entries: [
++        { who: "parked", state: "held", identity: null },
++        { who: "live", state: "waiting", identity: { pid: ticketPid(queueOf("tests"), "live") } },
++      ],
++    });
++    holder.release();
++    await expectAllExit([waiter]);
++    expect(readLines(order)).toEqual(["live"]);
++  });
++
++  it("structured queue preserves ambiguity and rejects dead or unverifiable tickets", async () => {
++    const env = waitEnv();
++    const holder = await queueHolder(env, "tests");
++    const order = path.join(tmp, "order");
++    const first = await queuedWaiter("duplicate", env, order, "tests");
++    const second = wrapped("duplicate", env, `echo duplicate >> "${order}"`, { lock: "tests" });
++    await expect
++      .poll(() => ticketsIn(queueOf("tests")).length, { timeout: BUDGET.hookTimeout })
++      .toBe(2);
++    const dead = path.join(queueOf("tests"), "1.000001-99999999");
++    fs.writeFileSync(dead, `unverifiable — ${CHECKOUT}\nslots=1\n`);
++    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
++    expect(result.status, result.stderr).toBe(0);
++    expect(() => JSON.parse(result.stdout)).not.toThrow();
++    const observed: unknown = JSON.parse(result.stdout);
++    expect(observed).toMatchObject({
++      entries: [
++        { who: "duplicate", state: "waiting" },
++        { who: "duplicate", state: "waiting" },
++      ],
++    });
++    expect(result.stdout).not.toContain("unverifiable");
++    expect(fs.existsSync(dead)).toBe(false);
++    expect(ticketsIn(queueOf("tests"))).toHaveLength(2);
++    holder.release();
++    await expectAllExit([first, second]);
++    expect(readLines(order)).toEqual(["duplicate", "duplicate"]);
++  });
++
++  it("structured queue leaves plain queue and slot ordering unchanged", async () => {
++    const env = waitEnv();
++    const holder = await queueHolder(env, "tests");
++    const order = path.join(tmp, "order");
++    const first = await queuedWaiter("first", env, order, "tests");
++    const second = await queuedWaiter("second", env, order, "tests");
++    const before = spawnSync("bash", [SCRIPT, "queue"], { env, encoding: "utf-8" });
++    const structured = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
++    expect(structured.status, structured.stderr).toBe(0);
++    expect(() => JSON.parse(structured.stdout)).not.toThrow();
++    expect(JSON.parse(structured.stdout)).toMatchObject({
++      entries: [{ who: "first" }, { who: "second" }],
++    });
++    const after = spawnSync("bash", [SCRIPT, "queue"], { env, encoding: "utf-8" });
++    expect(before.status, before.stderr).toBe(0);
++    expect(after.status, after.stderr).toBe(0);
++    expect(after.stdout).toBe(before.stdout);
++    expect(after.stdout).toBe(`first — ${CHECKOUT}\nsecond — ${CHECKOUT}\n`);
++    expect(readLines(order)).toEqual([]);
++    expect(holder.proc.child.exitCode).toBeNull();
++    holder.release();
++    await expectAllExit([first, second]);
++    expect(readLines(order)).toEqual(["first", "second"]);
++  });
++
+   it("the queue subcommand lists live tickets and held places as who and checkout lines", async () => {
+     const env = waitEnv();
+     const queue = queueOf("tests");
+diff --git a/.bkit/core/engine/commands/workflow/tests-changed.ts b/.bkit/core/engine/commands/workflow/tests-changed.ts
+index 68e658b80..d5daccea0 100644
+--- a/.bkit/core/engine/commands/workflow/tests-changed.ts
++++ b/.bkit/core/engine/commands/workflow/tests-changed.ts
+@@ -10,6 +10,7 @@ import * as os from "node:os";
+ import * as path from "node:path";
+ 
+ import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
++import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
+ import { CommandError, EXIT, git, runGit, wholeNumber, type VerbSpec } from "../lib.js";
+ import { readPackageJson } from "../../shared/package-json.js";
+ import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
+@@ -169,6 +170,7 @@ export const testsChangedVerb: VerbSpec = {
+   summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).`,
+   use: "by-hand",
+   flags: [
++    HELPER_WHO_FLAG,
+     {
+       name: "lock-wait-s",
+       type: "string",
+@@ -256,7 +258,7 @@ export const testsChangedVerb: VerbSpec = {
+     }
+     const scope = scriptCommand(gate).join(" ");
+     ctx.log(`running ${scope}`);
+-    const who = `bkit tests changed ${gate}`;
++    const who = helperGateWho(ctx.flags.who, `bkit tests changed ${gate}`);
+     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-changed-"));
+     const log = path.join(dir, "out.log");
+     let run;
+diff --git a/.bkit/core/engine/commands/workflow/tests-jump.ts b/.bkit/core/engine/commands/workflow/tests-jump.ts
+index 287f30669..73e559d26 100644
+--- a/.bkit/core/engine/commands/workflow/tests-jump.ts
++++ b/.bkit/core/engine/commands/workflow/tests-jump.ts
+@@ -10,14 +10,27 @@
+ import { spawnSync } from "node:child_process";
+ import * as path from "node:path";
+ 
+-import { CommandError, EXIT, type VerbSpec } from "../lib.js";
++import { CommandError, EXIT, type FlagSpec, type FlagValue, type VerbSpec } from "../lib.js";
+ import { getTemplatesRoot } from "../../shared/package-roots.js";
+ 
+ /** Exit code: the lock script could not read the queue or write the jump marker. */
+ export const EXIT_JUMP_FAILED = 3;
+ 
++export const HELPER_WHO_FLAG: FlagSpec = {
++  name: "who",
++  type: "string",
++  help: "unique helper gate name for progress observation (default: the command's run name)",
++};
++
++export function helperGateWho(value: FlagValue, fallback: string): string {
++  if (value === undefined) return fallback;
++  if (typeof value !== "string" || !value.trim() || /[\r\n\0]/.test(value) || value.includes(" — "))
++    throw new CommandError(EXIT.USAGE, "--who must name one helper on a single line");
++  return value;
++}
++
+ /** Run a queue subcommand of the template's lock script on the tests lock. */
+-function lockScript(args: string[]): { status: number; stdout: string; stderr: string } {
++export function lockScript(args: string[]): { status: number; stdout: string; stderr: string } {
+   const script = path.join(getTemplatesRoot(), "scripts", "ci", "bkit-machine-lock.sh");
+   const res = spawnSync("bash", [script, args[0]!, "--lock", "tests", ...args.slice(1)], {
+     encoding: "utf-8",
+diff --git a/.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts b/.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts
+index f30b2c313..b2eff6a25 100644
+--- a/.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts
++++ b/.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts
+@@ -507,6 +507,187 @@ async function waitForQueued(text: string): Promise<void> {
+   expect(queued()).toBe(true);
+ }
+ 
++describe("bkit tests helper progress", () => {
++  const who = `bkit tests run ${GATE} helper gate`;
++  const progress = (invocation = "helper-invocation") =>
++    execute([
++      "progress",
++      `--who=${who}`,
++      `--checkout=${cwd}`,
++      `--invocation=${invocation}`,
++      "--budget-ms=1200000",
++      `--snapshot=${path.join(tmp, "helper-progress.json")}`,
++    ]);
++  const helperArgs = (log: string) => [
++    ...runArgs(log),
++    "--lock-wait-s=30",
++    "--fid=helper",
++    "--step=gate",
++  ];
++
++  it("helper progress observes its exact live waiter and then running work", async () => {
++    const initial = progress();
++    expect(initial.status, initial.stderr).toBe(0);
++    expect(output(initial)).toMatchObject({ state: "unknown", creditedWaitMs: 0 });
++    const holder = await hold();
++    const release = path.join(tmp, "gate-release");
++    const helper = start(helperArgs("logs/helper.md"), {
++      GATE_ID: "helper",
++      GATE_RELEASE_FILE: release,
++    });
++    await waitForQueued(who);
++    const first = progress();
++    expect(first.status, first.stderr).toBe(0);
++    expect(output(first)).toMatchObject({ state: "waiting", creditedWaitMs: 0 });
++    const second = progress();
++    expect(second.status, second.stderr).toBe(0);
++    expect(output(second)).toMatchObject({ state: "waiting", creditedWaitMs: expect.any(Number) });
++    expect(output(second).creditedWaitMs).toBeGreaterThan(0);
++    expect(events()).toEqual([]);
++    holder.child.kill("SIGTERM");
++    await holder.done;
++    await waitForFile(eventsFile, '"event":"start"', helper.child);
++    expect(events().map((event) => [event.id, event.event])).toEqual([["helper", "start"]]);
++    const acquired = progress();
++    expect(acquired.status, acquired.stderr).toBe(0);
++    expect(output(acquired)).toMatchObject({ state: "running" });
++    const wrongCheckout = execute([
++      "progress",
++      `--who=${who}`,
++      `--checkout=${path.join(tmp, "another-checkout")}`,
++      "--invocation=other-helper",
++      "--budget-ms=1200000",
++      `--snapshot=${path.join(tmp, "other-progress.json")}`,
++    ]);
++    expect(wrongCheckout.status, wrongCheckout.stderr).toBe(0);
++    expect(output(wrongCheckout)).toMatchObject({ state: "unknown", creditedWaitMs: 0 });
++    fs.writeFileSync(release, "release");
++    const result = await helper.done;
++    expect(result.status, result.stderr).toBe(0);
++    expect(events().map((event) => [event.id, event.event])).toEqual([
++      ["helper", "start"],
++      ["helper", "end"],
++    ]);
++  });
++
++  it("helper progress preserves duplicate-name uncertainty and unrelated lock owners", async () => {
++    const initial = progress();
++    expect(initial.status, initial.stderr).toBe(0);
++    const holder = await hold();
++    const holderFile = path.join(cache, "bkit", "machine-lock", "tests.lock.holder");
++    const originalHolder = fs.readFileSync(holderFile, "utf8");
++    const first = start(helperArgs("logs/duplicate-a.md"), { GATE_ID: "a" });
++    await waitForQueued(who);
++    const second = start(helperArgs("logs/duplicate-b.md"), { GATE_ID: "b" });
++    await expect
++      .poll(
++        () => fs.readdirSync(queueDir()).filter((name) => /^\d+\.\d{6}-\d+$/.test(name)).length,
++        { timeout: BUDGET.hookTimeout },
++      )
++      .toBe(2);
++    const ambiguous = progress();
++    expect(ambiguous.status, ambiguous.stderr).toBe(0);
++    expect(output(ambiguous)).toMatchObject({ state: "ambiguous", creditedWaitMs: 0 });
++    expect(events()).toEqual([]);
++    expect(holder.child.exitCode).toBeNull();
++    expect(fs.readFileSync(holderFile, "utf8")).toBe(originalHolder);
++    expect(jumpMarkers()).toEqual([]);
++    holder.child.kill("SIGTERM");
++    await holder.done;
++    const results = await Promise.all([first.done, second.done]);
++    expect(results.map((result) => result.status)).toEqual([0, 0]);
++    expect(
++      events()
++        .filter((event) => event.event === "start")
++        .map((event) => event.id),
++    ).toEqual(["a", "b"]);
++  });
++});
++
++describe("helper progress state protection", () => {
++  const probe = (snapshot: string, who = "private helper") =>
++    execute([
++      "progress",
++      `--who=${who}`,
++      `--checkout=${cwd}`,
++      "--invocation=private-invocation",
++      "--budget-ms=1200000",
++      `--snapshot=${snapshot}`,
++    ]);
++
++  it("preserves unrelated files and expires damaged owned snapshots", () => {
++    const snapshot = path.join(tmp, "private-progress.json");
++    fs.writeFileSync(snapshot, "existing user notes");
++    const refused = probe(snapshot);
++    expect(refused.status).toBe(2);
++    expect(fs.readFileSync(snapshot, "utf8")).toBe("existing user notes");
++    fs.writeFileSync(snapshot, JSON.stringify({ kind: "bkit-helper-progress", schema: "damaged" }));
++    const expired = probe(snapshot);
++    expect(expired.status, expired.stderr).toBe(0);
++    expect(output(expired)).toMatchObject({ state: "unknown", remainingMs: 0, creditedWaitMs: 0 });
++    expect(fs.statSync(snapshot).mode & 0o777).toBe(0o600);
++    const next = probe(snapshot);
++    expect(output(next)).toMatchObject({ state: "unknown", remainingMs: 0, creditedWaitMs: 0 });
++  });
++
++  it("observes a unique helper identity through the real changed-files gate", async () => {
++    const who = "bkit helper private-invocation";
++    const snapshot = path.join(tmp, "private-progress.json");
++    expect(probe(snapshot, who).status).toBe(0);
++    fs.appendFileSync(path.join(cwd, TEST), "\n");
++    const holder = await hold();
++    const release = path.join(tmp, "gate-release");
++    const helper = start(["changed", `--who=${who}`, "--lock-wait-s=30"], {
++      GATE_ID: "unique-helper",
++      GATE_RELEASE_FILE: release,
++    });
++    await waitForQueued(who);
++    const waiting = probe(snapshot, who);
++    expect(waiting.status, waiting.stderr).toBe(0);
++    expect(output(waiting)).toMatchObject({ state: "waiting" });
++    expect(events()).toEqual([]);
++    holder.child.kill("SIGTERM");
++    await holder.done;
++    await waitForFile(eventsFile, '"event":"start"', helper.child);
++    expect(events()[0]!.env.LOCAL_STACK_LOCK_WHO).toBe(who);
++    const acquired = probe(snapshot, who);
++    expect(output(acquired)).toMatchObject({ state: "running" });
++    fs.writeFileSync(release, "release");
++    expect((await helper.done).status).toBe(0);
++  });
++
++  it("charges an unavailable queue observation before a later verified wait", async () => {
++    const who = "bkit helper interrupted-observation";
++    const snapshot = path.join(tmp, "private-progress.json");
++    expect(probe(snapshot, who).status).toBe(0);
++    const holder = await hold();
++    fs.appendFileSync(path.join(cwd, TEST), "\n");
++    const helper = start(["changed", `--who=${who}`, "--lock-wait-s=30"]);
++    await waitForQueued(who);
++    expect(output(probe(snapshot, who))).toMatchObject({ state: "waiting", creditedWaitMs: 0 });
++    const blocked = path.join(tmp, "blocked-cache");
++    fs.writeFileSync(blocked, "file instead of cache");
++    const unavailable = execute(
++      [
++        "progress",
++        `--who=${who}`,
++        `--checkout=${cwd}`,
++        "--invocation=private-invocation",
++        "--budget-ms=1200000",
++        `--snapshot=${snapshot}`,
++      ],
++      { XDG_CACHE_HOME: blocked },
++    );
++    expect(unavailable.status, unavailable.stderr).toBe(0);
++    expect(output(unavailable)).toMatchObject({ state: "unknown", creditedWaitMs: 0 });
++    expect(output(unavailable).chargedMs).toBeGreaterThan(0);
++    expect(output(probe(snapshot, who))).toMatchObject({ state: "waiting", creditedWaitMs: 0 });
++    holder.child.kill("SIGTERM");
++    await holder.done;
++    expect((await helper.done).status).toBe(0);
++  });
++});
++
+ describe("bkit tests jump", () => {
+   const whoOf = (fid: string) => `bkit tests run ${GATE} ${fid} gate`;
+   const waiterArgs = (fid: string) => [
+diff --git a/.bkit/core/engine/commands/workflow/tests.test.ts b/.bkit/core/engine/commands/workflow/tests.test.ts
+index 42a32c887..753b6c4b2 100644
+--- a/.bkit/core/engine/commands/workflow/tests.test.ts
++++ b/.bkit/core/engine/commands/workflow/tests.test.ts
+@@ -113,6 +113,127 @@ async function run(argv: string[], at = cwd, verb = "run") {
+ const BUILD = [...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=logs/test.md"];
+ const readLog = () => fs.readFileSync(path.join(cwd, "logs/test.md"), "utf-8");
+ 
++describe("helper fallback accounting", () => {
++  const identity = {
++    who: "bkit tests changed helper-1",
++    checkout: "/fixture/checkout",
++    invocation: "helper-invocation-1",
++    budgetMs: 1200,
++    host: "fixture-host",
++    clock: "fixture-boot",
++  };
++  const waiting = {
++    state: "waiting",
++    identity: { pid: 123, started: "process-start-1", ticket: "1.000001-123" },
++  };
++
++  async function account(
++    previous: unknown,
++    nowMs: number,
++    observation: unknown,
++    overrides: Partial<typeof identity> = {},
++  ): Promise<unknown> {
++    const module: Record<string, unknown> = await import("./tests");
++    const reducer = module.helperProgressBudget;
++    expect(
++      reducer,
++      "the tests command exports its controlled-clock accounting function",
++    ).toBeTypeOf("function");
++    if (typeof reducer !== "function") throw new Error("helperProgressBudget is unavailable");
++    const result: unknown = Reflect.apply(reducer, undefined, [
++      {
++        ...identity,
++        ...overrides,
++        previous,
++        nowMs,
++        observation,
++      },
++    ]);
++    return result;
++  }
++
++  it("helper budget excludes only the same continuously verified waiter", async () => {
++    const initial = await account(null, 1000, waiting);
++    expect(initial).toMatchObject({ creditedWaitMs: 0, chargedMs: 0, remainingMs: 1200 });
++    const stillWaiting = await account(initial, 1600, waiting);
++    expect(stillWaiting).toMatchObject({ creditedWaitMs: 600, chargedMs: 0, remainingMs: 1200 });
++    const running = await account(stillWaiting, 1800, { state: "running" });
++    expect(running).toMatchObject({ creditedWaitMs: 600, chargedMs: 200, remainingMs: 1000 });
++    const finished = await account(running, 2100, { state: "unknown" });
++    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 500, remainingMs: 700 });
++  });
++
++  it("helper budget charges held places running work and unknown observations", async () => {
++    for (const state of ["held", "running", "unknown", "ambiguous"]) {
++      const initial = await account(null, 1000, { state });
++      const elapsed = await account(initial, 1700, { state });
++      expect(elapsed, state).toMatchObject({ creditedWaitMs: 0, chargedMs: 700, remainingMs: 500 });
++      expect(await account(elapsed, 2400, { state }), state).toMatchObject({
++        creditedWaitMs: 0,
++        chargedMs: 1400,
++        remainingMs: 0,
++      });
++    }
++  });
++
++  it("helper budget does not bridge repeated invocations or reused process identities", async () => {
++    const initial = await account(null, 1000, waiting);
++    const credited = await account(initial, 1500, waiting);
++    for (const changed of [
++      { ...waiting, identity: { ...waiting.identity, ticket: "2.000001-123" } },
++      { ...waiting, identity: { ...waiting.identity, started: "reused-pid-start" } },
++      { ...waiting, identity: { ...waiting.identity, pid: 124 } },
++    ]) {
++      expect(await account(credited, 1900, changed)).toMatchObject({
++        creditedWaitMs: 500,
++        chargedMs: 400,
++        remainingMs: 800,
++      });
++    }
++    const restarted = await account(credited, 1900, waiting, { invocation: "helper-invocation-2" });
++    expect(restarted).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
++    expect(await account(null, 1900, waiting, { invocation: "helper-invocation-2" })).toMatchObject(
++      {
++        creditedWaitMs: 0,
++        chargedMs: 0,
++        remainingMs: 1200,
++      },
++    );
++  });
++
++  it("helper budget rejects mismatched snapshots and invalid clock continuity", async () => {
++    const initial = await account(null, 1000, waiting);
++    const credited = await account(initial, 1500, waiting);
++    for (const previous of [{}, { creditedWaitMs: 999999999 }, "malformed snapshot"]) {
++      const result = await account(previous, 1800, waiting);
++      expect(result).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
++    }
++    for (const overrides of [
++      { checkout: "/different/checkout" },
++      { who: "another helper" },
++      { host: "different-host" },
++      { clock: "different-boot" },
++      { budgetMs: 2400 },
++    ]) {
++      expect(await account(credited, 1800, waiting, overrides)).toMatchObject({
++        state: "unknown",
++        creditedWaitMs: 0,
++        remainingMs: 0,
++      });
++    }
++    expect(await account(credited, 900, waiting)).toMatchObject({
++      state: "unknown",
++      creditedWaitMs: 0,
++      remainingMs: 0,
++    });
++    expect(await account(credited, Number.NaN, waiting)).toMatchObject({
++      state: "unknown",
++      creditedWaitMs: 0,
++      remainingMs: 0,
++    });
++  });
++});
++
+ function ciRoundFixture() {
+   const selection = {
+     mode: "ci",
+diff --git a/.bkit/core/engine/commands/workflow/tests.ts b/.bkit/core/engine/commands/workflow/tests.ts
+index 8c19db1d4..c7c8aceca 100644
+--- a/.bkit/core/engine/commands/workflow/tests.ts
++++ b/.bkit/core/engine/commands/workflow/tests.ts
+@@ -87,8 +87,9 @@ import {
+   testsChangedVerb,
+ } from "./tests-changed.js";
+ import { ORIGIN_DEV, featureBase } from "./feature-base.js";
+-import { testsJumpVerb } from "./tests-jump.js";
++import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
+ import { readPlanRows } from "./ledgers.js";
++import { acquirePublicationLock, releasePublicationLock } from "./locks.js";
+ 
+ /** Exit code: no candidate gate is declared in package.json. */
+ export const EXIT_NO_GATE = 3;
+@@ -2173,6 +2174,240 @@ function writeAuditReport(
+   fs.writeFileSync(log, `${out.join("\n")}\n`);
+ }
+ 
++type HelperState = "waiting" | "held" | "running" | "unknown" | "ambiguous";
++
++interface WaitIdentity {
++  pid: number;
++  started: string;
++  ticket: string;
++}
++
++interface HelperObservation {
++  state: HelperState;
++  identity: WaitIdentity | null;
++}
++
++interface HelperProgressInput {
++  who: string;
++  checkout: string;
++  invocation: string;
++  budgetMs: number;
++  host: string;
++  clock: string;
++  nowMs: number;
++  observation: unknown;
++  previous: unknown;
++}
++
++interface HelperProgressSnapshot extends HelperObservation {
++  schema: 1;
++  who: string;
++  checkout: string;
++  invocation: string;
++  budgetMs: number;
++  host: string;
++  clock: string;
++  startedMs: number;
++  nowMs: number;
++  creditedWaitMs: number;
++  chargedMs: number;
++  remainingMs: number;
++}
++
++const progressRecord = (value: unknown): value is Record<string, unknown> =>
++  value !== null && typeof value === "object" && !Array.isArray(value);
++
++function waitIdentity(value: unknown): value is WaitIdentity {
++  return (
++    progressRecord(value) &&
++    typeof value.pid === "number" &&
++    Number.isSafeInteger(value.pid) &&
++    value.pid > 0 &&
++    typeof value.started === "string" &&
++    value.started.trim().length > 0 &&
++    typeof value.ticket === "string" &&
++    /^\d+\.\d{6}-\d+$/.test(value.ticket)
++  );
++}
++
++function helperObservation(value: unknown): HelperObservation {
++  if (!progressRecord(value)) return { state: "unknown", identity: null };
++  if (value.state === "waiting" && waitIdentity(value.identity))
++    return { state: "waiting", identity: value.identity };
++  if (value.state === "held" || value.state === "running" || value.state === "ambiguous")
++    return { state: value.state, identity: null };
++  return { state: "unknown", identity: null };
++}
++
++function progressSnapshot(value: unknown): value is HelperProgressSnapshot {
++  if (!progressRecord(value) || value.schema !== 1) return false;
++  for (const key of ["who", "checkout", "invocation", "host", "clock"]) {
++    if (typeof value[key] !== "string" || value[key].length === 0) return false;
++  }
++  for (const key of [
++    "budgetMs",
++    "startedMs",
++    "nowMs",
++    "creditedWaitMs",
++    "chargedMs",
++    "remainingMs",
++  ]) {
++    if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0)
++      return false;
++  }
++  const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, remainingMs } = value;
++  if (
++    typeof budgetMs !== "number" ||
++    typeof startedMs !== "number" ||
++    typeof nowMs !== "number" ||
++    typeof creditedWaitMs !== "number" ||
++    typeof chargedMs !== "number" ||
++    typeof remainingMs !== "number"
++  )
++    return false;
++  return (
++    budgetMs > 0 &&
++    nowMs >= startedMs &&
++    Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs) < 0.01 &&
++    remainingMs === Math.max(0, budgetMs - chargedMs) &&
++    helperObservation(value).state === value.state &&
++    (value.state !== "waiting" || waitIdentity(value.identity))
++  );
++}
++
++/** Charge every interval except two observations of the same verified waiting instance. */
++export function helperProgressBudget(input: HelperProgressInput): HelperProgressSnapshot {
++  const { previous, observation, nowMs, ...scope } = input;
++  const current = helperObservation(observation);
++  const validClock = Number.isFinite(nowMs) && nowMs >= 0 && scope.clock.length > 0;
++  const base: HelperProgressSnapshot = {
++    schema: 1,
++    ...scope,
++    ...current,
++    startedMs: validClock ? nowMs : 0,
++    nowMs: validClock ? nowMs : 0,
++    creditedWaitMs: 0,
++    chargedMs: 0,
++    remainingMs: scope.budgetMs,
++  };
++  if (validClock && previous === null) return base;
++  if (
++    !validClock ||
++    !progressSnapshot(previous) ||
++    previous.who !== scope.who ||
++    previous.checkout !== scope.checkout ||
++    previous.invocation !== scope.invocation ||
++    previous.budgetMs !== scope.budgetMs ||
++    previous.host !== scope.host ||
++    previous.clock !== scope.clock ||
++    previous.nowMs > nowMs
++  ) {
++    return {
++      ...base,
++      state: "unknown",
++      identity: null,
++      startedMs: base.nowMs,
++      chargedMs: scope.budgetMs,
++      remainingMs: 0,
++    };
++  }
++  const continuous =
++    current.state === "waiting" &&
++    previous.state === "waiting" &&
++    current.identity !== null &&
++    previous.identity !== null &&
++    current.identity.pid === previous.identity.pid &&
++    current.identity.started === previous.identity.started &&
++    current.identity.ticket === previous.identity.ticket;
++  const interval = nowMs - previous.nowMs;
++  const creditedWaitMs = previous.creditedWaitMs + (continuous ? interval : 0);
++  const chargedMs = previous.chargedMs + (continuous ? 0 : interval);
++  return {
++    ...base,
++    startedMs: previous.startedMs,
++    creditedWaitMs,
++    chargedMs,
++    remainingMs: Math.max(0, scope.budgetMs - chargedMs),
++  };
++}
++
++function observeHelper(
++  who: string,
++  checkout: string,
++  log: (message: string) => void,
++): HelperObservation {
++  let result;
++  try {
++    result = lockScript(["queue", "--json"]);
++  } catch (error) {
++    log(
++      `helper queue observation unavailable: ${error instanceof Error ? error.message : String(error)}`,
++    );
++    return { state: "unknown", identity: null };
++  }
++  if (result.status !== 0) {
++    log(result.stderr || "cannot observe the tests queue");
++    return { state: "unknown", identity: null };
++  }
++  const parsed = parseJson(result.stdout);
++  if (
++    !parsed.ok ||
++    !progressRecord(parsed.value) ||
++    !Array.isArray(parsed.value.entries) ||
++    !Array.isArray(parsed.value.holders)
++  )
++    return { state: "unknown", identity: null };
++  const matches: Record<string, unknown>[] = [...parsed.value.entries, ...parsed.value.holders]
++    .filter(progressRecord)
++    .filter((entry) => entry.who === who && entry.checkout === checkout);
++  if (matches.length > 1) return { state: "ambiguous", identity: null };
++  return helperObservation(matches[0]);
++}
++
++function helperClock(): string {
++  if (process.platform === "linux") {
++    return fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
++  }
++  if (process.platform === "darwin") {
++    const result = spawnSync("sysctl", ["-n", "kern.boottime"], { encoding: "utf8" });
++    return result.status === 0 ? result.stdout.trim() : "";
++  }
++  return "";
++}
++
++function helperSnapshot(file: string, input: Omit<HelperProgressInput, "previous">) {
++  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
++  const parent = fs.realpathSync(path.dirname(file));
++  file = path.join(parent, path.basename(file));
++  let temporary: string | undefined;
++  try {
++    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
++    if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1))
++      throw new CommandError(EXIT.USAGE, "helper snapshot must be a regular private file");
++    const text = stat ? fs.readFileSync(file, "utf8") : null;
++    const parsed = text === null ? null : parseJson(text);
++    if (
++      parsed !== null &&
++      (!parsed.ok || !progressRecord(parsed.value) || parsed.value.kind !== "bkit-helper-progress")
++    )
++      throw new CommandError(
++        EXIT.USAGE,
++        "refusing to replace a file that is not a helper progress snapshot",
++      );
++    const previous: unknown = parsed === null ? null : parsed.ok ? parsed.value : text;
++    const snapshot = helperProgressBudget({ ...input, previous });
++    temporary = fs.mkdtempSync(path.join(parent, ".bkit-helper-progress-"));
++    const output = path.join(temporary, "snapshot");
++    fs.writeFileSync(output, JSON.stringify({ kind: "bkit-helper-progress", ...snapshot }) + "\n", {
++      mode: 0o600,
++    });
++    fs.renameSync(output, file);
++    return snapshot;
++  } finally {
++    if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
++  }
++}
++
+ export const testsCommand: CommandSpec = {
+   noun: "tests",
+   summary:
+@@ -2181,11 +2416,94 @@ export const testsCommand: CommandSpec = {
+     base: testsBaseVerb,
+     changed: testsChangedVerb,
+     jump: testsJumpVerb,
++    progress: {
++      summary:
++        "Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits.",
++      use: "by-hand",
++      flags: [
++        { name: "who", type: "string", required: true, help: "exact gate run name" },
++        { name: "checkout", type: "string", required: true, help: "exact helper checkout" },
++        {
++          name: "invocation",
++          type: "string",
++          required: true,
++          unresolved: true,
++          help: "unique helper invocation identity",
++        },
++        {
++          name: "budget-ms",
++          type: "string",
++          required: true,
++          help: "configured fallback budget in milliseconds",
++        },
++        {
++          name: "snapshot",
++          type: "string",
++          required: true,
++          help: "private snapshot path initialized before launching the helper",
++        },
++      ],
++      output: {
++        state: "waiting, held, running, ambiguous or unknown for this helper",
++        creditedWaitMs:
++          "continuously verified waiting milliseconds excluded from the fallback budget",
++        chargedMs: "elapsed milliseconds charged to the fallback budget",
++        remainingMs: "remaining charged fallback budget in milliseconds",
++      },
++      run: async (ctx) => {
++        const who = helperGateWho(ctx.flags.who, "");
++        const checkout = path.resolve(ctx.cwd, String(ctx.flags.checkout));
++        const invocation = String(ctx.flags.invocation);
++        const budgetMs = wholeNumber(ctx.flags.budgetMs, "--budget-ms", 1, 1);
++        const requestedFile = path.resolve(ctx.cwd, String(ctx.flags.snapshot));
++        fs.mkdirSync(path.dirname(requestedFile), { recursive: true, mode: 0o700 });
++        const file = path.join(
++          fs.realpathSync(path.dirname(requestedFile)),
++          path.basename(requestedFile),
++        );
++        if (!Number.isSafeInteger(budgetMs))
++          throw new CommandError(EXIT.USAGE, "--budget-ms must be a safe positive integer");
++        if (!who.trim() || !invocation.trim() || /[\r\n\0]/.test(who + checkout + invocation))
++          throw new CommandError(
++            EXIT.USAGE,
++            "helper identity must contain nonempty single-line values",
++          );
++        const lock = await acquirePublicationLock(ctx.cwd, {
++          target: file,
++          invocation: "helper-progress",
++          timeoutMs: 1000,
++        });
++        if (lock === null)
++          throw new CommandError(
++            EXIT_COULD_NOT_RUN,
++            "helper snapshot is busy or its writer cannot be verified",
++          );
++        try {
++          const observation = observeHelper(who, checkout, ctx.log);
++          const snapshot = helperSnapshot(file, {
++            who,
++            checkout,
++            invocation,
++            budgetMs,
++            observation,
++            host: os.hostname(),
++            clock: helperClock(),
++            nowMs: Number(process.hrtime.bigint()) / 1e6,
++          });
++          ctx.emit({ ...snapshot });
++          return EXIT.OK;
++        } finally {
++          if (!(await releasePublicationLock(lock)))
++            ctx.log("helper snapshot writer lock could not be released");
++        }
++      },
++    },
+     run: {
+       summary:
+         "Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+       use: "by-hand",
+       flags: [
++        HELPER_WHO_FLAG,
+         {
+           name: "gate",
+           type: "string",
+@@ -2512,7 +2830,10 @@ export const testsCommand: CommandSpec = {
+         const reports = freshReportDir(log);
+         ctx.log(`running ${scope} — full output in ${logArg}`);
+         const fetchedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+-        const who = ["bkit tests run", gate, fid, step].filter(Boolean).join(" ");
++        const who = helperGateWho(
++          ctx.flags.who,
++          ["bkit tests run", gate, fid, step].filter(Boolean).join(" "),
++        );
+         // The gate's run under the tests lock, kept for the receipt's lock-wait check.
+         const lock: { run?: LockedRun } = {};
+         const runGate = () => {
+diff --git a/.bkit/templates/scripts/ci/bkit-machine-lock.sh b/.bkit/templates/scripts/ci/bkit-machine-lock.sh
+index a450d16fb..a58c40cf5 100644
+--- a/.bkit/templates/scripts/ci/bkit-machine-lock.sh
++++ b/.bkit/templates/scripts/ci/bkit-machine-lock.sh
+@@ -37,7 +37,7 @@
+ # for its command, so a nested wrapper never writes the file.
+ # The run name defaults to LOCAL_STACK_LOCK_WHO, npm_lifecycle_event, then run.
+ #   bash scripts/ci/bkit-machine-lock.sh slots    # prints "slots=N workers=N" for this run, exit 0
+-#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]
++#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]
+ #     prints one "<who> — <checkout>" line per waiting run and held place, in queue order, exit 0
+ #   bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]
+ #     moves that run to the front: exit 0 printing its line, 1 none matches, 3 several match
+@@ -116,11 +116,11 @@ local_stack_lock_holder() {
+   local _lsl_held _lsl_slot
+   _lsl_held="$(local_stack_lock_file "${1:-}")" || return 0
+   if [ -f "${_lsl_held}.holder" ]; then
+-    cat "${_lsl_held}.holder"
++    sed -n '1p' "${_lsl_held}.holder"
+   fi
+   if [ "${1:-}" = tests ]; then
+     for _lsl_slot in "${_lsl_held%.lock}".[0-9]*.lock.holder; do
+-      [ -f "$_lsl_slot" ] && cat "$_lsl_slot"
++      [ -f "$_lsl_slot" ] && sed -n '1p' "$_lsl_slot"
+     done
+   fi
+   return 0
+@@ -210,6 +210,8 @@ _local_stack_lock_helper() {
+     use File::Glob qw(bsd_glob);
+     use POSIX qw(strftime);
+     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
++    use JSON::PP qw(encode_json);
++    use Encode qw(decode_utf8);
+     my ($file, $owner, $who, $checkout, $fifo, $wait_s, $mode, $label, $slots, $name) = @ARGV;
+     # The caller is the parent of this process. When it exits, this process goes to init (or a
+     # subreaper) at once, while `kill 0` would still find it until whoever started it reaps it.
+@@ -270,6 +272,17 @@ _local_stack_lock_helper() {
+       chomp $first;
+       return $first;
+     };
++    my $started = sub {
++      my $pid = shift;
++      return undef unless $pid =~ /^[1-9]\d*$/;
++      local $ENV{LC_ALL} = "C";
++      open(my $ps, "-|", "ps", "-p", $pid, "-o", "lstart=") or return undef;
++      my $value = <$ps>;
++      my $ok = close $ps;
++      return undef unless $ok && defined $value;
++      $value =~ s/^\s+|\s+$//g;
++      return length($value) ? $value : undef;
++    };
+     my $scan = sub {
+       my (@live, @markers, %known);
+       @order = ();
+@@ -327,8 +340,46 @@ _local_stack_lock_helper() {
+     # queue prints the line of each live ticket and held place in queue order. jump writes a
+     # <ms>.jump marker naming the one line of run $who (and checkout $checkout, when given): exit 0
+     # printing that line, 1 when none matches, 3 when several do (printing them).
+-    if ($mode eq "queue" || $mode eq "jump") {
++    if ($mode eq "queue" || $mode eq "queue-json" || $mode eq "jump") {
+       $scan->();
++      if ($mode eq "queue-json") {
++        my @entries;
++        for my $entry (@order) {
++          next unless defined $entry->[4];
++          my ($run, $root) = split / — /, $entry->[4], 2;
++          next unless defined $root;
++          my $birth = $entry->[6] ? undef : $started->($entry->[2]);
++          my $identity = defined $birth ? {
++            pid => 0 + $entry->[2], started => $birth,
++            ticket => sprintf("%d.%06d-%d", @$entry[0, 1, 2]),
++          } : undef;
++          push @entries, { who => decode_utf8($run), checkout => decode_utf8($root),
++            state => $entry->[6] ? "held" : defined $identity ? "waiting" : "unknown",
++            identity => $identity };
++        }
++        my @holders;
++        my @files = ("$file.holder");
++        push @files, grep { /^\Q$stem\E\.\d+\.lock\.holder$/ } bsd_glob("$stem.*.lock.holder") if $name eq "tests";
++        for my $held (@files) {
++          my $lock_file = $held; $lock_file =~ s/\.holder$//;
++          open(my $active, "<", $lock_file) or next;
++          if (flock($active, LOCK_EX | LOCK_NB)) { close $active; next }
++          my $line = $first_line->($held);
++          next unless defined $line;
++          my ($run, $root, $pid) = $line =~ /^(.*?) — (.*) \(pid (\d+), since [^)]*\)$/;
++          next unless defined $pid;
++          my $birth = $started->($pid);
++          next unless defined $birth;
++          open(my $note, "<", $held) or next;
++          <$note>;
++          my $recorded = <$note>; close $note;
++          next unless defined $recorded && $recorded eq "started=$birth\n";
++          push @holders, { who => decode_utf8($run), checkout => decode_utf8($root), state => "running",
++            identity => { pid => 0 + $pid, started => $birth } };
++        }
++        print encode_json({ entries => \@entries, holders => \@holders }), "\n";
++        exit 0;
++      }
+       my (@lines, %seen);
+       for my $e (@order) { push @lines, $e->[4] if defined $e->[4] && !$seen{$e->[4]}++ }
+       if ($mode eq "queue") { print "$_\n" for @lines; exit 0 }
+@@ -438,6 +489,8 @@ _local_stack_lock_helper() {
+     my $held_since = time;
+     if (open(my $h, ">", "$held_file.holder")) {
+       print $h "$who — $checkout (pid $owner, since " . strftime("%H:%M:%S", localtime) . ")\n";
++      my $birth = $started->($owner);
++      print $h "started=$birth\n" if defined $birth;
+       close $h;
+     }
+     print $out "ok\n";
+@@ -602,7 +655,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+   _lsl_run_usage() {
+     echo 'usage: bash scripts/ci/bkit-machine-lock.sh run ["<who>"] [--lock <name>] -- <command> [args…]' >&2
+     echo '       bash scripts/ci/bkit-machine-lock.sh slots' >&2
+-    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]' >&2
++    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]' >&2
+     echo '       bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]' >&2
+     exit 2
+   }
+@@ -618,6 +671,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+         shift 2
+       fi
+       if [ "$_lsl_sub" = queue ]; then
++        if [ "${1:-}" = --json ]; then _lsl_sub=queue-json; shift; fi
+         [ "$#" -eq 0 ] || _lsl_run_usage
+       else
+         [ -n "${1:-}" ] && [ "$#" -le 2 ] || _lsl_run_usage
+diff --git a/.bkit/version b/.bkit/version
+index 2c73d9ed2..bcb291519 100644
+--- a/.bkit/version
++++ b/.bkit/version
+@@ -251,7 +251,7 @@
+     ".codex/hooks/bkit-rules.cjs": "65d998bd5f0299d1eaf33cd18110894f3c4cb95998698c9ccbfc63baec796df8",
+     ".opencode/plugin/bkit-rules.js": "02bc8a76a4d1ec4f3fd23f299047270914c72662570964fa22894a7e0e0b04e8",
+     ".bkit/router.md": "77538e88a48383850f5ebe0835bc4b80d3b33117c7fa72e49b98faba079d2ef5",
+-    ".bkit/cli.md": "9367aae0fb97b6a8e02c064e9c2a9c201106cf49cebd2e811a6ac05174276193",
++    ".bkit/cli.md": "083bfd868754fe63508fc386f38db4a96a3804089a0094ba6c9a45bafb76a236",
+     ".claude/agents/bkit-build-plan-tests.md": "b3c3bb00dd77943ad5a0a4581308550a787ad53c98fd2b8e0dd8ff3ce9b9335e",
+     ".cursor/agents/bkit-build-plan-tests.md": "f7e5256d9ce9a80787617345599710feb3980e9b3f9bb114a0a395c51bddf093",
+     ".opencode/agents/bkit-build-plan-tests.md": "1c820a90a3b7b3b37d8a5b1fcd88228860b4c660fdbe225412a730baa2ef0bcb",
+diff --git a/DETAILS.md b/DETAILS.md
+index 2feca0699..cde390032 100644
+--- a/DETAILS.md
++++ b/DETAILS.md
+@@ -353,7 +353,7 @@ flowchart LR
+     n_bkit_core_engine_render["render<br/>63 symbols · 4 files"]
+     n_bkit_core_engine_shared["shared<br/>159 symbols · 13 files<br/>1 open finding"]
+   end
+-  nscripts_harvest["scripts/harvest<br/>199 symbols · 2 files"]
++  nscripts_harvest["scripts/harvest<br/>210 symbols · 2 files"]
+   n_bkit_core_engine_commands -->|499| n_bkit_core_engine_ledgers
+   n_bkit_core_engine_commands -->|435| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|224| n_bkit_core_engine_install
+diff --git a/dist/commands/workflow/tests-changed.js b/dist/commands/workflow/tests-changed.js
+index e65d1ecde..c2ce3ccd6 100644
+--- a/dist/commands/workflow/tests-changed.js
++++ b/dist/commands/workflow/tests-changed.js
+@@ -8,6 +8,7 @@ import * as fs from "node:fs";
+ import * as os from "node:os";
+ import * as path from "node:path";
+ import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
++import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
+ import { CommandError, EXIT, git, runGit, wholeNumber } from "../lib.js";
+ import { readPackageJson } from "../../shared/package-json.js";
+ import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
+@@ -151,6 +152,7 @@ export const testsChangedVerb = {
+     summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).`,
+     use: "by-hand",
+     flags: [
++        HELPER_WHO_FLAG,
+         {
+             name: "lock-wait-s",
+             type: "string",
+@@ -232,7 +234,7 @@ export const testsChangedVerb = {
+         }
+         const scope = scriptCommand(gate).join(" ");
+         ctx.log(`running ${scope}`);
+-        const who = `bkit tests changed ${gate}`;
++        const who = helperGateWho(ctx.flags.who, `bkit tests changed ${gate}`);
+         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-changed-"));
+         const log = path.join(dir, "out.log");
+         let run;
+diff --git a/dist/commands/workflow/tests-jump.js b/dist/commands/workflow/tests-jump.js
+index 2fdf5b160..e4db04ca2 100644
+--- a/dist/commands/workflow/tests-jump.js
++++ b/dist/commands/workflow/tests-jump.js
+@@ -12,8 +12,20 @@ import { CommandError, EXIT } from "../lib.js";
+ import { getTemplatesRoot } from "../../shared/package-roots.js";
+ /** Exit code: the lock script could not read the queue or write the jump marker. */
+ export const EXIT_JUMP_FAILED = 3;
++export const HELPER_WHO_FLAG = {
++    name: "who",
++    type: "string",
++    help: "unique helper gate name for progress observation (default: the command's run name)",
++};
++export function helperGateWho(value, fallback) {
++    if (value === undefined)
++        return fallback;
++    if (typeof value !== "string" || !value.trim() || /[\r\n\0]/.test(value) || value.includes(" — "))
++        throw new CommandError(EXIT.USAGE, "--who must name one helper on a single line");
++    return value;
++}
+ /** Run a queue subcommand of the template's lock script on the tests lock. */
+-function lockScript(args) {
++export function lockScript(args) {
+     const script = path.join(getTemplatesRoot(), "scripts", "ci", "bkit-machine-lock.sh");
+     const res = spawnSync("bash", [script, args[0], "--lock", "tests", ...args.slice(1)], {
+         encoding: "utf-8",
+diff --git a/dist/commands/workflow/tests.js b/dist/commands/workflow/tests.js
+index f4a751757..6f357c2e9 100644
+--- a/dist/commands/workflow/tests.js
++++ b/dist/commands/workflow/tests.js
+@@ -40,8 +40,9 @@ import { requiredPushGate, runWithReceipt } from "../ci/push-gate.js";
+ import { testsBaseVerb } from "./tests-base.js";
+ import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, testsChangedVerb, } from "./tests-changed.js";
+ import { ORIGIN_DEV, featureBase } from "./feature-base.js";
+-import { testsJumpVerb } from "./tests-jump.js";
++import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
+ import { readPlanRows } from "./ledgers.js";
++import { acquirePublicationLock, releasePublicationLock } from "./locks.js";
+ /** Exit code: no candidate gate is declared in package.json. */
+ export const EXIT_NO_GATE = 3;
+ /** Exit code: the gate could not run (exit 126 / 127, or the package runner is missing), or the tests lock refused the run or its hold limit was hit. */
+@@ -1615,6 +1616,177 @@ function writeAuditReport(log, o) {
+     fs.mkdirSync(path.dirname(log), { recursive: true });
+     fs.writeFileSync(log, `${out.join("\n")}\n`);
+ }
++const progressRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
++function waitIdentity(value) {
++    return (progressRecord(value) &&
++        typeof value.pid === "number" &&
++        Number.isSafeInteger(value.pid) &&
++        value.pid > 0 &&
++        typeof value.started === "string" &&
++        value.started.trim().length > 0 &&
++        typeof value.ticket === "string" &&
++        /^\d+\.\d{6}-\d+$/.test(value.ticket));
++}
++function helperObservation(value) {
++    if (!progressRecord(value))
++        return { state: "unknown", identity: null };
++    if (value.state === "waiting" && waitIdentity(value.identity))
++        return { state: "waiting", identity: value.identity };
++    if (value.state === "held" || value.state === "running" || value.state === "ambiguous")
++        return { state: value.state, identity: null };
++    return { state: "unknown", identity: null };
++}
++function progressSnapshot(value) {
++    if (!progressRecord(value) || value.schema !== 1)
++        return false;
++    for (const key of ["who", "checkout", "invocation", "host", "clock"]) {
++        if (typeof value[key] !== "string" || value[key].length === 0)
++            return false;
++    }
++    for (const key of [
++        "budgetMs",
++        "startedMs",
++        "nowMs",
++        "creditedWaitMs",
++        "chargedMs",
++        "remainingMs",
++    ]) {
++        if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0)
++            return false;
++    }
++    const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, remainingMs } = value;
++    if (typeof budgetMs !== "number" ||
++        typeof startedMs !== "number" ||
++        typeof nowMs !== "number" ||
++        typeof creditedWaitMs !== "number" ||
++        typeof chargedMs !== "number" ||
++        typeof remainingMs !== "number")
++        return false;
++    return (budgetMs > 0 &&
++        nowMs >= startedMs &&
++        Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs) < 0.01 &&
++        remainingMs === Math.max(0, budgetMs - chargedMs) &&
++        helperObservation(value).state === value.state &&
++        (value.state !== "waiting" || waitIdentity(value.identity)));
++}
++/** Charge every interval except two observations of the same verified waiting instance. */
++export function helperProgressBudget(input) {
++    const { previous, observation, nowMs, ...scope } = input;
++    const current = helperObservation(observation);
++    const validClock = Number.isFinite(nowMs) && nowMs >= 0 && scope.clock.length > 0;
++    const base = {
++        schema: 1,
++        ...scope,
++        ...current,
++        startedMs: validClock ? nowMs : 0,
++        nowMs: validClock ? nowMs : 0,
++        creditedWaitMs: 0,
++        chargedMs: 0,
++        remainingMs: scope.budgetMs,
++    };
++    if (validClock && previous === null)
++        return base;
++    if (!validClock ||
++        !progressSnapshot(previous) ||
++        previous.who !== scope.who ||
++        previous.checkout !== scope.checkout ||
++        previous.invocation !== scope.invocation ||
++        previous.budgetMs !== scope.budgetMs ||
++        previous.host !== scope.host ||
++        previous.clock !== scope.clock ||
++        previous.nowMs > nowMs) {
++        return {
++            ...base,
++            state: "unknown",
++            identity: null,
++            startedMs: base.nowMs,
++            chargedMs: scope.budgetMs,
++            remainingMs: 0,
++        };
++    }
++    const continuous = current.state === "waiting" &&
++        previous.state === "waiting" &&
++        current.identity !== null &&
++        previous.identity !== null &&
++        current.identity.pid === previous.identity.pid &&
++        current.identity.started === previous.identity.started &&
++        current.identity.ticket === previous.identity.ticket;
++    const interval = nowMs - previous.nowMs;
++    const creditedWaitMs = previous.creditedWaitMs + (continuous ? interval : 0);
++    const chargedMs = previous.chargedMs + (continuous ? 0 : interval);
++    return {
++        ...base,
++        startedMs: previous.startedMs,
++        creditedWaitMs,
++        chargedMs,
++        remainingMs: Math.max(0, scope.budgetMs - chargedMs),
++    };
++}
++function observeHelper(who, checkout, log) {
++    let result;
++    try {
++        result = lockScript(["queue", "--json"]);
++    }
++    catch (error) {
++        log(`helper queue observation unavailable: ${error instanceof Error ? error.message : String(error)}`);
++        return { state: "unknown", identity: null };
++    }
++    if (result.status !== 0) {
++        log(result.stderr || "cannot observe the tests queue");
++        return { state: "unknown", identity: null };
++    }
++    const parsed = parseJson(result.stdout);
++    if (!parsed.ok ||
++        !progressRecord(parsed.value) ||
++        !Array.isArray(parsed.value.entries) ||
++        !Array.isArray(parsed.value.holders))
++        return { state: "unknown", identity: null };
++    const matches = [...parsed.value.entries, ...parsed.value.holders]
++        .filter(progressRecord)
++        .filter((entry) => entry.who === who && entry.checkout === checkout);
++    if (matches.length > 1)
++        return { state: "ambiguous", identity: null };
++    return helperObservation(matches[0]);
++}
++function helperClock() {
++    if (process.platform === "linux") {
++        return fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
++    }
++    if (process.platform === "darwin") {
++        const result = spawnSync("sysctl", ["-n", "kern.boottime"], { encoding: "utf8" });
++        return result.status === 0 ? result.stdout.trim() : "";
++    }
++    return "";
++}
++function helperSnapshot(file, input) {
++    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
++    const parent = fs.realpathSync(path.dirname(file));
++    file = path.join(parent, path.basename(file));
++    let temporary;
++    try {
++        const stat = fs.lstatSync(file, { throwIfNoEntry: false });
++        if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1))
++            throw new CommandError(EXIT.USAGE, "helper snapshot must be a regular private file");
++        const text = stat ? fs.readFileSync(file, "utf8") : null;
++        const parsed = text === null ? null : parseJson(text);
++        if (parsed !== null &&
++            (!parsed.ok || !progressRecord(parsed.value) || parsed.value.kind !== "bkit-helper-progress"))
++            throw new CommandError(EXIT.USAGE, "refusing to replace a file that is not a helper progress snapshot");
++        const previous = parsed === null ? null : parsed.ok ? parsed.value : text;
++        const snapshot = helperProgressBudget({ ...input, previous });
++        temporary = fs.mkdtempSync(path.join(parent, ".bkit-helper-progress-"));
++        const output = path.join(temporary, "snapshot");
++        fs.writeFileSync(output, JSON.stringify({ kind: "bkit-helper-progress", ...snapshot }) + "\n", {
++            mode: 0o600,
++        });
++        fs.renameSync(output, file);
++        return snapshot;
++    }
++    finally {
++        if (temporary)
++            fs.rmSync(temporary, { recursive: true, force: true });
++    }
++}
+ export const testsCommand = {
+     noun: "tests",
+     summary: "Run the deepest declared local gate, or one test file to record a red and audit a green.",
+@@ -1622,10 +1794,83 @@ export const testsCommand = {
+         base: testsBaseVerb,
+         changed: testsChangedVerb,
+         jump: testsJumpVerb,
++        progress: {
++            summary: "Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits.",
++            use: "by-hand",
++            flags: [
++                { name: "who", type: "string", required: true, help: "exact gate run name" },
++                { name: "checkout", type: "string", required: true, help: "exact helper checkout" },
++                {
++                    name: "invocation",
++                    type: "string",
++                    required: true,
++                    unresolved: true,
++                    help: "unique helper invocation identity",
++                },
++                {
++                    name: "budget-ms",
++                    type: "string",
++                    required: true,
++                    help: "configured fallback budget in milliseconds",
++                },
++                {
++                    name: "snapshot",
++                    type: "string",
++                    required: true,
++                    help: "private snapshot path initialized before launching the helper",
++                },
++            ],
++            output: {
++                state: "waiting, held, running, ambiguous or unknown for this helper",
++                creditedWaitMs: "continuously verified waiting milliseconds excluded from the fallback budget",
++                chargedMs: "elapsed milliseconds charged to the fallback budget",
++                remainingMs: "remaining charged fallback budget in milliseconds",
++            },
++            run: async (ctx) => {
++                const who = helperGateWho(ctx.flags.who, "");
++                const checkout = path.resolve(ctx.cwd, String(ctx.flags.checkout));
++                const invocation = String(ctx.flags.invocation);
++                const budgetMs = wholeNumber(ctx.flags.budgetMs, "--budget-ms", 1, 1);
++                const requestedFile = path.resolve(ctx.cwd, String(ctx.flags.snapshot));
++                fs.mkdirSync(path.dirname(requestedFile), { recursive: true, mode: 0o700 });
++                const file = path.join(fs.realpathSync(path.dirname(requestedFile)), path.basename(requestedFile));
++                if (!Number.isSafeInteger(budgetMs))
++                    throw new CommandError(EXIT.USAGE, "--budget-ms must be a safe positive integer");
++                if (!who.trim() || !invocation.trim() || /[\r\n\0]/.test(who + checkout + invocation))
++                    throw new CommandError(EXIT.USAGE, "helper identity must contain nonempty single-line values");
++                const lock = await acquirePublicationLock(ctx.cwd, {
++                    target: file,
++                    invocation: "helper-progress",
++                    timeoutMs: 1000,
++                });
++                if (lock === null)
++                    throw new CommandError(EXIT_COULD_NOT_RUN, "helper snapshot is busy or its writer cannot be verified");
++                try {
++                    const observation = observeHelper(who, checkout, ctx.log);
++                    const snapshot = helperSnapshot(file, {
++                        who,
++                        checkout,
++                        invocation,
++                        budgetMs,
++                        observation,
++                        host: os.hostname(),
++                        clock: helperClock(),
++                        nowMs: Number(process.hrtime.bigint()) / 1e6,
++                    });
++                    ctx.emit({ ...snapshot });
++                    return EXIT.OK;
++                }
++                finally {
++                    if (!(await releasePublicationLock(lock)))
++                        ctx.log("helper snapshot writer lock could not be released");
++                }
++            },
++        },
+         run: {
+             summary: "Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+             use: "by-hand",
+             flags: [
++                HELPER_WHO_FLAG,
+                 {
+                     name: "gate",
+                     type: "string",
+@@ -1920,7 +2165,7 @@ export const testsCommand = {
+                 const reports = freshReportDir(log);
+                 ctx.log(`running ${scope} — full output in ${logArg}`);
+                 const fetchedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+-                const who = ["bkit tests run", gate, fid, step].filter(Boolean).join(" ");
++                const who = helperGateWho(ctx.flags.who, ["bkit tests run", gate, fid, step].filter(Boolean).join(" "));
+                 // The gate's run under the tests lock, kept for the receipt's lock-wait check.
+                 const lock = {};
+                 const runGate = () => {
+diff --git a/docs/capabilities.md b/docs/capabilities.md
+index cb68a12dd..8799066fb 100644
+--- a/docs/capabilities.md
++++ b/docs/capabilities.md
+@@ -132,7 +132,7 @@ flowchart LR
+     n_bkit_core_engine_render["render<br/>63 symbols · 4 files"]
+     n_bkit_core_engine_shared["shared<br/>159 symbols · 13 files<br/>1 open finding"]
+   end
+-  nscripts_harvest["scripts/harvest<br/>199 symbols · 2 files"]
++  nscripts_harvest["scripts/harvest<br/>210 symbols · 2 files"]
+   n_bkit_core_engine_commands -->|499| n_bkit_core_engine_ledgers
+   n_bkit_core_engine_commands -->|435| n_bkit_core_engine_shared
+   n_bkit_core_engine_commands -->|224| n_bkit_core_engine_install
+@@ -341,7 +341,7 @@ flowchart LR
+       n_bkit_core_engine_tools_instructions_sources["instructions-sources<br/>50 symbols · 1 files"]
+     end
+   end
+-  nscripts_harvest["scripts/harvest<br/>199 symbols · 2 files"]
++  nscripts_harvest["scripts/harvest<br/>210 symbols · 2 files"]
+   n_bkit_core_engine_commands_workflow_branches -->|127| n_bkit_core_engine_commands_lib
+   n_bkit_core_engine_commands_workflow_workflows -->|81| n_bkit_core_engine_commands_lib
+   n_bkit_core_engine_commands_workflow_runs -->|76| n_bkit_core_engine_commands_lib
+diff --git a/scripts/ci/bkit-machine-lock.sh b/scripts/ci/bkit-machine-lock.sh
+index a450d16fb..a58c40cf5 100644
+--- a/scripts/ci/bkit-machine-lock.sh
++++ b/scripts/ci/bkit-machine-lock.sh
+@@ -37,7 +37,7 @@
+ # for its command, so a nested wrapper never writes the file.
+ # The run name defaults to LOCAL_STACK_LOCK_WHO, npm_lifecycle_event, then run.
+ #   bash scripts/ci/bkit-machine-lock.sh slots    # prints "slots=N workers=N" for this run, exit 0
+-#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]
++#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]
+ #     prints one "<who> — <checkout>" line per waiting run and held place, in queue order, exit 0
+ #   bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]
+ #     moves that run to the front: exit 0 printing its line, 1 none matches, 3 several match
+@@ -116,11 +116,11 @@ local_stack_lock_holder() {
+   local _lsl_held _lsl_slot
+   _lsl_held="$(local_stack_lock_file "${1:-}")" || return 0
+   if [ -f "${_lsl_held}.holder" ]; then
+-    cat "${_lsl_held}.holder"
++    sed -n '1p' "${_lsl_held}.holder"
+   fi
+   if [ "${1:-}" = tests ]; then
+     for _lsl_slot in "${_lsl_held%.lock}".[0-9]*.lock.holder; do
+-      [ -f "$_lsl_slot" ] && cat "$_lsl_slot"
++      [ -f "$_lsl_slot" ] && sed -n '1p' "$_lsl_slot"
+     done
+   fi
+   return 0
+@@ -210,6 +210,8 @@ _local_stack_lock_helper() {
+     use File::Glob qw(bsd_glob);
+     use POSIX qw(strftime);
+     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
++    use JSON::PP qw(encode_json);
++    use Encode qw(decode_utf8);
+     my ($file, $owner, $who, $checkout, $fifo, $wait_s, $mode, $label, $slots, $name) = @ARGV;
+     # The caller is the parent of this process. When it exits, this process goes to init (or a
+     # subreaper) at once, while `kill 0` would still find it until whoever started it reaps it.
+@@ -270,6 +272,17 @@ _local_stack_lock_helper() {
+       chomp $first;
+       return $first;
+     };
++    my $started = sub {
++      my $pid = shift;
++      return undef unless $pid =~ /^[1-9]\d*$/;
++      local $ENV{LC_ALL} = "C";
++      open(my $ps, "-|", "ps", "-p", $pid, "-o", "lstart=") or return undef;
++      my $value = <$ps>;
++      my $ok = close $ps;
++      return undef unless $ok && defined $value;
++      $value =~ s/^\s+|\s+$//g;
++      return length($value) ? $value : undef;
++    };
+     my $scan = sub {
+       my (@live, @markers, %known);
+       @order = ();
+@@ -327,8 +340,46 @@ _local_stack_lock_helper() {
+     # queue prints the line of each live ticket and held place in queue order. jump writes a
+     # <ms>.jump marker naming the one line of run $who (and checkout $checkout, when given): exit 0
+     # printing that line, 1 when none matches, 3 when several do (printing them).
+-    if ($mode eq "queue" || $mode eq "jump") {
++    if ($mode eq "queue" || $mode eq "queue-json" || $mode eq "jump") {
+       $scan->();
++      if ($mode eq "queue-json") {
++        my @entries;
++        for my $entry (@order) {
++          next unless defined $entry->[4];
++          my ($run, $root) = split / — /, $entry->[4], 2;
++          next unless defined $root;
++          my $birth = $entry->[6] ? undef : $started->($entry->[2]);
++          my $identity = defined $birth ? {
++            pid => 0 + $entry->[2], started => $birth,
++            ticket => sprintf("%d.%06d-%d", @$entry[0, 1, 2]),
++          } : undef;
++          push @entries, { who => decode_utf8($run), checkout => decode_utf8($root),
++            state => $entry->[6] ? "held" : defined $identity ? "waiting" : "unknown",
++            identity => $identity };
++        }
++        my @holders;
++        my @files = ("$file.holder");
++        push @files, grep { /^\Q$stem\E\.\d+\.lock\.holder$/ } bsd_glob("$stem.*.lock.holder") if $name eq "tests";
++        for my $held (@files) {
++          my $lock_file = $held; $lock_file =~ s/\.holder$//;
++          open(my $active, "<", $lock_file) or next;
++          if (flock($active, LOCK_EX | LOCK_NB)) { close $active; next }
++          my $line = $first_line->($held);
++          next unless defined $line;
++          my ($run, $root, $pid) = $line =~ /^(.*?) — (.*) \(pid (\d+), since [^)]*\)$/;
++          next unless defined $pid;
++          my $birth = $started->($pid);
++          next unless defined $birth;
++          open(my $note, "<", $held) or next;
++          <$note>;
++          my $recorded = <$note>; close $note;
++          next unless defined $recorded && $recorded eq "started=$birth\n";
++          push @holders, { who => decode_utf8($run), checkout => decode_utf8($root), state => "running",
++            identity => { pid => 0 + $pid, started => $birth } };
++        }
++        print encode_json({ entries => \@entries, holders => \@holders }), "\n";
++        exit 0;
++      }
+       my (@lines, %seen);
+       for my $e (@order) { push @lines, $e->[4] if defined $e->[4] && !$seen{$e->[4]}++ }
+       if ($mode eq "queue") { print "$_\n" for @lines; exit 0 }
+@@ -438,6 +489,8 @@ _local_stack_lock_helper() {
+     my $held_since = time;
+     if (open(my $h, ">", "$held_file.holder")) {
+       print $h "$who — $checkout (pid $owner, since " . strftime("%H:%M:%S", localtime) . ")\n";
++      my $birth = $started->($owner);
++      print $h "started=$birth\n" if defined $birth;
+       close $h;
+     }
+     print $out "ok\n";
+@@ -602,7 +655,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+   _lsl_run_usage() {
+     echo 'usage: bash scripts/ci/bkit-machine-lock.sh run ["<who>"] [--lock <name>] -- <command> [args…]' >&2
+     echo '       bash scripts/ci/bkit-machine-lock.sh slots' >&2
+-    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]' >&2
++    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]' >&2
+     echo '       bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]' >&2
+     exit 2
+   }
+@@ -618,6 +671,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+         shift 2
+       fi
+       if [ "$_lsl_sub" = queue ]; then
++        if [ "${1:-}" = --json ]; then _lsl_sub=queue-json; shift; fi
+         [ "$#" -eq 0 ] || _lsl_run_usage
+       else
+         [ -n "${1:-}" ] && [ "$#" -le 2 ] || _lsl_run_usage

@@ -112,7 +112,6 @@ export default async function setup(
     [
       LOCK_SCRIPT,
       "run",
-      `vitest ${filters.length > 0 ? filters.join(" ") : "all"}`,
       "--lock",
       "tests",
       "--",
@@ -121,6 +120,12 @@ export default async function setup(
       'printf "locked %s\\n" "$LOCAL_STACK_LOCK_OWNER_tests"; exec cat <&3 >/dev/null',
     ],
     {
+      env: {
+        ...process.env,
+        LOCAL_STACK_LOCK_WHO:
+          process.env.LOCAL_STACK_LOCK_WHO ||
+          `vitest ${filters.length > 0 ? filters.join(" ") : "all"}`,
+      },
       // The child inherits this environment, so it asks for the slot count that testWorkers
       // read from the same script when Vitest sized its pool: either free slot fits that pool.
       stdio: ["inherit", "pipe", "pipe", "pipe"],

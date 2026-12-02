@@ -236,6 +236,12 @@ async function waitForOutput(process: ReturnType<typeof running>, text: string):
   throw new Error(`process did not print ${text}: ${process.output.stderr}`);
 }
 
+async function waitForPath(file: string): Promise<void> {
+  const until = Date.now() + BUDGET.hookTimeout;
+  while (!fs.existsSync(file) && Date.now() < until) await delay(20);
+  expect(fs.existsSync(file)).toBe(true);
+}
+
 function slotHolder(who: string, env: NodeJS.ProcessEnv) {
   return running(`take_local_stack_lock "${who}" tests || exit 1; echo acquired; sleep 30`, env);
 }
@@ -2049,6 +2055,195 @@ describe("machine lock waiting order", { timeout: BUDGET.testTimeout }, () => {
     expect(result.status, result.stderr).toBe(0);
     expect(ticketsIn(queue)).toEqual([]);
     holder.release();
+  });
+
+  it("publishes the complete holder record after its start identity is available", async () => {
+    const fakeBin = path.join(tmp, "paused-ps");
+    const lookup = path.join(tmp, "lookup-started");
+    const resume = path.join(tmp, "lookup-resume");
+    const release = path.join(tmp, "holder-release");
+    fs.mkdirSync(fakeBin);
+    fs.writeFileSync(
+      path.join(fakeBin, "ps"),
+      `#!/bin/sh\n: > "${lookup}"\nwhile [ ! -f "${resume}" ]; do sleep 0.02; done\nexec /bin/ps "$@"\n`,
+      { mode: 0o755 },
+    );
+    const env = waitEnv({ PATH: [fakeBin, coreProbeBin(4), process.env.PATH].join(":") });
+    const holder = running(
+      `take_local_stack_lock atomic-holder tests || exit 1; echo acquired; while [ ! -f "${release}" ]; do sleep 0.02; done; release_local_stack_lock tests`,
+      env,
+    );
+    await waitForPath(lookup);
+    const holderFile = path.join(cache, "bkit", "machine-lock", "tests.lock.holder");
+    expect(fs.existsSync(holderFile)).toBe(false);
+    fs.writeFileSync(resume, "resume");
+    await waitForOutput(holder, "acquired");
+    const complete = fs.readFileSync(holderFile, "utf8");
+    expect(complete).toMatch(/^atomic-holder — .+\n$/);
+    expect(complete.split("\n")).toHaveLength(2);
+    expect(fs.readFileSync(holderFile + ".identity", "utf8")).toMatch(
+      /^atomic-holder — .+\nstarted=\S.+\n$/,
+    );
+    fs.writeFileSync(release, "release");
+    expect((await holder.done).status, holder.output.stderr).toBe(0);
+  });
+
+  it("keeps the legacy holder note separate from verified process identity", async () => {
+    const env = waitEnv();
+    const holder = await queueHolder(env, "tests");
+    const holderFile = path.join(cache, "bkit", "machine-lock", "tests.lock.holder");
+    const note = fs.readFileSync(holderFile, "utf8");
+    expect(note).toMatch(/^[^\n]+\n$/);
+    expect(note.trim()).toBe(run("local_stack_lock_holder tests", env).stdout.trim());
+    const observed = spawnSync("bash", [SCRIPT, "queue", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(observed.status, observed.stderr).toBe(0);
+    expect(JSON.parse(observed.stdout)).toMatchObject({
+      holders: [{ state: "running", identity: { started: expect.stringMatching(/\S/) } }],
+    });
+    const identityFile = holderFile + ".identity";
+    expect(fs.readFileSync(identityFile, "utf8")).toContain(note);
+    holder.release();
+    await expect
+      .poll(() => [fs.existsSync(holderFile), fs.existsSync(identityFile)], {
+        timeout: BUDGET.hookTimeout,
+      })
+      .toEqual([false, false]);
+  });
+
+  it("structured queue retains an older holder without process identity as unknown", async () => {
+    const env = waitEnv();
+    const release = path.join(tmp, "legacy-release");
+    const holder = wrapped(
+      "legacy-helper",
+      env,
+      `echo acquired; while [ ! -f "${release}" ]; do sleep 0.05; done`,
+      { lock: "tests", script: OLD_LOCK_SCRIPT },
+    );
+    await waitForOutput(holder, "acquired");
+    const observed = spawnSync("bash", [SCRIPT, "queue", "--json"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(observed.status, observed.stderr).toBe(0);
+    expect(JSON.parse(observed.stdout)).toMatchObject({
+      holders: [{ who: "legacy-helper", checkout: CHECKOUT, state: "unknown", identity: null }],
+    });
+    fs.writeFileSync(release, "release");
+    expect((await holder.done).status).toBe(0);
+  });
+
+  it("structured queue identifies a live waiter and its process instance", async () => {
+    const env = waitEnv();
+    const holder = await queueHolder(env, "tests");
+    const order = path.join(tmp, "order");
+    const waiter = await queuedWaiter("observed", env, order, "tests");
+    const pid = ticketPid(queueOf("tests"), "observed");
+    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(() => JSON.parse(result.stdout)).not.toThrow();
+    const observed: unknown = JSON.parse(result.stdout);
+    expect(observed).toMatchObject({
+      entries: [{ who: "observed", checkout: CHECKOUT, state: "waiting", identity: { pid } }],
+    });
+    expect(observed).toMatchObject({
+      entries: [
+        {
+          identity: {
+            started: expect.stringMatching(/\S/),
+            ticket: expect.stringMatching(/^\d+\.\d{6}-\d+$/),
+          },
+        },
+      ],
+    });
+    expect(readLines(order)).toEqual([]);
+    holder.release();
+    await expectAllExit([waiter]);
+    expect(readLines(order)).toEqual(["observed"]);
+  });
+
+  it("structured queue distinguishes a held place from an active waiter", async () => {
+    const env = waitEnv();
+    const holder = await queueHolder(env, "tests");
+    const order = path.join(tmp, "order");
+    const expired = await queuedWaiter(
+      "parked",
+      { ...env, LOCAL_STACK_LOCK_WAIT_S: "1" },
+      order,
+      "tests",
+    );
+    expect((await expired.done).status).toBe(75);
+    await waitForHeldPlace(queueOf("tests"), "parked");
+    const waiter = await queuedWaiter("live", env, order, "tests");
+    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(() => JSON.parse(result.stdout)).not.toThrow();
+    const observed: unknown = JSON.parse(result.stdout);
+    expect(observed).toMatchObject({
+      entries: [
+        { who: "parked", state: "held", identity: null },
+        { who: "live", state: "waiting", identity: { pid: ticketPid(queueOf("tests"), "live") } },
+      ],
+    });
+    holder.release();
+    await expectAllExit([waiter]);
+    expect(readLines(order)).toEqual(["live"]);
+  });
+
+  it("structured queue preserves ambiguity and rejects dead or unverifiable tickets", async () => {
+    const env = waitEnv();
+    const holder = await queueHolder(env, "tests");
+    const order = path.join(tmp, "order");
+    const first = await queuedWaiter("duplicate", env, order, "tests");
+    const second = wrapped("duplicate", env, `echo duplicate >> "${order}"`, { lock: "tests" });
+    await expect
+      .poll(() => ticketsIn(queueOf("tests")).length, { timeout: BUDGET.hookTimeout })
+      .toBe(2);
+    const dead = path.join(queueOf("tests"), "1.000001-99999999");
+    fs.writeFileSync(dead, `unverifiable — ${CHECKOUT}\nslots=1\n`);
+    const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(() => JSON.parse(result.stdout)).not.toThrow();
+    const observed: unknown = JSON.parse(result.stdout);
+    expect(observed).toMatchObject({
+      entries: [
+        { who: "duplicate", state: "waiting" },
+        { who: "duplicate", state: "waiting" },
+      ],
+    });
+    expect(result.stdout).not.toContain("unverifiable");
+    expect(fs.existsSync(dead)).toBe(false);
+    expect(ticketsIn(queueOf("tests"))).toHaveLength(2);
+    holder.release();
+    await expectAllExit([first, second]);
+    expect(readLines(order)).toEqual(["duplicate", "duplicate"]);
+  });
+
+  it("structured queue leaves plain queue and slot ordering unchanged", async () => {
+    const env = waitEnv();
+    const holder = await queueHolder(env, "tests");
+    const order = path.join(tmp, "order");
+    const first = await queuedWaiter("first", env, order, "tests");
+    const second = await queuedWaiter("second", env, order, "tests");
+    const before = spawnSync("bash", [SCRIPT, "queue"], { env, encoding: "utf-8" });
+    const structured = spawnSync("bash", [SCRIPT, "queue", "--json"], { env, encoding: "utf-8" });
+    expect(structured.status, structured.stderr).toBe(0);
+    expect(() => JSON.parse(structured.stdout)).not.toThrow();
+    expect(JSON.parse(structured.stdout)).toMatchObject({
+      entries: [{ who: "first" }, { who: "second" }],
+    });
+    const after = spawnSync("bash", [SCRIPT, "queue"], { env, encoding: "utf-8" });
+    expect(before.status, before.stderr).toBe(0);
+    expect(after.status, after.stderr).toBe(0);
+    expect(after.stdout).toBe(before.stdout);
+    expect(after.stdout).toBe(`first — ${CHECKOUT}\nsecond — ${CHECKOUT}\n`);
+    expect(readLines(order)).toEqual([]);
+    expect(holder.proc.child.exitCode).toBeNull();
+    holder.release();
+    await expectAllExit([first, second]);
+    expect(readLines(order)).toEqual(["first", "second"]);
   });
 
   it("the queue subcommand lists live tickets and held places as who and checkout lines", async () => {

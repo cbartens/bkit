@@ -1,0 +1,20 @@
+Verdict: FAIL
+Strategy: STANDARD
+Fixed: 3
+
+<!-- verdict:end -->
+
+# Plan Gaps
+
+## Remediation Log
+DONE — Gap 2: Linux clock-read failure now logs its diagnostic and persists an expired unknown snapshot, preventing later wait credit across the failed observation. A new boundary regression failed on the original exception and passes after the fix alongside all four controlled-clock tests (tmp/bkit-1052-remediate-clock-red.log; tmp/bkit-1052-remediate-clock-accounting-green.log).
+DONE — Gap 1: Holder notes are published with a same-directory rename after their optional process-start identity is complete. The delayed lookup regression failed before the fix; the unchanged planned duplicate-name assertion and all four other progress state cases now pass (tmp/bkit-1052-remediate-publisher-red.log; tmp/bkit-1052-remediate-progress-green.log).
+DONE — Gap 3: The optional process-start probe now contains unsupported-ps stderr within its child and keeps the established single hold-limit fallback diagnostic. The unchanged no-lstart case reproduced red and passes with the corrected complete publication (tmp/bkit-1052-remediate-publisher-red.log; tmp/bkit-1052-remediate-publisher-green.log).
+BLOCKED — bkit:generate: Renderer global setup gave up after 60 seconds waiting for the machine-wide tests lock; generation exited 1 before renderer tests executed. The exact checkout was subsequently observed as a held queue place with null identity and no running holder (tmp/bkit-1052-remediate-generate.log).
+CHECK — The clock regression first needed a native-module spy repair and approved process-identity access before it reached the product path. Its retained red log shows the original uncaught boot-identity exception, and the corrected test preserves real snapshot persistence (tmp/bkit-1052-remediate-clock-red.log).
+CHECK — Failure history helper-progress-holder-record-partial-publication remains OPEN until the required changed-files result is available. The ledger append recovered a Git-metadata permission denial through approved access. Generation failed before renderer tests ran, and changed-files exit-81 receipts carry null verdicts.
+BLOCKED — Changed files: Ten normal invocations ended with exit 81, underlying wrapper exit 75 and verdict null while both machine slots remained occupied. No changed-files test or assertion executed. Logs tmp/bkit-1052-remediate-changed-1.log through tmp/bkit-1052-remediate-changed-10.log preserve each completed wait. The bounded collector ended without an active process.
+CHECK — Receipt collection: The orchestrator continued the same required lock wait. Attempts 11–13 returned exit 81 with null verdicts and no gate execution. Attempt 14 acquired the slot and executed the changed-files gate, then exited 1 with verdict FAIL (tmp/bkit-1052-remediate-changed-14.log).
+BLOCKED — Changed files: Attempt 14 passed all 3155 related tests across 40 files. Its named Vitest phase had exactly one failed assertion, 1604 passed and 3 skipped across 21 files. The existing global-setup case expected the entire holder file in its diagnostic; the file now also contained a started= metadata line, while the actual diagnostic contained its established single-line holder note. Preserve the legacy holder-note contract in the next fix round (tmp/bkit-1052-remediate-changed-14.log:34–53).
+CHECK — The corrected planned duplicate-name holder assertion passed in its five-case focused integration run. Its file also executed in attempt 14 with the sole named failure in the distinct global-setup diagnostic case; no renewed partial-publication failure was reported. The generation BLOCKED receipt and FAIL verdict remain in this log. This receipt collection performed no source edit, test run, gate or commit.
+CHECK — Failure ledger receipt 1052-remediation-attempt14-receipt closed helper-progress-holder-record-partial-publication from its retained corrected proofs and opened machine-lock-holder-metadata-breaks-legacy-diagnostic for the distinct completed assertion failure. The overall remediation verdict remains FAIL.

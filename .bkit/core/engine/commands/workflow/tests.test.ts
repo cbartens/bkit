@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
+import childProcessModule, { spawnSync } from "node:child_process";
+import fsModule, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -15,6 +16,7 @@ import {
   BKIT_LINT_FILE_SCRIPT,
   BKIT_TEST_FILE_SCRIPT,
 } from "../../install/manifest";
+import { testRunProblem } from "../../ledgers/status";
 import { runCommand } from "../lib";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { CONFIG_DEFAULTS, type TaskCaps } from "../../shared/settings";
@@ -43,6 +45,7 @@ import {
 import { parseJunit, reportFailures, type JunitCase } from "./junit";
 import { writeStepRow } from "./steps";
 import { gappedTasks } from "./tasks";
+import * as testsJump from "./tests-jump";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -111,6 +114,482 @@ async function run(argv: string[], at = cwd, verb = "run") {
 
 const BUILD = [...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=logs/test.md"];
 const readLog = () => fs.readFileSync(path.join(cwd, "logs/test.md"), "utf-8");
+
+it("a passing diagnostic leaves the original gate failed and its counts unchanged", async () => {
+  fs.appendFileSync(path.join(cwd, ".gitignore"), "\n/status.jsonl\n/gate.log*\n");
+  fs.writeFileSync(path.join(cwd, "tests.test.ts"), "fixture\n");
+  fs.writeFileSync(
+    path.join(cwd, "package.json"),
+    scripts({ [SHALLOW]: "x", "bkit:test:file": "x" }),
+  );
+  spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "add",
+      "-A",
+    ],
+    { cwd },
+  );
+  const committed = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "fixture",
+    ],
+    { cwd },
+  );
+  expect(committed.status).toBe(0);
+  const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).stdout.trim();
+  expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", base], { cwd }).status).toBe(0);
+  const status = path.join(cwd, "status.jsonl");
+  fs.writeFileSync(
+    status,
+    `${JSON.stringify({
+      type: "runtime-resolved",
+      workflow: "build",
+      runtime: "LOCAL",
+      runtimeWorktrees: true,
+      baseSha: base,
+    })}\n${JSON.stringify({
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-09T00:00:01Z",
+    })}\n`,
+  );
+  vi.stubEnv("FAKE_EXIT", "1");
+  vi.stubEnv(
+    "FAKE_REPORT_A",
+    '<testsuite><testcase file="tests.test.ts" name="one"><failure/></testcase>' +
+      '<testcase file="tests.test.ts" name="two"><failure/></testcase></testsuite>',
+  );
+  const gateRun = await run(
+    [
+      `--gate=${SHALLOW}`,
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${path.join(cwd, "gate.log")}`,
+    ],
+    cwd,
+  );
+  expect(gateRun.code).toBe(1);
+  const original = gateRun.json.row;
+  expect(original).toMatchObject({
+    verdict: "FAIL",
+    failures: 2,
+    failedTests: ["tests.test.ts > one", "tests.test.ts > two"],
+  });
+  const bytes = fs.readFileSync(status);
+  vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("FAKE_REPORT_A", "");
+  vi.stubEnv(
+    "FAKE_JUNIT",
+    '<testsuite><testcase file="tests.test.ts" name="one"/>' +
+      '<testcase file="tests.test.ts" name="two"/></testsuite>',
+  );
+  const result = await run(
+    [`--log=${path.join(cwd, "gate.log")}`, `--file=${status}`, "--workflow=build", "--diagnose"],
+    cwd,
+    "base",
+  );
+  expect(result.code).toBe(0);
+  expect(result.json.diagnostic.verdict).toBe("PASS");
+  expect(fs.readFileSync(status, "utf8")).toContain(bytes.toString("utf8"));
+  const testRows = fs
+    .readFileSync(status, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((row) => row.type === "test-run");
+  expect(testRows).toEqual([original]);
+});
+
+describe("helper fallback accounting", () => {
+  const identity = {
+    who: "bkit tests changed helper-1",
+    checkout: "/fixture/checkout",
+    invocation: "helper-invocation-1",
+    budgetMs: 1200,
+    host: "fixture-host",
+    clock: "fixture-boot",
+  };
+  const waiting = {
+    state: "waiting",
+    identity: { pid: 123, started: "process-start-1", ticket: "1.000001-123" },
+  };
+
+  async function account(
+    previous: unknown,
+    nowMs: number,
+    observation: unknown,
+    overrides: Partial<typeof identity> = {},
+  ): Promise<unknown> {
+    const module: Record<string, unknown> = await import("./tests");
+    const reducer = module.helperProgressBudget;
+    expect(
+      reducer,
+      "the tests command exports its controlled-clock accounting function",
+    ).toBeTypeOf("function");
+    if (typeof reducer !== "function") throw new Error("helperProgressBudget is unavailable");
+    const result: unknown = Reflect.apply(reducer, undefined, [
+      {
+        ...identity,
+        ...overrides,
+        previous,
+        nowMs,
+        observation,
+      },
+    ]);
+    return result;
+  }
+
+  it("helper budget excludes only the same continuously verified waiter", async () => {
+    const initial = await account(null, 1000, waiting);
+    expect(initial).toMatchObject({ creditedWaitMs: 0, chargedMs: 0, remainingMs: 1200 });
+    const stillWaiting = await account(initial, 1600, waiting);
+    expect(stillWaiting).toMatchObject({ creditedWaitMs: 600, chargedMs: 0, remainingMs: 1200 });
+    const running = await account(stillWaiting, 1800, { state: "running" });
+    expect(running).toMatchObject({ creditedWaitMs: 600, chargedMs: 200, remainingMs: 1000 });
+    const finished = await account(running, 2100, { state: "unknown" });
+    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 500, remainingMs: 700 });
+  });
+
+  it("helper budget charges held places running work and unknown observations", async () => {
+    for (const state of ["held", "running", "unknown", "ambiguous"]) {
+      const initial = await account(null, 1000, { state });
+      const elapsed = await account(initial, 1700, { state });
+      expect(elapsed, state).toMatchObject({ creditedWaitMs: 0, chargedMs: 700, remainingMs: 500 });
+      expect(await account(elapsed, 2400, { state }), state).toMatchObject({
+        creditedWaitMs: 0,
+        chargedMs: 1400,
+        remainingMs: 0,
+      });
+    }
+  });
+
+  it("helper budget does not bridge repeated invocations or reused process identities", async () => {
+    const initial = await account(null, 1000, waiting);
+    const credited = await account(initial, 1500, waiting);
+    for (const changed of [
+      { ...waiting, identity: { ...waiting.identity, ticket: "2.000001-123" } },
+      { ...waiting, identity: { ...waiting.identity, started: "reused-pid-start" } },
+      { ...waiting, identity: { ...waiting.identity, pid: 124 } },
+    ]) {
+      expect(await account(credited, 1900, changed)).toMatchObject({
+        creditedWaitMs: 500,
+        chargedMs: 400,
+        remainingMs: 800,
+      });
+    }
+    const restarted = await account(credited, 1900, waiting, { invocation: "helper-invocation-2" });
+    expect(restarted).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    expect(await account(null, 1900, waiting, { invocation: "helper-invocation-2" })).toMatchObject(
+      {
+        creditedWaitMs: 0,
+        chargedMs: 0,
+        remainingMs: 1200,
+      },
+    );
+  });
+
+  it("helper budget rejects mismatched snapshots and invalid clock continuity", async () => {
+    const initial = await account(null, 1000, waiting);
+    const credited = await account(initial, 1500, waiting);
+    for (const previous of [{}, { creditedWaitMs: 999999999 }, "malformed snapshot"]) {
+      const result = await account(previous, 1800, waiting);
+      expect(result).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    }
+    for (const overrides of [
+      { checkout: "/different/checkout" },
+      { who: "another helper" },
+      { host: "different-host" },
+      { clock: "different-boot" },
+      { budgetMs: 2400 },
+    ]) {
+      expect(await account(credited, 1800, waiting, overrides)).toMatchObject({
+        state: "unknown",
+        creditedWaitMs: 0,
+        remainingMs: 0,
+      });
+    }
+    expect(await account(credited, 900, waiting)).toMatchObject({
+      state: "unknown",
+      creditedWaitMs: 0,
+      remainingMs: 0,
+    });
+    expect(await account(credited, Number.NaN, waiting)).toMatchObject({
+      state: "unknown",
+      creditedWaitMs: 0,
+      remainingMs: 0,
+    });
+  });
+});
+
+it("helper progress charges an unknown holder matching its verified waiter", async () => {
+  const who = "mixed-version helper";
+  const waiting = {
+    who,
+    checkout: cwd,
+    state: "waiting",
+    identity: { pid: 123, started: "fixture-start", ticket: "1.000001-123" },
+  };
+  const queue = vi.spyOn(testsJump, "lockScript").mockReturnValue({
+    status: 0,
+    stdout: JSON.stringify({
+      entries: [waiting],
+      holders: [{ who, checkout: cwd, state: "unknown", identity: null }],
+    }),
+    stderr: "",
+  });
+  try {
+    const result = await run(
+      [
+        `--who=${who}`,
+        `--checkout=${cwd}`,
+        "--invocation=fixture-invocation",
+        "--budget-ms=1200",
+        `--snapshot=${path.join(cwd, "mixed-version-progress.json")}`,
+      ],
+      cwd,
+      "progress",
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({ state: "ambiguous", identity: null });
+    const { helperProgressBudget } = await import("./tests");
+    const scope = {
+      who,
+      checkout: cwd,
+      invocation: "fixture-invocation",
+      budgetMs: 1200,
+      host: "fixture-host",
+      clock: "fixture-clock",
+    };
+    const initial = helperProgressBudget({
+      ...scope,
+      previous: null,
+      nowMs: 1000,
+      observation: waiting,
+    });
+    const ambiguous = helperProgressBudget({
+      ...scope,
+      previous: initial,
+      nowMs: 1600,
+      observation: result.json,
+    });
+    expect(ambiguous).toMatchObject({ creditedWaitMs: 0, chargedMs: 600, remainingMs: 600 });
+    expect(
+      helperProgressBudget({
+        ...scope,
+        previous: ambiguous,
+        nowMs: 2200,
+        observation: result.json,
+      }),
+    ).toMatchObject({ creditedWaitMs: 0, chargedMs: 1200, remainingMs: 0 });
+  } finally {
+    queue.mockRestore();
+  }
+});
+
+function failLinuxBootIdentity() {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (!platform) throw new Error("process.platform descriptor is unavailable");
+  const read = fs.readFileSync;
+  const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+    if (args[0] === "/proc/sys/kernel/random/boot_id")
+      throw new Error("fixture boot identity unavailable");
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  return {
+    read,
+    restore: () => {
+      readSpy.mockRestore();
+      syncBuiltinESMExports();
+      Object.defineProperty(process, "platform", platform);
+    },
+  };
+}
+
+describe("helper progress clock failures", () => {
+  it("persists an expired unknown snapshot when the Linux boot identity cannot be read", async () => {
+    const snapshot = path.join(cwd, "helper-progress.json");
+    const scope = {
+      who: "clock-error helper",
+      checkout: cwd,
+      invocation: "clock-error-invocation",
+      budgetMs: 1200000,
+      host: os.hostname(),
+      clock: "fixture-boot",
+    };
+    const { helperProgressBudget } = await import("./tests");
+    const waiting = helperProgressBudget({
+      ...scope,
+      previous: null,
+      nowMs: 1000,
+      observation: {
+        state: "waiting",
+        identity: { pid: 123, started: "fixture-start", ticket: "1.000001-123" },
+      },
+    });
+    fs.writeFileSync(snapshot, JSON.stringify({ kind: "bkit-helper-progress", ...waiting }));
+    const failedClock = failLinuxBootIdentity();
+    try {
+      const result = await run(
+        [
+          "--who=clock-error helper",
+          `--checkout=${cwd}`,
+          "--invocation=clock-error-invocation",
+          "--budget-ms=1200000",
+          `--snapshot=${snapshot}`,
+        ],
+        cwd,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.err).toContain("fixture boot identity unavailable");
+      expect(result.json).toMatchObject({
+        state: "unknown",
+        creditedWaitMs: 0,
+        remainingMs: 0,
+      });
+      const saved = JSON.parse(failedClock.read(snapshot, "utf8"));
+      expect(saved).toMatchObject({ state: "unknown", clock: "", remainingMs: 0 });
+      expect(
+        helperProgressBudget({
+          ...scope,
+          previous: saved,
+          nowMs: Number(process.hrtime.bigint()) / 1e6,
+          observation: waiting,
+        }),
+      ).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    } finally {
+      failedClock.restore();
+    }
+  });
+});
+
+describe("Darwin helper clock identity", () => {
+  const boot = "BA3B593A-8A86-4219-8CDE-4D596A5CA840";
+
+  function clockFixture() {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    if (!platform) throw new Error("process.platform descriptor is unavailable");
+    let session: string | null = boot;
+    let bootTime = "{ sec = 1794175061, usec = 74962 }";
+    const original = childProcessModule.spawnSync;
+    const command = vi.spyOn(childProcessModule, "spawnSync").mockImplementation((...args) => {
+      if (args[0] !== "sysctl") return original(...args);
+      const value = args[1]?.[1] === "kern.bootsessionuuid" ? (session ?? "") : bootTime;
+      return {
+        pid: 0,
+        output: [null, value, ""],
+        stdout: value,
+        stderr: "",
+        status: session === null ? 1 : 0,
+        signal: null,
+      };
+    });
+    syncBuiltinESMExports();
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    const snapshot = path.join(cwd, "darwin-helper.json");
+    return {
+      command,
+      session: (value: string | null) => {
+        session = value;
+      },
+      bootTime: (value: string) => {
+        bootTime = value;
+      },
+      progress: () =>
+        run(
+          [
+            "--who=darwin-clock-helper",
+            `--checkout=${cwd}`,
+            "--invocation=darwin-clock-helper",
+            "--budget-ms=1200000",
+            `--snapshot=${snapshot}`,
+          ],
+          cwd,
+          "progress",
+        ),
+      saved: () => JSON.parse(fs.readFileSync(snapshot, "utf8")),
+      restore: () => {
+        command.mockRestore();
+        syncBuiltinESMExports();
+        Object.defineProperty(process, "platform", platform);
+      },
+    };
+  }
+
+  it("preserves a persisted helper budget when the Darwin boot timestamp adjusts", async () => {
+    const clock = clockFixture();
+    try {
+      const first = await clock.progress();
+      expect(first.code, first.err).toBe(0);
+      clock.bootTime("{ sec = 1794175060, usec = 983578 }");
+      const next = await clock.progress();
+      expect(next.code, next.err).toBe(0);
+      expect(next.json.startedMs).toBe(first.json.startedMs);
+      expect(next.json.remainingMs).toBeGreaterThan(0);
+      expect(next.json.chargedMs).toBeCloseTo(next.json.nowMs - first.json.startedMs, 3);
+      expect(clock.saved().clock).toBe(boot);
+      expect(clock.command).toHaveBeenCalledWith("sysctl", ["-n", "kern.bootsessionuuid"], {
+        encoding: "utf8",
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("expires a persisted helper when the Darwin boot session changes", async () => {
+    const clock = clockFixture();
+    try {
+      expect((await clock.progress()).code).toBe(0);
+      clock.session("85002BCD-6D4C-4E47-8732-281B730739BC");
+      const changed = await clock.progress();
+      expect(changed.code, changed.err).toBe(0);
+      expect(changed.json).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+      expect(clock.saved()).toMatchObject({
+        clock: "85002BCD-6D4C-4E47-8732-281B730739BC",
+        remainingMs: 0,
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it.each([null, "", "malformed boot identity"])(
+    "expires conservatively for unreadable Darwin identity %j",
+    async (value) => {
+      const clock = clockFixture();
+      try {
+        expect((await clock.progress()).code).toBe(0);
+        clock.session(value);
+        const changed = await clock.progress();
+        expect(changed.code, changed.err).toBe(0);
+        expect(changed.err).toContain("helper clock identity unavailable");
+        expect(changed.json).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+        expect(clock.saved()).toMatchObject({ clock: "", remainingMs: 0 });
+      } finally {
+        clock.restore();
+      }
+    },
+  );
+});
 
 function ciRoundFixture() {
   const selection = {
@@ -824,6 +1303,105 @@ describe("bkit tests run --file", () => {
     expect(missing.code).toBe(2);
     expect(missing.err).toContain("does not exist");
     expect(fs.existsSync(path.join(cwd, "logs/test.md"))).toBe(false);
+  });
+
+  it("preserves the formal result when local evidence capture is unavailable", async () => {
+    startRun();
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      report(
+        '<testcase file="src/b.test.ts" classname="SuiteB" name="beta"><failure message="secret-assertion-body">raw-report-body</failure></testcase>',
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="boom"/></testcase>',
+      ),
+    );
+
+    // Block private outbox directory creation so local evidence capture is unavailable.
+    fs.writeFileSync(path.join(cwd, ".git", "bkit-outbox"), "not-a-directory\n");
+    const blocked = await run([...ARGS, "--tail=0"]);
+    expect(blocked.code).toBe(1);
+    expect(blocked.json).toMatchObject({
+      source: "local",
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 2,
+    });
+    expect(blocked.json.row).toMatchObject({
+      type: "test-run",
+      workflow: "build",
+      step: "build-group-gate-1",
+      attempt: 2,
+      run: 1,
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 2,
+      failedTests: ["src/a.test.ts > alpha", "src/b.test.ts > beta"],
+    });
+    expect(blocked.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(blocked.json.row)).toBeNull();
+    expect(blocked.err).toMatch(/\[bkit-tests\].*(?:evidence|capture)/i);
+    expect(blocked.err).not.toContain("secret-assertion-body");
+    expect(blocked.err).not.toContain("raw-report-body");
+    expect(blocked.err).not.toContain("<testcase");
+
+    // Missing report with unavailable capture preserves nullable failure count too.
+    vi.stubEnv("FAKE_REPORT_A", "");
+    const noReport = await run([...ARGS, "--tail=0"]);
+    expect(noReport.code).toBe(1);
+    expect(noReport.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: null,
+      run: 2,
+    });
+    expect(noReport.json.row).not.toHaveProperty("failedTests");
+    expect(noReport.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(noReport.json.row)).toBeNull();
+
+    // Non-git directory has no outboxRoot; formal result still stands without localEvidence.
+    const nonGit = tmp("bkit-tests-nogit-");
+    fs.writeFileSync(path.join(nonGit, "package.json"), scripts({ [SHALLOW]: "x", [DEEP]: "y" }));
+    fs.mkdirSync(path.dirname(path.join(nonGit, STATUS)), { recursive: true });
+    fs.writeFileSync(
+      path.join(nonGit, STATUS),
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" })}\n`,
+    );
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      report(
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure/></testcase>',
+      ),
+    );
+    const outsideGit = await run([...ARGS, "--tail=0"], nonGit);
+    expect(outsideGit.code).toBe(1);
+    expect(outsideGit.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 1,
+      failedTests: ["src/a.test.ts > alpha"],
+    });
+    expect(outsideGit.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(outsideGit.json.row)).toBeNull();
+    expect(outsideGit.err).toMatch(/\[bkit-tests\].*(?:evidence|capture)/i);
+
+    // Restoring outbox availability lets the next retry attach a valid localEvidence reference.
+    fs.rmSync(path.join(cwd, ".git", "bkit-outbox"), { force: true });
+    const recovered = await run([...ARGS, "--tail=0"]);
+    expect(recovered.code).toBe(1);
+    expect(recovered.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 1,
+      failedTests: ["src/a.test.ts > alpha"],
+      run: 3,
+      localEvidence: {
+        version: 1,
+        id: expect.stringMatching(/^[A-Za-z0-9._-]+$/),
+        manifest: expect.any(String),
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    });
+    expect(testRunProblem(recovered.json.row)).toBeNull();
   });
 });
 
@@ -5216,6 +5794,400 @@ describe("bkit tests red / green", () => {
       expect(r.json.gaps).toEqual([]);
       expect(report()).toMatch(/- Task 1 — honoured; cleared /);
     });
+  });
+});
+
+describe("bkit tests run — status lock and compatibility publication", () => {
+  const STATUS = "docs/plans/202611/logs/1-x/status.jsonl";
+  const ARGS = [
+    ...BUILD,
+    `--file=${STATUS}`,
+    "--workflow=build",
+    "--step=build-group-gate-1",
+    "--attempt=2",
+  ];
+  const reportXml = (...cases: string[]) => `<testsuite>${cases.join("")}</testsuite>`;
+  const startStatusRun = () => {
+    const statusFull = path.join(cwd, STATUS);
+    fs.mkdirSync(path.dirname(statusFull), { recursive: true });
+    fs.writeFileSync(
+      statusFull,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" })}\n`,
+    );
+    return statusFull;
+  };
+  function releaseLockBeforeFirstRead(lockPath: string) {
+    const realReadFileSync = fs.readFileSync;
+    let released = false;
+    const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+      if (!released && String(args[0]) === lockPath) {
+        released = true;
+        fs.rmSync(lockPath, { force: true });
+      }
+      return realReadFileSync(...args);
+    });
+    syncBuiltinESMExports();
+    return {
+      wasReleased: () => released,
+      readText: (file: string) => realReadFileSync(file, "utf8"),
+      restore: () => {
+        readSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+  async function runUnderHeldLockTimeout(lockPath: string) {
+    const realOpenSync = fs.openSync;
+    const realDateNow = Date.now;
+    let lockChecks = 0;
+    let virtualOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + virtualOffsetMs);
+    const openSpy = vi.spyOn(fsModule, "openSync").mockImplementation((...args) => {
+      if (String(args[0]) === lockPath && args[1] === "wx") {
+        lockChecks += 1;
+        if (lockChecks >= 2) virtualOffsetMs += 15_000;
+      }
+      return realOpenSync(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      return {
+        lockChecks,
+        failedClosed: res.code !== 0 && res.json?.row == null,
+      };
+    } catch (err) {
+      return {
+        lockChecks,
+        failedClosed: err instanceof Error && /lock/i.test(err.message),
+      };
+    } finally {
+      openSpy.mockRestore();
+      nowSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  }
+
+  it("retries status append lock when a competing holder releases between stat and read", async () => {
+    const statusFull = startStatusRun();
+    const lockPath = `${statusFull}.bkit-lock`;
+    fs.writeFileSync(lockPath, `${process.pid}\n`);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      reportXml(
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="boom"/></testcase>',
+      ),
+    );
+
+    const hook = releaseLockBeforeFirstRead(lockPath);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(hook.wasReleased()).toBe(true);
+      expect(res.code, res.err).toBe(1);
+      expect(res.json.row).toMatchObject({
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        attempt: 2,
+        run: 1,
+        verdict: "FAIL",
+        exitCode: 1,
+        failures: 1,
+        failedTests: ["src/a.test.ts > alpha"],
+        localEvidence: {
+          version: 1,
+          id: expect.stringMatching(/^[A-Za-z0-9._-]+$/),
+          manifest: expect.any(String),
+          sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        },
+      });
+      expect(testRunProblem(res.json.row)).toBeNull();
+      expect(fs.existsSync(lockPath)).toBe(false);
+      const persistedRows = hook
+        .readText(statusFull)
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(persistedRows.filter((r) => r.type === "test-run")).toEqual([res.json.row]);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  it("refuses to append a test-run row unlocked when the status lock stays held past timeout", async () => {
+    const statusFull = startStatusRun();
+    const initialStatus = fs.readFileSync(statusFull, "utf8");
+    const lockPath = `${statusFull}.bkit-lock`;
+    const holderBody = `${process.pid} live-holder-token\n`;
+    fs.writeFileSync(lockPath, holderBody);
+
+    const outcome = await runUnderHeldLockTimeout(lockPath);
+    expect(outcome.lockChecks).toBeGreaterThanOrEqual(2);
+    expect(fs.readFileSync(statusFull, "utf8")).toBe(initialStatus);
+    expect(outcome.failedClosed).toBe(true);
+    expect(fs.readFileSync(lockPath, "utf8")).toBe(holderBody);
+  });
+
+  function overwriteLogBeforeEmit(logFull: string, competingBody: string) {
+    const realCopyFileSync = fs.copyFileSync;
+    const realRenameSync = fs.renameSync;
+    const realWriteFileSync = fs.writeFileSync;
+    const realReadFileSync = fs.readFileSync;
+    let overwritten = false;
+    const maybeOverwrite = (dest: unknown) => {
+      if (!overwritten && path.resolve(String(dest)) === logFull) {
+        overwritten = true;
+        realWriteFileSync(logFull, competingBody);
+      }
+    };
+    const copySpy = vi.spyOn(fsModule, "copyFileSync").mockImplementation((...args) => {
+      realCopyFileSync(...args);
+      maybeOverwrite(args[1]);
+    });
+    const renameSpy = vi.spyOn(fsModule, "renameSync").mockImplementation((...args) => {
+      realRenameSync(...args);
+      maybeOverwrite(args[1]);
+    });
+    const writeSpy = vi.spyOn(fsModule, "writeFileSync").mockImplementation((...args) => {
+      realWriteFileSync(...args);
+      maybeOverwrite(args[0]);
+    });
+    syncBuiltinESMExports();
+    return {
+      wasOverwritten: () => overwritten,
+      sealedLogBytes: (row: Record<string, unknown>) => {
+        const ref = row.localEvidence as { manifest: string };
+        const manifestPath = path.join(cwd, ".git", "bkit-outbox", ...ref.manifest.split("/"));
+        const manifest = JSON.parse(realReadFileSync(manifestPath, "utf8")) as {
+          rawLog: { bytes: number };
+        };
+        return manifest.rawLog.bytes;
+      },
+      restore: () => {
+        copySpy.mockRestore();
+        renameSpy.mockRestore();
+        writeSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+
+  function interleaveClearDuringReportPublication(compatReports: string) {
+    fs.mkdirSync(compatReports, { recursive: true });
+    fs.writeFileSync(path.join(compatReports, "stale-prev.xml"), "<testsuite/>");
+    const realMkdirSync = fs.mkdirSync;
+    const realRmSync = fs.rmSync;
+    const realWriteFileSync = fs.writeFileSync;
+    let interleaved = false;
+    const mkdirSpy = vi.spyOn(fsModule, "mkdirSync").mockImplementation((...args) => {
+      const result = realMkdirSync(...args);
+      const target = path.resolve(String(args[0]));
+      if (!interleaved && target.startsWith(compatReports + path.sep)) {
+        interleaved = true;
+        realRmSync(compatReports, { recursive: true, force: true });
+        realMkdirSync(compatReports, { recursive: true });
+        realWriteFileSync(path.join(compatReports, "competing.xml"), "<testsuite/>");
+      }
+      return result;
+    });
+    syncBuiltinESMExports();
+    return {
+      listReportFiles: () =>
+        (fs.readdirSync(compatReports, { recursive: true }) as string[])
+          .map((rel) => rel.split(path.sep).join("/"))
+          .filter((rel) => fs.statSync(path.join(compatReports, rel)).isFile())
+          .sort(),
+      restore: () => {
+        mkdirSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+
+  it("reports its own execution logBytes even when a concurrent run replaces the shared compatibility log", async () => {
+    startStatusRun();
+    const logFull = path.join(cwd, "logs/test.md");
+    const competingBody = `${"competing-writer-replaced-shared-compatibility-log\n".repeat(40)}`;
+    const hook = overwriteLogBeforeEmit(logFull, competingBody);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(res.code, res.err).toBe(0);
+      expect(hook.wasOverwritten()).toBe(true);
+      expect(fs.statSync(logFull).size).toBe(Buffer.byteLength(competingBody));
+      const expectedBytes = hook.sealedLogBytes(res.json.row as Record<string, unknown>);
+      expect(expectedBytes).toBeGreaterThan(0);
+      expect(expectedBytes).not.toBe(Buffer.byteLength(competingBody));
+      expect(res.json.logBytes).toBe(expectedBytes);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  it("publishes compatibility reports atomically without mixing or crashing on a concurrent clear", async () => {
+    startStatusRun();
+    const compatReports = path.join(cwd, "logs/test.md.reports");
+    const reportA = reportXml(
+      '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="a"/></testcase>',
+    );
+    const reportB = reportXml(
+      '<testcase file="src/b.test.ts" classname="SuiteB" name="beta"><failure message="b"/></testcase>',
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_REPORT_A", reportA);
+    vi.stubEnv("FAKE_REPORT_B", reportB);
+
+    const hook = interleaveClearDuringReportPublication(compatReports);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(res.code, res.err).toBe(1);
+      expect(res.json.failures).toBe(2);
+      expect(hook.listReportFiles()).toEqual(["a.xml", "tier/b.xml"]);
+      expect(fs.readFileSync(path.join(compatReports, "a.xml"), "utf8")).toBe(reportA);
+      expect(fs.readFileSync(path.join(compatReports, "tier/b.xml"), "utf8")).toBe(reportB);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  async function probeStatusLock(lockPath: string, secretTarget: string) {
+    const realOpenSync = fs.openSync;
+    const realReadFileSync = fs.readFileSync;
+    const realDateNow = Date.now;
+    let sawLockAttempt = false;
+    let slept = 0;
+    let targetReads = 0;
+    let virtualOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + virtualOffsetMs);
+    const openSpy = vi.spyOn(fsModule, "openSync").mockImplementation((...args) => {
+      if (path.resolve(String(args[0])) === lockPath && args[1] === "wx") {
+        sawLockAttempt = true;
+      }
+      return realOpenSync(...args);
+    });
+    const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+      const target = path.resolve(String(args[0]));
+      if (target === lockPath || target === secretTarget) {
+        targetReads += 1;
+      }
+      return realReadFileSync(...args);
+    });
+    const waitSpy = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+      if (sawLockAttempt) {
+        slept += 1;
+        virtualOffsetMs += 6_000;
+      }
+      return "timed-out";
+    });
+    syncBuiltinESMExports();
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      return {
+        failedClosed: res.code !== 0 && res.json?.row == null,
+        surfaceText: `${res.err}\n${JSON.stringify(res.json ?? null)}`,
+        errorCode: undefined,
+        slept,
+        targetReads,
+      };
+    } catch (err) {
+      const errorCode =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : undefined;
+      const surfaceText = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      return {
+        failedClosed: true,
+        surfaceText,
+        errorCode,
+        slept,
+        targetReads,
+      };
+    } finally {
+      waitSpy.mockRestore();
+      readSpy.mockRestore();
+      openSpy.mockRestore();
+      nowSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  }
+
+  function swapStatusLockForDirAfterAppend(statusFull: string, lockPath: string) {
+    const realAppendFileSync = fs.appendFileSync;
+    const appendSpy = vi.spyOn(fsModule, "appendFileSync").mockImplementation((...args) => {
+      realAppendFileSync(...args);
+      if (path.resolve(String(args[0])) === statusFull) {
+        fs.rmSync(lockPath, { force: true });
+        fs.mkdirSync(lockPath);
+      }
+    });
+    syncBuiltinESMExports();
+    return {
+      restore: () => {
+        appendSpy.mockRestore();
+        syncBuiltinESMExports();
+        fs.rmSync(lockPath, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("refuses symlinked or directory status lock files without reading target contents or crashing with EISDIR", async () => {
+    const statusFull = startStatusRun();
+    const initialStatus = fs.readFileSync(statusFull, "utf8");
+    const lockPath = `${statusFull}.bkit-lock`;
+    const externalDir = tmp("bkit-tests-lock-ext-");
+    const secretTarget = path.join(externalDir, "secret-target.txt");
+    const secretSentinel = "LOCK_TARGET_SECRET_SENTINEL_1052";
+    fs.writeFileSync(secretTarget, `${secretSentinel}\n`);
+
+    fs.symlinkSync(secretTarget, lockPath);
+    const symlinkOutcome = await probeStatusLock(lockPath, secretTarget);
+    const symlinkStillPresent = fs.lstatSync(lockPath).isSymbolicLink();
+    const statusAfterSymlink = fs.readFileSync(statusFull, "utf8");
+
+    fs.rmSync(lockPath, { force: true });
+    fs.symlinkSync(path.join(externalDir, "dangling-target.txt"), lockPath);
+    const danglingOutcome = await probeStatusLock(lockPath, secretTarget);
+    const danglingStillPresent = fs.lstatSync(lockPath).isSymbolicLink();
+    const statusAfterDangling = fs.readFileSync(statusFull, "utf8");
+
+    fs.rmSync(lockPath, { force: true });
+    fs.mkdirSync(lockPath);
+    const dirOutcome = await probeStatusLock(lockPath, secretTarget);
+    const dirStillPresent = fs.lstatSync(lockPath).isDirectory();
+    const statusAfterDir = fs.readFileSync(statusFull, "utf8");
+    fs.rmSync(lockPath, { recursive: true, force: true });
+
+    expect(symlinkOutcome.failedClosed).toBe(true);
+    expect(symlinkOutcome.surfaceText).not.toContain(secretSentinel);
+    expect(symlinkOutcome.slept).toBe(0);
+    expect(symlinkOutcome.targetReads).toBe(0);
+    expect(symlinkStillPresent).toBe(true);
+    expect(fs.readFileSync(secretTarget, "utf8")).toBe(`${secretSentinel}\n`);
+    expect(statusAfterSymlink).toBe(initialStatus);
+
+    expect(danglingOutcome.failedClosed).toBe(true);
+    expect(danglingOutcome.errorCode).not.toBe("ENOENT");
+    expect(danglingOutcome.slept).toBe(0);
+    expect(danglingOutcome.targetReads).toBe(0);
+    expect(danglingStillPresent).toBe(true);
+    expect(statusAfterDangling).toBe(initialStatus);
+
+    expect(dirOutcome.failedClosed).toBe(true);
+    expect(dirOutcome.errorCode).not.toBe("EISDIR");
+    expect(dirOutcome.surfaceText).not.toMatch(/\bEISDIR\b/);
+    expect(dirOutcome.slept).toBe(0);
+    expect(dirOutcome.targetReads).toBe(0);
+    expect(dirStillPresent).toBe(true);
+    expect(statusAfterDir).toBe(initialStatus);
+
+    const swapHook = swapStatusLockForDirAfterAppend(statusFull, lockPath);
+    try {
+      const midHoldDirRes = await run([...ARGS, "--tail=0"]);
+      expect(midHoldDirRes.code, midHoldDirRes.err).toBe(0);
+      expect(fs.lstatSync(lockPath).isDirectory()).toBe(true);
+    } finally {
+      swapHook.restore();
+    }
   });
 });
 

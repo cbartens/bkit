@@ -49,6 +49,7 @@ function failedGateWithPassingFix() {
     [
       'import fs from "node:fs";',
       'import path from "node:path";',
+      'fs.mkdirSync("tmp", { recursive: true });',
       'const red = fs.existsSync("gate-red");',
       'fs.appendFileSync("tmp/invocations", red ? "F" : "P");',
       'fs.writeFileSync("tmp/selected.json", JSON.stringify(process.argv.slice(2)));',

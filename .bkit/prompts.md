@@ -339,6 +339,8 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 
 ## Build Phase
 
+The task executor and gap remediator pass a supplied helper identity to the generator and their local changed-files check. The remediator also retains that identity on supplied group and holistic gate commands. Both complete checks before their final verdict and end there. A remediator with no source fix returns to the caller, which owns repeat formal gates.
+
 <!-- prettier-ignore -->
 | Agent | Scope |
 | --- | --- |

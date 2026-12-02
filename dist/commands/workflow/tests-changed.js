@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
+import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import { CommandError, EXIT, git, runGit, wholeNumber } from "../lib.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
@@ -164,6 +165,7 @@ export const testsChangedVerb = {
     summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).`,
     use: "by-hand",
     flags: [
+        HELPER_WHO_FLAG,
         {
             name: "lock-wait-s",
             type: "string",
@@ -245,7 +247,7 @@ export const testsChangedVerb = {
         }
         const scope = scriptCommand(gate).join(" ");
         ctx.log(`running ${scope}`);
-        const who = `bkit tests changed ${gate}`;
+        const who = helperGateWho(ctx.flags.who, `bkit tests changed ${gate}`);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-changed-"));
         const log = path.join(dir, "out.log");
         let run;

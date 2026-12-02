@@ -162,6 +162,103 @@ describe("testRunProblem", () => {
       "failedTestsTruncated",
     );
   });
+
+  it("validates optional local evidence references without rejecting older rows", () => {
+    const validEvidence = {
+      version: 1,
+      id: "gen-20261109-0001",
+      manifest: "gate-evidence/gen-20261109-0001/manifest.json",
+      sha256: "a".repeat(64),
+    };
+    const validCi = {
+      type: "test-run",
+      workflow: "debug",
+      step: "debug-run-tests",
+      verdict: "FAIL",
+      exitCode: null,
+      failures: 2,
+      gate: null,
+      ciGeneration: 1,
+      runAttempt: 1,
+      ciRun: "123",
+      scope: "ci:123",
+      artifact: "docs/plans/202611/logs/1-x/run-tests-1.md",
+      repo: "example/example",
+      ciUrl: "https://github.com/example/example/actions/runs/123/attempts/1",
+      workflowId: "456",
+      workflowPath: ".github/workflows/consumer-ci.yml",
+      headSha: "a".repeat(40),
+      source: "ci",
+    };
+
+    const legacyOmittedSource: Record<string, unknown> = { ...local, tested: "b".repeat(40) };
+    delete legacyOmittedSource.source;
+    expect(testRunProblem(local)).toBeNull();
+    expect(testRunProblem(legacyOmittedSource)).toBeNull();
+    expect(testRunProblem(validCi)).toBeNull();
+    expect(testRunProblem({ ...local, localEvidence: validEvidence })).toBeNull();
+    expect(testRunProblem({ ...legacyOmittedSource, localEvidence: validEvidence })).toBeNull();
+    expect(
+      testRunProblem({
+        ...local,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        localEvidence: validEvidence,
+      }),
+    ).toBeNull();
+    expect(testRunProblem({ ...local, failures: null, localEvidence: validEvidence })).toBeNull();
+
+    for (const bad of [
+      null,
+      "gen-20261109-0001",
+      7,
+      [],
+      { ...validEvidence, version: 0 },
+      { ...validEvidence, version: 2 },
+      { ...validEvidence, version: "1" },
+      { id: validEvidence.id, manifest: validEvidence.manifest, sha256: validEvidence.sha256 },
+      { ...validEvidence, id: "" },
+      { ...validEvidence, id: "../escape", manifest: "gate-evidence/../escape/manifest.json" },
+      { ...validEvidence, id: "nested/id", manifest: "gate-evidence/nested/id/manifest.json" },
+      { ...validEvidence, id: "space id", manifest: "gate-evidence/space id/manifest.json" },
+      { ...validEvidence, id: 123 },
+      { ...validEvidence, manifest: "" },
+      { ...validEvidence, manifest: "/abs/gate-evidence/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, manifest: "../gate-evidence/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, manifest: "gate-evidence/gen-20261109-0001/../other/manifest.json" },
+      { ...validEvidence, manifest: "gate-evidence/other-id/manifest.json" },
+      { ...validEvidence, manifest: "other-dir/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, sha256: "" },
+      { ...validEvidence, sha256: "a".repeat(40) },
+      { ...validEvidence, sha256: "A".repeat(64) },
+      { ...validEvidence, sha256: "g".repeat(64) },
+      { ...validEvidence, sha256: 123 },
+    ]) {
+      expect(testRunProblem({ ...local, localEvidence: bad }), JSON.stringify(bad)).not.toBeNull();
+    }
+
+    expect(testRunProblem({ ...validCi, localEvidence: validEvidence })).not.toBeNull();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-status-local-evidence-"));
+    try {
+      const file = path.join(tmpDir, "status.jsonl");
+      fs.writeFileSync(
+        file,
+        appendLine({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }) +
+          appendLine({
+            ...local,
+            at: "2026-11-01T00:00:01Z",
+            localEvidence: validEvidence,
+          }),
+      );
+      expect(fold(readStatusEvents(file))).toEqual([
+        { workflow: "build", startedAt: "2026-11-01T00:00:00Z", status: "IN_PROGRESS", steps: [] },
+      ]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("fold — event log → run array", () => {

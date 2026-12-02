@@ -1220,7 +1220,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:521`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:537`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:209`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -4354,6 +4354,10 @@ Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` f
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
 
 ```text
+**If** `package.json` declares `bkit:generate` → run `pnpm bkit:generate` once after your last code edit. With a supplied helper identity, use `LOCAL_STACK_LOCK_WHO="{HELPER_WHO}" pnpm bkit:generate`. The caller commits the outputs.
+```
+
+```retired
 **If** `package.json` declares a `bkit:generate` script → run `pnpm bkit:generate` once, after your last code edit. It rewrites the generated files and saved baselines from your code, so the caller commits them with it.
 ```
 
@@ -4524,6 +4528,15 @@ Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must
 ```retired
 Run `pnpm bkit:gate:static-unit` — all local tests MUST pass.
 Run `pnpm bkit:gate:static-unit`. Every local test must pass.
+```
+
+### helper-check-identity
+
+- prompt: where-used
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
+
+```text
+**If** Context supplies helper identity → select `bkit tests changed --fallback={{gate}} --who="{HELPER_WHO}"` instead.
 ```
 
 ### tests-changed-lock-wait
@@ -10378,6 +10391,9 @@ Orchestrator exits and the dispatched skill owns the session
 - source: `.bkit/core/workflows/bkit-build.md`
 
 ```text
+Set fresh `HELPER_WHO` and `HELPER_INVOCATION`, configured `HELPER_BUDGET_MS` and private session `HELPER_SNAPSHOT`.
+Before dispatch and during each helper wait, run:
+At final verdict, end the wait and remove its snapshot.
 **Scope:** Build the feature and open a PR to the default integration branch.
 Hold `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DONE`.
 **If** `group` non-null → hold it as `GROUP`.
@@ -10584,7 +10600,7 @@ Base commit resolved, or the missing anchor named as the skip
 Plan not revised
 Plan-currency advisory emitted where needed
 New skills installed
-Each task group gets its own pass of Steps 7-9, in group order. Step 7 briefs the first group with an open task, writes its planned tests, records them red, then writes its code; Step 8 verifies that group's own diff, and Step 9 closes its gaps. Attempt budgets count per group (`--group`). Per-group files are named `{step}-{GROUP}-{ATTEMPT}.md`. When no group is left open → Step 10.
+Run Steps 7-9 for each open group: brief, red tests, code, verification, then fixes. Budgets use `--group`, files `{step}-{GROUP}-{ATTEMPT}.md`. No open group → Step 10.
 Brief the first group with an open task. An open task is one neither ticked `[x]` nor logged `DONE` in a `build-plan-tasks-*-log.md`.
 Once per run, first: **If** the session prompt (`{SESSION_DIR}/prompt.md`) carries run instructions beyond naming the issue, such as a redo, a resume or a constraint → write them word for word to `{SESSION_DIR}/brief-note.md`.
 Hold `artifact` as `BRIEF`, `group` as `GROUP` and `tasks` as `GROUP_TASKS`. **If** `GROUP` = null → Step 10.
@@ -10617,7 +10633,7 @@ Derive the attempt the verify artifact is named for:
 [reproduce-first] Audit the group's test-first reds:
 Cut the group's own diff, from the commit it started at:
 Hold `parentSha` as `GROUP_BASE`. **If** `GROUP_BASE` = null → **Failure Path**.
-Tick the satisfied tasks in the plan. A task that the test-first report lists as a gap stays open:
+Tick satisfied tasks. Keep test-first gaps open:
 **If** `VERIFY_VERDICT` = PASS → list the plan's groups:
 **If** `CONVERT_RETRY` is not held **and** exit 1 with `matrix` or `supersession` problems → `CONVERT_RETRY` = the printed `problems` → Step 4 sub-step 2.
 **If** the printed `groups` hold a group numbered above `GROUP` → sub-step 8.
@@ -11472,6 +11488,7 @@ Honour the brief's `Reuse Inventory rows` and `Architecture entries`:
 - source: `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`
 
 ```text
+With no source change, return to the workflow for repeat gates.
 **Role:** Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
 Read the inputs, and find where to resume:
 **If** Context `Mode` = `Holistic` → read the holistic verify report and every log. Each line of its `Identified Gaps Log` is one gap. Read the plan's task block of each task a gap names, and the holistic gate log when one is supplied. Each failure in the holistic gate log is one gap.
@@ -11486,13 +11503,13 @@ Apply a targeted fix by editing or creating source.
 Check that the gap's acceptance criteria hold.
 Append the gap's `DONE` or `BLOCKED` line before you take the next gap.
 **If** the group gate or the holistic gate exits 81 → another run holds the machine-wide tests lock: run the same command again. Count the wait as no gap and no reason to edit code.
-The gate stops at its first failing stage, so treat each new failure that a later run shows as another gap of this round.
-Before you fix a failure, search for every other test and source file built on the same failing assumption.
-Fix those files in the same pass as the failure.
+Treat each later stage failure as another gap.
+Before fixing a failure, find every test and source sharing its assumption.
+Fix them together.
 **If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` for a group gate, or `DONE — Holistic gate: exit 0 ({log path})` for a holistic gate.
 **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` for a group gate, or `BLOCKED — Holistic gate: {reason}` for a holistic gate.
 Never end on `PASS` from targeted test runs alone.
-`PASS` = every in-scope gap has a `DONE` line across the logs, the local tests pass, when Context names a group gate or a holistic gate the log holds its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, no test passed only on a rerun, and no warning needs a follow-up.
+`PASS` = every in-scope gap is `DONE`, local tests pass, each supplied gate required after source changes has its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, and no flake or warning needs follow-up.
 ```
 
 #### bkit-build-plan-tests

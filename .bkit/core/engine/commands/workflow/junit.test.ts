@@ -154,3 +154,202 @@ describe("underTestsLock", () => {
     expect(underTestsLock(() => 0)).toEqual({ exitCode: 0, lock: "gate", status: null });
   });
 });
+
+describe("JUnit report symlink containment", () => {
+  it("inventoryJunitReports and readFailureReports skip symlinked xml files and symlinked subdirectories", async () => {
+    const { inventoryJunitReports, readFailureReports } = await import("./junit");
+    const root = fs.realpathSync(tmp());
+    const reportsDir = path.join(root, "reports");
+    const externalDir = path.join(root, "external");
+    fs.mkdirSync(path.join(reportsDir, "nested"), { recursive: true });
+    fs.mkdirSync(path.join(externalDir, "sub"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(reportsDir, "real.xml"),
+      report('<testcase name="real-fail"><failure message="boom"/></testcase>'),
+    );
+    fs.writeFileSync(
+      path.join(reportsDir, "nested", "inner.xml"),
+      report('<testcase name="inner-pass"/>'),
+    );
+    fs.writeFileSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      report('<testcase name="leaked-leaf"><failure message="secret"/></testcase>'),
+    );
+    fs.writeFileSync(
+      path.join(externalDir, "sub", "secret-dir.xml"),
+      report('<testcase name="leaked-subdir"><failure message="secret"/></testcase>'),
+    );
+
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(reportsDir, "leaf-link.xml"),
+    );
+    fs.symlinkSync(path.join(externalDir, "sub"), path.join(reportsDir, "linked-sub"), "dir");
+    fs.symlinkSync(path.join(reportsDir, "real.xml"), path.join(reportsDir, "intra-leaf-link.xml"));
+    fs.symlinkSync(path.join(reportsDir, "nested"), path.join(reportsDir, "intra-dir-link"), "dir");
+
+    const inventoried = inventoryJunitReports(reportsDir);
+    expect(inventoried.map((entry) => entry.rel)).toEqual(["nested/inner.xml", "real.xml"]);
+    expect(inventoried.flatMap((entry) => entry.cases.map((c) => c.name))).toEqual([
+      "inner-pass",
+      "real-fail",
+    ]);
+
+    const failures = readFailureReports(reportsDir);
+    expect(failures).not.toBeNull();
+    expect(failures?.all.map((c) => c.name)).toEqual(["real-fail"]);
+    expect(failures?.distinct.map((c) => c.name)).toEqual(["real-fail"]);
+    expect(failures?.hashes.size).toBe(1);
+    expect(failures?.hashes.has("real.xml")).toBe(true);
+
+    const linksOnlyDir = path.join(root, "links-only");
+    fs.mkdirSync(linksOnlyDir, { recursive: true });
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(linksOnlyDir, "leaf-link.xml"),
+    );
+    fs.symlinkSync(path.join(externalDir, "sub"), path.join(linksOnlyDir, "linked-sub"), "dir");
+    expect(inventoryJunitReports(linksOnlyDir)).toEqual([]);
+    expect(readFailureReports(linksOnlyDir)).toBeNull();
+  });
+
+  it("checkoutRelPath resolves symlinked directories before checking checkout containment", async () => {
+    const { checkoutRelPath } = await import("./junit");
+    const root = fs.realpathSync(tmp());
+    const top = path.join(root, "repo");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(path.join(top, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(top, "src", "real-dir"), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+
+    fs.writeFileSync(path.join(outside, "secret.txt"), "outside\n");
+    fs.writeFileSync(path.join(top, "src", "real-dir", "tracked.ts"), "export const x = 1;\n");
+
+    fs.symlinkSync(outside, path.join(top, "docs", "escape-link"), "dir");
+    fs.symlinkSync(path.join(top, "src", "real-dir"), path.join(top, "docs", "intra-link"), "dir");
+    const topAlias = path.join(root, "repo-alias");
+    fs.symlinkSync(top, topAlias, "dir");
+
+    expect(checkoutRelPath(top, path.join(top, "docs", "escape-link", "secret.txt"))).toBeNull();
+    expect(
+      checkoutRelPath(top, path.join(top, "docs", "escape-link", "nested", "missing.json")),
+    ).toBeNull();
+    expect(checkoutRelPath(top, path.join(top, "docs", "intra-link", "tracked.ts"))).toBe(
+      "src/real-dir/tracked.ts",
+    );
+    expect(checkoutRelPath(top, path.join(top, "docs", "intra-link", "planned.ts"))).toBe(
+      "src/real-dir/planned.ts",
+    );
+    expect(checkoutRelPath(topAlias, path.join(top, "src", "real-dir", "tracked.ts"))).toBe(
+      "src/real-dir/tracked.ts",
+    );
+    expect(checkoutRelPath(top, path.join(topAlias, "src", "real-dir", "tracked.ts"))).toBe(
+      "src/real-dir/tracked.ts",
+    );
+    expect(checkoutRelPath(top, top)).toBeNull();
+  });
+
+  it("reportFailures skips live and dangling symlinked xml files while preserving recursive order", async () => {
+    const { inventoryJunitReports } = await import("./junit");
+    const root = fs.realpathSync(tmp());
+    const externalDir = path.join(root, "external");
+    fs.mkdirSync(path.join(externalDir, "sub"), { recursive: true });
+    fs.writeFileSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      report('<testcase name="leaked-leaf"><failure message="secret"/></testcase>'),
+    );
+    fs.writeFileSync(
+      path.join(externalDir, "sub", "secret-sub.xml"),
+      report('<testcase name="leaked-subdir"><failure message="secret"/></testcase>'),
+    );
+
+    const liveOnlyDir = path.join(root, "live-only");
+    fs.mkdirSync(liveOnlyDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(liveOnlyDir, "real.xml"),
+      report('<testcase name="real-fail"><failure message="boom"/></testcase>'),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(liveOnlyDir, "live-leaf.xml"),
+    );
+    fs.symlinkSync(path.join(liveOnlyDir, "real.xml"), path.join(liveOnlyDir, "intra-leaf.xml"));
+
+    const reportsDir = path.join(root, "reports");
+    fs.mkdirSync(path.join(reportsDir, "a-nested"), { recursive: true });
+    fs.writeFileSync(
+      path.join(reportsDir, "z-root.xml"),
+      report('<testcase name="root-fail"><failure message="root"/></testcase>'),
+    );
+    fs.writeFileSync(
+      path.join(reportsDir, "a-nested", "child.xml"),
+      report('<testcase name="nested-error"><error message="nested"/></testcase>'),
+    );
+    fs.writeFileSync(
+      path.join(reportsDir, "a-nested", "passing.xml"),
+      report('<testcase name="nested-pass"/>'),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "missing-root.xml"),
+      path.join(reportsDir, "dangling-root.xml"),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "missing-child.xml"),
+      path.join(reportsDir, "a-nested", "dangling-child.xml"),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(reportsDir, "live-leaf.xml"),
+    );
+    fs.symlinkSync(path.join(reportsDir, "z-root.xml"), path.join(reportsDir, "intra-leaf.xml"));
+    fs.symlinkSync(path.join(externalDir, "sub"), path.join(reportsDir, "linked-sub"), "dir");
+
+    expect(reportFailures(liveOnlyDir)?.map((c) => c.name)).toEqual(["real-fail"]);
+
+    const found = reportFailures(reportsDir);
+    expect(found?.map((c) => [c.name, c.state])).toEqual([
+      ["root-fail", "failure"],
+      ["nested-error", "error"],
+    ]);
+
+    const inventoried = inventoryJunitReports(reportsDir);
+    expect(inventoried.map((entry) => entry.rel)).toEqual([
+      "a-nested/child.xml",
+      "a-nested/passing.xml",
+      "z-root.xml",
+    ]);
+    expect(inventoried.flatMap((entry) => entry.failures)).toHaveLength(2);
+
+    const linksOnlyDir = path.join(root, "links-only");
+    fs.mkdirSync(linksOnlyDir, { recursive: true });
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(linksOnlyDir, "live-leaf.xml"),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "missing.xml"),
+      path.join(linksOnlyDir, "dangling-leaf.xml"),
+    );
+    fs.symlinkSync(path.join(externalDir, "sub"), path.join(linksOnlyDir, "linked-sub"), "dir");
+    expect(reportFailures(linksOnlyDir)).toBeNull();
+
+    const cleanPlusLinksDir = path.join(root, "clean-plus-links");
+    fs.mkdirSync(cleanPlusLinksDir, { recursive: true });
+    fs.writeFileSync(path.join(cleanPlusLinksDir, "ok.xml"), report('<testcase name="ok"/>'));
+    fs.symlinkSync(
+      path.join(externalDir, "secret-leaf.xml"),
+      path.join(cleanPlusLinksDir, "live-leaf.xml"),
+    );
+    fs.symlinkSync(
+      path.join(externalDir, "missing.xml"),
+      path.join(cleanPlusLinksDir, "dangling-leaf.xml"),
+    );
+    expect(reportFailures(cleanPlusLinksDir)).toEqual([]);
+
+    const reportsDirSymlink = path.join(root, "reports-dir-symlink");
+    fs.symlinkSync(reportsDir, reportsDirSymlink, "dir");
+    expect(reportFailures(reportsDirSymlink)).toBeNull();
+    expect(reportFailures(path.join(root, "nonexistent-reports-dir"))).toBeNull();
+  });
+});

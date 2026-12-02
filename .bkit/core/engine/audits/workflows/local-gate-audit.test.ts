@@ -145,7 +145,129 @@ const GATE_CALLERS: ReadonlyArray<readonly [string, string]> = [
   // candidate itself. The PROBES block below covers them.
 ];
 
+const validTimer = (text: string) => {
+  const observations = commandRoutes(text, /\btests progress\b/);
+  return (
+    observations.some(
+      ({ block, route }) =>
+        ["--who=", "--checkout=", "--invocation=", "--budget-ms=", "--snapshot="].every((flag) =>
+          block.includes(flag),
+        ) &&
+        /remainingMs/.test(route) &&
+        /(?:expir|fallback)/i.test(route),
+    ) &&
+    /(?:configured|provides|has)[^\n]*(?:fallback|timer|budget)/i.test(text) &&
+    /(?:unknown|unverified)[^\n]*(?:charg|consum|expir)/i.test(text) &&
+    /(?:unconfigured|no (?:fallback|timer)|without (?:a )?(?:fallback|timer))[^\n]*(?:wait|host)/i.test(
+      text,
+    )
+  );
+};
+
+const ordered = (body: string) => {
+  const process = body.slice(body.indexOf("**Process:**"));
+  const checks = process.indexOf("tests changed");
+  const final = [...process.matchAll(/set `Verdict`/gi)].at(-1)?.index ?? -1;
+  const stop = process.lastIndexOf("STOP");
+  return (
+    checks >= 0 &&
+    final > checks &&
+    stop > final &&
+    !/tests (?:run|changed)|pnpm [^\n]*gate/.test(process.slice(final))
+  );
+};
+
+const noFixReturns = (body: string) =>
+  /(?:no (?:source |code )?change|no.fix|Fixed[^\n]*0)[^\n]*(?:return|caller|workflow)/i.test(
+    body,
+  ) &&
+  /(?:changed source|source changed|code changed|made (?:a )?fix)[^\n]*(?:group gate|holistic gate)/i.test(
+    body,
+  );
+
 describe("bkit-local-gate-audit (#437)", () => {
+  it("configured helper fallback consumes exact wait accounting and preserves unverified expiry", () => {
+    const body = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
+    expect(validTimer(body)).toBe(true);
+    expect(validTimer(body.replaceAll("tests progress", "tests jump"))).toBe(false);
+    expect(validTimer(body.replaceAll("remainingMs", "elapsedMs"))).toBe(false);
+    expect(validTimer(body.replaceAll("--invocation=", "--unused="))).toBe(false);
+    const helperDispatch = body
+      .split(/\n(?=\d+\. )/)
+      .filter((part) => /Invoke `@bkit-build-plan-(?:tasks|gaps-remediate)`/.test(part));
+    expect(helperDispatch.length).toBeGreaterThanOrEqual(2);
+    const observedName = commandRoutes(body, /\btests progress\b/)[0]?.block.match(
+      /--who="?(\{[A-Z_]+\})/,
+    )?.[1];
+    expect(observedName).toBeDefined();
+    for (const dispatch of helperDispatch) {
+      expect(dispatch).toMatch(/(?:Helper|helper)[^\n]*(?:identity|who|name)/);
+      expect(dispatch).toContain(observedName);
+    }
+    for (const prompt of ["bkit-build-plan-tasks.md", "bkit-build-plan-gaps-remediate.md"]) {
+      const source = fs.readFileSync(path.join(PROMPTS_DIR, prompt), "utf8");
+      expect(source, prompt).toMatch(/tests changed[^\n]*--who=/);
+      expect(source.match(/tests changed[^\n]*--who="?(\{[A-Z_]+\})/)?.[1], prompt).toBe(
+        observedName,
+      );
+      const generator = source.match(/LOCAL_STACK_LOCK_WHO="(\{[A-Z_]+\})" pnpm bkit:generate/);
+      expect(generator?.[1], prompt).toBe(observedName);
+      expect(source, prompt).toMatch(/(?:supplied|Context)[^\n]*(?:identity|who|name)/);
+    }
+  });
+
+  it("build helpers complete required checks before finalizing and stop after verdict", () => {
+    for (const prompt of ["bkit-build-plan-tasks.md", "bkit-build-plan-gaps-remediate.md"]) {
+      const source = fs.readFileSync(path.join(PROMPTS_DIR, prompt), "utf8");
+      expect(ordered(source), prompt).toBe(true);
+      expect(
+        ordered(
+          source
+            .replace(/set `Verdict`/gi, "Write `Verdict`")
+            .replace("**Process:**", "**Process:**\nSet `Verdict` now."),
+        ),
+        prompt,
+      ).toBe(false);
+      expect(
+        ordered(source.replace(/(?=> ⛔ \*\*STOP\*\*)/, "Run bkit tests changed.\n\n")),
+        prompt,
+      ).toBe(false);
+      expect(ordered(`${source}\nRun bkit tests changed.`), prompt).toBe(false);
+      expect(source, prompt).toMatch(
+        /(?:after|once)[^\n]*(?:final|Verdict)[^\n]*(?:stop|end)|(?:stop|end)[^\n]*(?:after|once)[^\n]*(?:final|Verdict)/i,
+      );
+    }
+  });
+
+  it("no-fix remediation returns to workflow-owned gates and diagnostic passes retain red routing", () => {
+    const build = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf8");
+    const fix = fs.readFileSync(
+      path.join(PROMPTS_DIR, "bkit-build-plan-gaps-remediate.md"),
+      "utf8",
+    );
+    expect(noFixReturns(fix)).toBe(true);
+    expect(
+      noFixReturns(fix.replace(/(?:no (?:source |code )?change|no.fix|Fixed[^\n]*0)/gi, "nothing")),
+    ).toBe(false);
+    const base = commandRoutes(build, /\btests base\b/);
+    expect(base).toHaveLength(1);
+    expect(base[0]!.block).toContain("--diagnose");
+    expect(build).toMatch(
+      /diagnostic[^\n]*(?:original|red)[^\n]*(?:retain|remain|preserv)|(?:original|red)[^\n]*(?:retain|remain|preserv)[^\n]*diagnostic/i,
+    );
+    expect(
+      commandRoutes(build, /\btests run\b/).some(({ block }) =>
+        block.includes("build-group-gate-"),
+      ),
+    ).toBe(true);
+    expect(
+      commandRoutes(build, /\btests run\b/).some(({ block }) =>
+        block.includes("build-holistic-gate"),
+      ),
+    ).toBe(true);
+    expect(build).toContain("VERIFY_GAPS");
+  });
+
   it("a build close push retry does not repeat workflow close or lose its outputs", () => {
     const body = fs.readFileSync(path.join(WORKFLOWS_DIR, "bkit-build.md"), "utf-8");
     const closeBlocks = commandRoutes(body, /\bworkflows close\b/).filter(
