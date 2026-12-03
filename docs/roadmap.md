@@ -23,8 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-03T11:55:37Z)_
-_(refreshed 2026-12-03T02:44:02Z)_
+_(refreshed 2026-12-03T12:13:43Z)_
 
 ### Design
 
