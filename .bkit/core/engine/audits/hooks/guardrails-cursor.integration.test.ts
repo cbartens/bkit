@@ -233,13 +233,15 @@ type ParsedCommand = {
   scope: number[];
 };
 
-/** `shellCommands` from the shell part, loaded in process. */
+/** `shellCommands` from the shell parts, loaded in process. */
 function loadShellCommands(): (text: string) => ParsedCommand[] {
   const part = path.join(GENERATED, "shell-commands-part.cjs");
   fs.writeFileSync(
     part,
     'const fs = require("node:fs");\nconst path = require("node:path");\n' +
-      fs.readFileSync(path.resolve(".bkit/core/hooks/guardrails-shell.js"), "utf-8") +
+      fs.readFileSync(path.resolve(".bkit/core/hooks/shell-lex.js"), "utf-8") +
+      "\n" +
+      fs.readFileSync(path.resolve(".bkit/core/hooks/guardrails-cmd.js"), "utf-8") +
       "\nmodule.exports = { shellCommands };\n",
   );
   return (createRequire(import.meta.url)(part) as { shellCommands: never }).shellCommands;
@@ -321,11 +323,9 @@ describe("cursor guardrails.cjs — tiers judge the commands that run, not quote
     expect(two[0]?.words[1]).toBe("é".repeat((limit - 5 - 1) / 2));
     const four = shellCommands(`echo ${"😀".repeat(limit)}`);
     expect(four[0]?.words[1]).toBe("😀".repeat(Math.floor((limit - 5) / 4)));
-    // Text past the cut is never judged; text before it is.
+    // Text past the cut is never judged, so the cut itself holds the command; text before it is.
     const filler = "x".repeat(limit);
-    expect(run({ command: `echo ${filler}; git push --force origin dev` }).permission).toBe(
-      "allow",
-    );
+    expect(run({ command: `echo ${filler}; git push --force origin dev` }).permission).toBe("ask");
     expect(run({ command: `git push --force origin dev; echo ${filler}` }).permission).toBe("deny");
   });
 
@@ -916,15 +916,13 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
     expect(advise(shallow, dir).text).toContain("src/deep.ts");
     const deep = `echo x > src/before-deep.ts; ${bashC(bashC(bashC(bashC(bashC("echo x > src/too-deep.ts")))))}`;
     const deepR = advise(deep, dir);
-    expect(deepR.text).toContain("src/before-deep.ts");
-    expect(deepR.text).not.toContain("src/too-deep.ts");
-    expect(deepR.text).toMatch(LIMIT);
+    expect(deepR.permission).toBe("ask");
+    expect(deepR.text).toContain("hit a limit (depth)");
 
-    // Command size: 256 KiB of input is over the bound, and the hook still answers.
+    // Command size: 256 KiB of input is over the bound, and the hook holds the command.
     const huge = advise(`echo x > src/huge.ts; : ${"a".repeat(300 * 1024)}`, dir);
-    expect(huge.permission).toBe("allow");
-    expect(huge.text).toContain("src/huge.ts");
-    expect(huge.text).toMatch(LIMIT);
+    expect(huge.permission).toBe("ask");
+    expect(huge.text).toContain("hit a limit (command-size)");
   });
 
   it("cuts an over-long command by UTF-8 bytes, on a character boundary", () => {
@@ -932,7 +930,7 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
     // length would keep the target after them, a cut by bytes drops it.
     const filler = "😀".repeat(70 * 1024);
     const r = advise(`: ${filler}; echo x > src/after-cut.ts`);
-    expect(r.permission).toBe("allow");
+    expect(r.permission).toBe("ask");
     expect(r.text).not.toContain("src/after-cut.ts");
   });
 
@@ -986,6 +984,10 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
       fs.writeFileSync(
         part,
         'const fs = require("node:fs");\nconst path = require("node:path");\n' +
+          fs.readFileSync(path.resolve(".bkit/core/hooks/shell-lex.js"), "utf-8") +
+          "\n" +
+          fs.readFileSync(path.resolve(".bkit/core/hooks/guardrails-cmd.js"), "utf-8") +
+          "\n" +
           fs.readFileSync(path.resolve(".bkit/core/hooks/guardrails-shell.js"), "utf-8") +
           "\nmodule.exports = { shellEditTargets: (cmd, ctx) => {" +
           " const st = newEvidence(ctx); return shellEditTargets(shellCommands(cmd, st), st); } };\n",
@@ -1027,6 +1029,36 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
         spy.mockRestore();
       }
     });
+  });
+
+  it("redirects under /private/tmp outside the workspace root are silent", () => {
+    for (const command of [
+      "echo '{}' > /private/tmp/probe.json",
+      "cat src/a.ts >> /private/tmp/repro.ts",
+      "printf '# notes\\n' > /private/tmp/bkit-scratch/notes.md",
+    ]) {
+      const r = advise(command);
+      expect({ command, permission: r.permission, text: r.text }).toEqual({
+        command,
+        permission: "allow",
+        text: "",
+      });
+    }
+    const wsInPrivateTmp = "/private/tmp/bkit-workspace-under-test";
+    const res = spawnSync("node", [HOOK], {
+      cwd: GENERATED,
+      input: JSON.stringify({
+        command: `echo 'export const x = 1;' > ${wsInPrivateTmp}/src/in-root.ts`,
+        cwd: wsInPrivateTmp,
+        workspace_roots: [wsInPrivateTmp],
+      }),
+      encoding: "utf-8",
+      timeout: 20_000,
+    });
+    const doc = JSON.parse(res.stdout.trim()) as { permission?: string; agent_message?: string };
+    expect(doc.permission).toBe("allow");
+    expect(doc.agent_message).toMatch(NAMED);
+    expect(doc.agent_message).toContain("src/in-root.ts");
   });
 });
 

@@ -416,6 +416,53 @@ describe("readguard behaviour parity — shell reads", () => {
       });
     }
   }
+
+  it("tracks a plain shell read whose path escapes spaces with backslashes", async () => {
+    for (const host of HOSTS) {
+      counter += 1;
+      const file = path.join(WORK, `spaced file ${counter}.ts`);
+      fs.writeFileSync(
+        file,
+        Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n") + "\n",
+      );
+      const escaped = file.replace(/ /g, "\\ ");
+      const session = newSession();
+      expect(await run(host, { session, shell: `cat ${escaped}` })).toBe("");
+      const note = await run(host, { session, shell: `sed -n '5,15p' ${escaped}` });
+      expect(note).toContain("[bkit ReadGuard]");
+      expect(note).toContain("lines 5-15");
+
+      const pipedSession = newSession();
+      expect(await run(host, { session: pipedSession, shell: `cat ${escaped} | head -n 5` })).toBe(
+        "",
+      );
+      expect(await run(host, { session: pipedSession, shell: `cat ${escaped} | head -n 5` })).toBe(
+        "",
+      );
+    }
+  });
+
+  it("ignores unbalanced quotes, closed-stdout redirects, and backgrounded or trailing-pipe shell reads", async () => {
+    for (const host of HOSTS) {
+      for (const nonRead of [
+        (f: string) => `cat '${f}`,
+        (f: string) => `cat ${f} >&-`,
+        (f: string) => `cat ${f} &`,
+        (f: string) => `cat ${f} |`,
+      ]) {
+        const session = newSession();
+        const file = newFile();
+        expect(
+          await run(host, { session, shell: nonRead(file) }),
+          `${host}: ${nonRead(file)}`,
+        ).toBe("");
+        expect(
+          await run(host, { session, read: { file, start: 1, end: 20 } }),
+          `${host} follow-up read after: ${nonRead(file)}`,
+        ).toBe("");
+      }
+    }
+  });
 });
 
 describe("readguard behaviour parity — compaction", () => {
@@ -867,6 +914,19 @@ describe("readguard structural parity", () => {
     for (const part of ["readguard-payload.js", "antigravity-hook.js"]) {
       const text = fs.readFileSync(path.resolve(".bkit/core/hooks", part), "utf-8");
       expect(b).toContain(text.trim());
+    }
+  });
+
+  it("readguard-engine uses lexShell and defines no separate shellWords tokenizer", () => {
+    const engine = fs.readFileSync(path.resolve(".bkit/core/hooks/readguard-engine.js"), "utf-8");
+    expect(engine).toContain("lexShell(");
+    expect(engine).not.toContain("shellWords");
+    expect(engine).not.toContain("SHELL_COMPLEX_CHARS");
+    const shellLexPath = path.resolve(".bkit/core/hooks/shell-lex.js");
+    expect(fs.existsSync(shellLexPath)).toBe(true);
+    const shellLex = fs.readFileSync(shellLexPath, "utf-8");
+    for (const host of HOSTS) {
+      expect(block(files[host])).toContain(shellLex.trim());
     }
   });
 });

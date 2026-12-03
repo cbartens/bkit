@@ -10,6 +10,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  buildOpencodeShellPermissions,
+  renderClaudeSettingsJson,
+  type ShellEffect,
+} from "../install/shell-permissions.js";
 
 /** One `## {heading}` section of a markdown file, heading line excluded, up to the next `## `. */
 export function sectionOf(md: string, heading: string): string | undefined {
@@ -303,6 +308,7 @@ export function syncRules(store: string, masters: RuleMasters): string {
 /** Hook files whose messages `## Hook Text` copies. */
 export const HOOK_SOURCES = [
   ".bkit/core/hooks/gateguard-engine.js",
+  ".bkit/core/hooks/guardrails-advice.js",
   ".bkit/core/hooks/guardrails-deny.js",
   ".bkit/core/hooks/guardrails-read.js",
   ".bkit/core/hooks/guardrails-shell.js",
@@ -312,6 +318,7 @@ export const HOOK_SOURCES = [
   ".bkit/core/.codex/hooks/bkit-guardrails.cjs",
   ".bkit/core/.cursor/hooks/bkit-guardrails.cjs",
   ".bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs",
+  ".bkit/core/.opencode/plugin/bkit-guardrails.js",
 ];
 
 export interface HookMessage {
@@ -815,14 +822,25 @@ const catalogsAt = (root: string) => new Map(CATALOG_SOURCES.map((f) => [f, read
 
 /** Findings for every store section that copies a master, read from `root`. */
 export function checkSources(root: string, store: string): string[] {
+  const claudeSettings = JSON.parse(
+    renderClaudeSettingsJson(readAt(root, ".bkit/shared/.claude/settings.json")),
+  ) as { permissions?: Partial<Record<(typeof TIERS)[number], string[]>> };
+  const opencodeConfig = JSON.parse(readAt(root, ".bkit/shared/.opencode/opencode.json")) as {
+    permission?: Record<string, unknown>;
+  };
+  if (opencodeConfig.permission && typeof opencodeConfig.permission === "object") {
+    const baseBash =
+      opencodeConfig.permission.bash &&
+      typeof opencodeConfig.permission.bash === "object" &&
+      !Array.isArray(opencodeConfig.permission.bash)
+        ? (opencodeConfig.permission.bash as Record<string, ShellEffect>)
+        : undefined;
+    opencodeConfig.permission.bash = buildOpencodeShellPermissions(baseBash);
+  }
   return [
     ...checkRules(store, ruleMasters(root), (ref, section) => refExists(root, ref, section)),
     ...checkHooks(store, new Map(HOOK_SOURCES.map((f) => [f, readAt(root, f)]))),
-    ...checkPermissions(
-      store,
-      JSON.parse(readAt(root, ".bkit/shared/.claude/settings.json")),
-      JSON.parse(readAt(root, ".bkit/shared/.opencode/opencode.json")),
-    ),
+    ...checkPermissions(store, claudeSettings, opencodeConfig),
     ...checkCatalogs(store, catalogsAt(root)),
   ];
 }

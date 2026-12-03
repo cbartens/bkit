@@ -42,6 +42,8 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+// {{BKIT_PART shell-lex.js}}
+
 // {{BKIT_PART readguard-engine.js}}
 
 // {{BKIT_PART readguard-payload.js}}

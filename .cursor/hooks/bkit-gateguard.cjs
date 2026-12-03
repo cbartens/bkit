@@ -52,6 +52,90 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+// --- Shared advice budgets and guardrails text composer: spliced into every GateGuard and
+// guardrails hook so OpenCode's shell plugin carries no file-edit checklists.
+
+// Conservative per-host output budgets for delivered advice (reviewed under decision
+// `787-conservative-host-advisory-budgets`; complete-block visibility is unverified).
+const ADVICE_BUDGETS = {
+  claude: { limit: 8000, unit: "chars" },
+  codex: { limit: 2000, unit: "bytes" },
+  cursor: { limit: 2000, unit: "bytes" },
+  antigravity: { limit: 2000, unit: "bytes" },
+  opencode: { limit: 8000, unit: "chars" },
+};
+
+function adviceSize(text, unit) {
+  return unit === "bytes" ? Buffer.byteLength(text, "utf-8") : text.length;
+}
+
+// The name each host's guardrails advice carries in its deny line.
+const ADVICE_HOST_LABELS = {
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+};
+// The most characters of a command the advice echoes back.
+const ADVICE_COMMAND_CHARS = 300;
+
+// `command` cut to `ADVICE_COMMAND_CHARS` whole characters, marked when cut.
+function adviceCommand(command) {
+  const chars = Array.from(String(command || ""));
+  if (chars.length <= ADVICE_COMMAND_CHARS) return chars.join("");
+  return `${chars.slice(0, ADVICE_COMMAND_CHARS).join("")} [cut]`;
+}
+
+// The guardrails advice for one shell verdict (`classifyShell`): one text for every host
+// apart from the host name in the deny line and the Codex-only line that its secret tier ran
+// without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
+// `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
+// host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
+// blocks in the text, acknowledged by the caller when `selectAdvice` is spliced in.
+function composeAdvice(v, host, budget, call = {}) {
+  const label = ADVICE_HOST_LABELS[host] || host;
+  const shown = adviceCommand(call.command);
+  const noPrompt =
+    host === "codex"
+      ? "\nIt runs without confirmation, because Codex cannot prompt for one. Tell the user that you ran it."
+      : "";
+  switch (v.tier) {
+    case "deny":
+      return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
+    case "ask":
+      return {
+        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
+        selected: [],
+      };
+    case "secret":
+      return {
+        text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
+        selected: [],
+      };
+    default:
+      break;
+  }
+  const fetchNote =
+    v.tier === "fetch"
+      ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
+      : "";
+  const notice =
+    v.edits && typeof shellEditAdvisory === "function" ? shellEditAdvisory(v.edits) : "";
+  const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
+  const blocks =
+    v.edits && typeof shellTargetBlocks === "function"
+      ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
+      : [];
+  if (blocks.length === 0 || typeof selectAdvice !== "function") {
+    return { text: fixed, selected: [] };
+  }
+  const sep = "\n\n";
+  const fixedCost = adviceSize(fixed, budget.unit) + sep.length + (call.reserve || 0);
+  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
+  return { text: `${fixed}${sep}${context}`, selected };
+}
+
 // --- GateGuard engine: identical in every host's hook (bkit renders it from one source).
 // Needs `fs`, `os` and `path` in scope; the host's own code above declares them.
 
@@ -348,20 +432,7 @@ function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
   return { mode, context: prepared.context };
 }
 
-// Conservative per-host output budgets for delivered advice (reviewed under decision
-// `787-conservative-host-advisory-budgets`; complete-block visibility is unverified).
-const ADVICE_BUDGETS = {
-  claude: { limit: 8000, unit: "chars" },
-  codex: { limit: 2000, unit: "bytes" },
-  cursor: { limit: 2000, unit: "bytes" },
-  antigravity: { limit: 2000, unit: "bytes" },
-  opencode: { limit: 8000, unit: "chars" },
-};
 const ADVICE_NOTICE_RESERVE = 512;
-
-function adviceSize(text, unit) {
-  return unit === "bytes" ? Buffer.byteLength(text, "utf-8") : text.length;
-}
 
 // Selects prepared advice blocks inside `budget`: only whole blocks, in order, with
 // `ADVICE_NOTICE_RESERVE` units kept for the omitted-target notice. Pure: acknowledges
@@ -441,70 +512,6 @@ function shellTargetBlocks(targets, ctx, sessionId, agentId) {
     blocks.push(prepared);
   }
   return blocks;
-}
-
-// The name each host's guardrails advice carries in its deny line.
-const ADVICE_HOST_LABELS = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-  opencode: "OpenCode",
-};
-// The most characters of a command the advice echoes back.
-const ADVICE_COMMAND_CHARS = 300;
-
-// `command` cut to `ADVICE_COMMAND_CHARS` whole characters, marked when cut.
-function adviceCommand(command) {
-  const chars = Array.from(String(command || ""));
-  if (chars.length <= ADVICE_COMMAND_CHARS) return chars.join("");
-  return `${chars.slice(0, ADVICE_COMMAND_CHARS).join("")} [cut]`;
-}
-
-// The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its secret tier ran without a
-// prompt (its ask tier is held once, with the shared retry line). `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
-// `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
-// host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
-// blocks in the text, which the caller acknowledges (`acknowledgeSelected`) once its route
-// has delivered them.
-function composeAdvice(v, host, budget, call = {}) {
-  const label = ADVICE_HOST_LABELS[host] || host;
-  const shown = adviceCommand(call.command);
-  const noPrompt =
-    host === "codex"
-      ? "\nIt runs without confirmation, because Codex cannot prompt for one. Tell the user that you ran it."
-      : "";
-  switch (v.tier) {
-    case "deny":
-      return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
-    case "ask":
-      return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
-        selected: [],
-      };
-    case "secret":
-      return {
-        text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
-        selected: [],
-      };
-    default:
-      break;
-  }
-  const fetchNote =
-    v.tier === "fetch"
-      ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
-      : "";
-  const notice = v.edits ? shellEditAdvisory(v.edits) : "";
-  const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
-  const blocks = v.edits
-    ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
-    : [];
-  if (blocks.length === 0) return { text: fixed, selected: [] };
-  const sep = "\n\n";
-  const fixedCost = adviceSize(fixed, budget.unit) + sep.length + (call.reserve || 0);
-  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
-  return { text: `${fixed}${sep}${context}`, selected };
 }
 
 // Edit / Write / MultiEdit / NotebookEdit / Delete payload adapter, shared by the Claude Code

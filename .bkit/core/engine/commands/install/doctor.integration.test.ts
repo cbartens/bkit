@@ -286,6 +286,7 @@ function listFilesRecursive(dir: string): string[] {
 import { detectDirenvMissing, detectDirenvNotAllowed } from "../../checks/before/env";
 import { runPreflight } from "../../checks/before/index";
 import { runPostInstallCheck } from "../../checks/after/index";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 
 describe("bkit doctor — BAR-167 Phase 1 advisory surface", () => {
@@ -314,8 +315,12 @@ describe("bkit doctor — BAR-167 Phase 1 advisory surface", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "x" }), "utf-8");
-    // Copy templates as-is → fully contained
-    fs.copyFileSync(templateSettings, path.join(tmpDir, ".claude", "settings.json"));
+    // Rendered settings (with the generated Bash rows) and raw hooks → fully contained
+    fs.writeFileSync(
+      path.join(tmpDir, ".claude", "settings.json"),
+      renderClaudeSettingsJson(fs.readFileSync(templateSettings, "utf-8")),
+      "utf-8",
+    );
     fs.copyFileSync(templateHooks, path.join(tmpDir, ".cursor", "hooks.json"));
 
     const modules = new Set<import("../../cli").ModuleFlag>(["claude", "cursor"]);

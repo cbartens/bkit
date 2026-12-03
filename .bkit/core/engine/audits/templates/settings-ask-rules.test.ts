@@ -18,15 +18,23 @@ describe("shipped settings carry no curl/wget ask rule", () => {
     "..",
   );
 
-  for (const rel of [".claude/settings.json", ".bkit/shared/.claude/settings.json"]) {
-    it(`${rel} has no curl/wget ask row`, () => {
-      const doc = JSON.parse(fs.readFileSync(path.join(pkgRoot, rel), "utf-8")) as {
-        permissions: { ask: string[] };
-      };
-      expect(doc.permissions.ask).not.toContain("Bash(curl:*)");
-      expect(doc.permissions.ask).not.toContain("Bash(wget:*)");
-      expect(doc.permissions.ask).toContain("Bash(sudo:*)");
-      expect(doc.permissions.ask).toContain("Read(./.bkit/.env)");
-    });
-  }
+  it(".claude/settings.json has no curl/wget ask row", () => {
+    const doc = JSON.parse(
+      fs.readFileSync(path.join(pkgRoot, ".claude/settings.json"), "utf-8"),
+    ) as { permissions: { ask: string[] } };
+    expect(doc.permissions.ask).not.toContain("Bash(curl:*)");
+    expect(doc.permissions.ask).not.toContain("Bash(wget:*)");
+    expect(doc.permissions.ask).toContain("Bash(sudo:*)");
+    expect(doc.permissions.ask).toContain("Read(./.bkit/.env)");
+  });
+
+  it(".bkit/shared/.claude/settings.json has no curl/wget ask row", () => {
+    const doc = JSON.parse(
+      fs.readFileSync(path.join(pkgRoot, ".bkit/shared/.claude/settings.json"), "utf-8"),
+    ) as { permissions: { ask: string[] } };
+    expect(doc.permissions.ask).not.toContain("Bash(curl:*)");
+    expect(doc.permissions.ask).not.toContain("Bash(wget:*)");
+    expect(doc.permissions.ask.filter((entry) => entry.startsWith("Bash("))).toEqual([]);
+    expect(doc.permissions.ask).toContain("Read(./.bkit/.env)");
+  });
 });

@@ -1,42 +1,125 @@
-// --- Shell tiers: identical in the Cursor, Codex and Google Antigravity guardrails hooks
-// (bkit renders them from one source). Each host maps a tier to its own output shape and
-// wording. Needs `shellCommands` and `usesFetch` from `guardrails-shell.js`, and
-// `parseGit` and `denyRule` from `guardrails-deny.js`, above it.
+// --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
+// source). Each host maps a tier to its own output shape and wording. Needs `shellCommands`
+// from `guardrails-cmd.js` (plus optional `usesFetch` / `shellEditTargets` from
+// `guardrails-shell.js`), and `parseGit` and `denyRule` from `guardrails-deny.js`, above it.
 
 /** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
 const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
 
-/** What makes a parsed git invocation ask-tier, else null. */
-function gitAskRule(g) {
-  if (g.long.has("--no-verify") || (g.sub === "commit" && g.short.has("n"))) {
-    return "--no-verify (skips git hooks)";
-  }
-  switch (g.sub) {
-    case "reset":
-      return g.long.has("--hard") ? "git reset --hard" : "git reset";
-    case "clean":
-      return g.short.has("n") || g.long.has("--dry-run") ? null : "git clean";
-    case "checkout":
-      return g.args.some((p) => WHOLE_TREE_PATH.test(p)) ? "git checkout of the whole tree" : null;
-    case "restore": {
-      const staged = g.long.has("--staged") || g.short.has("S");
-      const worktree = g.long.has("--worktree") || g.short.has("W");
-      return g.args.some((p) => WHOLE_TREE_PATH.test(p)) && (!staged || worktree)
-        ? "git restore of the whole tree"
-        : null;
-    }
-    case "stash":
-      return "git stash";
-    case "push":
-      return "git push";
-    case "rebase":
-      return g.short.has("i") || g.long.has("--interactive") ? "git rebase -i" : null;
-    case "filter-branch":
-      return "git filter-branch";
-    default:
-      return null;
-  }
-}
+/**
+ * Declarative ask-tier rule table shared by runtime `askRule` and install-time
+ * `.bkit/core/engine/install/shell-permissions.ts`.
+ */
+const SHELL_ASK_TABLE = [
+  {
+    id: "no-verify",
+    kind: "git-no-verify",
+    longFlag: "--no-verify",
+    commitSub: "commit",
+    commitShortFlag: "n",
+    what: "--no-verify (skips git hooks)",
+  },
+  {
+    id: "git-reset",
+    kind: "git-sub",
+    sub: "reset",
+    globalOpts: true,
+    hardFlag: "--hard",
+    what: "git reset",
+    hardWhat: "git reset --hard",
+  },
+  {
+    id: "git-clean",
+    kind: "git-clean",
+    sub: "clean",
+    forceShort: "f",
+    dryRunShort: "n",
+    dryRunLong: "--dry-run",
+    commonClusters: ["-fd", "-fdx"],
+    what: "git clean",
+  },
+  {
+    id: "git-checkout-tree",
+    kind: "git-tree",
+    sub: "checkout",
+    canonical: "-- .",
+    what: "git checkout of the whole tree",
+  },
+  {
+    id: "git-restore-tree",
+    kind: "git-tree",
+    sub: "restore",
+    canonical: ".",
+    stagedLong: "--staged",
+    stagedShort: "S",
+    worktreeLong: "--worktree",
+    worktreeShort: "W",
+    what: "git restore of the whole tree",
+  },
+  {
+    id: "git-stash",
+    kind: "git-sub",
+    sub: "stash",
+    globalOpts: true,
+    subcommands: ["drop", "clear"],
+    what: "git stash",
+  },
+  {
+    id: "git-push",
+    kind: "git-sub",
+    sub: "push",
+    globalOpts: true,
+    what: "git push",
+  },
+  {
+    id: "git-rebase-interactive",
+    kind: "git-rebase",
+    sub: "rebase",
+    shortFlag: "i",
+    longFlag: "--interactive",
+    what: "git rebase -i",
+  },
+  {
+    id: "git-filter-branch",
+    kind: "git-sub",
+    sub: "filter-branch",
+    colonOnly: true,
+    what: "git filter-branch",
+  },
+  {
+    id: "privileged",
+    kind: "priv",
+    programs: ["sudo", "doas"],
+  },
+  {
+    id: "brew-install",
+    kind: "program-ops",
+    programs: ["brew"],
+    operand: "install",
+    what: "brew install",
+  },
+  {
+    id: "package-publish",
+    kind: "program-ops",
+    programs: ["pnpm", "npm", "bun"],
+    operand: "publish",
+    what: "package publish",
+  },
+  {
+    id: "gh-destructive",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["repo delete", "pr close", "release delete"],
+  },
+  {
+    id: "tests-jump",
+    kind: "tests-jump",
+    programs: ["bkit"],
+    cliScripts: ["cli.js", "cli.ts"],
+    subwords: ["tests", "jump"],
+    what: "bkit tests jump",
+  },
+];
 
 /** The basename of a word that names a program (`/usr/bin/sudo` -> `sudo`). */
 function programName(word) {
@@ -45,12 +128,13 @@ function programName(word) {
 
 /** Whether a parsed command runs `bkit tests jump` (also `pnpm bkit ...`, `node dist/cli.js ...`). */
 function isTestsJump(words) {
-  return words.some(
-    (w, i) =>
-      (programName(w) === "bkit" || /^cli\.[jt]s$/.test(programName(w))) &&
-      words[i + 1] === "tests" &&
-      words[i + 2] === "jump",
-  );
+  const rule = SHELL_ASK_TABLE.find((r) => r.kind === "tests-jump");
+  if (!rule) return false;
+  return words.some((w, i) => {
+    const base = programName(w);
+    const matchesHead = rule.programs.includes(base) || rule.cliScripts.includes(base);
+    return matchesHead && rule.subwords.every((sw, offset) => words[i + 1 + offset] === sw);
+  });
 }
 
 /** Whether any parsed command runs `bkit tests jump`. */
@@ -58,19 +142,59 @@ function testsJump(cmds) {
   return cmds.some((c) => isTestsJump(c.words));
 }
 
-/** Ask tier, non-git: what makes one parsed command destructive or privileged, else null. */
+/** What makes a parsed git invocation ask-tier per `SHELL_ASK_TABLE`, else null. */
+function gitAskRule(g) {
+  for (const rule of SHELL_ASK_TABLE) {
+    if (rule.kind === "git-no-verify") {
+      if (
+        g.long.has(rule.longFlag) ||
+        (g.sub === rule.commitSub && g.short.has(rule.commitShortFlag))
+      ) {
+        return rule.what;
+      }
+      continue;
+    }
+    if (rule.sub !== g.sub) continue;
+    if (rule.kind === "git-sub") {
+      return rule.hardFlag && g.long.has(rule.hardFlag) ? rule.hardWhat : rule.what;
+    }
+    if (rule.kind === "git-clean") {
+      return g.short.has(rule.dryRunShort) || g.long.has(rule.dryRunLong) ? null : rule.what;
+    }
+    if (rule.kind === "git-tree") {
+      if (!g.args.some((p) => WHOLE_TREE_PATH.test(p))) return null;
+      if (rule.stagedLong) {
+        const staged = g.long.has(rule.stagedLong) || g.short.has(rule.stagedShort);
+        const worktree = g.long.has(rule.worktreeLong) || g.short.has(rule.worktreeShort);
+        return !staged || worktree ? rule.what : null;
+      }
+      return rule.what;
+    }
+    if (rule.kind === "git-rebase") {
+      return g.short.has(rule.shortFlag) || g.long.has(rule.longFlag) ? rule.what : null;
+    }
+  }
+  return null;
+}
+
+/** Ask tier, non-git: what makes one parsed command destructive or privileged per `SHELL_ASK_TABLE`, else null. */
 function shellAskRule(c) {
-  for (const priv of ["sudo", "doas"]) {
-    if (c.program === priv || c.prefix.some((w) => programName(w) === priv)) return priv;
+  const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
+  for (const rule of SHELL_ASK_TABLE) {
+    if (rule.kind === "priv") {
+      for (const priv of rule.programs) {
+        if (c.program === priv || c.prefix.some((w) => programName(w) === priv)) return priv;
+      }
+    } else if (rule.kind === "program-ops") {
+      if (rule.programs.includes(c.program) && ops[0] === rule.operand) return rule.what;
+    } else if (rule.kind === "gh-ops" && c.program === rule.program) {
+      const sub = `${ops[0] || ""} ${ops[1] || ""}`;
+      if (rule.subcommands.includes(sub)) return `${rule.program} ${sub}`;
+    } else if (rule.kind === "tests-jump" && isTestsJump(c.words)) {
+      return rule.what;
+    }
   }
-  const ops = operands(c.words.slice(1));
-  if (c.program === "brew" && ops[0] === "install") return "brew install";
-  if (["pnpm", "npm", "bun"].includes(c.program) && ops[0] === "publish") return "package publish";
-  if (c.program === "gh") {
-    const sub = `${ops[0] || ""} ${ops[1] || ""}`;
-    if (sub === "repo delete" || sub === "pr close" || sub === "release delete") return `gh ${sub}`;
-  }
-  return isTestsJump(c.words) ? "bkit tests jump" : null;
+  return null;
 }
 
 /** What makes one of the parsed commands ask-tier, else null. */
@@ -177,6 +301,27 @@ const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25
 );
 const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
 
+/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
+function globClassSource(raw) {
+  const negated = raw.startsWith("!") || raw.startsWith("^");
+  const body = negated ? raw.slice(1) : raw;
+  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
+  if (!body) return "\\[" + esc(raw) + "\\]";
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body[i];
+      const hi = body[i + 2];
+      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
+      i += 2;
+    } else {
+      out += esc(body[i]);
+    }
+  }
+  if (!out) return negated ? "." : "(?!.)";
+  return `[${negated ? "^" : ""}${out}]`;
+}
+
 /** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
 function globSource(glob) {
   let re = "";
@@ -185,7 +330,7 @@ function globSource(glob) {
     const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
     if (ch === "*") re += ".*";
     else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += "[" + glob.slice(i + 1, close).replace(/^!/, "^") + "]";
+    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
     else if (ch === "{" && close > 0) {
       re +=
         "(?:" +
@@ -210,7 +355,13 @@ function mayNameKeyFile(word) {
   const p = String(word || "").replace(/\\/g, "/");
   if (PRIVATE_KEY_RE.test(p)) return true;
   if (!/[*?[{]/.test(p)) return false;
-  const base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
+  let base = null;
+  try {
+    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
+  } catch {
+    base = null;
+  }
+  if (!base) return false;
   if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
   return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
 }
@@ -335,10 +486,10 @@ function classifyShell(c, host, ctx) {
       fix: "Every bkit tests jump needs the human's approval and Codex cannot ask. Ask the human to run it in their own terminal.",
     };
   }
-  // Codex cannot prompt, so a command that exposes a private key's content (prints it or
-  // sends it off the machine) is denied there whatever tier would win; a command that uses,
-  // writes or only names a key file keeps the advisory.
-  const keyRead = host === "codex" ? privateKeyContentRead(cmds) : null;
+  // Codex and OpenCode cannot prompt, so a command that exposes a private key's content
+  // (prints it or sends it off the machine) is denied there whatever tier would win; a
+  // command that uses, writes or only names a key file keeps the advisory or hold.
+  const keyRead = host === "codex" || host === "opencode" ? privateKeyContentRead(cmds) : null;
   if (keyRead) {
     return {
       tier: "deny",
@@ -350,6 +501,14 @@ function classifyShell(c, host, ctx) {
   if (what) return { tier: "ask", what };
   const secret = shellSecretRead(cmds);
   if (secret) return { tier: "secret", path: secret };
+  // A limit hit means the rest of the command went unread: hold it rather than pass it.
+  if (st.limit) {
+    return {
+      tier: "ask",
+      what: `a command whose analysis hit a limit (${st.limit}), so it could hide a guarded command`,
+    };
+  }
+  if (typeof usesFetch !== "function" || typeof shellEditTargets !== "function") return null;
   const offList = usesFetch(cmds) && !curlWgetHostAllowed(cmds, ctx.dirs);
   const edits = shellEditTargets(cmds, st);
   const found = hasEditEvidence(edits);

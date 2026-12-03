@@ -1,11 +1,56 @@
 // --- Shell deny tier: identical in every host's guardrails hook (bkit renders it from one
-// source). Reads the parsed commands `shellCommands` (`guardrails-shell.js`) returns, and
+// source). Reads the parsed commands `shellCommands` (`guardrails-cmd.js`) returns, and
 // splits their words with `operands` from the same file.
 //
 // git commands are classified by their parsed words — subcommand, flag set (any order,
 // short clusters such as `-fdx` expanded), positionals, `+refspec` — never by a literal
 // prefix, so `git reset -q --hard` and `git push origin +dev` land in the same tier as
 // `git reset --hard` and `git push --force`.
+
+/**
+ * Declarative deny-tier rule table shared by runtime `denyRule` and install-time
+ * `.bkit/core/engine/install/shell-permissions.ts`.
+ */
+function shellDenyTable() {
+  return [
+    {
+      id: "force-push",
+      kind: "git",
+      sub: "push",
+      longFlags: ["--force"],
+      shortFlags: ["f"],
+      clusterPrefixes: ["u", "v", "q", "n", "d", "4", "6"],
+      refspecPrefix: "+",
+      leaseFlag: "--force-with-lease",
+      what: "git force-push",
+      fix: "NEVER force-push (--force, -f or a +refspec). Use a normal push, or --force-with-lease only when the user explicitly asks for it on a personal branch.",
+    },
+    {
+      id: "root-delete",
+      kind: "rm-root",
+      program: "rm",
+      shortAll: [["r", "R"], ["f"]],
+      longAll: [["--recursive"], ["--force"]],
+      flagClusters: ["-rf", "-fr"],
+      rootGlobs: ["/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*"],
+      what: "recursive delete of a filesystem root",
+      fix: "NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.",
+    },
+    {
+      id: "root-chmod",
+      kind: "chmod-root",
+      program: "chmod",
+      shortFlags: ["R"],
+      longFlags: ["--recursive"],
+      sampleMode: "777",
+      rootPath: "/",
+      what: "world-writable chmod -R on the filesystem root",
+      fix: "NEVER make the filesystem root world-writable.",
+    },
+  ];
+}
+
+const SHELL_DENY_TABLE = shellDenyTable();
 
 /** git global options that take the next word as their value (`git -C dir push`). */
 const GIT_GLOBAL_VALUE_OPTS = new Set([
@@ -89,15 +134,18 @@ function parseGit(words) {
   return { sub, long, short, args };
 }
 
-/** `{ what, fix }` when a parsed command's words force-push with git, else null. */
+/** `{ what, fix }` when a parsed command's words match a git rule in `SHELL_DENY_TABLE`, else null. */
 function gitDenyRule(words) {
   const g = parseGit(words);
-  if (!g || g.sub !== "push") return null;
-  if (g.long.has("--force") || g.short.has("f") || g.args.some((a) => a.startsWith("+"))) {
-    return {
-      what: "git force-push",
-      fix: "NEVER force-push (--force, -f or a +refspec). Use a normal push, or --force-with-lease only when the user explicitly asks for it on a personal branch.",
-    };
+  if (!g) return null;
+  for (const rule of SHELL_DENY_TABLE) {
+    if (rule.kind !== "git" || g.sub !== rule.sub) continue;
+    const hasLong = rule.longFlags.some((f) => g.long.has(f));
+    const hasShort = rule.shortFlags.some((f) => g.short.has(f));
+    const hasRefspec = rule.refspecPrefix && g.args.some((a) => a.startsWith(rule.refspecPrefix));
+    if (hasLong || hasShort || hasRefspec) {
+      return { what: rule.what, fix: rule.fix };
+    }
   }
   return null;
 }
@@ -130,38 +178,39 @@ function optionsAndOperands(words) {
 }
 
 /**
- * Deny tier — matches Claude's settings.json deny rows and OpenCode's bash deny map.
- * `cmds` are the parsed commands (`shellCommands`). `{ what, fix }` for a blocked
- * command, else null.
+ * Deny tier — driven by `SHELL_DENY_TABLE` (which also generates Claude's settings.json deny
+ * rows and OpenCode's bash deny map). `cmds` are the parsed commands (`shellCommands`).
+ * `{ what, fix }` for a blocked command, else null.
  */
 function denyRule(cmds) {
   for (const c of cmds) {
     const denied = gitDenyRule(c.words);
     if (denied) return denied;
-    const { short, long, operands } = optionsAndOperands(c.words);
-    // rm with both -r and -f (-rf, -fr, -Rf, -r -f, --recursive --force) on /, ~ or $HOME
-    // itself. A path below them (~/projects/x) is not matched.
-    if (
-      c.program === "rm" &&
-      (short.has("r") || short.has("R") || long.has("--recursive")) &&
-      (short.has("f") || long.has("--force")) &&
-      operands.some((o) => ROOT_OPERAND.test(o))
-    ) {
-      return {
-        what: "recursive delete of a filesystem root",
-        fix: "NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.",
-      };
-    }
-    if (
-      c.program === "chmod" &&
-      (short.has("R") || long.has("--recursive")) &&
-      worldWritable(operands[0] || "") &&
-      operands.slice(1).some((o) => SYSTEM_ROOT.test(o))
-    ) {
-      return {
-        what: "world-writable chmod -R on the filesystem root",
-        fix: "NEVER make the filesystem root world-writable.",
-      };
+    const { short, long, operands: ops } = optionsAndOperands(c.words);
+    for (const rule of SHELL_DENY_TABLE) {
+      // rm with both -r and -f (-rf, -fr, -Rf, -r -f, --recursive --force) on /, ~ or $HOME
+      // itself. A path below them (~/projects/x) is not matched.
+      if (
+        rule.kind === "rm-root" &&
+        c.program === rule.program &&
+        rule.shortAll.every(
+          (group, idx) =>
+            group.some((ch) => short.has(ch)) || rule.longAll[idx].some((lf) => long.has(lf)),
+        ) &&
+        ops.some((o) => ROOT_OPERAND.test(o))
+      ) {
+        return { what: rule.what, fix: rule.fix };
+      }
+      if (
+        rule.kind === "chmod-root" &&
+        c.program === rule.program &&
+        (rule.shortFlags.some((ch) => short.has(ch)) ||
+          rule.longFlags.some((lf) => long.has(lf))) &&
+        worldWritable(ops[0] || "") &&
+        ops.slice(1).some((o) => SYSTEM_ROOT.test(o))
+      ) {
+        return { what: rule.what, fix: rule.fix };
+      }
     }
   }
   return null;

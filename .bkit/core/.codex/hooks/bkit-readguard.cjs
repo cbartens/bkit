@@ -37,6 +37,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+// {{BKIT_PART shell-lex.js}}
+
 // {{BKIT_PART readguard-engine.js}}
 
 // {{BKIT_PART readguard-payload.js}}

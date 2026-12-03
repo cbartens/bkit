@@ -14,7 +14,7 @@ import {
 import { listFilesRecursive, remapTemplateDest } from "../template-copies";
 import { getBkitDocsRoot, getTemplatesRoot } from "../../shared/package-roots";
 import { runCoreModule } from "./core";
-import { renderOpencodeJson } from "./opencode";
+import { renderOpencodeJson, runOpencodeModule } from "./opencode";
 import { dispatchModules, listRenderedOutputs, type ModuleContext } from "./index";
 import { BKIT_GATE_SCRIPTS, ISSUE_TRACKERS } from "../manifest";
 import { readBkitVersion, writeBkitVersion } from "../version-file";
@@ -25,7 +25,7 @@ import {
   resolveNetworkAllowlist,
 } from "../cloud-env";
 import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-allowlist";
-import { enrichClaudeSettingsAllows } from "./claude";
+import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -598,6 +598,31 @@ describe("permissions-parity", () => {
   // `.bkit/allowlist.json` install writes (shipped hosts only — no allowed-domains).
   fs.mkdirSync(path.join(GENERATED, ".git"));
   writeNetworkAllowlist(GENERATED, false, makeWriteSet(), "[test]");
+  const RENDERED_CLAUDE_SETTINGS = path.join(GENERATED, ".claude", "settings.json");
+  const RENDERED_OPENCODE_JSON = path.join(GENERATED, ".opencode", "opencode.json");
+  {
+    fs.writeFileSync(
+      path.join(GENERATED, "package.json"),
+      JSON.stringify({ name: "perm-parity", packageManager: "pnpm@10.4.1" }),
+      "utf-8",
+    );
+    const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+    const prevCwd = process.cwd();
+    try {
+      process.chdir(GENERATED);
+      const ctx = makeCtx({
+        modelLookup: parseModelLookup(promptsMd),
+        opencodeModelLookup: buildOpencodeModelLookup(promptsMd, "openrouter"),
+        effortMap: parseEffortMap(promptsMd),
+        opencodeProvider: "openrouter",
+        issueTracker: "github",
+      });
+      runClaudeModule(ctx);
+      runOpencodeModule(ctx);
+    } finally {
+      process.chdir(prevCwd);
+    }
+  }
 
   type Verdict = "deny" | "ask" | "allow";
 
@@ -768,7 +793,7 @@ describe("permissions-parity", () => {
   // ---------------------------------------------------------------------------
 
   function claudePermissions(): { deny: string[]; ask: string[]; allow: string[] } {
-    const p = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, "utf-8")).permissions;
+    const p = JSON.parse(fs.readFileSync(RENDERED_CLAUDE_SETTINGS, "utf-8")).permissions;
     return { deny: p.deny ?? [], ask: p.ask ?? [], allow: p.allow ?? [] };
   }
 
@@ -807,7 +832,7 @@ describe("permissions-parity", () => {
 
   /** opencode's map is glob-keyed and LAST match wins. */
   function opencodeVerdict(section: "bash" | "read", subject: string): Verdict {
-    const perm = JSON.parse(fs.readFileSync(OPENCODE_JSON, "utf-8")).permission;
+    const perm = JSON.parse(fs.readFileSync(RENDERED_OPENCODE_JSON, "utf-8")).permission;
     const table = perm[section] as Record<string, Verdict>;
     let verdict: Verdict = "allow";
     for (const [glob, v] of Object.entries(table)) {
@@ -815,6 +840,43 @@ describe("permissions-parity", () => {
     }
     return verdict;
   }
+
+  function sharedClaudeBashEntries(): string[] {
+    const raw = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, "utf-8")) as {
+      permissions: { deny?: string[]; ask?: string[] };
+    };
+    return [...(raw.permissions.deny ?? []), ...(raw.permissions.ask ?? [])].filter((entry) =>
+      entry.startsWith("Bash("),
+    );
+  }
+
+  function sharedOpencodeBashKeys(): string[] {
+    const raw = JSON.parse(fs.readFileSync(OPENCODE_JSON, "utf-8")) as {
+      permission: { bash: Record<string, Verdict> };
+    };
+    return Object.keys(raw.permission.bash);
+  }
+
+  function renderedShellGateMismatches(): string[] {
+    const mismatches: string[] = [];
+    for (const g of SHELL_GATES) {
+      const claudeV = claudeShellVerdict(g.cmd);
+      if (claudeV !== g.expect) {
+        mismatches.push(`claude ${g.cmd}: expected ${g.expect}, got ${claudeV}`);
+      }
+      const opencodeV = opencodeVerdict("bash", g.cmd);
+      if (opencodeV !== g.expect) {
+        mismatches.push(`opencode ${g.cmd}: expected ${g.expect}, got ${opencodeV}`);
+      }
+    }
+    return mismatches;
+  }
+
+  it("permissions-parity", () => {
+    expect(sharedClaudeBashEntries()).toEqual([]);
+    expect(sharedOpencodeBashKeys()).toEqual(["*", "curl *", "wget *"]);
+    expect(renderedShellGateMismatches()).toEqual([]);
+  });
 
   function cursorVerdict(payload: unknown): Verdict {
     // Run inside GENERATED: the hook finds `.bkit/allowlist.json` by walking up from the
@@ -1642,7 +1704,12 @@ describe("permissions-parity", () => {
     it("the shipped Claude settings seed no host grants of its own", () => {
       // Grants arrive only via enrichClaudeSettingsAllows, which records what it wrote so it can
       // later prune it.
-      const webFetch = claudePermissions().allow.filter((a) => a.startsWith("WebFetch(domain:"));
+      const shippedAllow = (
+        JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, "utf-8")) as {
+          permissions: { allow: string[] };
+        }
+      ).permissions.allow;
+      const webFetch = shippedAllow.filter((a) => a.startsWith("WebFetch(domain:"));
       expect(webFetch).toEqual([]);
     });
 

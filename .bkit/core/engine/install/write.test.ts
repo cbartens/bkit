@@ -541,7 +541,7 @@ describe("writeTier2 — retired Claude Code guardrails driver (docs/migrations.
   const SRC = path.resolve(__dirname, "../../.claude/hooks/bkit-guardrails.cjs");
   const OLD_EMIT = 'emit({ hookEventName: "PreToolUse", additionalContext: result.context });';
   const DENY_EMIT =
-    'emit(result.verdict === "deny" ? { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } : { hookEventName: "PreToolUse", additionalContext: result.context });';
+    'emit(result.verdict === "deny" || result.verdict === "ask" ? { hookEventName: "PreToolUse", permissionDecision: result.verdict, permissionDecisionReason: result.reason } : { hookEventName: "PreToolUse", additionalContext: result.context });';
 
   function seed(edit?: (old: string) => string): string {
     const dst = path.join(tmpDir, ".claude", "hooks", "bkit-guardrails.cjs");
@@ -616,6 +616,125 @@ describe("writeTier2 — retired Claude Code guardrails driver (docs/migrations.
       const hash = createHash("sha256").update(driver!).digest("hex");
       expect(hashes, consumerPath).not.toContain(hash);
     }
+  });
+
+  it("replaces an unedited v6.2.0 Claude guardrails driver and warns when an edited driver drops ask verdicts", () => {
+    const v620Hash = "e53df0b2169709f9598e32bf669285565fa1b0d972f5e9f0872360261ecc4a2c";
+    const v620Driver =
+      "#!/usr/bin/env node\n" +
+      "// bkit-guardrails.cjs — bkit shell deny tier and advisories (Claude Code).\n" +
+      "//\n" +
+      "// Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`: bkit\n" +
+      "// generates the same shell parser and deny tier into all of them at install (bkit's\n" +
+      "// `core/hooks/guardrails-shell.js` and `guardrails-deny.js`). Wired from\n" +
+      "// `.claude/settings.json` → PreToolUse, matcher `Bash`.\n" +
+      "//\n" +
+      "// SCOPE — the shell checks a command-PREFIX permission table cannot express:\n" +
+      "//\n" +
+      "//   1. DENY TIER. A git force push, `rm -rf` of a filesystem root and `chmod -R 777 /`\n" +
+      "//      are refused, read through wrappers (`env -u FOO`, `timeout 30`) that a prefix\n" +
+      "//      pattern cannot see past, and not refused when they only appear inside quotes.\n" +
+      "//   2. URL HOSTS. `Bash(curl:*)` matches a prefix, never a URL host. This hook flags a\n" +
+      "//      curl / wget whose URL host is off the network allowlist.\n" +
+      "//   3. SHELL-AS-EDIT-CHANNEL. `sed -i` and redirection into a source file bypass every\n" +
+      "//      pre-edit gate (GateGuard only sees Edit/Write/MultiEdit). Detection parses the\n" +
+      "//      target path.\n" +
+      "//\n" +
+      '// REFUSES THE DENY TIER ONLY — it prints `permissionDecision: "deny"` and exits 0 (the\n' +
+      "// `.claude/settings.json` registration ends in `|| true`, which swallows a non-zero exit).\n" +
+      "// It NEVER asks: the URL-host and edit checks are `additionalContext` advice.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+      '//   - DENY IS REAL: the deny tier returns `{ verdict: "deny" }` and the driver blocks.\n' +
+      "//   - PURE ENGINE: everything between the markers is a decision engine only — no stdin\n" +
+      "//     read, no stdout write. Add your own gates in the driver below the block.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+      "// `bkit install` / `bkit upgrade`.\n" +
+      "\n" +
+      '"use strict";\n' +
+      "\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "// --- Driver (yours to extend) ----------------------------------------------\n" +
+      "//\n" +
+      "// Fold in your own checks here: call bkitGuardrails(payload), combine with your own\n" +
+      "// result, and call emit() exactly once. Keep the single-emit rule — two writers on one\n" +
+      "// stdout produce an unparseable blob and Claude Code ignores the whole thing.\n" +
+      "\n" +
+      "function emit(payload) {\n" +
+      "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+      "}\n" +
+      "\n" +
+      "try {\n" +
+      '  const raw = fs.readFileSync(0, "utf-8");\n' +
+      "  if (raw.trim()) {\n" +
+      "    const result = bkitGuardrails(JSON.parse(raw));\n" +
+      "    if (result) {\n" +
+      "      emit(\n" +
+      '        result.verdict === "deny"\n' +
+      "          ? {\n" +
+      '              hookEventName: "PreToolUse",\n' +
+      '              permissionDecision: "deny",\n' +
+      "              permissionDecisionReason: result.reason,\n" +
+      "            }\n" +
+      '          : { hookEventName: "PreToolUse", additionalContext: result.context },\n' +
+      "      );\n" +
+      "    }\n" +
+      "  }\n" +
+      "} catch {\n" +
+      "  process.exitCode = 0; // fail open — never block, never error out\n" +
+      "}\n";
+
+    function seedV620(root: string, driver: string): string {
+      const dst = path.join(root, ".claude", "hooks", "bkit-guardrails.cjs");
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(
+        dst,
+        driver.replace("\n// bkit:end\n", "\n// bkit:start\n// old v6.2.0 block\n// bkit:end\n"),
+        "utf-8",
+      );
+      return dst;
+    }
+
+    const uneditedDst = seedV620(path.join(tmpDir, "unedited-v620"), v620Driver);
+    expect(
+      createHash("sha256")
+        .update(outsideBlock(fs.readFileSync(uneditedDst, "utf-8")))
+        .digest("hex"),
+    ).toBe(v620Hash);
+    expect(RETIRED_DRIVER_HASHES[".claude/hooks/bkit-guardrails.cjs"]).toContain(v620Hash);
+
+    const uneditedRun = runWithWarnings(uneditedDst);
+    const replacedDriver = outsideBlock(fs.readFileSync(uneditedDst, "utf-8"));
+    expect(uneditedRun.ws.writes).toEqual([{ path: uneditedDst, action: "write" }]);
+    expect(uneditedRun.warned).toBe("");
+    expect(replacedDriver).toContain('"ask"');
+    expect(replacedDriver).toContain("permissionDecisionReason: result.reason");
+    expect(runWithWarnings(uneditedDst).ws.writes).toEqual([]);
+
+    const editedDriver = `${v620Driver}// consumer's own v6.2.0 line\n`;
+    const editedDst = seedV620(path.join(tmpDir, "edited-v620"), editedDriver);
+    const editedRun = runWithWarnings(editedDst);
+    expect(outsideBlock(fs.readFileSync(editedDst, "utf-8"))).toBe(editedDriver);
+    expect(editedRun.ws.writes).toEqual([{ path: editedDst, action: "update" }]);
+    expect(editedRun.warned).toContain(".claude/hooks/bkit-guardrails.cjs");
+    expect(editedRun.warned).toContain("ask");
+    expect(editedRun.warned).toContain("permissionDecision");
+
+    const askCapableDriver =
+      v620Driver
+        .replace(
+          'result.verdict === "deny"',
+          'result.verdict === "deny" || result.verdict === "ask"',
+        )
+        .replace('permissionDecision: "deny"', "permissionDecision: result.verdict") +
+      "// consumer's own ask-capable line\n";
+    const askCapableDst = seedV620(path.join(tmpDir, "edited-ask-capable"), askCapableDriver);
+    const askCapableRun = runWithWarnings(askCapableDst);
+    expect(outsideBlock(fs.readFileSync(askCapableDst, "utf-8"))).toBe(askCapableDriver);
+    expect(askCapableRun.warned).toBe("");
   });
 });
 
@@ -1357,6 +1476,7 @@ describe("retired settings entries — find and prune", () => {
     expect(text).toContain(RETIRED_LINEAR);
     expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(12);
     expect(text).toContain("Bash(git push --force-with-lease:*)");
+    expect(text).not.toContain("Bash(rm -rf ~/*)");
   });
 
   it("removes the retired force-with-lease allow row and keeps the person's entries", () => {
@@ -1380,12 +1500,15 @@ describe("retired settings entries — find and prune", () => {
 
   it("removes a retired entry and keeps the person's entries beside it", () => {
     const doc = {
-      permissions: { allow: ["Bash(*)", RETIRED_LINEAR, "mcp__mine__*"], deny: ["Bash(rm -rf ~)"] },
+      permissions: {
+        allow: ["Bash(*)", RETIRED_LINEAR, "mcp__mine__*"],
+        deny: ["Bash(rm -rf ~*)"],
+      },
       env: { A: "1" },
     };
     const out = pruneRetiredSettingsEntries(".claude/settings.json", doc as JsonValue);
     expect(allowOf(out)).toEqual(["Bash(*)", "mcp__mine__*"]);
-    expect((out as typeof doc).permissions.deny).toEqual(["Bash(rm -rf ~)"]);
+    expect((out as typeof doc).permissions.deny).toEqual(["Bash(rm -rf ~*)"]);
     expect((out as typeof doc).env).toEqual({ A: "1" });
   });
 
@@ -2279,6 +2402,215 @@ describe("mergeManagedJson", () => {
     ]);
     expect(after.hooks.PostToolUse).toEqual(postAuditGuardrails);
     expect(after.hooks.Stop).toEqual(stopAuditGuardrails);
+  });
+});
+
+describe("pruneRetiredSettingsEntries — retired shell permission rows", () => {
+  it("prunes retired bkit-shipped shell rows from .claude/settings.json while keeping consumer rules", () => {
+    const lease = "Bash(git push --force-with-lease:*)";
+    const doc = {
+      permissions: {
+        allow: ["Bash(*)", lease],
+        deny: ["Bash(rm -rf ~/*)", "Bash(my-custom-tool *)", "Read(./**/*.pem)"],
+        ask: ["Bash(my-custom-ask *)"],
+      },
+    };
+    const pruned = pruneRetiredSettingsEntries(".claude/settings.json", doc) as {
+      permissions: { allow: string[]; deny: string[]; ask: string[] };
+    };
+    expect(pruned.permissions.allow).toEqual(["Bash(*)"]);
+    expect(pruned.permissions.deny).toContain("Bash(rm -rf ~/*)");
+    expect(pruned.permissions.deny).toContain("Bash(my-custom-tool *)");
+    expect(pruned.permissions.deny).toContain("Read(./**/*.pem)");
+    expect(pruned.permissions.ask).toEqual(["Bash(my-custom-ask *)"]);
+
+    const src = path.join(tmpDir, "template-settings.json");
+    const dst = path.join(tmpDir, ".claude", "settings.json");
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(
+      src,
+      JSON.stringify(
+        {
+          permissions: {
+            allow: ["Bash(*)"],
+            deny: ["Read(./**/*.pem)"],
+            ask: [],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    fs.writeFileSync(dst, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+
+    const ws = makeWriteSet();
+    writeTier2JsonContained(src, dst, false, ws);
+    const onDisk = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+      permissions: { allow: string[]; deny: string[]; ask: string[] };
+    };
+    expect(onDisk.permissions.allow).not.toContain(lease);
+    expect(onDisk.permissions.deny).toContain("Bash(rm -rf ~/*)");
+    expect(onDisk.permissions.deny).toContain("Bash(my-custom-tool *)");
+    expect(onDisk.permissions.ask).toEqual(["Bash(my-custom-ask *)"]);
+  });
+});
+
+describe("writeTier2 — retired OpenCode guardrails driver (docs/migrations.md)", () => {
+  const SRC = path.resolve(__dirname, "../../.opencode/plugin/bkit-guardrails.js");
+
+  function outsideBlock(content: string): string {
+    return driverText(content, "slash-comment") ?? "";
+  }
+
+  function runWithWarnings(dst: string): { warned: string; ws: WriteSet } {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ws = makeWriteSet();
+    writeTier2(SRC, dst, TOKENS, "slash-comment", false, ws);
+    const warned = warn.mock.calls.flat().join("\n");
+    warn.mockRestore();
+    return { warned, ws };
+  }
+
+  it("replaces an unedited v6.2.0 OpenCode guardrails driver and warns when an edited driver drops sessionID", () => {
+    const v620Hash = "1ce76d35288a8827d609c7bdcdf3bf1b7dfdcad5cade7ea7fd9f7bfbf53c6601";
+    const v620Driver =
+      "// bkit-guardrails.js — bkit shell deny tier for opencode.\n" +
+      "//\n" +
+      "// Fires before every terminal command (`shell` in v2, `bash` before v2) and refuses the\n" +
+      "// commands the other hosts' guardrails hooks refuse: a git force push, `rm -rf` of a\n" +
+      "// filesystem root, `chmod -R 777 /`. The command is read by the same quote-aware parser\n" +
+      "// as every other host (bkit's `core/hooks/guardrails-shell.js` and `guardrails-deny.js`),\n" +
+      "// so a wrapper (`env -u FOO`, `timeout 30`, `nice -n 5`) does not hide the program, and a\n" +
+      "// quoted sentence that only names a dangerous command is not refused.\n" +
+      "//\n" +
+      "// SCOPE — the deny tier only. The ask, secret and fetch tiers stay with opencode's own\n" +
+      "// `permission.bash` map in `.opencode/opencode.json`.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - REFUSE BY THROWING: the before-execute hook is block-or-allow (return = allow,\n" +
+      "//     throw = block); the thrown message is the reason the model reads.\n" +
+      "//   - FAIL OPEN: every other error is swallowed and the command runs.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers below is bkit-managed and is overwritten on\n" +
+      "// every `bkit install` / `bkit upgrade`. It is a pure decision engine only — no client\n" +
+      "// calls, no throw — so it composes with your own checks in the exported plugin that\n" +
+      "// follows the managed block.\n" +
+      "\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "// Driver — the one export shape OpenCode 1.x and 2.0 both load.\n" +
+      "//\n" +
+      "//   - OpenCode 2.0 reads the default export's `id` and `setup()` and registers\n" +
+      '//     `ctx.tool.hook("execute.before", …)`. The event carries the tool name and arguments\n' +
+      "//     as `event.tool` / `event.input`.\n" +
+      "//   - OpenCode 1.18.29+ calls the default export's `server()` and uses the returned\n" +
+      '//     `"tool.execute.before"` hook, whose arguments are `(input, output)`, tool args on\n' +
+      "//     `output.args`.\n" +
+      "//\n" +
+      "// The file imports NOTHING from `@opencode/plugin`: that package only exists on 2.0, and\n" +
+      "// importing it would break the module load on 1.x.\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "\n" +
+      "/** Marks this plugin's own refusal, so fail-open swallows every other error. */\n" +
+      "class BkitGuardrailsDeny extends Error {}\n" +
+      "\n" +
+      "function isDenyThrow(err) {\n" +
+      "  return err instanceof BkitGuardrailsDeny;\n" +
+      "}\n" +
+      "\n" +
+      "/** Throws the refusal for a denied command; returns for every other command. */\n" +
+      "function refuseDenied(tool, args) {\n" +
+      "  const reason = bkitGuardrails(tool, args);\n" +
+      "  if (reason) throw new BkitGuardrailsDeny(reason);\n" +
+      "}\n" +
+      "\n" +
+      "/** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */\n" +
+      "async function bkitGuardrailsBeforeV1(hookInput, output) {\n" +
+      "  try {\n" +
+      "    refuseDenied(hookInput?.tool, output?.args);\n" +
+      "  } catch (err) {\n" +
+      "    if (isDenyThrow(err)) throw err;\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "/** OpenCode 2.0 before hook: one event, tool args on `event.input`. */\n" +
+      "async function bkitGuardrailsBeforeV2(event) {\n" +
+      "  try {\n" +
+      "    refuseDenied(event?.tool, event?.input);\n" +
+      "  } catch (err) {\n" +
+      "    if (isDenyThrow(err)) throw err;\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "const bkitGuardrailsPlugin = {\n" +
+      '  id: "bkit-guardrails",\n' +
+      "  async setup(ctx) {\n" +
+      '    await ctx.tool.hook("execute.before", bkitGuardrailsBeforeV2);\n' +
+      "  },\n" +
+      "  async server() {\n" +
+      '    return { "tool.execute.before": bkitGuardrailsBeforeV1 };\n' +
+      "  },\n" +
+      "};\n" +
+      "\n" +
+      "export default bkitGuardrailsPlugin;\n";
+
+    function seedV620(root: string, driver: string): string {
+      const dst = path.join(root, ".opencode", "plugin", "bkit-guardrails.js");
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(
+        dst,
+        driver.replace("\n// bkit:end\n", "\n// bkit:start\n// old v6.2.0 block\n// bkit:end\n"),
+        "utf-8",
+      );
+      return dst;
+    }
+
+    const uneditedDst = seedV620(path.join(tmpDir, "unedited-oc-v620"), v620Driver);
+    expect(
+      createHash("sha256")
+        .update(outsideBlock(fs.readFileSync(uneditedDst, "utf-8")))
+        .digest("hex"),
+    ).toBe(v620Hash);
+    expect(RETIRED_DRIVER_HASHES[".opencode/plugin/bkit-guardrails.js"]).toContain(v620Hash);
+
+    const uneditedRun = runWithWarnings(uneditedDst);
+    const replacedDriver = outsideBlock(fs.readFileSync(uneditedDst, "utf-8"));
+    expect(uneditedRun.ws.writes).toEqual([{ path: uneditedDst, action: "write" }]);
+    expect(uneditedRun.warned).toBe("");
+    expect(replacedDriver).toContain("sessionID");
+    expect(runWithWarnings(uneditedDst).ws.writes).toEqual([]);
+
+    const editedDriver = `${v620Driver}// consumer's own v6.2.0 line\n`;
+    const editedDst = seedV620(path.join(tmpDir, "edited-oc-v620"), editedDriver);
+    const editedRun = runWithWarnings(editedDst);
+    expect(outsideBlock(fs.readFileSync(editedDst, "utf-8"))).toBe(editedDriver);
+    expect(editedRun.ws.writes).toEqual([{ path: editedDst, action: "update" }]);
+    expect(editedRun.warned).toContain(".opencode/plugin/bkit-guardrails.js");
+    expect(editedRun.warned).toContain("sessionID");
+
+    const sessionCapableDriver =
+      v620Driver
+        .replace(
+          "function refuseDenied(tool, args) {\n  const reason = bkitGuardrails(tool, args);",
+          "function refuseDenied(tool, args, sessionID) {\n  const reason = bkitGuardrails(tool, args, sessionID);",
+        )
+        .replace(
+          "refuseDenied(hookInput?.tool, output?.args);",
+          "refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID);",
+        )
+        .replace(
+          "refuseDenied(event?.tool, event?.input);",
+          "refuseDenied(event?.tool, event?.input, event?.sessionID);",
+        ) + "// consumer's own sessionID-capable line\n";
+    const sessionCapableDst = seedV620(
+      path.join(tmpDir, "edited-oc-session-capable"),
+      sessionCapableDriver,
+    );
+    const sessionCapableRun = runWithWarnings(sessionCapableDst);
+    expect(outsideBlock(fs.readFileSync(sessionCapableDst, "utf-8"))).toBe(sessionCapableDriver);
+    expect(sessionCapableRun.warned).toBe("");
   });
 });
 

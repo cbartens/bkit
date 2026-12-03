@@ -41,6 +41,8 @@ import * as path from "node:path";
 const READ_TOOLS = new Set(["read"]);
 const SHELL_TOOLS = new Set(["shell", "bash"]);
 
+// {{BKIT_PART shell-lex.js}}
+
 // {{BKIT_PART readguard-engine.js}}
 
 // Pure: takes the tool name, its arguments and the session id; returns the note to

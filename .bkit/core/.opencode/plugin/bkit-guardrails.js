@@ -1,57 +1,81 @@
-// bkit-guardrails.js — bkit shell deny tier for opencode.
+// bkit-guardrails.js — bkit shell deny, ask and secret gates for opencode.
 //
-// Fires before every terminal command (`shell` in v2, `bash` before v2) and refuses the
-// commands the other hosts' guardrails hooks refuse: a git force push, `rm -rf` of a
-// filesystem root, `chmod -R 777 /`. The command is read by the same quote-aware parser
-// as every other host (bkit's `core/hooks/guardrails-shell.js` and `guardrails-deny.js`),
-// so a wrapper (`env -u FOO`, `timeout 30`, `nice -n 5`) does not hide the program, and a
-// quoted sentence that only names a dangerous command is not refused.
-//
-// SCOPE — the deny tier only. The ask, secret and fetch tiers stay with opencode's own
-// `permission.bash` map in `.opencode/opencode.json`.
+// Fires before every terminal command (`shell` in v2, `bash` before v2) and evaluates
+// `deny`, `ask` and `secret` tiers through `classifyShell` using the shared quote-aware
+// parser (`shell-lex.js`, `guardrails-cmd.js`, `guardrails-deny.js`, `guardrails-tiers.js`).
+// Deny-tier commands throw every time; ask-tier and secret-read commands hold once per
+// `(sessionID, workdir, command)` with the retry line so wrapped destructive or secret
+// commands stop on the first call and allow an intentional retry.
 //
 // CONTRACT — do not regress:
 //   - REFUSE BY THROWING: the before-execute hook is block-or-allow (return = allow,
 //     throw = block); the thrown message is the reason the model reads.
-//   - FAIL OPEN: every other error is swallowed and the command runs.
+//   - FAIL OPEN: every other runtime error is swallowed and the command runs.
 //
 // OWNERSHIP: everything between the markers below is bkit-managed and is overwritten on
-// every `bkit install` / `bkit upgrade`. It is a pure decision engine only — no client
-// calls, no throw — so it composes with your own checks in the exported plugin that
-// follows the managed block.
+// every `bkit install` / `bkit upgrade`. It is a decision engine with no client calls
+// or throws, so it composes with your own checks in the exported plugin below.
 
 // bkit:start
 
 // {{BKIT_MANAGED_MARKER}}
 
-import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 // opencode terminal tool names: `shell` in v2, `bash` before v2.
 const SHELL_TOOLS = new Set(["shell", "bash"]);
 
-// {{BKIT_PART gateguard-engine.js}}
+// {{BKIT_PART guardrails-advice.js}}
 
-// {{BKIT_PART guardrails-shell.js}}
+// {{BKIT_PART shell-lex.js}}
+
+// {{BKIT_PART guardrails-cmd.js}}
 
 // {{BKIT_PART guardrails-deny.js}}
 
+// {{BKIT_PART guardrails-tiers.js}}
+
+if (typeof lexShell !== "function") {
+  throw new Error("bkit: unrendered hook template");
+}
+
+const OC_RETRY_SUFFIX =
+  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
+const OC_HOLD_MAX = 256;
+const ocPendingHolds = new Set();
+
+function holdOnceKey(sessionID, workdir, command) {
+  const sid = typeof sessionID === "string" && sessionID ? sessionID : "no-session";
+  const dir = typeof workdir === "string" && workdir ? path.resolve(workdir) : process.cwd();
+  return JSON.stringify([sid, dir, command]);
+}
+
 /**
- * Pure: takes the tool name and its arguments; returns the refusal reason for a command
- * the deny tier refuses, or null.
+ * Takes the tool name, its arguments and optional session id; returns the refusal text
+ * for a command `classifyShell` blocks or holds once, or null when allowed.
  */
-function bkitGuardrails(toolName, args) {
+function bkitGuardrails(toolName, args, sessionID) {
   if (!SHELL_TOOLS.has(toolName)) return null;
-  const cmd = args && typeof args === "object" ? args.command : undefined;
+  const input = args && typeof args === "object" ? args : null;
+  if (!input) return null;
+  const cmd = shellCommandText(input.command);
   if (typeof cmd !== "string") return null;
   const c = cmd.trim();
   if (!c) return null;
-  const denied = denyRule(shellCommands(c));
-  if (!denied) return null;
-  return composeAdvice({ tier: "deny", ...denied }, "opencode", ADVICE_BUDGETS.opencode, {
-    command: c,
-  }).text;
+  const workdir = typeof input.workdir === "string" && input.workdir ? input.workdir : undefined;
+  const ctx = hookContext({ cwd: workdir });
+  const v = classifyShell(c, "opencode", ctx);
+  if (!v) return null;
+  const advice = composeAdvice(v, "opencode", ADVICE_BUDGETS.opencode, { command: c, ctx });
+  if (v.tier === "deny") return advice.text;
+  if (v.tier !== "ask" && v.tier !== "secret") return null;
+  const key = holdOnceKey(sessionID, workdir, c);
+  if (ocPendingHolds.delete(key)) return null;
+  if (ocPendingHolds.size >= OC_HOLD_MAX) {
+    ocPendingHolds.delete(ocPendingHolds.values().next().value);
+  }
+  ocPendingHolds.add(key);
+  return `${advice.text}${OC_RETRY_SUFFIX}`;
 }
 
 // bkit:end
@@ -77,16 +101,16 @@ function isDenyThrow(err) {
   return err instanceof BkitGuardrailsDeny;
 }
 
-/** Throws the refusal for a denied command; returns for every other command. */
-function refuseDenied(tool, args) {
-  const reason = bkitGuardrails(tool, args);
+/** Throws the refusal for a denied or held command; returns for every other command. */
+function refuseDenied(tool, args, sessionID) {
+  const reason = bkitGuardrails(tool, args, sessionID);
   if (reason) throw new BkitGuardrailsDeny(reason);
 }
 
 /** OpenCode 1.x before hook: `(input, output)`, tool args on `output.args`. */
 async function bkitGuardrailsBeforeV1(hookInput, output) {
   try {
-    refuseDenied(hookInput?.tool, output?.args);
+    refuseDenied(hookInput?.tool, output?.args, hookInput?.sessionID);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }
@@ -95,7 +119,7 @@ async function bkitGuardrailsBeforeV1(hookInput, output) {
 /** OpenCode 2.0 before hook: one event, tool args on `event.input`. */
 async function bkitGuardrailsBeforeV2(event) {
   try {
-    refuseDenied(event?.tool, event?.input);
+    refuseDenied(event?.tool, event?.input, event?.sessionID);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
   }

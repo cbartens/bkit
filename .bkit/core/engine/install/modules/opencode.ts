@@ -9,9 +9,11 @@ import {
   ensureDir,
   isJsonObject,
   mergeTrackerEntry,
+  RETIRED_OPENCODE_BASH_ENTRIES,
   type WriteSet,
   type JsonValue,
 } from "../write.js";
+import { buildOpencodeShellPermissions, type ShellEffect } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
 import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
 import type { PreflightFinding } from "../../checks/before/index.js";
@@ -287,48 +289,61 @@ export function renderOpencodeJson(
   rendered = rendered.replace(OPENCODE_PROVIDER_ENV_VAR_SENTINEL, providerDefaults.envVar);
   rendered = rendered.replace(OPENCODE_PROVIDER_BASE_URL_SENTINEL, providerDefaults.baseURL);
 
-  // Parse + re-serialize to normalise JSON (removes empty mcp entry if tracker=none)
-  try {
-    const renderedDoc = parseJson(rendered);
-    if (!renderedDoc.ok) return rendered;
-    const parsed = renderedDoc.value as Record<string, unknown>;
-    // Clean up empty mcp object when tracker=none
-    const mcp = parsed.mcp as Record<string, unknown> | undefined;
-    if (mcp && Object.keys(mcp).length === 0) {
-      delete parsed.mcp;
-    }
-    // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
-    // so there is no npm driver and no baseURL — emit a minimal block keyed by the
-    // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
-    if (providerDefaults.builtin) {
-      const pid = providerDefaults.providerId ?? provider;
-      const options: Record<string, unknown> = { apiKey: providerDefaults.apiPlaceholder };
-      (parsed.provider as Record<string, unknown>) = { [pid]: { options } };
-      injectOpencodeDerivedAllows(parsed, cwd);
-      return JSON.stringify(parsed, null, 2) + "\n";
-    }
-    // For npm-based custom providers (e.g. openrouter), replace the api-openai provider
-    // block with the npm-driver format: { npm, name, options: { baseURL, apiKey } }
-    if (providerDefaults.npmPackage) {
-      // Every custom provider carries an apiKey as {env:VAR}. opencode rejects an unknown
-      // "api" field, so the block is rebuilt to the npm-driver shape only.
-      const options: Record<string, unknown> = {
-        baseURL: providerDefaults.baseURL,
-        apiKey: providerDefaults.apiPlaceholder,
-      };
-      (parsed.provider as Record<string, unknown>) = {
-        [provider]: {
-          npm: providerDefaults.npmPackage,
-          name: providerDefaults.displayName ?? provider,
-          options,
-        },
-      };
-    }
+  // Parse + re-serialize to normalise JSON (removes empty mcp entry if tracker=none).
+  // Fail closed when parsing fails or `buildOpencodeShellPermissions` throws so an allow-all
+  // template never reaches `.opencode/opencode.json`.
+  const renderedDoc = parseJson(rendered);
+  if (
+    !renderedDoc.ok ||
+    typeof renderedDoc.value !== "object" ||
+    renderedDoc.value === null ||
+    Array.isArray(renderedDoc.value)
+  ) {
+    throw new Error(`renderOpencodeJson: invalid JSON after rendering ${templatePath}`);
+  }
+  const parsed = renderedDoc.value as Record<string, unknown>;
+  // Clean up empty mcp object when tracker=none
+  const mcp = parsed.mcp as Record<string, unknown> | undefined;
+  if (mcp && Object.keys(mcp).length === 0) {
+    delete parsed.mcp;
+  }
+  const perm = parsed.permission as Record<string, unknown> | undefined;
+  if (perm && typeof perm === "object") {
+    const baseBash =
+      perm.bash && typeof perm.bash === "object" && !Array.isArray(perm.bash)
+        ? (perm.bash as Record<string, ShellEffect>)
+        : undefined;
+    perm.bash = buildOpencodeShellPermissions(baseBash);
+  }
+  // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
+  // so there is no npm driver and no baseURL — emit a minimal block keyed by the
+  // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
+  if (providerDefaults.builtin) {
+    const pid = providerDefaults.providerId ?? provider;
+    const options: Record<string, unknown> = { apiKey: providerDefaults.apiPlaceholder };
+    (parsed.provider as Record<string, unknown>) = { [pid]: { options } };
     injectOpencodeDerivedAllows(parsed, cwd);
     return JSON.stringify(parsed, null, 2) + "\n";
-  } catch {
-    return rendered;
   }
+  // For npm-based custom providers (e.g. openrouter), replace the api-openai provider
+  // block with the npm-driver format: { npm, name, options: { baseURL, apiKey } }
+  if (providerDefaults.npmPackage) {
+    // Every custom provider carries an apiKey as {env:VAR}. opencode rejects an unknown
+    // "api" field, so the block is rebuilt to the npm-driver shape only.
+    const options: Record<string, unknown> = {
+      baseURL: providerDefaults.baseURL,
+      apiKey: providerDefaults.apiPlaceholder,
+    };
+    (parsed.provider as Record<string, unknown>) = {
+      [provider]: {
+        npm: providerDefaults.npmPackage,
+        name: providerDefaults.displayName ?? provider,
+        options,
+      },
+    };
+  }
+  injectOpencodeDerivedAllows(parsed, cwd);
+  return JSON.stringify(parsed, null, 2) + "\n";
 }
 
 /**
@@ -397,7 +412,8 @@ export function reconcileOpencodeJson(
     );
   }
 
-  const merged = deepMergeJson(existing as JsonValue, template as JsonValue) as Record<
+  const prunedExisting = pruneRetiredOpencodeBashEntries(existing, template);
+  const merged = deepMergeJson(prunedExisting as JsonValue, template as JsonValue) as Record<
     string,
     JsonValue
   >;
@@ -445,6 +461,37 @@ export function reconcileOpencodeJson(
     fs.writeFileSync(relDst, mergedStr, "utf-8");
   }
   ws.writes.push({ path: relDst, action: "update" });
+}
+
+function pruneRetiredOpencodeBashEntries(
+  existing: Record<string, JsonValue>,
+  template: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+  if (!isJsonObject(existing.permission) || !isJsonObject(existing.permission.bash)) {
+    return existing;
+  }
+  const tmplBash =
+    isJsonObject(template.permission) && isJsonObject(template.permission.bash)
+      ? template.permission.bash
+      : {};
+  const bashObj = existing.permission.bash;
+  let changed = false;
+  const nextBash: Record<string, JsonValue> = {};
+  for (const [k, v] of Object.entries(bashObj)) {
+    if (!(k in tmplBash) && RETIRED_OPENCODE_BASH_ENTRIES[k] === v) {
+      changed = true;
+      continue;
+    }
+    nextBash[k] = v;
+  }
+  if (!changed) return existing;
+  return {
+    ...existing,
+    permission: {
+      ...existing.permission,
+      bash: nextBash,
+    },
+  };
 }
 
 /**

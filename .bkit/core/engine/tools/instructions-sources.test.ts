@@ -11,6 +11,11 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildOpencodeShellPermissions,
+  renderClaudeSettingsJson,
+  type ShellEffect,
+} from "../install/shell-permissions";
+import {
   CATALOG_SOURCES,
   HOOK_SOURCES,
   catalogSection,
@@ -240,6 +245,7 @@ describe("Hook Text", () => {
 
   it("every hook message has an entry and every entry is still emitted", () => {
     const sources = new Map(HOOK_SOURCES.map((f) => [f, read(f)]));
+    expect(HOOK_SOURCES).toContain(".bkit/core/.opencode/plugin/bkit-guardrails.js");
     expect(checkHooks(STORE, sources)).toEqual([]);
   });
 });
@@ -295,9 +301,31 @@ describe("Permissions", () => {
     expect(findings.join("\n")).toMatch(/opencode-permission/);
   });
 
+  function readShippedPermissions() {
+    const rawClaude = read(".bkit/shared/.claude/settings.json");
+    const rawSettings = JSON.parse(rawClaude) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    const sharedBash = [...rawSettings.permissions.deny, ...rawSettings.permissions.ask].filter(
+      (p) => p.startsWith("Bash("),
+    );
+    const settings = JSON.parse(renderClaudeSettingsJson(rawClaude)) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    const opencode = JSON.parse(read(".bkit/shared/.opencode/opencode.json")) as {
+      permission?: Record<string, unknown>;
+    };
+    if (opencode.permission && typeof opencode.permission === "object") {
+      opencode.permission.bash = buildOpencodeShellPermissions(
+        opencode.permission.bash as Record<string, ShellEffect> | undefined,
+      );
+    }
+    return { sharedBash, settings, opencode };
+  }
+
   it("shipped permission patterns and store groups match exactly", () => {
-    const settings = JSON.parse(read(".bkit/shared/.claude/settings.json"));
-    const opencode = JSON.parse(read(".bkit/shared/.opencode/opencode.json"));
+    const { sharedBash, settings, opencode } = readShippedPermissions();
+    expect(sharedBash).toEqual([]);
     expect(checkPermissions(STORE, settings, opencode)).toEqual([]);
   });
 });

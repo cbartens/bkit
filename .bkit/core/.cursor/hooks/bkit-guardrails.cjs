@@ -31,7 +31,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART shell-lex.js}}
+
+// {{BKIT_PART guardrails-cmd.js}}
 
 // {{BKIT_PART guardrails-shell.js}}
 
@@ -40,6 +46,10 @@ const path = require("node:path");
 // {{BKIT_PART guardrails-tiers.js}}
 
 // {{BKIT_PART guardrails-read.js}}
+
+if (typeof lexShell !== "function") {
+  throw new Error("bkit: unrendered hook template");
+}
 
 function allow() {
   return { permission: "allow" };

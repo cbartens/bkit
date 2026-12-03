@@ -371,6 +371,12 @@ export function trackerEntryInSync(existing, owned) {
         return false;
     return deepContains(mergeTrackerEntry(existing, owned), existing).ok;
 }
+/**
+ * Exact `"deny"` keys a release shipped in `.opencode/opencode.json` `permission.bash` and a
+ * later one dropped, pruned by `reconcileOpencodeJson` unless the template still ships the key.
+ * Register: docs/migrations.md. Empty: every key shipped through v6.2.0 is still generated.
+ */
+export const RETIRED_OPENCODE_BASH_ENTRIES = {};
 export const RETIRED_SETTINGS_ENTRIES = [
     // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push asks, and Claude evaluates ask before allow.
     {
@@ -399,9 +405,14 @@ export const RETIRED_SETTINGS_ENTRIES = [
         value: `mcp__claude_ai_Linear__${tool}`,
     })),
 ];
-/** Only `permissions.allow` entries can be retired; a deny or ask rule is never taken back. */
+const REGISTERED_RETIRED_ENTRIES = new Set(RETIRED_SETTINGS_ENTRIES);
+/**
+ * Arbitrary caller-supplied entries may retire `permissions.allow` only; an exact bkit-shipped
+ * entry registered in `RETIRED_SETTINGS_ENTRIES` may also retire a superseded `permissions.deny`
+ * or `permissions.ask` row.
+ */
 function assertRetirableEntry(entry) {
-    if (entry.path !== "permissions.allow") {
+    if (entry.path !== "permissions.allow" && !REGISTERED_RETIRED_ENTRIES.has(entry)) {
         throw new Error(`[bkit] retired settings entry "${entry.value}" names ${entry.path}; only permissions.allow entries can be retired`);
     }
 }
@@ -568,8 +579,10 @@ export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_EN
 // ---------------------------------------------------------------------------
 export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories, 
 /** Values bkit derives into this file at install time; never pruned or reported as retired. */
-derivedKeep = []) {
-    const srcRaw = fs.readFileSync(srcPath, "utf-8");
+derivedKeep = [], 
+/** Optional rendered template JSON string (e.g. `renderClaudeSettingsJson`). */
+contentOverride) {
+    const srcRaw = contentOverride ?? fs.readFileSync(srcPath, "utf-8");
     const templateRead = parseJson(srcRaw);
     if (!templateRead.ok) {
         throw new Error(`writeTier2JsonContained: template at ${srcPath} is not valid JSON`);
@@ -580,8 +593,10 @@ derivedKeep = []) {
         ensureDir(path.dirname(dstPath));
         if (!dryRun) {
             fs.writeFileSync(dstPath, JSON.stringify(template, null, 2) + "\n", "utf-8");
-            const srcMode = fs.statSync(srcPath).mode;
-            fs.chmodSync(dstPath, srcMode);
+            if (fs.existsSync(srcPath)) {
+                const srcMode = fs.statSync(srcPath).mode;
+                fs.chmodSync(dstPath, srcMode);
+            }
         }
         ws.writes.push({ path: dstPath, action: "write" });
         return;
@@ -697,13 +712,19 @@ export const RETIRED_DRIVER_HASHES = {
     ".agents/plugins/bkit/hooks/bkit-rules.cjs": [
         "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
     ],
-    // 5.0.0-6.1.1: emits `additionalContext` only, so the block's `{ verdict: "deny" }` is dropped.
+    // 5.0.0-6.1.1: emits `additionalContext` only, so `{ verdict: "deny" }` is dropped.
+    // 6.2.0: emits `permissionDecision` only for `"deny"`, so `{ verdict: "ask" }` is dropped.
     ".claude/hooks/bkit-guardrails.cjs": [
         "dae41b58e61b055c816ef50f35a763949ec99d1c532dccab980c88d21f4c84f3",
+        "e53df0b2169709f9598e32bf669285565fa1b0d972f5e9f0872360261ecc4a2c",
     ],
     // 6.2.0: turns every non-deny verdict into advisory context, so a `hold` verdict would run.
     ".codex/hooks/bkit-guardrails.cjs": [
         "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
+    ],
+    // 6.2.0: 2-argument `bkitGuardrails(tool, args)` driver drops `sessionID` on every call.
+    ".opencode/plugin/bkit-guardrails.js": [
+        "1ce76d35288a8827d609c7bdcdf3bf1b7dfdcad5cade7ea7fd9f7bfbf53c6601",
     ],
     // 6.1.0-6.2.0: `PreToolUse`-only driver; misses `SessionStart` (`source: "compact"`) advice.
     ".codex/hooks/bkit-rules.cjs": [
@@ -728,13 +749,18 @@ const EDITED_DRIVER_FIXES = {
         fix: "does not call `bkitAntigravityRules()`, so Antigravity `SessionStart` never receives `{ injectSteps }`. Emit `bkitAntigravityRules(JSON.parse(raw)) ?? {}`, or delete the file and re-run `bkit install --antigravity` to get bkit's driver.",
     },
     ".claude/hooks/bkit-guardrails.cjs": {
-        // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted".
-        isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver),
-        fix: 'never emits a `permissionDecision`, so Claude Code runs every command the managed block refuses. When `bkitGuardrails()` returns `{ verdict: "deny", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+        // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted",
+        // plus `"ask"` verdict handling so v6.2.0 deny-only drivers warn until updated.
+        isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver) || !/["']ask["']/.test(driver),
+        fix: 'drops `deny` or `ask` verdicts from `bkitGuardrails()`. When `result.verdict === "deny" || result.verdict === "ask"`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: result.verdict, permissionDecisionReason: result.reason } }` (`permissionDecision: "deny"` or `"ask"`), or delete the file and re-run `bkit install` to get bkit\'s driver.',
     },
     ".codex/hooks/bkit-guardrails.cjs": {
         isStale: (driver) => !driver.includes('"hold"'),
         fix: 'does not handle the `hold` verdict, so Codex runs the first call of every ask-tier command (`git reset`, `git stash`, `git push`) instead of blocking it once. When `bkitGuardrails()` returns `{ verdict: "hold", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }` as for `deny`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+    },
+    ".opencode/plugin/bkit-guardrails.js": {
+        isStale: (driver) => !driver.includes("sessionID"),
+        fix: "does not forward `sessionID` to `bkitGuardrails(tool, args, sessionID)`, so held ask-tier and secret-read commands share one bucket across sessions. Pass `hookInput?.sessionID` (v1) and `event?.sessionID` (v2) as the third argument to `bkitGuardrails()`, or delete the file and re-run `bkit install --opencode` to get bkit's driver.",
     },
     ".codex/hooks/bkit-rules.cjs": {
         isStale: (driver) => !driver.includes('"compact"') || !driver.includes('"SessionStart"'),

@@ -10,6 +10,7 @@ import { getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from ".
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { writeClaudeCloudDoc, resolveClaudeDerivedAllows } from "../cloud-env.js";
+import { renderClaudeSettingsJson } from "../shell-permissions.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 export function renderClaudeAgentsCommands(ctx) {
@@ -79,7 +80,8 @@ export function runClaudeModule(ctx) {
     const settingsDst = ".claude/settings.json";
     if (fs.existsSync(settingsSrc)) {
         const prevLen = ws.writes.length;
-        writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws, advisories, resolveClaudeDerivedAllows(process.cwd()));
+        const renderedSettings = renderClaudeSettingsJson(fs.readFileSync(settingsSrc, "utf-8"));
+        writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws, advisories, resolveClaudeDerivedAllows(process.cwd()), renderedSettings);
         ctx.claudeAllowRecorded = enrichClaudeSettingsAllows(settingsDst, process.cwd(), dryRun, ws, advisories);
         if (ws.writes.length > prevLen) {
             console.log(`${logPrefix} ${tag}claude: ${settingsDst}`);

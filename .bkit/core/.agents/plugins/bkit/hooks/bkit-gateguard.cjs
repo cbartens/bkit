@@ -65,6 +65,8 @@ function parseEditTargets(input, cwd) {
   return [{ file: cwd ? path.resolve(cwd, rel) : rel }];
 }
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
 
 // {{BKIT_PART antigravity-hook.js}}

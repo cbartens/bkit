@@ -65,6 +65,8 @@ function parseApplyPatchTargets(command, cwd) {
   return out;
 }
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
 
 // Pure: takes the already-parsed hook payload, returns the advisory to emit or

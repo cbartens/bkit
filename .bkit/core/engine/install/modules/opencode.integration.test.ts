@@ -3,10 +3,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WriteSet } from "../write";
 import { parseModelLookup, buildOpencodeModelLookup, parseEffortMap } from "../../render/models";
 import type { PreflightFinding } from "../../checks/before/index";
+import { runClaudeModule } from "./claude";
 import { runOpencodeModule, renderOpencodeJson, reconcileOpencodeJson } from "./opencode";
 import type { ModuleContext } from "./index";
 import { getBkitDocsRoot } from "../../shared/package-roots";
@@ -564,7 +565,12 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
     expect(pushVerdicts(parsed.permission.bash)).toEqual(PUSH_VERDICTS);
     const keys = Object.keys(parsed.permission.bash);
-    expect(keys.indexOf("git push --force-with-lease*")).toBe(keys.indexOf("git push -f*") + 1);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      keys.indexOf("git push *--force*"),
+    );
+    expect(keys.indexOf("git push -f*")).toBeGreaterThan(
+      keys.indexOf("git push * --force-with-lease*"),
+    );
     expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
       keys.indexOf("git push --force *"),
     );
@@ -606,10 +612,15 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(bash["git push --force-with-lease*"]).toBe("ask");
     expect(bash["my-own-tool*"]).toBe("ask");
     expect(pushVerdicts(bash)).toEqual(PUSH_VERDICTS);
-    // The template's key order wins, keeping the lease row immediately after "git push -f*"
-    // and ahead of the anywhere-force deny rows so combined force flags stay denied.
+    // The template's key order wins, keeping lease rows after "git push *--force*" and ahead
+    // of "git push -f*" and anywhere-force deny rows so combined force flags stay denied.
     const keys = Object.keys(bash);
-    expect(keys.indexOf("git push --force-with-lease*")).toBe(keys.indexOf("git push -f*") + 1);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      keys.indexOf("git push *--force*"),
+    );
+    expect(keys.indexOf("git push -f*")).toBeGreaterThan(
+      keys.indexOf("git push * --force-with-lease*"),
+    );
     expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
       keys.indexOf("git push * --force"),
     );
@@ -670,8 +681,64 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
   //
   // All three hosts run an allowlisted-host fetch unprompted. They differ only on an
   // UNDECLARED host, where Cursor and opencode ask and Claude does not.
+  function sharedClaudeBashEntries(templatePath: string): string[] {
+    const parsed = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
+      permissions: { ask: string[]; deny: string[] };
+    };
+    return [...parsed.permissions.ask, ...parsed.permissions.deny].filter((entry) =>
+      entry.startsWith("Bash("),
+    );
+  }
+
+  function renderClaudeSettingsInTempRepo(): {
+    permissions: { ask: string[]; deny: string[] };
+  } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-claude-parity-"));
+    const prevCwd = process.cwd();
+    try {
+      fs.writeFileSync(
+        path.join(dir, "package.json"),
+        JSON.stringify({ name: "claude-parity", packageManager: "pnpm@10.4.1" }),
+        "utf-8",
+      );
+      process.chdir(dir);
+      const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+      runClaudeModule({
+        dryRun: false,
+        tokens: {
+          DEFAULT_BRANCH: "main",
+          PROJECT_NAME: "claude-parity",
+          REPO_SLUG: "acme/claude-parity",
+        },
+        modelLookup: parseModelLookup(promptsMd),
+        opencodeModelLookup: new Map(),
+        effortMap: parseEffortMap(promptsMd),
+        advisories: [],
+        ws: makeWriteSet(),
+        logPrefix: "[bkit-install]",
+        postDispatch: [],
+        issueTracker: "github",
+      });
+      return JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf-8")) as {
+        permissions: { ask: string[]; deny: string[] };
+      };
+    } finally {
+      process.chdir(prevCwd);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   it("claude settings gate every bash class opencode gates (reverse-direction parity)", () => {
-    const claudeSettings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS_TEMPLATE, "utf-8"));
+    expect(sharedClaudeBashEntries(CLAUDE_SETTINGS_TEMPLATE)).toEqual([]);
+    const renderedOpencode = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter")) as {
+      permission: { bash: Record<string, string> };
+    };
+    const bashKeys = Object.keys(renderedOpencode.permission.bash);
+    expect(bashKeys).toContain("git push *--force*");
+    expect(bashKeys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      bashKeys.indexOf("git push *--force*"),
+    );
+    const claudeSettings = renderClaudeSettingsInTempRepo();
     const gated = new Set<string>([
       ...claudeSettings.permissions.ask,
       ...claudeSettings.permissions.deny,
@@ -905,5 +972,73 @@ describe("reconcileOpencodeJson — tracker mcp entry keeps consumer extras (#61
     expect(gh.url).toBe(tmpl.url);
     expect(gh.headers["X-MCP-Toolsets"]).toBe(["gists", "issues", ...rest].join(","));
     expect(ws.writes).toEqual([{ path: DST, action: "update" }]);
+  });
+});
+
+describe("reconcileOpencodeJson — retired permission.bash keys", () => {
+  const DST = path.join(".opencode", "opencode.json");
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+  it("prunes retired bkit-shipped permission.bash keys during reconcileOpencodeJson and keeps consumer keys", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              "rm -rf ~/*": "deny",
+              "my-custom-tool *": "ask",
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(renderOpencodeJson(TEMPLATE, "github", "openrouter"), DST, false, ws);
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(merged.permission.bash["rm -rf ~/*"]).toBe("deny");
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.bash["*"]).toBe("allow");
+    expect(merged.permission.bash["curl *"]).toBe("ask");
+    expect(merged.permission.bash["git push --force-with-lease*"]).toBe("ask");
+  });
+});
+
+describe("renderOpencodeJson — fail closed on shell permission or JSON failure", () => {
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+  async function renderWhenShellPermissionsThrow(): Promise<string> {
+    vi.resetModules();
+    vi.doMock("../shell-permissions.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../shell-permissions.js")>();
+      return {
+        ...actual,
+        buildOpencodeShellPermissions: () => {
+          throw new Error("hook table load failed");
+        },
+      };
+    });
+    try {
+      const { renderOpencodeJson: isolatedRender } = await import("./opencode");
+      return isolatedRender(TEMPLATE, "github", "openrouter");
+    } finally {
+      vi.doUnmock("../shell-permissions.js");
+      vi.resetModules();
+    }
+  }
+
+  it("renderOpencodeJson fails closed instead of returning allow-all bash permissions when buildOpencodeShellPermissions throws", async () => {
+    await expect(renderWhenShellPermissionsThrow()).rejects.toThrow("hook table load failed");
+
+    const badTemplate = path.join(tmpDir, "bad-opencode.json");
+    fs.writeFileSync(badTemplate, "{ invalid json\n", "utf-8");
+    expect(() => renderOpencodeJson(badTemplate, "github", "openrouter")).toThrow();
   });
 });

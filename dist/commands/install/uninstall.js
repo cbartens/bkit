@@ -27,6 +27,7 @@ import { stripManagedBlock, detectMarkerStyle } from "../../install/managed-bloc
 import { readTemplate } from "../../render/parts.js";
 import { getInstallManifest, ISSUE_TRACKERS, } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { parseJson } from "../../shared/json.js";
 import { hashFile, isConsumerModified, mergeCanonicalHashes, readBkitVersion, writeBkitVersion, } from "../../install/version-file.js";
 import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
@@ -543,7 +544,10 @@ export async function runUninstall(modules, ctx) {
                             // opencode.json ships `@@OPENCODE_*@@` sentinel KEYS; stripOpencodeJsonScope
                             // renders them for every tracker and provider bkit can have written.
                             const isOpencodeJson = templateRaw.includes("@@OPENCODE_TRACKER_MCP@@");
-                            const templateParsed = parseJson(templateRaw);
+                            const renderedTemplateRaw = summary.file === path.join(".claude", "settings.json")
+                                ? renderClaudeSettingsJson(templateRaw)
+                                : templateRaw;
+                            const templateParsed = parseJson(renderedTemplateRaw);
                             if (!templateParsed.ok)
                                 throw new Error(`${templatePath} is not valid JSON`);
                             const templateDoc = templateParsed.value;

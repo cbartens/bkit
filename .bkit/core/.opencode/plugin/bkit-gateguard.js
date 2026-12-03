@@ -60,6 +60,8 @@ const EDIT_TOOLS = new Set(["write", "edit", "patch", "apply_patch"]);
 // remembered in process and the retry passes.
 const GATEGUARD_PROCESS_PERSISTS = true;
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
 
 // Pure: takes the tool name, the already-extracted file path, and the session id

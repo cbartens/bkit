@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { deepContains, type JsonValue } from "../../install/write.js";
 import { extractManagedBlock, stripManagedBlock } from "../../install/managed-block.js";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { readTemplate } from "../../render/parts.js";
 import { findTemplateSource, getPkgRoot } from "../../shared/package-roots.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
@@ -165,9 +166,12 @@ export function detectCloudBootstrapFingerprintMissing(cwd: string): PreflightFi
   };
 }
 
+const CLAUDE_SETTINGS_REL = path.join(".claude", "settings.json");
+
 /**
  * Advisory: detect when a JSON file is missing content the template owns.
- * Runs deepContains(template, consumerFile) — fires when ok=false.
+ * Runs deepContains(template, consumerFile) — fires when ok=false. The `.claude/settings.json`
+ * template is compared as install renders it, with the hook-generated `Bash(...)` rows.
  * Severity: advisory.
  */
 export function detectTier2JsonDrift(cwd: string, relPath: string): PreflightFinding | null {
@@ -176,7 +180,12 @@ export function detectTier2JsonDrift(cwd: string, relPath: string): PreflightFin
   if (!fs.existsSync(absPath) || templatePath === null || !fs.existsSync(templatePath)) return null;
   // Malformed JSON on either side is handled elsewhere; a parse failure is not drift.
   const consumerParsed = parseJson(fs.readFileSync(absPath, "utf-8"));
-  const templateParsed = parseJson(fs.readFileSync(templatePath, "utf-8"));
+  const templateRaw = fs.readFileSync(templatePath, "utf-8");
+  const templateParsed = parseJson(
+    path.normalize(relPath) === CLAUDE_SETTINGS_REL && parseJson(templateRaw).ok
+      ? renderClaudeSettingsJson(templateRaw)
+      : templateRaw,
+  );
   if (!consumerParsed.ok || !templateParsed.ok) return null;
   const consumerDoc = consumerParsed.value as JsonValue;
   const templateDoc = templateParsed.value as JsonValue;

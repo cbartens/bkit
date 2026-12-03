@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-03T02:04:24Z)_
 _(refreshed 2026-12-02T09:44:26Z)_
 
 ### Design
@@ -58,6 +59,7 @@ _(refreshed 2026-12-02T09:44:26Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 1002-build-one-planned | 1002-build-one-planned | 1796127785025 |
+| 1006-make-shell-hooks | Feature 1006-make-shell-hooks reached BUILT after build close. | 1796263464774 |
 | 1008-plan-design-owner | 1008-plan-design-owner | 1795009591204 |
 | 1016-three-prompt-engine | 1016-three-prompt-engine | 1795699920268 |
 | 1018-subagent-commits-makes | 1018-subagent-commits-makes | 1794994522115 |

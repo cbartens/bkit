@@ -9394,7 +9394,7 @@ Pre-edit gates see only the edit and write tools, so a shell edit gets past ever
 - hook: Guardrails
 - fires: `git push --force` / `-f` / `+refspec` (deny tier)
 - hosts: All five
-- source: `.bkit/core/hooks/guardrails-deny.js` `gitDenyRule`
+- source: `.bkit/core/hooks/guardrails-deny.js` `shellDenyTable`
 - rule: force-push (text line 1)
 
 ```text
@@ -9406,7 +9406,7 @@ NEVER force-push (--force, -f or a +refspec). Use a normal push, or --force-with
 - hook: Guardrails
 - fires: `rm -rf` on `/`, `~`, `$HOME` (deny tier)
 - hosts: All five
-- source: `.bkit/core/hooks/guardrails-deny.js` `denyRule`
+- source: `.bkit/core/hooks/guardrails-deny.js` `shellDenyTable`
 
 ```text
 NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.
@@ -9417,7 +9417,7 @@ NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory
 - hook: Guardrails
 - fires: `chmod -R 777 /` (deny tier)
 - hosts: All five
-- source: `.bkit/core/hooks/guardrails-deny.js` `denyRule`
+- source: `.bkit/core/hooks/guardrails-deny.js` `shellDenyTable`
 
 ```text
 NEVER make the filesystem root world-writable.
@@ -9427,8 +9427,8 @@ NEVER make the filesystem root world-writable.
 
 - hook: Guardrails
 - fires: Deny-tier shell command
-- hosts: Cursor, Codex, Antigravity
-- source: `.bkit/core/hooks/gateguard-engine.js` `composeAdvice`
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
 
 ```text
 Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}
@@ -9437,9 +9437,9 @@ Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}
 ### guardrails-ask
 
 - hook: Guardrails
-- fires: Ask-tier shell command (destructive or privileged); held once on Codex, which has no ask
-- hosts: Cursor, Codex, Antigravity
-- source: `.bkit/core/hooks/gateguard-engine.js` `composeAdvice`
+- fires: Ask-tier shell command (destructive or privileged); held once on Codex and OpenCode
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
 
 ```text
 bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.
@@ -9451,9 +9451,9 @@ Command: ${shown}
 ### guardrails-secret-shell
 
 - hook: Guardrails
-- fires: Shell read of an env / secrets / private-key file (ask tier); an advisory on Codex
-- hosts: Cursor, Codex, Antigravity
-- source: `.bkit/core/hooks/gateguard-engine.js` `composeAdvice`
+- fires: Shell read of an env / secrets / private-key file (ask tier; held once on OpenCode, advisory on Codex)
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
 
 ```text
 bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}
@@ -9467,7 +9467,7 @@ Command: ${shown}
 - hook: Guardrails
 - fires: `curl` / `wget` to a host off `.bkit/allowlist.json`; ask tier on Cursor, held once on Antigravity, advisory on Claude and Codex
 - hosts: Claude, Cursor, Codex, Antigravity
-- source: `.bkit/core/hooks/gateguard-engine.js` `composeAdvice`
+- source: `.bkit/core/hooks/guardrails-advice.js` `composeAdvice`
 
 ```text
 bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).
@@ -9643,10 +9643,10 @@ Bash(git -* push* -6f*)
 
 ```text
 Bash(rm -rf /*)
-Bash(rm -rf ~/*)
-Bash(rm -rf $HOME/*)
 Bash(rm -rf ~)
+Bash(rm -rf ~/*)
 Bash(rm -rf $HOME)
+Bash(rm -rf $HOME/*)
 Bash(rm -rf ${HOME})
 Bash(rm -rf ${HOME}/*)
 Bash(rm -fr /*)
@@ -9839,74 +9839,65 @@ WebSearch
   },
   "bash": {
     "*": "allow",
+    "curl *": "ask",
+    "wget *": "ask",
+    "git * --no-verify": "ask",
+    "git * --no-verify *": "ask",
+    "git commit -n*": "ask",
+    "git commit * -n": "ask",
+    "git commit * -n *": "ask",
+    "git reset*": "ask",
+    "git -* reset*": "ask",
+    "git reset --hard*": "ask",
+    "git reset *--hard*": "ask",
+    "git -* reset *--hard*": "ask",
+    "git clean -fd*": "ask",
+    "git clean -fdx*": "ask",
+    "git clean -*f*": "ask",
+    "git checkout -- .*": "ask",
+    "git checkout *.": "ask",
+    "git checkout * . *": "ask",
+    "git restore .*": "ask",
+    "git restore *.": "ask",
+    "git restore * . *": "ask",
+    "git stash*": "ask",
+    "git -* stash*": "ask",
+    "git stash drop*": "ask",
+    "git stash clear*": "ask",
+    "git push*": "ask",
+    "git -* push*": "ask",
+    "git rebase -i*": "ask",
+    "git rebase * -i": "ask",
+    "git rebase * -i *": "ask",
+    "git rebase *--interactive*": "ask",
+    "git filter-branch*": "ask",
     "sudo *": "ask",
     "doas *": "ask",
     "brew install*": "ask",
     "pnpm publish*": "ask",
     "npm publish*": "ask",
     "bun publish*": "ask",
-    "curl *": "ask",
-    "wget *": "ask",
-    "git reset*": "ask",
-    "git -* reset*": "ask",
-    "git stash*": "ask",
-    "git -* stash*": "ask",
-    "git push*": "ask",
-    "git -* push*": "ask",
-    "git reset --hard*": "ask",
-    "git clean -fd*": "ask",
-    "git clean -fdx*": "ask",
-    "git filter-branch*": "ask",
-    "git checkout -- .*": "ask",
-    "git restore .*": "ask",
-    "git stash drop*": "ask",
-    "git stash clear*": "ask",
-    "git rebase -i*": "ask",
     "gh repo delete*": "ask",
     "gh pr close*": "ask",
     "gh release delete*": "ask",
-    "git reset *--hard*": "ask",
-    "git -* reset *--hard*": "ask",
-    "git clean -*f*": "ask",
-    "git checkout *.": "ask",
-    "git checkout * . *": "ask",
-    "git restore *.": "ask",
-    "git restore * . *": "ask",
-    "git rebase * -i": "ask",
-    "git rebase * -i *": "ask",
-    "git rebase *--interactive*": "ask",
-    "chmod -R 777 /*": "deny",
-    "rm -rf /*": "deny",
-    "rm -rf ~/*": "deny",
-    "rm -rf $HOME/*": "deny",
-    "rm -rf ~": "deny",
-    "rm -rf $HOME": "deny",
-    "rm -rf ${HOME}": "deny",
-    "rm -rf ${HOME}/*": "deny",
-    "rm -fr /*": "deny",
-    "rm -fr ~": "deny",
-    "rm -fr ~/*": "deny",
-    "rm -fr $HOME": "deny",
-    "rm -fr $HOME/*": "deny",
-    "rm -fr ${HOME}": "deny",
-    "rm -fr ${HOME}/*": "deny",
+    "*bkit*tests jump*": "ask",
+    "*cli.js tests jump*": "ask",
+    "*cli.ts tests jump*": "ask",
     "git push --force*": "deny",
-    "git push -f*": "deny",
+    "git push *--force*": "deny",
     "git push --force-with-lease*": "ask",
-    "git * --no-verify": "ask",
-    "git * --no-verify *": "ask",
-    "git commit -n*": "ask",
-    "git commit * -n": "ask",
-    "git commit * -n *": "ask",
+    "git push * --force-with-lease*": "ask",
+    "git push --force": "deny",
     "git push --force *": "deny",
-    "git push -f *": "deny",
     "git push * --force": "deny",
     "git push * --force *": "deny",
-    "git push * -f*": "deny",
-    "git push * +*": "deny",
     "git -* push* --force": "deny",
     "git -* push* --force *": "deny",
+    "git push -f*": "deny",
+    "git push -f *": "deny",
+    "git push * -f*": "deny",
     "git -* push* -f*": "deny",
+    "git push * +*": "deny",
     "git -* push* +*": "deny",
     "git push* -uf*": "deny",
     "git -* push* -uf*": "deny",
@@ -9922,9 +9913,21 @@ WebSearch
     "git -* push* -4f*": "deny",
     "git push* -6f*": "deny",
     "git -* push* -6f*": "deny",
-    "*bkit*tests jump*": "ask",
-    "*cli.js tests jump*": "ask",
-    "*cli.ts tests jump*": "ask"
+    "rm -rf /*": "deny",
+    "rm -rf ~": "deny",
+    "rm -rf ~/*": "deny",
+    "rm -rf $HOME": "deny",
+    "rm -rf $HOME/*": "deny",
+    "rm -rf ${HOME}": "deny",
+    "rm -rf ${HOME}/*": "deny",
+    "rm -fr /*": "deny",
+    "rm -fr ~": "deny",
+    "rm -fr ~/*": "deny",
+    "rm -fr $HOME": "deny",
+    "rm -fr $HOME/*": "deny",
+    "rm -fr ${HOME}": "deny",
+    "rm -fr ${HOME}/*": "deny",
+    "chmod -R 777 /*": "deny"
   }
 }
 ```

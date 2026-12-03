@@ -79,6 +79,7 @@ import {
 } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import {
   type ModuleContext,
   listRenderedOutputs,
@@ -355,50 +356,22 @@ export function runUpgrade(candidates: UpgradeCandidate[], options: UpgradeOptio
     if (blockMerge || format === "json") {
       const before = ws.writes.length;
       if (format === "json") {
-        // `contentOverride` (e.g. the rendered opencode.json with `@@OPENCODE_*@@`
-        // sentinels resolved) wins over the raw template.
-        if (contentOverride !== undefined && options.dryRun) {
-          // Dry-run must NOT touch disk — mirror install's opencode.json dry-run path (no
-          // `.bkit-staging/` temp file). Compare the consumer dest against the rendered
-          // override directly.
-          if (
-            !fs.existsSync(absolutePath) ||
-            fs.readFileSync(absolutePath, "utf-8") !== contentOverride
-          ) {
-            ws.writes.push({ path: absolutePath, action: "write" });
-          }
+        // `contentOverride` wins over the raw template: `opencode.json` reconciles via
+        // `reconcileOpencodeJson` (provider/MCP rules + retired `permission.bash` pruning),
+        // and `.claude/settings.json` passes its rendered hook-generated permissions directly
+        // to `writeTier2JsonContained` on both dry-run and real runs.
+        if (relPath === path.join(".opencode", "opencode.json") && contentOverride !== undefined) {
+          reconcileOpencodeJson(contentOverride, absolutePath, options.dryRun, ws);
         } else {
-          // writeTier2JsonContained reads from a path, so stage the override to a temp file.
-          let jsonSrc = templatePath;
-          let jsonTmp: string | null = null;
-          if (contentOverride !== undefined) {
-            jsonTmp = path.join(cwd, ".bkit-staging", "upgrade-json-rendered.json");
-            fs.mkdirSync(path.dirname(jsonTmp), { recursive: true });
-            fs.writeFileSync(jsonTmp, contentOverride, "utf-8");
-            jsonSrc = jsonTmp;
-          }
-          try {
-            writeTier2JsonContained(
-              jsonSrc,
-              absolutePath,
-              options.dryRun,
-              ws,
-              undefined,
-              resolveClaudeDerivedAllows(cwd),
-            );
-          } finally {
-            if (jsonTmp) {
-              try {
-                fs.rmSync(jsonTmp, { force: true });
-                const stagingDir = path.dirname(jsonTmp);
-                if (fs.existsSync(stagingDir) && fs.readdirSync(stagingDir).length === 0) {
-                  fs.rmdirSync(stagingDir);
-                }
-              } catch {
-                // non-fatal staging cleanup
-              }
-            }
-          }
+          writeTier2JsonContained(
+            templatePath,
+            absolutePath,
+            options.dryRun,
+            ws,
+            undefined,
+            resolveClaudeDerivedAllows(cwd),
+            contentOverride,
+          );
         }
       } else {
         writeTier2(
@@ -738,6 +711,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   // deep-merge cannot express. reconcileMcpJson handles them after runUpgrade, like install.
   const MCP_ROOT_RELPATH = ".mcp.json";
   const CURSOR_MCP_RELPATH = path.join(".cursor", "mcp.json");
+  const CLAUDE_SETTINGS_RELPATH = path.join(".claude", "settings.json");
 
   const candidates: UpgradeCandidate[] = [];
   const collectPayload = (dir: string, rel: string, skipTopDirs: ReadonlySet<string>): void => {
@@ -791,7 +765,9 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
         const contentOverride =
           relPath === OPENCODE_JSON_RELPATH && upgradeOpencodeProvider
             ? renderOpencodeJson(entAbs, upgradeTracker, upgradeOpencodeProvider, process.cwd())
-            : undefined;
+            : relPath === CLAUDE_SETTINGS_RELPATH
+              ? renderClaudeSettingsJson(fs.readFileSync(entAbs, "utf-8"))
+              : undefined;
         candidates.push({
           relPath,
           templatePath: entAbs,

@@ -3495,3 +3495,192 @@ describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUs
     expect(out).toContain(".opencode/plugin/bkit-rules.js");
   });
 });
+
+describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claude guardrails driver", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  function outerDriver(content: string): string {
+    const [startMarker, endMarker] = selectMarkers("slash-comment");
+    const starts = findLineAnchoredMarkers(content, startMarker);
+    const ends = findLineAnchoredMarkers(content, endMarker);
+    return content.slice(0, starts[0]!) + content.slice(ends[0]!);
+  }
+
+  const V620_CLAUDE_GUARDRAILS_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-guardrails.cjs — bkit shell deny tier and advisories (Claude Code).\n" +
+    "//\n" +
+    "// Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`: bkit\n" +
+    "// generates the same shell parser and deny tier into all of them at install (bkit's\n" +
+    "// `core/hooks/guardrails-shell.js` and `guardrails-deny.js`). Wired from\n" +
+    "// `.claude/settings.json` → PreToolUse, matcher `Bash`.\n" +
+    "//\n" +
+    "// SCOPE — the shell checks a command-PREFIX permission table cannot express:\n" +
+    "//\n" +
+    "//   1. DENY TIER. A git force push, `rm -rf` of a filesystem root and `chmod -R 777 /`\n" +
+    "//      are refused, read through wrappers (`env -u FOO`, `timeout 30`) that a prefix\n" +
+    "//      pattern cannot see past, and not refused when they only appear inside quotes.\n" +
+    "//   2. URL HOSTS. `Bash(curl:*)` matches a prefix, never a URL host. This hook flags a\n" +
+    "//      curl / wget whose URL host is off the network allowlist.\n" +
+    "//   3. SHELL-AS-EDIT-CHANNEL. `sed -i` and redirection into a source file bypass every\n" +
+    "//      pre-edit gate (GateGuard only sees Edit/Write/MultiEdit). Detection parses the\n" +
+    "//      target path.\n" +
+    "//\n" +
+    '// REFUSES THE DENY TIER ONLY — it prints `permissionDecision: "deny"` and exits 0 (the\n' +
+    "// `.claude/settings.json` registration ends in `|| true`, which swallows a non-zero exit).\n" +
+    "// It NEVER asks: the URL-host and edit checks are `additionalContext` advice.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+    '//   - DENY IS REAL: the deny tier returns `{ verdict: "deny" }` and the driver blocks.\n' +
+    "//   - PURE ENGINE: everything between the markers is a decision engine only — no stdin\n" +
+    "//     read, no stdout write. Add your own gates in the driver below the block.\n" +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "// --- Driver (yours to extend) ----------------------------------------------\n" +
+    "//\n" +
+    "// Fold in your own checks here: call bkitGuardrails(payload), combine with your own\n" +
+    "// result, and call emit() exactly once. Keep the single-emit rule — two writers on one\n" +
+    "// stdout produce an unparseable blob and Claude Code ignores the whole thing.\n" +
+    "\n" +
+    "function emit(payload) {\n" +
+    "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (raw.trim()) {\n" +
+    "    const result = bkitGuardrails(JSON.parse(raw));\n" +
+    "    if (result) {\n" +
+    "      emit(\n" +
+    '        result.verdict === "deny"\n' +
+    "          ? {\n" +
+    '              hookEventName: "PreToolUse",\n' +
+    '              permissionDecision: "deny",\n' +
+    "              permissionDecisionReason: result.reason,\n" +
+    "            }\n" +
+    '          : { hookEventName: "PreToolUse", additionalContext: result.context },\n' +
+    "      );\n" +
+    "    }\n" +
+    "  }\n" +
+    "} catch {\n" +
+    "  process.exitCode = 0; // fail open — never block, never error out\n" +
+    "}\n";
+
+  function seedLegacyShellEntriesAndDriver(): {
+    claudeSettingsPath: string;
+    opencodeJsonPath: string;
+    claudeGuardrailsPath: string;
+  } {
+    const claudeSettingsPath = path.join(tmpDir, ".claude", "settings.json");
+    const opencodeJsonPath = path.join(tmpDir, ".opencode", "opencode.json");
+    const claudeGuardrailsPath = path.join(tmpDir, ".claude", "hooks", "bkit-guardrails.cjs");
+
+    const claudeDoc = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf-8")) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    claudeDoc.permissions.deny = [
+      ...claudeDoc.permissions.deny.filter((entry) => entry !== "Bash(rm -rf ~/*)"),
+      "Bash(rm -rf ~/*)",
+      "Bash(my-custom-tool *)",
+    ];
+    claudeDoc.permissions.allow = [
+      ...claudeDoc.permissions.allow,
+      "Bash(git push --force-with-lease:*)",
+    ];
+    fs.writeFileSync(claudeSettingsPath, JSON.stringify(claudeDoc, null, 2) + "\n", "utf-8");
+
+    const opencodeDoc = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    opencodeDoc.permission.bash["rm -rf ~/*"] = "deny";
+    opencodeDoc.permission.bash["my-custom-tool *"] = "ask";
+    fs.writeFileSync(opencodeJsonPath, JSON.stringify(opencodeDoc, null, 2) + "\n", "utf-8");
+
+    fs.writeFileSync(
+      claudeGuardrailsPath,
+      V620_CLAUDE_GUARDRAILS_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old v6.2.0 block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    return { claudeSettingsPath, opencodeJsonPath, claudeGuardrailsPath };
+  }
+
+  function runClaudeGuardrailsHook(hookPath: string, command: string): string {
+    const res = spawnSync("node", [hookPath], {
+      cwd: tmpDir,
+      input: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command },
+        session_id: "upgrade-v620-check",
+      }),
+      encoding: "utf-8",
+    });
+    const parsed = JSON.parse(res.stdout.trim()) as {
+      hookSpecificOutput: { permissionDecision: string };
+    };
+    return parsed.hookSpecificOutput.permissionDecision;
+  }
+
+  function generatedBashEntries(entries: string[]): string[] {
+    return entries.filter(
+      (entry) => entry.startsWith("Bash(") && entry !== "Bash(my-custom-tool *)",
+    );
+  }
+
+  it("upgrades a v6.2.0 install by pruning retired shell settings rows and refreshing the Claude guardrails driver", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--claude", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const { claudeSettingsPath, opencodeJsonPath, claudeGuardrailsPath } =
+      seedLegacyShellEntriesAndDriver();
+    expect(sha256(outerDriver(fs.readFileSync(claudeGuardrailsPath, "utf-8")))).toBe(
+      "e53df0b2169709f9598e32bf669285565fa1b0d972f5e9f0872360261ecc4a2c",
+    );
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const claudeAfter = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf-8")) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    expect(claudeAfter.permissions.allow).not.toContain("Bash(git push --force-with-lease:*)");
+    expect(claudeAfter.permissions.deny.filter((e) => e === "Bash(rm -rf ~/*)")).toHaveLength(1);
+    expect(claudeAfter.permissions.deny).toContain("Bash(my-custom-tool *)");
+    expect(generatedBashEntries(claudeAfter.permissions.deny).length).toBeGreaterThan(0);
+    expect(generatedBashEntries(claudeAfter.permissions.ask).length).toBeGreaterThan(0);
+
+    const opencodeAfter = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(opencodeAfter.permission.bash["rm -rf ~/*"]).toBe("deny");
+    expect(opencodeAfter.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(opencodeAfter.permission.bash["git push --force-with-lease*"]).toBe("ask");
+
+    expect(runClaudeGuardrailsHook(claudeGuardrailsPath, "env -u FOO git reset --hard")).toBe(
+      "ask",
+    );
+  });
+});

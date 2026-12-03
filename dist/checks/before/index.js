@@ -6,6 +6,7 @@
 //   readBkitVersion       — from install/version-file.ts (version pin reader)
 //   deepContains          — from install/write.ts (JSON containment primitive)
 //   extractManagedBlock   — from install/managed-block.ts (marker block extraction)
+//   renderClaudeSettingsJson — from install/shell-permissions.ts (settings with generated Bash rows)
 //   findTemplateSource    — from shared/package-roots.ts (dest → payload source, the dotfile remap)
 //   readBkitConfig        — from shared/settings.ts (the consumer's `bkit` settings)
 //   readInstallingVersion — from shared/package-json.ts (the version of the bkit doing the install)
