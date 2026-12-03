@@ -16,7 +16,7 @@
 > - Optional `budgets`: the exact non-owner site count allowed per scope prefix. Measured = declared → `budgeted`.
 > - The generator reads the Overrides block before it writes. A malformed block aborts the run.
 >
-> **Not here:** The purpose-based view of responsibilities goes in `docs/components.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
+> **Not here:** The purpose-based view of responsibilities goes in `docs/areas.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
 >
 > **Update when:** A rule in `scripts/graphify/bkit-graph-drift-rules.json` is added, changed or removed, or a code change moves a status. Run `pnpm bkit:graph:refresh` in the same change.
 
@@ -1009,7 +1009,7 @@ Use this block to rename a node, hide a node or an edge, pin a note, or force no
 
 ## Component responsibilities
 
-Installation and upgrades own the managed-version marker. Host and provider adaptation uses tracker block substitution when rendering instructions and uses the egress registry for Cursor API access. The [component breakdown](areas.md#component-breakdown) explains how these responsibilities fit together. The generated register above names the owner module and reports uses outside it.
+Installation and upgrades own the managed-version marker. Host and provider adaptation uses tracker block substitution when rendering instructions and uses the egress registry for Cursor API access. The [area breakdown](areas.md#area-breakdown) explains how these responsibilities fit together. The generated register above names the owner module and reports uses outside it.
 
 ## Open questions
 
