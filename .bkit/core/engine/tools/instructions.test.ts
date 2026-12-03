@@ -1807,3 +1807,78 @@ describe("the code-writing prompts", () => {
     }
   });
 });
+
+describe("No-commits prompts carry no commit rule", () => {
+  const NO_COMMITS = "- **No commits:**";
+  const RULE_NAME = /^- \*\*([^*]+):\*\* /;
+  const COMMIT_RULE = /commit/i;
+
+  /** Whether a prompt has a `- **No commits:**` line. */
+  const hasNoCommits = (content: string) =>
+    content.split("\n").some((l) => l.startsWith(NO_COMMITS));
+
+  /** The bold names of the commit-rule bullets among `lines`. */
+  const commitRuleNames = (lines: string[]): string[] =>
+    lines.flatMap((l) => RULE_NAME.exec(l)?.[1] ?? []).filter((name) => COMMIT_RULE.test(name));
+
+  /** Bold names of the commit rules in a No-commits prompt's Rules block; empty for any other prompt. */
+  const commitRulesCarried = (content: string): string[] => {
+    if (!hasNoCommits(content)) return [];
+    const range = blockRanges(content).rules;
+    if (!range) return [];
+    return commitRuleNames(content.split("\n").slice(range.from + 1, range.to));
+  };
+
+  const file = (contract: string, rule: string) =>
+    prompt(
+      "p",
+      `**Protocol:** Lead.\n\n- **Order:** O.\n\n**Contract:** Lead.\n\n- ${contract}\n\n**Rules:** Copied word for word from \`.agents/rules.md\`.\n\n- ${rule}\n`,
+    );
+
+  it("no prompt with a No-commits line carries a commit rule", CORPUS_CASE, () => {
+    const noCommits = CORPUS.filter((f) => f.surface === "prompt").filter((f) =>
+      hasNoCommits(f.content),
+    );
+    expect(noCommits.length).toBeGreaterThan(0);
+    const offending = noCommits.flatMap((f) =>
+      commitRulesCarried(f.content).map((name) => `${f.id}: ${name}`),
+    );
+    expect(offending).toEqual([]);
+  });
+
+  it("the commit-rule pattern finds exactly the five commit rules in the shipped rules block", () => {
+    const rules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
+    const managed = rules.slice(
+      rules.indexOf("<!-- bkit:start -->"),
+      rules.indexOf("<!-- bkit:end -->"),
+    );
+    expect(commitRuleNames(managed.split("\n"))).toEqual([
+      "Commits",
+      "Commit only your files",
+      "Commit format",
+      "Docs commits",
+      "Code commits",
+    ]);
+  });
+
+  it("a No-commits prompt carrying a commit rule is flagged", () => {
+    const f = file(
+      "**No commits:** Do not run `git add` / `git commit`. The caller runs them.",
+      "**Commit only your files:** Commit only the files you touched.",
+    );
+    expect(commitRulesCarried(f.content)).toEqual(["Commit only your files"]);
+  });
+
+  it("a prompt without the No-commits line, and a No-commits contract line naming git commit, are not flagged", () => {
+    const withoutNoCommits = file(
+      "**Mandate:** Commit the result.",
+      "**Commits:** Commit early and often, without asking for confirmation.",
+    );
+    expect(commitRulesCarried(withoutNoCommits.content)).toEqual([]);
+    const contractOnly = file(
+      "**No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`.",
+      "**Read files first:** Read a file before you edit it; do not edit on assumed contents.",
+    );
+    expect(commitRulesCarried(contractOnly.content)).toEqual([]);
+  });
+});
