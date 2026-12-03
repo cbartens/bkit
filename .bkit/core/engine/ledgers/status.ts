@@ -518,7 +518,7 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
 
-/** Row types only the engine appends: `decisions counts` and `decisions apply`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "decision-counts",
   "decision-answer",
@@ -559,7 +559,7 @@ export type DecisionCountsRow = {
   baseCheck?: Record<string, unknown>;
 } & Record<string, unknown>;
 
-/** One answer to one question of a decision file, appended by `decisions apply`. */
+/** One answer to one question of a decision file, appended by `decisions apply`. `decisions record` appends `DecisionRecordRow` under the same type. */
 export type DecisionAnswerRow = {
   type: "decision-answer";
   workflow: string;
@@ -575,6 +575,21 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
+} & Record<string, unknown>;
+
+/** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
+export type DecisionRecordRow = {
+  type: "decision-answer";
+  workflow: string;
+  at: string;
+  point: string;
+  question: string;
+  chose: string;
+  reason: string;
+  why: string;
+  runtime: string;
+  artifact?: string;
+  assumed?: boolean;
 } & Record<string, unknown>;
 
 /**

@@ -176,7 +176,7 @@ $ARGUMENTS
    "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"
    ```
    Then hold `path` as `STATUS` and `bookRoot` as `BOOK_ROOT`.
-   Open the run and record the runtime. The block refuses a checkout not on `SHIP_BRANCH` (15), clears stale sentinels, and writes the `workflow-started` and `ship-start-workflow` rows:
+   Open the run and record the runtime:
    ```bash
    "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1
    "{BKIT}" steps done --workflow=ship --step=ship-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1
@@ -490,7 +490,7 @@ Refresh `FEATURE_CODE_STATE` from `featureCodeState`; non-zero exit → **Failur
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=ship-deferred-sweep >/dev/null || exit 2
    ```
-   Get the sweep's invocation id from the engine and keep `invocation` as `INVOCATION`. The invocation, its operations and receipts live in the book-root status file (`{STATUS}` under `$BOOK_ROOT`), so a resumed ship run reuses them:
+   Get the sweep's invocation id from the engine and keep `invocation` as `INVOCATION`. A resumed ship run reuses it:
    ```bash
    "{BKIT}" status invocation --workflow=ship --step=ship-deferred-sweep --file="{STATUS}" --agent=bkit-ship-deferred-sweep
    ```

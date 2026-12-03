@@ -396,6 +396,67 @@ function exceptionEntries(lines, fieldLines) {
     }
     return out;
 }
+/** The choice rows a workflow wrote for a choice it took without the owner, a repeated row once. */
+function choiceRowsOf(rows) {
+    const seen = new Set();
+    return rows.filter((r) => {
+        if (r.type !== "decision-answer" || typeof r.point !== "string")
+            return false;
+        if (typeof r.question !== "string" || typeof r.chose !== "string")
+            return false;
+        const key = JSON.stringify([
+            r.workflow,
+            r.point,
+            r.artifact ?? r.file,
+            r.q,
+            r.question,
+            r.chose,
+        ]);
+        if (seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    });
+}
+/** The state a rolled-up build row's item reached at ship, from the decision file's folded rows. */
+function stateAtShip(row, read) {
+    const file = str(row.file) ?? str(row.artifact) ?? "";
+    if (read(file) === null)
+        return `state unknown (${file} not found)`;
+    const item = decisionItems(read, file).find((i) => i.n === row.q);
+    if (item === undefined)
+        return `state unknown (Q${String(row.q)} not found in ${file})`;
+    if (item.rejected)
+        return item.deferred
+            ? "Rejected by you at ship, written as a needs-decision deferral."
+            : "Rejected by you at ship.";
+    if (item.decision === null)
+        return `state unknown (no answer settles Q${String(row.q)} in ${file})`;
+    if (!item.assumed && item.by === "owner")
+        return "Confirmed by you at ship.";
+    if (!item.assumed)
+        return `state unknown (Q${String(row.q)} in ${file} has no owner answer)`;
+    return item.deferred
+        ? "Not confirmed at ship, written as a needs-decision deferral."
+        : "Not confirmed at ship.";
+}
+/** One line of `## Decisions Taken Without You` for a choice row. */
+function choiceLine(row, workflow, read) {
+    const point = String(row.point);
+    const artifact = str(row.artifact) ?? str(row.file);
+    const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
+    const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+    const question = String(row.question);
+    const numbered = typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;
+    const head = `- ${point} ${numbered}:`;
+    if (point === "design.grill")
+        return `${head} the design assumes ${String(row.chose)} ${who}.${row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""}${tail}`;
+    const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
+    const base = `${head} taken as ${String(row.chose)}${reason} ${who}.`;
+    if (row.assumed !== true || !point.startsWith("build."))
+        return `${base}${tail}`;
+    return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
+}
 export function buildSummary(input) {
     const { workflow } = input;
     const groups = stepGroups(input.rows);
@@ -576,28 +637,40 @@ export function buildSummary(input) {
         else
             concerns.push(`${g.label} CONCERNS`);
     }
+    const ownChoices = choiceRowsOf(input.rows);
     // The Decision Pause: accepted items in this run's decision files.
     const decided = groups
         .filter((g) => g.step === "build-decision")
         .flatMap((g) => g.rows.flatMap(({ row }) => artifactsOf(row)));
     const acceptItems = decided.flatMap((rel) => decisionItems(read, rel, "build")
         .filter((i) => /^Accept\b/.test(i.decision ?? ""))
-        .map((i) => ({ assumed: i.assumed, line: `${rel}: Decision: ${i.decision}` })));
+        .map((i) => ({
+        assumed: i.assumed,
+        line: `${rel}: Decision: ${i.decision}`,
+        rel,
+        n: i.n,
+        title: i.title,
+        decision: i.decision ?? "",
+    })));
     // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship asks to confirm.
-    const assumed = acceptItems.filter((a) => a.assumed).map((a) => a.line);
+    const assumedItems = acceptItems.filter((a) => a.assumed);
+    const assumed = assumedItems.map((a) => a.line);
     const accepted = acceptItems.filter((a) => !a.assumed).map((a) => a.line);
     if (accepted.length > 0)
         concerns.push(`${accepted.length} item(s) accepted at the Decision Pause`);
     if (assumed.length > 0)
         concerns.push(`${assumed.length} item(s) accepted without the owner (assumed; ship asks to confirm)`);
     // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
-    const unconfirmed = workflow === "ship"
+    const unconfirmedItems = workflow === "ship"
         ? input.decisionFiles.flatMap((rel) => decisionItems(read, rel)
             .filter((i) => i.assumed)
-            .map((i) => `\`${rel}\` Q${i.n} — ${i.title}${i.rejected ? " (rejected)" : ""}`))
+            .map((i) => ({ rel, item: i })))
         : [];
-    if (unconfirmed.length > 0)
-        concerns.push(`shipped with ${unconfirmed.length} assumed item(s) the owner did not confirm`);
+    if (unconfirmedItems.length > 0)
+        concerns.push(`shipped with ${unconfirmedItems.length} assumed item(s) the owner did not confirm`);
+    const grillAssumed = ownChoices.filter((r) => r.point === "design.grill" && r.assumed === true);
+    if (workflow === "design" && grillAssumed.length > 0)
+        concerns.push(`${grillAssumed.length} grill answer(s) assumed without the owner`);
     if (input.deferralsAdded > 0)
         concerns.push(`${input.deferralsAdded} deferral(s) from this run remain open`);
     const verdict = fails.length > 0 ? "FAIL" : concerns.length > 0 ? "CONCERNS" : "PASS";
@@ -633,6 +706,23 @@ export function buildSummary(input) {
         out.push("", input.plans.length === 0
             ? "Plan tasks: no plan file."
             : `Plan tasks: ${tasks.filter((t) => t.done).length} of ${tasks.length} ticked in ${input.plans.map((p) => `\`${p.path}\``).join(", ")}.`, "", input.publish === false ? "Publish: held" : "Publish: pr", ...(input.publish === false ? ["", "Docs: not synced (ship syncs on landing)"] : []));
+    const choices = choiceRowsOf([
+        ...(workflow === "ship" ? (input.featureRows ?? []) : []),
+        ...ownChoices,
+    ]);
+    const covered = new Set(choices
+        .filter((r) => typeof r.file === "string")
+        .map((r) => `${String(r.file)}\0${String(r.q)}`));
+    const legacy = [
+        ...assumedItems
+            .filter((a) => !covered.has(`${a.rel}\0${a.n}`))
+            .map((a) => `- build Q${a.n} ${a.title}: taken as ${a.decision}. Needs your confirmation: ship asks. (\`${a.rel}\`)`),
+        ...unconfirmedItems
+            .filter((u) => !covered.has(`${u.rel}\0${u.item.n}`))
+            .map((u) => `- build Q${u.item.n} ${u.item.title}: ${u.item.decision ?? "assumed"}. ${u.item.rejected ? "Rejected by you at ship" : "Not confirmed at ship"}; each is a needs-decision deferral. (\`${u.rel}\`)`),
+    ];
+    const taken = [...choices.map((r) => choiceLine(r, workflow, read)), ...legacy];
+    out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
     out.push("", "## Steps", "", "| Step | Verdict | Failures | Attempts | Artifact |", "| --- | --- | --- | --- | --- |");
     for (const g of groups) {
         const { row } = lastOf(g);
@@ -712,8 +802,6 @@ export function buildSummary(input) {
         const pr = input.pr;
         out.push("", "## Pull Request", "", `PR #${pr.number}: +${pr.additions} / -${pr.deletions} lines across ${pr.changedFiles} files.`);
     }
-    if (unconfirmed.length > 0)
-        out.push("", "## Ship Completed with Assumed Items", "", "Accepted without the owner and not confirmed; each is a `needs-decision` deferral.", "", ...unconfirmed.map((u) => `- ${u}`));
     // Documentation warnings: advisory only, never part of the verdict.
     const docWarnings = documentationWarnings(input.rows, read);
     if (docWarnings.length > 0) {
@@ -745,7 +833,6 @@ export function buildSummary(input) {
         }
     }
     items.push(...accepted.map((a) => `- Accepted: ${a}`));
-    items.push(...assumed.map((a) => `- Assumed, not confirmed: ${a}`));
     for (const rel of workflow === "build" ? input.decisionFiles : []) {
         // A pause file the resume reads as never written asked nothing.
         if (unwrittenPause(read, rel))

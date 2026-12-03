@@ -149,6 +149,16 @@ describe("source derivation", () => {
     expect([...SHIP_STEP_ORDER]).toEqual(tableKeys("ship"));
   });
 
+  it("puts the design grill record call on a branch arm", () => {
+    const design = deriveContract(flowMd("design"), "design");
+    const records = design.steps
+      .flatMap((s) => s.calls)
+      .filter((c) => c.noun === "decisions")
+      .filter((c) => c.verb === "record");
+    expect(records.length).toBeGreaterThan(0);
+    for (const call of records) expect(call.branch).toBe(true);
+  });
+
   it("reports table drift without failing", () => {
     const md = ["## 🧠 Step 1 — Start Workflow", '"{BKIT}" steps done --step=ship-invented'].join(
       "\n",

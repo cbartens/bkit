@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-03T14:17:04Z)_
 _(refreshed 2026-12-03T12:13:43Z)_
 
 ### Design
@@ -50,7 +51,6 @@ _(refreshed 2026-12-03T12:13:43Z)_
 | 887-review-doc-starters | 887-review-doc-starters | 1794617898860 |
 | 894-show-progress-line | 894-show-progress-line | 1794294803514 |
 | 895-one-question-format | 895-one-question-format | 1794222208628 |
-| 902-show-every-choice | 902-show-every-choice | 1794355307817 |
 
 ### Build
 
@@ -105,6 +105,7 @@ _(refreshed 2026-12-03T12:13:43Z)_
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
 | 891-build-gate-stuck | 891-build-gate-stuck | 1794381380980 |
 | 901-challenge-merge-breaks | 901-challenge-merge-breaks | 1794380576794 |
+| 902-show-every-choice | Feature 902-show-every-choice reached BUILT after build close. | 1796307424117 |
 | 914-build-planned-test | 914-build-planned-test | 1794815291907 |
 | 918-ad-hoc-agent | 918-ad-hoc-agent | 1794476513474 |
 | 919-worktree-setup-tries | 919-worktree-setup-tries | 1794997902102 |

@@ -350,3 +350,313 @@ describe("deferred landing of a held build (ship, matrix: held → landed)", () 
     expect(mergeCall).toContain("--squash");
   });
 });
+
+/**
+ * Task 8 (#902): the exact workflow lines that record and list the choices taken without the
+ * owner, run through the built CLI (`dist/cli.js`) under `BKIT_RUNTIME=GITHUB_ACTION` in a real
+ * temp git repo. A `gh` shim on PATH records every comment body the engine posts.
+ */
+describe("choices taken without the owner reach the summary (headless, built CLI)", () => {
+  const WF_FID = "412-export-csv";
+  const WF_MONTH = "202611";
+  const LOG_REL = `docs/plans/${WF_MONTH}/logs/${WF_FID}`;
+  const STATUS_REL = `${LOG_REL}/status.jsonl`;
+  const SECTION = "## Decisions Taken Without You";
+  let repo: string;
+  let bkitBin: string;
+  let env: NodeJS.ProcessEnv;
+
+  const WF_DIR = path.join(REPO_ROOT, ".bkit", "core", "workflows");
+  const wfFile = (name: string) => path.join(WF_DIR, name);
+
+  /** The first line of `file` (trimmed) that starts with `prefix`. */
+  function lineStarting(file: string, prefix: string): string {
+    const line = fs
+      .readFileSync(file, "utf-8")
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.startsWith(prefix));
+    expect(line, `${path.basename(file)}: no line starting ${prefix}`).toBeDefined();
+    return line!;
+  }
+
+  /** The lines of `file` from the first one starting `from` through the next starting `to`, de-indented. */
+  function blockBetween(file: string, from: string, to: string): string {
+    const lines = fs.readFileSync(file, "utf-8").split("\n");
+    const start = lines.findIndex((l) => l.trim().startsWith(from));
+    expect(start, `${path.basename(file)}: no line starting ${from}`).toBeGreaterThan(-1);
+    const end = lines.findIndex((l, i) => i >= start && l.trim().startsWith(to));
+    expect(end, `${path.basename(file)}: no line starting ${to} after ${from}`).toBeGreaterThan(-1);
+    return lines
+      .slice(start, end + 1)
+      .map((l) => l.trim())
+      .join("\n");
+  }
+
+  function fillLine(line: string, extra: Record<string, string> = {}): string {
+    const values: Record<string, string> = {
+      BKIT: bkitBin,
+      FID: WF_FID,
+      YYYYMM: WF_MONTH,
+      STATUS: STATUS_REL,
+      RUN: "1",
+      DECISION: "1",
+      PAUSE_POINT: "build.challenge",
+      LOOP_POINT: "fix",
+      LOOP_ARTIFACT: `${LOG_REL}/debug-loop-1.md`,
+      LOOP_TREND_LINE: "progress is stuck: the same two tests keep failing",
+      PUBLISH: "false",
+      BRANCH: `feat/${WF_FID}`,
+      PR_NUMBER: "7",
+      WORKTREE_PATH: repo,
+      OUTBOX: path.join(tmpDir, "outbox"),
+      SESSION_DIR: path.join(tmpDir, "session"),
+      LABEL_FLAGS: "",
+      SUMMARY_VERDICT: "PASS",
+      SUMMARY_FAILURES: "0",
+      ...extra,
+    };
+    const out = line.replace(/\{([A-Z_]+)\}/g, (m, k: string) => values[k] ?? m);
+    expect(out).not.toMatch(/\{[A-Z_]+\}/);
+    return out;
+  }
+
+  function sh(script: string) {
+    return spawnSync("bash", ["-c", script], { cwd: repo, encoding: "utf-8", env });
+  }
+
+  /** Runs one filled workflow line; fails the test with its output on a non-zero exit. */
+  function runLine(line: string, extra: Record<string, string> = {}): string {
+    const res = sh(fillLine(line, extra));
+    expect(res.status, `${line}\n${res.stdout}\n${res.stderr}`).toBe(0);
+    return res.stdout;
+  }
+
+  function git(...args: string[]): string {
+    const res = spawnSync("git", args, { cwd: repo, encoding: "utf-8", env });
+    if (res.status !== 0) throw new Error(`git ${args.join(" ")}: ${res.stderr}`);
+    return res.stdout.trim();
+  }
+
+  const write = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), text);
+  };
+
+  const summaryOf = (workflow: string) =>
+    fs.readFileSync(path.join(repo, LOG_REL, `${workflow}-summary.md`), "utf-8");
+  const sectionOf = (md: string) => md.split(`${SECTION}\n`)[1]?.split("\n## ")[0]?.trim() ?? "";
+  const startRun = (workflow: string) =>
+    runLine(`"{BKIT}" workflows start --workflow=${workflow} --fid={FID} --month={YYYYMM}`);
+
+  /** The body of every comment the `gh` shim was asked to post or patch. */
+  function postedBodies(): string[] {
+    const file = path.join(tmpDir, "posted.jsonl");
+    if (!fs.existsSync(file)) return [];
+    return fs
+      .readFileSync(file, "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => (JSON.parse(l) as { body: string }).body);
+  }
+
+  const GRILL_MD = [
+    "# Grill",
+    "",
+    "### Confirmed",
+    "- Q1 Scope: yes",
+    "",
+    "### Assumed, not confirmed",
+    "- Q2 Retention: keep exports for 30 days",
+    "",
+  ].join("\n");
+
+  const DECISION_MD = [
+    "Question: CHALLENGE",
+    "From: verify",
+    "Group: 1",
+    "",
+    "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
+    "A) Accept — the item is recorded as accepted",
+    "B) Fix now — a fix task is added to the plan",
+    "Recommended: A) Accept — the caller already caps it",
+    "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+    "",
+    'Reply with a letter per question, or "yes" to take every recommendation.',
+    "",
+  ].join("\n");
+
+  /** Design's grill record line, then build's counts row and headless apply line. */
+  function recordDesignAndBuild() {
+    startRun("design");
+    write(`${LOG_REL}/design-grill-1.md`, GRILL_MD);
+    runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" decisions record --file='));
+    startRun("build");
+    write(`${LOG_REL}/build-decision-1-1.md`, DECISION_MD);
+    runLine(
+      `"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md --source-changed=false`,
+    );
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=headless'));
+  }
+
+  beforeEach(() => {
+    repo = path.join(tmpDir, "consumer");
+    fs.mkdirSync(repo, { recursive: true });
+    bkitBin = realBkit();
+    const bin = path.join(tmpDir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(
+      path.join(bin, "gh"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const dir = process.env.SHIM_DIR;
+if (args[0] === "repo") { console.log("o/r"); process.exit(0); }
+if (args[0] === "auth") process.exit(0);
+if (args[0] === "pr") { console.log("[]"); process.exit(0); }
+if (args[1] === "graphql") {
+  console.log(JSON.stringify({ data: { repository: { issue: { comments: { nodes: [], pageInfo: { hasPreviousPage: false, hasNextPage: false, startCursor: "first" } } } } } }));
+  process.exit(0);
+}
+const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
+if (method === "POST" || method === "PATCH") {
+  const input = args.includes("--input") ? JSON.parse(fs.readFileSync(0, "utf8")) : {};
+  fs.appendFileSync(dir + "/posted.jsonl", JSON.stringify({ body: input.body }) + "\\n");
+  console.log(JSON.stringify({ id: 101, node_id: "IC_101", body: input.body, html_url: "https://github.com/o/r/issues/412#issuecomment-101", user: { id: 7, node_id: "U_7" }, created_at: "2026-11-01T01:00:00Z", updated_at: "2026-11-01T01:00:00Z" }));
+  process.exit(0);
+}
+console.error("gh shim: unhandled " + args.join(" "));
+process.exit(1);
+`,
+      { mode: 0o755 },
+    );
+    env = {
+      ...process.env,
+      BKIT_RUNTIME: "GITHUB_ACTION",
+      BKIT_ENGINE_JOURNAL: "off",
+      BKIT_NO_UPDATE_CHECK: "1",
+      BKIT_GH_TOKEN: "disposable-fixture-token",
+      SHIM_DIR: tmpDir,
+      PATH: [bin, process.env.PATH].join(path.delimiter),
+    };
+    for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
+    git("init", "-q", "-b", `feat/${WF_FID}`);
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "commit.gpgsign", "false");
+    git("remote", "add", "origin", "https://github.com/o/r.git");
+    write(
+      "package.json",
+      JSON.stringify({
+        name: "fixture",
+        version: "1.0.0",
+        bkit: { tracker: { default: "github" } },
+      }),
+    );
+    write(".bkit/version", JSON.stringify({ pinnedVersion: "6.1.1" }));
+    write(".gitignore", "tmp/\n.worktrees/\n");
+    git("add", "-A");
+    git("commit", "-qm", "fixture");
+  });
+
+  it("the build, debug and design lines end in summaries listing every choice", () => {
+    recordDesignAndBuild();
+    startRun("debug");
+    runLine(
+      blockBetween(
+        wfFile("bkit-debug.md"),
+        "set -- --point=debug.soak",
+        '"{BKIT}" decisions record',
+      ),
+    );
+
+    runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" workflows summary'));
+    const design = sectionOf(summaryOf("design"));
+    expect(design).toContain("design.grill");
+    expect(design).toContain("keep exports for 30 days");
+    expect(design).toContain("the design assumes");
+
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" workflows summary'));
+    const build = sectionOf(summaryOf("build"));
+    expect(build).toContain("build.challenge");
+    expect(build).toContain("Task 3 [src/a.ts:10]");
+    expect(build).toContain("taken as A) Accept");
+    expect(build).toContain("(headless, GITHUB_ACTION)");
+    expect(summaryOf("build")).not.toContain("- Assumed, not confirmed:");
+
+    runLine(lineStarting(wfFile("bkit-debug.md"), '"{BKIT}" workflows summary'));
+    const debug = sectionOf(summaryOf("debug"));
+    expect(debug).toContain("debug.fix");
+    expect(debug).toContain("progress is stuck: the same two tests keep failing");
+    for (const wf of ["design", "build", "debug"]) {
+      expect(summaryOf(wf).indexOf(SECTION), wf).toBeGreaterThan(
+        summaryOf(wf).indexOf("## Verdict"),
+      );
+    }
+  });
+
+  it("the comment body and the final message carry the same section", () => {
+    startRun("design");
+    write(`${LOG_REL}/design-grill-1.md`, GRILL_MD);
+    runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" decisions record --file='));
+    runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" workflows summary'));
+    const verdict = /^Verdict: (\S+)/m.exec(summaryOf("design"))![1]!;
+    const failures = /^Failures: (\d+)/m.exec(summaryOf("design"))![1]!;
+    git("add", "-A");
+    git("commit", "-qm", "design rows");
+
+    runLine(
+      lineStarting(
+        wfFile("bkit-design.md"),
+        '"{BKIT}" steps finish --file="{STATUS}" --workflow=design --step=design-summary',
+      ),
+      {
+        SUMMARY_VERDICT: verdict,
+        SUMMARY_FAILURES: failures,
+      },
+    );
+    const posted = postedBodies();
+    expect(posted.length, "the fake gh received no comment").toBeGreaterThan(0);
+    const commentSection = sectionOf(posted.join("\n"));
+    expect(commentSection).toContain("the design assumes");
+
+    const closed = runLine(
+      lineStarting(wfFile("bkit-design.md"), '"{BKIT}" workflows close --workflow=design'),
+    );
+    const finalSection = sectionOf(closed.replace(/\\n/g, "\n"));
+    expect(finalSection).toContain("the design assumes");
+    expect(commentSection).toBe(finalSection);
+  });
+
+  it("ship rolls up a design grill assumption and a build assumed accept", () => {
+    recordDesignAndBuild();
+    // Rows carry second-precision times and ship rolls up only rows older than its own start.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    startRun("ship");
+    runLine(
+      lineStarting(
+        wfFile("bkit-ship.md"),
+        '"{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --root="{WORKTREE_PATH}" --defer',
+      ),
+    );
+    runLine(lineStarting(wfFile("bkit-ship.md"), '"{BKIT}" workflows summary --workflow=ship'));
+    const md = summaryOf("ship");
+    const section = sectionOf(md);
+    expect(section).toContain("the design assumes");
+    expect(section).toContain("keep exports for 30 days");
+    expect(section).toContain("Task 3 [src/a.ts:10]");
+    expect(section).toContain("needs-decision");
+    expect(md).not.toContain("## Ship Completed with Assumed Items");
+  });
+
+  it("a status file written before the change still produces a summary", () => {
+    write(
+      STATUS_REL,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`,
+    );
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" workflows summary'));
+    const md = summaryOf("build");
+    expect(md).toContain(SECTION);
+    expect(sectionOf(md)).toBe("None");
+  });
+});

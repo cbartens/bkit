@@ -297,6 +297,17 @@ describe("runStatusRows / stepsBlock / ciList", () => {
     ]);
     expect(ciEntry({})).toEqual({ status: null, reason: null, attempts: null });
   });
+
+  it("stepsBlock skips auto-decision rows in step minutes", () => {
+    const at = (m: number) => new Date(T0 + m * 60_000).toISOString();
+    // One record per choice is a `decision-answer` row; it marks a moment, so it never splits a step.
+    const rows = [
+      { type: "workflow-started", workflow: "design", at: at(0) },
+      { type: "decision-answer", workflow: "design", at: at(4), point: "design.grill" },
+      { type: "step-done", workflow: "design", step: "design-x", at: at(10) },
+    ];
+    expect(stepsBlock(rows as never).byStep["design-x"]).toEqual({ n: 1, totalMinutes: 10 });
+  });
 });
 
 // ---------------------------------------------------------------------------

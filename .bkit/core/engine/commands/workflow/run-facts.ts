@@ -377,6 +377,7 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "correction-rejected",
   "correction-candidate",
   "correction-succeeded",
+  "decision-answer",
 ]);
 
 /** The `session` fingerprints on the run's status rows, in row order, each once. */

@@ -211,7 +211,7 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
 
 ## 🤖 Step 3 — Grill
 
-1. Read the runtime: `runtime assert`, then the grill settings (`bkit.workflows.design.grill`) with `counters max`.
+1. Read the runtime: `runtime assert`, then the grill settings (`bkit.workflows.design.grill`):
    ```bash
    "{BKIT}" runtime assert --file="{STATUS}" --workflow=design
    "{BKIT}" counters max --point=design.grill --file="{STATUS}" --workflow=design
@@ -240,7 +240,7 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
      - State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
    - Look up facts in the repo, docs and tools, and never ask the owner for them. Pending lookups hold back only the questions that depend on them.
    - Decide nothing on the owner's behalf.
-   - End the turn's message with the line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends the interview; the design goes on with what is settled.` Add `Or say "one by one" and I'll ask them one at a time.` when the turn asks 3 or more questions. **If** the owner replies "one by one" → ask each question of the turn in its own message; the whole round counts as the single turn of `GRILL_TURNS` it replaces.
+   - End the turn's message with the line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends the interview; the design goes on with what is settled.` Add `Or say "one by one" and I'll ask them one at a time.` when the turn asks 3 or more questions. **If** the owner replies "one by one" → ask each question of the turn in its own message; the round still counts as one turn of `GRILL_TURNS`.
    - Narrate `design grill: turn {k} of {GRILL_TURNS}` → record the wait → end turn → wait for answers:
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=design --type=owner-pause --field=reason=grill >/dev/null || exit 1
@@ -278,6 +278,9 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
    - "don't know" → `Open`.
    - Empty section → `None.`
    - **If** nobody was asked → add the line `No human interviewed this run ({ask:false|headless}, {RUNTIME}); every answer is assumed.` under `Grill decisions`.
+     ```bash
+     "{BKIT}" decisions record --file="{STATUS}" --workflow=design --point=design.grill --from-grill=docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md >/dev/null || exit 1
+     ```
 
    Decide `DRAFT_REVIEW`:
    - **If** the human accepted the draft (its last question `Settled`) → `reviewed in the design interview`.
@@ -296,6 +299,7 @@ description: "Design Feature — Autonomous design phase (Antigravity)"
 - [ ] Interview held
 - [ ] Grill decisions appended
 - [ ] Draft acceptance scenario recorded
+- [ ] Assumed answers recorded (`decisions record`)
 - [ ] Mechanical checks passed (`steps finish`)
 
 ---

@@ -118,16 +118,29 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
 ## 🤖 Loop Question
 
-1. **If** `LOOP_ASK` = false → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking` → return to the calling step.
-2. Read the loop's progress:
+1. Read the loop's progress:
+
    ```bash
    "{BKIT}" counters progress --file="{STATUS}" --workflow=debug --check=debug-run-tests --fix={LOOP_FIX}
    ```
-   **If** exit non-zero → **Failure Path**.
+
+   Clear `LOOP_ROUTINE`. Hold newest `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md` (`fix`) or `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md` (`soak`) as `LOOP_ARTIFACT`, empty when none.
+   - **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
+   - **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND_LINE` = `progress could not be read` → step 2.
+
    Hold `trend` as `LOOP_TREND`, `counts` as `LOOP_COUNTS` and `trendLine` as `LOOP_TREND_LINE`.
-   **If** `LOOP_LIMIT` is not held **and** `LOOP_TREND` != `stuck` **and** `LOOP_TREND` != `worse` → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND_LINE})` → return to the calling step.
+   **If** `LOOP_LIMIT` is not held **and** `LOOP_TREND` != `stuck` **and** `LOOP_TREND` != `worse` → `LOOP_ROUTINE` = true → step 2.
+
+2. **If** `LOOP_ASK` = false **and** `LOOP_ROUTINE` is not held → record the choice:
+   ```bash
+   set -- --point=debug.soak --question="Q1 — Soak"
+   if [ "{LOOP_POINT}" = "fix" ]; then set -- --point=debug.fix --question="Q1 — Fix"; fi
+   if [ -n "{LOOP_ARTIFACT}" ]; then set -- "$@" --artifact="{LOOP_ARTIFACT}"; fi
+   "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --chose="B) Try again" --reason="{LOOP_TREND_LINE}" "$@" >/dev/null || exit 1
+   ```
+   **If** `LOOP_ASK` = false **or** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND_LINE})` → return to the calling step.
 3. Ask the owner in this session; plain text, not through a host question tool. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. One message:
-   - `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}`, then `Failures per test round: {LOOP_COUNTS}`, then the newest diagnosis (`debug-failure-diagnose-*.md`) or soak log (`debug-failure-soak-*-log.md`) in one line each.
+   - `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}`, then `Failures per test round: {LOOP_COUNTS}`, then `LOOP_ARTIFACT` in one line.
    - The question — first match wins:
      - **If** `LOOP_LIMIT` = true → `**Q1 — Soak:** The soak attempts are used up. {LOOP_TREND_LINE} Stop here instead of trying one more set of attempts?`.
      - **If** `LOOP_POINT` = `fix` → `**Q1 — Fix:** {LOOP_TREND_LINE} Stop here instead of trying again?`.
@@ -163,7 +176,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
      "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=loop >/dev/null || exit 1
      ```
 5. Create `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md` with the question, the answer, and the line `Stopped by the owner; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.`
-   Then push the record to the remote, never to a branch that has an open PR:
+   Push the record, never to a branch with an open PR:
    ```bash
    "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
    ```
@@ -177,6 +190,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 ### 🔒 Gate — Loop Question
 
 - [ ] Asked only with `ask` = true, not headless, and `trend` stuck or worse (`counters progress`), or the soak limit used up
+- [ ] Unasked non-routine choices recorded (`decisions record`)
 - [ ] Used-up soak given its allowance on `Try again` (`counters grant`)
 - [ ] Wait and reply recorded (`owner-pause`, `owner-answer`)
 - [ ] Stop wrote a handover and released the lock
@@ -332,7 +346,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    - **If** exit 0 → hold `runId` as `CI_RUN_ID`, `runUrl` as `CI_RUN_URL`, `runAttempt` as `CI_RUN_ATTEMPT`, `workflowId` as `CI_WORKFLOW_ID`, `workflowPath` as `CI_WORKFLOW_PATH`, `headSha` as `CI_HEAD_SHA`.
    - **If** exit 1 → the validated selection explicitly chooses local discovery or proves no red run; clear the held CI identity.
    - **If** exit 80 → use the existing mapped metadata/jobs read fallback, retaining the printed request identity, exact repository, attempt, workflow and commit. Write its normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`; rerun the same `runs locate` command with `--evidence-file="{OUTBOX}/ci-evidence.json"`. Record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
-   - **If** exit 8 or 82 → ask the owner in this session; plain text, not through a host question tool. One message, `**Q1 — CI run:**` with the engine's message carried word for word (it names the ambiguous references, the branch conflict such as `Supply branch={x} in its checkout`, or the unavailable evidence and its reference):
+   - **If** exit 8 or 82 → ask the owner in this session; plain text, not through a host question tool. One message, `**Q1 — CI run:**` with the engine's message carried word for word:
      - One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
      - Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
      - `Recommended: none — only you know which run you meant`.
@@ -349,7 +363,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --ci-selection-file="{CI_SELECTION_FILE}" >/dev/null || exit 1
    "{BKIT}" status route --file="{STATUS}" --workflow=debug --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   Hold `ciGeneration` as `CI_GENERATION`, `ciFixDone` as `CI_FIX_DONE`, `ciReproduced` as `CI_REPRODUCED`, `gates` as `GATES`, and the returned attempt/mode/repro. A changed generation restarts at Step 3 regardless of older fix or context rows.
+   Hold `ciGeneration` as `CI_GENERATION`, `ciFixDone` as `CI_FIX_DONE`, `ciReproduced` as `CI_REPRODUCED`, `gates` as `GATES`, and the returned attempt/mode/repro.
 5. Record the runtime and the run's modes, then finish:
    ```bash
    "{BKIT}" runtime row --workflow=debug --file="{STATUS}" >/dev/null || exit 1
@@ -426,7 +440,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
    - **If** exit 0 → `LOOP_POINT` = `soak`, `LOOP_FIX` = `debug-failure-soak` → **Loop Question** → Step 4.
-   - **If** exit 1 **and** `LOOP_ASK` = true → `debug.soak.maxAttempts` is used up, so the owner decides: `LOOP_POINT` = `soak`, `LOOP_FIX` = `debug-failure-soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+   - **If** exit 1 **and** `LOOP_ASK` = true → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_FIX` = `debug-failure-soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
    - **Else** → **Failure Path** (exit 1: `debug.soak.maxAttempts` used up, max-retry exhaustion).
 6. **Else** → **Failure Path**.
 
@@ -457,7 +471,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
      ```bash
      "{BKIT}" context fetch --idx={IDX} --script="docs/plans/{YYYYMM}/logs/{FID}/context-fetch-{DEBUG_ATTEMPT}-{IDX}.sh" --fid={FID} --month={YYYYMM} --file="{STATUS}" --ci-selection-file="{CI_SELECTION_FILE}"
      ```
-   Narrate each block's outcome (`outcome`) separately, and always note the blocks with fetch issues.
+   Narrate each block's `outcome` separately, naming the blocks with fetch issues.
    With selected CI, adapt legacy blocks only in this temporary script to honor all selection pins and emit the identity receipt plus complete nonempty logs. A mapped fallback writes normalized metadata/job/log evidence through the same `context fetch` validator. Require `outcome: checked` for the selected CI block collected in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path** before diagnosis. Older context artifacts cannot satisfy this check.
 3. Confirm the current Step 3 artifact. When `TEST_SOURCE` = ci, narrate the selected identity and that no local gate executed; do not label it local output. Otherwise confirm the local-test artifact. Do not re-run the tests here:
    - **If** `docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md` is non-empty → narrate `[bkit-debug] local test output CHECKED — captured by Step 3`.

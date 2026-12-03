@@ -226,7 +226,7 @@ An unconfigured host keeps its wait mechanism.
    ```
    Hold `ask` as `PAUSE_ASK` (false when headless), `runtimeHeadless` as `RUNTIME_HEADLESS`, `runtime` as `RUNTIME`. **If** `PAUSE_ASK` = true → step 4, asking every item. **Else** → take each recommendation:
    ```bash
-   "{BKIT}" decisions apply --by=headless --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
+   "{BKIT}" decisions apply --by=headless --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md" --point={PAUSE_POINT}
    ```
    Route:
    - **If** exit 0 → narrate `Decision pause {DECISION}: recommendations taken without asking ({RUNTIME})` → step 5.
@@ -402,7 +402,7 @@ An unconfigured host keeps its wait mechanism.
 ### 🔒 Gate — Decision Pause
 
 - [ ] Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
-- [ ] Questions asked in the session, or recommendations taken (`decisions apply --by=headless`)
+- [ ] Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=headless --point`)
 - [ ] Hard blockers asked in a session, or sent to the Failure Path when headless
 - [ ] Acceptances written only on the owner's approval; assumed ones left without a ledger row or `TEST EXCEPTION`
 - [ ] Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
@@ -845,7 +845,7 @@ Run § Pending takeovers first.
     - **If** exit 0 **and** `VERIFY_ROUNDS` < `PAUSE_MAX` → Step 9. Fixable gaps and group-gate failures are always fixed, never asked.
     - **If** exit 0 **and** `VERIFY_VERDICT` = PASS **and** `LIMIT_ASK` = true → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — no round is left to fix the group gate, so the owner decides whether to try another round.
     - **If** exit 0 **and** `VERIFY_VERDICT` = PASS → **Failure Path** — no round is left to fix the group gate.
-    - **If** exit 0 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — no round is left, so the owner decides the open gaps.
+    - **If** exit 0 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — no round is left.
     - **Else** → **Failure Path**.
 12. **Else** → **Failure Path**.
 
@@ -948,7 +948,7 @@ Run § Pending takeovers first.
 
 ## 🧠 Step 10 — Plan Verify Holistic
 
-This step checks the whole feature against the plan after the last group, and again after any later groups. Fixable gaps and gate failures enter a fix loop counted across the run against `build.holistic.maxAttempts` without resetting, while unfixable or exhausted items go to **Decision Pause**. Report and fix-log names carry `{RUN}` to keep prior files.
+This step checks the whole feature against the plan after the last group, and again after any later groups. Fixable gaps and gate failures enter a fix loop limited by `build.holistic.maxAttempts`; unfixable or exhausted items go to **Decision Pause**. Report and fix-log names carry `{RUN}` to keep prior files.
 
 1. Derive the attempt the holistic report is named for:
    ```bash
@@ -1310,7 +1310,7 @@ This step checks the whole feature against the plan after the last group, and ag
 
 **Held close:** Run the blocks below, then sub-steps 11-12 and Gate 16. Sub-steps 1-10 are for a published run only.
 
-This block appends the roadmap row in the worktree only, closes and commits the run with `ending: held` and `publish: false`, posts its telemetry, report and artifact links, and releases the lock. It pushes nothing:
+This block closes the run in the worktree only and releases the lock. It pushes nothing:
 
 ```bash
 "{BKIT}" roadmap feature --root="{WORKTREE_PATH}" --workflow=build --fid={FID} >/dev/null || exit 1

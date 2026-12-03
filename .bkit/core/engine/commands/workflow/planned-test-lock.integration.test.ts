@@ -2041,7 +2041,13 @@ describe("a takeover of an earlier task's planned test", () => {
     expect(bkit("decisions", "counts", "--decision=logs/build-decision-1-1.md").status).toBe(0);
     expect(bkit("decisions", "check", "--file=logs/build-decision-1-1.md").status).toBe(0);
     expect(
-      bkit("decisions", "apply", "--by=headless", "--file=logs/build-decision-1-1.md").status,
+      bkit(
+        "decisions",
+        "apply",
+        "--by=headless",
+        "--point=build.verify",
+        "--file=logs/build-decision-1-1.md",
+      ).status,
     ).toBe(0);
     expect(
       bkit(

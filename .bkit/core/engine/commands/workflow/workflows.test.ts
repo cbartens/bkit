@@ -5459,6 +5459,80 @@ describe("bkit workflows summary", () => {
     expect(md).toContain("## Open Questions\n\n- Which store? Recommended: A.\n");
   });
 
+  it("ship reads the auto-decision rows of earlier runs in the status file", async () => {
+    const cwd = tree([]);
+    const choice = (workflow: string, at: string, point: string, extra: object = {}) => ({
+      type: "decision-answer",
+      workflow,
+      at,
+      point,
+      question: `the ${point} question`,
+      chose: `the ${point} choice`,
+      reason: "the recommendation",
+      why: "ask:false",
+      runtime: "LOCAL",
+      assumed: false,
+      ...extra,
+    });
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "design", at: "2020-01-01T00:00:00Z" },
+        choice("design", "2020-01-01T00:01:00Z", "design.grill", {
+          artifact: `${SREL}/design-grill-1.md`,
+          assumed: true,
+        }),
+        { type: "workflow-started", workflow: "build", at: "2020-01-02T00:00:00Z" },
+        choice("build", "2020-01-02T00:01:00Z", "build.verify", {
+          file: `${SREL}/build-decision-1-1.md`,
+          q: 1,
+          answer: "Fix now — recommended; applied without asking (LOCAL)",
+          by: "headless",
+        }),
+        { type: "workflow-started", workflow: "debug", at: "2020-01-03T00:00:00Z" },
+        choice("debug", "2020-01-03T00:01:00Z", "debug.fix"),
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("design.grill");
+    expect(section).toContain("build.verify");
+    expect(section).toContain("debug.fix");
+  });
+
+  it("ship rolls up choice rows written after a resumed ship run started", async () => {
+    const cwd = tree([]);
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+        { type: "workflow-started", workflow: "debug", at: "2020-01-05T00:00:00Z" },
+        {
+          type: "decision-answer",
+          workflow: "debug",
+          at: "2020-01-05T00:01:00Z",
+          point: "debug.fix",
+          question: "the debug.fix question",
+          chose: "the debug.fix choice",
+          reason: "the recommendation",
+          why: "ask:false",
+          runtime: "LOCAL",
+          assumed: false,
+        },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("debug.fix");
+  });
+
   it("refuses a status file with no run of the workflow, and a missing one", async () => {
     const cwd = tree([]);
     expect((await summarize(cwd, "ship")).code).toBe(16);

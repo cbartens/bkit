@@ -41,7 +41,7 @@ import {
 } from "../../ledgers/status.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, type CommandSpec } from "../lib.js";
-import { loopProgress } from "./counters.js";
+import { askPoint, loopProgress } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loops.js";
 import {
@@ -249,26 +249,27 @@ function pauseOf(file: string) {
   return { text: readText(file), items: decisionItems(readIf, file) };
 }
 
+/** Appends `rows` to `status` in one write; exit 3 leaves a missing or malformed log alone. */
+function appendStatusRows(status: string, rows: Array<Record<string, unknown>>): void {
+  if (!fs.existsSync(status)) throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
+  appendLocked(status, (current) => {
+    const parsed = parseStatusLines(current, status);
+    if ("line" in parsed)
+      throw new CommandError(EXIT_NO_STATUS, `${status} line ${parsed.line} is ${parsed.problem}`);
+    return rows.map((r) => appendLine(r as never)).join("");
+  });
+}
+
 /** Appends one engine row to the sibling status log; exit 3 leaves a missing or malformed log alone. */
 function appendRow(
   file: string,
   cwd: string,
   row: { type: string } & Record<string, unknown>,
 ): void {
-  const status = path.join(path.dirname(file), "status.jsonl");
-  if (!fs.existsSync(status)) throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
   const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
-  appendLocked(status, (current) => {
-    const parsed = parseStatusLines(current, status);
-    if ("line" in parsed)
-      throw new CommandError(EXIT_NO_STATUS, `${status} line ${parsed.line} is ${parsed.problem}`);
-    return appendLine({
-      workflow: "build",
-      at: statusTimestamp(),
-      file: path.relative(top, file),
-      ...row,
-    });
-  });
+  appendStatusRows(path.join(path.dirname(file), "status.jsonl"), [
+    { workflow: "build", at: statusTimestamp(), file: path.relative(top, file), ...row },
+  ]);
 }
 
 /** One `decision-answer` row for question `q` of the decision file. */
@@ -382,6 +383,38 @@ function decisionFiles(logDir: string): string[] {
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
         .map((f) => path.join(logDir, f))
     : [];
+}
+
+/** A `record` flag value: one non-empty line, else a usage error naming the flag. */
+function lineFlag(name: string, value: unknown): string {
+  const v = typeof value === "string" ? value : "";
+  if (v.trim() === "") throw new CommandError(EXIT.USAGE, `--${name} is empty`);
+  if (/[\r\n]/.test(v))
+    throw new CommandError(EXIT.USAGE, `--${name} holds a line break; give one line`);
+  return v.trim();
+}
+
+/** The `### Assumed, not confirmed` answers of a grill file as `[n, title, answer]`; usage errors name the line. */
+function assumedGrillLines(file: string, text: string): Array<[number, string, string]> {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^###\s+Assumed, not confirmed\s*$/.test(l));
+  if (at < 0)
+    throw new CommandError(EXIT.USAGE, `${file} has no "### Assumed, not confirmed" heading`);
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (/^#{1,6}\s/.test(l)) break;
+    if (l.trim() !== "") body.push(l.trim());
+  }
+  if (body.length === 1 && body[0] === "None.") return [];
+  return body.map((l) => {
+    const m = /^- Q([1-9][0-9]*) (.+?): (.+)$/.exec(l);
+    if (m === null)
+      throw new CommandError(
+        EXIT.USAGE,
+        `${file}: "${l}" is not "- Q{n} {title}: {answer}" under "Assumed, not confirmed"`,
+      );
+    return [Number(m[1]), m[2]!, m[3]!];
+  });
 }
 
 const root = (cwd: string, flag: unknown) =>
@@ -592,6 +625,107 @@ export const decisionsCommand: CommandSpec = {
         return EXIT.OK;
       },
     },
+    record: {
+      summary:
+        "Record one choice the workflow took without asking the owner as a decision-answer row in the run's status.jsonl; --from-grill writes one row per assumed answer of a design grill file.",
+      use: "workflow",
+      flags: [
+        { name: "file", type: "string", required: true, help: "the run's status.jsonl" },
+        { name: "workflow", type: "string", help: "the workflow that took the choice" },
+        { name: "point", type: "string", help: "the ask point, e.g. design.grill" },
+        { name: "question", type: "string", help: "the question the choice answers, one line" },
+        { name: "chose", type: "string", help: "what was chosen, one line" },
+        { name: "reason", type: "string", help: "why it was recommended, one line" },
+        {
+          name: "artifact",
+          type: "string",
+          help: "repo-relative path of the file holding the detail",
+        },
+        {
+          name: "from-grill",
+          type: "string",
+          help: "a design grill file: one row per `### Assumed, not confirmed` line; needs --point=design.grill and no --question, --chose or --reason",
+        },
+      ],
+      output: { recorded: "the number of rows appended" },
+      exitCodes: {
+        [EXIT_NO_STATUS]: "the status.jsonl is missing or has a malformed line; nothing written",
+      },
+      run: (ctx) => {
+        const f = ctx.flags;
+        const status = path.resolve(ctx.cwd, String(f.file));
+        const fromGrill = f.fromGrill as string | undefined;
+        if (typeof f.point !== "string" || f.point === "")
+          throw new CommandError(EXIT.USAGE, "--point is required");
+        const point = askPoint(f.point);
+        if (fromGrill !== undefined) {
+          if (point !== "design.grill")
+            throw new CommandError(
+              EXIT.USAGE,
+              `--from-grill needs --point=design.grill, not ${point}`,
+            );
+          for (const flag of ["question", "chose", "reason"])
+            if (f[flag] !== undefined)
+              throw new CommandError(EXIT.USAGE, `--${flag} cannot be given with --from-grill`);
+        }
+        const workflow = typeof f.workflow === "string" ? f.workflow : "";
+        if (workflow !== point.split(".")[0])
+          throw new CommandError(EXIT.USAGE, `--workflow=${workflow} does not own point ${point}`);
+        const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+        const relArtifact = (value: string): string => {
+          const rel = path.relative(top, path.resolve(top, value));
+          if (path.isAbsolute(value) || rel.startsWith("..") || path.isAbsolute(rel))
+            throw new CommandError(
+              EXIT.USAGE,
+              `--artifact ${value} must be a path inside the repo, relative to its top`,
+            );
+          return rel;
+        };
+        const runtime = classifyAt(ctx.cwd);
+        const base = {
+          type: "decision-answer",
+          workflow,
+          at: statusTimestamp(),
+          point,
+          why: runtime === "GITHUB_ACTION" ? "headless" : "ask:false",
+          runtime,
+        };
+        let rows: Array<Record<string, unknown>>;
+        if (fromGrill !== undefined) {
+          const grill = path.resolve(ctx.cwd, fromGrill);
+          const artifact = relArtifact(
+            path.relative(
+              fs.realpathSync(top),
+              fs.existsSync(grill) ? fs.realpathSync(grill) : grill,
+            ),
+          );
+          rows = assumedGrillLines(artifact, readText(grill)).map(([n, title, answer]) => ({
+            ...base,
+            question: `Q${n} ${title}`,
+            chose: answer,
+            reason: "the grill took its recommendation without asking the owner",
+            artifact,
+            assumed: true,
+          }));
+        } else {
+          const row: Record<string, unknown> = {
+            ...base,
+            question: lineFlag("question", f.question),
+            chose: lineFlag("chose", f.chose),
+            reason: lineFlag("reason", f.reason),
+            assumed: false,
+          };
+          if (f.artifact !== undefined)
+            row.artifact = relArtifact(lineFlag("artifact", f.artifact));
+          rows = [row];
+        }
+        if (!fs.existsSync(status))
+          throw new CommandError(EXIT_NO_STATUS, `${status} does not exist`);
+        if (rows.length > 0) appendStatusRows(status, rows);
+        ctx.emit({ recorded: rows.length });
+        return EXIT.OK;
+      },
+    },
     apply: {
       summary:
         "Settle a pause's questions, appending decision-answer rows to the status.jsonl beside the decision file: --by=headless takes each recommendation; --by=owner confirms or rejects one assumed item, answers questions, or adds the fix task to a recorded Fix now; --by=rerun answers the loop question Try again.",
@@ -599,6 +733,11 @@ export const decisionsCommand: CommandSpec = {
       flags: [
         { name: "file", type: "string", required: true, help: "the decision file" },
         { name: "by", type: "string", required: true, help: "headless | owner | rerun" },
+        {
+          name: "point",
+          type: "string",
+          help: "--by=headless: the build ask point the pause belongs to, e.g. build.verify (required)",
+        },
         { name: "q", type: "string", help: "--by=owner --confirm / --reject: the question number" },
         { name: "confirm", type: "boolean", help: "--by=owner: confirm the assumed Accept" },
         { name: "reject", type: "boolean", help: "--by=owner: reject the assumed Accept" },
@@ -631,6 +770,7 @@ export const decisionsCommand: CommandSpec = {
         hardBlockers: "--by=headless: question numbers with no recommendation, left for the owner",
         loop: "--by=headless: the loop answer (Try again | Decide | Stop), or null",
         fixNow: "--by=headless: question numbers settled as Fix now",
+        recorded: "--by=headless: the number of decision-answer rows appended",
         decisionKey: "--by=owner --confirm: key of the decision row written",
         problem:
           "why nothing was applied: the `decisions check` problem (no decision-counts row, no readable question, or a broken item rule); --by=owner and --by=rerun pass an old file, read as written",
@@ -650,6 +790,14 @@ export const decisionsCommand: CommandSpec = {
         const by = String(ctx.flags.by);
         const statusNow = () => pauseStatus(readIf, file);
         if (by === "headless") {
+          if (typeof ctx.flags.point !== "string" || ctx.flags.point === "")
+            throw new CommandError(EXIT.USAGE, "--by=headless needs --point (a build.* point)");
+          const point = askPoint(ctx.flags.point);
+          if (!point.startsWith("build."))
+            throw new CommandError(EXIT.USAGE, `--point must be a build. point, not ${point}`);
+          const statusFile = path.join(path.dirname(file), "status.jsonl");
+          if (!fs.existsSync(statusFile))
+            throw new CommandError(EXIT_NO_STATUS, `${statusFile} does not exist`);
           const refused = checkProblem(readIf, file);
           if (refused !== null) {
             ctx.emit({
@@ -670,7 +818,19 @@ export const decisionsCommand: CommandSpec = {
             runtime,
             runtime === "GITHUB_ACTION" ? "headless" : "ask:false",
           );
-          for (const row of r.rows) appendRow(file, ctx.cwd, row);
+          const why = runtime === "GITHUB_ACTION" ? "headless" : "ask:false";
+          for (const row of r.rows) {
+            const it = pause.items.find((i) => i.n === row.q)!;
+            const at = it.recommended === null ? -1 : it.options.indexOf(it.recommended);
+            appendRow(file, ctx.cwd, {
+              ...row,
+              point,
+              why,
+              question: it.title,
+              chose: at < 0 ? row.answer.split(" — ")[0]! : `${letterAt(at)}) ${it.recommended}`,
+              reason: it.reason,
+            });
+          }
           const after = decisionItems(readIf, file);
           ctx.emit({
             status: statusNow(),
@@ -678,6 +838,7 @@ export const decisionsCommand: CommandSpec = {
             hardBlockers: r.hardBlockers,
             loop: r.loop,
             fixNow: after.filter((i) => i.decision?.startsWith("Fix now")).map((i) => i.n),
+            recorded: r.rows.length,
           });
           if (r.hardBlockers.length > 0)
             ctx.log(`hard blockers need the owner: Q${r.hardBlockers.join(", Q")}`);

@@ -301,6 +301,7 @@ export const MARK_ROWS = new Set([
     "correction-rejected",
     "correction-candidate",
     "correction-succeeded",
+    "decision-answer",
 ]);
 /** The `session` fingerprints on the run's status rows, in row order, each once. */
 export function runChats(rows) {

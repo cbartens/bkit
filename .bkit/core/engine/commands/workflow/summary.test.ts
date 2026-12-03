@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
+import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
 
 /** A `read` that serves these files and nothing else. */
@@ -2639,4 +2640,398 @@ describe("buildSummary", () => {
       expect(resolvedOf(fixed)).toContain("task 42 verified");
     });
   });
+});
+
+describe("buildSummary", () => {
+  const LOG = "docs/plans/202611/logs/412-export-csv";
+  const DEC = `${LOG}/build-decision-1-1.md`;
+  const GRILL = `${LOG}/design-grill-1.md`;
+  const SECTION = "## Decisions Taken Without You";
+  const donePlan = [
+    "<!-- bkit:group 1 start -->",
+    "### GROUP 1: Do",
+    "<!-- bkit:task 1 start -->",
+    "- [x] **TASK 1:** Do.",
+    "  - **DONE WHEN:** d.",
+    "  - **TEST FIRST:**",
+    "    - `a.test.ts` `t1`",
+    "<!-- bkit:task 1 end -->",
+    "<!-- bkit:group 1 end -->",
+  ].join("\n");
+  const input = (over: Partial<SummaryInput>): SummaryInput => ({
+    workflow: "build",
+    fid: "412-export-csv",
+    ref: "#412",
+    rows: [],
+    plans: [{ path: "docs/plans/p-plan.md", text: donePlan }],
+    deferrals: [],
+    deferralsAdded: 0,
+    decisionFiles: [],
+    read: () => null,
+    ...over,
+  });
+  const sectionOf = (markdown: string) =>
+    markdown.split(`${SECTION}\n`)[1]?.split("\n## ")[0]?.trim() ?? "";
+
+  /** What `decisions record --from-grill` writes for one assumed grill answer. */
+  const grillRow = (over: Record<string, unknown> = {}) => ({
+    type: "decision-answer",
+    workflow: "design",
+    at: "2026-11-30T01:00:00Z",
+    point: "design.grill",
+    question: "Q2 Storage",
+    chose: "keep one JSONL file per export",
+    reason: "recommended answer; nobody was asked",
+    why: "headless",
+    runtime: "GITHUB_ACTION",
+    artifact: GRILL,
+    assumed: true,
+    ...over,
+  });
+  /** What `decisions apply --by=headless --point=...` writes for one settled item. */
+  const buildRow = (q: number, over: Record<string, unknown> = {}) => ({
+    type: "decision-answer",
+    workflow: "build",
+    at: "2026-11-30T02:00:00Z",
+    file: DEC,
+    q,
+    answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
+    by: "headless",
+    assumed: true,
+    runtime: "GITHUB_ACTION",
+    point: "build.challenge",
+    why: "headless",
+    question: "Task 3 [src/a.ts:10]",
+    chose: "A) Accept",
+    reason: "the caller already caps it",
+    ...over,
+  });
+  const debugRow = () => ({
+    type: "decision-answer",
+    workflow: "debug",
+    at: "2026-11-30T03:00:00Z",
+    point: "debug.fix",
+    question: "Loop Question",
+    chose: "another fix attempt",
+    reason: "progress is stuck",
+    why: "ask:false",
+    runtime: "LOCAL",
+    artifact: `${LOG}/debug-loop-1.md`,
+  });
+
+  it("puts Decisions Taken Without You right after the Verdict block in every workflow", () => {
+    for (const workflow of ["plan", "design", "build", "debug", "ship"] as const) {
+      const md = buildSummary(input({ workflow })).markdown;
+      const headings = [...md.matchAll(/^## .*/gm)].map((m) => m[0]);
+      expect(headings.slice(0, 3), workflow).toEqual(["## Verdict", SECTION, "## Steps"]);
+    }
+  });
+
+  it("reads None when the run took no choice without the owner", () => {
+    for (const workflow of ["plan", "design", "build", "debug", "ship"] as const) {
+      const md = buildSummary(input({ workflow })).markdown;
+      expect(sectionOf(md), workflow).toBe("None");
+    }
+  });
+
+  it("renders a build row with its point, choice, reason, why, runtime and file", () => {
+    const md = buildSummary(input({ rows: [buildRow(1)] })).markdown;
+    const section = sectionOf(md);
+    expect(section).toContain("build.challenge");
+    expect(section).toContain("Task 3 [src/a.ts:10]");
+    expect(section).toContain("taken as A) Accept");
+    expect(section).toContain("the caller already caps it");
+    expect(section).toContain("(headless, GITHUB_ACTION)");
+    expect(section).toContain(`(\`${DEC}\`)`);
+  });
+
+  it("marks a build row that needs confirmation", () => {
+    const section = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
+    expect(section).toContain("Needs your confirmation: ship asks.");
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    expect(sectionOf(buildSummary(input({ rows: [fix] })).markdown)).not.toContain(
+      "Needs your confirmation",
+    );
+  });
+
+  it("renders a grill row as the design assumes", () => {
+    const md = buildSummary(input({ workflow: "design", rows: [grillRow()] })).markdown;
+    expect(sectionOf(md)).toBe(
+      `- design.grill Q2 Storage: the design assumes keep one JSONL file per export (headless, GITHUB_ACTION). Needs your confirmation at the plan's Acceptance Scenario box. (\`${GRILL}\`)`,
+    );
+    expect(md).not.toContain(" — recommended answer; nobody was asked");
+  });
+
+  it("lists automatic Fix now and Try again rows and keeps the verdict PASS", () => {
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    const again = buildRow(1, {
+      point: "build.verify",
+      answer: "Try again — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      question: "Verify",
+      chose: "B) Try again",
+      reason: "the gate failed outside the change",
+    });
+    const s = buildSummary(input({ rows: [fix, again] }));
+    expect(sectionOf(s.markdown)).toContain("taken as B) Fix now");
+    expect(sectionOf(s.markdown)).toContain("taken as B) Try again");
+    expect(s.verdict).toBe("PASS");
+  });
+
+  it("lists a headless Fix now once after its fix task is recorded", () => {
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    // `decisions apply --fix-task` alone appends the recorded row again: a fresh `at`, plus the task.
+    const withTask = { ...fix, at: "2026-11-30T02:05:00Z", fixTask: 7 };
+    const md = buildSummary(input({ rows: [fix, withTask] })).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.startsWith("- build.challenge"));
+    expect(lines).toHaveLength(1);
+    const other = buildRow(3, {
+      chose: "B) Fix now",
+      assumed: false,
+      question: "Task 9 [src/z.ts:1]",
+    });
+    const two = buildSummary(input({ rows: [fix, withTask, other] })).markdown;
+    expect(
+      sectionOf(two)
+        .split("\n")
+        .filter((l) => l.startsWith("- build.challenge")),
+    ).toHaveLength(2);
+  });
+
+  it("makes a design CONCERNS for assumed grill answers", () => {
+    const s = buildSummary(input({ workflow: "design", rows: [grillRow()] }));
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain("grill answer(s) assumed without the owner");
+    expect(s.nextStep).toContain("/bkit-plan");
+  });
+
+  const legacyFile = [
+    "Status: ASSUMED",
+    "**Q1 — Gap:** accept it?",
+    "Options: A) Accept / B) Fix now",
+    "Recommended: A) Accept — minor",
+    "Decision: A) Accept — fine by me",
+    "",
+    "**Q2 — Other gap:** accept it?",
+    "Options: A) Accept / B) Fix now",
+    "Recommended: A) Accept — minor",
+    "Decision: A) Accept (assumed) — minor (ask:false, LOCAL, 2026-10-28)",
+    "",
+  ].join("\n");
+  const decisionStep = { type: "step-done", step: "build-decision", attempt: 1, artifacts: [DEC] };
+
+  it("lists build's assumed accepts once, not under Risks and Action Items", () => {
+    const row = buildRow(2, { question: "Other gap", reason: "minor" });
+    const md = buildSummary(
+      input({
+        rows: [decisionStep, row],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    ).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.includes("Other gap"));
+    expect(lines).toHaveLength(1);
+    expect(md).not.toContain("Assumed, not confirmed:");
+    expect(md.split("## Risks and Action Items")[1]).not.toContain("Other gap");
+  });
+
+  it("lists legacy assumed accepts when no row covers them", () => {
+    const md = buildSummary(
+      input({
+        rows: [decisionStep],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    ).markdown;
+    const section = sectionOf(md);
+    expect(section).not.toBe("None");
+    expect(section).toContain("Other gap");
+    expect(section).toContain(DEC);
+    expect(section).not.toContain("Gap: ");
+  });
+
+  it("lists a union-merged duplicate row once", () => {
+    const md = buildSummary(input({ rows: [buildRow(1), buildRow(1)] })).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.startsWith("- build.challenge"));
+    expect(lines).toHaveLength(1);
+  });
+
+  {
+    const shipInput = (over: Partial<SummaryInput>) => input({ workflow: "ship", ...over });
+    const items = [
+      "Question: CHALLENGE",
+      "From: challenge",
+      "",
+      "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the caller already caps it",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+      "**Q2 — Task 4 [src/b.ts:2]:** MEDIUM: the log line names a user. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the log line is internal",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+      "**Q3 — Task 5 [src/c.ts:7]:** MEDIUM: the cache never expires. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the cache is small",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+    ].join("\n");
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-11-30T01:59:00Z",
+      file: DEC,
+    };
+    const shipAnswer = (q: number, at: string, extra: Record<string, unknown>) => ({
+      type: "decision-answer",
+      workflow: "ship",
+      at,
+      file: DEC,
+      q,
+      by: "owner",
+      ...extra,
+    });
+    const status = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    const buildRows = [
+      buildRow(1),
+      buildRow(2, { question: "Task 4 [src/b.ts:2]", reason: "the log line is internal" }),
+      buildRow(3, { question: "Task 5 [src/c.ts:7]", reason: "the cache is small" }),
+    ];
+    const atShip = [
+      shipAnswer(1, "2026-11-30T05:00:00Z", {
+        answer: "Accept — confirmed by the owner at ship (owner, 2026-11-30)",
+      }),
+      shipAnswer(2, "2026-11-30T05:01:00Z", {
+        answer: "Accept (assumed) — the log line is internal",
+        assumed: true,
+        rejected: true,
+      }),
+      shipAnswer(2, "2026-11-30T05:02:00Z", {
+        by: "ship",
+        answer: "Accept (assumed) — the log line is internal",
+        assumed: true,
+        rejected: true,
+        deferred: "needs-decision",
+      }),
+      shipAnswer(3, "2026-11-30T05:03:00Z", {
+        by: "ship",
+        answer: "Accept (assumed) — the cache is small",
+        assumed: true,
+        deferred: "needs-decision",
+      }),
+    ];
+    const files = (rows: object[]) =>
+      reader({ [DEC]: items, [`${LOG}/status.jsonl`]: status(rows) });
+
+    it("ship lists the feature's earlier design, build and debug rows", () => {
+      const s = buildSummary(
+        shipInput({
+          rows: [],
+          featureRows: [grillRow(), buildRow(1), debugRow()],
+        }),
+      );
+      const section = sectionOf(s.markdown);
+      expect(section).toContain("design.grill");
+      expect(section).toContain("build.challenge");
+      expect(section).toContain("debug.fix");
+      expect(section).not.toBe("None");
+    });
+
+    it("ship gives each rolled-up assumed accept its state at ship", () => {
+      const all = [counts, ...buildRows, ...atShip];
+      const read = files(all);
+      const folded = decisionItems(read, DEC);
+      expect(folded.map((i) => [i.n, i.assumed, i.rejected, i.deferred])).toEqual([
+        [1, false, false, false],
+        [2, true, true, true],
+        [3, true, false, true],
+      ]);
+      const section = sectionOf(
+        buildSummary(shipInput({ featureRows: buildRows, decisionFiles: [DEC], read })).markdown,
+      );
+      const line = (title: string) =>
+        section
+          .split("\n")
+          .filter((l) => l.includes(title))
+          .join("\n");
+      expect(line("Task 3 [src/a.ts:10]")).toContain("Confirmed by you at ship.");
+      expect(line("Task 4 [src/b.ts:2]")).toContain("Rejected by you at ship");
+      expect(line("Task 4 [src/b.ts:2]")).toContain("needs-decision deferral");
+      expect(line("Task 5 [src/c.ts:7]")).toContain("Not confirmed");
+      expect(line("Task 5 [src/c.ts:7]")).toContain("written as a needs-decision deferral.");
+    });
+
+    it("ship lists unconfirmed items in the section with no separate heading", () => {
+      const legacy = [
+        "Status: ASSUMED",
+        "**Q1 — Other gap:** accept it?",
+        "Options: A) Accept / B) Fix now",
+        "Recommended: A) Accept — minor",
+        "Decision: A) Accept (assumed) — minor (ask:false, LOCAL, 2026-10-28)",
+        "",
+      ].join("\n");
+      const s = buildSummary(shipInput({ decisionFiles: [DEC], read: reader({ [DEC]: legacy }) }));
+      expect(s.markdown).not.toContain("## Ship Completed with Assumed Items");
+      expect(sectionOf(s.markdown)).toContain("Other gap");
+      expect(sectionOf(s.markdown)).toContain(DEC);
+      expect(s.verdict).toBe("CONCERNS");
+    });
+
+    it("lists a rolled-up grill row and keeps a PASS ship at PASS", () => {
+      const s = buildSummary(shipInput({ featureRows: [grillRow()] }));
+      expect(sectionOf(s.markdown)).toContain("the design assumes");
+      expect(s.verdict).toBe("PASS");
+    });
+
+    it("ship reports state unknown, not confirmed, for an assumed accept no answer row settles", () => {
+      // The decision file has its counts row but no answer row after it, so the fold leaves Q1 undecided.
+      const read = files([counts]);
+      expect(decisionItems(read, DEC).find((i) => i.n === 1)?.decision).toBeNull();
+      const section = sectionOf(
+        buildSummary(shipInput({ featureRows: [buildRow(1)], decisionFiles: [DEC], read }))
+          .markdown,
+      );
+      const line = section
+        .split("\n")
+        .filter((l) => l.includes("Task 3 [src/a.ts:10]"))
+        .join("\n");
+      expect(line).not.toContain("Confirmed by you at ship.");
+      expect(line).toContain("state unknown (");
+    });
+
+    it("ship renders state unknown for a rolled-up build row whose decision file is gone", () => {
+      const gone = `${LOG}/build-decision-9-9.md`;
+      const s = buildSummary(
+        shipInput({ featureRows: [buildRow(1, { file: gone })], read: () => null }),
+      );
+      const section = sectionOf(s.markdown);
+      expect(section).toContain(`state unknown (${gone} not found)`);
+    });
+  }
 });

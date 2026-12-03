@@ -558,7 +558,10 @@ describe("bkit decisions apply --by=headless", () => {
         .replace("From: challenge", "From: summary\nPause step: 15"),
     );
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    const applied = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const applied = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(applied.code, applied.err).toBe(0);
     const before = fs.readFileSync(out, "utf-8");
     expect(openDecision(logs, root, "build", 1)).toMatchObject({
@@ -582,7 +585,10 @@ describe("bkit decisions apply --by=headless", () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, ITEMS);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({
       status: "ASSUMED",
@@ -605,7 +611,10 @@ describe("bkit decisions apply --by=headless", () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, [ITEMS[0], BLOCKER]);
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
     expect(r.json).toMatchObject({ status: "OPEN", applied: [1], hardBlockers: [2] });
     expect(r.err).toContain("hard blockers need the owner: Q2");
@@ -626,7 +635,10 @@ describe("bkit decisions apply --by=headless", () => {
     const checked = await run(["decisions", "check", `--file=${out}`], root);
     expect(checked.code).toBe(0);
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
     expect(r.json).toMatchObject({ applied: [1], hardBlockers: [2] });
     expect(statusRows(out).some((x) => x.q === 2)).toBe(false);
@@ -650,7 +662,10 @@ describe("bkit decisions apply --by=headless", () => {
     );
     bareCountsRow(logs, out);
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(EXIT_HARD_BLOCKERS);
     expect(r.json).toMatchObject({ status: "OPEN", applied: [], hardBlockers: [1] });
     expect(fs.readFileSync(out, "utf-8")).not.toContain("Decision:");
@@ -671,7 +686,10 @@ describe("bkit decisions apply --by=headless", () => {
     fs.mkdirSync(logs, { recursive: true });
     const { out } = await composeCounted(wt, logs, [ITEMS[0]]);
     delete process.env.BKIT_RUNTIME;
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], wt);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      wt,
+    );
     expect(r.code).toBe(0);
     expect(JSON.stringify(statusRows(out))).toContain("(ask:false, CLOUD_CURSOR, ");
   });
@@ -969,7 +987,10 @@ describe("bkit decisions apply --by=owner and pending", () => {
       { ...ITEMS[0], title: "Task 6 [src/d.ts:4]" },
     ]);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     return { root, out };
   }
   const pending = (root: string, ...extra: string[]) =>
@@ -2268,7 +2289,10 @@ describe("bkit decisions apply --by=headless", () => {
     seedStatus(logs);
     const before = fs.readFileSync(out, "utf-8");
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(0);
     expect(fs.readFileSync(out, "utf-8")).toBe(before);
     expect(fs.existsSync(engineOf(out))).toBe(false);
@@ -2363,7 +2387,10 @@ describe("bkit decisions apply --by=owner and pending", () => {
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1);
     seedStatus(logs);
     process.env.BKIT_RUNTIME = "GITHUB_ACTION";
-    await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     return { root, logs, out };
   };
   const owner = (root: string, out: string, ...extra: string[]) =>
@@ -2417,9 +2444,14 @@ describe("bkit decisions apply --by=owner and pending", () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, ITEMS);
     process.env.BKIT_RUNTIME = "LOCAL";
-    expect((await run(["decisions", "apply", "--by=headless", `--file=${out}`], root)).code).toBe(
-      0,
-    );
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
     const headless = answerRows(out).find((x) => x.q === 2)!;
     expect(headless).toMatchObject({ by: "headless" });
     const r = await owner(root, out, "--fix-task=Q2=31");
@@ -2438,9 +2470,14 @@ describe("bkit decisions apply --by=owner and pending", () => {
     const { root, logs } = checkout();
     const { out } = await composeCounted(root, logs, ITEMS);
     process.env.BKIT_RUNTIME = "LOCAL";
-    expect((await run(["decisions", "apply", "--by=headless", `--file=${out}`], root)).code).toBe(
-      0,
-    );
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
     const headless = answerRows(out).find((x) => x.q === 2)!;
     expect(headless.runtime).toBe("LOCAL");
     expect((await owner(root, out, "--fix-task=Q2=31")).code).toBe(0);
@@ -2512,7 +2549,10 @@ describe("bkit decisions apply --by=headless", () => {
     fs.writeFileSync(out, ["Question: CHALLENGE", "From: verify", "Group: 1", ""].join("\n"));
     bareCountsRow(logs, out);
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(6);
     expect(JSON.stringify(r.json)).not.toMatch(/"applied":\[[0-9]/);
     expect(`${JSON.stringify(r.json)}${r.err}`).toContain("build-decision-1-1.md");
@@ -2533,7 +2573,10 @@ describe("bkit decisions apply --by=headless", () => {
       reason: "another round is unlikely to help",
     });
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(6);
     expect(`${JSON.stringify(r.json)}${r.err}`).toContain("Q2 \u2013");
     expect(statusRows(out).filter((x) => x.type === "decision-answer")).toEqual([]);
@@ -2720,7 +2763,10 @@ describe("a pause file and its decision-counts row", () => {
       expect(read.json.status).toBe("OPEN");
       expect(read.json.items[0]).toMatchObject({ q: 1, answer: null, by: null });
       process.env.BKIT_RUNTIME = "LOCAL";
-      const applied = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+      const applied = await run(
+        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        root,
+      );
       expect(applied.code).toBe(EXIT_BAD_DECISION);
       expect(answers(file)).toEqual([]);
     },
@@ -2747,11 +2793,17 @@ describe("a pause file and its decision-counts row", () => {
       expect(before.code).toBe(EXIT_BAD_DECISION);
       expect(String(before.json.problem)).toContain("decision-counts");
       process.env.BKIT_RUNTIME = "LOCAL";
-      const early = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+      const early = await run(
+        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        root,
+      );
       expect(early.code).toBe(EXIT_BAD_DECISION);
       expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
       expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
-      const applied = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+      const applied = await run(
+        ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+        root,
+      );
       expect(applied.code).toBe(EXIT_HARD_BLOCKERS);
       expect(answers(file)).toEqual([]);
     },
@@ -2812,7 +2864,10 @@ describe("a pause file and its decision-counts row", () => {
     expect(checked.code).toBe(EXIT_BAD_DECISION);
     expect(String(checked.json.problem)).toContain('"Ask the owner"');
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(EXIT_BAD_DECISION);
     expect(r.json.problem).toBe(checked.json.problem);
     return answers(file);
@@ -2851,7 +2906,10 @@ describe("a pause file and its decision-counts row", () => {
     const checked = await run(["decisions", "check", `--file=${file}`], root);
     expect(checked.code).toBe(EXIT_BAD_DECISION);
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(EXIT_BAD_DECISION);
     expect(r.json.problem).toBe(checked.json.problem);
     expect(answers(file)).toEqual([]);
@@ -2876,7 +2934,10 @@ describe("a pause file and its decision-counts row", () => {
       recommended: "Accept",
     });
     process.env.BKIT_RUNTIME = "LOCAL";
-    const r = await run(["decisions", "apply", "--by=headless", `--file=${file}`], root);
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ applied: [1], hardBlockers: [] });
   });
@@ -3114,5 +3175,367 @@ describe("a pause file and its decision-counts row", () => {
     const file = blockerPause(logs, q, from, 1);
     expect((await run(["decisions", "counts", `--decision=${file}`], root)).code).toBe(0);
     expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
+  });
+});
+
+/** The `decision-answer` rows of a status file, in order. */
+function answerRows(status: string) {
+  return fs
+    .readFileSync(status, "utf-8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Record<string, unknown>)
+    .filter((r) => r.type === "decision-answer");
+}
+
+const RECORD_FLAGS = [
+  "--workflow=design",
+  "--point=design.grill",
+  "--question=Which format?",
+  "--chose=A) CSV",
+  "--reason=the owner's tools read CSV",
+];
+const NOT_A_CLI_REFUSAL = /unknown (flag|verb|command)|no such verb/i;
+
+describe("bkit decisions record", () => {
+  it("writes one auto-decision row with why and runtime from the runtime classification", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(["decisions", "record", `--file=${status}`, ...RECORD_FLAGS], root);
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      workflow: "design",
+      point: "design.grill",
+      question: "Which format?",
+      chose: "A) CSV",
+      reason: "the owner's tools read CSV",
+      why: "ask:false",
+      runtime: "LOCAL",
+    });
+  });
+
+  it("sets why to headless under GITHUB_ACTION", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const r = await run(["decisions", "record", `--file=${status}`, ...RECORD_FLAGS], root);
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(status)[0]).toMatchObject({ why: "headless", runtime: "GITHUB_ACTION" });
+  });
+
+  it("refuses a point of another workflow or an unknown point", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const other = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        ...RECORD_FLAGS.filter((f) => !/^--(workflow|point)=/.test(f)),
+        "--workflow=debug",
+        "--point=build.verify",
+      ],
+      root,
+    );
+    expect(other.code).toBe(2);
+    const otherText = `${JSON.stringify(other.json)}${other.err}`;
+    expect(otherText).toContain("build.verify");
+    expect(otherText).not.toMatch(NOT_A_CLI_REFUSAL);
+    const unknown = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        ...RECORD_FLAGS.filter((f) => !/^--point=/.test(f)),
+        "--point=design.nonsense",
+      ],
+      root,
+    );
+    expect(unknown.code).toBe(2);
+    expect(`${JSON.stringify(unknown.json)}${unknown.err}`).toContain("unknown point");
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+  });
+
+  it("refuses an empty or multi-line field and writes nothing", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const multi = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        ...RECORD_FLAGS.filter((f) => !f.startsWith("--reason=")),
+        "--reason=first line\nsecond line",
+      ],
+      root,
+    );
+    expect(multi.code).toBe(2);
+    expect(`${JSON.stringify(multi.json)}${multi.err}`).toContain("line break");
+    const empty = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        ...RECORD_FLAGS.filter((f) => !f.startsWith("--chose=")),
+        "--chose=",
+      ],
+      root,
+    );
+    expect(empty.code).toBe(2);
+    expect(`${JSON.stringify(empty.json)}${empty.err}`).toContain("--chose");
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+  });
+
+  it("exits 3 and writes nothing when the status file is missing", async () => {
+    const { root, logs } = checkout();
+    const status = path.join(logs, "status.jsonl");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(["decisions", "record", `--file=${status}`, ...RECORD_FLAGS], root);
+    expect(r.code).toBe(3);
+    expect(fs.existsSync(status)).toBe(false);
+  });
+
+  it("refuses an absolute or out-of-repo --artifact and writes nothing", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const before = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    for (const artifact of ["/tmp/x.md", "../outside.md"]) {
+      const r = await run(
+        ["decisions", "record", `--file=${status}`, ...RECORD_FLAGS, `--artifact=${artifact}`],
+        root,
+      );
+      expect(r.code).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).toContain("--artifact");
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(fs.readFileSync(status, "utf-8")).toBe(before);
+    }
+  });
+});
+
+/** A grill file whose `### Assumed, not confirmed` section holds `lines`. */
+function grillFile(logs: string, lines: string[], heading = "### Assumed, not confirmed") {
+  const file = path.join(logs, "design-grill-1.md");
+  fs.writeFileSync(
+    file,
+    ["# Grill", "", "### Confirmed", "- Q1 Scope: yes", "", heading, ...lines, ""].join("\n"),
+  );
+  return file;
+}
+
+const GRILL_BASE = ["--workflow=design", "--point=design.grill"];
+
+describe("bkit decisions record --from-grill", () => {
+  it("writes one row per assumed grill answer, each needing confirmation", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q2 Retention: 30 days", "- Q3 Format: CSV"]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ point: "design.grill", chose: "30 days", assumed: true });
+    expect(rows[1]).toMatchObject({ chose: "CSV", assumed: true });
+    expect(String(rows[0]!.artifact)).toContain("design-grill-1.md");
+  });
+
+  it("writes nothing and exits 0 for None.", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["None."]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(status)).toEqual([]);
+  });
+
+  it("refuses a grill file with no Assumed, not confirmed heading", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q2 Retention: 30 days"], "### Something else");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code).toBe(2);
+    const text = `${JSON.stringify(r.json)}${r.err}`;
+    expect(text).toContain("Assumed, not confirmed");
+    expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+    expect(answerRows(status)).toEqual([]);
+  });
+
+  it("refuses a malformed assumed line and writes no row at all", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q2 Retention: 30 days", "- Q3 no colon here"]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code).toBe(2);
+    const text = `${JSON.stringify(r.json)}${r.err}`;
+    expect(text).toContain("- Q3 no colon here");
+    expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+    expect(answerRows(status)).toEqual([]);
+  });
+
+  it("refuses a point other than design.grill, or --question/--chose/--reason beside it", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q2 Retention: 30 days"]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const wrongPoint = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        "--workflow=build",
+        "--point=build.verify",
+        `--from-grill=${grill}`,
+      ],
+      root,
+    );
+    expect(wrongPoint.code).toBe(2);
+    expect(`${JSON.stringify(wrongPoint.json)}${wrongPoint.err}`).toContain("design.grill");
+    for (const flag of ["--question=Q", "--chose=A", "--reason=because"]) {
+      const r = await run(
+        ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`, flag],
+        root,
+      );
+      expect(r.code).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).toContain(flag.split("=")[0]!);
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+    }
+    expect(answerRows(status)).toEqual([]);
+  });
+
+  it("splits each assumed line at the first colon, so the answer keeps its own", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, ["- Q3 Format: CSV: one file per day"]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(answerRows(status)[0]).toMatchObject({ chose: "CSV: one file per day" });
+  });
+});
+
+describe("bkit decisions apply --by=headless", () => {
+  it("writes one auto-decision row per item it settles", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(path.join(logs, "status.jsonl"));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ q: 1, point: "build.verify", assumed: true });
+    expect(String(rows[0]!.answer)).toMatch(/^Accept/);
+    expect(rows[1]).toMatchObject({ q: 2, point: "build.verify" });
+    expect(String(rows[1]!.answer)).toMatch(/^Fix now/);
+  });
+
+  it("writes the loop answer alone on Try again", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, ["Gap 1"], 2, false);
+    countsRow(logs, out, {
+      title: "Verify",
+      question: "another fix round?",
+      options: ["Try again", "Decide"],
+      recommended: "Try again",
+      reason: "the last round made progress",
+    });
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(path.join(logs, "status.jsonl"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ q: 1, point: "build.verify" });
+    expect(String(rows[0]!.answer)).toMatch(/^Try again/);
+  });
+
+  it("writes no row for a hard blocker", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, [ITEMS[0]!, BLOCKER]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(r.code).toBe(EXIT_HARD_BLOCKERS);
+    const rows = answerRows(path.join(logs, "status.jsonl"));
+    expect(rows.map((x) => x.q)).toEqual([1]);
+    expect(rows[0]).toMatchObject({ point: "build.verify" });
+  });
+
+  it("refuses a missing --point and writes nothing", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    const status = path.join(logs, "status.jsonl");
+    const statusBefore = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(["decisions", "apply", "--by=headless", `--file=${out}`], root);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toContain("--point");
+    expect(fs.readFileSync(status, "utf-8")).toBe(statusBefore);
+  });
+
+  it("refuses a point outside build", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    const status = path.join(logs, "status.jsonl");
+    const statusBefore = fs.readFileSync(status, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=debug.fix"],
+      root,
+    );
+    expect(r.code).toBe(2);
+    const text = `${JSON.stringify(r.json)}${r.err}`;
+    expect(text).toContain("build.");
+    expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+    expect(fs.readFileSync(status, "utf-8")).toBe(statusBefore);
+  });
+
+  it("exits 3 and leaves the decision file unchanged without a status file", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    fs.rmSync(path.join(logs, "status.jsonl"));
+    const before = fs.readFileSync(out, "utf-8");
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(r.code).toBe(3);
+    expect(fs.readFileSync(out, "utf-8")).toBe(before);
+    expect(fs.existsSync(path.join(logs, "status.jsonl"))).toBe(false);
   });
 });

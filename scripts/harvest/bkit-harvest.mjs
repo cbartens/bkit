@@ -1625,6 +1625,7 @@ export const MARK_ROWS = new Set([
   "correction-rejected",
   "correction-candidate",
   "correction-succeeded",
+  "decision-answer",
 ]);
 
 /** A run row's key: `<fid fp>:<workflow>:<start>`. */

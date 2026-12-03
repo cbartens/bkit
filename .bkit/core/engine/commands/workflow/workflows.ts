@@ -2260,6 +2260,18 @@ function summaryVerb(ctx: RunContext): number {
             .map((f) => rel(path.join(logDir, f)))
         : [],
     read,
+    featureRows:
+      workflow === "ship"
+        ? (events as Array<Record<string, unknown>>)
+            .filter(
+              (e) =>
+                e.type === "decision-answer" &&
+                typeof e.point === "string" &&
+                ["design", "build", "debug"].includes(String(e.workflow)) &&
+                typeof e.at === "string",
+            )
+            .sort((a, b) => Date.parse(String(a.at)) - Date.parse(String(b.at)))
+        : undefined,
     workstreams: organised === undefined ? undefined : parseWorkstreams(organised),
     suggestedPlans: organised === undefined ? undefined : parsePlans(organised),
     organised,

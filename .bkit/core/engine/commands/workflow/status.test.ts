@@ -1554,6 +1554,23 @@ describe("bkit status row", () => {
     }
   });
 
+  it("refuses --type=auto-decision and names bkit decisions record", async () => {
+    const file = log([started("design", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    // The choice record is the engine-only `decision-answer` row, written by `decisions record`.
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=design",
+      "--type=decision-answer",
+      "--field=point=design.grill",
+    ]);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toContain("decisions record");
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
   it.each([
     [["--type=step-done"], 2],
     [["--type=Ship_Gate"], 2],

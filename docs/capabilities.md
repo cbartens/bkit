@@ -16,7 +16,7 @@
 > - Optional `budgets`: the exact non-owner site count allowed per scope prefix. Measured = declared → `budgeted`.
 > - The generator reads the Overrides block before it writes. A malformed block aborts the run.
 >
-> **Not here:** The purpose-based view of responsibilities goes in `docs/areas.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
+> **Not here:** The purpose-based view of responsibilities goes in `docs/components.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
 >
 > **Update when:** A rule in `scripts/graphify/bkit-graph-drift-rules.json` is added, changed or removed, or a code change moves a status. Run `pnpm bkit:graph:refresh` in the same change.
 
@@ -94,11 +94,11 @@ Not scanned; run the rollup with `--reachability`.
 <!-- prettier-ignore -->
 | File | Evaluates at import | Downstream files | of which tests |
 | --- | --- | --- | --- |
-| `.bkit/core/engine/shared/text.ts` | `Symbol` | 235 | 144 |
-| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 217 | 134 |
-| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 217 | 134 |
-| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 217 | 134 |
-| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 217 | 134 |
+| `.bkit/core/engine/shared/text.ts` | `Symbol` | 236 | 145 |
+| `.bkit/core/engine/checks/after/ci-yml.ts` | `CI_SCRIPT_UNITS.flat` | 218 | 135 |
+| `.bkit/core/engine/checks/tips/index.ts` | `STAR_TIP.replace` | 218 | 135 |
+| `.bkit/core/engine/commands/workflow/branches.ts` | `LEDGERS.map` | 218 | 135 |
+| `.bkit/core/engine/commands/workflow/workflows.ts` | `Error` | 218 | 135 |
 
 1 further file nothing imports, though an entrypoint is supposed to do work when it loads. In the JSON report only.
 
@@ -126,9 +126,9 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>304 symbols · 18 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>2182 symbols · 59 files"]
+    n_bkit_core_engine_commands["commands<br/>2188 symbols · 59 files"]
     n_bkit_core_engine_install["install<br/>446 symbols · 22 files"]
-    n_bkit_core_engine_ledgers["ledgers<br/>252 symbols · 6 files"]
+    n_bkit_core_engine_ledgers["ledgers<br/>253 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>68 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>161 symbols · 13 files<br/>1 open finding"]
     n_bkit_core_engine_tools["tools<br/>182 symbols · 4 files"]
@@ -279,7 +279,7 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_completeness["completeness<br/>4 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_context["context<br/>92 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_counters["counters<br/>30 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_decisions["decisions<br/>25 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_decisions["decisions<br/>28 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_disk["disk<br/>56 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_fids["fids<br/>58 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_issues["issues<br/>48 symbols · 1 files"]
@@ -300,7 +300,7 @@ flowchart LR
         n_bkit_core_engine_commands_workflow_step_base["step-base<br/>7 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_step_table["step-table<br/>15 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_steps["steps<br/>96 symbols · 1 files"]
-        n_bkit_core_engine_commands_workflow_summary["summary<br/>37 symbols · 1 files"]
+        n_bkit_core_engine_commands_workflow_summary["summary<br/>40 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_summary_findings["summary-findings<br/>7 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tasks["tasks<br/>25 symbols · 1 files"]
         n_bkit_core_engine_commands_workflow_tests["tests<br/>162 symbols · 1 files"]
@@ -329,7 +329,7 @@ flowchart LR
     subgraph gn_bkit_core_engine_ledgers[".bkit/core/engine/ledgers"]
       n_bkit_core_engine_ledgers_compact["compact<br/>8 symbols · 1 files"]
       n_bkit_core_engine_ledgers_journal["journal<br/>18 symbols · 1 files"]
-      n_bkit_core_engine_ledgers_status["status<br/>90 symbols · 1 files"]
+      n_bkit_core_engine_ledgers_status["status<br/>91 symbols · 1 files"]
     end
     subgraph gn_bkit_core_engine_render[".bkit/core/engine/render"]
       n_bkit_core_engine_render_hosts["hosts<br/>32 symbols · 1 files"]
@@ -430,6 +430,7 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_branches -->|14| n_bkit_core_engine_commands_workflow_prs
   n_bkit_core_engine_commands_workflow_context -->|14| n_bkit_core_engine_commands_workflow_tests
   n_bkit_core_engine_commands_workflow_steps -->|14| n_bkit_core_engine_commands_workflow_challenge
+  n_bkit_core_engine_commands_workflow_summary -->|14| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_summary_findings -->|14| n_bkit_core_engine_commands_workflow_challenge
   n_bkit_core_engine_install_modules_claude -->|14| n_bkit_core_engine_install_write
   nscripts_harvest -->|14| n_bkit_core_engine_ledgers_telemetry
@@ -438,10 +439,10 @@ flowchart LR
   n_bkit_core_engine_checks_before_index -->|13| n_bkit_core_engine_checks_before_files
   n_bkit_core_engine_commands_ci_push_gate -->|13| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_context -->|13| n_bkit_core_engine_commands_workflow_status
+  n_bkit_core_engine_commands_workflow_decisions -->|13| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_junit -->|13| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_ledgers -->|13| n_bkit_core_engine_commands_workflow_plan_blocks
   n_bkit_core_engine_commands_workflow_run_facts -->|13| n_bkit_core_engine_ledgers_telemetry
-  n_bkit_core_engine_commands_workflow_summary -->|13| n_bkit_core_engine_commands_workflow_open_decision
   n_bkit_core_engine_commands_workflow_tests_changed -->|13| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_tracker -->|13| n_bkit_core_engine_shared_json
   n_bkit_core_engine_install_modules_core -->|13| n_bkit_core_engine_shared_json
@@ -457,7 +458,6 @@ flowchart LR
   n_bkit_core_engine_commands_workflow_workflows -->|12| n_bkit_core_engine_commands_workflow_branches
   n_bkit_core_engine_commands_workflow_workflows -->|12| n_bkit_core_engine_commands_land
   n_bkit_core_engine_commands_install_uninstall -->|11| n_bkit_core_engine_install_write
-  n_bkit_core_engine_commands_workflow_decisions -->|11| n_bkit_core_engine_commands_lib
   n_bkit_core_engine_commands_workflow_decisions -->|11| n_bkit_core_engine_ledgers_status
   n_bkit_core_engine_commands_workflow_ledgers -->|11| n_bkit_core_engine_commands_workflow_status
   n_bkit_core_engine_commands_workflow_ledgers -->|11| n_bkit_core_engine_commands_workflow_audit_report
@@ -796,7 +796,7 @@ flowchart LR
   linkStyle 82 stroke:#59636e,stroke-width:6px
   linkStyle 83 stroke:#59636e,stroke-width:6px
   linkStyle 84 stroke:#59636e,stroke-width:6px
-  linkStyle 85 stroke:#59636eb3,stroke-width:3px
+  linkStyle 85 stroke:#59636e,stroke-width:6px
   linkStyle 86 stroke:#59636eb3,stroke-width:3px
   linkStyle 87 stroke:#59636eb3,stroke-width:3px
   linkStyle 88 stroke:#59636eb3,stroke-width:3px
@@ -1009,7 +1009,7 @@ Use this block to rename a node, hide a node or an edge, pin a note, or force no
 
 ## Component responsibilities
 
-Installation and upgrades own the managed-version marker. Host and provider adaptation uses tracker block substitution when rendering instructions and uses the egress registry for Cursor API access. The [area breakdown](areas.md#area-breakdown) explains how these responsibilities fit together. The generated register above names the owner module and reports uses outside it.
+Installation and upgrades own the managed-version marker. Host and provider adaptation uses tracker block substitution when rendering instructions and uses the egress registry for Cursor API access. The [component breakdown](areas.md#component-breakdown) explains how these responsibilities fit together. The generated register above names the owner module and reports uses outside it.
 
 ## Open questions
 
