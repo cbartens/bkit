@@ -28,7 +28,7 @@ Verdict: PASS
 - #639 — Land parallel workflow closes on dev without colliding (closed)
 - #753 — Managed agents (open)
 - #1069 — Live desktop-app checks (open); P-1 of this design
-- #1072 — Per-workflow host allow-list (open); P-4 of this design
+- #1072 — Per-workflow host allow-list (closed as not planned under decision `260-manage-runs-on-every-host`, D15)
 - #1073 — `/bkit-manage` with PR landing (open); P-5 of this design
 
 `related-issues.md` recorded `Search unavailable.` (the GitHub MCP returned 401). The list above comes from `gh search issues` and `gh issue view` run on 2026-11-19. The #924 chain (#849, #936, #937) and its titles come from the design spike's `gh issue view` read on 2026-11-19 (`design-spike.md` § Evidence C2).
@@ -39,7 +39,7 @@ Built from the input's `Draft Acceptance Scenario` (accepted by the owner as Q15
 
 ### Narrative
 
-The owner starts a manager session on a host the host table lists (Components / Flows § Hosts), in the Claude desktop app on Fable at `high` effort (`claude --model claude-fable-5-2 --effort high`, or the app's model picker), and types `/bkit-manage #N`. Within the first hour they answer one batched round of real questions, which includes a yes on the three-sentence end state of each large issue, while issues that need nothing from them are already building. The run then works through every sub-issue while the owner is away: it runs a full `/bkit-*` workflow for each issue in clean worker sessions, and decides for itself when to deviate, recording why on the issue; it answers what it safely can as its own recorded assumption, lands reviewed work one issue at a time, and pushes in batches it sizes itself to save test runs. The owner comes back to a closed #N, or to a short list of decisions only they can make, with every judgement call written down on the issues.
+The owner starts a manager session on a host bkit supports (Components / Flows § Hosts), in the Claude desktop app on Fable at `high` effort (`claude --model claude-fable-5-2 --effort high`, or the app's model picker), and types `/bkit-manage #N`. Within the first hour they answer one batched round of real questions, which includes a yes on the three-sentence end state of each large issue, while issues that need nothing from them are already building. The run then works through every sub-issue while the owner is away: it runs a full `/bkit-*` workflow for each issue in clean worker sessions, and decides for itself when to deviate, recording why on the issue; it answers what it safely can as its own recorded assumption, lands reviewed work one issue at a time, and pushes in batches it sizes itself to save test runs. The owner comes back to a closed #N, or to a short list of decisions only they can make, with every judgement call written down on the issues.
 
 ### Success Criteria
 
@@ -66,7 +66,7 @@ The owner starts a manager session on a host the host table lists (Components / 
 
 ### Process Sketch
 
-- WHEN `/bkit-manage #N` starts on a host the host table does not list or off a local machine → THEN the preflight refuses with the reason; on an effort below `high` it only warns.
+- WHEN `/bkit-manage #N` starts in the Claude host outside its desktop app or off a local machine → THEN the preflight refuses with the reason; on an effort below `high` it only warns.
 - WHEN the opening round has read the sub-issues → THEN it shows the "settled without asking" table and asks the open questions in one batch, while issues with nothing to ask start.
 - WHEN a slot frees up → THEN the next issue with no file overlap starts in a worker on its recorded lane with a `/bkit-*` brief, or with a free-form brief whose reason is commented on the issue.
 - WHEN a worker sends a question → THEN the manager records its own answer as an assumption and tells the worker to go on, or parks the question for the owner while other issues keep moving.
@@ -105,8 +105,8 @@ The owner starts a manager session on a host the host table lists (Components / 
 | Report comments | `bkit issues comment` (§ Comment Lifecycle). | `EXTEND` | A report is always a new comment, never an edit of a progress comment (owner decision). |
 | Issue mentions | `bkit issues fetch`. | `EXTEND` | `manage mention` prints `#N — title (URL)` from the tracker. |
 | Flaky re-run | `failures.jsonl` rows with `category: testing` (§ Categories); #1052. | `EXTEND` | One check, "every red test is a recorded flaky test", shared with #1052's scope. |
-| Per-host install | `renderClaudeAgentsCommands` in `.bkit/core/engine/install/modules/claude.ts`; the per-host renderers in `opencode.ts`, `codex.ts`. No per-workflow host filter exists. | `EXTEND` | A host allow-list on the workflow source that every renderer honours, naming the hosts whose live checks passed, plus a test that every other host gets no file (D15, D57). |
-| Host and local check | `bkit runtime` classify (`runtime.ts`, `CLAUDE_CODE_REMOTE`). | `EXTEND` | Adds each listed host's preflight signal from the host table: `CLAUDE_CODE_ENTRYPOINT` for the Claude desktop app, seen as `claude-desktop` in this session (see Risks). |
+| Per-host install | `renderClaudeAgentsCommands` in `.bkit/core/engine/install/modules/claude.ts`; the per-host renderers in `opencode.ts`, `codex.ts`. No per-workflow host filter exists. | `EXTEND` | `/bkit-manage` is one more workflow source that these renderers render for every host; no per-workflow host filter is added (D15, D57). |
+| Host and local check | `bkit runtime` classify (`runtime.ts`, `CLAUDE_CODE_REMOTE`). | `EXTEND` | Adds each host's preflight signal where the host table records one: `CLAUDE_CODE_ENTRYPOINT` for the Claude desktop app, seen as `claude-desktop` in this session (see Risks). |
 | Closing tasks | `bkit-audit-deferrals.md`, `bkit-audit-testing.md`, `@bkit-utility-update-deferrals`, `@bkit-utility-update-roadmap`, `/bkit-debug`. | `EXTEND` | Each closing task runs an existing template, agent or workflow. |
 
 ## Architecture
@@ -116,7 +116,7 @@ Two `NEW` components, everything else an extension. The manager owns the loop an
 ```mermaid
 flowchart LR
     OWNER["Owner (host app chat, phone)"]
-    subgraph APP["A listed host app (Claude desktop app first), LOCAL"]
+    subgraph APP["A host app (Claude desktop app first), LOCAL"]
         MGR["Manager session: /bkit-manage, Fable, high"]
         W1["worker-01: /bkit-build #A"]
         W2["worker-02: /bkit-ship #B"]
@@ -150,12 +150,12 @@ flowchart LR
 
 Components and boundaries:
 
-- **`/bkit-manage` workflow** (`NEW`, `.bkit/core/workflows/bkit-manage.md`). Holds only judgement: lane choice per issue, whether to answer a worker or park the question, the review read of a diff, push timing, when to deviate and how to say why, and the shape of every owner question (what it is, why it is the owner's call, options with cost, a recommendation). It is not a numbered step pipeline: it states the loop once ("run `bkit manage state`, act on each due item, keep a watcher running") and one decision rule per kind of due item. Rendered only for the hosts the host table lists (Components / Flows § Hosts, D15).
+- **`/bkit-manage` workflow** (`NEW`, `.bkit/core/workflows/bkit-manage.md`). Holds only judgement: lane choice per issue, whether to answer a worker or park the question, the review read of a diff, push timing, when to deviate and how to say why, and the shape of every owner question (what it is, why it is the owner's call, options with cost, a recommendation). It is not a numbered step pipeline: it states the loop once ("run `bkit manage state`, act on each due item, keep a watcher running") and one decision rule per kind of due item. Rendered for every host bkit supports (Components / Flows § Hosts, D15).
 - **`bkit manage` noun** (`NEW`, `.bkit/core/engine/commands/workflow/manage.ts`, registered in `commands/registry.ts`). Verbs listed in Components / Flows. Each one composes existing commands; the only new logic is the `manage-*` fold, the due list, the file-overlap proposal, the estimate and the report text.
 - **Run records** (`EXTEND`). The parent FID gets a normal log, `docs/plans/{YYYYMM}/logs/{PARENT_FID}/status.jsonl`, in the manager's own `feat/{PARENT_FID}` worktree, exactly where design and plan keep theirs. The manager writes no code there; the worktree holds only its records. This keeps every write out of the main checkout's `docs/` tree, where the push hook's tests run and where other sessions commit. Each child keeps its own log; the manager never copies a child's step.
 - **Private run files** (`EXTEND`, `<git-common>/bkit-outbox/manage/{PARENT_FID}/`, owner-only `0700`). `active` (manager session id, run token, heartbeat, rules version), `watch.pid`, `inbox.jsonl` (the run's one record of worker reports: `manage say` appends each line, and `manage hear`, the due list and `manage watch` read it there, so a host message that is held, dropped or refused loses no report, D58) and `private.jsonl` for notes that must never reach a commit or a comment (a possible weakness waiting to be told to the owner, an owner answer that quotes one).
 - **Landing** (`EXTEND`). `/bkit-ship` runs in a worker. The landing contract is the #924 design (`docs/plans/202611/924-every-workflow-land-design.md`), not a contract restated here. In local mode every child run is briefed with `publish=false`, so design and plan closes land through #937's local landing target instead of pushing, and ship squashes onto local `dev` and never pushes; in PR mode every workflow behaves as today. `manage land-check` runs before ship and `manage push` after a batch.
-- **Hooks** (`EXTEND`, the shared hook engines under `.bkit/core/hooks/`, wired for Claude in `.bkit/shared/.claude/settings.json` and for each other listed host through its own hook wiring, Components / Flows § Hosts).
+- **Hooks** (`EXTEND`, the shared hook engines under `.bkit/core/hooks/`, wired for Claude in `.bkit/shared/.claude/settings.json` and for each other host through its own hook wiring, Components / Flows § Hosts).
   - The guardrails managed tier applies to every agent tool call in the clone while `active` exists, whatever its heartbeat age. Only `manage close` or `manage end` removes `active` (D12, D26).
   - An unreadable or malformed `active` keeps the tier on (fail closed), and the refusal names the parse error.
   - The `Stop`, `SessionStart` (`compact`, `resume`) and `SessionEnd` entries act only when the hook's `session_id` equals the one in `active`.
@@ -164,7 +164,7 @@ Components and boundaries:
 - **Logging and counters** (`EXTEND`). `bkit manage` logs on stderr as `[bkit-manage]`; the hook tier logs as `[bkit-guardrails]` (D30).
 - **Docs changed with the build.** `docs/observability.md` (§ Signals, § Alerts, § Log Format with a `[bkit-manage]` section and its grep patterns), `.bkit/workflows.md` § Concurrency lock (manage liveness) and § Tests lock (holders), `.bkit/templates.md` (the machine-lock `holders` subcommand), `.bkit/providers.md`, `.bkit/prompts.md` § Orchestrators, `.bkit/cli.md`, and a recovery section in `DETAILS.md` (take over a run, end or abandon a run, supersede a bad row, orphaned workers and the manager's worktree, comments not posting).
 - **Tracker adapter** (`EXTEND`). Children read, `Size` / `Priority` field read, new-comment reports, mentions. Reads stay authoritative; writes stay best-effort (§ Tracker Writes Are Best-Effort).
-- **Install** (`EXTEND`). A `hosts:` allow-list on the workflow source names each host whose live checks passed (#1072); every other host renders no `/bkit-manage` file. `.bkit/providers.md` keeps the host table and, for each host not listed, its gap with its re-checked source (D57).
+- **Install** (`EXTEND`). Every host renders the `/bkit-manage` file through its existing renderer, with no per-workflow host allow-list (D15). `.bkit/providers.md` keeps the host table, which tells the manager which tool to use on each host and gates nothing (D57).
 
 Local landing depends on the whole #924 chain, not on ship alone (`design-spike.md` C2): #938 is blocked by #936 and #937, #937 by #936 and #849, and #936 by #849; all five issues are open. What this design takes from the #924 design:
 
@@ -236,7 +236,7 @@ Verb names are indicative; the plan fixes them, named for what each does (decisi
 <!-- prettier-ignore -->
 | # | Step | Engine | Manager judgement |
 | --- | --- | --- | --- |
-| 1 | Check the run may start | `manage preflight`: refuses on a host the host table does not list, by that host's preflight signal (in the Claude desktop app `CLAUDE_CODE_ENTRYPOINT`), off `LOCAL` (`runtime classify`, with the cloud reason from Q11), with a tracker of `none`, without tracker access, with the host's wake path off (in the Claude desktop app: cross-session inbound messaging), with the parent lock live, or with an earlier run of the same parent still open (it then names `manage kickoff --resume` and `manage end`); in the Claude desktop app warns when the permission mode is neither `auto` (what sessions in the desktop app run in) nor `acceptEdits` (the default in the repository's JSON settings), because held messages between sessions of different classes are dropped after 5 minutes; lists open advisories and assumed accepts that expire during the run; picks the landing model (local only when the #924 chain and `fids parse --range` are present); warns when `CLAUDE_EFFORT` is below `high` in the order `low < medium < high < xhigh < max`, or unset (shown as unknown), and prints the launch line. No model check (Q8). | None. |
+| 1 | Check the run may start | `manage preflight`: refuses in the Claude host outside its desktop app, by its preflight signal (`CLAUDE_CODE_ENTRYPOINT`, Q9), and never refuses a host for missing from the host table (D57); refuses off `LOCAL` (`runtime classify`, with the cloud reason from Q11), with a tracker of `none`, without tracker access, with the host's wake path off (in the Claude desktop app: cross-session inbound messaging), with the parent lock live, or with an earlier run of the same parent still open (it then names `manage kickoff --resume` and `manage end`); in the Claude desktop app warns when the permission mode is neither `auto` (what sessions in the desktop app run in) nor `acceptEdits` (the default in the repository's JSON settings), because held messages between sessions of different classes are dropped after 5 minutes; lists open advisories and assumed accepts that expire during the run; picks the landing model (local only when the #924 chain and `fids parse --range` are present); warns when `CLAUDE_EFFORT` is below `high` in the order `low < medium < high < xhigh < max`, or unset (shown as unknown), and prints the launch line. No model check (Q8). | None. |
 | 2 | Opening round | `manage kickoff`: reads the parent and its children, writes `manage-run` (`started`) and `manage-child` rows; `manage kickoff --resume` adopts an open run instead (§ Run lifecycle); lists for each candidate question the matching `docs/decisions.jsonl` keys and issue comments; renders the "settled without asking" table and the open questions ranked by builds blocked. Asks the sub-issue permission question (Q5) in the same batch, and lists each child of size L or larger as owing an end-state yes (D47). | Which questions are real; lane per issue; which issues start now; the three end-state sentences for each large issue. The manager may hand the first read of the sub-issues to read-only helpers that write their notes to files. |
 | 3 | Memory in files | `manage state`: a fixed-size briefing (live workers, open questions, current batch, last landings, counts for the rest) followed by the due list. | Acts on each due item. |
 | 4 | Order and lane | `manage next`: bugs, then blockers, then smaller before larger; drops candidates blocked by an open issue or whose planned files overlap a running build's changed files (an unplanned candidate shows `overlap: unknown`); holds a large child with no owner yes on its end state. | The lane (§ Lanes), and whether to override the order (recorded as a deviation). |
@@ -251,21 +251,22 @@ Verb names are indicative; the plan fixes them, named for what each does (decisi
 | 13 | Talk to the owner | `manage report`: report text from the records, with the health line; `manage progress`: progress line and estimate. | The plain-English framing of each question. |
 | 14 | Close | `manage close`: closing tasks, the final report, parent close only when every child is closed, counters, cleanup (§ Run lifecycle); refuses a green close while an open fix task is owed. `manage end`: ends or abandons an open run (§ Run lifecycle). | Which deferrals were unjustified. |
 
-### Hosts (D15, D57)
+### Hosts (D15, D57, D59)
 
-`/bkit-manage` is built for every host bkit supports. The host table says, per host, how it starts, stops and lists worker sessions and how it wakes the manager; it lives in `.bkit/providers.md`. A host is listed only after a live check of those four things on that host, and the `hosts:` allow-list (#1072) names exactly the listed hosts.
+`/bkit-manage` ships to every host bkit supports from the start. The host table says, per host, how it starts, stops and lists worker sessions and how it wakes the manager; it lives in `.bkit/providers.md`. It tells the manager which tool to use on each host and gates nothing: no host is refused or left without the file for missing from it. A `Not established` cell is an unknown the manager meets in use, and a failure of any of the four behaviours writes a friction row (D59).
 
 <!-- prettier-ignore -->
 | Host | Start a worker | Stop a worker | List workers | Wake the manager | Preflight signal | State |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude desktop app | `mcp__ccd_session__start_session` | `mcp__ccd_session_mgmt__archive_session`, `clear_session` | `mcp__ccd_session_mgmt__list_sessions` | `SendMessage` from a worker; the end of a background task (`manage watch`) | `CLAUDE_CODE_ENTRYPOINT=claude-desktop` | The v6.3 run observed the wake (D54); listed once the live checks of #1069 (P-1) pass. |
-| Antigravity | `swarm` `add` | `swarm` `kill` | `swarm` `status` | Its conversation messaging | `ANTIGRAVITY_CONVERSATION_ID` is exported to commands; the value that marks a manager-capable session is set by its live check | The owner already runs managers on Antigravity `/swarm` (#260 field notes 120 and 121), and the 2026-11-25 feasibility note on #260 found its main gap closed; listed once its live checks pass (WS-18). |
-| Codex, OpenCode, Cursor | Not established | Not established | Not established | Not established | Not established | The 2026-11-19 sources found no typeable subagent threads, no built-in wake-up and no push from worker to manager; those sources are re-checked before each host is ruled in or out (WS-18). |
+| Claude desktop app | `mcp__ccd_session__start_session` | `mcp__ccd_session_mgmt__archive_session`, `clear_session` | `mcp__ccd_session_mgmt__list_sessions` | `SendMessage` from a worker; the end of a background task (`manage watch`) | `CLAUDE_CODE_ENTRYPOINT=claude-desktop` | The v6.3 run observed the wake (D54); #1069 (P-1) records the start, stop and list checks. |
+| Antigravity | `swarm` `add` | `swarm` `kill` | `swarm` `status` | Its conversation messaging | `ANTIGRAVITY_CONVERSATION_ID` is exported to commands; the value that marks a manager-capable session is not established | The owner already runs managers on Antigravity `/swarm` (#260 field notes 120 and 121), and the 2026-11-25 feasibility note on #260 found its main gap closed. |
+| Codex, OpenCode, Cursor | Not established | Not established | Not established | Not established | Not established | The 2026-11-19 sources found no typeable subagent threads, no built-in wake-up and no push from worker to manager; the manager meets each unknown in use, and each failure writes a friction row (D59). |
 
 - **Worker side on every host.** `bkit manage say` and the run's `inbox.jsonl` are bkit commands and files, so the worker side works on every host from the start; only the wake differs per host (D58).
-- **Hard limits on every listed host.** The managed-run guard tier (D12) lives in the shared guardrails engine that each host's guardrails hook already runs (`.bkit/core/.bkit/providers.md` host table), so the limits hold on a listed host for every tool call its hook sees.
-- **Session hooks where the host has the event.** The `Stop`, `SessionStart` and `SessionEnd` entries (D13, D28) are built for each listed host that has the matching event. On a host without one, the cover holds (the first-call rule and the watcher's briefing), and the host row records the gap.
-- **Claude-only facts stay on the Claude row.** Permission modes, `notify_when_idle`, held-message expiry, the desktop listing limit and `CLAUDE_CODE_DESKTOP_APP_VERSION` apply to the Claude desktop app only; each other host's equivalents are recorded by its live check.
+- **Hard limits on every host.** The managed-run guard tier (D12) lives in the shared guardrails engine that each host's guardrails hook already runs (`.bkit/core/.bkit/providers.md` host table), so the limits hold on every host for every tool call its hook sees.
+- **Session hooks where the host has the event.** The `Stop`, `SessionStart` and `SessionEnd` entries (D13, D28) are built for each host that has the matching event. On a host without one, the cover holds (the first-call rule and the watcher's briefing), and the host row records the gap.
+- **Claude-only facts stay on the Claude row.** Permission modes, `notify_when_idle`, held-message expiry, the desktop listing limit and `CLAUDE_CODE_DESKTOP_APP_VERSION` apply to the Claude desktop app only; each other host's equivalents stay unknown until the manager meets them in use.
+- **A host failure writes a friction row (D59).** Each of the four behaviours has an engine detector: start → `WORKER-UNBOUND`, stop → `ARCHIVE-REFUSED`, list → `WORKER-GONE`, wake → `WAKE-UNANSWERED`. The detector writes the `.bkit/friction.jsonl` row, keyed by the behaviour and the host (for example `manage-wake-missed-antigravity`); the agent does not write it. The host's session tools are model tool calls, not bkit commands, so the engine's automatic `tool-failure` row never sees these failures.
 
 ### Due list (`manage state`)
 
@@ -311,6 +312,7 @@ STALE-BRIEF worker-01 rules=v2 current=v3
 - `GO-UNACKED` fires when a `manage-go` row has no later heard line and no new child status row within 10 minutes.
 - `LANDED-UNRECORDED` fires when a child's log shows a landed sha and no `manage-landed` row exists; `manage record --landed` reads that sha from the child's log.
 - `WORKER-UNBOUND` and `WORKER-GONE` come from `manage worker --reconcile`.
+- `WORKER-UNBOUND`, `ARCHIVE-REFUSED` and `WORKER-GONE` each also write a `.bkit/friction.jsonl` row keyed by the behaviour and the host; the `WAKE-UNANSWERED` detector (a watcher exit with no manager activity after it) writes the row for the wake (D59).
 - `UNPOSTED` lists `manage-report` and `manage-deviation` rows with a `null` URL; the manager retries each on every wake through `bkit issues comment --post`, whose posted-once dedupe stops a second post.
 - `UNCLOSED` lists pushed children whose issue close failed; it is retried the same way.
 - `GUARD-OFF` fires when a `manage-run` is open but `active` is missing or the hook tier reports it cannot load.
@@ -469,8 +471,8 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 | D12. Hard limits = a managed-run tier in the shared guardrails hooks, active for every agent tool call in the clone while `active` exists, whatever the heartbeat age: deny pushes or ref updates naming `main` or a release tag, any force (`--force`, `--force-with-lease`, `+refspec`), `--no-verify` and `commit -n`, `git worktree remove --force`, `git branch -D`, edits to `*.jsonl` ledgers outside `bkit ledgers append`, `bkit:text:ceiling raise`, `bkit decisions apply --by=owner`, `bkit manage end` outside the registered manager, the app tool that changes a session's permission mode (`mcp__ccd_session_mgmt__set_session_permission_mode`, D49), and the credential reads the ask tier already names. Argv-parsed, as `guardrails-deny.js` already does. An unreadable `active` keeps the tier on. Only `manage close` or `manage end` removes `active`. | Rules scoped to registered session ids (ideate-2 A); a pass the owner gives one session from his terminal; global settings deny; brief text; turning the tier off on a stale heartbeat. | Clone-wide covers every worker with no registration step, and the owner chose it over registered sessions only: an agent session he runs beside the manager is bound too, so a release or a `--no-verify` commit during a run goes through his terminal or waits for `manage end`. Hooks bind agent tool calls only, so the owner's own terminal is unaffected. A pass would be one more way for the tier to be off. A global deny would bind every session outside a run, and `--no-verify` needs a hook anyway. A heartbeat goes stale exactly when the manager has died while workers still run, so a tier keyed on it would fail open then, against Q19 ("Hard limits stay hard"); the owner's `manage end` is the release instead. |
 | D13. A `Stop` hook refuses to end the manager's turn while work is in flight and no live `manage watch` exists, through `{"decision":"block","reason":…}` on stdout; it blocks only when `stop_hook_active` is false and for at most 3 consecutive turns, then allows the stop, writes `manage-stop-overridden`, shows `STOP-OVERRIDDEN` and posts the stopped report. A `SessionStart` hook for `compact` and `resume` injects `manage state`. A `SessionEnd` hook posts the stopped report. All act only on the session id in `active`. | Sentences in the workflow; an unbounded refusal. | "Never go idle" and "re-read after a reset" are the two failures the v6.3 run hit most. The spike settled the block and the injection on the Code tab's `2.1.325` binary run headless (`design-spike.md` C4, C6). The v6.3 manager session showed the `Stop` event and bkit's `SessionStart` `compact` hook firing in the Code tab (Reuse & Prior Art); a bkit `Stop` hook's block and the `resume` source are still unseen there (D54). An unbounded refusal loops and burns tokens when "in flight" is miscounted. The cover for a SessionStart miss is the first-call rule plus the watcher printing the briefing (Components / Flows). |
 | D14. Estimate = a range from measured `manage-landed` durations per size, else build `outcome` rows in `.bkit/stats.jsonl` bucketed by plan task count, else a seed table of hours per size; divided by slots and floored at the longest blocked-by chain; labelled with its source. | A seed table alone; a single date; a model guess; none before the first landing. | Gives the owner a range from the start that firms up, as asked. Measured `outcome` rows exist from day one (75 build rows here); they carry no size, so a child with no plan falls back to the seed table. The 21-hour outlier is why it is a range. |
-| D15. A `hosts:` allow-list on the workflow source names each host whose live checks passed (Components / Flows § Hosts), honoured by every host renderer, with a test that every unlisted host renders no `/bkit-manage` file. `.bkit/providers.md` keeps the host table and, for each unlisted host, its gap with its re-checked source. | Render a refusal stub on every unlisted host; list every host at once. | D57 builds `/bkit-manage` for every host and lists a host only after its live checks pass. A stub adds agent-read text for nothing; the test keeps an unchecked host from getting the file in a later parity sweep. |
-| D16. The preflight refuses unless the host's preflight signal names a listed host (in the Claude desktop app `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`), the runtime is `LOCAL` and the host's wake path is on (in the Claude desktop app: cross-session inbound messaging); in the Claude desktop app it warns when the permission mode is neither `auto` nor `acceptEdits`; it warns when `CLAUDE_EFFORT` is below `high` in the order `low < medium < high < xhigh < max` or unset (unknown). | Refuse on model too; warn only on surface; a plain string compare on effort. | Q9 and Q11 require refusal; D57 makes the refusal per host. Both variables are set in this design run's own desktop session (names checked 2026-11-19), and the spike's headless runs read `sdk-cli`, which the preflight refuses as intended. A command cannot see the model (Q2), so only the effort can be checked, and Q8 limits that to a warning; `xhigh` and `max` never warn. Inbound off means no worker can ask; mixed permission classes drop held messages after 5 minutes. Two modes are in use: the repository's JSON settings set `defaultMode: acceptEdits` (`.claude/settings.json`, shipped from `.bkit/shared/.claude/settings.json`), and sessions in the desktop app run in `auto` (owner, 2026-11-20; D51 records auto mode in the v6.3 run). A warning on `auto` would fire on every managed run, so neither of the two warns. Whether a message between a session in `auto` and one in `acceptEdits` is held is a WS-1 check. |
+| D15. No per-workflow host allow-list is built: every host renders the `/bkit-manage` file through its existing renderer, and no test checks that a host gets no file (decision `260-manage-runs-on-every-host`; #1072 closed as not planned). `.bkit/providers.md` keeps the host table (Components / Flows § Hosts), which tells the manager which tool to use on each host and gates nothing. | A `hosts:` allow-list on the workflow source naming each host whose live checks passed, with a test that every unlisted host renders no file (#1072); render a refusal stub on every unlisted host. | No workflow needs an allow-list once every host ships (D57). A stub adds agent-read text for nothing. Failures on a host are found in use through friction rows (D59). |
+| D16. The preflight refuses unless the runtime is `LOCAL` and the host's wake path is on (in the Claude desktop app: cross-session inbound messaging); in the Claude host it refuses unless `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`; it never refuses a host for missing from the host table; in the Claude desktop app it warns when the permission mode is neither `auto` nor `acceptEdits`; it warns when `CLAUDE_EFFORT` is below `high` in the order `low < medium < high < xhigh < max` or unset (unknown). | Refuse on model too; warn only on surface; a plain string compare on effort; refuse every host the host table does not list. | Q9 and Q11 require refusal: Q9 limits the Claude host to its desktop app, and Q11 refuses off a local machine. D57 refuses no host for missing from the host table, so a host with no recorded signal starts, and its failures write friction rows (D59). Both variables are set in this design run's own desktop session (names checked 2026-11-19), and the spike's headless runs read `sdk-cli`, which the preflight refuses as intended. A command cannot see the model (Q2), so only the effort can be checked, and Q8 limits that to a warning; `xhigh` and `max` never warn. Inbound off means no worker can ask; mixed permission classes drop held messages after 5 minutes. Two modes are in use: the repository's JSON settings set `defaultMode: acceptEdits` (`.claude/settings.json`, shipped from `.bkit/shared/.claude/settings.json`), and sessions in the desktop app run in `auto` (owner, 2026-11-20; D51 records auto mode in the v6.3 run). A warning on `auto` would fire on every managed run, so neither of the two warns. Whether a message between a session in `auto` and one in `acceptEdits` is held is a WS-1 check. |
 | D17. `/bkit-manage` takes the per-FID lock, writes status rows and posts reports, but is not a numbered step pipeline; its progress line is counted over issues. The lock's one liveness source is `active.heartbeatAt`, read by a `manage` rule in `liveReason` (`locks.ts`): live under 1800 s (`WORKFLOW_LOCK_IDLE_S`); refreshed by every `manage` verb, by every manager-session hook event, and by a running watcher on each 60 s poll. The watcher exits when the manager's host process (pid and start time, recorded in `active` at kickoff) is gone or `active` no longer carries its run token; it writes the heartbeat through a temp file and a rename, only while the token matches, and never creates `active`. | A sixth numbered workflow (ideate-2 C); a step row on every event; the existing liveness rule unchanged. | The 14 duties run at the same time, not in sequence; `bkit status resume` assumes a linear position and § Progress Lines cannot express "8 of 19 landed". The spike showed the existing rule reclaims a fresh manage-only run as `orphaned` (`design-spike.md` C10), so two managers could run one parent. The watcher keeps the heartbeat fresh itself during quiet hours of building, so the manager is never woken only to show it is alive: in the v6.3 manager session 19 of the 24 watcher results found nothing to do, and each such wake cost about 5 model calls and 1.2M input tokens read on a context of about 231k tokens. The host-process check stops an orphaned watcher from holding the lock for a dead manager. A check of the watcher's own parent cannot: the second-round spike killed the shell above a wrapped watcher, the wrapper was handed to pid 1 and stayed alive, and the watcher ran on with a live parent (`design-spike-round-2.md` in this design's logs). One source means the lock and the takeover rule cannot disagree. |
 | D18. The manager's brief has an engine-rendered fact block and manager-written prose. | The engine renders the whole brief; the manager writes it all. | Decision `958-orchestrator-writes-decision-and-error-md-no-error-ledger-row`: the engine never writes the orchestrator's words. The facts (cut commit, allowed files, rules version) have one right answer. |
 | D19. Acceptance: added the edge case that a worker never records the manager's answer as the owner's. | Draft without it. | The limit "a worker, watcher or app message is never the owner's approval" needs a visible outcome; ideate-3 named provenance as a cross-approach risk. |
@@ -510,9 +512,10 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 | D53. A turn that an app note about a worker session starts runs `manage state` once and ends when nothing is due. The briefing's first line names the rules version, the command file to re-read and the session tools to load again. | Treat every wake as a full review of the run. | Of the 441 manager turns in the v6.3 session, 211 were started by app notes that a session had finished a turn (158M input tokens read in all), and 39 followed a context summary at about 40 model calls each. A reset drops the workflow text and the schemas of tools loaded on demand. |
 | D54. The v6.3 manager session stands as the observation for three spike claims: a worker's message wakes a manager that is idle apart from its watcher (C3), a background task's end wakes the manager while workers run (C8), and a day of exchanges does not pause messaging (C9). The live checks that remain are a bkit `Stop` hook's block in the Code tab (C5, still a gate), the `SessionStart` `resume` source with its session-id match (C7) and what notifies the owner. | Keep all five as owner-run checks, two of them gates. | 28 watcher-started turns, 115 message-started turns and 0 `Not delivered` in 52.5 hours on the Code tab are more than the single check WS-1 would have run. They are one run on one machine, so `manage-run` records the app version and `DETAILS.md` lists each fact with its date (Risks). |
 | D55. Acceptance: the narrative names the full workflows and the end-state yes; edge cases added for a large issue with no yes, a refused command, a held build, and sessions the app would not archive. | The reviewed acceptance text without them. | D43, D47, D49, D50 and D52 each add an outcome the owner will see. |
-| D56. Build order: P-1 to P-4 start at once. P-5 starts only when #849, #936, #937, #938 and #924 P4's `bkit fids parse --range` are on `dev`, and P-6 follows it directly, so the first managed run lands on local `dev` and pushes in batches. P-7 starts once P-4 is on `dev`. Kickoff still picks the landing model per run (D9). | Build P-5 at once and land through PRs until the chain is built; a landing command of `/bkit-manage`'s own. | The owner chose local landing first. A PR per issue costs a CI run per landing; the v6.3 run landed on local `dev` and pushed in batches. Q10 settles landing through ship; its "nothing is blocked" does not set the build order. A landing command of its own would be a second landing implementation. P-7 lists hosts on the allow-list that P-4 builds. |
-| D57. `/bkit-manage` is built for every host bkit supports, not for the Claude desktop app only (decision `260-manage-runs-on-every-host`). The host table (Components / Flows § Hosts) says how each host starts, stops and lists worker sessions and how it wakes the manager. A host is listed only after a live check of those four things on that host, as #1069 does for the Claude desktop app; the allow-list (#1072) names the hosts that passed, and its test checks that the others get no file. The worker side (`bkit manage say` and the run's `inbox.jsonl`) works on every host from the start. The 2026-11-19 sources for Codex, OpenCode and Cursor are re-checked before those hosts are ruled in or out. | Keep Claude desktop only (Q3, 2026-11-19); add Antigravity alone as a second host in its own sub-issue. | The owner's answer of 2026-12-04, replacing Q3. The owner already runs managers on Antigravity `/swarm` (#260 field notes 120 and 121), and the 2026-11-25 feasibility note on #260 found that Antigravity's main gap had closed. |
+| D56. Build order: P-1 to P-3 start at once. P-5 starts only when #849, #936, #937, #938 and #924 P4's `bkit fids parse --range` are on `dev`, and P-6 follows it directly, so the first managed run lands on local `dev` and pushes in batches. Kickoff still picks the landing model per run (D9). | Build P-5 at once and land through PRs until the chain is built; a landing command of `/bkit-manage`'s own. | The owner chose local landing first. A PR per issue costs a CI run per landing; the v6.3 run landed on local `dev` and pushed in batches. Q10 settles landing through ship; its "nothing is blocked" does not set the build order. A landing command of its own would be a second landing implementation. |
+| D57. `/bkit-manage` ships to every host bkit supports from the start, not to the Claude desktop app only (decision `260-manage-runs-on-every-host`). The host table (Components / Flows § Hosts) says how each host starts, stops and lists worker sessions and how it wakes the manager; it tells the manager which tool to use on each host and gates nothing. No live check gates a host, no host allow-list is built (D15), the preflight refuses no host for missing from the table (D16), and each `Not established` cell stays an unknown the manager meets in use. The worker side (`bkit manage say` and the run's `inbox.jsonl`) works on every host from the start. #1069 (P-1) stays: its results choose between two ways of building the session hooks. | Keep Claude desktop only (Q3, 2026-11-19); add Antigravity alone as a second host in its own sub-issue; list each host only after a live check of start, stop, list and wake, with a host allow-list naming the hosts that passed. | The owner's answers of 2026-12-04, replacing Q3: "Yes, all hosts", then "Yes, record it" to every host shipping, with failures found in use through friction rows (D59). The owner already runs managers on Antigravity `/swarm` (#260 field notes 120 and 121), and the 2026-11-25 feasibility note on #260 found that Antigravity's main gap had closed. |
 | D58. A worker's line in the run's `inbox.jsonl` is the report; the host's own message only wakes the manager (decision `260-worker-line-file-is-the-report`). `bkit manage say` writes each line to `<git-common>/bkit-outbox/manage/{PARENT_FID}/inbox.jsonl`; `manage hear`, the due list and `manage watch` read it from the file. | Keep D27 as first written: the message is the report and `inbox.jsonl` a backup copy for the watcher. | The owner's answer of 2026-12-04. A message that is held, dropped or refused loses no report, and a worker reports through a bkit command rather than through one host's tool, which is the piece of the manager that works on every host (D57). |
+| D59. Each of the four host behaviours has an engine detector that writes a `.bkit/friction.jsonl` row when the behaviour fails on a host (decision `260-host-failures-write-friction`): start → `WORKER-UNBOUND` (a worker that never binds), stop → `ARCHIVE-REFUSED` (a refused or failed archive), list → `WORKER-GONE` (a listed worker that is missing, or a missing one that is listed), wake → `WAKE-UNANSWERED` (a watcher exit with no manager activity after it; a detector to be built). The row is keyed by the behaviour and the host (for example `manage-wake-missed-antigravity`), so a repeat on the same host raises the row's confidence and recurrence count instead of adding a row, and the harvest banks the rows from every repository centrally. The detector writes the row; the agent does not. | An instruction in the workflow file telling the agent to write a friction row; live checks of each host before it is listed. | The owner's answer of 2026-12-04 ("Yes, record it", after "once we run this on hosts if something is meant to work but does not / it needs to write a friction.jsonl entry and that way we discover over time"). The host's session tools are model tool calls, not bkit commands, so the engine's automatic `tool-failure` row never sees these failures. `Checks over instructions`: a sentence asking the agent to write the row would be an instruction where a check belongs. |
 
 ## Approaches Considered
 
@@ -536,7 +539,7 @@ Run once, when every child is landed or parked, before the last push: `bkit-audi
 - **Owner-only confirmation during a run (D34).** Gain: no agent can write an owner acceptance. Sacrifice: ship's assumed items and any item the manager may not accept wait for the owner to run one printed line in his own terminal.
 - **Verify gaps refused for assumed accept (D5).** Gain: the refusal fails closed where severity is unknown. Sacrifice: more items park or go to `Fix now` than a severity-aware rule would send there.
 - **Stopping a push on any foreign commit (D10).** Gain: nothing the run did not land is published without the owner. Sacrifice: a push waits whenever another session committed to local `dev`, until the owner answers.
-- **Hosts listed one at a time after live checks (D15, D16, D57).** Gain: every host bkit supports is in scope, and each listed host is one where the four checks passed. Sacrifice: each host needs its own live check, and until it passes the host renders no file, held in place by the allow-list test as well as the `Provider parity` rule.
+- **Every host ships before it is checked (D15, D16, D57, D59).** Gain: every host bkit supports can run a manager from the start, with no allow-list and no live check to build first. Sacrifice: on a host where start, stop, list or wake does not work, the first managed run there finds out in use; the friction row records it, and that run may stall until the owner steps in.
 - **A range, not a date (D14).** Gain: honest from the first minute. Sacrifice: wide early ranges because of the 21-hour outlier.
 - **Full workflows only (D43, D44).** Gain: one way to build, with every step's check, and no second definition of a reviewed change. Sacrifice: a small issue with one right fix costs a full run (about 2 hours for size S in the v6.3 run) until the step switch of #1068 exists.
 - **A two-hour watcher limit (D36).** Gain: quiet hours cost no manager turns. Sacrifice: something the due list cannot see waits up to two hours for the manager's next look.
@@ -576,7 +579,7 @@ Open questions (the four the input left `Open` come first):
   C) The manager files an umbrella issue — automatic; needs an extra owner yes, because issue creation needs one.
   Recommended: A — bkit's tracker already keeps umbrella issues per theme, and it keeps the report record.
   Default if unanswered: A.
-- **What the preflight does if a host's signal is missing.** The refusal rests on each listed host's preflight signal. In the Claude desktop app that is `CLAUDE_CODE_ENTRYPOINT=claude-desktop`, seen in this session but not documented; an app release could rename it (D16).
+- **What the preflight does if the Claude desktop app's signal is missing.** In the Claude host the refusal outside the desktop app rests on its preflight signal, `CLAUDE_CODE_ENTRYPOINT=claude-desktop`, seen in this session but not documented; an app release could rename it (D16).
   A) Refuse, naming the missing variable — matches Q9; a rename blocks every run on that host until bkit is updated.
   B) Warn and go on — never blocks; a run could start where workers cannot be started.
   Recommended: A — Q9 asks for a refusal, and the message tells the owner exactly what changed.
@@ -636,8 +639,8 @@ Risks and assumptions:
   - At most 50 messages are queued → workers send one line per report point, and `inbox.jsonl` is the record.
   - The desktop listing shows only the 20 most recently active sessions → the manager addresses workers by the session id in `manage-worker`, not by the listing.
   - Archiving shows an approval card in `acceptEdits` → archiving a worker needs the owner, asked at the fixed points (Key Edge Cases).
-- **The other hosts are unchecked.** Antigravity's `swarm` `add`, `kill` and `status` and its conversation messaging come from the owner's own manager runs (#260 field notes 120 and 121) and the 2026-11-25 feasibility note, not from a live check; the Codex, OpenCode and Cursor gaps come from 2026-11-19 sources that may be out of date. Each host renders no `/bkit-manage` file until its live check passes (D57).
-- **Some hosts may have no turn-end hook.** On a listed host without a `Stop` equivalent, nothing refuses a manager turn that ends with work in flight and no live watcher; the watcher and the first-call rule are then the only cover, and the host row records the gap (Components / Flows § Hosts).
+- **The other hosts are unchecked.** Antigravity's `swarm` `add`, `kill` and `status` and its conversation messaging come from the owner's own manager runs (#260 field notes 120 and 121) and the 2026-11-25 feasibility note, not from a live check; the Codex, OpenCode and Cursor gaps come from 2026-11-19 sources that may be out of date. Every host still gets the `/bkit-manage` file (D57), so a gap shows in the first managed run on that host, as a friction row keyed by the behaviour and the host (D59).
+- **Some hosts may have no turn-end hook.** On a host without a `Stop` equivalent, nothing refuses a manager turn that ends with work in flight and no live watcher; the watcher and the first-call rule are then the only cover, and the host row records the gap (Components / Flows § Hosts).
 - **The desktop-app facts are measured, not documented.** Starting a session only on an owner-typed turn, refusal under Remote Control, unreliable archive, the wake rule and the shared-checkout requirement come from one run, plus the environment variable names from this session. `manage-run` records the app version (`CLAUDE_CODE_DESKTOP_APP_VERSION`), and `DETAILS.md` lists each fact with its date.
 - **Open issues change the shapes this design extends.** #958 may move decision lines into status rows, #1001 adds the route command, and #849, #936, #937, #938 add local landing. The plan must re-read each at build time and extend whatever shape is on `dev` then.
 - **D35 narrows an earlier owner decision.** The #924 design keeps a batch-push command out of scope (`715-no-batch-publish-verb`); this design adds one for managed runs only, on the owner's newer Q12 answer. The build records the narrower scope in `docs/decisions.jsonl`.
@@ -788,7 +791,7 @@ The consumer-owned template boundary: a copy-and-own script change with its own 
 
 #### Scope
 
-- A managed-run tier in the shared guardrails hooks (`.bkit/core/hooks/guardrails-deny.js`, `guardrails-tiers.js`, `gateguard-engine.js`), which each host's guardrails hook runs, wired in `.bkit/shared/.claude/settings.json` and in each listed host's own hook wiring, with fixtures on each listed host's hook contract (D57), active for every agent tool call in the clone while `active` exists, whatever the heartbeat age, and fail-closed on an unreadable or malformed `active` with the parse error named (D12).
+- A managed-run tier in the shared guardrails hooks (`.bkit/core/hooks/guardrails-deny.js`, `guardrails-tiers.js`, `gateguard-engine.js`), which each host's guardrails hook runs, wired in `.bkit/shared/.claude/settings.json` and in each other host's own hook wiring, with fixtures on each host's hook contract (D57), active for every agent tool call in the clone while `active` exists, whatever the heartbeat age, and fail-closed on an unreadable or malformed `active` with the parse error named (D12).
 - Argv-parsed denies: pushes or ref updates naming `main` or a release tag, any force (`--force`, `--force-with-lease`, `+refspec`), `--no-verify` and `commit -n`, `git worktree remove --force`, `git branch -D`, `*.jsonl` ledger edits outside `bkit ledgers append`, `bkit:text:ceiling raise`, `bkit decisions apply --by=owner`, `bkit manage end` outside the registered manager, and the credential reads the ask tier names; a fixture per command.
 - A tool-name deny of `mcp__ccd_session_mgmt__set_session_permission_mode` in the same tier, with its fixture (D49): a second `PreToolUse` matcher that names the tool (the shipped guardrails matcher is `Bash` only) and a branch in the hook on the tool name; built only if WS-1 shows the hook fires for the app's session tools.
 - Each deny of the tier appended to `inbox.jsonl` (D49).
@@ -814,7 +817,7 @@ The hard-limits boundary: one hook tier with its own fixtures and its own failur
 - A `SessionEnd` entry that posts the best-effort "manager stopped at {time}, reason {reason}" report (D28).
 - All three inert unless the hook's `session_id` equals `active.session`; each manager-session event refreshes the heartbeat; each wrapped `test -f … && node … || true` as the existing entries are.
 - The build follows WS-1's results: when the `Stop` block is not honoured it stops and asks the owner; when `resume` does not fire, the cover stays (the first-call rule, the watcher's briefing and the `Rules:` line).
-- The same three entries for each other listed host that has the matching event, with the same session-match rule; a host without the event keeps the cover, and its host row records the gap (D57).
+- The same three entries for each other host that has the matching event, with the same session-match rule; a host without the event keeps the cover, and its host row records the gap (D57).
 - Docs in the same change: `.bkit/instructions.md` hook text; `DETAILS.md` note that an owner `/clear` changes the session id and leaves the hooks inert until `manage kickoff --resume`.
 
 #### Requires
@@ -838,7 +841,8 @@ The host-event boundary: the three manager-session hook drivers share one sessio
 - `manage-rules` rows (`manage record --rules`) and `STALE-BRIEF`.
 - `manage record --away` and the worker stock: `ASK-WORKERS` with `need=` at each point D52 names, and the archive attempt after each landing.
 - Due items: `HEARD-REJECTED`, `REFUSED`, `STALLED` (no status row and no file change in the child's worktree or outbox for 2100 s, never while it waits for or holds the tests lock or is held, D32), `GO-UNACKED` (10 minutes), `WORKER-UNBOUND`, `WORKER-GONE`, `ARCHIVE-REFUSED`, `ASK-WORKERS`, `GO`, `NEEDS-TYPED-PROMPT`.
-- Docs in the same change: `docs/observability.md` `watch exit {reason}` pattern and `HEARD-REJECTED` signal; `.bkit/cli.md`.
+- The host-failure friction rows (D59): `WORKER-UNBOUND` (start), `ARCHIVE-REFUSED` (stop) and `WORKER-GONE` (list) each write a `.bkit/friction.jsonl` row keyed by the behaviour and the host (for example `manage-wake-missed-antigravity`), and a repeat on the same key raises its recurrence count; a new `WAKE-UNANSWERED` detector (a watcher exit with no manager activity after it) writes the row for the wake. The engine writes every one of these rows; the agent writes none. The host's session tools are model tool calls, so the engine's automatic `tool-failure` row never sees these failures. The plan fixes how long counts as no manager activity and how the engine names a host whose preflight signal is not established.
+- Docs in the same change: `docs/observability.md` `watch exit {reason}` pattern, `HEARD-REJECTED` signal and § Signals for the host-failure friction rows; `.bkit/cli.md`.
 
 #### Requires
 
@@ -852,7 +856,7 @@ The manager-to-worker boundary: briefs, bindings, report lines, go messages and 
 
 #### Scope
 
-- `manage preflight` (D16): refuses on a host the host table does not list, by each listed host's preflight signal (in the Claude desktop app `CLAUDE_CODE_ENTRYPOINT=claude-desktop`; refuse and name the missing variable, open question recommended A), off `LOCAL` through `bkit runtime` classify (gains each listed host's signal), with tracker `none` or no tracker access, with the host's wake path off (in the Claude desktop app: inbound messaging), with the parent lock live, or with an open earlier run (naming `manage kickoff --resume` and `manage end`); in the Claude desktop app warns when the permission mode is neither `auto` nor `acceptEdits`; warns on `CLAUDE_EFFORT` below `high` in the order `low < medium < high < xhigh < max` or unset; lists open advisories and assumed accepts that expire during the run; picks the landing model (PR until WS-17's chain probe finds the #924 chain); prints the launch line. No model check.
+- `manage preflight` (D16): refuses in the Claude host outside its desktop app, by its preflight signal (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`, Q9; refuse and name the missing variable, open question recommended A), and never refuses a host for missing from the host table (D57); refuses off `LOCAL` through `bkit runtime` classify (gains each host's signal where the host table records one), with tracker `none` or no tracker access, with the host's wake path off (in the Claude desktop app: inbound messaging), with the parent lock live, or with an open earlier run (naming `manage kickoff --resume` and `manage end`); in the Claude desktop app warns when the permission mode is neither `auto` nor `acceptEdits`; warns on `CLAUDE_EFFORT` below `high` in the order `low < medium < high < xhigh < max` or unset; lists open advisories and assumed accepts that expire during the run; picks the landing model (PR until WS-17's chain probe finds the #924 chain); prints the launch line. No model check.
 - `manage kickoff`: reads the parent and children (WS-4), caches static tracker facts once, writes `manage-run` `started` and `manage-child` rows, lists matching `docs/decisions.jsonl` keys and issue comments per candidate question, renders the "settled without asking" table and the open questions ranked by builds blocked, asks the Q5 sub-issue permission in the same batch, lists the parent's own work as a sub-issue to file (D41), and settles the `--milestone=<name>` open question (recommended A).
 - The end-state question: kickoff marks each child of size L or larger, the manager posts the three plain sentences of D47 on the issue, records them as a `manage-question` of kind `end-state`, and `manage next` holds the child until its `manage-answer`; the `END-STATE-OWED` due item (D47).
 - Task blocks posted as an issue comment for a `build`-lane child with no plan (D45).
@@ -946,35 +950,20 @@ The run-end boundary: the only two verbs that turn the guard off, plus the clean
 
 The existing-workflow boundary: these edits touch the five phase workflows a worker runs, not the manager, and carry their own contract-change trace.
 
-### WS-15: Per-workflow host allow-list
-
-#### Scope
-
-- A `hosts:` allow-list on the workflow source honoured by every host renderer (`claude.ts` `renderClaudeAgentsCommands`, `opencode.ts`, `codex.ts`, and the Cursor and Antigravity renderers), naming the hosts whose live checks passed (D15, D57).
-- A test that every host the allow-list does not name renders no `/bkit-manage` file.
-- `.bkit/providers.md` gains the host table (Components / Flows § Hosts) and, for each unlisted host, its gap with its source.
-
-#### Requires
-
-[]
-
-#### Rationale
-
-The install-engine boundary: a renderer feature with its own cross-host risk and test, releasable before any workflow uses it.
-
 ### WS-16: `/bkit-manage` workflow and operator docs
 
 #### Scope
 
-- `.bkit/core/workflows/bkit-manage.md` with `hosts:` naming the hosts the host table lists (`claude` once WS-1 passes): the loop stated once ("run `bkit manage state`, act on each due item, keep a watcher running"), one decision rule per kind of due item, each listed host's start, stop, list and wake tools from the host table, the owner-question shape, brief prose, deviation commenting, `notify_when_idle` as an extra wake source in the Claude desktop app, the `manage state` first-call rule, the rule for a turn started by an app session note (run `manage state`; with nothing due, end the turn with no other call, D53), and read-only helpers on a cheaper model for the first read of the issues.
+- `.bkit/core/workflows/bkit-manage.md`, rendered for every host (D15, D57): the loop stated once ("run `bkit manage state`, act on each due item, keep a watcher running"), one decision rule per kind of due item, each host's start, stop, list and wake tools from the host table, the owner-question shape, brief prose, deviation commenting, `notify_when_idle` as an extra wake source in the Claude desktop app, the `manage state` first-call rule, the rule for a turn started by an app session note (run `manage state`; with nothing due, end the turn with no other call, D53), and read-only helpers on a cheaper model for the first read of the issues.
 - `.bkit/workflows.md` catalog entry; `.bkit/core/.bkit/prompts.md` § Orchestrators row for `/bkit-manage` (Fable at `high`, launch line) and the corrected "Fable, by hand" row after probing the live model list (Documentation Warnings).
-- `DETAILS.md` recovery section (take over, end or abandon, supersede a bad row, orphaned workers and the manager's worktree, comments not posting) and the measured facts of each listed host with dates.
+- The host table in `.bkit/providers.md` (Components / Flows § Hosts): the Antigravity, Codex, OpenCode and Cursor rows beside the Claude desktop row WS-1 records, with `Not established` for each behaviour no source records (D57).
+- `DETAILS.md` recovery section (take over, end or abandon, supersede a bad row, orphaned workers and the manager's worktree, comments not posting) and the measured facts of each host with dates.
 - `.bkit/core/.bkit/` doc sources only, then the session-end `upgrade` re-render.
 - The single owner question for `pnpm bkit:text:ceiling raise` once the build's text is final (open question recommended A).
 
 #### Requires
 
-[WS-7, WS-8, WS-9, WS-10, WS-11, WS-12, WS-13, WS-14, WS-15]
+[WS-1, WS-7, WS-8, WS-9, WS-10, WS-11, WS-12, WS-13, WS-14]
 
 #### Rationale
 
@@ -999,23 +988,6 @@ The judgement layer: written last, against verbs and due items that exist, so it
 #### Rationale
 
 The landing-model boundary: everything that exists only in local mode depends on five open issues outside this design (#849, #936, #937, #938, #924 P4) plus #1052, and switches on at kickoff only when they are on `dev`.
-
-### WS-18: Live checks on the other hosts
-
-#### Scope
-
-- The four host-table checks on Antigravity (start a worker with `swarm` `add`, stop it with `swarm` `kill`, list workers with `swarm` `status`, wake the manager through its conversation messaging), each recorded with its date and the app version it was seen on, plus the preflight signal that marks a manager-capable session (D57).
-- A re-check of the 2026-11-19 sources for Codex, OpenCode and Cursor (no typeable subagent threads, no built-in wake-up, no push from worker to manager), recorded with each source and its date.
-- For each host that passes: its row in the host table in `.bkit/providers.md` and its entry in the `/bkit-manage` `hosts:` allow-list; a host that passes before WS-16 lands is listed by WS-16.
-- For each host that fails: its gap and source in the host table, and no `/bkit-manage` file.
-
-#### Requires
-
-[WS-15]
-
-#### Rationale
-
-The per-host boundary: each host is listed only after its own live check, and the checks for these hosts need no Claude desktop session and no `manage` code.
 
 ## Suggested Plans
 
@@ -1061,25 +1033,11 @@ The copy-and-own `bkit-machine-lock.sh` template and bkit's own copy gain `holde
 
 []
 
-### P-4: Per-workflow host allow-list
-
-#### Deliverable
-
-Every host renderer honours a `hosts:` allow-list on a workflow source, with a test that unlisted hosts render no file and `.bkit/providers.md` holding the host table.
-
-#### Covers
-
-[WS-15]
-
-#### Requires
-
-[]
-
 ### P-5: `/bkit-manage` with PR landing
 
 #### Deliverable
 
-A working `/bkit-manage <issue>` on each host the host table lists (the Claude desktop app first) that drives a parent and its sub-issues to closed with PR landing, with each worker report written to `inbox.jsonl` and the host's message used only to wake the manager: the `manage` noun and run records, liveness and takeover, the manager answerer, the managed-run guard tier, the manager session hooks, worker coordination and the watcher, preflight, kickoff and queue, reports, progress and estimate, review and landing check, close and end, the phase-workflow ask points, the workflow file and its operator docs. It starts once #849, #936, #937, #938 and #924 P4 are on `dev` (D56).
+A working `/bkit-manage <issue>` on every host bkit supports (the Claude desktop app first) that drives a parent and its sub-issues to closed with PR landing, with each worker report written to `inbox.jsonl` and the host's message used only to wake the manager: the `manage` noun and run records, liveness and takeover, the manager answerer, the managed-run guard tier, the manager session hooks, worker coordination and the watcher, the host-failure friction rows (D59), preflight, kickoff and queue, reports, progress and estimate, review and landing check, close and end, the phase-workflow ask points, the workflow file and its operator docs. It starts once #849, #936, #937, #938 and #924 P4 are on `dev` (D56).
 
 #### Covers
 
@@ -1087,7 +1045,7 @@ A working `/bkit-manage <issue>` on each host the host table lists (the Claude d
 
 #### Requires
 
-[P-1, P-2, P-3, P-4]
+[P-1, P-2, P-3]
 
 ### P-6: Local landing and batch push for managed runs
 
@@ -1102,17 +1060,3 @@ Managed runs land each issue on local `dev` and push in manager-sized batches wi
 #### Requires
 
 [P-3, P-5]
-
-### P-7: Live checks on the other hosts
-
-#### Deliverable
-
-Recorded live checks of Antigravity's start, stop, list and wake, re-checked sources for Codex, OpenCode and Cursor, and for each host either a listed row in the host table with its `/bkit-manage` allow-list entry or a recorded gap with its source.
-
-#### Covers
-
-[WS-18]
-
-#### Requires
-
-[P-4]
