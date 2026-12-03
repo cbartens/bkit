@@ -572,7 +572,9 @@ describe("#489 — install and upgrade leave the consumer's own files alone", ()
 
     const templates = templatePaths();
     expect(templates.length).toBeGreaterThan(0);
-    expect(templates.filter((rel) => fs.existsSync(path.join(tmpDir, rel)))).toEqual([]);
+    expect(templates.filter((rel) => fs.existsSync(path.join(tmpDir, rel)))).toEqual([
+      path.join("docs", "areas.md"),
+    ]);
     const copies = path.join(tmpDir, ".bkit", "templates");
     expect(listFilesRecursive(copies).length).toBe(templates.length);
   });
@@ -695,6 +697,7 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
       .filter(Boolean)
       .map((rel) => path.normalize(rel))
       .filter((rel) => !rel.startsWith(path.join(".bkit", "templates") + path.sep))
+      .filter((rel) => rel !== path.join("docs", "areas.md"))
       .filter((rel) => !isJson(fs.readFileSync(path.join(tmpDir, rel), "utf-8")))
       .sort();
   }
@@ -3682,5 +3685,559 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
     expect(runClaudeGuardrailsHook(claudeGuardrailsPath, "env -u FOO git reset --hard")).toBe(
       "ask",
     );
+  });
+});
+
+describe("#1079 — tracker adoption offer across connected and disconnected install/upgrade", () => {
+  const bkitInstallPath = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../cli.ts",
+  );
+  const ADOPTION_SENTENCE =
+    'Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
+
+  function normalizeQuotes(text: string): string {
+    return text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+  }
+
+  function makeGhSpy(): { env: NodeJS.ProcessEnv; calls: () => string[] } {
+    const binDir = path.join(tmpDir, ".test-bin");
+    const logFile = path.join(binDir, "gh-calls.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, "gh"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return {
+      env: {
+        ...process.env,
+        NODE_NO_WARNINGS: "1",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      },
+      calls: () => {
+        if (!fs.existsSync(logFile)) return [];
+        const raw = fs.readFileSync(logFile, "utf-8").split("\n");
+        const out: string[] = [];
+        for (const c of raw) {
+          if (c && c !== "api repos/{owner}/{repo}/branches/main/protection") out.push(c);
+        }
+        return out;
+      },
+    };
+  }
+
+  function runCliWithEnv(args: string[], env: NodeJS.ProcessEnv) {
+    return spawnSync(requireTsx(), [bkitInstallPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+  }
+
+  it("connected install and upgrade offer the exact tracker adoption sentence", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const localForm = "# consumer-customised change form\nname: Custom change\n";
+    fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml"),
+      localForm,
+      "utf-8",
+    );
+    const spy = makeGhSpy();
+
+    const install = runCliWithEnv(["install", "--claude", "--tracker=github"], spy.env);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(install))).toContain(ADOPTION_SENTENCE);
+
+    const rulesPath = path.join(tmpDir, ".agents", "rules.md");
+    const rulesAfterInstall = fs.readFileSync(rulesPath, "utf-8");
+    const customTail =
+      "\n\n## Project Rules\n\n### Universal Rules\n\n#### Workflows & Process\n\nKeep our custom local workflow note.\n";
+    const endMarker = "<!-- bkit:end -->";
+    const endIdx = rulesAfterInstall.lastIndexOf(endMarker);
+    fs.writeFileSync(
+      rulesPath,
+      rulesAfterInstall.slice(0, endIdx + endMarker.length) + customTail,
+      "utf-8",
+    );
+
+    const upgrade = runCliWithEnv(["upgrade", "--auto-apply"], spy.env);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(upgrade))).toContain(ADOPTION_SENTENCE);
+
+    const rulesAfterUpgrade = fs.readFileSync(rulesPath, "utf-8");
+    expect(
+      rulesAfterUpgrade.slice(rulesAfterUpgrade.lastIndexOf(endMarker) + endMarker.length),
+    ).toBe(customTail);
+    expect(
+      fs.readFileSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml"), "utf-8"),
+    ).toBe(localForm);
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-task.yml"))).toBe(
+      false,
+    );
+    expect(spy.calls()).toEqual([]);
+  });
+
+  it("disconnected install and upgrade expose the self-contained guide without tracker setup calls", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const spy = makeGhSpy();
+
+    const install = runCliWithEnv(["install", "--claude"], spy.env);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(install))).not.toContain(ADOPTION_SENTENCE);
+
+    const trackersAfterInstall = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "trackers.md"),
+      "utf-8",
+    );
+    expect(trackersAfterInstall).toContain("Set up the tracker");
+    expect(trackersAfterInstall).toContain("How to organise work in the tracker");
+    expect(trackersAfterInstall).toContain("Before changing the tracker");
+    expect(trackersAfterInstall).toContain("## Issue hierarchy at a glance");
+
+    const upgrade = runCliWithEnv(["upgrade", "--auto-apply"], spy.env);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(upgrade))).not.toContain(ADOPTION_SENTENCE);
+
+    const trackersAfterUpgrade = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "trackers.md"),
+      "utf-8",
+    );
+    expect(trackersAfterUpgrade).toContain("Set up the tracker");
+    expect(trackersAfterUpgrade).toContain("How to organise work in the tracker");
+    expect(spy.calls()).toEqual([]);
+  });
+});
+
+describe("#1079 — area map migration and preservation across install and upgrade", () => {
+  const bkitCliEntry = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../cli.ts",
+  );
+
+  function makeIsolatedConsumer(prefix: string): {
+    dir: string;
+    env: NodeJS.ProcessEnv;
+    ghCalls: () => string[];
+  } {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+    fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const binDir = path.join(dir, ".test-bin");
+    const logFile = path.join(binDir, "gh-calls.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, "gh"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return {
+      dir,
+      env: {
+        ...process.env,
+        NODE_NO_WARNINGS: "1",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      },
+      ghCalls: () => {
+        if (!fs.existsSync(logFile)) return [];
+        const lines = fs.readFileSync(logFile, "utf-8").split("\n");
+        return lines.filter(
+          (line) => line !== "" && line !== "api repos/{owner}/{repo}/branches/main/protection",
+        );
+      },
+    };
+  }
+
+  function runConsumerCli(dir: string, env: NodeJS.ProcessEnv, args: string[]) {
+    return spawnSync(requireTsx(), [bkitCliEntry, ...args], {
+      cwd: dir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+  }
+
+  function writeConsumerFile(dir: string, rel: string, content: string): void {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, "utf-8");
+  }
+
+  function countOccurrences(text: string, needle: string): number {
+    return needle === "" ? 0 : text.split(needle).length - 1;
+  }
+
+  function snapshotRepoBytes(dir: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const walk = (sub: string): void => {
+      for (const ent of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
+        if (ent.name === ".git" || ent.name === ".test-bin") continue;
+        const rel = sub === "" ? ent.name : `${sub}/${ent.name}`;
+        // Gitignored cloud setup doc increments `# cache-bust` on every upgrade by design (#2515).
+        if (rel === ".claude/bkit-cloud.md") continue;
+        if (ent.isDirectory()) walk(rel);
+        else if (ent.isFile()) out[rel] = fs.readFileSync(path.join(dir, rel), "utf-8");
+      }
+    };
+    walk("");
+    return out;
+  }
+
+  function runAllFourShapes() {
+    const oldConsumer = makeIsolatedConsumer("bkit-map-old-");
+    const newConsumer = makeIsolatedConsumer("bkit-map-new-");
+    const bothConsumer = makeIsolatedConsumer("bkit-map-both-");
+    const freshConsumer = makeIsolatedConsumer("bkit-map-fresh-");
+    try {
+      writeConsumerFile(
+        oldConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nOld-only responsibility map.\n\n## Identity\n\nAuth boundary.\n",
+      );
+      writeConsumerFile(
+        oldConsumer.dir,
+        "docs/architecture.md",
+        "# Architecture\n\nSee [identity](components.md#identity).\n",
+      );
+      const oldInstall = runConsumerCli(oldConsumer.dir, oldConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const oldUpgrade = runConsumerCli(oldConsumer.dir, oldConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      const customNewMap =
+        "# Areas\n\n## Repository purpose\n\nCustom new-only area map.\n\n## Billing\n\nLedger.\n";
+      writeConsumerFile(newConsumer.dir, "docs/areas.md", customNewMap);
+      const newInstall = runConsumerCli(newConsumer.dir, newConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const newUpgrade = runConsumerCli(newConsumer.dir, newConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      writeConsumerFile(
+        bothConsumer.dir,
+        "docs/areas.md",
+        "# Areas\n\n## Repository purpose\n\nShared purpose.\n\n## Identity\n\nAuth boundary.\n",
+      );
+      writeConsumerFile(
+        bothConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nShared purpose.\n\n## Billing\n\nInvoices boundary.\n",
+      );
+      const bothInstall = runConsumerCli(bothConsumer.dir, bothConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const bothUpgrade = runConsumerCli(bothConsumer.dir, bothConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      const freshInstall = runConsumerCli(freshConsumer.dir, freshConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+
+      return {
+        oldStatus: [oldInstall.status, oldUpgrade.status],
+        oldAreas: fs.existsSync(path.join(oldConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(oldConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        oldLegacyExists: fs.existsSync(path.join(oldConsumer.dir, "docs/components.md")),
+        oldArch: fs.readFileSync(path.join(oldConsumer.dir, "docs/architecture.md"), "utf-8"),
+        oldIndex: fs.readFileSync(path.join(oldConsumer.dir, ".agents/docs.md"), "utf-8"),
+        customNewMap,
+        newStatus: [newInstall.status, newUpgrade.status],
+        newAreas: fs.readFileSync(path.join(newConsumer.dir, "docs/areas.md"), "utf-8"),
+        newIndex: fs.readFileSync(path.join(newConsumer.dir, ".agents/docs.md"), "utf-8"),
+        bothStatus: [bothInstall.status, bothUpgrade.status],
+        bothAreas: fs.readFileSync(path.join(bothConsumer.dir, "docs/areas.md"), "utf-8"),
+        bothLegacyExists: fs.existsSync(path.join(bothConsumer.dir, "docs/components.md")),
+        freshStatus: freshInstall.status,
+        freshAreasExists: fs.existsSync(path.join(freshConsumer.dir, "docs/areas.md")),
+        freshAreas: fs.existsSync(path.join(freshConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(freshConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        freshIndex: fs.readFileSync(path.join(freshConsumer.dir, ".agents/docs.md"), "utf-8"),
+      };
+    } finally {
+      fs.rmSync(oldConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(newConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(bothConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(freshConsumer.dir, { recursive: true, force: true });
+    }
+  }
+
+  it("install and upgrade converge old new both and fresh map shapes", () => {
+    const res = runAllFourShapes();
+    expect(res.oldStatus).toEqual([0, 0]);
+    expect(res.oldLegacyExists).toBe(false);
+    expect(res.oldAreas).toContain("Old-only responsibility map.");
+    expect(res.oldAreas).toContain("Auth boundary.");
+    expect(res.oldArch).toContain("areas.md#identity");
+    expect(res.oldArch).not.toContain("components.md");
+    expect(countOccurrences(res.oldIndex, "| `docs/areas.md` |")).toBe(1);
+    expect(res.oldIndex).not.toContain("docs/components.md");
+
+    expect(res.newStatus).toEqual([0, 0]);
+    expect(res.newAreas).toBe(res.customNewMap);
+    expect(countOccurrences(res.newIndex, "| `docs/areas.md` |")).toBe(1);
+
+    expect(res.bothStatus).toEqual([0, 0]);
+    expect(res.bothLegacyExists).toBe(false);
+    expect(res.bothAreas).toContain("Auth boundary.");
+    expect(res.bothAreas).toContain("Invoices boundary.");
+
+    expect(res.freshStatus).toBe(0);
+    expect(res.freshAreasExists).toBe(true);
+    expect(res.freshAreas).toContain("# Areas");
+    expect(res.freshAreas).toContain("## Repository purpose");
+    expect(countOccurrences(res.freshIndex, "| `docs/areas.md` |")).toBe(1);
+  });
+
+  function runTrackerNoneAndDeclinedScenarios() {
+    const noneConsumer = makeIsolatedConsumer("bkit-map-tracker-none-");
+    const declinedConsumer = makeIsolatedConsumer("bkit-map-declined-");
+    try {
+      writeConsumerFile(
+        noneConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nNo-tracker responsibility map.\n",
+      );
+      const noneInstall = runConsumerCli(noneConsumer.dir, noneConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const noneUpgrade = runConsumerCli(noneConsumer.dir, noneConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      writeConsumerFile(
+        declinedConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nConnected consumer declining tracker adoption.\n",
+      );
+      const declinedInstall = runConsumerCli(declinedConsumer.dir, declinedConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=github",
+      ]);
+      const declinedUpgrade = runConsumerCli(declinedConsumer.dir, declinedConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+      const rulesText = fs.readFileSync(
+        path.join(declinedConsumer.dir, ".agents/rules.md"),
+        "utf-8",
+      );
+      const rulesTail = rulesText.slice(rulesText.lastIndexOf("<!-- bkit:end -->"));
+
+      return {
+        noneStatus: [noneInstall.status, noneUpgrade.status],
+        noneAreas: fs.existsSync(path.join(noneConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(noneConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        noneOldExists: fs.existsSync(path.join(noneConsumer.dir, "docs/components.md")),
+        noneCalls: noneConsumer.ghCalls(),
+        declinedStatus: [declinedInstall.status, declinedUpgrade.status],
+        declinedAreas: fs.existsSync(path.join(declinedConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(declinedConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        declinedOldExists: fs.existsSync(path.join(declinedConsumer.dir, "docs/components.md")),
+        declinedRulesTail: rulesTail,
+        declinedCalls: declinedConsumer.ghCalls(),
+      };
+    } finally {
+      fs.rmSync(noneConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(declinedConsumer.dir, { recursive: true, force: true });
+    }
+  }
+
+  it("area migration runs with no tracker and with adoption declined", () => {
+    const res = runTrackerNoneAndDeclinedScenarios();
+    expect(res.noneStatus).toEqual([0, 0]);
+    expect(res.noneOldExists).toBe(false);
+    expect(res.noneAreas).toContain("No-tracker responsibility map.");
+    expect(res.noneCalls).toEqual([]);
+
+    expect(res.declinedStatus).toEqual([0, 0]);
+    expect(res.declinedOldExists).toBe(false);
+    expect(res.declinedAreas).toContain("Connected consumer declining tracker adoption.");
+    expect(res.declinedRulesTail).not.toContain("How to organise work in the tracker");
+    expect(res.declinedCalls).toEqual([]);
+  });
+
+  it("customised local guides forms and project rules survive upgrade", () => {
+    const consumer = makeIsolatedConsumer("bkit-custom-survive-");
+    try {
+      const install = runConsumerCli(consumer.dir, consumer.env, [
+        "install",
+        "--claude",
+        "--tracker=github",
+      ]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const rulesPath = path.join(consumer.dir, ".agents/rules.md");
+      const rulesBefore = fs.readFileSync(rulesPath, "utf-8");
+      const endMarker = "<!-- bkit:end -->";
+      const customRulesTail =
+        "\n\n## Project Rules\n\n### Universal Rules\n\n#### Workflows & Process\n\n" +
+        "Before creating, moving, prioritising or closing a tracker issue, apply [#42 — How to organise work in the tracker](https://github.com/acme/consumer/issues/42).\n" +
+        "- Keep custom release sign-off rule.\n";
+      fs.writeFileSync(
+        rulesPath,
+        rulesBefore.slice(0, rulesBefore.lastIndexOf(endMarker) + endMarker.length) +
+          customRulesTail,
+        "utf-8",
+      );
+
+      const customLegacyChangeForm = "# local change form\nname: Custom legacy change\n";
+      const customFeatureForm = "# local feature form\nname: Custom adopted feature\n";
+      writeConsumerFile(
+        consumer.dir,
+        ".github/ISSUE_TEMPLATE/bkit-change.yml",
+        customLegacyChangeForm,
+      );
+      writeConsumerFile(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-feature.yml", customFeatureForm);
+
+      const customAreaMap =
+        "# Areas\n\n## Repository purpose\n\nConsumer-authored area boundaries and evidence.\n";
+      writeConsumerFile(consumer.dir, "docs/areas.md", customAreaMap);
+
+      const docsIndexPath = path.join(consumer.dir, ".agents/docs.md");
+      const docsIndexBefore = fs.readFileSync(docsIndexPath, "utf-8");
+      const docsTableHead =
+        "\n\n## Project Documents\n\n| Doc | Design | Plan | Build | Debug | Ship | Scope |\n" +
+        "| --- | --- | --- | --- | --- | --- | --- |\n" +
+        "| `docs/runbook.md` | ○ | ○ | ○ | ○ | ○ | Local operator runbook. |\n";
+      fs.writeFileSync(
+        docsIndexPath,
+        docsIndexBefore.slice(0, docsIndexBefore.lastIndexOf(endMarker) + endMarker.length) +
+          docsTableHead,
+        "utf-8",
+      );
+      writeConsumerFile(consumer.dir, "docs/runbook.md", "# Runbook\n\nOps steps.\n");
+
+      const trackersPath = path.join(consumer.dir, ".bkit/trackers.md");
+      const staleTrackers = fs
+        .readFileSync(trackersPath, "utf-8")
+        .replace("## Issue hierarchy at a glance", "## Legacy hierarchy heading");
+      fs.writeFileSync(trackersPath, staleTrackers, "utf-8");
+      const versionPath = path.join(consumer.dir, ".bkit/version");
+      const ver = readBkitVersion(versionPath)!;
+      ver.canonicalHashes[".bkit/trackers.md"] = sha256(staleTrackers);
+      writeBkitVersion(versionPath, ver);
+
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/.github/ISSUE_TEMPLATE/bkit-change.yml",
+        "name: Old shipped change starter\n",
+      );
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/docs/areas.md",
+        "> Starter document.\n\n# Areas\n\nOld starter bytes.\n",
+      );
+
+      const upgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      const out = combinedOutput(upgrade);
+      expect(upgrade.status, out).toBe(0);
+      expect(consumer.ghCalls()).toEqual([]);
+
+      const rulesAfter = fs.readFileSync(rulesPath, "utf-8");
+      expect(rulesAfter.slice(rulesAfter.lastIndexOf(endMarker) + endMarker.length)).toBe(
+        customRulesTail,
+      );
+      expect(
+        fs.readFileSync(path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-change.yml"), "utf-8"),
+      ).toBe(customLegacyChangeForm);
+      expect(
+        fs.readFileSync(
+          path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-feature.yml"),
+          "utf-8",
+        ),
+      ).toBe(customFeatureForm);
+      expect(fs.existsSync(path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-task.yml"))).toBe(
+        false,
+      );
+      expect(fs.readFileSync(path.join(consumer.dir, "docs/areas.md"), "utf-8")).toBe(
+        customAreaMap,
+      );
+
+      const docsIndexAfter = fs.readFileSync(docsIndexPath, "utf-8");
+      expect(docsIndexAfter).toContain("`docs/runbook.md`");
+      expect(countOccurrences(docsIndexAfter, "| `docs/areas.md` |")).toBe(1);
+
+      expect(out).toContain("How to organise work in the tracker");
+      expect(out).toContain("bkit-task.yml");
+      expect(out).toContain("adopted at docs/areas.md, review your copy");
+    } finally {
+      fs.rmSync(consumer.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolved migration repeats with identical repository bytes", () => {
+    const consumer = makeIsolatedConsumer("bkit-repeat-bytes-");
+    try {
+      writeConsumerFile(
+        consumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nIdempotent migration check.\n",
+      );
+      writeConsumerFile(
+        consumer.dir,
+        "docs/architecture.md",
+        "# Architecture\n\nResponsibilities live in [map](components.md).\n",
+      );
+      const install = runConsumerCli(consumer.dir, consumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const firstUpgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      expect(firstUpgrade.status, combinedOutput(firstUpgrade)).toBe(0);
+      expect(fs.existsSync(path.join(consumer.dir, "docs/areas.md"))).toBe(true);
+      expect(fs.existsSync(path.join(consumer.dir, "docs/components.md"))).toBe(false);
+
+      const beforeRepeat = snapshotRepoBytes(consumer.dir);
+      const repeatUpgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      expect(repeatUpgrade.status, combinedOutput(repeatUpgrade)).toBe(0);
+      expect(snapshotRepoBytes(consumer.dir)).toEqual(beforeRepeat);
+    } finally {
+      fs.rmSync(consumer.dir, { recursive: true, force: true });
+    }
   });
 });

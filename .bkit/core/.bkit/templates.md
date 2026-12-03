@@ -31,9 +31,9 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Cloud-agent workflow + SessionStart hook | CI result starts a cloud agent: ship on green, debug on red; hook installs the cloud toolchain. | Every next step needs a local session. |
 | Context-fetch blocks | `/bkit-debug` reads real CI logs, runtime errors and web results. | Debug guesses from code; real errors stay hidden. |
 | Secrets sync | One local file → every secret store; proves copies match without printing values. | Hand-copied secrets drift: "works for me, broken in production". |
-| Issue forms | Three forms (idea, well-defined change, bug) asking for what design, plan / build and debug read first. | Issues arrive as a title and a line; agents guess at scope, "done" and repro steps. |
+| Issue forms | Three forms (Feature, Task, Bug) asking for what design, plan / build and debug read first. | Issues arrive as a title and a line; agents guess at scope, "done" and repro steps. |
 | graphify | Code map (`docs/capabilities.md`) agents check before building something again. | Agents rediscover structure each run; ripple effects missed. |
-| Component map | Purpose-based overview of the repository's responsibilities and main journeys. | Readers have to infer what the system does from implementation details. |
+| Area map | Purpose-based overview of the repository's areas, responsibilities and main journeys. | Readers have to infer what the system does from implementation details. |
 | Dependabot / Renovate | Small grouped update PRs; pinned Actions; security fixes skip the queue. | Updates pile into one large risky upgrade. |
 | Trivy | Fails CI on a known-vulnerable package in any language, a risky container or cluster setting, or a committed secret; a daily run catches advisories with no fix yet. | A vulnerable package or leaked key merges unnoticed; an advisory with no fixed release never shows up anywhere. |
 | Prettier tables | One edited cell = one changed row in the diff. | A one-word table edit diffs as the whole table. |
@@ -69,7 +69,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`; wire per host from `scripts/serena/bkit-serena.{mcp.json,codex.toml,opencode.json,antigravity.json}` or `agy mcp add` (§ Serena) | `project.yml` (plus `scripts/serena/` when referenced from `.mcp.json`) |
 | Issue forms | `.bkit/templates/.github/ISSUE_TEMPLATE/` | `.github/ISSUE_TEMPLATE/` | the forms you use |
 | graphify | `.bkit/templates/scripts/graphify/`, `.bkit/templates/.graphifyignore`, `.bkit/templates/docs/capabilities.md` | same paths at the repo root | `docs/capabilities.md` |
-| Component map | `.bkit/templates/docs/components.md` | `docs/components.md` | the populated document |
+| Area map | `.bkit/templates/docs/areas.md` | `docs/areas.md` | the populated document |
 | Secrets sync | `.bkit/templates/scripts/secrets/` | `scripts/secrets/` | both files; never `bkit-secrets-state.json` |
 | Prettier tables | `.bkit/templates/scripts/prettier/bkit-insert-ignore.mjs` | `scripts/prettier/` | that file |
 | tmp/ prune | `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs` | `scripts/cleanup/` | that file |
@@ -652,29 +652,30 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 
 ## Issue forms — `.github/ISSUE_TEMPLATE/`
 
-Issues are the first input every workflow reads. Each way work starts has one form, and each form's intro names its next command. The section names, syntax and machine-read lines are in `.bkit/trackers.md` § Issue shapes. These forms serve the GitHub tracker alone, because Linear and Jira have their own templates. Reference: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms.
+Issues are the first input every workflow reads. Three shipped starters expose **Feature**, **Task** and **Bug** chooser entries with native GitHub `type` values, matching lowercase role labels (`feature`, `task`, `bug`) and an opening link placeholder for the project's local `How to organise work in the tracker` guide before the first input. The section names, syntax and machine-read lines are in `.bkit/trackers.md` § Issue shapes. Linear and Jira teams follow the same headings, evidence prompts and machine-read lines while mapping metadata to native fields (`.bkit/trackers.md` § Set up the tracker). Reference: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms.
 
 <!-- prettier-ignore -->
-| Form | Use when | Next step | Asks for |
-| --- | --- | --- | --- |
-| `bkit-idea.yml` | How it should work is still open | `/bkit-design #N` | problem, outcome, success criteria, constraints and non-goals, decisions already made, open questions |
-| `bkit-change.yml` | What to build and "done" are known (after settling any 1-3 bounded questions upfront) | `/bkit-build #N` (default for settled single-PR work), or `/bkit-plan #N` when a planning trigger applies (`.bkit/workflows.md` § When to Run) | the plan in short: narrative, success criteria, edge cases, test matrix, tasks with `DONE WHEN` + `TEST FIRST` as task group and task blocks showing every plan task field (`CREATE` / `READ` / `UPDATE` / `DELETE`, `DEPENDS ON`, `DONE WHEN`, `TEST FIRST`, `TEST EXCEPTION`), breaking changes and names, out of scope |
-| `bkit-bug.yml` | Something does not work | a test or CI run already fails → `/bkit-debug #N`; nothing fails yet → `/bkit-debug #N [repro]` | failing test or CI run, what happened, what should, repro steps, how often, affected area, where and when, evidence |
+| Form | Chooser, `type` & `labels` | Use when | Next step | Asks for |
+| --- | --- | --- | --- | --- |
+| `bkit-feature.yml` | **Feature** · `type: Feature` · `["feature"]` | Framing an observable user outcome; a settled or plan-ready Feature can also use the change headings from `bkit-task.yml` while keeping `type: Feature` and `feature` | `/bkit-design #N` when open-ended exploration or a multi-PR split needing `Suggested Plans` remains; `/bkit-build #N` (default for settled single-PR work of `<= 10` tasks) after settling 1-3 bounded questions upfront; `/bkit-plan #N` when a planning trigger applies | problem, outcome, success criteria, constraints and non-goals, decisions already made, open questions |
+| `bkit-task.yml` | **Task** · `type: Task` · `["task"]` | What to build and "done" are known (after settling any 1-3 bounded questions or obvious defaults upfront) | `/bkit-build #N` (default for settled single-PR work, including the `<= 10`-task tie-breaker), or `/bkit-plan #N` when reserved planning triggers apply: multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run) | the plan in short: narrative, success criteria, edge cases, test matrix, tasks packed into the fewest groups within `bkit.workflows.tasks` caps (`maxPerGroup` default 5, `maxTestsPerGroup` default 25, `maxTestsPerTask` default 10, `maxTestFilesPerTask` default 3) without splitting off a 0-test docs or rebuild tail group when the preceding group has room (`CREATE` / `READ` / `UPDATE` / `DELETE`, `DEPENDS ON`, `DONE WHEN`, `TEST FIRST`, `TEST EXCEPTION`), breaking changes and names, out of scope |
+| `bkit-bug.yml` | **Bug** · `type: Bug` · `["bug"]` | Something does not work | a test or CI run already fails → `/bkit-debug #N`; nothing fails yet → `/bkit-debug #N [repro]` (`[soak]` if intermittent) | failing test or CI run (`none yet` if needed), what happened, what should happen, repro steps, how often, affected area, where and when, evidence |
 
-- Every form ends with References. The change form shows the lines workflows read: `**Parent design:**` and `**Audit reports:**` (plan), and the blocked-by block (build). Other references are not fetched. Write exact paths, ledger `key`s and `#N — title`.
-- A change issue is the plan's source when no design or audit report exists. Its narrative, success criteria, edge cases, test rows and tasks carry over verbatim.
+- Every form opens with `Filing guide: [How to organise work in the tracker](<guide URL>).` before the first input. Replace `<guide URL>` (and add the issue key) once the project adopts its local tracker guide, or delete the line if the project does not adopt one.
+- Every form ends with References. `bkit-task.yml` shows the lines workflows read: `**Parent design:**` and `**Audit reports:**` (plan), and the blocked-by block (build). Other references are not fetched. Write exact paths, ledger `key`s and `#N — title`.
+- A change-shape issue (`bkit-task.yml`, or a settled `Feature` written with change headings) is the plan's source when no design or audit report exists. Its narrative, success criteria, edge cases, test rows and tasks carry over verbatim.
   - `/bkit-build` with no plan first writes `{FID}-plan.md` from them (`@bkit-build-plan-convert`). Then it builds the tasks, and checks that each `TEST FIRST` test failed before its code.
   - An existing `{FID}-plan.md` wins, and the issue text is not read.
   - Nothing ticks the boxes.
 - Debug commits to the branch it runs on, so start it on the branch the fix lands on.
-- Copy the folder and commit it on the default branch, because GitHub reads forms from there only. Blank issues stay enabled.
-- `labels:` applies `enhancement` / `bug` only when the repo has them. Missing labels are skipped, never created.
-- Never add `bkit:*` labels, because workflows own them.
-- **If** the repo has existing forms → copy only the `bkit-*` files you want. The names never collide.
+- Copy `.bkit/templates/.github/ISSUE_TEMPLATE/` to `.github/ISSUE_TEMPLATE/` and land it on the default branch, because GitHub's **Issues → New issue** chooser loads forms from the default branch only. Until the three forms reach the default branch, file a plain blank issue or API issue with the literal `###` headings and set `type` and `labels` explicitly. Blank issues stay enabled.
+- Check that the `Feature`, `Task` and `Bug` issue types and `feature`, `task` and `bug` labels exist in the organisation or repository; GitHub skips a missing label instead of creating it. Never add `bkit:*` labels in a form, because workflows own them.
+- **Migrating existing forms.** `bkit upgrade` refreshes `.bkit/templates/.github/ISSUE_TEMPLATE/` and reports added `bkit-feature.yml` / `bkit-task.yml` and removed `bkit-idea.yml` / `bkit-change.yml` without touching `.github/ISSUE_TEMPLATE/`. Each team chooses when to migrate, including unchanged copies: carry any customised fields into `bkit-feature.yml` and `bkit-task.yml`, replace `[How to organise work in the tracker](<guide URL>)` when adopted, delete superseded `.github/ISSUE_TEMPLATE/bkit-idea.yml` and `bkit-change.yml` so duplicate chooser entries do not remain, and verify after merge to the default branch that **Issues → New issue** lists **Feature**, **Task** and **Bug** once each and saves the expected native `type` and role label.
+- **If** the repo has other forms → copy only the `bkit-*` files you want. The names never collide.
 
 ## Project documents — starters and the index
 
-Twelve project docs ship as starters in `.bkit/templates/docs/`: architecture, technology, security, data-schema, testing, deployments, observability, design, noise and setup, plus components (§ Component map — purpose and responsibilities) and capabilities (§ graphify — map). Copy a starter to `docs/{topic}.md` and add a matching row to `.agents/docs.md` `## Project Documents` in the same change; install and upgrade refresh only the starter, never your copy. A doc you keep under another name takes a row whose Scope says `Equivalent to docs/{topic}.md`, and install then adds no second row. A prompt that reads one of these docs applies it only when the doc is present and warns when it is not. Fill the starters in the order of § Project docs — adoption order.
+Twelve project docs ship as starters in `.bkit/templates/docs/`: architecture, technology, security, data-schema, testing, deployments, observability, design, noise and setup, plus areas (§ Area map — purpose and responsibilities) and capabilities (§ graphify — map). `bkit install` and `bkit upgrade` create or migrate `docs/areas.md` and register its row in `.agents/docs.md` `## Project Documents` while preserving authored content. For the other starters, copy a starter to `docs/{topic}.md` and add a matching row to `.agents/docs.md` `## Project Documents` in the same change; install and upgrade refresh only the starter, never your copy. A doc you keep under another name takes a row whose Scope says `Equivalent to docs/{topic}.md`, and install then adds no second row. A prompt that reads one of these docs applies it only when the doc is present and warns when it is not. Fill the starters in the order of § Project docs — adoption order.
 
 ## Project docs — adoption order
 
@@ -684,9 +685,9 @@ Fill the project docs in waves, because each doc reads facts the earlier ones re
 | Wave | Doc | Fill these first |
 | --- | --- | --- |
 | 1 | `docs/idea.md` | — |
-| 2 | `docs/components.md` | `docs/idea.md` |
-| 3 | `docs/technology.md` | `docs/components.md` |
-| 3 | `docs/design.md` | `docs/components.md` |
+| 2 | `docs/areas.md` | `docs/idea.md` |
+| 3 | `docs/technology.md` | `docs/areas.md` |
+| 3 | `docs/design.md` | `docs/areas.md` |
 | 4 | `docs/architecture.md` | `docs/technology.md` |
 | 4 | `docs/setup.md` | `docs/technology.md` |
 | 5 | `docs/security.md` | `docs/architecture.md` |
@@ -701,9 +702,9 @@ A solid arrow means the first doc must exist before the second is started. A dot
 
 ```mermaid
 flowchart LR
-    IDEA["idea.md"] --> COMP["components"]
-    COMP --> TECH["technology"]
-    COMP --> DES["design"]
+    IDEA["idea.md"] --> AREAS["areas"]
+    AREAS --> TECH["technology"]
+    AREAS --> DES["design"]
     TECH -.-> DES
     TECH --> ARCH["architecture"]
     TECH --> SET["setup"]
@@ -733,7 +734,7 @@ The dotted arrows:
 - **data-schema → deployments:** the migrations-at-deploy-time section waits for the schema.
 - **data-schema → security:** the "Where stored" column of the PII table in `docs/security.md` is finished against `docs/data-schema.md`.
 
-`docs/idea.md` is the owner's free-form notes. It has no template, is not indexed in `.agents/docs.md`, and stays after `docs/components.md` exists. The components starter reads these facts from it:
+`docs/idea.md` is the owner's free-form notes. It has no template, is not indexed in `.agents/docs.md`, and stays after `docs/areas.md` exists. The areas starter reads these facts from it:
 
 - Who the users are, the problem they have and the result they get.
 - The platforms the app runs on.
@@ -742,13 +743,13 @@ The dotted arrows:
 - The scale the app must handle.
 - The hard external requirements, such as a law, a contract or a partner's interface.
 
-**If** `docs/idea.md` is absent → the components starter takes the same facts from the README, an approved specification or the owner's answers.
+**If** `docs/idea.md` is absent → the areas starter takes the same facts from the README, an approved specification or the owner's answers.
 
-## Component map — purpose and responsibilities
+## Area map — purpose and responsibilities
 
-Follow the removable population guide in `.bkit/templates/docs/components.md` to create `docs/components.md`. It covers evidence gathering for existing and planned repositories, component selection, example rows, document registration and completion checks.
+Follow the removable population guide in `.bkit/templates/docs/areas.md` to fill in `docs/areas.md`. It covers evidence gathering for existing and planned repositories, area selection and neighbouring handoffs, optional tracker links, example rows, document registration and completion checks.
 
-The project owns the populated document. Installation and upgrades refresh the template source without overwriting the adopted copy. Neither graphify nor Floorplan is required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
+The project owns the populated document. Installation and upgrades establish `docs/areas.md` (migrating a legacy responsibility map when present or creating the starter on a fresh project) and refresh `.bkit/templates/docs/areas.md` without overwriting the adopted copy. Neither graphify nor Floorplan is required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
 
 ## graphify — map
 

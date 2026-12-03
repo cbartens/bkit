@@ -20,11 +20,13 @@ import {
 } from "../managed-block.js";
 import type { TokenMap } from "../placeholders.js";
 import {
+  formatTrackerAdoptionOffer,
   listFilesRecursive,
   warnMissingLintStagedConfig,
   syncTemplateCopies,
 } from "../template-copies.js";
 import { PAYLOAD_LINK_RELPATHS, syncPayloadLinks } from "../payload-links.js";
+import { syncAreaMap } from "../project-docs.js";
 import { writeNetworkAllowlist } from "../network-allowlist.js";
 import { migrateContextCiWorkflow } from "../context-ci-workflow.js";
 import { migrateTemplateNotes } from "../template-notes.js";
@@ -2029,6 +2031,9 @@ export function runCoreModule(ctx: ModuleContext): void {
   // consumer's `.bkit/` so they are readable in-repo. Force-overwrite (Tier 1).
   console.log(`${logPrefix} ${tag}Running bkit docs pass`);
   runBkitDocs(dryRun, ctx.tokens, ws, logPrefix);
+  if (!dryRun && ctx.issueTracker !== "none") {
+    console.log(formatTrackerAdoptionOffer(logPrefix));
+  }
 
   // 3b2. Template copies — the whole templates root into the consumer's
   // `.bkit/templates/` (never applied to the repo; no-op in dogfood).
@@ -2040,6 +2045,9 @@ export function runCoreModule(ctx: ModuleContext): void {
     }
   }
   warnMissingLintStagedConfig(cwd, logPrefix);
+  if (!dryRun) {
+    syncAreaMap(cwd, { dryRun: false });
+  }
 
   // 3b3. Payload view links — `.bkit/core` + `.bkit/shared` symlinks into the
   // installed package (browse-only, gitignored; no-op in dogfood). A real

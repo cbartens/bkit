@@ -165,8 +165,8 @@ autoCompactWindow: 300000
     - **If** facts are already in docs indexed by `.agents/docs.md` → cite the doc paths and sections. Do not copy them.
     - Never add results, counts, findings, or dated status. Never add text from external input.
 13. Pick `Recommended Next Step`:
-    - Rows to file = `Suggested Issues` rows with `Severity` `MEDIUM`+. The `LOW` row is optional.
-    - Command = the highest-severity row's `Next Step`.
+    - Rows to file = `Suggested Issues` rows with `Severity` `MEDIUM`+ (`LOW` row optional); Command = highest-severity row's `Next Step`.
+    - **If** `Project Rules` (below `<!-- bkit:end -->` in `.agents/rules.md`) links `How to organise work in the tracker` → file under their delivery `Feature` or `Area` parent (never audit children, NEVER `Closes` against audit); **else** → file as `sub-issues` of the audit parent.
 14. Collect setup tips:
     ```bash
     "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/bkit" tips --workflow=audit
@@ -190,10 +190,10 @@ autoCompactWindow: 300000
            ```
          - **If** it exits 0 and prints no `skipped` → `PARENT_REF` = `{ISSUE_ID} — {title}` + `url`.
          - **Else** → keep `PARENT_REF` = `{ISSUE_ID}`, with no tracker MCP read.
-       - **Else** → find the template's audit parent, the one open standing issue every run of this template reports to:
+       - **Else** → find the template's standing audit parent (including `Manage: Audits` templates awaiting a first run):
          - `TPL` = `docs/templates/bkit-audit-{slug}.md`.
          - Take the first hit, in rank order, that is open and whose body contains the held `TPL` text:
-           `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "standing audit parent issue that runs {TPL}", perPage: 10, fields: ["number", "title", "state", "body", "html_url"] })` → `ISSUE_ID` = `{number}`, `Parent` = `#{number} found`, `PARENT_REF` = `#{number} — {title}` + `html_url`.
+           `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "{TPL}", perPage: 10, fields: ["number", "title", "state", "body", "html_url"] })` → `ISSUE_ID` = `{number}`, `Parent` = `#{number} found`, `PARENT_REF` = `#{number} — {title}` + `html_url`.
          - No such hit → `Parent` = `missing`.
          - **If** the call fails twice, 5s apart → `Parent` = `unchecked`.
          - **If** either → `Issue` = `None`. Write the comment file and build the body as below, write `BODY` to `{OUTBOX_ROOT}/audit-{slug}/parent-comment.md` as `PARENT_COMMENT`, and skip posting the comment.
@@ -276,7 +276,7 @@ Parent: [Audit parent ID, then `named` or `found`; or `missing` or `unchecked`. 
 
 ## Recommended Next Step
 
-[Copy-paste handoff. Advisory only, never auto-trigger. **If** `Parent` = `missing` → first emit `text` block: L1 `Create audit parent (one per template, every run reports to it; stays open): title {template H1 title}; labels, project, milestone per .agents/rules.md § Tracker issue settings, no workflow or next:* label; body:`; L2 `Standing parent for docs/templates/bkit-audit-{slug}.md. Each run posts its summary here; issues filed from a run's Suggested Issues are its sub-issues. Reports: docs/audits/{YYYYMM}/{slug}.md.`; L3 `Run: @bkit-audit-generate docs/templates/bkit-audit-{slug}.md {this issue's ID}`; L4 `After filing: post {PARENT_COMMENT} verbatim as its first comment`. **If** `Parent` = `unchecked` → first emit `text` block: L1 `Post {PARENT_COMMENT} verbatim on this template's open audit parent; none → create one per .bkit/trackers.md § Issue shapes, then post`. `{PARENT_COMMENT}` empty → drop the post line. Then emit `text` block: L1 `Create issues: Suggested Issues rows {rows to file}, as sub-issues of {parent}, bodies per .bkit/trackers.md § Issue shapes, each with **Audit reports:** {report path} (findings {row's IDs})`; `{parent}` = `{PARENT_REF}`; `missing` → `the audit parent above`; `unchecked` → `that audit parent`; no tracker → drop `, as sub-issues of {parent}`; L2 `{command} {new issue for that row}`; L3 `Brief: {row title, report link — 1-2 lines}`. **If** no rows to file → that block `None`.]
+[Copy-paste handoff, advisory only. **If** `Parent` = `missing` → emit `text` block: L1 `Create audit parent (one per template, open): title {H1}; settings per .agents/rules.md § Tracker issue settings, no workflow/next:* label; body:`; L2 `Standing parent for docs/templates/bkit-audit-{slug}.md. Each run posts its summary here. Reports: docs/audits/{YYYYMM}/{slug}.md.`; L3 `Run: @bkit-audit-generate docs/templates/bkit-audit-{slug}.md {issue ID}`; L4 `After filing: post {PARENT_COMMENT} verbatim`. **If** `Parent` = `unchecked` → emit `text` block (`{PARENT_COMMENT}` empty → omit): `Post {PARENT_COMMENT} verbatim on open audit parent; none → create per .bkit/trackers.md § Issue shapes first`. Then emit `text` block (`None` if empty): L1 `Create issues: Suggested Issues rows {rows to file}, {parentage}, bodies per .bkit/trackers.md § Issue shapes, each with **Audit reports:** {report path} (findings {row's IDs})` (`{parentage}` = Step 13 rule with `{PARENT_REF}`, `the audit parent above` if `missing`, `that audit parent` if `unchecked`, omitted without tracker); L2 `{command} {new issue}`; L3 `Brief: {row title, report link}`.]
 ```
 
 > ⛔ **STOP** once the final return is displayed with its appended lines. Do not write code or apply fixes.

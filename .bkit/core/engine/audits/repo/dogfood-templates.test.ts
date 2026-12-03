@@ -42,21 +42,20 @@ type Entry =
 
 const identical: Entry = { status: "adopted", edits: [] };
 
-function localIssueForm(role: "Feature" | "Task" | "Bug", edits: Edit[] = []): Entry {
+function localIssueForm(
+  _role: "Feature" | "Task" | "Bug",
+  edits: Edit[] = [],
+  copyAs?: string,
+): Entry {
   return {
     status: "adopted",
+    ...(copyAs === undefined ? {} : { copyAs }),
     edits: [
       {
-        kind: "adapt",
-        what: "pair this repository's native delivery type and role label",
-        fill: `labels: ["${role === "Bug" ? "bug" : "enhancement"}"]`,
-        with: `type: ${role}\nlabels: ["${role.toLowerCase()}"]`,
-      },
-      {
-        kind: "adapt",
+        kind: "placeholder",
         what: "link the local filing guide before the first input",
-        fill: "      value: |\n",
-        with: "      value: |\n        Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).\n\n",
+        fill: "[How to organise work in the tracker](<guide URL>)",
+        with: "[#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080)",
       },
       ...edits,
     ],
@@ -293,21 +292,44 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   ".github/dependabot.yml": { status: "not-adopted", what: "this repo uses Renovate" },
-  ".github/ISSUE_TEMPLATE/bkit-idea.yml": localIssueForm("Feature", [
-    {
-      kind: "adapt",
-      what: "route to design when material questions remain",
-      fill: "Starts with a design.",
-      with: "Use design when material questions remain.",
-    },
-    {
-      kind: "adapt",
-      what: "make the design command conditional",
-      fill: "Next step: `/bkit-design #<issue number>`.",
-      with: "If material questions remain, run `/bkit-design #<issue number>`.",
-    },
-  ]),
-  ".github/ISSUE_TEMPLATE/bkit-change.yml": localIssueForm("Task"),
+  ".github/ISSUE_TEMPLATE/bkit-feature.yml": localIssueForm(
+    "Feature",
+    [
+      {
+        kind: "adapt",
+        what: "retain pre-release chooser name and description until approved form migration",
+        fill: "name: Feature\ndescription: One observable user outcome. Route by readiness to design, build or plan.",
+        with: "name: New idea or problem\ndescription: Something to build where how it should work is still open. Use design when material questions remain.",
+      },
+      {
+        kind: "adapt",
+        what: "retain pre-release design intro until approved form migration",
+        region: {
+          template: [
+            "        Choose the next command from what is still open:\n",
+            "  - type: textarea\n    id: problem\n",
+          ],
+          copy: [
+            "        If material questions remain, run `/bkit-design #<issue number>`.",
+            "  - type: textarea\n    id: problem\n",
+          ],
+        },
+      },
+    ],
+    ".github/ISSUE_TEMPLATE/bkit-idea.yml",
+  ),
+  ".github/ISSUE_TEMPLATE/bkit-task.yml": localIssueForm(
+    "Task",
+    [
+      {
+        kind: "adapt",
+        what: "retain pre-release chooser name until approved form migration",
+        fill: "name: Task",
+        with: "name: Well-defined change",
+      },
+    ],
+    ".github/ISSUE_TEMPLATE/bkit-change.yml",
+  ),
   ".github/ISSUE_TEMPLATE/bkit-bug.yml": localIssueForm("Bug"),
   ".husky/pre-commit": {
     status: "adopted",
@@ -675,13 +697,13 @@ const ADOPTED: Record<string, Entry> = {
       },
     ],
   },
-  "docs/components.md": {
+  "docs/areas.md": {
     status: "adopted",
     edits: [
       {
         kind: "adapt",
         what: "remove the template's copy instructions",
-        region: { template: ["> Starter document.", "# Components"], copy: ["", ""] },
+        region: { template: ["> Starter document.", "# Areas"], copy: ["", ""] },
       },
       {
         kind: "adapt",
@@ -976,7 +998,23 @@ describe("this repo adopts its own templates", () => {
   const templatesRoot = getTemplatesRoot();
 
   it("every template has an entry, and every entry is a template", () => {
-    expect(Object.keys(ADOPTED).sort()).toEqual(templatePaths());
+    const paths = templatePaths();
+    expect(paths).toContain(".github/ISSUE_TEMPLATE/bkit-feature.yml");
+    expect(paths).toContain(".github/ISSUE_TEMPLATE/bkit-task.yml");
+    expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-idea.yml");
+    expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-change.yml");
+    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-feature.yml"]).toMatchObject({
+      status: "adopted",
+      copyAs: ".github/ISSUE_TEMPLATE/bkit-idea.yml",
+    });
+    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-task.yml"]).toMatchObject({
+      status: "adopted",
+      copyAs: ".github/ISSUE_TEMPLATE/bkit-change.yml",
+    });
+    expect(paths).toContain("docs/areas.md");
+    expect(paths).not.toContain("docs/components.md");
+    expect(ADOPTED["docs/areas.md"]).toMatchObject({ status: "adopted" });
+    expect(Object.keys(ADOPTED).sort()).toEqual(paths);
   });
 
   const copyPathOf = (rel: string) => {

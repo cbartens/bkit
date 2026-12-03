@@ -61,7 +61,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
-import { syncProjectDocs } from "../../install/project-docs.js";
+import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
 import {
   CLAUDE_CLOUD_RELPATH,
   CODEX_CLOUD_RELPATH,
@@ -73,6 +73,8 @@ import {
   resolveClaudeDerivedAllows,
 } from "../../install/cloud-env.js";
 import {
+  detectEmbeddedGuideTemplateChanged,
+  formatTrackerAdoptionOffer,
   syncTemplateCopies,
   formatTemplateChanges,
   warnMissingLintStagedConfig,
@@ -792,14 +794,18 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     tokens,
   });
 
-  // Refresh the consumer's `.bkit/templates/` copies and name what changed. The
-  // list is computed before overwriting, so it is exactly the package's template
-  // diff. The copies carry no hash, so nothing here feeds `.bkit/version`.
+  // Refresh the consumer's `.bkit/templates/` copies and name what changed, plus any
+  // change to the embedded tracker guide template in `.bkit/trackers.md` before
+  // `renderManagedOutputs` replaces that managed doc below. The copies carry no hash,
+  // so nothing here feeds `.bkit/version`.
+  const embeddedGuideChanged = detectEmbeddedGuideTemplateChanged(process.cwd());
   const templateChanges = syncTemplateCopies(process.cwd(), {
     dryRun: upgradeFlags.dryRun,
     ws: { writes: [] },
   });
-  const templateReport = formatTemplateChanges(templateChanges, process.cwd());
+  const templateReport = formatTemplateChanges(templateChanges, process.cwd(), {
+    embeddedGuideChanged,
+  });
   if (templateReport) console.log(`${LOG_PREFIX} ${templateReport}`);
 
   // Payload view links — the same sync install runs (`.bkit/core` + `.bkit/shared`
@@ -1005,9 +1011,11 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     }
   }
 
-  // Project documents belong to the project: remove a legacy ownership wrapper and register each
-  // present document in `Project Documents` (a dry run only prints the preview). They carry no
-  // hash, so nothing here feeds `.bkit/version`.
+  // Project documents belong to the project: establish or reconcile the canonical `docs/areas.md`
+  // map, remove a legacy ownership wrapper on optional project docs and register present copies in
+  // `Project Documents` (a dry run only prints the preview). They carry no hash, so nothing here
+  // feeds `.bkit/version`.
+  syncAreaMap(process.cwd(), { dryRun: upgradeFlags.dryRun });
   syncProjectDocs(process.cwd(), { dryRun: upgradeFlags.dryRun });
 
   // Refresh canonicalHashes (from resulting on-disk content) AND bump pinnedVersion
@@ -1051,6 +1059,9 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
   console.log(
     `${LOG_PREFIX} Done. updated: ${result.updated.length}, skipped: ${result.skipped.length}, conflicts: ${result.conflicts.length}, re-rendered: ${rendered.length}`,
   );
+  if (!upgradeFlags.dryRun && upgradeTracker !== "none") {
+    console.log(formatTrackerAdoptionOffer(LOG_PREFIX));
+  }
 
   // `.bkit/advisories.md` describes the upgraded repo, not the last install or check.
   // A real upgrade prints the missing-lint-staged line through the advisories; a dry run prints it here.

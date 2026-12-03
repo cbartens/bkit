@@ -6,6 +6,21 @@ Format: `## [version] — YYYY-MM-DD`
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **An opt-in tracker guide, `How to organise work in the tracker`, ships in `.bkit/trackers.md`.** It covers six roles (Area, Feature, Task, Bug, Audit, Manage), with Linear and Jira filing-to-closure walkthroughs. The tracker review and issues audit read the local guide when `Project Rules` links it: standing `area`, `audit` and `manage` records take no `next:*` label, only Tasks and Bugs are sized, and a child-only artifact never changes a feature's phase.
+- **Install writes the canonical area map `docs/areas.md` and three renamed issue form starters.** Upgrade keeps customised maps and form copies. Adopting the guide on a tracker stays a separate, owner-approved step.
+
+### Upgrade Notes
+
+- Run `bkit upgrade`. It moves `docs/components.md` to `docs/areas.md` (`# Components` becomes `# Areas`) only when it is a legacy bkit area map (first heading `# Components` and the purpose line `A purpose-based view of what the repository does`); any other `docs/components.md` stays untouched, no link to it is rewritten, and install and upgrade print one `left alone` note naming it. A moved map keeps your text and anchors, and upgrade rewrites current-checkout links to the old file, and registers one `docs/areas.md` row in `.agents/docs.md`. An unreadable `.agents/docs.md` row is reported with a warning naming `.agents/docs.md` and the first such row, only when upgrade leaves the index unedited, the index has an unreadable row and no `docs/areas.md` row exists yet. A failed map, link or index write keeps the original bytes. When both files exist with conflicting sections, it keeps both untouched and reports `conflict`; merge them by hand, then delete `docs/components.md`. `docs/migrations.md` row "Responsibility map moved to `docs/areas.md`" lists the cases.
+- The form starters `.bkit/templates/.github/ISSUE_TEMPLATE/bkit-idea.yml` and `bkit-change.yml` are now `bkit-feature.yml` and `bkit-task.yml`. Upgrade reports the added and removed starters and leaves `.github/ISSUE_TEMPLATE/` alone. Where you adopted the forms, copy your customised fields into `bkit-feature.yml` and `bkit-task.yml`, then delete `bkit-idea.yml` and `bkit-change.yml` so the chooser lists each form once.
+- The plan-cap advisory (`bkit-tasks-form-stale`) reads both `.github/ISSUE_TEMPLATE/bkit-task.yml` and the older `bkit-change.yml`, so it keeps firing until you re-copy the renamed form or delete the old one.
+
+---
+
 ## [6.2.0] — 2026-11-17
 
 ### Breaking Changes

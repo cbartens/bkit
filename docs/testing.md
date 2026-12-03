@@ -766,6 +766,7 @@ CI must catch every consumer `pnpm bkit install` hard-fail. Same `.bkit/core/eng
 1. **Unit test** — failure branch (bad input → exit).
 2. **Smoke spawn** — `bkit install --claude --cursor` on scratch consumer (`os.tmpdir()`, exit 0). `.bkit/core/engine/commands/install/install.integration.test.ts` § Scenario 5.
 3. **Stale-state spawn** — pre-seeded upgrade-skew consumer. Same file § Scenario 5.
+   3a. **Built-package footprint** — the built `dist/cli.js` installs, upgrades and reinstalls a scratch consumer. The same install file checks the canonical `docs/areas.md` map, the tracker guide and the three renamed form starters, and that customised maps, form copies and host or tracker choices survive. Live provider acceptance after publication is manual evidence on the feature issue.
 4. **Phase 3 blocker** — Scenario 6 (exit 1 + recovery) + 7 (`--auto-revert` → `runUninstall`).
 5. **Mid-failure rollback** — Scenario 9: post-first-module failure → `discardAllStaging`, byte-identical consumer.
 

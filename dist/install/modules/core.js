@@ -6,8 +6,9 @@ import * as path from "node:path";
 import { writeTier1, writeTier2, ensurePackageJsonScripts } from "../write.js";
 import { readBkitVersion, writeBkitVersion, hashFile, mergeCanonicalHashes, sha256, } from "../version-file.js";
 import { extractManagedBlock, findLineAnchoredMarkers, selectMarkers, stripManagedBlock, } from "../managed-block.js";
-import { listFilesRecursive, warnMissingLintStagedConfig, syncTemplateCopies, } from "../template-copies.js";
+import { formatTrackerAdoptionOffer, listFilesRecursive, warnMissingLintStagedConfig, syncTemplateCopies, } from "../template-copies.js";
 import { PAYLOAD_LINK_RELPATHS, syncPayloadLinks } from "../payload-links.js";
+import { syncAreaMap } from "../project-docs.js";
 import { writeNetworkAllowlist } from "../network-allowlist.js";
 import { migrateContextCiWorkflow } from "../context-ci-workflow.js";
 import { migrateTemplateNotes } from "../template-notes.js";
@@ -1821,6 +1822,9 @@ export function runCoreModule(ctx) {
     // consumer's `.bkit/` so they are readable in-repo. Force-overwrite (Tier 1).
     console.log(`${logPrefix} ${tag}Running bkit docs pass`);
     runBkitDocs(dryRun, ctx.tokens, ws, logPrefix);
+    if (!dryRun && ctx.issueTracker !== "none") {
+        console.log(formatTrackerAdoptionOffer(logPrefix));
+    }
     // 3b2. Template copies — the whole templates root into the consumer's
     // `.bkit/templates/` (never applied to the repo; no-op in dogfood).
     console.log(`${logPrefix} ${tag}Running template copies pass`);
@@ -1831,6 +1835,9 @@ export function runCoreModule(ctx) {
         }
     }
     warnMissingLintStagedConfig(cwd, logPrefix);
+    if (!dryRun) {
+        syncAreaMap(cwd, { dryRun: false });
+    }
     // 3b3. Payload view links — `.bkit/core` + `.bkit/shared` symlinks into the
     // installed package (browse-only, gitignored; no-op in dogfood). A real
     // directory or file at either path is never clobbered (advisory); a platform

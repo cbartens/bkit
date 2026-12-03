@@ -48,7 +48,7 @@ autoCompactWindow: 300000
 - **Command output:** Request structured, bounded output from CLIs, APIs and SQL (`--json` plus limit flags, SQL `LIMIT`, `jq` field selection), and filter at the source (time window, environment, issue ID). Do not re-run a fetch whose output is already in context.
 - **Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
 - **Tracker issue settings:** Keep the title to at most 70 characters. Set labels, project, project status, priority, size, milestone, parent, and every open blocking issue as blocked-by. Set priority and size per `docs/templates/bkit-audit-issues.md` § Ranking Rules and § Size Scale, not by label alone. Blocked-by MUST use the machine-read form per `.bkit/trackers.md` § Issue shapes, not prose alone. **If** a setting is still unclear → copy it from the most similar open issue.
-- **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted.
+- **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
 - **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow. They are mutually exclusive: the next workflow start drops the previous one, and the `/bkit-ship` close swaps `bkit:ship` → `bkit:merged`. To signal intent, use a `next:*` label, not a workflow label added by hand.
 - **Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
@@ -78,7 +78,7 @@ autoCompactWindow: 300000
 7. Read the open issues, never their comments, in full pages until the tracker reports no next page. Assert that the count is below the page limit:
    - Issues: `mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })` → for each issue, `mcp__github__issue_read({ method: "get", owner: "{OWNER}", repo: "{REPO}", issue_number: {N} })` for title, labels, body, milestone, and `method: "get_sub_issues"` for children.
    - Repo labels → `mcp__github__list_label({ owner: "{OWNER}", repo: "{REPO}" })`. **If** the MCP call fails → fall back to `gh label list --json name --limit 500`.
-   - Open milestones → `gh api "repos/{OWNER}/{REPO}/milestones?state=open"` (fallback: the GitHub MCP has no milestone read).
+   - Open milestones → `gh api "repos/{OWNER}/{REPO}/milestones?state=open"`.
    - **If** `BOARD` is non-empty:
      - Board items → `mcp__github__projects_list({ method: "list_project_items", owner: "{BOARD_OWNER}", owner_type: "{BOARD_OWNER_TYPE}", project_number: {BOARD_NUMBER} })`.
      - Fields → `mcp__github__projects_list({ method: "list_project_fields", owner: "{BOARD_OWNER}", owner_type: "{BOARD_OWNER_TYPE}", project_number: {BOARD_NUMBER} })` → the numeric field id and option ids of the `Status`, priority, and size single-select fields, by name.
@@ -87,27 +87,29 @@ autoCompactWindow: 300000
    - **Title:** **If** it is over 70 characters → shorten it to 70 or fewer, keeping the subject, the change, and every identifier, and dropping filler.
    - **Labels:**
      - **If** a workflow label (`bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship`) is present → remove every `next:*`.
-     - **Else** → exactly one `next:*`, from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
+     - **Else** → exactly one `next:*` (standing records: none), from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
        - Shape to label: idea → `next:design`, change with `Tasks` (or settled single-PR change meeting no `/bkit-plan` trigger in `.bkit/workflows.md` § When to Run) → `next:build`, change meeting a `/bkit-plan` trigger → `next:plan`, bug → `next:debug`.
        - An existing single `next:*` stands unless `REPORT` corrects it.
+     - The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
      - **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
      - **If** a label is not in the repo or team labels → `Unapplied`.
    - **Status:**
      - **If** a workflow label is present → the option named `{PROGRESS_STATE}`.
      - **If** `bkit:merged` is present → the option named `{REVIEW_STATE}`.
      - **If** neither is present and the status is empty → the option named `Backlog` or `Todo`.
-     - NEVER the option named `Done`.
      - **If** `BOARD` is empty → `Unapplied` once.
      - **If** the target option is not on the board → `Unapplied`.
-     - **If** the issue is in progress or review with no workflow label → `Proposed`, not written.
+     - **If** the issue is in progress or review with no workflow label → `Proposed`.
+   - **Phase:** Use feature-wide evidence; child-only evidence never changes the feature. Keep later phases: a completed plan never downgrades one.
    - **Priority / size:** `REPORT` `Proposal`, then `Ranking Rules` and `Size Scale` applied to the body, labels, links, and in-flight neighbours.
+     - Size only leaf Tasks and Bugs; Area and Feature stay unsized.
      - **If** the set value differs from a `REPORT` value → overwrite it.
-     - **If** the set value differs from your own judgement only → `Proposed`, not written.
+     - **If** the set value differs from your own judgement only → `Proposed`.
    - **Milestone:** `REPORT`, then the parent's milestone when the child has none, then the milestone named in the body or title.
      - **If** the milestone is not open → `Unapplied`.
    - **Parent:** `REPORT`, then the parent named in the body, or the child listed in the parent body with no link.
    - **Blocked-by:** `REPORT`, then body prose (`blocked by #N`, `after #N`, `depends on #N`), then roadmap `Groupings` stating one item blocks another.
-     - **If** the blocker is closed, the blocker equals the issue, or the edge closes a cycle → `Proposed`, not written.
+     - **If** the blocker is closed, the blocker equals the issue, or the edge closes a cycle → `Proposed`.
 9. For each issue with a change, re-read the issue immediately before writing:
    - Build the writes from that read.
    - NEVER drop a value the read holds and this run does not change.

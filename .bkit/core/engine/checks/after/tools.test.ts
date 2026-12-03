@@ -891,39 +891,36 @@ describe("detectProjectDocs", () => {
     expect(allText(detectProjectDocs(tmpDir))).not.toContain("docs/security.md");
   });
 
-  it("names an absent docs/components.md in project-docs-missing", () => {
+  it("names an absent docs/areas.md in project-docs-missing", () => {
     writeIndex([]);
     const missing = detectProjectDocs(tmpDir).find((f) => f.id === "project-docs-missing");
     expect(missing).toBeDefined();
-    expect(missing!.detect).toContain("docs/components.md");
+    expect(missing!.detect).toContain("docs/areas.md");
   });
 
   it.each([
     ["empty", () => "  \n"],
-    [
-      "the untouched starter",
-      () => fs.readFileSync(path.join(STARTER_DIR, "components.md"), "utf-8"),
-    ],
-    ["headings only", () => "# Components\n\n## Responsibilities\n\n## Open questions\n"],
+    ["the untouched starter", () => fs.readFileSync(path.join(STARTER_DIR, "areas.md"), "utf-8")],
+    ["headings only", () => "# Areas\n\n## Responsibilities\n\n## Open questions\n"],
     [
       "filled below the starter introduction",
-      () => introThenFilled("components", "# Components\n\nThe api service owns sign-in.\n"),
+      () => introThenFilled("areas", "# Areas\n\nThe api service owns sign-in.\n"),
     ],
-  ])("reports a docs/components.md that is %s as unpopulated", (_label, text) => {
-    writeDoc("docs/components.md", text());
+  ])("reports a docs/areas.md that is %s as unpopulated", (_label, text) => {
+    writeDoc("docs/areas.md", text());
     writeIndex([]);
     const findings = detectProjectDocs(tmpDir);
     const unpopulated = findings.find((f) => f.id === "project-docs-unpopulated");
     expect(unpopulated).toBeDefined();
-    expect(unpopulated!.detect).toContain("docs/components.md");
+    expect(unpopulated!.detect).toContain("docs/areas.md");
     const missing = findings.find((f) => f.id === "project-docs-missing");
-    expect(missing!.detect).not.toContain("docs/components.md");
+    expect(missing!.detect).not.toContain("docs/areas.md");
   });
 
-  it("names a filled docs/components.md in no finding, indexed or not", () => {
-    writeDoc("docs/components.md", "# Components\n\nThe api service owns sign-in and sessions.\n");
+  it("names a filled docs/areas.md in no finding, indexed or not", () => {
+    writeDoc("docs/areas.md", "# Areas\n\nThe api service owns sign-in and sessions.\n");
     writeIndex([]);
-    expect(allText(detectProjectDocs(tmpDir))).not.toContain("docs/components.md");
+    expect(allText(detectProjectDocs(tmpDir))).not.toContain("docs/areas.md");
   });
 
   it("reads the Scope of a row without a trailing pipe", () => {
@@ -938,5 +935,102 @@ describe("detectProjectDocs", () => {
     expect(missing).toBeDefined();
     expect(missing!.detect).not.toContain("docs/security.md");
     expect(missing!.detect).toContain("docs/architecture.md");
+  });
+
+  function writeAllTenPopulatedTopics(dir: string): void {
+    const topics = [
+      "technology",
+      "design",
+      "architecture",
+      "setup",
+      "security",
+      "testing",
+      "observability",
+      "data-schema",
+      "deployments",
+      "noise",
+    ];
+    fs.mkdirSync(path.join(dir, ".agents"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+    const rows = topics
+      .map((t) => {
+        fs.writeFileSync(path.join(dir, "docs", `${t}.md`), POPULATED);
+        return `| \`docs/${t}.md\` | ○ | ○ | ○ | ○ | ○ | Project doc. |\n`;
+      })
+      .join("");
+    fs.writeFileSync(path.join(dir, ".agents", "docs.md"), INDEX_HEAD + rows);
+  }
+
+  function starterAreaContent(): string {
+    const areaStarterPath = path.join(STARTER_DIR, "areas.md");
+    return fs.existsSync(areaStarterPath)
+      ? fs.readFileSync(areaStarterPath, "utf-8")
+      : "> Starter document. Copy it to `docs/areas.md`.\n\n# Areas\n\n## Repository purpose\n\n[Purpose.]\n";
+  }
+
+  it("reports the canonical area map when missing or unpopulated", () => {
+    const missingDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-area-missing-"));
+    const starterDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-area-starter-"));
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-area-empty-"));
+    try {
+      writeAllTenPopulatedTopics(missingDir);
+      fs.writeFileSync(
+        path.join(missingDir, "docs", "components.md"),
+        "# Components\n\nLegacy map only.\n",
+      );
+      const missingFindings = detectProjectDocs(missingDir);
+      const missingFinding = missingFindings.find((f) => f.id === "project-docs-missing");
+      expect(missingFinding).toBeDefined();
+      expect(missingFinding!.severity).toBe("advisory");
+      expect(missingFinding!.detect).toContain("docs/areas.md");
+      expect(missingFinding!.detect).not.toContain("docs/components.md");
+
+      writeAllTenPopulatedTopics(starterDir);
+      fs.writeFileSync(path.join(starterDir, "docs", "areas.md"), starterAreaContent());
+      const starterFindings = detectProjectDocs(starterDir);
+      const starterUnpopulated = starterFindings.find((f) => f.id === "project-docs-unpopulated");
+      expect(starterUnpopulated).toBeDefined();
+      expect(starterUnpopulated!.severity).toBe("advisory");
+      expect(starterUnpopulated!.detect).toContain("docs/areas.md");
+      expect(starterFindings.some((f) => f.id === "project-docs-missing")).toBe(false);
+
+      writeAllTenPopulatedTopics(emptyDir);
+      fs.writeFileSync(path.join(emptyDir, "docs", "areas.md"), "   \n\n");
+      const emptyFindings = detectProjectDocs(emptyDir);
+      const emptyUnpopulated = emptyFindings.find((f) => f.id === "project-docs-unpopulated");
+      expect(emptyUnpopulated).toBeDefined();
+      expect(emptyUnpopulated!.severity).toBe("advisory");
+      expect(emptyUnpopulated!.detect).toContain("docs/areas.md");
+    } finally {
+      fs.rmSync(missingDir, { recursive: true, force: true });
+      fs.rmSync(starterDir, { recursive: true, force: true });
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("recognises a populated canonical area map", () => {
+    writeAllTenPopulatedTopics(tmpDir);
+    writeDoc(
+      "docs/areas.md",
+      "# Areas\n\n## Repository purpose\n\nThe api service owns sign-in, billing and audit logs.\n",
+    );
+    const completeFindings = detectProjectDocs(tmpDir);
+    expect(completeFindings).toEqual([]);
+
+    const unindexedDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-area-unindexed-"));
+    try {
+      fs.mkdirSync(path.join(unindexedDir, ".agents"), { recursive: true });
+      fs.mkdirSync(path.join(unindexedDir, "docs"), { recursive: true });
+      fs.writeFileSync(path.join(unindexedDir, ".agents", "docs.md"), INDEX_HEAD);
+      fs.writeFileSync(
+        path.join(unindexedDir, "docs", "areas.md"),
+        "# Areas\n\n## Repository purpose\n\nThe api service owns sign-in and sessions.\n",
+      );
+      const unindexedText = allText(detectProjectDocs(unindexedDir));
+      expect(unindexedText).not.toContain("docs/areas.md");
+      expect(unindexedText).not.toContain("docs/components.md");
+    } finally {
+      fs.rmSync(unindexedDir, { recursive: true, force: true });
+    }
   });
 });

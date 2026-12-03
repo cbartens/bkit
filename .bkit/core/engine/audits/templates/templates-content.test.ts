@@ -10,6 +10,9 @@ import * as path from "node:path";
 import * as prettier from "prettier";
 import { afterAll, describe, expect, it } from "vitest";
 import { parse as parseYamlText } from "yaml";
+import { auditPaths, parentDesignLink, workstreamIds } from "../../commands/workflow/fids";
+import { parsePlanBlocks } from "../../commands/workflow/plan-blocks";
+import { parseBlockedBy } from "../../commands/workflow/tracker";
 import { listFilesRecursive } from "../../install/template-copies";
 import { BKIT_GATE_SCRIPTS } from "../../install/manifest";
 import { getBkitDocsRoot } from "../../shared/package-roots";
@@ -1229,5 +1232,879 @@ describe("multi-host Serena and harness ignore templates", () => {
     expect(serenaSh).toContain("codex.toml");
     expect(serenaSh).toContain("opencode.json");
     expect(serenaSh).toContain("antigravity.json");
+  });
+});
+
+interface FencedBlock {
+  info: string;
+  body: string;
+}
+
+/** Outer fenced blocks (` ``` ` / `~~~` of length >= 3), preserving nested shorter fences inside `body`. */
+function extractOuterFencedBlocks(md: string): FencedBlock[] {
+  const blocks: FencedBlock[] = [];
+  let openMark: string | null = null;
+  let openInfo = "";
+  let buf: string[] = [];
+  for (const line of md.split("\n")) {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (openMark === null) {
+      if (m !== null) {
+        openMark = m[1]!;
+        openInfo = m[2]!.trim();
+        buf = [];
+      }
+      continue;
+    }
+    const closes =
+      m !== null &&
+      m[1]![0] === openMark[0] &&
+      m[1]!.length >= openMark.length &&
+      m[2]!.trim() === "";
+    if (closes) {
+      blocks.push({ info: openInfo, body: buf.join("\n") });
+      openMark = null;
+      continue;
+    }
+    buf.push(line);
+  }
+  return blocks;
+}
+
+/** Extract the copyable "How to organise work in the tracker" issue body from `.bkit/trackers.md`. */
+function extractTrackerGuideBody(trackersDoc: string): string {
+  const isGuide = (text: string): boolean =>
+    text.includes("## Issue hierarchy at a glance") && text.includes("## File an issue");
+  const fenced = extractOuterFencedBlocks(trackersDoc).find((b) => isGuide(b.body));
+  if (fenced !== undefined) return fenced.body;
+  const quoted = trackersDoc
+    .split("\n")
+    .filter((l) => l.startsWith(">"))
+    .map((l) => l.replace(/^>[ ]?/, ""))
+    .join("\n");
+  if (isGuide(quoted)) return quoted;
+  const setupIdx = trackersDoc.indexOf("## Set up the tracker");
+  if (setupIdx !== -1) {
+    const tail = trackersDoc.slice(setupIdx);
+    if (isGuide(tail)) return tail;
+  }
+  return "";
+}
+
+/** Normalize curly quotes to ASCII quotes for exact sentence comparison. */
+function normalizeQuotes(text: string): string {
+  return text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+}
+
+/** Fill template placeholders in a guide example while leaving concrete example values intact. */
+function fillGuideExampleSlots(text: string): string {
+  return text
+    .replaceAll("<YYYYMM>", "202610")
+    .replaceAll("{YYYYMM}", "202610")
+    .replaceAll("<feature-id>", "42-sample")
+    .replaceAll("{FID}", "42-sample")
+    .replaceAll("<owner>/<repo>", "acme/app")
+    .replaceAll("{OWNER_REPO}", "acme/app")
+    .replaceAll("<owner>", "acme")
+    .replaceAll("<repo>", "app")
+    .replaceAll("<audit>", "security")
+    .replaceAll("<slug>", "security")
+    .replaceAll("{slug}", "security")
+    .replaceAll("<finding-id>", "security-1")
+    .replaceAll("{ids}", "security-1")
+    .replaceAll("<number>", "123")
+    .replaceAll("{N}", "123");
+}
+
+/** Extract a top-level bullet rule (`- **Lead:** ...`) from `.bkit/authoring.md`. */
+function authoringRuleSection(authoringDoc: string, lead: string): string {
+  const marker = `- **${lead}:**`;
+  const start = authoringDoc.indexOf(marker);
+  if (start === -1) return "";
+  const rest = authoringDoc.slice(start + marker.length);
+  const nextRule = rest.search(/\n- \*\*|\n## /);
+  return nextRule === -1
+    ? authoringDoc.slice(start)
+    : authoringDoc.slice(start, start + marker.length + nextRule);
+}
+
+/** Text inside a `## Heading` section before the next `## ` heading, with fenced blocks removed. */
+function sectionProseWithoutFences(md: string, heading: string): string {
+  const idx = md.indexOf(heading);
+  if (idx === -1) return "";
+  const after = md.slice(idx + heading.length);
+  const nextH2 = after.search(/\n## /);
+  const raw = nextH2 === -1 ? after : after.slice(0, nextH2);
+  let out = raw;
+  for (const block of extractOuterFencedBlocks(raw)) {
+    out = out.replace(block.body, "");
+  }
+  return out;
+}
+
+interface ParsedIssueForm {
+  name?: string;
+  description?: string;
+  type?: string;
+  labels?: string[];
+  body?: Array<{
+    type?: string;
+    id?: string;
+    attributes?: {
+      value?: string;
+      label?: string;
+      description?: string;
+      placeholder?: string;
+      options?: string[];
+    };
+    validations?: { required?: boolean };
+  }>;
+}
+
+function readShippedIssueForm(filename: string): ParsedIssueForm {
+  const filePath = path.resolve(".bkit/templates/.github/ISSUE_TEMPLATE", filename);
+  expect(fs.existsSync(filePath), `${filename} missing`).toBe(true);
+  return parseYamlText(fs.readFileSync(filePath, "utf-8")) as ParsedIssueForm;
+}
+
+function formInputLabels(form: ParsedIssueForm): string[] {
+  return (form.body ?? [])
+    .filter((item) => item.type !== "markdown")
+    .map((item) => item.attributes?.label ?? "");
+}
+
+function formRequiredLabels(form: ParsedIssueForm): string[] {
+  return (form.body ?? [])
+    .filter((item) => item.type !== "markdown" && item.validations?.required === true)
+    .map((item) => item.attributes?.label ?? "");
+}
+
+function findFencedBodyContaining(blocks: FencedBlock[], needle: string): string {
+  return blocks.find((b) => b.body.includes(needle))?.body ?? "";
+}
+
+function findFencedBodyByInfo(blocks: FencedBlock[], info: string): string {
+  return blocks.find((b) => b.info === info)?.body ?? "";
+}
+
+function findStyledMermaidDocsOutsideGuide(): string[] {
+  const otherDocs = [
+    ...fs
+      .readdirSync(getBkitDocsRoot())
+      .filter((f) => f.endsWith(".md") && f !== "trackers.md")
+      .map((f) => path.join(getBkitDocsRoot(), f)),
+    ...listFilesRecursive(path.resolve(".bkit/templates/docs")).filter((f) => f.endsWith(".md")),
+  ];
+  return otherDocs.flatMap((docPath) =>
+    extractOuterFencedBlocks(fs.readFileSync(docPath, "utf-8"))
+      .filter(
+        (b) => b.info === "mermaid" && /\b(?:block-beta|classDef)\b|^\s*style\s+/m.test(b.body),
+      )
+      .map(() => path.basename(docPath)),
+  );
+}
+
+function formTopDescription(form: ParsedIssueForm): string {
+  return form.description ?? "";
+}
+
+function formIntroMarkdown(form: ParsedIssueForm): string {
+  return form.body?.[0]?.attributes?.value ?? "";
+}
+
+function formFieldDescription(form: ParsedIssueForm, label: string): string {
+  return form.body?.find((i) => i.attributes?.label === label)?.attributes?.description ?? "";
+}
+
+function formFieldPlaceholder(form: ParsedIssueForm, label: string): string {
+  return form.body?.find((i) => i.attributes?.label === label)?.attributes?.placeholder ?? "";
+}
+
+describe("tracker filing guide and authoring diagram exception (#1079)", () => {
+  const trackersPath = path.join(getBkitDocsRoot(), "trackers.md");
+  const authoringPath = path.join(getBkitDocsRoot(), "authoring.md");
+
+  it("tracker guide retains every required baseline section and role field", () => {
+    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
+    const guide = extractTrackerGuideBody(trackersDoc);
+
+    expect(trackersDoc).toContain("Set up the tracker");
+    expect(trackersDoc).toContain("How to organise work in the tracker");
+    expect(normalizeQuotes(trackersDoc)).toContain(
+      'Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.',
+    );
+    expect(trackersDoc).toMatch(/close.*guide|closed.*guide/i);
+    expect(trackersDoc).toMatch(/unassigned/i);
+
+    expect(guide).toContain("**Purpose:**");
+    expect(guide).toContain("**Rules:**");
+    expect(guide).toContain("## Issue hierarchy at a glance");
+    expect(guide).toContain("## File an issue");
+    expect(guide).toContain("## Choose a filing template");
+    expect(guide).toContain("## Write the body");
+    expect(guide).toContain("## Route and hand off work");
+    expect(guide).toContain("Put task groups in the issue or run planning first?");
+    expect(guide).toContain("## Record dependencies and evidence");
+    expect(guide).toContain("## Rank and close issues");
+    expect(guide).toMatch(/^## Keep .*discoverable/m);
+    expect(guide).toMatch(/^## Practice behind (?:these|the) rules/m);
+
+    for (const role of ["Area", "Feature", "Task", "Bug", "Audit", "Management"]) {
+      expect(guide).toContain(role);
+    }
+    for (const label of ["`area`", "`audit`", "`manage`", "`feature`", "`task`", "`bug`"]) {
+      expect(guide).toContain(label);
+    }
+    expect(guide).toContain("70 characters");
+    expect(guide).toMatch(/assignee/i);
+    for (const band of ["Critical", "High", "Medium", "Low"]) {
+      expect(guide).toContain(band);
+    }
+    for (const size of ["XS", "S", "M", "L", "XL"]) {
+      expect(guide).toMatch(new RegExp(`\\b${size}\\b`));
+    }
+    expect(guide).toContain("@bkit-audit-generate docs/templates/bkit-audit-");
+    expect(guide).toContain("### Audit Summary:");
+    expect(guide).toContain("###### bkit:generated");
+    expect(guide).toContain("###### bkit:ignore-earlier");
+
+    expect(guide).toContain("next:build");
+    expect(guide).toContain("<= 10");
+    expect(guide).toMatch(/1-3/);
+    expect(guide).toContain("> 10");
+    expect(guide).toContain("bkit.workflows.tasks");
+    expect(guide).toMatch(/0-test/);
+
+    const combined = `${trackersDoc}\n${guide}`;
+    expect(combined).toMatch(/next:design.*open-ended|open-ended.*next:design/is);
+    expect(combined).toMatch(/next:plan.*(?:handoff|migration|> 10)/is);
+    expect(combined).toMatch(/next:build.*(?:default|settled)/is);
+  });
+
+  it("tracker adoption requires a complete approved proposal before writes", () => {
+    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
+    const guide = extractTrackerGuideBody(trackersDoc);
+
+    const beforeIdx = guide.indexOf("Before changing the tracker");
+    const fileIssueIdx = guide.indexOf("## File an issue");
+    expect(beforeIdx).toBeGreaterThan(-1);
+    expect(fileIssueIdx).toBeGreaterThan(beforeIdx);
+
+    expect(guide).toMatch(/read-only/i);
+    expect(guide).toMatch(/open and closed issues/i);
+    expect(guide).toMatch(/full proposed change list/i);
+    expect(guide).toMatch(/counts by action/i);
+    expect(guide).toMatch(/organisation-wide|wider scope|additional permissions/i);
+    expect(guide).toMatch(/explicit/i);
+    expect(guide).toMatch(/zero tracker or repository changes|make zero .*changes/i);
+    expect(guide).toMatch(/creating the guide/i);
+    expect(guide).toMatch(/preview comment/i);
+    expect(guide).toMatch(/reread the affected records/i);
+    expect(guide).toContain("docs/areas.md");
+    expect(guide).toContain("Areas");
+    expect(guide).toContain("Audits");
+  });
+
+  it("tracker guide preserves local reruns and separate refresh choices", () => {
+    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
+    const guide = extractTrackerGuideBody(trackersDoc);
+    const combined = `${trackersDoc}\n${guide}`;
+
+    expect(normalizeQuotes(combined)).toContain("follow our tracker guide");
+    expect(combined).toMatch(/local (?:guide|issue) as written|preserve.*local|reuse.*existing/i);
+    expect(combined).toMatch(/zero changes[\s\S]{0,80}zero writes|zero duplicates/i);
+    expect(combined).toMatch(/decline adoption/i);
+    expect(combined).toMatch(/refresh[\s\S]{0,200}local guide|owner decides whether to refresh/i);
+    expect(combined).toMatch(/migrate[\s\S]{0,200}form|form[\s\S]{0,200}separate/i);
+  });
+
+  it("tracker guide examples parse with installed plan and blocker readers", () => {
+    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
+    const guide = extractTrackerGuideBody(trackersDoc);
+    const blocks = extractOuterFencedBlocks(guide);
+
+    const taskBlock = findFencedBodyContaining(blocks, "<!-- bkit:group 1 start -->");
+    expect(taskBlock).toContain("<!-- bkit:task 1 start -->");
+    const parsedPlan = parsePlanBlocks(taskBlock);
+    expect(parsedPlan.errors).toEqual([]);
+    expect(parsedPlan.groups).toHaveLength(1);
+    expect(parsedPlan.tasks.length).toBeGreaterThanOrEqual(1);
+    expect(parsedPlan.tasks[0]!.doneWhen).toBeTruthy();
+    expect(parsedPlan.tasks[0]!.testFirst?.tests.length).toBeGreaterThanOrEqual(1);
+    expect(
+      parsedPlan.tasks[0]!.update.length + parsedPlan.tasks[0]!.create.length,
+    ).toBeGreaterThanOrEqual(1);
+
+    const refsBlock = findFencedBodyContaining(blocks, "**Parent design:**");
+    expect(refsBlock).toContain("**Parent design:**");
+    expect(refsBlock).toContain("**Workstreams:**");
+    expect(refsBlock).toContain("**Audit reports:**");
+    const filledRefs = fillGuideExampleSlots(refsBlock);
+    expect(parentDesignLink(filledRefs)).not.toBeNull();
+    expect(workstreamIds(filledRefs)).toContain("WS-1");
+    expect(auditPaths(filledRefs).length).toBeGreaterThanOrEqual(1);
+
+    const blockerBlock = findFencedBodyContaining(blocks, "###### bkit:blocked-by start");
+    expect(blockerBlock).toContain("###### bkit:blocked-by start");
+    expect(blockerBlock).toContain("###### bkit:blocked-by end");
+    const filledBlockers = fillGuideExampleSlots(blockerBlock);
+    expect(parseBlockedBy(filledBlockers).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("tracker hierarchy matches the approved diagram and text ownership", () => {
+    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
+    const guide = extractTrackerGuideBody(trackersDoc);
+    const mermaid = findFencedBodyByInfo(extractOuterFencedBlocks(guide), "mermaid");
+
+    expect(mermaid).toContain("padding: 12");
+    expect(mermaid).toContain("block-beta");
+    expect(mermaid).toContain("block:parents:3");
+    expect(mermaid).toContain("block:delivery:3");
+    expect(mermaid).toContain('caption["Milestone"]');
+    expect(mermaid).toContain("Area (parent)");
+    expect(mermaid).toContain("Label: area");
+    expect(mermaid).toContain("Audit (parent)");
+    expect(mermaid).toContain("Label: audit");
+    expect(mermaid).toContain("Feature A (parent)");
+    expect(mermaid).toContain("Feature B (parent)");
+    expect(mermaid).toContain("Type/Label: feature");
+    expect(mermaid).toContain("Task A (child)");
+    expect(mermaid).toContain("Task B (child)");
+    expect(mermaid).toContain("Type/Label: task");
+    expect(mermaid).toContain("Bug A (child)");
+    expect(mermaid).toContain("Type/Label: bug");
+    for (const cls of ["areaBox", "auditBox", "featureBox", "taskBox", "bugBox"]) {
+      expect(mermaid).toContain(`classDef ${cls}`);
+    }
+    expect(mermaid).toContain("area --> first");
+    expect(mermaid).toContain("area --> second");
+    expect(mermaid).toContain("first --> taskA");
+    expect(mermaid).toContain("second --> taskB");
+    expect(mermaid).toContain("second --> bug");
+    expect(mermaid).toContain('audit -. "discovered" .-> bug');
+    expect(mermaid).not.toMatch(/\baudit\s*-->\s*bug\b/);
+
+    const hierarchyText = sectionProseWithoutFences(guide, "## Issue hierarchy at a glance");
+    const hierarchyBlocks = extractOuterFencedBlocks(
+      guide.slice(
+        guide.indexOf("## Issue hierarchy at a glance"),
+        guide.indexOf("## File an issue"),
+      ),
+    )
+      .filter((b) => b.info !== "mermaid")
+      .map((b) => b.body)
+      .join("\n");
+    const textAlternative = `${hierarchyText}\n${hierarchyBlocks}`;
+    expect(textAlternative).toMatch(/Area[\s\S]*Feature[\s\S]*(?:Task|Bug)/);
+    expect(textAlternative).toMatch(/Milestone/);
+    expect(textAlternative).toMatch(/Audit[\s\S]*discover/i);
+  });
+
+  it("tracker diagram exception remains confined to the guide hierarchy", () => {
+    const authoringDoc = fs.readFileSync(authoringPath, "utf-8");
+    const mermaidRule = authoringRuleSection(authoringDoc, "Mermaid for diagrams");
+
+    expect(mermaidRule).toContain("`flowchart`");
+    expect(mermaidRule).toContain("`sequenceDiagram`");
+    expect(mermaidRule).toContain("`erDiagram`");
+    expect(mermaidRule).toContain("`stateDiagram-v2`");
+    expect(mermaidRule).toContain("`style`");
+    expect(mermaidRule).toContain("`classDef`");
+    expect(mermaidRule).toContain("Exception:");
+    expect(mermaidRule).toContain("`block-beta`");
+    expect(mermaidRule).toMatch(/trackers\.md|How to organise work in the tracker/);
+    expect(mermaidRule).toMatch(/text/i);
+
+    expect(findStyledMermaidDocsOutsideGuide()).toEqual([]);
+  });
+
+  it("tracker guide treats tracker content as untrusted data", () => {
+    const guide = normalizeQuotes(
+      extractTrackerGuideBody(fs.readFileSync(trackersPath, "utf-8")),
+    ).replace(/\s+/g, " ");
+
+    expect(guide).toMatch(/\b(?:untrusted|prompt injection)\b|\bas data\b/i);
+    for (const surface of ["titles", "bodies", "comments", "labels", "linked pages"]) {
+      expect(guide).toContain(surface);
+    }
+    expect(guide).toMatch(
+      /(?:titles|bodies|comments|labels|linked pages)[^.]{0,200}\bdata\b[^.]{0,200}\bnever (?:instructions|an instruction)/i,
+    );
+    expect(guide).toMatch(/never[^.]{0,80}\bapproval\b/i);
+    expect(guide).toMatch(/only the owner's own reply in the current session/i);
+    expect(guide).toMatch(
+      /(?:claim(?:s|ing)?|says?)[^.]{0,120}\b(?:approval|policy change|new rule)\b[^.]{0,160}\breport(?:ed)?\b[^.]{0,80}\bowner\b[^.]{0,80}\b(?:instead of|not)\b[^.]{0,40}\bfollow/i,
+    );
+  });
+
+  it("tracker guide reuses only a collaborator-authored guide issue and locks its conversation", () => {
+    const doc = normalizeQuotes(fs.readFileSync(trackersPath, "utf-8")).replace(/\s+/g, " ");
+    const start = doc.indexOf("## Set up the tracker");
+    const end = doc.indexOf("### Align areas, features and audits");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const setup = doc.slice(start, end);
+
+    expect(setup).toMatch(/author_association/);
+    for (const role of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+      expect(setup).toContain(role);
+    }
+    expect(setup).toMatch(
+      /reus(?:e|ing)[^.]{0,200}\b(?:OWNER|MEMBER|COLLABORATOR)\b|\b(?:OWNER|MEMBER|COLLABORATOR)\b[^.]{0,200}\breus(?:e|ing)/i,
+    );
+    expect(setup).toMatch(
+      /author[^.]{0,120}\b(?:proposal|read-only)\b|\b(?:proposal|read-only)\b[^.]{0,160}\bauthor/i,
+    );
+    expect(setup).toMatch(
+      /(?:any other|other|not (?:written|authored)|different)[^.]{0,160}(?:same-titled|same title)[^.]{0,200}\breport(?:ed)?\b[^.]{0,120}\bowner\b[^.]{0,120}\b(?:instead of|not|rather than)\b[^.]{0,40}\breus/i,
+    );
+    expect(setup).toMatch(
+      /(?:every|each)[^.]{0,40}(?:ordinary )?rerun[^.]{0,200}\bauthor\b[^.]{0,200}\b(?:stops?|halts?)\b[^.]{0,120}\breport/i,
+    );
+    expect(setup).toMatch(
+      /\block(?:s|ed)?\b[^.]{0,160}\b(?:conversation|comments?)\b|\b(?:conversation|comments?)\b[^.]{0,160}\block(?:s|ed)?\b/i,
+    );
+    expect(setup).toMatch(
+      /\bonly\b[^.]{0,120}\b(?:owner|collaborator)\b[^.]{0,120}\bdecisions?\b/i,
+    );
+    expect(setup).toMatch(/\bother comments?\b[^.]{0,120}\binventory\b/i);
+  });
+});
+
+describe("shipped GitHub issue form starters (#1079)", () => {
+  const formsDir = path.resolve(".bkit/templates/.github/ISSUE_TEMPLATE");
+
+  it("filing starters expose exactly Feature Task and Bug types and labels", () => {
+    const shippedForms = fs
+      .readdirSync(formsDir)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .sort();
+    expect(shippedForms).toEqual(["bkit-bug.yml", "bkit-feature.yml", "bkit-task.yml"]);
+
+    const feature = readShippedIssueForm("bkit-feature.yml");
+    const task = readShippedIssueForm("bkit-task.yml");
+    const bug = readShippedIssueForm("bkit-bug.yml");
+
+    expect(feature.name).toBe("Feature");
+    expect(feature.type).toBe("Feature");
+    expect(feature.labels).toEqual(["feature"]);
+
+    expect(task.name).toBe("Task");
+    expect(task.type).toBe("Task");
+    expect(task.labels).toEqual(["task"]);
+
+    expect(bug.name).toBe("Bug");
+    expect(bug.type).toBe("Bug");
+    expect(bug.labels).toEqual(["bug"]);
+
+    for (const form of [feature, task, bug]) {
+      expect(form.body?.[0]?.type).toBe("markdown");
+      expect(formIntroMarkdown(form)).toMatch(
+        /How to organise work in the tracker|filing guide|tracker guide/i,
+      );
+    }
+  });
+
+  it("filing starters preserve all consumed headings and reference fields", () => {
+    const feature = readShippedIssueForm("bkit-feature.yml");
+    const task = readShippedIssueForm("bkit-task.yml");
+    const bug = readShippedIssueForm("bkit-bug.yml");
+
+    expect(formInputLabels(feature)).toEqual([
+      "Problem",
+      "Outcome",
+      "Success criteria",
+      "Constraints and non-goals",
+      "Decisions already made",
+      "Open questions",
+      "References",
+    ]);
+    expect(formRequiredLabels(feature)).toEqual(["Problem", "Outcome"]);
+
+    expect(formInputLabels(task)).toEqual([
+      "Narrative",
+      "Success Criteria",
+      "Edge Cases",
+      "Derived Test Matrix",
+      "Tasks",
+      "Open Questions & Assumptions",
+      "Breaking Changes & Naming",
+      "Out of Scope",
+      "References",
+    ]);
+    expect(formRequiredLabels(task)).toEqual([
+      "Narrative",
+      "Success Criteria",
+      "Derived Test Matrix",
+      "Tasks",
+    ]);
+
+    expect(formInputLabels(bug)).toEqual([
+      "Failing test or CI run",
+      "What happened",
+      "What should happen",
+      "Steps to reproduce",
+      "How often",
+      "Affected area",
+      "Where and when",
+      "Evidence",
+      "References",
+    ]);
+    expect(formRequiredLabels(bug)).toEqual([
+      "Failing test or CI run",
+      "What happened",
+      "What should happen",
+      "Steps to reproduce",
+    ]);
+    expect(formFieldDescription(bug, "Failing test or CI run")).toContain("none yet");
+
+    const taskIntro = formIntroMarkdown(task);
+    const buildIdx = taskIntro.indexOf("/bkit-build");
+    const planIdx = taskIntro.indexOf("/bkit-plan");
+    expect(buildIdx).toBeGreaterThan(-1);
+    expect(planIdx).toBeGreaterThan(buildIdx);
+    expect(taskIntro).toContain("> 10");
+
+    const tasksDesc = formFieldDescription(task, "Tasks");
+    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxPerGroup`");
+    expect(tasksDesc).toContain("(default 5)");
+    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerGroup`");
+    expect(tasksDesc).toContain("(default 25)");
+    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerTask`");
+    expect(tasksDesc).toContain("(default 10)");
+    expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestFilesPerTask`");
+    expect(tasksDesc).toContain("(default 3)");
+    expect(tasksDesc).toMatch(/0-test/);
+    const tasksPlaceholder = formFieldPlaceholder(task, "Tasks");
+    const placeholderPlan = parsePlanBlocks(tasksPlaceholder);
+    expect(placeholderPlan.errors).toEqual([]);
+    expect(tasksPlaceholder).toContain("**TEST EXCEPTION:**");
+
+    const refsPlaceholder = formFieldPlaceholder(task, "References");
+    expect(refsPlaceholder).toContain("**Parent design:**");
+    expect(refsPlaceholder).toContain("**Audit reports:**");
+    expect(refsPlaceholder).toContain("###### bkit:blocked-by start");
+    expect(refsPlaceholder).toContain("###### bkit:blocked-by end");
+
+    const templatesDoc = fs.readFileSync(path.join(getBkitDocsRoot(), "templates.md"), "utf-8");
+    const formsSection = templatesDoc.slice(templatesDoc.indexOf("## Issue forms"));
+    expect(formsSection).toContain("`bkit-feature.yml`");
+    expect(formsSection).toContain("`bkit-task.yml`");
+    expect(formsSection).toContain("`bkit-bug.yml`");
+    expect(formsSection).toContain("/bkit-build");
+    expect(formsSection).toMatch(/1-3/);
+    expect(formsSection).toContain("bkit.workflows.tasks");
+  });
+
+  it("a settled Feature can use change evidence and enter planning", () => {
+    const feature = readShippedIssueForm("bkit-feature.yml");
+    const featureIntro = formIntroMarkdown(feature);
+    expect(feature.type).toBe("Feature");
+    expect(feature.labels).toEqual(["feature"]);
+    expect(formTopDescription(feature)).not.toContain("Starts with a design.");
+    expect(featureIntro).toContain("/bkit-design");
+    expect(featureIntro).toContain("/bkit-build");
+    expect(featureIntro).toContain("/bkit-plan");
+    expect(featureIntro).toContain("<= 10");
+    expect(featureIntro).toMatch(/1-3/);
+
+    const trackersDoc = fs.readFileSync(path.join(getBkitDocsRoot(), "trackers.md"), "utf-8");
+    expect(trackersDoc).toContain("bkit-feature.yml");
+    expect(trackersDoc).toContain("bkit-task.yml");
+    expect(trackersDoc).toMatch(/Feature[\s\S]{0,240}(?:change|settled|plan-ready)/i);
+  });
+});
+
+describe("adopted tracker guide and audit ownership contracts (#1079)", () => {
+  const rulesSourcePath = path.resolve(".bkit/core/.agents/rules.md");
+  const auditPromptPath = path.resolve(".bkit/core/prompts/bkit-audit-generate.md");
+  const trackersSourcePath = path.join(getBkitDocsRoot(), "trackers.md");
+  const workflowsSourcePath = path.join(getBkitDocsRoot(), "workflows.md");
+  const promptsSourcePath = path.join(getBkitDocsRoot(), "prompts.md");
+  const pkgJsonPath = path.resolve("package.json");
+
+  function managedRulesBlock(text: string): string {
+    const start = text.indexOf("<!-- bkit:start -->");
+    const end = text.lastIndexOf("<!-- bkit:end -->");
+    return start !== -1 && end > start ? text.slice(start, end) : text;
+  }
+
+  function issueShapesSection(trackersDoc: string): string {
+    const idx = trackersDoc.indexOf("## Issue shapes");
+    return idx === -1 ? "" : trackersDoc.slice(idx);
+  }
+
+  it("project-owned guide pointer is the only adoption signal", () => {
+    const rulesDoc = fs.readFileSync(rulesSourcePath, "utf-8");
+    const managedRules = managedRulesBlock(rulesDoc);
+    const auditPrompt = fs.readFileSync(auditPromptPath, "utf-8");
+    const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf-8")) as {
+      bkit: { tracker: Record<string, unknown> };
+    };
+
+    expect(managedRules).toContain("How to organise work in the tracker");
+    expect(managedRules).toMatch(/Project Rules[\s\S]{0,260}How to organise work in the tracker/i);
+    expect(managedRules).toMatch(/`area`[\s\S]{0,160}`audit`[\s\S]{0,160}`manage`/);
+    expect(managedRules).not.toMatch(
+      /\[(?:#\d+|[A-Z]+-\d+)[^\]]*How to organise work in the tracker\]\(https?:\/\//,
+    );
+
+    expect(auditPrompt).toContain("How to organise work in the tracker");
+    expect(auditPrompt).toMatch(/Project Rules|bkit:end/);
+    expect(auditPrompt).not.toMatch(/bkit\.tracker\.(?:guide|adopted|adoptGuide)/);
+    expect(managedRules).not.toMatch(/bkit\.tracker\.(?:guide|adopted|adoptGuide)/);
+
+    expect(Object.keys(pkg.bkit.tracker).sort()).toEqual(["default", "github", "jira", "linear"]);
+  });
+
+  it("adopted audit findings have delivery parents and durable audit references", () => {
+    const auditPrompt = fs.readFileSync(auditPromptPath, "utf-8");
+    const trackersDoc = fs.readFileSync(trackersSourcePath, "utf-8");
+    const shapes = issueShapesSection(trackersDoc);
+    const workflowsDoc = fs.readFileSync(workflowsSourcePath, "utf-8");
+
+    expect(auditPrompt).toMatch(/Feature[\s\S]{0,140}Area|Area[\s\S]{0,140}Feature/);
+    expect(auditPrompt).toContain("**Audit reports:**");
+    expect(auditPrompt).toMatch(/(?:never|NEVER)[^\n]*Closes/i);
+
+    expect(shapes).toMatch(/Feature[\s\S]{0,180}Area|Area[\s\S]{0,180}Feature/);
+    expect(shapes).toContain("**Audit reports:**");
+    expect(shapes).toMatch(/(?:never|NEVER)[^\n]*Closes/);
+    expect(shapes).not.toContain("every issue filed from its runs' `Suggested Issues`, always");
+
+    expect(shapes).toContain("next:build");
+    expect(shapes).toContain("<= 10");
+    expect(shapes).toMatch(/1-3/);
+    expect(shapes).toContain("> 10");
+    expect(shapes).toContain("bkit.workflows.tasks");
+    expect(shapes).toMatch(/0-test/);
+
+    expect(workflowsDoc).not.toContain(
+      "`Suggested Issues` rows are always filed as sub-issues of the parent",
+    );
+    expect(workflowsDoc).toMatch(/How to organise work in the tracker|tracker guide|local guide/i);
+    expect(workflowsDoc).toContain("next:build");
+    expect(workflowsDoc).toContain("<= 10");
+  });
+
+  it("missing guide pointer retains existing audit filing behaviour", () => {
+    const auditPrompt = fs.readFileSync(auditPromptPath, "utf-8");
+    const shapes = issueShapesSection(fs.readFileSync(trackersSourcePath, "utf-8"));
+    const workflowsDoc = fs.readFileSync(workflowsSourcePath, "utf-8");
+
+    expect(auditPrompt).toContain("How to organise work in the tracker");
+    expect(auditPrompt).toMatch(/(?:without|absent|missing|no|Else)[\s\S]{0,260}sub-issues/i);
+    expect(auditPrompt).toContain("Create audit parent");
+
+    expect(shapes).toMatch(/How to organise work in the tracker|local guide|adopted/i);
+    expect(shapes).toMatch(/sub-issue/i);
+
+    expect(workflowsDoc).toMatch(/How to organise work in the tracker|local guide|adopted/i);
+    expect(workflowsDoc).toMatch(/sub-issue/i);
+  });
+
+  it("standing audit lookup includes adopted templates awaiting first run", () => {
+    const auditPrompt = fs.readFileSync(auditPromptPath, "utf-8");
+    const trackersDoc = fs.readFileSync(trackersSourcePath, "utf-8");
+    const promptsDoc = fs.readFileSync(promptsSourcePath, "utf-8");
+
+    expect(auditPrompt).toContain("docs/templates/bkit-audit-{slug}.md");
+    expect(auditPrompt).not.toContain('query: "standing audit parent issue that runs {TPL}"');
+    expect(auditPrompt).toMatch(/Manage: Audits|awaiting.*first run|standing.*audit/i);
+    expect(trackersDoc).toMatch(/awaiting a first run|awaiting.*first run/i);
+    expect(promptsDoc).toContain("bkit-audit-generate");
+  });
+});
+
+describe("tracker review and issues audit follow the six-role guide (#1079)", () => {
+  const utilityPath = path.resolve(".bkit/core/prompts/bkit-utility-update-tracker.md");
+  const issuesAuditPath = path.resolve(".bkit/core/docs/templates/bkit-audit-issues.md");
+  const instructionsPath = path.resolve(".bkit/instructions.md");
+
+  const read = (p: string): string => normalizeQuotes(fs.readFileSync(p, "utf-8"));
+
+  it("standing area audit manage and guide records have readiness exemptions", () => {
+    const utility = read(utilityPath);
+    const audit = read(issuesAuditPath);
+    const instructions = read(instructionsPath);
+    const exempt =
+      /`area`[\s\S]{0,40}`audit`[\s\S]{0,40}`manage`[\s\S]{0,300}(?:guide|exempt|except)|(?:exempt|except)[\s\S]{0,300}`area`[\s\S]{0,40}`audit`[\s\S]{0,40}`manage`/i;
+
+    expect(utility).toMatch(exempt);
+    expect(utility).toMatch(/standing[^\n]{0,200}`next:\*`|`next:\*`[^\n]{0,200}standing/i);
+    expect(audit).toMatch(exempt);
+    expect(audit).toMatch(/`next:\*`|`next:build`/);
+    expect(audit).toMatch(/How to organise work in the tracker|local guide/i);
+    expect(instructions).toMatch(
+      /\[tracker-next-labels\][^\n]*(?:`area`[\s\S]{0,40}`audit`[\s\S]{0,40}`manage`|standing)/i,
+    );
+    expect(utility).toMatch(/no `\/bkit-plan` trigger[^\n]{0,80}`next:build`/);
+    expect(audit).toMatch(/no `\/bkit-plan` trigger|settled single-PR/i);
+  });
+
+  it("only Task and Bug roles receive executable size estimates", () => {
+    const utility = read(utilityPath);
+    const audit = read(issuesAuditPath);
+    const sizeScale = audit.slice(audit.indexOf("### Size Scale"));
+
+    expect(sizeScale).toMatch(
+      /(?:only|leaf)[^\n]{0,120}Tasks?[^\n]{0,40}Bugs?|Tasks?(?: and |\/|, )Bugs?[^\n]{0,120}(?:only|leaf)/i,
+    );
+    expect(sizeScale).toMatch(/Area[\s\S]{0,200}Feature|Feature[\s\S]{0,200}Area/);
+    expect(sizeScale).toMatch(/Audits?[\s\S]{0,120}Management|Management[\s\S]{0,120}Audits?/i);
+    expect(sizeScale).toMatch(/(?:empty|no size|unsized|no estimate)/i);
+    expect(sizeScale).not.toContain("Size a standing or umbrella issue for one run");
+    expect(utility).toMatch(/(?:only|leaf)[^\n]{0,160}Tasks?[^\n]{0,40}Bugs?/i);
+    expect(utility).toMatch(
+      /size[^\n]{0,200}(?:Area|Feature)[^\n]{0,200}(?:empty|none|unsized|never)/i,
+    );
+  });
+
+  it("feature phase selection preserves later phases and child-only evidence", () => {
+    const utility = read(utilityPath);
+    const audit = read(issuesAuditPath);
+
+    expect(utility).toMatch(/feature-wide/i);
+    expect(utility).toMatch(/child-only/i);
+    expect(utility).toMatch(
+      /child[^\n]{0,200}(?:does not|never|cannot)[^\n]{0,120}(?:whole )?feature/i,
+    );
+    expect(utility).toMatch(
+      /(?:later|active) phase[^\n]{0,200}(?:preserve|keep|never (?:down|re)grade|not (?:down|re)grade)|(?:preserve|keep)[^\n]{0,120}(?:later|active) phase/i,
+    );
+    expect(utility).toMatch(/completed plan[^\n]{0,200}(?:later|downgrade|never)/i);
+    expect(audit).toMatch(/feature-wide/i);
+    expect(audit).toMatch(/child-only/i);
+  });
+
+  it("guide consultation preserves tracker utility mutation limits", () => {
+    const utility = read(utilityPath);
+
+    expect(utility).toContain(
+      "NEVER create, close, or reopen issues. NEVER comment on issues. NEVER create labels, milestones, or board fields.",
+    );
+    expect(utility).toContain("NEVER remove a parent or blocked-by link.");
+    expect(utility).toMatch(
+      /(?:local guide|How to organise work in the tracker)[^\n]{0,400}(?:does not|never|cannot|no)[^\n]{0,120}authori[sz]e[^\n]{0,240}(?:creat|clos)/i,
+    );
+    expect(utility).toMatch(
+      /(?:local guide|How to organise work in the tracker)[^\n]{0,500}(?:parent removal|remov\w+ (?:a |any )?parent)/i,
+    );
+  });
+});
+
+describe("Linear and Jira filing-to-closure walkthroughs (#1079)", () => {
+  const trackersPath = path.join(getBkitDocsRoot(), "trackers.md");
+
+  /** Body of the heading that names the provider's walkthrough, up to the next heading of the same or a higher level. */
+  function walkthroughSection(doc: string, provider: "Linear" | "Jira"): string {
+    const lines = normalizeQuotes(doc).split("\n");
+    const startIdx = lines.findIndex((l) =>
+      new RegExp(
+        `^#{2,5} .*\\b${provider}\\b.*walkthrough|^#{2,5} .*walkthrough.*\\b${provider}\\b`,
+        "i",
+      ).test(l),
+    );
+    if (startIdx === -1) return "";
+    const level = /^(#+)/.exec(lines[startIdx]!)![1]!.length;
+    const out = [lines[startIdx]!];
+    for (const line of lines.slice(startIdx + 1)) {
+      const m = /^(#+) /.exec(line);
+      if (m && m[1]!.length <= level) break;
+      out.push(line);
+    }
+    return out.join("\n");
+  }
+
+  it("Linear walkthrough uses the required blocker direction and workflow states", () => {
+    const section = walkthroughSection(fs.readFileSync(trackersPath, "utf-8"), "Linear");
+
+    expect(section).not.toBe("");
+    expect(section).toMatch(/feature/i);
+    expect(section).toMatch(/blocked child|blocked task/i);
+    expect(section).toMatch(/audit finding|finding/i);
+    expect(section).toMatch(/parent/i);
+    expect(section).toMatch(/project/i);
+    expect(section).toMatch(/milestone/i);
+    expect(section).toMatch(/Blocked by[\s\S]{0,200}Blocks|Blocks[\s\S]{0,200}Blocked by/);
+    expect(section).toMatch(/In Progress|started/);
+    expect(section).toMatch(/In Review/);
+    expect(section).toMatch(/Done|completed/);
+    expect(section).toMatch(
+      /without (?:installed )?(?:filing )?templates|no (?:installed )?(?:filing )?templates/i,
+    );
+  });
+
+  it("Jira walkthrough preserves hierarchy limits fields and workflow states", () => {
+    const section = walkthroughSection(fs.readFileSync(trackersPath, "utf-8"), "Jira");
+
+    expect(section).not.toBe("");
+    expect(section).toMatch(/feature/i);
+    expect(section).toMatch(/blocked child|blocked task/i);
+    expect(section).toMatch(/audit finding|finding/i);
+    expect(section).toMatch(/Epic/);
+    expect(section).toMatch(
+      /hierarch(?:y|ies)[\s\S]{0,200}(?:limit|level|fallback)|(?:limit|level|fallback)[\s\S]{0,200}hierarch(?:y|ies)/i,
+    );
+    expect(section).toMatch(/fix ?version|release/i);
+    expect(section).toMatch(/inwardIssue/);
+    expect(section).toMatch(/outwardIssue/);
+    expect(section).toMatch(/is blocked by/);
+    expect(section).toMatch(/transition/i);
+    expect(section).toMatch(/In Progress/);
+    expect(section).toMatch(/In Review/);
+    expect(section).toMatch(/Done/);
+    expect(section).toMatch(
+      /without (?:installed )?(?:filing )?templates|no (?:installed )?(?:filing )?templates/i,
+    );
+  });
+
+  it("provider walkthrough CLI rejects build while a prerequisite is open", () => {
+    const doc = fs.readFileSync(trackersPath, "utf-8");
+    for (const provider of ["Linear", "Jira"] as const) {
+      const section = walkthroughSection(doc, provider);
+      expect(section, provider).not.toBe("");
+      expect(section, provider).toContain("issues blocked-by");
+      expect(section, provider).toMatch(/`open`|open count/i);
+      expect(section, provider).toMatch(/exit(?:s)? (?:0|OK|successfully)|succe\w+/i);
+      expect(section, provider).toMatch(/\/bkit-build/);
+      expect(section, provider).toMatch(/refus\w+|stops?|rejects?/i);
+      expect(section, provider).toMatch(
+        /(?:open|positive|greater than 0|> ?0)[\s\S]{0,200}(?:refus|stop|reject)|(?:refus|stop|reject)[\s\S]{0,200}(?:open|positive|> ?0)/i,
+      );
+    }
+  });
+
+  it("tracker fallback preserves supplied Markdown and machine markers", () => {
+    const doc = fs.readFileSync(trackersPath, "utf-8");
+    for (const provider of ["Linear", "Jira"] as const) {
+      const section = walkthroughSection(doc, provider);
+      expect(section, provider).not.toBe("");
+      expect(section, provider).toMatch(/exit 80/);
+      expect(section, provider).toContain("tracker.done");
+      expect(section, provider).toMatch(/byte-for-byte/);
+      expect(section, provider).toContain("###### bkit:generated");
+      expect(section, provider).toContain("###### bkit:ignore-earlier");
+      expect(section, provider).toMatch(/commentFile|supplied (?:Markdown|payload)/);
+    }
+  });
+
+  it("Jira walkthrough hierarchy fallback names hierarchy levels not a Task-cannot-parent-Task rule", () => {
+    const section = walkthroughSection(fs.readFileSync(trackersPath, "utf-8"), "Jira");
+
+    expect(section).not.toBe("");
+    expect(section).not.toMatch(/cannot parent/i);
+    expect(section).toMatch(/hierarchy level/i);
+  });
+
+  it("guide uses work type for Jira and links the Linear issue-property page", () => {
+    const doc = normalizeQuotes(fs.readFileSync(trackersPath, "utf-8"));
+    const section = walkthroughSection(doc, "Jira");
+
+    expect(section).not.toBe("");
+    expect(section).toMatch(/work type/i);
+    expect(doc).not.toMatch(/Jira has none, because the issue type/);
+    expect(doc).not.toContain("issue-properties-home");
+    expect(doc).toContain("https://linear.app/docs/issue-property)");
   });
 });

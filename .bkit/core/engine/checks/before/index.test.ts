@@ -126,6 +126,25 @@ describe("runPreflight", () => {
     expect(advisories.filter((f) => f.id === "bkit-tasks-form-stale")).toHaveLength(1);
   });
 
+  it("reports the renamed Task form cap advisory through normal preflight", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 6 } } } }),
+      "utf-8",
+    );
+    fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-task.yml"),
+      "description: up to `bkit.workflows.tasks.maxPerGroup` tasks (default 5)\n",
+      "utf-8",
+    );
+    const { advisories } = runPreflight(makeModules("core"), tmpDir);
+    const stale = advisories.filter((f) => f.id === "bkit-tasks-form-stale");
+    expect(stale).toHaveLength(1);
+    expect(stale[0]!.detect).toContain(".github/ISSUE_TEMPLATE/bkit-task.yml");
+    expect(stale[0]!.detect).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5) is 6");
+  });
+
   it("collects build publish advisories into advisories", () => {
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),

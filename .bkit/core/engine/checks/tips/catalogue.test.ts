@@ -979,10 +979,10 @@ describe("SETUP_TIPS — detection", () => {
 
     /**
      * Write every project doc as `texts[topic]` (populated by default) and index them all, plus a
-     * populated `docs/components.md`.
+     * populated `docs/areas.md`.
      */
     const writeProjectDocs = (texts: Partial<Record<string, string>> = {}) => {
-      write("docs/components.md", POPULATED_DOC);
+      write("docs/areas.md", POPULATED_DOC);
       const rows: string[] = [];
       for (const topic of PROJECT_DOC_TOPICS) {
         const rel = projectDocPath(topic);
@@ -1002,9 +1002,9 @@ describe("SETUP_TIPS — detection", () => {
       expect(projectDocsTip().fires(cwd)).toBe(true);
     });
 
-    it("project-docs tip fires when docs/components.md is missing", () => {
+    it("project-docs tip fires when docs/areas.md is missing", () => {
       writeProjectDocs();
-      fs.rmSync(path.join(cwd, "docs", "components.md"));
+      fs.rmSync(path.join(cwd, "docs", "areas.md"));
       expect(detectProjectDocs(cwd).map((f) => f.id)).toEqual(["project-docs-missing"]);
       expect(projectDocsTip().fires(cwd)).toBe(true);
     });
@@ -1070,6 +1070,35 @@ describe("SETUP_TIPS — detection", () => {
       expect(kept).not.toContain("project-docs-missing");
       expect(kept).not.toContain("project-docs-unpopulated");
       expect(kept).toContain("project-docs-index-missing");
+    });
+
+    const writeTenTopicsOnly = () => {
+      const rows: string[] = [];
+      for (const topic of PROJECT_DOC_TOPICS) {
+        const rel = projectDocPath(topic);
+        write(rel, POPULATED_DOC);
+        rows.push(`| \`${rel}\` | ○ | ○ | ○ | ○ | ○ | Project doc. |\n`);
+      }
+      write(".agents/docs.md", INDEX_HEAD + rows.join(""));
+    };
+
+    it("project documentation tip follows canonical area map state", () => {
+      writeTenTopicsOnly();
+      write("docs/components.md", POPULATED_DOC);
+      expect(detectProjectDocs(cwd).map((f) => f.id)).toEqual(["project-docs-missing"]);
+      expect(projectDocsTip().fires(cwd)).toBe(true);
+
+      fs.rmSync(path.join(cwd, "docs", "components.md"));
+      write(
+        "docs/areas.md",
+        "> Starter document. Copy it to `docs/areas.md`.\n\n# Areas\n\n## Repository purpose\n\n[Purpose.]\n",
+      );
+      expect(detectProjectDocs(cwd).map((f) => f.id)).toEqual(["project-docs-unpopulated"]);
+      expect(projectDocsTip().fires(cwd)).toBe(true);
+
+      write("docs/areas.md", POPULATED_DOC);
+      expect(detectProjectDocs(cwd).map((f) => f.id)).toEqual([]);
+      expect(projectDocsTip().fires(cwd)).toBe(false);
     });
   });
 

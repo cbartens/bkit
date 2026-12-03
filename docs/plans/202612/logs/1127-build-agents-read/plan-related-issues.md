@@ -16,11 +16,11 @@ Filing group: **Planning, delegation and human decisions**.
 
 Related Areas: [Shipped templates and starter tools](https://github.com/cbartens/bkit/issues/1081) · [Workflows, delegation and decisions](https://github.com/cbartens/bkit/issues/750) · [Project memory, records and ledgers](https://github.com/cbartens/bkit/issues/1083) · [Trackers and external evidence](https://github.com/cbartens/bkit/issues/1084).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#agent-instructions-context-and-skills). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#agent-instructions-context-and-skills). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 2026-11-25 · Area filing review
 
-Choose which instructions, project evidence and skills an agent receives for its task, including what to reload after compaction. File an irrelevant brief or a missing rule here. File a broken ledger query under Project memory and a failed tracker read under Tracker integrations. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#agent-instructions-context-and-skills).
+Choose which instructions, project evidence and skills an agent receives for its task, including what to reload after compaction. File an irrelevant brief or a missing rule here. File a broken ledger query under Project memory and a failed tracker read under Tracker integrations. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#agent-instructions-context-and-skills).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -38,7 +38,7 @@ Updated the filing description and related Area links. Define how agents carry o
 
 <!-- shipped-ownership-decision-20261125 -->
 
-The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#agent-instructions-context-and-skills) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
+The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#agent-instructions-context-and-skills) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
 
 <!-- bkit-final-area-titles-20261125 -->
 
@@ -634,11 +634,11 @@ Filing group: **Execution environments, models and integrations**.
 
 Related Areas: [Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100) · [Agent permissions and tool safety](https://github.com/cbartens/bkit/issues/1101).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#tracker-and-evidence-connections). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#tracker-and-evidence-connections). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 2026-11-24 · Tracker organisation
 
-This standing Area owns Tracker and evidence connections. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#tracker-and-evidence-connections), and the local component map links back. Delivery work is tracked through native sub-issues.
+This standing Area owns Tracker and evidence connections. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#tracker-and-evidence-connections), and the local component map links back. Delivery work is tracked through native sub-issues.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -648,7 +648,7 @@ The Area is now **Issue trackers and external evidence**. The matching component
 
 2026-11-25 · Area filing review
 
-Read and update work items, project fields and comments, and retrieve CI or runtime evidence through configured services. File a broken tracker write or log connector here. Agent context owns which retrieved evidence reaches a brief. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#tracker-and-evidence-connections).
+Read and update work items, project fields and comments, and retrieve CI or runtime evidence through configured services. File a broken tracker write or log connector here. Agent context owns which retrieved evidence reaches a brief. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#tracker-and-evidence-connections).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -666,7 +666,7 @@ Updated the filing description and related Area links. Read and update tracker w
 
 <!-- shipped-ownership-decision-20261125 -->
 
-The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#tracker-and-evidence-connections) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
+The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#tracker-and-evidence-connections) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
 
 <!-- bkit-final-area-titles-20261125 -->
 
@@ -680,11 +680,11 @@ Filing group: **Durable memory, observability and evaluation**.
 
 Related Areas: [Workflow analysis, stats and harvest](https://github.com/cbartens/bkit/issues/754) · [Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#progress-and-project-memory). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#progress-and-project-memory). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 2026-11-24 · Tracker organisation
 
-This standing Area owns Progress and project memory. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#progress-and-project-memory), and the local component map links back. Delivery work is tracked through native sub-issues.
+This standing Area owns Progress and project memory. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#progress-and-project-memory), and the local component map links back. Delivery work is tracked through native sub-issues.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -694,7 +694,7 @@ The Area is now **Workflow records, ledgers and project memory**. The matching c
 
 2026-11-25 · Area filing review
 
-Store and retrieve decisions, lessons, failures, deferrals and per-run observations such as cost, timing and outcomes. File missing cost data for a run here. Workflow metrics owns comparisons across runs, and agent context owns what goes into a brief. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#progress-and-project-memory).
+Store and retrieve decisions, lessons, failures, deferrals and per-run observations such as cost, timing and outcomes. File missing cost data for a run here. Workflow metrics owns comparisons across runs, and agent context owns what goes into a brief. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#progress-and-project-memory).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
@@ -712,7 +712,7 @@ Updated the filing description and related Area links. Store and retrieve decisi
 
 <!-- shipped-ownership-decision-20261125 -->
 
-The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#progress-and-project-memory) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
+The component map and current Area filing links now use the final titles. [Component map entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#progress-and-project-memory) · [Final Area list](https://github.com/cbartens/bkit/issues/1095#issuecomment-7151532815).
 
 <!-- bkit-final-area-titles-20261125 -->
 
@@ -726,21 +726,21 @@ Filing group: **Set up a project**.
 
 Related Areas: [Agent prompts, context and skills](https://github.com/cbartens/bkit/issues/1100) · [Workflow analysis, stats and harvest](https://github.com/cbartens/bkit/issues/754) · [Installation and upgrades](https://github.com/cbartens/bkit/issues/751).
 
-[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/components.md#project-starter-tools). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+[Component responsibilities and boundaries](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#project-starter-tools). Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 2026-11-24 · Tracker organisation
 
-This standing Area owns Project starter tools. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/components.md#project-starter-tools), and the local component map links back. Delivery work is tracked through native sub-issues.
+This standing Area owns Project starter tools. Its issue description links to the [matching component entry](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#project-starter-tools), and the local component map links back. Delivery work is tracked through native sub-issues.
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 
 <!-- tracker-organisation-1080-20261124 -->
 
-The Area title now names the templates a project copies and owns, including its CI and Renovate configuration. The [component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#project-starter-tools) uses the same title in local commit `43b1ca2f2`.
+The Area title now names the templates a project copies and owns, including its CI and Renovate configuration. The [component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#project-starter-tools) uses the same title in local commit `43b1ca2f2`.
 
 2026-11-25 · Area filing review
 
-Supply templates a project copies and maintains, including CI, secrets tooling, code maps and repository maintenance. File a defect in a copied CI workflow here. The quality gates Area owns the evidence bkit requires from CI. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/components.md#project-starter-tools).
+Supply templates a project copies and maintains, including CI, secrets tooling, code maps and repository maintenance. File a defect in a copied CI workflow here. The quality gates Area owns the evidence bkit requires from CI. [Component map](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#project-starter-tools).
 
 Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
 

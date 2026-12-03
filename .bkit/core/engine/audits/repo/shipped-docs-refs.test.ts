@@ -76,20 +76,37 @@ const FILES = [...new Set([...manifestMarkdown(), ...PAYLOAD_DOCS])]
   .filter((f) => fs.existsSync(path.join(REPO_ROOT, f)))
   .sort();
 
+/** Unfenced lines (0-based index), respecting CommonMark nested fence character and length. */
+function unfencedLines(raw: string): { index: number; line: string }[] {
+  const out: { index: number; line: string }[] = [];
+  let openChar = "";
+  let openTicks = 0;
+  raw.split("\n").forEach((line, index) => {
+    if (openTicks === 0) {
+      const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m && (m[1][0] !== "`" || !m[2].includes("`"))) {
+        openChar = m[1][0];
+        openTicks = m[1].length;
+        return;
+      }
+      out.push({ index, line });
+      return;
+    }
+    const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+    if (m && m[1][0] === openChar && m[1].length >= openTicks) {
+      openChar = "";
+      openTicks = 0;
+    }
+  });
+  return out;
+}
+
 /** Offending lines, with the fenced-code blocks stripped out first. */
 function offenders(rel: string, re: RegExp): string[] {
   const raw = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
-  const out: string[] = [];
-  let inFence = false;
-  raw.split("\n").forEach((line, i) => {
-    if (/^\s*(`{3,})/.test(line)) {
-      inFence = !inFence;
-      return;
-    }
-    if (inFence) return;
-    if (re.test(line)) out.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
-  });
-  return out;
+  return unfencedLines(raw)
+    .filter(({ line }) => re.test(line))
+    .map(({ index, line }) => `${rel}:${index + 1}: ${line.trim().slice(0, 120)}`);
 }
 
 describe("shipped docs carry no internal identifiers", () => {
@@ -97,6 +114,23 @@ describe("shipped docs carry no internal identifiers", () => {
     expect(FILES.length).toBeGreaterThan(8);
     expect(FILES).toContain(".bkit/core/.bkit/workflows.md");
     expect(FILES).toContain(".bkit/core/.bkit/cloud.md");
+  });
+
+  it("strips nested shorter fences and resumes scanning after the matching outer fence", () => {
+    const md = [
+      "before #12",
+      "````markdown",
+      "```mermaid",
+      "style delivery fill:#f0f3f7,stroke:#8491a3",
+      "```",
+      "inside outer #34",
+      "````",
+      "after #56",
+    ].join("\n");
+    expect(unfencedLines(md)).toEqual([
+      { index: 0, line: "before #12" },
+      { index: 7, line: "after #56" },
+    ]);
   });
 
   for (const rel of FILES) {
@@ -216,7 +250,7 @@ const TOPICS = [
   "noise",
   "setup",
 ] as const;
-const TOPIC_PATH = new RegExp(`docs/(?:${TOPICS.join("|")}|components)\\.md`);
+const TOPIC_PATH = new RegExp(`docs/(?:${TOPICS.join("|")}|areas)\\.md`);
 const OUTCOMES = ["added", "retained", "corrected", "not-applicable"] as const;
 const COVERAGE_HEADING = "## Documentation Consultation Coverage";
 
@@ -546,7 +580,7 @@ describe("documentation warning contracts", () => {
 // Section citations of the project-document starters
 // ---------------------------------------------------------------------------
 
-const STARTER_TOPICS = [...TOPICS, "components", "capabilities"];
+const STARTER_TOPICS = [...TOPICS, "areas", "capabilities"];
 const CITATION_SKIP_DIRS = new Set(["__fixtures__", "dist", "node_modules"]);
 
 /** Every shipped file under `.bkit/core/` and `.bkit/templates/`, relative to the repo root. */
@@ -563,17 +597,13 @@ function shippedFiles(dir: string): string[] {
 
 /** The `##`, `###` and `####` headings of a starter, outside fenced blocks. */
 function starterHeadings(topic: string): string[] {
-  let inFence = false;
   const out: string[] = [];
-  for (const line of readRepo(`.bkit/templates/docs/${topic}.md`).split("\n")) {
-    if (/^\s*(`{3,})/.test(line)) inFence = !inFence;
-    else if (!inFence) {
-      const m = /^#{2,4}\s+(.+?)\s*$/.exec(line);
-      if (m) {
-        out.push(normaliseCitation(m[1]));
-        const bare = normaliseCitation(m[1].replace(/\s*[([].*$/, ""));
-        if (bare) out.push(bare);
-      }
+  for (const { line } of unfencedLines(readRepo(`.bkit/templates/docs/${topic}.md`))) {
+    const m = /^#{2,4}\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      out.push(normaliseCitation(m[1]));
+      const bare = normaliseCitation(m[1].replace(/\s*[([].*$/, ""));
+      if (bare) out.push(bare);
     }
   }
   return out;

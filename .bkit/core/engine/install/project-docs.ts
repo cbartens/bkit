@@ -11,7 +11,9 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 import { LOG_PREFIX } from "../shared/log-prefix.js";
+import { getTemplatesRoot } from "../shared/package-roots.js";
 import { findLineAnchoredMarkers, stripManagedWrapper } from "./managed-block.js";
 import type { WrapperProblem } from "./managed-block.js";
 
@@ -668,6 +670,853 @@ function logReport(report: ProjectDocsReport, tag: string): void {
   if (report.indexProblem !== null) {
     console.warn(
       `${LOG_PREFIX} ${PROJECT_INDEX_PATH}: not edited — ${report.indexProblem}. Add a row for ${report.migrated.length + report.registered.length > 0 ? "each project document" : "the project documents you copied"} under a \`## Project Documents\` table below \`<!-- bkit:end -->\` by hand.`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Universal area-map migration (`docs/components.md` → `docs/areas.md`)
+// ---------------------------------------------------------------------------
+
+export interface AreaMapMigrationOptions {
+  dryRun: boolean;
+  onAfterRead?: () => void;
+  failAtStep?: "after-dest" | "after-link" | "before-delete";
+}
+
+export interface AreaMapMigrationReport {
+  outcome: "migrated" | "preserved" | "starter-created" | "conflict" | "unsafe" | "incomplete";
+  written: string[];
+  deleted: string[];
+  linksUpdated: string[];
+  registered: boolean;
+  conflicts: string[];
+  errors: string[];
+  skipped: string[];
+  leftAlone: string[];
+}
+
+const LEGACY_MAP_PURPOSE_LINE = "A purpose-based view of what the repository does";
+
+function isLegacyAreaMap(text: string): boolean {
+  const unwrapped = stripManagedWrapper(text);
+  const base = unwrapped.status === "removed" ? unwrapped.content : text;
+  const firstHeading = base.split(/\r\n?|\n/).find((l) => /^#{1,6}\s/.test(l));
+  return (
+    firstHeading !== undefined &&
+    /^#\s+Components\s*$/i.test(firstHeading) &&
+    base.includes(LEGACY_MAP_PURPOSE_LINE)
+  );
+}
+
+const OLD_AREA_MAP_PATH = "docs/components.md";
+const CANONICAL_AREA_MAP_PATH = "docs/areas.md";
+const CANONICAL_AREA_ROW =
+  "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |";
+const FALLBACK_AREA_STARTER =
+  "> Starter document. `bkit install` and `bkit upgrade` create this starter at `docs/areas.md` when neither map exists, and never overwrite an existing copy. Fill it in, then delete this introduction.\n\n# Areas\n\n## Repository purpose\n\n[The intended users, problem, result and main limits of the repository.]\n\n## Open questions\n\n[Each unresolved fact, who can answer it and which section it affects.]\n";
+const LINK_SCAN_SKIP_DIRS = [".git", "node_modules", ".bkit", ".worktrees"] as const;
+
+function sha256Text(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+function readAreaStarter(root: string): string {
+  for (const candidate of [
+    path.join(getTemplatesRoot(), "docs", "areas.md"),
+    path.join(root, ".bkit", "templates", "docs", "areas.md"),
+  ]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return fs.readFileSync(candidate, "utf-8");
+    }
+  }
+  return FALLBACK_AREA_STARTER;
+}
+
+function headingSlug(rawHeading: string): string {
+  return rawHeading
+    .toLowerCase()
+    .replace(/<[^>]+>/g, "")
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+}
+
+function collectMarkdownAnchors(markdown: string): Set<string> {
+  const slugs = new Set<string>();
+  let fence: string | null = null;
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const mark = fm[1]!;
+      if (fence === null) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      const slug = headingSlug(heading[1]!);
+      if (slug) slugs.add(slug);
+    }
+    for (const attr of line.matchAll(/\b(?:id|name)=["']([^"']+)["']/g)) {
+      if (attr[1]) slugs.add(attr[1]);
+    }
+  }
+  return slugs;
+}
+
+interface ParsedMapSection {
+  headingLine: string;
+  slug: string;
+  raw: string;
+  normalizedBody: string;
+}
+
+interface ParsedAreaMap {
+  preamble: string;
+  normalizedPreambleProse: string;
+  sections: ParsedMapSection[];
+}
+
+function normalizeMapComparisonText(text: string): string {
+  const unified = text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\bdocs\/components\.md\b/g, "docs/areas.md");
+  const collapsed = unified.split("\n").map((l) => l.replace(/[ \t]+/g, " ").trim());
+  return collapsed
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function parseAreaMap(text: string): ParsedAreaMap {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const preambleLines: string[] = [];
+  const rawSections: Array<{ headingLine: string; slug: string; bodyLines: string[] }> = [];
+  let fence: string | null = null;
+  for (const line of lines) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const mark = fm[1]!;
+      if (fence === null) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+    }
+    if (fence === null && /^##\s+\S/.test(line)) {
+      const title = line.replace(/^##\s+/, "").trim();
+      rawSections.push({ headingLine: line, slug: headingSlug(title), bodyLines: [] });
+      continue;
+    }
+    if (rawSections.length === 0) preambleLines.push(line);
+    else rawSections[rawSections.length - 1]!.bodyLines.push(line);
+  }
+  const preamble = preambleLines.join("\n");
+  const proseLines = preambleLines.filter((l) => {
+    const trimmed = l.trim();
+    return (
+      trimmed !== "" &&
+      !/^#\s+/.test(trimmed) &&
+      !trimmed.startsWith(">") &&
+      !/^<a id="components"><\/a>$/.test(trimmed)
+    );
+  });
+  return {
+    preamble,
+    normalizedPreambleProse: normalizeMapComparisonText(proseLines.join("\n")),
+    sections: rawSections.map((s) => {
+      const rawBody = s.bodyLines.join("\n");
+      return {
+        headingLine: s.headingLine,
+        slug: s.slug,
+        raw: `${s.headingLine}\n${rawBody}`.replace(/\n+$/, "\n"),
+        normalizedBody: normalizeMapComparisonText(rawBody),
+      };
+    }),
+  };
+}
+
+function adaptOldMapToCanonical(oldText: string, needsComponentsAnchor: boolean): string {
+  const unwrapped = stripManagedWrapper(oldText);
+  const base = unwrapped.status === "removed" ? unwrapped.content : oldText;
+  const eol = base.includes("\r\n") ? "\r\n" : "\n";
+  const lines = base.replace(/\r\n?/g, "\n").split("\n");
+  let replacedTitle = false;
+  const adapted = lines.map((line) => {
+    if (!replacedTitle && /^#\s+Components\s*$/i.test(line)) {
+      replacedTitle = true;
+      return needsComponentsAnchor ? '<a id="components"></a>\n\n# Areas' : "# Areas";
+    }
+    return line;
+  });
+  return adapted.join("\n").replace(/\n/g, eol);
+}
+
+function oldIntroProse(preamble: string): string {
+  const lines = preamble.split("\n");
+  const isProse = (l: string): boolean => {
+    const t = l.trim();
+    return t !== "" && !/^#\s+/.test(t) && !/^<a id="components"><\/a>$/.test(t);
+  };
+  const first = lines.findIndex(isProse);
+  let last = lines.length - 1;
+  while (last > first && !isProse(lines[last]!)) last--;
+  return lines.slice(first, last + 1).join("\n");
+}
+
+function reconcileBothMaps(
+  oldText: string,
+  newText: string,
+): { ok: true; merged: string } | { ok: false; conflicts: string[] } {
+  const oldParsed = parseAreaMap(oldText);
+  const newParsed = parseAreaMap(newText);
+  const conflicts: string[] = [];
+
+  if (
+    oldParsed.normalizedPreambleProse !== "" &&
+    newParsed.normalizedPreambleProse !== "" &&
+    oldParsed.normalizedPreambleProse !== newParsed.normalizedPreambleProse
+  ) {
+    conflicts.push(
+      `${CANONICAL_AREA_MAP_PATH} and ${OLD_AREA_MAP_PATH} define conflicting introductory scope text above the first section`,
+    );
+  }
+
+  if (oldParsed.sections.length === 0 && newParsed.sections.length === 0) {
+    const oldNorm = normalizeMapComparisonText(oldText.replace(/^#\s+Components\b/im, "# Areas"));
+    const newNorm = normalizeMapComparisonText(newText);
+    if (oldNorm !== newNorm) {
+      conflicts.push(
+        `${CANONICAL_AREA_MAP_PATH} and ${OLD_AREA_MAP_PATH} define conflicting body content`,
+      );
+    }
+    return conflicts.length > 0 ? { ok: false, conflicts } : { ok: true, merged: newText };
+  }
+
+  const newBySlug = new Map<string, ParsedMapSection>();
+  for (const s of newParsed.sections) newBySlug.set(s.slug, s);
+  const newAnchors = collectMarkdownAnchors(newText);
+  const uniqueOldSections: ParsedMapSection[] = [];
+
+  for (const oldSec of oldParsed.sections) {
+    const matchingNew = newBySlug.get(oldSec.slug);
+    if (matchingNew !== undefined) {
+      if (oldSec.normalizedBody !== matchingNew.normalizedBody) {
+        conflicts.push(
+          `${CANONICAL_AREA_MAP_PATH} and ${OLD_AREA_MAP_PATH} define conflicting boundaries for "${oldSec.headingLine}" (#${oldSec.slug})`,
+        );
+      }
+      continue;
+    }
+    for (const anchor of collectMarkdownAnchors(oldSec.raw)) {
+      if (newAnchors.has(anchor)) {
+        conflicts.push(
+          `${OLD_AREA_MAP_PATH} section "${oldSec.headingLine}" collides with existing anchor #${anchor} in ${CANONICAL_AREA_MAP_PATH}`,
+        );
+      }
+    }
+    uniqueOldSections.push(oldSec);
+  }
+
+  if (conflicts.length > 0) return { ok: false, conflicts };
+  const carryOldProse =
+    oldParsed.normalizedPreambleProse !== "" && newParsed.normalizedPreambleProse === "";
+  if (uniqueOldSections.length === 0 && !carryOldProse) return { ok: true, merged: newText };
+
+  const eol = newText.includes("\r\n") ? "\r\n" : "\n";
+  const mergedSections: string[] = [];
+  const openQuestionsIdx = newParsed.sections.findIndex((s) => s.slug === "open-questions");
+  const beforeIdx = openQuestionsIdx === -1 ? newParsed.sections.length : openQuestionsIdx;
+  for (const sec of newParsed.sections.slice(0, beforeIdx)) {
+    mergedSections.push(sec.raw.trimEnd());
+  }
+  for (const sec of uniqueOldSections) {
+    mergedSections.push(sec.raw.trimEnd());
+  }
+  for (const sec of newParsed.sections.slice(beforeIdx)) {
+    mergedSections.push(sec.raw.trimEnd());
+  }
+  let head = newParsed.preamble.trimEnd();
+  if (carryOldProse) {
+    const prose = oldIntroProse(oldParsed.preamble);
+    const headLines = head.split("\n");
+    const titleIdx = headLines.findIndex((l) => /^#\s+/.test(l.trim()));
+    head =
+      titleIdx === -1
+        ? [...(head === "" ? [] : [head, ""]), prose].join("\n")
+        : [...headLines.slice(0, titleIdx + 1), "", prose, ...headLines.slice(titleIdx + 1)]
+            .join("\n")
+            .trimEnd();
+  }
+  const joined = (head === "" ? "" : `${head}\n\n`) + mergedSections.join("\n\n") + "\n";
+  return { ok: true, merged: joined.replace(/\n/g, eol) };
+}
+
+function writeFileAtomic(target: string, content: string): void {
+  const tmp = path.join(
+    path.dirname(target),
+    `${path.basename(target)}.${process.pid}.${Date.now()}.tmp`,
+  );
+  try {
+    fs.writeFileSync(tmp, content, "utf-8");
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+function readRepoTags(root: string): Set<string> {
+  const tags = new Set<string>();
+  const listed = spawnSync("git", ["for-each-ref", "--format=%(refname:strip=2)", "refs/tags"], {
+    cwd: root,
+    encoding: "utf-8",
+  });
+  if (listed.status === 0 && typeof listed.stdout === "string") {
+    for (const line of listed.stdout.split("\n")) {
+      if (line.trim() !== "") tags.add(line.trim());
+    }
+    return tags;
+  }
+  const walk = (dir: string, prefix: string): void => {
+    if (!fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(dir, e.name), `${prefix}${e.name}/`);
+      else if (e.isFile()) tags.add(`${prefix}${e.name}`);
+    }
+  };
+  walk(path.join(root, ".git", "refs", "tags"), "");
+  const packedPath = path.join(root, ".git", "packed-refs");
+  if (fs.existsSync(packedPath)) {
+    const packed = fs.readFileSync(packedPath, "utf-8");
+    for (const m of packed.matchAll(/^[0-9a-f]+ refs\/tags\/(\S+)$/gim)) tags.add(m[1]!);
+  }
+  return tags;
+}
+
+function isRevisionPinnedRef(rev: string, tags: ReadonlySet<string>): boolean {
+  if (tags.has(rev)) return true;
+  if (/^[0-9a-f]{7,40}$/i.test(rev)) return true;
+  if (/^v?\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/i.test(rev)) return true;
+  return false;
+}
+
+function parseRepoSlug(url: string): string | null {
+  const m =
+    /^(?:[a-z+]+:\/\/(?:[^@/]+@)?[^/:]+(?::\d+)?\/|[^@/\s]+@[^:/\s]+:)([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(
+      url.trim(),
+    );
+  return m ? m[1]!.toLowerCase() : null;
+}
+
+function readOriginSlug(root: string): string | null {
+  const res = spawnSync("git", ["config", "--get", "remote.origin.url"], {
+    cwd: root,
+    encoding: "utf-8",
+  });
+  if (res.status === 0 && res.stdout.trim() !== "") return parseRepoSlug(res.stdout);
+  try {
+    const cfg = fs.readFileSync(path.join(root, ".git", "config"), "utf-8");
+    const sec = /\[remote "origin"\]([^[]*)/.exec(cfg);
+    const url = sec ? /^\s*url\s*=\s*(.+)$/m.exec(sec[1]!) : null;
+    return url ? parseRepoSlug(url[1]!) : null;
+  } catch {
+    return null;
+  }
+}
+
+function rewriteMapHref(
+  fromRel: string,
+  href: string,
+  ownSlug: string | null,
+  tags: ReadonlySet<string>,
+): string | null {
+  const remoteMatch =
+    /^(https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:blob|tree)\/)([^/]+)\/docs\/components\.md$/.exec(href);
+  if (remoteMatch) {
+    const [, prefix, slug, rev] = remoteMatch;
+    if (ownSlug === null || slug!.toLowerCase() !== ownSlug) return null;
+    if (isRevisionPinnedRef(rev!, tags)) return null;
+    return `${prefix}${rev}/docs/areas.md`;
+  }
+  if (href === "/docs/components.md") return "/docs/areas.md";
+  if (href.includes("://") || href.startsWith("#") || href.startsWith("mailto:")) return null;
+  const fromDir = path.posix.dirname(fromRel);
+  const resolved = path.posix.normalize(fromDir === "." ? href : `${fromDir}/${href}`);
+  if (resolved !== OLD_AREA_MAP_PATH) return null;
+  return href.replace(/components\.md$/, "areas.md");
+}
+
+function rewriteMarkdownLinksToAreaMap(
+  rel: string,
+  content: string,
+  ownSlug: string | null,
+  tags: ReadonlySet<string>,
+): { updated: string; referencedFragments: string[] } | null {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
+  let fence: string | null = null;
+  let changed = false;
+  const referencedFragments: string[] = [];
+
+  const nextLines = lines.map((line) => {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const mark = fm[1]!;
+      if (fence === null) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
+      return line;
+    }
+    if (fence !== null) return line;
+
+    let out = line.replace(
+      /(\[[^\]]*\]\(\s*<?)([^)\s>#]+)(#[^)\s>]*)?(>?(?:\s+"[^"]*")?\s*\))/g,
+      (full, pre: string, href: string, frag: string | undefined, post: string) => {
+        const nextHref = rewriteMapHref(rel, href, ownSlug, tags);
+        if (nextHref === null) return full;
+        changed = true;
+        if (frag && frag.length > 1) referencedFragments.push(frag.slice(1));
+        return `${pre}${nextHref}${frag ?? ""}${post}`;
+      },
+    );
+    out = out.replace(
+      /^(\s*\[[^\]]+\]:\s*<?)([^\s>#]+)(#[^\s>]*)?(>?(?:\s+"[^"]*")?\s*)$/,
+      (full, pre: string, href: string, frag: string | undefined, post: string) => {
+        const nextHref = rewriteMapHref(rel, href, ownSlug, tags);
+        if (nextHref === null) return full;
+        changed = true;
+        if (frag && frag.length > 1) referencedFragments.push(frag.slice(1));
+        return `${pre}${nextHref}${frag ?? ""}${post}`;
+      },
+    );
+    return out;
+  });
+
+  if (!changed) return null;
+  return { updated: nextLines.join(eol), referencedFragments };
+}
+
+function listConsumerMarkdownFiles(root: string, skipped: string[]): string[] {
+  const skip = new Set<string>(LINK_SCAN_SKIP_DIRS);
+  const out: string[] = [];
+  const walk = (sub: string): void => {
+    const absDir = sub === "" ? root : path.join(root, sub);
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      skipped.push(sub === "" ? "." : sub);
+    }
+    for (const ent of entries) {
+      const rel = sub === "" ? ent.name : `${sub}/${ent.name}`;
+      if (ent.isSymbolicLink()) {
+        if (ent.name.endsWith(".md")) skipped.push(rel);
+        continue;
+      }
+      if (ent.isDirectory()) {
+        if (!skip.has(ent.name)) walk(rel);
+      } else if (ent.isFile() && ent.name.endsWith(".md")) {
+        if (
+          rel === OLD_AREA_MAP_PATH ||
+          rel === CANONICAL_AREA_MAP_PATH ||
+          rel === PROJECT_INDEX_PATH
+        ) {
+          continue;
+        }
+        if (inspectRepoFile(root, rel) === "regular") out.push(rel);
+        else skipped.push(rel);
+      }
+    }
+  };
+  walk("");
+  return out.sort();
+}
+
+function buildUpdatedAreaIndex(
+  index: Extract<ProjectIndex, { status: "ok" }>,
+  oldMapLeftAlone: boolean,
+): { text: string; registered: boolean } | null {
+  const hasAreas = index.rows.some((r) => r.path === CANONICAL_AREA_MAP_PATH);
+  const hasComponents = !oldMapLeftAlone && index.rows.some((r) => r.path === OLD_AREA_MAP_PATH);
+  if (hasAreas && !hasComponents) return null;
+  if (!hasComponents && (index.unparsed ?? []).length > 0) return null;
+
+  const lines = index.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  if (hasComponents) {
+    let afterEnd = false;
+    let inTable = false;
+    let keptAreas = hasAreas;
+    const rewritten: string[] = [];
+    for (const line of lines) {
+      const bare = line.replace(/\r?\n$/, "");
+      const lineEol = line.endsWith("\r\n") ? "\r\n" : line.endsWith("\n") ? "\n" : "";
+      if (!afterEnd) {
+        if (bare === "<!-- bkit:end -->") afterEnd = true;
+        rewritten.push(line);
+        continue;
+      }
+      if (!inTable) {
+        if (bare === "## Project Documents") inTable = true;
+        rewritten.push(line);
+        continue;
+      }
+      if (bare.startsWith("|")) {
+        const cells = splitRow(bare);
+        const firstPath = cells.length > 0 ? cellPath(cells[0]!) : null;
+        if (firstPath === OLD_AREA_MAP_PATH) {
+          if (!keptAreas) {
+            keptAreas = true;
+            rewritten.push(
+              bare.replace(/docs\/components\.md/g, CANONICAL_AREA_MAP_PATH) + lineEol,
+            );
+          }
+          continue;
+        }
+      } else if (bare.startsWith("## ")) {
+        inTable = false;
+      }
+      rewritten.push(line);
+    }
+    const nextText = rewritten.join("");
+    return nextText === index.text ? null : { text: nextText, registered: !hasAreas };
+  }
+
+  const anchors = index.rows.map((row) => {
+    if (row.path === "docs/capabilities.md") {
+      return { offset: row.offset, rank: PROJECT_DOC_TOPICS.length };
+    }
+    const topic =
+      topicOfPath(row.path) ?? PROJECT_DOC_TOPICS.find((t) => findIndexedEquivalent([row], t));
+    return { offset: row.offset, rank: topic ? PROJECT_DOC_TOPICS.indexOf(topic) : -1 };
+  });
+  const offset = anchors.find((a) => a.rank >= 0)?.offset ?? index.insertAt;
+  let nextText = index.text.slice(0, offset);
+  if (offset === index.insertAt && offset > 0 && index.needsEol) nextText += index.eol;
+  nextText += CANONICAL_AREA_ROW + index.eol + index.text.slice(offset);
+  return { text: nextText, registered: true };
+}
+
+/**
+ * Establish and maintain one canonical responsibility map at `docs/areas.md` across install and
+ * upgrade, independently of tracker configuration:
+ *   - Old-only (`docs/components.md`): preserves authored content and anchors at `docs/areas.md`,
+ *     updates current-checkout Markdown links, updates `.agents/docs.md`, then deletes the old path.
+ *   - New-only (`docs/areas.md`): preserves existing bytes and ensures one canonical index row.
+ *   - Neither present: writes the starter to `docs/areas.md` and registers one canonical index row.
+ *   - Both present: deduplicates identical sections, combines compatible unique sections, or keeps
+ *     both files untouched on conflicting boundaries / anchor collisions (`outcome: "conflict"`).
+ *   - Unsafe symlinks, non-regular files, concurrent edits and partial write failures retain
+ *     recoverable originals without deleting `docs/components.md`.
+ */
+export function syncAreaMap(root: string, opts: AreaMapMigrationOptions): AreaMapMigrationReport {
+  const report: AreaMapMigrationReport = {
+    outcome: "preserved",
+    written: [],
+    deleted: [],
+    linksUpdated: [],
+    registered: false,
+    conflicts: [],
+    errors: [],
+    skipped: [],
+    leftAlone: [],
+  };
+  const tag = opts.dryRun ? "[dry-run] " : "";
+
+  try {
+    const docsDirStat = fs.lstatSync(path.join(root, "docs"), { throwIfNoEntry: false });
+    if (docsDirStat !== undefined && (docsDirStat.isSymbolicLink() || !docsDirStat.isDirectory())) {
+      report.outcome = "unsafe";
+      report.errors.push("docs is not a safe directory inside the repository");
+      console.warn(`${LOG_PREFIX} ${CANONICAL_AREA_MAP_PATH}: skipped — ${report.errors[0]}.`);
+      return report;
+    }
+  } catch (error) {
+    report.outcome = "unsafe";
+    report.errors.push(`docs could not be inspected (${errorReason(error)})`);
+    console.warn(`${LOG_PREFIX} ${CANONICAL_AREA_MAP_PATH}: skipped — ${report.errors[0]}.`);
+    return report;
+  }
+
+  const oldState = inspectRepoFile(root, OLD_AREA_MAP_PATH);
+  if (oldState !== "absent" && oldState !== "regular") {
+    report.outcome = "unsafe";
+    report.errors.push(`${OLD_AREA_MAP_PATH}: ${oldState.unsafe}`);
+  }
+  const newState = inspectRepoFile(root, CANONICAL_AREA_MAP_PATH);
+  if (newState !== "absent" && newState !== "regular") {
+    report.outcome = "unsafe";
+    report.errors.push(`${CANONICAL_AREA_MAP_PATH}: ${newState.unsafe}`);
+  }
+  if (report.errors.length > 0) {
+    for (const err of report.errors) console.warn(`${LOG_PREFIX} area migration refused — ${err}.`);
+    return report;
+  }
+
+  const expectedHashes = new Map<string, string | null>();
+  let oldRaw: string | null = null;
+  let newRaw: string | null = null;
+
+  if (oldState === "regular") {
+    try {
+      oldRaw = fs.readFileSync(path.join(root, OLD_AREA_MAP_PATH), "utf-8");
+      expectedHashes.set(OLD_AREA_MAP_PATH, sha256Text(oldRaw));
+      if (!isLegacyAreaMap(oldRaw)) {
+        report.leftAlone.push(OLD_AREA_MAP_PATH);
+        oldRaw = null;
+      }
+    } catch (error) {
+      report.outcome = "unsafe";
+      report.errors.push(`${OLD_AREA_MAP_PATH} could not be read (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[0]}.`);
+      return report;
+    }
+  } else {
+    expectedHashes.set(OLD_AREA_MAP_PATH, null);
+  }
+
+  if (newState === "regular") {
+    try {
+      newRaw = fs.readFileSync(path.join(root, CANONICAL_AREA_MAP_PATH), "utf-8");
+      expectedHashes.set(CANONICAL_AREA_MAP_PATH, sha256Text(newRaw));
+    } catch (error) {
+      report.outcome = "unsafe";
+      report.errors.push(`${CANONICAL_AREA_MAP_PATH} could not be read (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[0]}.`);
+      return report;
+    }
+  } else {
+    expectedHashes.set(CANONICAL_AREA_MAP_PATH, null);
+  }
+
+  const linkWrites: Array<{ rel: string; content: string }> = [];
+  const referencedFragments = new Set<string>();
+  const ownSlug = readOriginSlug(root);
+  const repoTags = readRepoTags(root);
+  for (const rel of listConsumerMarkdownFiles(root, report.skipped)) {
+    if (report.leftAlone.length > 0) break;
+    try {
+      const content = fs.readFileSync(path.join(root, rel), "utf-8");
+      const rewritten = rewriteMarkdownLinksToAreaMap(rel, content, ownSlug, repoTags);
+      if (rewritten !== null) {
+        expectedHashes.set(rel, sha256Text(content));
+        linkWrites.push({ rel, content: rewritten.updated });
+        for (const frag of rewritten.referencedFragments) referencedFragments.add(frag);
+      }
+    } catch {
+      report.skipped.push(rel);
+    }
+  }
+  report.skipped.sort();
+  if (report.skipped.length > 0) {
+    console.warn(
+      `${LOG_PREFIX} ${tag}area migration skipped ${report.skipped.length} Markdown file(s) it could not scan (symlink, non-regular or unreadable); check them for links to ${OLD_AREA_MAP_PATH}: ${report.skipped.join(", ")}`,
+    );
+  }
+
+  let plannedOutcome: AreaMapMigrationReport["outcome"];
+  let destContent: string | null = null;
+  let deleteOld = false;
+
+  if (oldRaw === null && newRaw === null) {
+    plannedOutcome = "starter-created";
+    destContent = readAreaStarter(root);
+  } else if (oldRaw === null && newRaw !== null) {
+    plannedOutcome = "preserved";
+    destContent = null;
+  } else if (oldRaw !== null && newRaw === null) {
+    plannedOutcome = "migrated";
+    destContent = adaptOldMapToCanonical(oldRaw, referencedFragments.has("components"));
+    deleteOld = true;
+  } else {
+    const reconciled = reconcileBothMaps(oldRaw!, newRaw!);
+    if (!reconciled.ok) {
+      report.outcome = "conflict";
+      report.conflicts.push(...reconciled.conflicts);
+      for (const c of report.conflicts) {
+        console.warn(
+          `${LOG_PREFIX} area migration conflict — ${c}. Reconcile ${CANONICAL_AREA_MAP_PATH}, remove ${OLD_AREA_MAP_PATH}, and rerun upgrade.`,
+        );
+      }
+      return report;
+    }
+    plannedOutcome = "migrated";
+    destContent = reconciled.merged === newRaw ? null : reconciled.merged;
+    deleteOld = true;
+  }
+
+  const index = readProjectIndex(root);
+  let indexWrite: { text: string; registered: boolean } | null = null;
+  if (index.status === "ok") {
+    indexWrite = buildUpdatedAreaIndex(index, report.leftAlone.length > 0);
+    if (indexWrite !== null) expectedHashes.set(PROJECT_INDEX_PATH, sha256Text(index.text));
+    else if (
+      (index.unparsed ?? []).length > 0 &&
+      !index.rows.some((r) => r.path === CANONICAL_AREA_MAP_PATH)
+    ) {
+      console.warn(
+        `${LOG_PREFIX} ${PROJECT_INDEX_PATH}: not edited — it has a Project Documents row bkit cannot read (${(index.unparsed ?? [])[0]!.slice(0, 80)}), so it may already list ${CANONICAL_AREA_MAP_PATH}. Add a ${CANONICAL_AREA_MAP_PATH} row under \`## Project Documents\` by hand.`,
+      );
+    }
+  } else if (index.status === "unreadable") {
+    console.warn(
+      `${LOG_PREFIX} ${PROJECT_INDEX_PATH}: not edited — ${PROJECT_INDEX_PATH} has no readable Project Documents table (${index.reason}).`,
+    );
+  }
+
+  opts.onAfterRead?.();
+
+  if (opts.dryRun) {
+    report.outcome = plannedOutcome;
+    if (destContent !== null) report.written.push(CANONICAL_AREA_MAP_PATH);
+    for (const lw of linkWrites) {
+      report.linksUpdated.push(lw.rel);
+      report.written.push(lw.rel);
+    }
+    if (indexWrite !== null) {
+      report.written.push(PROJECT_INDEX_PATH);
+      report.registered = indexWrite.registered;
+    }
+    if (deleteOld) report.deleted.push(OLD_AREA_MAP_PATH);
+    logAreaMapReport(report, tag);
+    return report;
+  }
+
+  const hasMutation =
+    destContent !== null || linkWrites.length > 0 || indexWrite !== null || deleteOld;
+  if (hasMutation) {
+    for (const [rel, expectedHash] of expectedHashes) {
+      const currentState = inspectRepoFile(root, rel);
+      if (expectedHash === null) {
+        if (currentState !== "absent") {
+          report.outcome = "incomplete";
+          report.errors.push(`${rel} appeared concurrently before migration writes could apply`);
+          console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+          return report;
+        }
+        continue;
+      }
+      if (currentState !== "regular") {
+        report.outcome = "unsafe";
+        report.errors.push(`${rel} became unsafe before migration writes could apply`);
+        console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+        return report;
+      }
+      try {
+        const currentHash = sha256Text(fs.readFileSync(path.join(root, rel), "utf-8"));
+        if (currentHash !== expectedHash) {
+          report.outcome = "incomplete";
+          report.errors.push(`${rel} changed concurrently during migration; rerun to reconcile`);
+          console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+          return report;
+        }
+      } catch (error) {
+        report.outcome = "incomplete";
+        report.errors.push(`${rel} could not be re-verified (${errorReason(error)})`);
+        console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+        return report;
+      }
+    }
+  }
+
+  if (destContent !== null) {
+    try {
+      const absDest = path.join(root, CANONICAL_AREA_MAP_PATH);
+      fs.mkdirSync(path.dirname(absDest), { recursive: true });
+      writeFileAtomic(absDest, destContent);
+      report.written.push(CANONICAL_AREA_MAP_PATH);
+    } catch (error) {
+      report.outcome = "incomplete";
+      report.errors.push(`${CANONICAL_AREA_MAP_PATH} could not be written (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+      return report;
+    }
+  }
+  if (opts.failAtStep === "after-dest") {
+    report.outcome = "incomplete";
+    report.errors.push("area migration interrupted after destination write");
+    return report;
+  }
+
+  for (let i = 0; i < linkWrites.length; i++) {
+    const lw = linkWrites[i]!;
+    try {
+      writeFileAtomic(path.join(root, lw.rel), lw.content);
+      report.linksUpdated.push(lw.rel);
+      report.written.push(lw.rel);
+    } catch (error) {
+      report.outcome = "incomplete";
+      report.errors.push(`${lw.rel} could not be updated (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+      return report;
+    }
+    if (i === 0 && opts.failAtStep === "after-link") {
+      report.outcome = "incomplete";
+      report.errors.push("area migration interrupted after inbound link update");
+      return report;
+    }
+  }
+  if (linkWrites.length === 0 && opts.failAtStep === "after-link") {
+    report.outcome = "incomplete";
+    report.errors.push("area migration interrupted after inbound link update");
+    return report;
+  }
+
+  if (indexWrite !== null) {
+    try {
+      writeFileAtomic(path.join(root, PROJECT_INDEX_PATH), indexWrite.text);
+      report.written.push(PROJECT_INDEX_PATH);
+      report.registered = indexWrite.registered;
+    } catch (error) {
+      report.outcome = "incomplete";
+      report.errors.push(`${PROJECT_INDEX_PATH} could not be updated (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+      return report;
+    }
+  }
+
+  if (opts.failAtStep === "before-delete") {
+    report.outcome = "incomplete";
+    report.errors.push("area migration interrupted before retiring legacy map");
+    return report;
+  }
+
+  if (deleteOld) {
+    try {
+      if (inspectRepoFile(root, CANONICAL_AREA_MAP_PATH) !== "regular") {
+        report.outcome = "incomplete";
+        report.errors.push(
+          `${CANONICAL_AREA_MAP_PATH} could not be verified before retiring ${OLD_AREA_MAP_PATH}`,
+        );
+        return report;
+      }
+      fs.unlinkSync(path.join(root, OLD_AREA_MAP_PATH));
+      report.deleted.push(OLD_AREA_MAP_PATH);
+    } catch (error) {
+      report.outcome = "incomplete";
+      report.errors.push(`${OLD_AREA_MAP_PATH} could not be deleted (${errorReason(error)})`);
+      console.warn(`${LOG_PREFIX} ${report.errors[report.errors.length - 1]}.`);
+      return report;
+    }
+  }
+
+  report.outcome = plannedOutcome;
+  logAreaMapReport(report, tag);
+  return report;
+}
+
+function logAreaMapReport(report: AreaMapMigrationReport, tag: string): void {
+  for (const left of report.leftAlone) {
+    console.log(
+      `${LOG_PREFIX} ${tag}${left}: left alone — it is not a bkit responsibility map, so it was not moved to ${CANONICAL_AREA_MAP_PATH}.`,
+    );
+  }
+  if (report.outcome === "migrated") {
+    console.log(`${LOG_PREFIX} ${tag}migrate: ${OLD_AREA_MAP_PATH} -> ${CANONICAL_AREA_MAP_PATH}`);
+  } else if (report.outcome === "starter-created") {
+    console.log(`${LOG_PREFIX} ${tag}create: ${CANONICAL_AREA_MAP_PATH} (starter)`);
+  }
+  if (report.registered) {
+    console.log(
+      `${LOG_PREFIX} ${tag}register: ${CANONICAL_AREA_MAP_PATH} in ${PROJECT_INDEX_PATH} (Project Documents)`,
     );
   }
 }

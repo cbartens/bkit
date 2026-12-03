@@ -8,7 +8,7 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs.
 > - Ground each boundary in a repository path, configuration file or check.
 >
-> **Not here:** Technologies belong in `docs/technology.md`, responsibilities in `docs/components.md` and release triggers in `docs/deployments.md`.
+> **Not here:** Technologies belong in `docs/technology.md`, responsibilities in `docs/areas.md` and release triggers in `docs/deployments.md`.
 >
 > **Update when:** A package, runtime, file placement rule, integration boundary or environment changes.
 
@@ -92,7 +92,7 @@ The installer reads the payload relative to the installed package. It exposes co
 
 ### Project documents boundary
 
-Adopted project documents and their index rows below the managed block remain project-owned. The installer can recognize and index adopted documents and remove legacy ownership wrappers. The shared detector reports missing or stale starters. The catalog and migration rules live in `.bkit/core/engine/install/project-docs.ts`. See [Project document starters](../.bkit/templates.md).
+Adopted project documents and their index rows below the managed block remain project-owned. Install and upgrade establish one canonical responsibility map at `docs/areas.md` (creating the starter when neither map exists, migrating or reconciling a legacy responsibility map and updating current-checkout links, or keeping both files untouched when area boundaries conflict) and register its row once. For the ten optional topic documents, the installer recognizes and indexes present copies and removes legacy ownership wrappers without creating missing files. The shared detector reports missing or stale starters. The catalog and migration rules live in `.bkit/core/engine/install/project-docs.ts`. See [Project document starters](../.bkit/templates.md).
 
 ### Tracker reporting boundary
 

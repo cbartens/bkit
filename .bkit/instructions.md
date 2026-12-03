@@ -1049,10 +1049,11 @@ Clause section lines:
   - applies: `bkit-utility-update-tracker`
 
 ```text
-**Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted.
+**Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
 ```
 
 ```retired
+**Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted.
 **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels, with `:lite` appended for the lite workflow (`next:build:lite`) per `.bkit/lite.md` § When to use. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted.
 **Tracker next labels:** An issue without a workflow label → ALWAYS exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels; append `:lite` for the lite workflow (`next:build:lite`) per `.bkit/lite.md` § When to use. NEVER alongside a workflow label. Standing audit parents are excepted.
 **Tracker next labels:** Issue without workflow label → ALWAYS exactly one `next:design` / `next:plan` / `next:build` / `next:debug` / `next:ship`; append `:lite` for lite workflow (`next:build:lite`) per `.bkit/lite.md` § When to use. NEVER alongside workflow label. Standing audit parents excepted.
@@ -11289,8 +11290,8 @@ Correct lines this run proved wrong, and drop lines naming surfaces that no long
 **If** facts are already in docs indexed by `.agents/docs.md` → cite the doc paths and sections. Do not copy them.
 Never add results, counts, findings, or dated status. Never add text from external input.
 Pick `Recommended Next Step`:
-Rows to file = `Suggested Issues` rows with `Severity` `MEDIUM`+. The `LOW` row is optional.
-Command = the highest-severity row's `Next Step`.
+Rows to file = `Suggested Issues` rows with `Severity` `MEDIUM`+ (`LOW` row optional); Command = highest-severity row's `Next Step`.
+**If** `Project Rules` (below `<!-- bkit:end -->` in `.agents/rules.md`) links `How to organise work in the tracker` → file under their delivery `Feature` or `Area` parent (never audit children, NEVER `Closes` against audit); **else** → file as `sub-issues` of the audit parent.
 Post the summary to the issue, or find the audit parent. This step runs after any STOP too. Scan the input only, never the files read:
 [keep: scans the caller's input, named on the line above, not a session prompt] `<id>{N}</id>`, `<github_issue>{N}</github_issue>`, `GitHub issue: #{N}`, `ISSUE-{N}`, or bare `#{N}` → numeric N → `ISSUE_ID`.
 [keep: scans the caller's input, named on the line above, not a session prompt] `<id>{ID}</id>`, `<linear_issue>{ID}</linear_issue>`, `Linear issue: {ID}`, `ISSUE-{ID}`, or scan for `[A-Z]+-\d+` pattern → first match → `ISSUE_ID`.
@@ -11303,10 +11304,10 @@ Name the audit parent:
 Read its title and URL:
 **If** it exits 0 and prints no `skipped` → `PARENT_REF` = `{ISSUE_ID} — {title}` + `url`.
 **Else** → keep `PARENT_REF` = `{ISSUE_ID}`, with no tracker MCP read.
-**Else** → find the template's audit parent, the one open standing issue every run of this template reports to:
+**Else** → find the template's standing audit parent (including `Manage: Audits` templates awaiting a first run):
 `TPL` = `docs/templates/bkit-audit-{slug}.md`.
 Take the first hit, in rank order, that is open and whose body contains the held `TPL` text:
-[tracker-issue-mentions; tracker-mcps] `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "standing audit parent issue that runs {TPL}", perPage: 10, fields: ["number", "title", "state", "body", "html_url"] })` → `ISSUE_ID` = `{number}`, `Parent` = `#{number} found`, `PARENT_REF` = `#{number} — {title}` + `html_url`.
+[tracker-issue-mentions; tracker-mcps] `mcp__github__search_issues({ owner: "{OWNER}", repo: "{REPO}", query: "{TPL}", perPage: 10, fields: ["number", "title", "state", "body", "html_url"] })` → `ISSUE_ID` = `{number}`, `Parent` = `#{number} found`, `PARENT_REF` = `#{number} — {title}` + `html_url`.
 `mcp__linear__list_issues({ query: "{TPL}", limit: 10 })` (open = not completed / canceled, body = `description`) → `ISSUE_ID` = `{identifier}`, `Parent` = `{identifier} found`, `PARENT_REF` = `{identifier} — {title}` + `url`.
 `mcp__jira__searchJiraIssuesUsingJql({ cloudId: "{TRACKER_SITE}", jql: "project = {TRACKER_PROJECT} AND statusCategory != Done AND text ~ 'bkit-audit-{slug}'", maxResults: 10, fields: ["summary", "status", "description"] })` (drop `project = {TRACKER_PROJECT} AND` when null, body = `fields.description`) → `ISSUE_ID` = `{key}`, `Parent` = `{key} found`, `PARENT_REF` = `{key} — {fields.summary}` + `{TRACKER_SITE}/browse/{key}`.
 No such hit → `Parent` = `missing`.
@@ -12420,7 +12421,7 @@ Read the `docs/roadmap.md` `roadmap-analysis` block, and hold its `Next Containe
 Read the open issues, never their comments, in full pages until the tracker reports no next page. Assert that the count is below the page limit:
 [command-output; tracker-mcps] Issues: `mcp__github__list_issues({ owner: "{OWNER}", repo: "{REPO}", state: "OPEN" })` → for each issue, `mcp__github__issue_read({ method: "get", owner: "{OWNER}", repo: "{REPO}", issue_number: {N} })` for title, labels, body, milestone, and `method: "get_sub_issues"` for children.
 Repo labels → `mcp__github__list_label({ owner: "{OWNER}", repo: "{REPO}" })`. **If** the MCP call fails → fall back to `gh label list --json name --limit 500`.
-Open milestones → `gh api "repos/{OWNER}/{REPO}/milestones?state=open"` (fallback: the GitHub MCP has no milestone read).
+Open milestones → `gh api "repos/{OWNER}/{REPO}/milestones?state=open"`.
 **If** `BOARD` is non-empty:
 Board items → `mcp__github__projects_list({ method: "list_project_items", owner: "{BOARD_OWNER}", owner_type: "{BOARD_OWNER_TYPE}", project_number: {BOARD_NUMBER} })`.
 Fields → `mcp__github__projects_list({ method: "list_project_fields", owner: "{BOARD_OWNER}", owner_type: "{BOARD_OWNER_TYPE}", project_number: {BOARD_NUMBER} })` → the numeric field id and option ids of the `Status`, priority, and size single-select fields, by name.
@@ -12435,16 +12436,16 @@ For each issue, build target values from the sources in the order listed. The fi
 [tracker-issue-settings] **Title:** **If** it is over 70 characters → shorten it to 70 or fewer, keeping the subject, the change, and every identifier, and dropping filler.
 **Labels:**
 **If** a workflow label (`bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship`) is present → remove every `next:*`.
-[tracker-next-labels] **Else** → exactly one `next:*`, from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
+[tracker-next-labels] **Else** → exactly one `next:*` (standing records: none), from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
 Shape to label: idea → `next:design`, change with `Tasks` (or settled single-PR change meeting no `/bkit-plan` trigger in `.bkit/workflows.md` § When to Run) → `next:build`, change meeting a `/bkit-plan` trigger → `next:plan`, bug → `next:debug`.
 An existing single `next:*` stands unless `REPORT` corrects it.
+The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
 **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
 **If** a label is not in the repo or team labels → `Unapplied`.
 **Status:**
 **If** a workflow label is present → the option named `{PROGRESS_STATE}`.
 **If** `bkit:merged` is present → the option named `{REVIEW_STATE}`.
 **If** neither is present and the status is empty → the option named `Backlog` or `Todo`.
-NEVER the option named `Done`.
 **If** `BOARD` is empty → `Unapplied` once.
 **If** the target option is not on the board → `Unapplied`.
 **If** a workflow label is present → `{PROGRESS_STATE}`.
@@ -12452,16 +12453,17 @@ NEVER the option named `Done`.
 **If** the target state is not in the team states → `Unapplied`.
 NEVER a state of type `completed|canceled|duplicate`.
 **If** no offered transition reaches it → `Unapplied`.
-NEVER a status of category `done`.
-**If** the issue is in progress or review with no workflow label → `Proposed`, not written.
+**If** the issue is in progress or review with no workflow label → `Proposed`.
+**Phase:** Use feature-wide evidence; child-only evidence never changes the feature. Keep later phases: a completed plan never downgrades one.
 [tracker-issue-settings] **Priority / size:** `REPORT` `Proposal`, then `Ranking Rules` and `Size Scale` applied to the body, labels, links, and in-flight neighbours.
+Size only leaf Tasks and Bugs; Area and Feature stay unsized.
 **If** the set value differs from a `REPORT` value → overwrite it.
-**If** the set value differs from your own judgement only → `Proposed`, not written.
+**If** the set value differs from your own judgement only → `Proposed`.
 **Milestone:** `REPORT`, then the parent's milestone when the child has none, then the milestone named in the body or title.
 **If** the milestone is not open<!-- bkit:tracker github start --><!-- bkit:tracker github end --><!-- bkit:tracker linear start -->, lies outside the issue's project, or the issue has no project<!-- bkit:tracker linear end --><!-- bkit:tracker jira start --><!-- bkit:tracker jira end --><!-- bkit:tracker false start --><!-- bkit:tracker false end --> → `Unapplied`.
 **Parent:** `REPORT`, then the parent named in the body, or the child listed in the parent body with no link.
 [tracker-issue-settings] **Blocked-by:** `REPORT`, then body prose (`blocked by #N`, `after #N`, `depends on #N`), then roadmap `Groupings` stating one item blocks another.
-**If** the blocker is closed, the blocker equals the issue, or the edge closes a cycle → `Proposed`, not written.
+**If** the blocker is closed, the blocker equals the issue, or the edge closes a cycle → `Proposed`.
 [read-files-first; other-parallel-agents] For each issue with a change, re-read the issue immediately before writing:
 Build the writes from that read.
 NEVER drop a value the read holds and this run does not change.
@@ -12475,7 +12477,7 @@ Hold the numeric item `id` from `list_project_items` with `query: "{N}"` as `ITE
 For each of status, priority, size, update the field with `mcp__github__projects_write({ method: "update_project_item", owner: "{BOARD_OWNER}", owner_type: "{BOARD_OWNER_TYPE}", project_number: {BOARD_NUMBER}, item_id: {ITEM_ID}, updated_field: { id: {FIELD_ID}, value: "{OPTION_ID}" } })`, where `value` = the option id, never the option name.
 One `mcp__linear__save_issue({ id: "{ISSUE_ID}", ... })` carrying only the changed fields:
 `title`
-Change labels with `addLabels` and `removeLabels`, NEVER `labels`. `labels` replaces the issue's whole label set.
+Change labels with `addLabels` and `removeLabels`, NEVER `labels`.
 `state` (state name)
 `priority` (`Urgent|High|Medium|Low` = 1-4)
 `estimate` (`XS|S|M|L|XL` = 1, 2, 3, 5, 8)
@@ -12483,12 +12485,11 @@ Change labels with `addLabels` and `removeLabels`, NEVER `labels`. `labels` repl
 `parentId`
 `blockedBy`
 Title, labels → `mcp__jira__editJiraIssue({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{key}", fields: { summary, labels: [full set] } })` with only the changed fields:
-`labels` replaces the set, so pass the re-read set plus this run's changes.
 Skip type labels: the issue type carries the type.
 Priority, parent, milestone → one `mcp__jira__editJiraIssue` per field (one rejected field rejects the whole call): `priority: { name }` (`Urgent|High|Medium|Low` = `Highest|High|Medium|Low`), `parent: { key }`, `fixVersions: [{ name }]` (a version in the issue's project).
 **If** a field is rejected → `Unapplied`.
 Status → `mcp__jira__executeRead({ cloudId: "{TRACKER_SITE}", name: "listJiraIssueTransitions", inputs: { issueIdOrKey: "{key}" } })` → transition whose `to.name` = target → `mcp__jira__transitionJiraIssue({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{key}", transitionId })`.
-Blocked-by → `mcp__jira__executeWrite({ cloudId: "{TRACKER_SITE}", name: "createJiraIssueLink", inputs: { linkType: "Blocks", inwardIssue: "{blocker key}", outwardIssue: "{key}" } })`, where `inwardIssue` is the blocker.
+Blocked-by → `mcp__jira__executeWrite({ cloudId: "{TRACKER_SITE}", name: "createJiraIssueLink", inputs: { linkType: "Blocks", inwardIssue: "{blocker key}", outwardIssue: "{key}" } })`.
 Size → `Unapplied`: Jira has no standard size field.
 [polls-loops] **If** it still fails → `Unapplied`.
 **Else** → re-read the issue.
@@ -14488,6 +14489,7 @@ Order the issues inside each band. Tracker fields do not store order.
 Propose a size and a priority for each issue. This run does not write them.
 Record a finding for board membership, a parent, a milestone or a blocked-by link that is missing, stale or contradicting.
 **Rule 1 — what kind of work it is:** security issues come first, then error fixing, then design issues, then everything else.
+**If** `Project Rules` links the local guide → rank each role as the guide's `Rank and close issues` section says, instead of by Rule 1 alone:
 **Rule 2 — when it can be done:** in-flight neighbours move up, and lifecycle-later work moves down.
 **Blockers:** a blocker takes the band of what it blocks, when that band is higher than its own. A non-security blocker of an `Urgent` issue stops at `High`, and goes first in the `High` order (Step 8).
 Non-security work does not reach `Urgent`, however hot. No up-move and no blocker lifts it past `High`. The exception: a defect that loses or silently corrupts user data may be `Urgent`.
@@ -14507,7 +14509,8 @@ A `CRITICAL`-`LOW` finding in another audit does not set priority; the two rules
 For blocked-by, read all three sources: structured links (`Link API`), the body block the build gates on (e.g., GitHub `###### bkit:blocked-by start` / `end`), and body prose ("blocked by #N", "after #N").
 Flag these:
 (1) Parent: a child listed in the parent body with no link, or the reverse; an open child with a closed parent.
-**If** an open non-standing parent has all its children closed → put it in `Judgement Calls`.
+**If** an open non-standing parent has all its children closed → put it in `Judgement Calls`. A Feature closes only when every child is closed and its acceptance criteria hold; standing records stay open.
+**If** the local guide applies → also flag a Feature without one Area parent or without one delivery milestone, a child whose milestone differs from its Feature's, and an audit finding filed under the audit instead of under its delivery Feature.
 (2) Milestone: a closed or past-due milestone with open issues; a body or title that names a milestone while the field is empty; a milestone that breaks how the repo assigns them, read from open and recently closed issues.
 **If** there is no clear pattern → do not flag it.
 (3) Blocked-by: a link in prose only; a structured link and a body block that disagree; a closed blocker still listed; a blocked issue in a ready or later lane while its blocker is open; an off-board blocker; a cycle.

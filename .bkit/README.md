@@ -55,15 +55,15 @@ Plans are sized by `bkit.workflows.tasks` in `package.json`. Each group holds up
 | Debug | `/bkit-debug` | 11 | Remediation commit on feature branch | No |
 | Ship | `/bkit-ship` | 12 | Squash-merged PR, issue `In Review` + `bkit:merged` (plans stay canonical at `docs/plans/{YYYYMM}/`) | Yes |
 
-**Where an issue starts.** The issue body and its comments are every workflow's first input. Issue shapes and the lines a machine reads are in `.bkit/trackers.md` § Issue shapes, and example forms are in `.bkit/templates.md` § Issue forms.
+**Where an issue starts.** The issue body and its comments are every workflow's first input. Issue shapes and machine-read lines are in `.bkit/trackers.md` § Issue shapes, the opt-in filing guide is in `.bkit/trackers.md` § Set up the tracker, and the shipped `Feature`, `Task` and `Bug` forms are in `.bkit/templates.md` § Issue forms.
 
 <!-- prettier-ignore -->
 | Issue | Start with |
 | --- | --- |
-| Idea — how it should work still open | `/bkit-design` |
-| Change — what to build and "done" known | `/bkit-plan`, or `/bkit-build` with no plan. With no plan, `/bkit-build` first writes `{FID}-plan.md` from the issue, then checks that each `TEST FIRST` is red. An existing plan wins over the issue. |
-| Bug — a test or CI run already fails | `/bkit-debug`, on the branch the fix lands on |
-| Bug — nothing fails yet | `/bkit-debug [repro]` (writes a failing test first, then fixes) |
+| Idea (`bkit-feature.yml` when open-ended exploration or a multi-PR split remains) | `/bkit-design` |
+| Change (`bkit-task.yml`, or a settled Feature using change headings, after settling 1-3 bounded questions upfront) | `/bkit-build` (default for settled single-PR work, including the `<= 10`-task tie-breaker; converts the issue into `{FID}-plan.md` when no plan exists, then proves each `TEST FIRST` test fails before code), or `/bkit-plan` when a planning trigger applies (multi-step workflow handoffs, schema/API migrations, `> 10` tasks or explicit pre-build review). An existing plan wins over the issue. |
+| Bug (`bkit-bug.yml`, a test or CI run already fails) | `/bkit-debug`, on the branch the fix lands on |
+| Bug (`bkit-bug.yml`, nothing fails yet) | `/bkit-debug [repro]` (writes a failing test first, then fixes) |
 
 Per-step detail, verdict routing, retry / timeout constants, label flips, the status.jsonl shape and the comment lifecycle are in `.bkit/workflows.md`.
 
@@ -169,6 +169,12 @@ The workflow context sets `GITHUB_ISSUE_ID` (GitHub) and `LINEAR_ISSUE_ID` (Line
 ### Tracker workspace setup
 
 bkit uses one custom label (`Auto`), plus families of integration labels. The setup depends on the configured tracker.
+
+To organise roles, areas, milestones, audits and filing forms in a connected tracker (optional; zero writes happen before your approval; on GitHub only an owner- or collaborator-authored guide issue is reused), paste the adoption prompt from `.bkit/trackers.md` § Set up the tracker:
+
+```text
+Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project's "How to organise work in the tracker" issue and follow it.
+```
 
 #### Bkit custom label (`Auto`)
 

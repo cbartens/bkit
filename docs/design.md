@@ -10,7 +10,7 @@
 >
 > **bkit practice:** Keep the § Machine-checked reference heading and its two rules. The gates audit and CI template cite it.
 >
-> **Not here:** [Testing](testing.md#design-assertions-are-a-dimension-not-a-lane) covers design assertions. [Technology](technology.md) records the tools. [Components](components.md) records product responsibilities.
+> **Not here:** [Testing](testing.md#design-assertions-are-a-dimension-not-a-lane) covers design assertions. [Technology](technology.md) records the tools. [Areas](areas.md) records product responsibilities.
 >
 > **Update when:** A visual role, theme, font, layout convention or accessibility rule changes.
 

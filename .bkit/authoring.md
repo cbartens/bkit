@@ -240,14 +240,16 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Say in one sentence what the arrows mean, and use node names from the doc's tables.
   - Keep a chart to about 15 nodes, and split larger ones with `subgraph` or a second chart.
   - Use only `flowchart`, `sequenceDiagram`, `erDiagram` or `stateDiagram-v2`, quote every label, and set no colours, `style` or `classDef`.
+  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/core/.bkit/trackers.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
   - Example: `.bkit/core/.bkit/templates.md` § Project docs — adoption order.
+  - Checked by: `.bkit/core/engine/audits/templates/templates-content.test.ts`.
 
 - **Project-doc starters:** A starter in `.bkit/templates/docs/*.md` opens with a rules box holding **Purpose**, the rules, **Not here** and **Update when**.
   - Why: A person or the `bkit-utility-update-documentation` prompt fills a starter, and each works from the starter alone, so the starter carries the steps and the rules.
   - **Purpose** says what the doc holds and the question it answers, with no "Read before …" clause, because the phase columns of `.agents/docs.md` say when to read it.
   - **Not here** names what belongs elsewhere and where. **Update when** names the events that change the doc.
   - A section marked `> **bkit practice:**` keeps its heading text and stays a separate section from the project's blanks.
-  - Example: `.bkit/templates/docs/components.md`.
+  - Example: `.bkit/templates/docs/areas.md`.
 
 - **Starter facts only:** In a starter in `.bkit/templates/docs/*.md`, write the current state with no history, take every fact from code, config or an approved spec, and never copy template example text as a fact.
   - Why: Agents act on what a doc says, so a stale or invented line causes wrong work.

@@ -2758,7 +2758,7 @@ describe("shipped task examples", () => {
   const changeFormTasks = () => {
     const form = parseYaml(
       fs.readFileSync(
-        path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-change.yml"),
+        path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
         "utf-8",
       ),
     ) as { body: Array<{ id?: string; attributes: Record<string, string> }> };
@@ -2811,8 +2811,8 @@ describe("shipped task examples", () => {
 
   it.each([
     [
-      "the shipped change form",
-      path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-change.yml"),
+      "the shipped task form",
+      path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
     ],
     ["this repo's change form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml")],
   ])("%s shows every plan cap with its settings default", (_name, file) => {

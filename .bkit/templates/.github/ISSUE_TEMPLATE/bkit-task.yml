@@ -1,13 +1,16 @@
 # Example issue form. Copy the ISSUE_TEMPLATE folder to `.github/ISSUE_TEMPLATE/` and own it.
 # bkit install does not write this file and does not overwrite a copy.
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
-name: Well-defined change
+name: Task
 description: You know what to build and how to tell it is done. This issue is the plan.
-labels: ["enhancement"]
+type: Task
+labels: ["task"]
 body:
   - type: markdown
     attributes:
       value: |
+        Filing guide: [How to organise work in the tracker](<guide URL>).
+
         Write this issue as the plan. Settled single-PR work defaults to `/bkit-build` (`next:build`); a build with no plan converts this issue into one.
         - `/bkit-build #<issue number>` (default) converts this issue into a checked plan, then builds it and proves each **TEST FIRST** test fails before its code exists.
         - `/bkit-plan #<issue number>` is reserved for multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run).

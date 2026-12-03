@@ -290,3 +290,113 @@ describe("#864 — qualified project document reads", () => {
     expect(unqualified).toEqual([]);
   });
 });
+
+describe("#1079 — canonical area map references", () => {
+  const ACTIVE_MAP_SOURCES = [
+    ".bkit/templates/docs/architecture.md",
+    ".bkit/templates/docs/technology.md",
+    ".bkit/templates/docs/design.md",
+    ".bkit/templates/docs/capabilities.md",
+    ".bkit/core/.bkit/templates.md",
+    ".bkit/core/.bkit/authoring.md",
+    ".bkit/core/.agents/docs.md",
+    ".agents/docs.md",
+    "docs/architecture.md",
+    ".bkit/core/docs/templates/bkit-audit-documentation.md",
+  ];
+
+  const isQualifiedAreaRead = (paragraph: string): boolean =>
+    /\b(when|if)\b[^.]*\b(present|exists|adopted|applies|applicable|relevant|touch)/i.test(
+      paragraph,
+    ) || /\bnot applicable\b/i.test(paragraph);
+
+  function stripGeneratedGraphifyRegion(text: string): string {
+    return text.replace(/<!-- graphify:start -->[\s\S]*?<!-- graphify:end -->/g, "");
+  }
+
+  function retiredMapOffenders(): string[] {
+    const fileHits = ACTIVE_MAP_SOURCES.flatMap((rel) => {
+      const full = path.join(repo, rel);
+      const text = fs.existsSync(full) ? fs.readFileSync(full, "utf-8") : "";
+      return /(?:\bdocs\/components\.md\b|\(\.?\/?components\.md(?:#|\)))/.test(text) ? [rel] : [];
+    });
+    const capabilitiesPath = path.join(repo, "docs/capabilities.md");
+    const handAuthoredCapabilities = fs.existsSync(capabilitiesPath)
+      ? stripGeneratedGraphifyRegion(fs.readFileSync(capabilitiesPath, "utf-8"))
+      : "";
+    const capHits = /(?:\bdocs\/components\.md\b|\(\.?\/?components\.md(?:#|\)))/.test(
+      handAuthoredCapabilities,
+    )
+      ? ["docs/capabilities.md"]
+      : [];
+    const corpusHits = corpus()
+      .filter(({ text }) => text.includes("docs/components.md"))
+      .map(({ file }) => file);
+    return [...fileHits, ...capHits, ...corpusHits];
+  }
+
+  function missingCanonicalAreaLinks(): string[] {
+    const required = [
+      ".bkit/templates/docs/architecture.md",
+      ".bkit/templates/docs/technology.md",
+      ".bkit/templates/docs/design.md",
+      ".bkit/templates/docs/capabilities.md",
+      ".bkit/core/.bkit/templates.md",
+      ".bkit/core/.bkit/authoring.md",
+      ".agents/docs.md",
+      "docs/architecture.md",
+      ".bkit/core/docs/templates/bkit-audit-documentation.md",
+    ];
+    return required.filter((rel) => {
+      const full = path.join(repo, rel);
+      return !fs.existsSync(full) || !fs.readFileSync(full, "utf-8").includes("docs/areas.md");
+    });
+  }
+
+  function unqualifiedAreaMentions(): string[] {
+    return corpus().flatMap(({ file, text }) =>
+      text
+        .split(/\n\s*\n/)
+        .filter((paragraph) => paragraph.includes("docs/areas.md"))
+        .filter((paragraph) => !isQualifiedAreaRead(paragraph))
+        .map((paragraph) => `${file}: ${paragraph.trim().slice(0, 100)}`),
+    );
+  }
+
+  it("active responsibility map references resolve to the canonical area map", () => {
+    expect(fs.existsSync(path.join(repo, ".bkit/templates/docs/areas.md"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, ".bkit/templates/docs/components.md"))).toBe(false);
+    expect(fs.existsSync(path.join(repo, "docs/areas.md"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, "docs/components.md"))).toBe(false);
+
+    expect(retiredMapOffenders()).toEqual([]);
+    expect(missingCanonicalAreaLinks()).toEqual([]);
+
+    const capabilitiesStarter = fs.readFileSync(
+      path.join(repo, ".bkit/templates/docs/capabilities.md"),
+      "utf-8",
+    );
+    expect(capabilitiesStarter).toContain("scripts/graphify/bkit-graph-drift-rules.json");
+    expect(capabilitiesStarter).toContain("docs/areas.md");
+
+    const handAuthoredCapabilities = stripGeneratedGraphifyRegion(
+      fs.readFileSync(path.join(repo, "docs/capabilities.md"), "utf-8"),
+    );
+    expect(handAuthoredCapabilities).toMatch(/(?:\bdocs\/areas\.md\b|\(areas\.md(?:#|\)))/);
+
+    const repoIndex = fs.readFileSync(path.join(repo, ".agents/docs.md"), "utf-8");
+    const areaRows = repoIndex.split("\n").filter((l) => l.includes("| `docs/areas.md` |"));
+    expect(areaRows).toHaveLength(1);
+
+    const docAudit = fs.readFileSync(
+      path.join(repo, ".bkit/core/docs/templates/bkit-audit-documentation.md"),
+      "utf-8",
+    );
+    expect(docAudit).toContain("docs/areas.md");
+    expect(docAudit).not.toContain("when the project has shared UI components");
+
+    expect(isQualifiedAreaRead("Read `docs/areas.md` when present.")).toBe(true);
+    expect(isQualifiedAreaRead("Read `docs/areas.md` immediately.")).toBe(false);
+    expect(unqualifiedAreaMentions()).toEqual([]);
+  });
+});

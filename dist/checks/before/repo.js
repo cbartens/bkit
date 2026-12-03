@@ -1,5 +1,5 @@
 // checks/before/repo.ts — repo preconditions: package.json present and parseable, a git repo,
-// valid plan caps, a change issue form showing them, plans in task-block form, bkit on PATH.
+// valid plan caps, a Task or legacy change issue form showing them, plans in task-block form, bkit on PATH.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -117,34 +117,48 @@ export function taskCapDefaultsNamed(text) {
         return n ? [{ key: m[1], value: Number(n[1]) }] : [];
     });
 }
-const CHANGE_FORM = ".github/ISSUE_TEMPLATE/bkit-change.yml";
+const TASK_CAP_FORMS = [
+    ".github/ISSUE_TEMPLATE/bkit-task.yml",
+    ".github/ISSUE_TEMPLATE/bkit-change.yml",
+];
 /**
- * Advisory: the change issue form names a plan cap with a `(default N)` that differs from the
- * value `readBkitConfig` gives for that key.
+ * Advisory: an adopted Task or legacy change issue form names a plan cap with a `(default N)`
+ * that differs from the value `readBkitConfig` gives for that key.
  */
 export function detectTaskCapFormStale(cwd) {
-    const file = path.join(cwd, CHANGE_FORM);
-    if (!fs.existsSync(file))
-        return null;
     const caps = readBkitConfig(cwd).tasks;
     const isCap = (k) => Object.hasOwn(caps, k);
-    const stale = new Map();
-    for (const { key, value } of taskCapDefaultsNamed(fs.readFileSync(file, "utf-8"))) {
-        if (isCap(key) && caps[key] !== value)
-            stale.set(key, value);
+    const staleByForm = [];
+    for (const form of TASK_CAP_FORMS) {
+        const file = path.join(cwd, form);
+        if (!fs.existsSync(file))
+            continue;
+        const stale = new Map();
+        for (const { key, value } of taskCapDefaultsNamed(fs.readFileSync(file, "utf-8"))) {
+            if (isCap(key) && caps[key] !== value)
+                stale.set(key, value);
+        }
+        if (stale.size > 0)
+            staleByForm.push({ form, rows: [...stale] });
     }
-    if (stale.size === 0)
+    if (staleByForm.length === 0)
         return null;
-    const rows = [...stale];
+    const detect = staleByForm
+        .map(({ form, rows }) => `${form} shows plan caps that differ from package.json: ${rows
+        .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` (default ${v}) is ${caps[k]}`)
+        .join(", ")}.`)
+        .join(" ");
+    const edits = staleByForm
+        .map(({ form, rows }) => `In ${form}, change the number in each "(default N)" after the key: ${rows
+        .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`)
+        .join(", ")}.`)
+        .join(" ");
+    const plural = staleByForm.length > 1 ? "the forms show" : "the form shows";
     return {
         id: "bkit-tasks-form-stale",
         severity: "advisory",
-        detect: `${CHANGE_FORM} shows plan caps that differ from package.json: ${rows
-            .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` (default ${v}) is ${caps[k]}`)
-            .join(", ")}.`,
-        action: `In ${CHANGE_FORM}, change the number in each "(default N)" after the key: ${rows
-            .map(([k, v]) => `\`bkit.workflows.tasks.${k}\` "(default ${v})" → "(default ${caps[k]})"`)
-            .join(", ")}. Or set the key in package.json \`bkit.workflows.tasks\` to the number the form shows.`,
+        detect,
+        action: `${edits} Or set the key in package.json \`bkit.workflows.tasks\` to the number ${plural}.`,
     };
 }
 /** `package.json` `bkit.workflows` as an object; null when the file or block is unusable. */

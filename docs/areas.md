@@ -1,19 +1,19 @@
-# Components
+# Areas
 
 > [!CAUTION]
 > **Purpose:** A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code.
 >
 > **Rules:**
 >
-> - Follow `.bkit/authoring.md` § Docs when you edit this file.
-> - Group components by the purpose they serve, independently of files, packages and deployment units.
-> - Describe each component's responsibility and its relationships in plain language.
+> - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
+> - Group areas by the purpose they serve, independently of files, packages and deployment units.
+> - Describe each area's responsibility, its boundaries and where neighbouring areas take over in plain language.
 > - Distinguish current behavior from agreed scope, proposals and later candidates.
-> - Components and capabilities may have different names, counts and boundaries.
+> - Areas and capabilities may have different names, counts and boundaries.
 >
 > **Not here:** Implementation boundaries and deployment topology go in `docs/architecture.md`. Implementation ownership and drift go in `docs/capabilities.md` when present. Issue state and delivery plans stay in the tracker.
 >
-> **Update when:** The repository's purpose, responsibilities, constraints or main journeys change.
+> **Update when:** The repository's purpose, area responsibilities, constraints or main journeys change.
 
 ## Repository purpose
 
@@ -67,7 +67,7 @@ These three parts explain how bkit delivers the process to a project. They descr
 | --- | --- | --- | --- |
 | Core (`.bkit/core/`) | Define and operate bkit's engineering process. | The command-line engine, the five workflows and Auto routing, specialist-agent prompts, rules, hooks and reference instructions. | bkit maintains the installed or rendered content it owns. Package-only engine and source material stay in the package rather than being copied wholesale into the project. |
 | Shared (`.bkit/shared/`) | Supply common project scaffolding and configuration alongside the core process. | Agent entry instructions, connection settings, environment examples, host configuration and standard documentation headers. | bkit maintains its declared files or marked sections; project-owned content outside those sections remains the project's. |
-| Templates (`.bkit/templates/`) | Offer optional starting points a project can adapt to its own stack and practices. | CI workflows, testing and maintenance helpers, secrets tooling and document examples, including this component map. | bkit refreshes the template sources. Once copied into use, an adopted file belongs to the project and is maintained there. |
+| Templates (`.bkit/templates/`) | Offer optional starting points a project can adapt to its own stack and practices. | CI workflows, testing and maintenance helpers, secrets tooling and document examples, including this area map. | bkit refreshes the template sources. Once copied into use, an adopted file belongs to the project and is maintained there. |
 
 For example, Core defines how Build requests verification, Shared supplies common project context, and an adopted CI template helps the project run its own checks. These roles support the same lifecycle, but adopting a template is a separate action from installing managed content. The source directory alone does not determine whether an entire destination file is owned by bkit; the install contract also supports managed sections and merged configuration.
 
@@ -93,7 +93,7 @@ Templates turn the process into checks and tools that fit the project's stack. T
 | --- | --- | --- |
 | Verification and delivery | A CI pipeline, git hooks, formatting and quality checks, with additional test and deployment lanes as the project needs them. | Catch problems locally, then require the expected CI lanes to complete successfully before shipping. The project's own scripts define the checks. |
 | Cloud continuation and evidence | Cloud-agent setup, CI-driven routing and connectors for logs, errors, hosting, databases and other services. | Continue authorized work after CI and give Debug actual failure evidence. Unavailable evidence stays explicitly unchecked. |
-| Code understanding and work intake | Serena code lookup, graphify capability maps, issue forms and document examples such as this component map. | Find existing behavior before changing it, expose ownership drift and turn requests into useful workflow inputs. |
+| Code understanding and work intake | Serena code lookup, graphify capability maps, issue forms and document examples such as this area map. | Find existing behavior before changing it, expose ownership drift and turn requests into useful workflow inputs. |
 | Security and repository upkeep | Secrets synchronization, dependency updates, vulnerability scans, environment helpers, machine locks and cleanup tools. | Keep credentials and dependencies consistent, detect risks and maintain a usable development environment. |
 
 Core installs the plan template and audit checklists in `docs/templates/`. Projects can also adopt starters from `.bkit/templates/`. File changes to either kind of template under [Shipped templates and starter tools](#project-starter-tools). The [template catalog](../.bkit/templates.md) lists the optional starters and their adoption instructions.
@@ -115,7 +115,9 @@ Several hosts can be installed in one project. OpenCode can retain several provi
 
 The [host and provider catalog](../.bkit/providers.md) owns the detailed support matrix and host-specific limits. The [agent catalog](../.bkit/prompts.md) owns model selections. These limits matter: a shared workflow does not mean every host exposes identical tools or permission enforcement.
 
-## Component map
+<a id="component-map"></a>
+
+## Area map
 
 This single chart combines the lifecycle, supporting responsibilities, delivery roles and support for hosts and providers. Solid arrows show the main handoffs; dotted arrows show supporting relationships. The lifecycle allows direct entry at the appropriate phase.
 
@@ -178,7 +180,9 @@ flowchart LR
     SHIP --> RESULT["Integrated change"]
 ```
 
-## Component breakdown
+<a id="component-breakdown"></a>
+
+## Area breakdown
 
 File documentation with the Feature it explains, or with its Area when it spans Features. Installation and upgrades owns general product documentation and onboarding, including the README, public website and introductory videos.
 
@@ -194,7 +198,7 @@ File documentation with the Feature it explains, or with its Area when it spans 
 | Execution environments, models and integrations | <a id="tracker-and-evidence-connections"></a>Trackers and external evidence ([Area #1084](https://github.com/cbartens/bkit/issues/1084)) | Read and update tracker work items, fields and comments. Fetch CI and runtime evidence using the recipes in `.agents/context.md`. | File a broken log fetch here. File the choice of excerpts under Agent prompts, and network grants under Agent permissions. |
 | Execution environments, models and integrations | <a id="agent-permissions-and-tool-safety"></a>Agent permissions and tool safety ([Area #1101](https://github.com/cbartens/bkit/issues/1101)) | Control which tools, commands, credentials, files and network destinations an agent may access. Enforce approvals and handle untrusted inputs at those boundaries. | File an overbroad tool grant or a missed command denial here. File checks on the work an agent produces under Workflow reviews, gates and checks. |
 | Durable memory, observability and evaluation | <a id="progress-and-project-memory"></a>Project memory, records and ledgers ([Area #1083](https://github.com/cbartens/bkit/issues/1083)) | Store and retrieve decisions, lessons, failures, deferrals and workflow progress. Maintain the shared ledger format and query commands. | File a lost decision or broken general ledger query here. File missing cost or timing data, stats reports and harvest work under Workflow analysis. |
-| Durable memory, observability and evaluation | <a id="documentation-audits-and-measurements"></a>Workflow analysis, stats and harvest ([Area #754](https://github.com/cbartens/bkit/issues/754)) | Measure workflow performance from collection in `.bkit/stats.jsonl` through `bkit stats`, maintainer harvest and cross-run benchmarks. Use bkit's own audits to investigate how workflows perform. | File a missing cost sample, a harvest counting error or an investigation into repeated workflow failures here. Keep audit run records in Audits and file fixes with the component that needs to change. |
+| Durable memory, observability and evaluation | <a id="documentation-audits-and-measurements"></a>Workflow analysis, stats and harvest ([Area #754](https://github.com/cbartens/bkit/issues/754)) | Measure workflow performance from collection in `.bkit/stats.jsonl` through `bkit stats`, maintainer harvest and cross-run benchmarks. Use bkit's own audits to investigate how workflows perform. | File a missing cost sample, a harvest counting error or an investigation into repeated workflow failures here. Keep audit run records in Audits and file fixes with the area that needs to change. |
 | Durable memory, observability and evaluation | <a id="independent-review-verification-and-recovery"></a>Workflow reviews, gates and checks ([Area #1082](https://github.com/cbartens/bkit/issues/1082)) | Challenge designs, plans and implementations, verify acceptance evidence, detect regressions and check that remediation resolves findings. | File a behavioural regression that a check should catch here. File retry execution under Workflow engine and comparisons across runs under Workflow analysis. |
 
 ## Main journeys
