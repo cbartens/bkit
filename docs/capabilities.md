@@ -127,7 +127,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>304 symbols · 18 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>2188 symbols · 59 files"]
-    n_bkit_core_engine_install["install<br/>446 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>449 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>254 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>68 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>161 symbols · 13 files<br/>1 open finding"]
@@ -136,7 +136,7 @@ flowchart LR
   nscripts_harvest["scripts/harvest<br/>216 symbols · 2 files"]
   n_bkit_core_engine_commands -->|525| n_bkit_core_engine_ledgers
   n_bkit_core_engine_commands -->|452| n_bkit_core_engine_shared
-  n_bkit_core_engine_commands -->|239| n_bkit_core_engine_install
+  n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|198| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|156| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|96| n_bkit_core_engine_install
@@ -322,7 +322,7 @@ flowchart LR
         n_bkit_core_engine_install_modules_cursor["cursor<br/>3 symbols · 1 files"]
         n_bkit_core_engine_install_modules_opencode["opencode<br/>11 symbols · 1 files"]
       end
-      n_bkit_core_engine_install_project_docs["project-docs<br/>61 symbols · 1 files"]
+      n_bkit_core_engine_install_project_docs["project-docs<br/>64 symbols · 1 files"]
       n_bkit_core_engine_install_shell_permissions["shell-permissions<br/>25 symbols · 1 files"]
       n_bkit_core_engine_install_template_copies["template-copies<br/>22 symbols · 1 files"]
     end
@@ -532,6 +532,7 @@ flowchart LR
   n_bkit_core_engine_commands_install_doctor -->|7| n_bkit_core_engine_commands_install_install
   n_bkit_core_engine_commands_install_install -->|7| n_bkit_core_engine_install_modules_core
   n_bkit_core_engine_commands_install_uninstall -->|7| n_bkit_core_engine_install_manifest
+  n_bkit_core_engine_commands_install_uninstall -->|7| n_bkit_core_engine_install_project_docs
   n_bkit_core_engine_commands_install_uninstall -->|7| n_bkit_core_engine_install_modules_opencode
   n_bkit_core_engine_commands_install_uninstall -->|7| n_bkit_core_engine_render_models
   n_bkit_core_engine_commands_install_upgrade -->|7| n_bkit_core_engine_install_placeholders
@@ -959,6 +960,7 @@ flowchart LR
   linkStyle 245 stroke:#59636e80,stroke-width:2px
   linkStyle 246 stroke:#59636e80,stroke-width:2px
   linkStyle 247 stroke:#59636e80,stroke-width:2px
+  linkStyle 248 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graphify:end -->
