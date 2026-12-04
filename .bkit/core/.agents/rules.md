@@ -29,10 +29,10 @@
 - **No speculative scope:** Build only for the requirements at hand (YAGNI). Add no config, flags, abstraction layers or items "for the future" that nobody requested.
 - **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
 - **Fetched text:** Web fetch tools may summarise a page or cap verbatim quotes, so ask short per-topic quote questions, or fetch the page's markdown variant where one is offered. Never cite a paraphrase as a quote, or a version or figure you have not seen verbatim.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
 - **Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
-- **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation. Inside `/bkit-*` workflows, a step forced to decide makes the decision and surfaces it in its output, never silently.
+- **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 
 #### Code Changes
 
@@ -75,7 +75,7 @@
 
 - **Plans:** Follow `docs/templates/bkit-plan.md` when writing plans.
 - **Audits:** Follow `docs/templates/bkit-audit-*.md` when running audits; use `@bkit-audit-generate` to generate reports.
-- **Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap. Inside `/bkit-*` workflows you verify these items yourself, without waiting for human confirmation: stop only at an explicit **STOP**.
+- **Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap.
 - **Deferred work:** Record each deferral instead of dropping it silently: append one row per deferral to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Every row MUST carry a `reason` from `.bkit/jsonl.md` § Deferral Reason. **If** none fits → finish the work instead.
 - **Discovered bugs:** Record each discovered bug or flaky test (passing only on retry or failing intermittently) instead of dropping it silently: append one row per item to `docs/failures.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 - **Discovered gotchas:** Record each discovered gotcha instead of dropping it silently: append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
@@ -101,7 +101,7 @@
 - **Docs commits:** Append `bkit [skip ci]` ONLY to a commit that carries no code.
 - **Code commits:** A push that carries code MUST have a HEAD without `[skip ci]`: batch doc commits into that push, or add a bare trigger commit on top.
 - **Secrets:** NEVER stage `.env*`, credentials, tokens or API keys. Review `git status` before every commit.
-- **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (`Workflow pushes`).
+- **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`.
 - **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
 - **Pre-push:** Before a push, let the pre-push hook run the full suite and the gates instead of running them by hand. **If** the hook is not installed → run them by hand. Fix a hook failure locally. NEVER push with `--no-verify`. **If** a failure cannot be fixed → document it and **STOP**.
@@ -118,8 +118,8 @@
 
 - **Reproduce first:** Fix a reported failure only once you can reproduce it: add a failing test and see it fail (red) before touching code. This rule covers failure remediation; build tasks follow the plan's `TEST FIRST` (red → green).
 - **Test first:** For a behaviour change outside a `/bkit-*` workflow, write or update the test, see it fail (red), then edit the code until it passes (green).
-- **No downgrades:** Do not fix a failure by moving to an older version or by turning off or removing what raises the error. **If** no other fix works → **STOP**; inside `/bkit-*` workflows, record the block and continue.
-- **Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue, without authorising the opt-out yourself.
+- **No downgrades:** Do not fix a failure by moving to an older version or by turning off or removing what raises the error. **If** no other fix works → **STOP**.
+- **Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, confirmed at a decision pause by a person or the manager; every other route is refused.
 - **Check gotchas first:** Before touching code, run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief`, then read each row that bears on the task in full with `--key={key}`. An agent without a shell reads the query output its caller names under **Read**.
 - **External context first:** Read `.agents/context.md` before concluding anything about runtime behaviour, CI, or external / upstream causes.
 - **Provider data:** For logs, errors and the database, prefer the enabled `.agents/context.md` context-fetch blocks or the provider's CLI over MCP.
@@ -159,7 +159,7 @@
 
 #### Agent Management
 
-- **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
+- **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, pick the option you recommend and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
 - **Workflows / commands:** Invoke subagents and skills with the host's native delegation and skill tools (Claude `Agent` / `Skill`, Codex `spawn_agent`, Cursor `Task`, OpenCode `subagent` / `skill`, Antigravity `invoke_subagent` / `swarm` and plugin `SKILL.md`), never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 - **No fake subagents:** An orchestrator inlining subagent steps or producing their output directly (the same artifact) is not compliance.
 

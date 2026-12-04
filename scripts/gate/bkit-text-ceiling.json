@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 79590,
-    "reason": "1113 wave 12: related issues are written with their URL"
+    "ceiling": 79615,
+    "reason": "1151 Task 6-7: Fix now on a forbids-it item adds the named line; wording in six fix prompts and bkit-build.md"
   },
   "workflows": {
-    "ceiling": 56689,
-    "reason": "1113 wave 12: related issues are written with their URL"
+    "ceiling": 56709,
+    "reason": "1151 Task 6-7: Fix now on a forbids-it item adds the named line; wording in six fix prompts and bkit-build.md"
   }
 }

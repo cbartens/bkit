@@ -48,7 +48,7 @@ import {
   type Surface,
   type CorpusFile,
 } from "./instructions";
-import { parseRuleEntries } from "./instructions-sources";
+import { parseRuleEntries, universalWorkflowSentences } from "./instructions-sources";
 import { applyOpencodeCommand, applyT1, applyT2 } from "../render/hosts";
 import { substituteWorkflow } from "../render/trackers";
 
@@ -1880,5 +1880,186 @@ describe("No-commits prompts carry no commit rule", () => {
       "**Read files first:** Read a file before you edit it; do not edit on assumed contents.",
     );
     expect(commitRulesCarried(contractOnly.content)).toEqual([]);
+  });
+});
+
+describe("Universal rules carry no workflow sentence", () => {
+  const rulesMd = () =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
+
+  /** The bold name of a rule bullet. */
+  const ruleName = (bullet: string) => /^\*\*([^*]+):\*\*/.exec(bullet)?.[1] ?? bullet;
+
+  it("no Universal rule says what to do inside a workflow", () => {
+    expect(universalWorkflowSentences(rulesMd()).map(ruleName)).toEqual([]);
+  });
+
+  it("Auto-apply names the route for a rule that asks a person", () => {
+    const md = rulesMd();
+    const managed = md.slice(md.indexOf("<!-- bkit:start -->"), md.indexOf("<!-- bkit:end -->"));
+    const orchestrator = managed.slice(managed.indexOf("### Orchestrator Rules"));
+    const autoApply = orchestrator.split("\n").find((l) => l.startsWith("- **Auto-apply:**"));
+    expect(autoApply).toBeDefined();
+    expect(autoApply).toContain("follow the route the step names");
+  });
+
+  it("flags a Universal bullet that says inside a workflow, passes outside, skips Orchestrator bullets", () => {
+    const md = [
+      "<!-- bkit:start -->",
+      "### Universal Rules",
+      "- **A:** Inside `/bkit-*` workflows, run the steps without asking.",
+      "- **B:** Ask first; outside `/bkit-*` workflows nothing changes.",
+      "- **C:** Plain rule.",
+      "### Orchestrator Rules",
+      "- **D:** Inside `/bkit-*` workflows, pick the recommended option.",
+      "<!-- bkit:end -->",
+    ].join("\n");
+    const hits = universalWorkflowSentences(md);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toContain("**A:**");
+  });
+});
+
+describe("forbidden-step routes in the code-writing prompts", () => {
+  const promptLines = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`), "utf-8").split("\n");
+
+  it("forbidden-step route comes before the apply or write bullet in its step", () => {
+    const guard = "does what `No downgrades` or `Fix code not gates` forbids";
+    const cases: [string, string][] = [
+      ["bkit-build-plan-gaps-remediate", "Apply a targeted fix by editing or creating source"],
+      ["bkit-build-plan-tests", "Write the test at the file and under the test name"],
+      ["bkit-debug-failure-reproduce", "Write one test per reported behaviour"],
+      ["bkit-debug-failure-soak", "Apply the smallest remediation the evidence implies"],
+    ];
+    for (const [name, applyText] of cases) {
+      const lines = promptLines(name);
+      const guardAt = lines.findIndex((l) => l.includes(guard));
+      const applyAt = lines.findIndex((l) => l.includes(applyText));
+      expect(guardAt, `${name} guard line`).toBeGreaterThanOrEqual(0);
+      expect(applyAt, `${name} apply line`).toBeGreaterThanOrEqual(0);
+      expect(guardAt, `${name}: guard before apply`).toBeLessThan(applyAt);
+    }
+  });
+
+  it("every Fix code not gates carrier refuses a gate opt-out it cannot get confirmed", () => {
+    const entry = parseRuleEntries(STORE, "Rules").find((r) => r.name === "fix-code-not-gates");
+    expect(entry).toBeDefined();
+    const names = [...`${entry?.carry}`.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    expect(names).toHaveLength(6);
+    for (const name of names) {
+      const hit = promptLines(`${name}`).find((l) =>
+        /^(?!- \*\*Fix code not gates:\*\*).*opt-out/i.test(l),
+      );
+      expect(hit, `${name} refuses an unconfirmable opt-out`).toBeDefined();
+    }
+  });
+
+  it("a gap the fix step refused as forbidden names one file and one rule, and Fix now adds that opt-out line", () => {
+    const hit = fs
+      .readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-build.md"), "utf-8")
+      .split("\n")
+      .find((l) => /forbids it(?=.*Fix now)(?=.*opt-out)(?=.*one file)/.test(l));
+    expect(hit, "bkit-build.md item rule for a gap that forbids it").toBeDefined();
+  });
+
+  it("every Fix code not gates carrier adds an opt-out only on a recorded Fix now answer naming the exact file and rule", () => {
+    const entry = parseRuleEntries(STORE, "Rules").find((r) => r.name === "fix-code-not-gates");
+    expect(entry).toBeDefined();
+    const names = [...`${entry?.carry}`.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    expect(names).toHaveLength(6);
+    for (const name of names) {
+      const hit = promptLines(`${name}`).find((l) =>
+        /^(?!- \*\*Fix code not gates:\*\*)(?=.*opt-out)(?=.*Fix now)(?=.*exact file and rule)/.test(
+          l,
+        ),
+      );
+      expect(hit, `${name} adds an opt-out only on a recorded Fix now answer`).toBeDefined();
+    }
+  });
+
+  it("Fix code not gates names the manager as a confirmer and carries no workflow sentence", () => {
+    const md = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
+    const bullet = md.split("\n").find((l) => l.startsWith("- **Fix code not gates:**"));
+    expect(bullet).toBeDefined();
+    expect(bullet).toContain("manager");
+    expect(bullet).toContain("every other route is refused");
+    expect(bullet).not.toContain("explicit human confirmation");
+    expect(
+      universalWorkflowSentences(md).filter((b) => b.includes("**Fix code not gates:**")),
+    ).toEqual([]);
+  });
+
+  const workflowLines = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, `.bkit/core/workflows/${name}.md`), "utf-8").split("\n");
+
+  /** The `Read:` lines that follow each `Invoke @{agent} using Agent tool` line. */
+  const dispatchReads = (lines: string[], agent: string, context?: string): string[] =>
+    lines.flatMap((l, at) => {
+      const block = lines.slice(at + 1, at + 8);
+      const read = block.find((b) => /^\s*Read:/.test(b));
+      const fits =
+        l.includes(`Invoke \`@${agent}\` using \`Agent\` tool`) &&
+        block.some((b) => b.includes(context ?? "")) &&
+        read !== undefined;
+      return fits ? [`${read}`] : [];
+    });
+
+  const fixNowCarriers = () => {
+    const entry = parseRuleEntries(STORE, "Rules").find((r) => r.name === "fix-code-not-gates");
+    expect(entry).toBeDefined();
+    return [...`${entry?.carry}`.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  };
+
+  it("the Step 7 test and code writers read the decision file that records a Fix now", () => {
+    const build = workflowLines("bkit-build");
+    const tests = dispatchReads(build, "bkit-build-plan-tests", "Write the planned tests");
+    const tasks = dispatchReads(build, "bkit-build-plan-tasks");
+    expect(tests.length, "Step 7 tests dispatch Read").toBeGreaterThan(0);
+    expect(tasks.length, "Step 7 tasks dispatch Read").toBeGreaterThan(0);
+    for (const read of [tests[0], tasks[0]]) expect(read).toContain("build-decision-");
+  });
+
+  it("a debug fix prompt carries no opt-out permission it cannot check against a decision record", () => {
+    const debug = workflowLines("bkit-debug");
+    const build = workflowLines("bkit-build");
+    for (const name of [
+      "bkit-debug-failure-remediate",
+      "bkit-debug-failure-reproduce",
+      "bkit-debug-failure-soak",
+    ]) {
+      const permits = promptLines(name).some((l) =>
+        l.includes("Add an opt-out only on a recorded `Fix now`"),
+      );
+      const reads = [...dispatchReads(debug, name), ...dispatchReads(build, name)];
+      expect(reads.length, `${name} dispatch Reads`).toBeGreaterThan(0);
+      const checkable = reads.some((r) => r.includes("decision"));
+      expect(`${permits}/${checkable}`, `${name} permits an opt-out no dispatch can back`).not.toBe(
+        "true/false",
+      );
+    }
+  });
+
+  it("every Fix code not gates carrier takes a Fix now only from bkit decisions answers on a decision file in its Read", () => {
+    const names = fixNowCarriers();
+    expect(names).toHaveLength(6);
+    for (const name of names) {
+      const hit = promptLines(name).find((l) =>
+        /^(?!- \*\*Fix code not gates:\*\*)(?=.*opt-out)(?=.*Fix now)(?=.*bkit decisions answers)/.test(
+          l,
+        ),
+      );
+      expect(hit, `${name} names bkit decisions answers as the only source`).toBeDefined();
+    }
+  });
+
+  it("build Step 7 test and code spawns read the decision file", () => {
+    const build = workflowLines("bkit-build");
+    const tests = dispatchReads(build, "bkit-build-plan-tests", "Write the planned tests");
+    const tasks = dispatchReads(build, "bkit-build-plan-tasks");
+    expect(tests.length, "Step 7 tests dispatch Read").toBeGreaterThan(0);
+    expect(tasks.length, "Step 7 tasks dispatch Read").toBeGreaterThan(0);
+    expect(tests[0]).toContain("build-decision-");
+    expect(tasks[0]).toContain("build-decision-");
   });
 });

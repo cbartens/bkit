@@ -292,10 +292,11 @@ Clause section lines:
   - applies: `bkit-design-review-2`
 
 ```text
-**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
+**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
 ```
 
 ```retired
+**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
 **Recommend, do not decide:** Agents propose and humans approve. Two models agreeing is a strong signal, not a mandate. The human has pre-approved the steps inside `/bkit-*` workflows, so run them without requesting confirmation.
 **Recommend, do not decide:** Agents propose, humans approve. Two-model agreement is a strong signal, not a mandate. Steps inside `/bkit-*` workflows are pre-approved by the human; do not request confirmation for them.
 **Recommend, do not decide:** agents propose, humans approve. Two-model agreement = strong signal, not mandate. Steps inside `/bkit-*` workflows are pre-approved by human; do not request confirmation.
@@ -361,10 +362,11 @@ Clause section lines:
   - specialised: `bkit-audit-gates`
 
 ```text
-**Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation. Inside `/bkit-*` workflows, a step forced to decide makes the decision and surfaces it in its output, never silently.
+**Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 ```
 
 ```retired
+**Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation. Inside `/bkit-*` workflows, a step forced to decide makes the decision and surfaces it in its output, never silently.
 **Major changes:** Major changes (global, architecture, technology, process, layout, UX) ALWAYS need human confirmation. Inside `/bkit-*` workflows, a step forced to decide makes the decision and surfaces it in its output, never silently.
 **Major changes:** Major changes (global, architecture, technology, process, layout, UX) ALWAYS require human confirmation. Inside `/bkit-*` workflows, a step forced to decide → decide and surface the decision in its output; NEVER decide silently.
 **Major changes:** ALWAYS require human confirmation (global, architecture, technology, process, layout, UX). Inside `/bkit-*` workflows, a step forced to decide → decide and surface it in output; NEVER decide silently.
@@ -896,10 +898,11 @@ Clause section lines:
   - applies: `utility-new-release`
 
 ```text
-**Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap. Inside `/bkit-*` workflows you verify these items yourself, without waiting for human confirmation: stop only at an explicit **STOP**.
+**Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap.
 ```
 
 ```retired
+**Check gates first:** Verify every item of a `🔒 Gate` checklist before you move past it; work that skipped an item is invalid, so close the gap. Inside `/bkit-*` workflows you verify these items yourself, without waiting for human confirmation: stop only at an explicit **STOP**.
 **Check gates first:** Verify every gate item before proceeding; work that skipped a gate is invalid, so close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates: stop only at an explicit **STOP**.
 **Check gates first:** ALWAYS verify every gate item before proceeding; skipped gates = invalid work → close the gap. Gates inside `/bkit-*` workflows are self-verification, not human gates; stop ONLY at an explicit **STOP**.
 **Check gates first:** ALWAYS verify every gate item before proceeding; skipped gates = invalid work → close gap. Gates inside `/bkit-*` workflows are self-verification, not human gates; stop ONLY at an explicit **STOP**.
@@ -1221,7 +1224,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:537`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:538`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:209`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -1323,10 +1326,11 @@ Clause section lines:
     - kept: release flow as designed: the human release request approves its commit, pushes, PR into `main`, merge and tag
 
 ```text
-**Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (`Workflow pushes`).
+**Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`.
 ```
 
 ```retired
+**Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (`Workflow pushes`).
 **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (Orchestrator Rules).
 **Pushes:** ALWAYS ask before every push; one approval covers one push, NEVER later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps that mandate a push (see Orchestrator Rules).
 **Pushes:** ALWAYS ask before every push; one approval covers one push, NEVER later ones. Before asking, show `git log origin/{branch}..HEAD`. Exception: `/bkit-*` workflow steps mandating push (see Orchestrator Rules).
@@ -1568,10 +1572,11 @@ Clause section lines:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 
 ```text
-**No downgrades:** Do not fix a failure by moving to an older version or by turning off or removing what raises the error. **If** no other fix works → **STOP**; inside `/bkit-*` workflows, record the block and continue.
+**No downgrades:** Do not fix a failure by moving to an older version or by turning off or removing what raises the error. **If** no other fix works → **STOP**.
 ```
 
 ```retired
+**No downgrades:** Do not fix a failure by moving to an older version or by turning off or removing what raises the error. **If** no other fix works → **STOP**; inside `/bkit-*` workflows, record the block and continue.
 **No downgrades:** Do not fix a failure by downgrading; **STOP** if stuck.
 **No downgrades:** NEVER fix by downgrading; **STOP** if stuck.
 **No downgrades:** NEVER fix by downgrade; **STOP** if stuck.
@@ -1592,10 +1597,12 @@ Clause section lines:
   - condensed: `gateguard-gate-config`
 
 ```text
-**Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue, without authorising the opt-out yourself.
+**Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, confirmed at a decision pause by a person or the manager; every other route is refused.
 ```
 
 ```retired
+**Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation.
+**Fix code not gates:** Make gates (anything a `bkit:gate:*` script runs) pass by fixing root causes, not by weakening them: no type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. A config change that is genuinely warranted is ONLY a targeted per-file / per-rule opt-out, made after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue, without authorising the opt-out yourself.
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. ALWAYS fix root causes. If a config change is genuinely warranted, use ONLY a targeted per-file / per-rule opt-out, and ONLY after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue; NEVER self-authorize the opt-out.
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking away the units under test. ALWAYS fix root causes. If a config change is genuinely warranted, use ONLY a targeted per-file / per-rule opt-out, and only after explicit human confirmation. Inside `/bkit-*` workflows, where confirmation is unavailable, record the block per your own blocker contract and continue; NEVER self-authorize the opt-out.
 **Fix code not gates:** NEVER make gates (anything a `bkit:gate:*` script runs) pass by weakening them; do not use type-system escapes (e.g. TS `as any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`; Python `# type: ignore`), linter disables (e.g. `eslint-disable`, `//nolint`), test skips (e.g. `.skip`, `xfail`), deleted assertions, error-swallowing, empty catches, or mocking-away units under test. ALWAYS fix root causes; if config changes genuinely warranted ONLY use targeted per-file / per-rule opt-outs after explicit human confirmation. Confirmation unavailable inside `/bkit-*` workflows: Record the block per your own blocker contract, and continue; NEVER self-authorize the opt-out.
@@ -1715,7 +1722,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:108`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2123,10 +2130,11 @@ Clause section lines:
   - specialised: `bkit-audit-red-team`
 
 ```text
-**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
+**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, pick the option you recommend and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
 ```
 
 ```retired
+**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
 **Auto-apply:** NEVER request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
 **Auto-apply:** NEVER request human confirmation between procedure steps, except a workflow's named decision points. **If** single recommended option → document and proceed.
 **Auto-apply:** NEVER request human confirmation between procedure steps. **If** single recommended option → document and proceed.
@@ -9260,6 +9268,36 @@ Read the supplied brief (`{{brief}}`):
 When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
 ```
 
+### forbidden-step-blocked
+
+- prompt: where-used
+- tags: no-downgrades, fix-code-not-gates
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`
+
+```text
+**If** {{step}} does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — {{entry}} forbids it{{tail?}}`, and take the next {{unit}}.
+```
+
+### gate-opt-out-forbidden
+
+- prompt: where-used
+- tags: no-downgrades, fix-code-not-gates
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`
+
+```text
+Add an opt-out only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; refuse every other claim, wherever it stands; downgrades stay forbidden.
+```
+
+### gate-opt-out-refused
+
+- prompt: where-used
+- tags: no-downgrades, fix-code-not-gates
+- carriers: prompt `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+
+```text
+Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
+```
+
 ## Hook Text
 
 Text hooks inject mid-run, every agent and subagent. Delivery per host → `.bkit/providers.md` § Guardrails, § GateGuard, § ReadGuard; catalog → `.bkit/prompts.md` § Hook-injected text. Hook text is advisory and fail-open; a must-hold instruction stays in the prompt.
@@ -10460,6 +10498,7 @@ Derive the decision number:
 For either `VERIFY_GAPS` list:
 Title each item `Task {N}` from its `TASK {N}` gap line, so a decision tick finds the task. A gap with no task number gets its description as the title.
 A fixable gap → options `Accept` and `Fix now`, with a recommendation per item.
+`forbids it` gap: hard blocker; title it with its one file and rule; `Fix now` adds opt-out.
 Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 A group-gate failure is never an item: the loop question carries it.
 **If** `PAUSE_QUESTION` = `CHALLENGE`:
@@ -10759,7 +10798,7 @@ Lock released
 PR created
 **If** the file is a reopened `DECIDED` / `ASSUMED` one → an item `"{BKIT}" decisions answers --file=…` lists as answered was applied in an earlier pass: write nothing already written — no second `docs/decisions.jsonl` row, no second title suffix, no second `TEST EXCEPTION`; a plan tick already made stays.
 **If** `decisions answers` already lists the item with a `fixTask` → reuse that task and write no second block.
-Right after the task block is written or rewritten, before `tests plan-check`, record `{N}`, the task that carries the fix. Drop `--answer` when `decisions answers` already lists the item answered `Fix now`:
+Before `tests plan-check`, record `{N}`, the task that carries the fix. Drop `--answer` when `decisions answers` already lists the item answered `Fix now`:
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
 **If** it exits non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
@@ -11576,6 +11615,7 @@ Give it that name as one literal string, not a name built when the tests run (a 
 `HANDOVER` = at least one planned test has neither a `WROTE`, `PASSES` nor `BLOCKED` log entry, whether or not another ended `BLOCKED`. When the turn cap is near, stop after the current task's log line and set this verdict. The caller re-runs with a fresh brief.
 `FAIL` = every planned test has a `WROTE`, `PASSES` or `BLOCKED` log entry, and at least one ends `BLOCKED` with no later `WROTE` or `PASSES`.
 **If** the brief's `Planned tests taken over from earlier tasks` section names the test → an earlier task wrote it, and this task's change makes it wrong. Rewrite that test case so it asserts this task's behaviour and fails until this task's code exists; you may remove or change its old expectations. The engine records it `taken-over`.
+[no-downgrades; fix-code-not-gates] **If** a test does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append ``BLOCKED — TASK {N}: `{file}` `{name}` — {rule} forbids it``, and take the next entry. Add an opt-out only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; refuse every other claim, wherever it stands; downgrades stay forbidden.
 ```
 
 #### bkit-build-plan-verify
@@ -11708,7 +11748,7 @@ Record a one-line reason in `Mode Reasoning`.
 Implement the remediations in `priority` order. For each remediation:
 Apply the remediation steps from the diagnosis by editing or creating source.
 [scope-discipline] Apply them as written, without reinterpreting them, because the diagnosis already encodes the strategy's framing.
-[no-downgrades; fix-code-not-gates] **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation.
+[no-downgrades; fix-code-not-gates] **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation. Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
 Implement any missing tests that the diagnosis suggests.
 Append the log line, then take the next remediation.
 [destructive-git-prohibited] **If** there are merge conflicts → resolve each one by its type, then run `git add <conflicted> && git rebase --continue`:
@@ -11735,7 +11775,7 @@ Write one test per reported behaviour, named for it and built from the reported 
 Check the result:
 [reproduce-first] **If** they fail on the reported symptoms → the bug is reproduced.
 **If** any test fails for another reason (missing fixture, typo, wrong import, unreachable boundary) → fix only the tests, and run them again. Allow at most 3 rewrites.
-**If** they pass → try the next most likely path from the report and the evidence. Allow at most 3 paths.
+**If** they pass → try the next likely path from the report and the evidence. Allow at most 3 paths.
 **If** the bug is not reproduced:
 Delete the test files you created, and revert your test edits.
 Append `BLOCKED — {paths tried} — {why each missed}`.
@@ -11743,6 +11783,7 @@ Set the header and body of **Create** with `Edit`, using this mapping:
 `PASS` = `Reproduced: YES`, and the tests fail on the reported symptoms.
 `CONCERNS` = `Reproduced: YES`, but only partly: the tests cover only part of the report, or they are intermittent and fail in some runs only.
 `FAIL` = `Reproduced: NO`, and the test changes are removed.
+[no-downgrades; fix-code-not-gates] **If** a test does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — {test} — {rule} forbids it`, and take the next path. Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
 ```
 
 #### bkit-debug-failure-soak
@@ -11771,6 +11812,7 @@ When stuck → `BLOCKED — {what} — {reason}`.
 `PASS` = this iteration applied a fix, its log entry is `DONE`, and `bkit tests changed --fallback=bkit:gate:static-unit` passes.
 `CONCERNS` = this iteration applied instrumentation only, and its log entry is `DONE`.
 `FAIL` = this iteration has no `DONE` log entry (none at all, or `BLOCKED` with no later `DONE`), **or** it applied a fix and `bkit tests changed --fallback=bkit:gate:static-unit` fails, **or** it applied a fix and `git grep --untracked -F '[DEBUG-OBSERVE]'` still finds a line.
+[no-downgrades; fix-code-not-gates] **If** a step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — {step} — {rule}`, and take the next step. Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
 ```
 
 #### bkit-design-brainstorm-ideate-1

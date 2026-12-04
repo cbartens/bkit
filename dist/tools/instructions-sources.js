@@ -88,6 +88,21 @@ export function ruleBullets(rulesMd, region) {
         .filter((l) => l.startsWith("- "))
         .map((l) => l.slice(2));
 }
+/** Managed-block bullets above `### Orchestrator Rules` that say what to do inside a `/bkit-*` workflow. */
+export function universalWorkflowSentences(rulesMd) {
+    const start = rulesMd.indexOf("<!-- bkit:start -->");
+    const end = rulesMd.indexOf("<!-- bkit:end -->");
+    if (start === -1 || end === -1)
+        return [];
+    const block = rulesMd.slice(start, end);
+    const orchestrator = block.indexOf("### Orchestrator Rules");
+    const universal = orchestrator === -1 ? block : block.slice(0, orchestrator);
+    return universal
+        .split("\n")
+        .filter((l) => l.startsWith("- "))
+        .map((l) => l.slice(2))
+        .filter((b) => /inside (a )?`\/bkit-\*` workflow|Exception: `\/bkit-\*` workflow/i.test(b));
+}
 /** One entry per `### {name}` of `## {heading}` in the store. */
 export function parseRuleEntries(md, heading) {
     const body = sectionOf(md, heading);
