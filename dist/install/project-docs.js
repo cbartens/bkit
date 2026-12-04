@@ -580,7 +580,8 @@ function isLegacyAreaMap(text) {
         base.includes(LEGACY_MAP_PURPOSE_LINE));
 }
 const OLD_AREA_MAP_PATH = "docs/components.md";
-const CANONICAL_AREA_MAP_PATH = "docs/areas.md";
+/** Repo-relative path of the area map install seeds. */
+export const CANONICAL_AREA_MAP_PATH = "docs/areas.md";
 const CANONICAL_AREA_ROW = "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |";
 const FALLBACK_AREA_STARTER = "> Starter document. `bkit install` and `bkit upgrade` create this starter at `docs/areas.md` when neither map exists, and never overwrite an existing copy. Fill it in, then delete this introduction.\n\n# Areas\n\n## Repository purpose\n\n[The intended users, problem, result and main limits of the repository.]\n\n## Open questions\n\n[Each unresolved fact, who can answer it and which section it affects.]\n";
 const LINK_SCAN_SKIP_DIRS = [".git", "node_modules", ".bkit", ".worktrees"];
@@ -597,6 +598,18 @@ function readAreaStarter(root) {
         }
     }
     return FALLBACK_AREA_STARTER;
+}
+/** True when `docs/areas.md` is a regular file still byte-equal to the starter install writes. */
+export function isPristineAreaMap(root) {
+    if (inspectRepoFile(root, CANONICAL_AREA_MAP_PATH) !== "regular")
+        return false;
+    const text = fs.readFileSync(path.join(root, CANONICAL_AREA_MAP_PATH), "utf-8");
+    return text === readAreaStarter(root);
+}
+/** `text` without each line that is exactly the `docs/areas.md` row bkit registers; other lines stay. */
+export function removeAreaIndexRow(text) {
+    const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    return lines.filter((line) => line.replace(/[ \t\r\n]+$/, "") !== CANONICAL_AREA_ROW).join("");
 }
 function headingSlug(rawHeading) {
     return rawHeading

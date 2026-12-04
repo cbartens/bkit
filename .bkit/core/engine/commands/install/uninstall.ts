@@ -9,7 +9,8 @@
 //      devDeps are the consumer's — the bkit:gate:* names included — and are left alone.
 //   2b. docs/ (full/core uninstall): the owned `docs/templates/bkit-*.md` deleted. The ten
 //      project documents (`docs/architecture.md` …) and their `Project Documents` index rows
-//      belong to the project and stay.
+//      belong to the project and stay. The seeded `docs/areas.md` goes only while it still
+//      equals the shipped starter, and its bkit-written index row goes with it.
 //   3. .agents/ mirror files (bkit-prefix .md files in .claude/ .cursor/)
 //
 // Flags:
@@ -50,6 +51,12 @@ import {
   TEMPLATE_COPIES_DIR,
 } from "../../shared/package-roots.js";
 import { PAYLOAD_LINKS } from "../../install/payload-links.js";
+import {
+  CANONICAL_AREA_MAP_PATH,
+  PROJECT_INDEX_PATH,
+  isPristineAreaMap,
+  removeAreaIndexRow,
+} from "../../install/project-docs.js";
 import {
   removeOpencodeProviderBlock,
   renderOpencodeAgentsCommands,
@@ -547,6 +554,34 @@ export function buildDecisionTable(
     }
   }
 
+  // `docs/areas.md` is the area map install seeds from the shipped starter. A copy still
+  // byte-equal to that starter holds nothing of the consumer's and goes; an edited map, or
+  // one migrated from a legacy `docs/components.md`, is project content and stays, even
+  // under --force and --nuke. Full/core uninstall only.
+  const areaMapAbs = path.join(ctx.cwd, CANONICAL_AREA_MAP_PATH);
+  if (
+    moduleList.includes("core") &&
+    !seen.has(CANONICAL_AREA_MAP_PATH) &&
+    fs.lstatSync(areaMapAbs, { throwIfNoEntry: false }) !== undefined
+  ) {
+    seen.add(CANONICAL_AREA_MAP_PATH);
+    table.push(
+      isPristineAreaMap(ctx.cwd)
+        ? {
+            file: CANONICAL_AREA_MAP_PATH,
+            decision: "delete",
+            reason: "area map still equals the starter install wrote — removed",
+            format: "byte-equal-text",
+          }
+        : {
+            file: CANONICAL_AREA_MAP_PATH,
+            decision: "preserve",
+            reason: "area map differs from the starter install wrote — project content, preserve",
+            format: "byte-equal-text",
+          },
+    );
+  }
+
   return table;
 }
 
@@ -637,6 +672,11 @@ export async function runUninstall(
 
   const table = buildDecisionTable(moduleList, ctx);
   result.decisions = table;
+  // The `docs/areas.md` index row bkit registered goes with the map: when this run deletes
+  // the map, or the consumer already did. A kept map keeps its row.
+  const areaMapStays = table.some(
+    (r) => r.file === CANONICAL_AREA_MAP_PATH && r.decision !== "delete",
+  );
 
   if (ctx.dryRun) {
     console.log(`${ctx.logPrefix} [dry-run] Decision table:`);
@@ -783,7 +823,11 @@ export async function runUninstall(
               // markered-text: strip bkit marker block, preserve consumer content
               const content = fs.readFileSync(absPath, "utf-8");
               const style = detectMarkerStyle(content) ?? "html-comment";
-              const stripped = stripManagedBlock(content, style);
+              const blockStripped = stripManagedBlock(content, style);
+              const stripped =
+                summary.file === PROJECT_INDEX_PATH && !areaMapStays
+                  ? removeAreaIndexRow(blockStripped)
+                  : blockStripped;
               // A bkit-seeded markdown file (AGENTS.md, CLAUDE.md) keeps its `# Title` H1
               // OUTSIDE the bkit block. A markdown file reduced to a lone ATX heading (its only
               // non-blank line) is a husk and is deleted. Scoped to .md/.mdc (shell/gitignore

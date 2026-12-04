@@ -752,6 +752,9 @@ describe("#864 — full uninstall keeps project documents", () => {
     expect(left).toContain("| `docs/design.md` |");
     expect(left).toContain("| `docs/testing.md` |");
     expect(left).not.toContain("<!-- bkit:start -->");
+    // The area map install seeded is still the starter, so it goes with its index row.
+    expect(fs.existsSync(path.join(dir, "docs", "areas.md"))).toBe(false);
+    expect(left).not.toContain("docs/areas.md");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

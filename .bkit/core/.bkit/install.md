@@ -513,9 +513,11 @@ Running `bkit uninstall` twice is safe, because later runs skip absent files and
 
 ### What a full uninstall preserves
 
-A bare uninstall removes bkit-managed files and strips bkit-managed blocks, but it is not a guaranteed zero-footprint wipe. In `docs/`, bkit's block (managed marker included) is stripped from every installed `docs/*.md`, a file holding nothing else is deleted, and the owned `docs/templates/bkit-*.md` are deleted. It deliberately leaves:
+A bare uninstall removes bkit-managed files and strips bkit-managed blocks, but it is not a guaranteed zero-footprint wipe. In `docs/`, the owned `docs/templates/bkit-*.md` are deleted, and the project docs stay with their index rows (§ Project document ownership). The area map `docs/areas.md` is deleted while it is still byte-equal to the starter install copied from `.bkit/templates/docs/areas.md`, and the `docs/areas.md` row bkit registered in `.agents/docs.md` goes with it, as it does when you already deleted the map. `.agents/docs.md` is deleted once nothing but bkit's empty `## Project Documents` table is left in it. It deliberately leaves:
 
-- everything outside `bkit:start` / `bkit:end` in `docs/*.md`, `.agents/context.md`, `.agents/skills.md` and the other managed-block files;
+- everything outside `bkit:start` / `bkit:end` in `.agents/context.md`, `.agents/skills.md` and the other managed-block files, except that `docs/areas.md` row in `.agents/docs.md`;
+- a `docs/areas.md` that differs from the starter, such as an edited map or one migrated from a legacy `docs/components.md`, with its `.agents/docs.md` row, even with `--force` or `--nuke`, because it holds your text;
+- every other `Project Documents` row in `.agents/docs.md`, a reworded `docs/areas.md` row included;
 - your own files in `docs/` and `docs/templates/`;
 - every file you copied from `.bkit/templates/`;
 - any owned whole-file the consumer modified (hash mismatch → preserved);

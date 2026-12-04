@@ -710,7 +710,8 @@ function isLegacyAreaMap(text: string): boolean {
 }
 
 const OLD_AREA_MAP_PATH = "docs/components.md";
-const CANONICAL_AREA_MAP_PATH = "docs/areas.md";
+/** Repo-relative path of the area map install seeds. */
+export const CANONICAL_AREA_MAP_PATH = "docs/areas.md";
 const CANONICAL_AREA_ROW =
   "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |";
 const FALLBACK_AREA_STARTER =
@@ -731,6 +732,19 @@ function readAreaStarter(root: string): string {
     }
   }
   return FALLBACK_AREA_STARTER;
+}
+
+/** True when `docs/areas.md` is a regular file still byte-equal to the starter install writes. */
+export function isPristineAreaMap(root: string): boolean {
+  if (inspectRepoFile(root, CANONICAL_AREA_MAP_PATH) !== "regular") return false;
+  const text = fs.readFileSync(path.join(root, CANONICAL_AREA_MAP_PATH), "utf-8");
+  return text === readAreaStarter(root);
+}
+
+/** `text` without each line that is exactly the `docs/areas.md` row bkit registers; other lines stay. */
+export function removeAreaIndexRow(text: string): string {
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return lines.filter((line) => line.replace(/[ \t\r\n]+$/, "") !== CANONICAL_AREA_ROW).join("");
 }
 
 function headingSlug(rawHeading: string): string {

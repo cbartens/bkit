@@ -28,6 +28,7 @@ import {
 } from "../../shared/package-roots";
 import { renderOpencodeJson } from "../../install/modules/opencode";
 import { syncTemplateCopies } from "../../install/template-copies";
+import { syncAreaMap } from "../../install/project-docs";
 import type { WriteSet } from "../../install/write";
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
@@ -298,6 +299,109 @@ describe("buildDecisionTable — markered-text format", () => {
     writeFile(".agents/rules.md", "<!-- bkit:start -->\nbkit doctrine\n<!-- bkit:end -->\n");
     const table = buildDecisionTable(["claude"], makeCtx());
     expect(table.find((r) => r.file === ".agents/rules.md")).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// docs/areas.md — the area map install seeds, and its Project Documents row
+// ---------------------------------------------------------------------------
+
+describe("runUninstall — the seeded area map and its index row", () => {
+  const AREA_ROW =
+    "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |";
+  const DESIGN_ROW = "| `docs/design.md` | ○ | ○ | ○ | — | — | Our design system. |";
+  const starter = () => fs.readFileSync(path.join(getTemplatesRoot(), "docs", "areas.md"), "utf-8");
+  const indexWith = (...rows: string[]) =>
+    fs.readFileSync(findTemplateSource(".agents/docs.md")!, "utf-8") +
+    rows.map((r) => `${r}\n`).join("");
+
+  it("deletes a pristine area map, and the index once only bkit's row is left in it", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(AREA_ROW));
+    const table = buildDecisionTable(["core"], makeCtx());
+    expect(table.find((r) => r.file === "docs/areas.md")?.decision).toBe("delete");
+    await runUninstall(["core"], makeCtx());
+    expect(fileExists("docs/areas.md")).toBe(false);
+    expect(fileExists(".agents/docs.md")).toBe(false);
+    expect(fileExists("docs")).toBe(false);
+  });
+
+  it("keeps an edited area map byte-identical, and its row with it", async () => {
+    const edited = starter().replace(
+      "[The intended users, problem, result and main limits of the repository.]",
+      "Our billing service.",
+    );
+    writeFile("docs/areas.md", edited);
+    writeFile(".agents/docs.md", indexWith(AREA_ROW));
+    const table = buildDecisionTable(["core"], makeCtx());
+    expect(table.find((r) => r.file === "docs/areas.md")?.decision).toBe("preserve");
+    await runUninstall(["core"], makeCtx({ force: true }));
+    expect(readFile("docs/areas.md")).toBe(edited);
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(AREA_ROW);
+    expect(left).not.toContain("<!-- bkit:start -->");
+  });
+
+  it("removes only bkit's row and keeps the consumer's rows in the index", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(DESIGN_ROW, AREA_ROW));
+    await runUninstall(["core"], makeCtx());
+    expect(fileExists("docs/areas.md")).toBe(false);
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(DESIGN_ROW);
+    expect(left).not.toContain("docs/areas.md");
+    expect(left).not.toContain("<!-- bkit:start -->");
+  });
+
+  it("keeps the index when the consumer wrote anything else outside the block", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(AREA_ROW) + "\n## Our notes\n\nRead docs/ first.\n");
+    await runUninstall(["core"], makeCtx());
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain("## Our notes");
+    expect(left).not.toContain(AREA_ROW);
+  });
+
+  it("keeps a row for the area map that the consumer reworded", async () => {
+    const reworded = AREA_ROW.replace("A purpose-based view", "Our view");
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(reworded));
+    await runUninstall(["core"], makeCtx());
+    expect(readFile(".agents/docs.md")).toContain(reworded);
+  });
+
+  it("drops bkit's row when the consumer already deleted the area map", async () => {
+    writeFile(".agents/docs.md", indexWith(DESIGN_ROW, AREA_ROW));
+    await runUninstall(["core"], makeCtx());
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(DESIGN_ROW);
+    expect(left).not.toContain(AREA_ROW);
+  });
+
+  it("keeps a map migrated from a legacy docs/components.md, which holds the consumer's text", async () => {
+    writeFile(
+      "docs/components.md",
+      "# Components\n\nA purpose-based view of what the repository does, for our team.\n\n## Billing\n\nInvoices and refunds.\n",
+    );
+    writeFile(".agents/docs.md", indexWith());
+    expect(syncAreaMap(tmpDir, { dryRun: false }).outcome).toBe("migrated");
+    const migrated = readFile("docs/areas.md");
+    expect(migrated).toContain("Invoices and refunds.");
+    await runUninstall(["core"], makeCtx());
+    expect(readFile("docs/areas.md")).toBe(migrated);
+    expect(readFile(".agents/docs.md")).toContain(AREA_ROW);
+  });
+
+  it("leaves both files alone on a targeted (non-core) uninstall and on a dry run", async () => {
+    const index = indexWith(AREA_ROW);
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", index);
+    const targeted = buildDecisionTable(["claude"], makeCtx());
+    expect(targeted.some((r) => r.file === "docs/areas.md")).toBe(false);
+    await runUninstall(["claude"], makeCtx());
+    await runUninstall(["core"], makeCtx({ dryRun: true }));
+    expect(readFile("docs/areas.md")).toBe(starter());
+    expect(readFile(".agents/docs.md")).toBe(index);
   });
 });
 
