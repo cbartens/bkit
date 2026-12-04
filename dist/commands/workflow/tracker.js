@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { appendFrictionRow, frictionRow } from "../../ledgers/journal.js";
-import { actionHash, actionKey, alreadyDone, recordAction } from "../../ledgers/status.js";
+import { actionHash, actionHistory, actionKey, recordAction } from "../../ledgers/status.js";
 import { resolveRepoSlug } from "../../ledgers/telemetry.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { git, parseJson, runGh } from "../lib.js";
@@ -1173,7 +1173,8 @@ function progressBinding(t, o) {
         return "conflict";
     if (issue === null)
         return null;
-    const invocation = typeof run.progress === "string" && run.progress !== ""
+    // Only the sha256 hex that `sessionPublication` writes: any other text would enter the progress header.
+    const invocation = typeof run.progress === "string" && /^[0-9a-f]{64}$/.test(run.progress)
         ? run.progress
         : actionHash([workflow, runText, run.startedAt, fid].join("\0"));
     const at = run.steps.find((row) => row.step === step &&
@@ -1256,10 +1257,14 @@ function readProgress(binding) {
         sections,
     };
 }
-function progressSection(body, binding, key) {
+/**
+ * `priorCount`: the key's earlier engine-action rows. A repeated body after another one gets
+ * a fresh section id; the first round keeps the id of `key` and hash alone.
+ */
+function progressSection(body, binding, key, priorCount = 0) {
     const hash = actionHash(body);
     const section = {
-        id: actionHash(`${key}\0${hash}`),
+        id: actionHash(priorCount > 0 ? `${key}\0${priorCount}\0${hash}` : `${key}\0${hash}`),
         key,
         hash,
         ...(binding.at ? { at: binding.at } : {}),
@@ -1350,7 +1355,7 @@ function samePosted(recent, body) {
         .at(-1);
 }
 /**
- * Post `body` once. A recorded engine-action row with the same key and body, or a
+ * Post `body` once. The key's latest engine-action row holding the same body, or a
  * recent comment with the same marker hash, is `deduped: true` without posting; a
  * failure is `done: false` with its reason, never a throw. A row that cannot be
  * written after a successful post is `done: true` with a `warning`.
@@ -1389,6 +1394,7 @@ export async function postCommentOnce(t, body, o) {
         }
     };
     let retain = true;
+    let priorCount = 0;
     try {
         try {
             try {
@@ -1399,9 +1405,11 @@ export async function postCommentOnce(t, body, o) {
             }
             if (o.file && o.key && binding !== "conflict") {
                 try {
-                    const prior = alreadyDone(o.file, o.key, hash);
-                    if (prior)
-                        return { done: true, action, url: prior.ref, deduped: true };
+                    const history = actionHistory(o.file, o.key);
+                    const latest = history.at(-1);
+                    if (latest?.hash === hash)
+                        return { done: true, action, url: latest.ref, deduped: true };
+                    priorCount = history.length;
                 }
                 catch {
                     commentDiagnostic(o, "[bkit-tracker] comment receipt unavailable; creating standalone comment", warnings);
@@ -1421,7 +1429,7 @@ export async function postCommentOnce(t, body, o) {
                         commentDiagnostic(o, "[bkit-tracker] progress source unavailable; creating standalone comment", warnings);
                     if (cached)
                         o.knownUrl = cached.comment.url;
-                    const rendered = progressSection(body, binding, o.key);
+                    const rendered = progressSection(body, binding, o.key, priorCount);
                     section = rendered.section;
                     if (routine) {
                         lock = await acquirePublicationLock(t.cwd, {

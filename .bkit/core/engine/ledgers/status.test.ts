@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   type StatusEvent,
   actionHash,
+  actionHistory,
   actionKey,
   activeDoneSteps,
   alreadyDone,
@@ -465,6 +466,19 @@ describe("engine-action rows", () => {
     expect(alreadyDone(file, "k", "h")).toEqual(row);
     expect(alreadyDone(file, "k", "h2")).toBeUndefined();
     expect(alreadyDone(file, "k2", "h")).toBeUndefined();
+  });
+
+  it("actionHistory returns matching engine-action rows in order while keeping alreadyDone unchanged", () => {
+    const file = tmpFile();
+    expect(actionHistory(file, "k")).toEqual([]);
+    const a1 = recordAction(file, { action: "comment", key: "k", hash: "a", ref: "https://1" });
+    recordAction(file, { action: "comment", key: "other", hash: "a", ref: "https://x" });
+    const b = recordAction(file, { action: "comment", key: "k", hash: "b", ref: "https://2" });
+    const a2 = recordAction(file, { action: "comment", key: "k", hash: "a", ref: "https://3" });
+    expect(actionHistory(file, "k")).toEqual([a1, b, a2]);
+    expect(actionHistory(file, "missing")).toEqual([]);
+    expect(alreadyDone(file, "k", "a")).toEqual(a2);
+    expect(alreadyDone(file, "k", "b")).toEqual(b);
   });
 
   it("skips malformed lines", () => {

@@ -540,6 +540,10 @@ function engineActions(file) {
     }
     return out;
 }
+/** Every engine-action row of `file` with this key, in file order. */
+export function actionHistory(file, key) {
+    return engineActions(file).filter((r) => r.key === key);
+}
 /**
  * The row recording this action already done (same key, same hash), or undefined.
  * Same key with a different hash is a deliberate edit: act again.

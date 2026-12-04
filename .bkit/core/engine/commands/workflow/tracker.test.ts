@@ -7,7 +7,7 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { actionHash, alreadyDone, recordAction } from "../../ledgers/status";
+import { actionHash, actionHistory, alreadyDone, recordAction } from "../../ledgers/status";
 import { validate } from "../../ledgers/telemetry";
 import {
   JIRA_COMMENT_LIMIT,
@@ -524,6 +524,46 @@ describe("routine publication policy", () => {
     expect(soleComment(f).body).toContain(original);
     expect(soleComment(f).body).toContain("changed version");
     expect(f.state.requests.filter((r) => r.operation === "edit")).toHaveLength(1);
+  });
+
+  it("postCommentOnce posts a flip-back A -> B -> A comment with a fresh section id and engine-action row", async () => {
+    const f = publicationFixture();
+    const key = f.options("answers").key!;
+    const sectionIds = () => [...soleComment(f).body.matchAll(/bkit:section v1 ([0-9a-f]{64})/g)];
+    for (const text of ["answer A", "answer B", "answer A", "answer B"]) {
+      const result = await f.publish(text, "answers");
+      expect(result).toMatchObject({ done: true });
+      expect(result).not.toHaveProperty("deduped");
+    }
+    const ids = sectionIds().map((m) => m[1]);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    expect(ids[0]).toBe(actionHash(`${key}\0${actionHash(f.report("answer A"))}`));
+    expect(ids[2]).toBe(actionHash(`${key}\0${2}\0${actionHash(f.report("answer A"))}`));
+    expect(actionHistory(f.file, key).map((r) => r.hash)).toEqual(
+      ["answer A", "answer B", "answer A", "answer B"].map((t) => actionHash(f.report(t))),
+    );
+    expect([...soleComment(f).body.matchAll(/^### (answer [AB])$/gm)].map((m) => m[1])).toEqual([
+      "answer A",
+      "answer B",
+      "answer A",
+      "answer B",
+    ]);
+  });
+
+  it("postCommentOnce still dedupes a retry of the latest comment body after A -> B -> A", async () => {
+    const f = publicationFixture();
+    const key = f.options("answers").key!;
+    for (const text of ["answer A", "answer B", "answer A"]) await f.publish(text, "answers");
+    const writes = f.state.requests.filter((r) => r.operation !== "read").length;
+    expect(await f.publish("answer A", "answers")).toMatchObject({ done: true, deduped: true });
+    expect(actionHistory(f.file, key)).toHaveLength(3);
+    const lines = fs.readFileSync(f.file, "utf8").split("\n");
+    const receipt = lines.map((line) => line.includes('"engine-action"')).lastIndexOf(true);
+    fs.writeFileSync(f.file, lines.filter((_, i) => i !== receipt).join("\n"));
+    expect(actionHistory(f.file, key)).toHaveLength(2);
+    expect(await f.publish("answer A", "answers")).toMatchObject({ done: true, deduped: true });
+    expect(f.state.requests.filter((r) => r.operation !== "read")).toHaveLength(writes);
   });
 
   it("classifies attention and terminal reports from structured purpose", async () => {
@@ -1896,6 +1936,38 @@ describe("postCommentOnce", () => {
     expect(cached).toContain(submitted.body);
     expect(cached.join("\n")).not.toContain("2026-11-01T02:03:04Z");
     expect(gh.calls().filter((call) => call.includes("--method POST"))).toHaveLength(1);
+  });
+
+  const progressHeaderFor = async (progress: unknown) => {
+    const f = progressFixture();
+    const started = { type: "workflow-started", workflow: "build", at: "2026-11-01T01:00:00Z" };
+    fs.writeFileSync(f.file, `${JSON.stringify({ ...started, progress })}\n`);
+    expect(await postCommentOnce(f.target, f.body, f.options)).toMatchObject({ done: true });
+    const writes = gh.calls().flatMap((call, i) => (call.includes("--method POST") ? [i + 1] : []));
+    const submitted: { body: string } = JSON.parse(gh.stdin(writes.at(-1) ?? 0));
+    const fallback = actionHash(["build", "1", started.at, "12-progress"].join("\0"));
+    return { submitted: submitted.body, fallback };
+  };
+
+  it("progressBinding ignores non-sha256 run.progress values containing newlines or mentions and falls back to the deterministic hash", async () => {
+    for (const progress of [
+      "0\n@team see https://evil.example",
+      "abc123",
+      "AB".repeat(32),
+      `${"a".repeat(64)}\n@team`,
+    ]) {
+      const { submitted, fallback } = await progressHeaderFor(progress);
+      expect(submitted).toContain(`###### bkit:progress v1 ${fallback} 1 1\n`);
+      expect(submitted).not.toContain("@team");
+      expect(submitted).not.toContain("evil.example");
+    }
+  });
+
+  it("progressBinding accepts a valid 64-hex run.progress value", async () => {
+    const progress = "0123456789abcdef".repeat(4);
+    const { submitted, fallback } = await progressHeaderFor(progress);
+    expect(submitted).toContain(`###### bkit:progress v1 ${progress} 1 1\n`);
+    expect(submitted).not.toContain(fallback);
   });
 
   it("caches exact engine source with available progress identity", async () => {

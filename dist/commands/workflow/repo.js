@@ -110,7 +110,9 @@ export function newSessionDir(outboxRoot, now = new Date()) {
         .replace(/[-:]/g, "")
         .replace(/\.\d{3}/, "");
     const dir = path.join(sessions, `${stamp}-${randomBytes(4).toString("hex")}`);
-    fs.mkdirSync(dir);
+    // Owner-only: the folder holds the issue text and the prompt. The chmod restores owner bits a umask removed.
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
     fs.writeFileSync(path.join(dir, "progress-id"), randomBytes(16).toString("hex"), { mode: 0o600 });
     return dir;
 }
