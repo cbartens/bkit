@@ -15,6 +15,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 import { CONFIG_DEFAULTS } from "../../shared/settings";
 import { runCommand } from "../lib";
@@ -1585,7 +1586,7 @@ describe("bkit tasks takeover", () => {
     return spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
       cwd: worktreeRoot,
       encoding: "utf-8",
-      timeout: 2000,
+      timeout: localLimit(2000),
       env: {
         ...process.env,
         BKIT_REPO_CWD: cwd,
