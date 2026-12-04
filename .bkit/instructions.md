@@ -3405,6 +3405,16 @@ do NOT just analyse
 **Tracker:** Read-only; never create, close, or relabel issues; recommend and let caller act.
 ```
 
+### static-gate-leave
+
+- prompt: where-used
+- tags: scope-discipline
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+**Static gate:** Do not report a formatting, lint or type-checking problem that the project's static gate checks, but still report one the gate cannot see, such as a type escape or lint suppression that hides a real bug, a change to the gate's own configuration, or a class of problem the project's gate has no check for.
+```
+
 ### other-ledgers-read-only
 
 - prompt: where-used
