@@ -8,7 +8,7 @@
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - `bkit install` and `bkit upgrade` never write these files and never overwrite a copy, with one exception: they rewrite an adopted copy where bkit's exact shipped old text matches (the brand migrations, `docs/migrations.md`), never otherwise.
+> - `bkit install` and `bkit upgrade` never write these files and never overwrite a copy, with two exceptions, both in `docs/migrations.md`: they rewrite an adopted copy where bkit's exact shipped old text matches (the brand migrations), and they establish `docs/areas.md`, by migrating a legacy responsibility map into it or by copying `.bkit/templates/docs/areas.md` when the project has neither (§ Area map — purpose and responsibilities). They write these files in no other case.
 > - Adapt the app roots, the workspace package scope and the rules JSON. The examples use `apps/web`, `apps/mobile`, `packages/api` and `@scope`.
 
 ## What each template is for

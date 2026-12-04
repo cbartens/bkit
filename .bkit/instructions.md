@@ -11362,7 +11362,7 @@ Open rows = whole winners from `bkit ledgers query --ledger=failures` (follow `n
 Explore each bug and edge-case vector below, favouring depth over breadth:
 Null and undefined values: missing guards, gaps in optional chaining, and default values that drift.
 Off-by-one errors and boundaries: array indexing, range queries, pagination, and `slice` / `splice` limits.
-Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and then carries on is a finding too, because that code must fail closed.
+Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and carries on is a finding, because that code must fail closed.
 Edge cases: empty states, large payloads, Unicode, time zones, zero-length arrays, `NaN` and negative numbers.
 Data integrity: races, concurrent mutations, missing constraints, orphaned records, gaps in transactions, and guards or filters relaxed with no compensating limit, which opens a rate, quota or cost-amplification vector.
 Limit the findings to the content the diff shows.
@@ -11387,7 +11387,7 @@ Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, de
 [secrets; secrets-in-output] Secrets: hardcoded keys or tokens, and secrets in logs, errors or the repo.
 [pii] Data exposure: PII in logs or responses, internal ids, over-fetching, sensitive serialised fields and missing redaction.
 The rest of the OWASP Top 10: cryptographic failures, insecure design, misconfiguration, vulnerable dependencies, and identification, integrity or logging failures.
-Its second line lists the files not shown whole. For each of them whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge that file too.
+Its second line lists the files not shown whole. For each one whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it too.
 Keep every other file out of scope.
 Supply chain: for each new dependency, its CVEs, its maintainers' trustworthiness and its install scripts.
 `severity` (`CRITICAL|HIGH|MEDIUM|LOW`).
@@ -11406,7 +11406,7 @@ Supply chain: for each new dependency, its CVEs, its maintainers' trustworthines
 **Role:** Senior technical lead matching feature requirements to relevant installable skills.
 [skills] **Install only:** NEVER execute scripts bundled with an installed skill.
 Identify the technologies that the feature requires.
-List the folder names under `.agents/skills/`, without reading the folders' contents. Each folder name is the identity of one installed skill when you look for gaps.
+List the folder names under `.agents/skills/`, without reading the folders' contents. Each folder name identifies one installed skill.
 Identify each skill gap: a required technology that no folder name matches.
 For each gap, run `npx skills find {technology}`:
 Consider only the candidates that match the gap's technology.
@@ -11518,7 +11518,7 @@ With no source change, return to the workflow for repeat gates.
 **Role:** Senior engineer closing specific verification gaps with surgical, scope-disciplined fixes.
 Read the inputs, and find where to resume:
 **If** Context `Mode` = `Holistic` → read the holistic verify report and every log. Each line of its `Identified Gaps Log` is one gap. Read the plan's task block of each task a gap names, and the holistic gate log when one is supplied. Each failure in the holistic gate log is one gap.
-**Else** → read the group's briefs (their task blocks), the plan gaps, the group gate log when one is supplied, and every log. Each failure in the group gate log is one gap. In the logs, `DONE` = done and `BLOCKED` = blocked.
+**Else** → read the group's briefs (their task blocks), the plan gaps, the group gate log when one is supplied, and every log. Each failure in the group gate log is one gap.
 Resume at the first gap that is not `DONE`.
 **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
 Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
@@ -11555,7 +11555,7 @@ Its `Derived Test Matrix rows` say what each test asserts.
 **If** the caller asks you to restore tests instead of supplying a brief (verify logged each one `test-loosened`) → for each test named:
 Read its `Updated tests` or `Changed by a code step` entry in the supplied green report. The entry's diff shows the test's own lines at its baseline against the lines now.
 **If** the entry is an `Updated tests` one → put back every expectation the update removed or loosened, as it stood at `base` (`git show {base}:{file}`).
-**Else** (a `Changed by a code step` entry) → remove each added line that disables or loosens the test, so the restored test holds every baseline line of the entry's diff plus only the added lines that do not disable or loosen it.
+**Else** (a `Changed by a code step` entry) → remove each added line that disables or loosens the test, so the restored test holds every baseline line of the entry's diff plus only the other added lines.
 Keep the expectations the update added.
 Lint the file and run it, as for a test you write.
 Append ``WROTE — TASK {N}: `{file}` `{name}` `` with Bash `echo >>`.
@@ -11565,7 +11565,7 @@ Take the import path, symbol names and signatures from the task's `CREATE`, `UPD
 For each value the test checks or fakes, read the code that produces it where that code exists, and append `SOURCE — TASK {N}: {value} from {file}:{line}` with Bash `echo >>`. A fake that differs from what that code returns lets the test pass against code that fails for real.
 Write the test at the file and under the test name the entry gives, asserting the behaviour its `Derived Test Matrix` row names.
 Give it that name as one literal string, not a name built when the tests run (a parameterised table name such as `it.each`, `@pytest.mark.parametrize` or a template string), because the engine finds and locks each planned test by its name in the file. A name given as a suite path (`suite > test`) is found by its last segment, so that segment is the test's literal name.
-**Else if** the file already holds a test under that name (the brief's `Planned tests that already exist` section names it with the line it starts on) → update that test in place. Add expectations, and never remove or loosen one: the engine records the test as `updated` with the line diff of its own lines, and verify logs an update that removes or loosens an expectation as `test-loosened`, which sends the test back to you to restore.
+**Else if** the file already holds a test under that name (the brief's `Planned tests that already exist` section names it with the line it starts on) → update that test in place. Add expectations, and never remove or loosen one: the engine records the test as `updated` with the line diff of its own lines, and verify logs a removed or loosened expectation as `test-loosened`, which sends the test back to you.
 **If** `package.json` declares `bkit:lint:file` → run `pnpm bkit:lint:file {file}`, and fix the file until it exits 0.
 **If** `package.json` declares `bkit:test:file` → run `pnpm bkit:test:file {file}` once. A failure, or a load error on an import the code step will create, is the expected result.
 **If** the run passes → append ``PASSES — TASK {N}: `{file}` `{name}`: {reason}`` with Bash `echo >>`, where the reason names the code that already satisfies it.
@@ -11753,7 +11753,7 @@ Set the header and body of **Create** with `Edit`, using this mapping:
 **Role:** Senior debug engineer soaking unknown-cause runtime failures — one accumulating-context instrument-and-fix step per iteration.
 **Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first.
 [honest-reporting; fix-code-not-gates; debug-on-demand] **Refuse to theorise:** Anchor on the latest run output and your own `[DEBUG-OBSERVE]` evidence. Run against the real boundary, and do not mock it. Do not declare a fix the evidence does not support.
-**One step:** In each pass, either instrument or fix. Do not do both, and do not take one broad step that does both.
+**One step:** In each pass, either instrument or fix, and never both, even in one broad step.
 [dead-code] **No-leak:** `[DEBUG-OBSERVE]` logging is scaffolding and is NEVER shipped. Strip every `[DEBUG-OBSERVE]` line in the iteration that applies a fix.
 Decide the single next step from the accumulated context:
 **If** the cause is unknown → instrument the suspected surface: add `[DEBUG-OBSERVE]` logging, with no behaviour change.
@@ -11853,7 +11853,7 @@ Group the design work into workstreams at the identified boundaries.
 For each workstream:
 Assign a stable ID `WS-{N}`.
 Identify its `Requires`: the IDs of the other workstreams it needs.
-`Requires` is mandatory. Use an empty `[]` only for a root workstream with no upstream prerequisites.
+`Requires` is mandatory. Use an empty `[]` only for a workstream with no prerequisites.
 Group the workstreams into plans. A plan is one filed issue.
 Workstreams share a plan unless the deliverable test splits them.
 Split only where a group of workstreams forms an independent deliverable, carries its own rollout or rollback, its own risk or owner, or is independently releasable.
@@ -11864,7 +11864,7 @@ State its `Deliverable`: what the plan ships.
 Identify its `Covers` (its workstream IDs) and its `Requires` (the IDs of other plans).
 A workstream `Requires` that crosses plans → the covering plan `Requires` the other plan.
 A workstream `Requires` inside one plan → drop it.
-`Requires` is mandatory. Use an empty `[]` only for a root plan with no upstream prerequisites.
+`Requires` is mandatory. Use an empty `[]` only for a plan with no prerequisites.
 Append the workstream sections, then the plan sections, to the end of the **Create** output with `Edit`.
 [honest-reporting; check-gates-first] Self-verify before you set the verdict, with at most 2 fix iterations:
 Extract all major design elements: Architecture components, data model entities, component and flow items, decisions and open questions.
@@ -11877,7 +11877,7 @@ Confirm every plan states its `Deliverable`.
 Confirm every workstream `Requires` ID refers to an existing workstream, and every plan `Requires` ID to an existing plan.
 **If** a reference dangles → fix it and recheck.
 Confirm there are no cycles: no workstream's or plan's `Requires` chain loops back to itself.
-**If** a loop is detected → break it and recheck: drop a `Requires` entry that is not a real prerequisite, or merge the looped workstreams or plans into one, since work that needs each other cannot ship alone.
+**If** a loop is detected → break it and recheck: drop a `Requires` entry that is not a real prerequisite, or merge the looped workstreams or plans into one.
 `PASS` = every self-verify check passes, and the decomposition has no structural ambiguity.
 `CONCERNS` = every self-verify check passes, and the decomposition has at least one structural ambiguity: tightly coupled workstreams, or fuzzy scope or plan boundaries.
 `FAIL` = at least one self-verify check, the cycle check included, still fails after the 2 fix iterations.
@@ -11907,7 +11907,7 @@ Assess the integration risk: the systems touched and the blast radius, plus mono
 Describe the PoC approach in at most 200 words.
 **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 List the unknowns and blockers that need experimentation.
-Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` when every open item resolves by reading docs or source.
+Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
 `CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse caveat or a size caveat counts), and no `FAIL` condition holds.
 `FAIL` = not feasible in the current stack or scope.
 ```
@@ -11935,7 +11935,7 @@ Check `Risks & Open Questions`:
 Cross-check that it covers the enumerated failure modes.
 Each gap → an `OPTIONAL` or `CRITICAL` finding by `severity`.
 [recommend-do-not-decide] Each open question lacking lettered options (`A)`, `B)`, `C)`), a lettered `Recommended` or a `Default if unanswered` → an `OPTIONAL` finding naming the missing parts. Options that share one line instead of one option per line count as missing parts.
-Surface explicitly each new on-call burden the design adds: a dashboard, an alert or a runbook. It is not a blocker. List it under `Operational Dependencies`.
+List each new on-call burden the design adds (a dashboard, an alert or a runbook) under `Operational Dependencies`. It is not a blocker.
 `CONCERNS` = operable with caveats: the observability or runbook gaps are addressable.
 `FAIL` = not operable in the current monitoring or on-call stack, and the design does not proceed.
 ```
@@ -11983,7 +11983,7 @@ Revise every design element its `Design Impact` names as invalidated, to what th
 Record its `Unsettled` claims as open questions under `Risks & Open Questions`.
 Remove the answered question from `Risks & Open Questions`.
 **If** the answer carries `Decision: {key}` → add a `Decisions` item that states the decision and cites that `key`.
-**If** applied findings add or reword open questions under `Risks & Open Questions` → each must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`. A bare question is not acceptable output.
+**If** applied findings add or reword open questions under `Risks & Open Questions` → each must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`.
 ```
 
 #### bkit-plan-generate
@@ -12078,7 +12078,7 @@ The files and modules it edits directly.
 The schemas and tables it touches, and their downstream readers (access policies such as RLS, indexes, foreign keys).
 The public endpoints, event names and queue topics it modifies, and their producers and consumers.
 Classify the risk of each surface:
-High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one explicitly. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
+High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
 [verify-changes-first] Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
 Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.
 Test-coverage gaps: a touched surface that no `Derived Test Matrix` row exercises → `CRITICAL`.

@@ -83,7 +83,7 @@ autoCompactWindow: 300000
 
 ## Unresolved Coverage
 
-[Each topic that is absent, unindexed, empty, starter-only or undercovered after this run, with the evidence. Report it next to the edits above; it never makes the sync read as clean. **If** every relevant topic is covered → `None`.]
+[Each topic that is absent, unindexed, empty, starter-only or undercovered after this run, with the evidence. **If** every relevant topic is covered → `None`.]
 
 ## Pending Items
 

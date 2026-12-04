@@ -74,7 +74,7 @@ tools:
 9. Describe the PoC approach in at most 200 words.
    - **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 10. List the unknowns and blockers that need experimentation.
-11. Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` when every open item resolves by reading docs or source.
+11. Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
 12. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = feasible as designed, and `CRITICAL` is `None`.
     - `CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse caveat or a size caveat counts), and no `FAIL` condition holds.

@@ -70,7 +70,7 @@ tools:
    - Cross-check that it covers the enumerated failure modes.
    - Each gap → an `OPTIONAL` or `CRITICAL` finding by `severity`.
    - Each open question lacking lettered options (`A)`, `B)`, `C)`), a lettered `Recommended` or a `Default if unanswered` → an `OPTIONAL` finding naming the missing parts. Options that share one line instead of one option per line count as missing parts.
-9. Surface explicitly each new on-call burden the design adds: a dashboard, an alert or a runbook. It is not a blocker. List it under `Operational Dependencies`.
+9. List each new on-call burden the design adds (a dashboard, an alert or a runbook) under `Operational Dependencies`. It is not a blocker.
 10. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = operable as designed: the failure modes have observability and recovery paths, and the design proceeds.
     - `CONCERNS` = operable with caveats: the observability or runbook gaps are addressable.

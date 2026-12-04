@@ -67,7 +67,7 @@ autoCompactWindow: 300000
 6. Explore each bug and edge-case vector below, favouring depth over breadth:
    - Null and undefined values: missing guards, gaps in optional chaining, and default values that drift.
    - Off-by-one errors and boundaries: array indexing, range queries, pagination, and `slice` / `splice` limits.
-   - Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and then carries on is a finding too, because that code must fail closed.
+   - Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and carries on is a finding, because that code must fail closed.
    - Edge cases: empty states, large payloads, Unicode, time zones, zero-length arrays, `NaN` and negative numbers.
    - Data integrity: races, concurrent mutations, missing constraints, orphaned records, gaps in transactions, and guards or filters relaxed with no compensating limit, which opens a rate, quota or cost-amplification vector.
    - **Static gate:** Do not report a formatting, lint or type-checking problem that the project's static gate checks, but still report one the gate cannot see, such as a type escape or lint suppression that hides a real bug, a change to the gate's own configuration, or a class of problem the project's gate has no check for.

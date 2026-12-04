@@ -64,7 +64,7 @@ autoCompactWindow: 300000
 5. Read the supplied diff in full.
    - **If** its first line says `partial diff coverage`:
      - Record `partial diff coverage` in the verdict.
-     - Its second line lists the files not shown whole. For each of them whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge that file too.
+     - Its second line lists the files not shown whole. For each one whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it too.
      - Keep every other file out of scope.
 6. Explore each security vector below on every modified surface, as an attacker would:
    - Authentication and authorisation: missing checks, gaps in roles or permissions, session and token handling, and privilege escalation.

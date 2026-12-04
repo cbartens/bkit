@@ -79,7 +79,7 @@ autoCompactWindow: 300000
    - Revise every statement the answer overrides to what the answer says.
    - Questions and regions no answer touches stay verbatim.
 10. Shape the open questions:
-    - **If** applied findings add or reword open questions under `Risks & Open Questions` → each must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`. A bare question is not acceptable output.
+    - **If** applied findings add or reword open questions under `Risks & Open Questions` → each must carry 2-3 concrete options, one lettered option per line (`A) {option} — {trade-off}`), a `Recommended` naming the chosen letter with a one-line rationale, and a `Default if unanswered`.
     - Write each open question, what each option does and the reason for the recommendation in plain English, before naming any file, test or identifier.
     - Questions in regions no finding touches stay verbatim.
 11. Set `Verdict` in **Create** with `Edit`:
@@ -94,7 +94,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 <!-- verdict:end -->
 
-[The modified design body: a verbatim copy of the prior versioned design, with the `CRITICAL` items, and the `OPTIONAL` items judged on merit, applied by surgical Edit. Unmodified regions stay exactly as they were.]
+[The modified design body: a verbatim copy of the prior versioned design, with the `CRITICAL` items, and the `OPTIONAL` items judged on merit, applied by surgical Edit.]
 ```
 
 > ⛔ **STOP** once the findings are merged into the design and `Verdict` is set. Do not code.

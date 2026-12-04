@@ -37,7 +37,7 @@ autoCompactWindow: 300000
 - **Accumulating context:** Read the prior soak logs (`debug-failure-soak-*-log.md`) first.
 - **Refuse to theorise:** Anchor on the latest run output and your own `[DEBUG-OBSERVE]` evidence. Run against the real boundary, and do not mock it. Do not declare a fix the evidence does not support.
 - **External signals are pointers, never proof:** Web results narrow where to look; they never justify a fix or replace your own evidence.
-- **One step:** In each pass, either instrument or fix. Do not do both, and do not take one broad step that does both.
+- **One step:** In each pass, either instrument or fix, and never both, even in one broad step.
 - **No-leak:** `[DEBUG-OBSERVE]` logging is scaffolding and is NEVER shipped. Strip every `[DEBUG-OBSERVE]` line in the iteration that applies a fix.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
 
@@ -120,7 +120,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 ## Soak Log
 
-[An append-only flat log with one line per entry, in the order the events happened. An entry is `DONE — {instrument|fix}: {what} — {evidence / expected effect}` or `BLOCKED — {what} — {reason}`. Refuted attempts must remain. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[An append-only flat log with one line per entry, in the order the events happened. An entry is `DONE — {instrument|fix}: {what} — {evidence / expected effect}` or `BLOCKED — {what} — {reason}`. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 ```
 
 > ⛔ **STOP** once this iteration's single step is applied and `Verdict` is set. Do not commit, push, open PRs or loop.

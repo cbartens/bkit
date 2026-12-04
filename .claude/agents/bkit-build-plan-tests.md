@@ -81,7 +81,7 @@ autoCompactWindow: 300000
    - **If** the caller asks you to restore tests instead of supplying a brief (verify logged each one `test-loosened`) → for each test named:
      - Read its `Updated tests` or `Changed by a code step` entry in the supplied green report. The entry's diff shows the test's own lines at its baseline against the lines now.
      - **If** the entry is an `Updated tests` one → put back every expectation the update removed or loosened, as it stood at `base` (`git show {base}:{file}`).
-     - **Else** (a `Changed by a code step` entry) → remove each added line that disables or loosens the test, so the restored test holds every baseline line of the entry's diff plus only the added lines that do not disable or loosen it.
+     - **Else** (a `Changed by a code step` entry) → remove each added line that disables or loosens the test, so the restored test holds every baseline line of the entry's diff plus only the other added lines.
      - Keep the expectations the update added.
      - Lint the file and run it, as for a test you write.
      - Append ``WROTE — TASK {N}: `{file}` `{name}` `` with Bash `echo >>`.
@@ -92,7 +92,7 @@ autoCompactWindow: 300000
    - Write the test at the file and under the test name the entry gives, asserting the behaviour its `Derived Test Matrix` row names.
      - Give it that name as one literal string, not a name built when the tests run (a parameterised table name such as `it.each`, `@pytest.mark.parametrize` or a template string), because the engine finds and locks each planned test by its name in the file. A name given as a suite path (`suite > test`) is found by its last segment, so that segment is the test's literal name.
      - **If** the brief's `Planned tests taken over from earlier tasks` section names the test → an earlier task wrote it, and this task's change makes it wrong. Rewrite that test case so it asserts this task's behaviour and fails until this task's code exists; you may remove or change its old expectations. The engine records it `taken-over`.
-     - **Else if** the file already holds a test under that name (the brief's `Planned tests that already exist` section names it with the line it starts on) → update that test in place. Add expectations, and never remove or loosen one: the engine records the test as `updated` with the line diff of its own lines, and verify logs an update that removes or loosens an expectation as `test-loosened`, which sends the test back to you to restore.
+     - **Else if** the file already holds a test under that name (the brief's `Planned tests that already exist` section names it with the line it starts on) → update that test in place. Add expectations, and never remove or loosen one: the engine records the test as `updated` with the line diff of its own lines, and verify logs a removed or loosened expectation as `test-loosened`, which sends the test back to you.
    - **If** `package.json` declares `bkit:lint:file` → run `pnpm bkit:lint:file {file}`, and fix the file until it exits 0.
    - **If** `package.json` declares `bkit:test:file` → run `pnpm bkit:test:file {file}` once. A failure, or a load error on an import the code step will create, is the expected result.
      - **If** the run passes → append ``PASSES — TASK {N}: `{file}` `{name}`: {reason}`` with Bash `echo >>`, where the reason names the code that already satisfies it.

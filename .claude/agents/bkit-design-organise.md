@@ -59,7 +59,7 @@ autoCompactWindow: 300000
 6. For each workstream:
    - Assign a stable ID `WS-{N}`.
    - Identify its `Requires`: the IDs of the other workstreams it needs.
-   - `Requires` is mandatory. Use an empty `[]` only for a root workstream with no upstream prerequisites.
+   - `Requires` is mandatory. Use an empty `[]` only for a workstream with no prerequisites.
 7. Group the workstreams into plans. A plan is one filed issue.
    - Workstreams share a plan unless the deliverable test splits them.
    - Split only where a group of workstreams forms an independent deliverable, carries its own rollout or rollback, its own risk or owner, or is independently releasable.
@@ -70,7 +70,7 @@ autoCompactWindow: 300000
    - Identify its `Covers` (its workstream IDs) and its `Requires` (the IDs of other plans).
    - A workstream `Requires` that crosses plans → the covering plan `Requires` the other plan.
    - A workstream `Requires` inside one plan → drop it.
-   - `Requires` is mandatory. Use an empty `[]` only for a root plan with no upstream prerequisites.
+   - `Requires` is mandatory. Use an empty `[]` only for a plan with no prerequisites.
 9. Append the workstream sections, then the plan sections, to the end of the **Create** output with `Edit`.
 10. Self-verify before you set the verdict, with at most 2 fix iterations:
     - Extract all major design elements: Architecture components, data model entities, component and flow items, decisions and open questions.
@@ -83,7 +83,7 @@ autoCompactWindow: 300000
     - Confirm every workstream `Requires` ID refers to an existing workstream, and every plan `Requires` ID to an existing plan.
       - **If** a reference dangles → fix it and recheck.
     - Confirm there are no cycles: no workstream's or plan's `Requires` chain loops back to itself.
-      - **If** a loop is detected → break it and recheck: drop a `Requires` entry that is not a real prerequisite, or merge the looped workstreams or plans into one, since work that needs each other cannot ship alone.
+      - **If** a loop is detected → break it and recheck: drop a `Requires` entry that is not a real prerequisite, or merge the looped workstreams or plans into one.
 11. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = every self-verify check passes, and the decomposition has no structural ambiguity.
     - `CONCERNS` = every self-verify check passes, and the decomposition has at least one structural ambiguity: tightly coupled workstreams, or fuzzy scope or plan boundaries.

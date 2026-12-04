@@ -62,7 +62,7 @@ autoCompactWindow: 300000
    - The schemas and tables it touches, and their downstream readers (access policies such as RLS, indexes, foreign keys).
    - The public endpoints, event names and queue topics it modifies, and their producers and consumers.
 6. Classify the risk of each surface:
-   - High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one explicitly. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
+   - High-risk surfaces: base classes, shared utilities, schema migrations, auth middleware, billing logic, data-access policies (e.g. RLS), multi-subscriber event payloads and public type exports. Flag each one. A flagged surface that no rule below makes `CRITICAL` is `OPTIONAL`.
    - Backwards-compat boundary: a change to a public signature, schema column or event shape. A missing migration, shim or dual-write → `CRITICAL`.
    - Migration ordering: every intermediate state of a multi-step migration must work. A missing intermediate-state guard → `CRITICAL`.
    - Test-coverage gaps: a touched surface that no `Derived Test Matrix` row exercises → `CRITICAL`.

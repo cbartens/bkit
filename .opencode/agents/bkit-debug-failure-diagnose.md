@@ -183,7 +183,7 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 ## Hypotheses
 
-[Append-only ReAct blocks, one `Hypothesis {N}` per hypothesis. Refuted hypotheses must remain. Do not delete them. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
+[Append-only ReAct blocks, one `Hypothesis {N}` per hypothesis. Empty in the stub, and filled by appending with Bash `echo >>` as the work goes.]
 
 ### Hypothesis {N}: [one-line claim]
 
