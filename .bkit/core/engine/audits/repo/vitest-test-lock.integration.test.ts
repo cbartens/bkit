@@ -183,6 +183,26 @@ setInterval(() => undefined, 1000);
 }
 
 describe("raw Vitest global setup against wrapped gates", () => {
+  it("globalSetup sweeps stale bkit-test-xdg directories even when the tests lock is skipped", async () => {
+    const sweepRoot = path.join(tmp, "sweep-root");
+    fs.mkdirSync(sweepRoot);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    const stale = path.join(sweepRoot, "bkit-test-xdg-999999");
+    const fresh = path.join(sweepRoot, "bkit-test-xdg-888888");
+    fs.mkdirSync(stale);
+    fs.mkdirSync(fresh);
+    fs.utimesSync(stale, old, old);
+    vi.stubEnv("TMPDIR", sweepRoot);
+    vi.stubEnv("CI", "1");
+
+    teardown = await setup({ vitest: { config: {}, filenamePattern: [] } });
+
+    expect(teardown).toBeUndefined();
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.existsSync(holderFile)).toBe(false);
+  });
+
   it("the global setup fails the Vitest run at once when its lock holder exits before teardown", async () => {
     const { outcome, output } = await idleRunAfterSetup({
       ...independentEnv(),

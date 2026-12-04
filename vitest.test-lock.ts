@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { Writable } from "node:stream";
@@ -81,10 +82,58 @@ interface LockProject {
   };
 }
 
+/** Temp folders a test run creates and removes itself; a hard-killed worker leaves one behind. */
+export const STALE_TEST_DIR_PREFIXES: readonly string[] = ["bkit-test-xdg-", "bkit-modules-test-"];
+
+/** A leftover folder counts as abandoned once nothing has touched it for this long. */
+export const STALE_TEST_DIR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Races with a sibling run's own sweep or cleanup: the entry is gone, or not ours to remove. */
+function isSweepRace(error: unknown): boolean {
+  return (
+    error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EPERM")
+  );
+}
+
+/**
+ * Remove folders in `tmpDir` that start with a test prefix and whose mtime is older than
+ * `maxAgeMs`. A fresh folder belongs to a live run, so it stays; a symlink or a plain file is
+ * never followed or removed. An entry that vanishes mid-sweep (`ENOENT`) or refuses removal
+ * (`EPERM`) is skipped and the sweep goes on; any other error is thrown.
+ */
+export function sweepStaleTestDirs(
+  tmpDir: string = os.tmpdir(),
+  nowMs: number = Date.now(),
+  maxAgeMs: number = STALE_TEST_DIR_MAX_AGE_MS,
+  remove: (target: string) => void = (target) =>
+    fs.rmSync(target, { recursive: true, force: true }),
+): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(tmpDir);
+  } catch (error) {
+    if (isSweepRace(error)) return;
+    throw error;
+  }
+  for (const name of names) {
+    if (!STALE_TEST_DIR_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    const target = path.join(tmpDir, name);
+    try {
+      const stat = fs.lstatSync(target);
+      if (!stat.isDirectory() || nowMs - stat.mtimeMs <= maxAgeMs) continue;
+      remove(target);
+    } catch (error) {
+      if (!isSweepRace(error)) throw error;
+    }
+  }
+}
+
 /** Hold the machine-wide tests lock until Vitest finishes its run. */
 export default async function setup(
   project: LockProject,
 ): Promise<(() => Promise<void>) | undefined> {
+  // Every run sweeps abandoned test folders, including the runs that take no lock.
+  sweepStaleTestDirs();
   // Vitest 5 stores CLI filters on the runner rather than its resolved config.
   const filters = project.vitest.config.filters ?? project.vitest.filenamePattern ?? [];
   const decision = testLockDecision({

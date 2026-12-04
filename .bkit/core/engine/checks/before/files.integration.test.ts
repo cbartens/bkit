@@ -56,8 +56,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.chdir(originalCwd);
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    process.chdir(originalCwd);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 describe("detectTier2JsonDrift advisory", () => {

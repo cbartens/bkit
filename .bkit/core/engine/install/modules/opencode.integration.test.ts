@@ -44,8 +44,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.chdir(originalCwd);
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    process.chdir(originalCwd);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -772,26 +775,29 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
 
   it("injects consumer allowed-domains into the fetch tool and never into shell allows", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-net-"));
-    fs.mkdirSync(path.join(tmp, ".agents"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmp, ".agents", "context.md"),
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nvercel.com\nsupabase.com\n<!-- allowed-domains:end -->\n",
-      "utf-8",
-    );
-    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter", tmp));
-    // Shell fetch: no derived allow; `curl *` / `wget *` keep asking.
-    expect(parsed.permission.bash["curl *vercel.com*"]).toBeUndefined();
-    expect(parsed.permission.bash["wget *supabase.com*"]).toBeUndefined();
-    expect(parsed.permission.bash["curl *"]).toBe("ask");
-    expect(parsed.permission.bash["wget *"]).toBe("ask");
-    // Fetch tool — the same bases must reach the webfetch URL map, or a host on the
-    // allowlist still prompts when the agent uses the fetch tool instead of a shell.
-    expect(parsed.permission.webfetch["*vercel.com*"]).toBe("allow");
-    expect(parsed.permission.webfetch["*supabase.com*"]).toBe("allow");
-    // Last-match-wins: the catch-all ask must precede the derived allows.
-    const wfKeys = Object.keys(parsed.permission.webfetch);
-    expect(wfKeys.indexOf("*vercel.com*")).toBeGreaterThan(wfKeys.indexOf("*"));
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.mkdirSync(path.join(tmp, ".agents"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmp, ".agents", "context.md"),
+        "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nvercel.com\nsupabase.com\n<!-- allowed-domains:end -->\n",
+        "utf-8",
+      );
+      const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter", tmp));
+      // Shell fetch: no derived allow; `curl *` / `wget *` keep asking.
+      expect(parsed.permission.bash["curl *vercel.com*"]).toBeUndefined();
+      expect(parsed.permission.bash["wget *supabase.com*"]).toBeUndefined();
+      expect(parsed.permission.bash["curl *"]).toBe("ask");
+      expect(parsed.permission.bash["wget *"]).toBe("ask");
+      // Fetch tool — the same bases must reach the webfetch URL map, or a host on the
+      // allowlist still prompts when the agent uses the fetch tool instead of a shell.
+      expect(parsed.permission.webfetch["*vercel.com*"]).toBe("allow");
+      expect(parsed.permission.webfetch["*supabase.com*"]).toBe("allow");
+      // Last-match-wins: the catch-all ask must precede the derived allows.
+      const wfKeys = Object.keys(parsed.permission.webfetch);
+      expect(wfKeys.indexOf("*vercel.com*")).toBeGreaterThan(wfKeys.indexOf("*"));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("ollama: npm driver, cloud baseURL, apiKey via {env:BKIT_OLLAMA_API_KEY}", () => {

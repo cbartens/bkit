@@ -79,8 +79,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.chdir(originalCwd);
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    process.chdir(originalCwd);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -335,22 +338,27 @@ describe("module dispatch: --full ≡ no flags (writeset equality)", () => {
     // Get relative paths
     const relPaths1 = ws1.writes.map((e) => path.relative(cwd1, e.path)).sort();
 
-    // Create fresh tmpdir2 for run 2
+    // Create fresh tmpdir2 for run 2; afterEach removes the beforeEach dir, this test its own
     process.chdir(originalCwd);
     const tmpDir2 = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-modules-test-"));
-    tmpDir = tmpDir2; // update so afterEach cleans it
-    fs.writeFileSync(
-      path.join(tmpDir2, "package.json"),
-      JSON.stringify({ name: "test-project", packageManager: "pnpm@10.4.1" }),
-      "utf-8",
-    );
-    process.chdir(tmpDir2);
+    let relPaths2: string[];
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir2, "package.json"),
+        JSON.stringify({ name: "test-project", packageManager: "pnpm@10.4.1" }),
+        "utf-8",
+      );
+      process.chdir(tmpDir2);
 
-    // Run 2: fresh tmpdir2
-    const cwd2 = process.cwd();
-    const ws2 = makeWriteSet();
-    dispatchModules(moduleSet, makeCtx({ ws: ws2 }));
-    const relPaths2 = ws2.writes.map((e) => path.relative(cwd2, e.path)).sort();
+      // Run 2: fresh tmpdir2
+      const cwd2 = process.cwd();
+      const ws2 = makeWriteSet();
+      dispatchModules(moduleSet, makeCtx({ ws: ws2 }));
+      relPaths2 = ws2.writes.map((e) => path.relative(cwd2, e.path)).sort();
+    } finally {
+      process.chdir(originalCwd);
+      fs.rmSync(tmpDir2, { recursive: true, force: true });
+    }
 
     // Both runs on identical starting state → same relative writeset
     expect(relPaths1).toEqual(relPaths2);

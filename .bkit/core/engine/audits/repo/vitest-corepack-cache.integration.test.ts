@@ -89,3 +89,67 @@ it("keeps caller COREPACK_HOME intact", () => {
   expect(run.error, output).toBeUndefined();
   expect(run.status, output).toBe(0);
 });
+
+/** Names under `dir` that start with one of `prefixes` (the temp folders the test setup owns). */
+function leftovers(dir: string, prefixes: readonly string[]): string[] {
+  return fs.readdirSync(dir).filter((name) => prefixes.some((prefix) => name.startsWith(prefix)));
+}
+
+it("removes the per-file bkit-test-xdg directory after the test file ends", () => {
+  const privateTmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-xdg-cleanup-"));
+  temps.push(privateTmp);
+  const record = path.join(privateTmp, "recorded-xdg-path.txt");
+  const origins = {
+    config: path.join(privateTmp, "origin-config"),
+    cache: path.join(privateTmp, "origin-cache"),
+    mcp: path.join(privateTmp, "origin-mcp.json"),
+  };
+
+  const run = runFixture(
+    `import * as fs from "node:fs";
+import * as path from "node:path";
+it("writes into the isolated XDG folders and records where they are", () => {
+  const xdg = path.dirname(process.env.XDG_CACHE_HOME ?? "");
+  fs.mkdirSync(process.env.XDG_CONFIG_HOME, { recursive: true });
+  fs.mkdirSync(process.env.XDG_CACHE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(process.env.XDG_CONFIG_HOME, "file"), "x");
+  fs.writeFileSync(path.join(process.env.XDG_CACHE_HOME, "file"), "x");
+  fs.writeFileSync(${JSON.stringify(record)}, xdg);
+});
+`,
+    {
+      TMPDIR: privateTmp,
+      XDG_CONFIG_HOME: origins.config,
+      XDG_CACHE_HOME: origins.cache,
+      BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG: origins.mcp,
+    },
+  );
+
+  const output = `${run.stdout}${run.stderr}`;
+  expect(run.error, output).toBeUndefined();
+  expect(run.status, output).toBe(0);
+  const xdg = fs.readFileSync(record, "utf-8");
+  expect(path.basename(xdg)).toMatch(/^bkit-test-xdg-/);
+  expect(fs.existsSync(xdg), `${xdg} survived the run`).toBe(false);
+  expect(leftovers(privateTmp, ["bkit-test-xdg-"])).toEqual([]);
+});
+
+it("index.integration.test.ts leaves zero bkit-modules-test or bkit-test-xdg directories behind", () => {
+  const privateTmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-modules-cleanup-"));
+  temps.push(privateTmp);
+
+  const run = spawnSync(
+    path.join(ROOT, "node_modules/.bin/vitest"),
+    [
+      "run",
+      ".bkit/core/engine/install/modules/index.integration.test.ts",
+      "--testNamePattern=the same set of modules dispatched",
+    ],
+    { cwd: ROOT, encoding: "utf-8", timeout: 120_000, env: { ...process.env, TMPDIR: privateTmp } },
+  );
+
+  const output = `${run.stdout}${run.stderr}`;
+  expect(run.error, output).toBeUndefined();
+  expect(run.status, output).toBe(0);
+  expect(leftovers(privateTmp, ["bkit-modules-test-", "bkit-test-xdg-"])).toEqual([]);
+});
