@@ -357,11 +357,11 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 }
 
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
-// relative to the evidence root (`ctx.root`, else `ctx.cwd`); they normalize to the same
+// relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
 // edit is advisory only and never a new-file reuse check: the file may not exist yet.
-function shellTargetBlocks(targets, ctx, sessionId, agentId) {
-  const base = (ctx && (ctx.root || ctx.cwd)) || process.cwd();
+function shellTargetBlocks(targets, root, sessionId, agentId) {
+  const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();

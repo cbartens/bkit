@@ -45,12 +45,12 @@ function addEvidenceTarget(st, literal, cwd, force) {
   const abs = path.resolve(cwd === null ? path.sep : cwd, literal);
   if (isQuietLiteral(literal) && !insideRoot(st, abs)) return;
   const shown = insideRoot(st, abs) ? path.relative(st.root, abs).split(path.sep).join("/") : abs;
-  // A target reaches hook output: control characters, backticks, overlong names and
-  // directories become uncertainty instead of text.
+  // A target reaches hook output: control characters, backticks, overlong names, directories
+  // and paths the guard cannot look at become uncertainty instead of text.
   if (
     shown === "" ||
     shown.length > EVIDENCE_LIMITS.targetChars ||
-    (force && fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) ||
+    (force && ["folder", null].includes(pathKind(abs))) ||
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/.test(shown)
   ) {
     st.uncertain.add("unresolved-target");
@@ -77,9 +77,37 @@ function addWordTarget(st, cmd, text, cwd, force) {
   addEvidenceTarget(st, text, cwd, force);
 }
 
-function resolveCwd(cwd, dir) {
-  if (cwd === null) return path.isAbsolute(dir) ? path.resolve(dir) : null;
-  return path.resolve(cwd, dir);
+/**
+ * Record a path one command writes (`removes` false) or deletes (`removes` true) for the ledger
+ * and live-file checks, whatever its extension. A computed word, or a relative one under an
+ * unresolved directory, names no path.
+ */
+function addWritten(st, c, word, cwd, removes) {
+  if (c.dyn.includes(word) || (cwd === null && !path.isAbsolute(word))) return;
+  st.written.push({ path: path.resolve(cwd === null ? path.sep : cwd, word), removes });
+}
+
+/** Programs that delete or empty the files they name (`rm` whole folders too). */
+const REMOVERS = new Set(["rm", "unlink", "truncate", "shred"]);
+
+/**
+ * Record what one writer call writes for the ledger and live-file checks: its `targets`, and
+ * for `cp` / `mv` into an existing folder the file each source becomes there. `mv` deletes its
+ * sources.
+ */
+function addWriterWrites(st, c, program, targets, cwd) {
+  const moves = program === "mv" || program === "cp";
+  const dest = moves ? targets[targets.length - 1] : null;
+  const sources = program === "mv" ? targets.slice(0, -1) : [];
+  for (const w of sources) addWritten(st, c, w, cwd, true);
+  for (const w of moves ? [dest] : targets) addWritten(st, c, w, cwd, false);
+  if (!moves || c.dyn.includes(dest) || (cwd === null && !path.isAbsolute(dest))) return;
+  const into = path.resolve(cwd === null ? path.sep : cwd, dest);
+  if (pathKind(into) !== "folder") return;
+  const named = program === "mv" ? sources : operands(c.words.slice(1)).slice(0, -1);
+  for (const src of named) {
+    if (!c.dyn.includes(src)) addWritten(st, c, path.join(into, path.basename(src)), cwd, false);
+  }
 }
 
 // --- Known writers -------------------------------------------------------------
@@ -324,7 +352,17 @@ function unwrapRunner(words) {
 
 /** Record what one parsed command writes, from its redirects and `KNOWN_WRITERS`. */
 function addCommandEdits(st, c, cwd) {
-  for (const t of c.redirects) if (!t.startsWith("&")) addWordTarget(st, c, t, cwd, false);
+  for (const t of c.redirects) {
+    if (t.startsWith("&")) continue;
+    addWordTarget(st, c, t, cwd, false);
+    addWritten(st, c, t, cwd, false);
+  }
+  for (const t of c.fdRedirects || []) if (!t.startsWith("&")) addWritten(st, c, t, cwd, false);
+  if (REMOVERS.has(c.program) && !c.dyn.includes(c.words[0])) {
+    for (const w of operands(c.words.slice(1), VALUE_OPTIONS[c.program])) {
+      addWritten(st, c, w, cwd, true);
+    }
+  }
   const words = unwrapRunner(c.words);
   const program = (words[0] || "").replace(/^.*\//, "");
   if (!Object.hasOwn(KNOWN_WRITERS, program) || c.dyn.includes(words[0])) return;
@@ -335,7 +373,10 @@ function addCommandEdits(st, c, cwd) {
   if (typeof hit === "string") st.uncertain.add(hit);
   else if (c.prefix.some((w) => w.replace(/^.*\//, "") === "xargs"))
     st.uncertain.add("unresolved-target");
-  else for (const w of hit) addWordTarget(st, c, w, cwd, writer.force);
+  else {
+    for (const w of hit) addWordTarget(st, c, w, cwd, writer.force);
+    addWriterWrites(st, c, program, hit, cwd);
+  }
 }
 
 const EVIDENCE_REASONS = {
@@ -356,28 +397,27 @@ const LIMIT_REASONS = {
  * `targets` are ordered unique paths (workspace-relative where inside it), `uncertain` lists
  * reason codes for writes whose targets cannot be named, and `limit` is the first analysis
  * limit reached (the targets found before it are kept). A literal `cd` moves the directory
- * relative targets resolve against, within its own subshell scope. A command that matches no
- * writer returns empty `targets` and `uncertain` and a null `limit`.
+ * relative targets resolve against, within its own subshell scope (`commandPlaces`); a move
+ * that may not take effect resolves them against both places. A command
+ * that matches no writer returns empty `targets` and `uncertain` and a null `limit`.
+ * `st.written` gets `{ path, removes }` for the ledger and live-file checks: every absolute path
+ * a redirect (numbered ones too), a writer or a `REMOVERS` program writes or deletes, whatever
+ * its extension; it never reaches the advisory.
  *
  * Quiet on `> /dev/null`, `>> "$GITHUB_ENV"`, `mktemp` handoff files and log capture.
- * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`.
+ * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`;
+ * `places` is `commandPlaces` for `cmds` from `st.baseCwd`, when the caller has it.
  */
-function shellEditTargets(cmds, st) {
-  // The directory of each scope: a scope starts in its parent's directory.
-  const cwds = new Map();
-  for (const c of cmds) {
+function shellEditTargets(
+  cmds,
+  st,
+  places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top }),
+) {
+  for (let i = 0; i < cmds.length; i++) {
     if (evidenceExpired(st)) break;
-    let cwd = st.baseCwd;
-    for (const id of c.scope) {
-      if (cwds.has(id)) cwd = cwds.get(id);
-      else cwds.set(id, cwd);
+    for (const dirs of places[i].options) {
+      addCommandEdits(st, cmds[i], dirs === null ? null : path.resolve(st.baseCwd, ...dirs));
     }
-    if (c.program === "cd" || c.program === "pushd" || c.program === "popd") {
-      const arg = c.program === "popd" ? undefined : operands(c.words.slice(1))[0];
-      const known = arg !== undefined && arg !== "-" && !c.dyn.includes(arg);
-      cwds.set(c.scope[c.scope.length - 1], known ? resolveCwd(cwd, arg) : null);
-    }
-    addCommandEdits(st, c, cwd);
   }
   return { targets: st.targets, uncertain: [...st.uncertain], limit: st.limit };
 }

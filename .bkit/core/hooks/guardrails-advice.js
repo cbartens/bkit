@@ -78,7 +78,7 @@ function composeAdvice(v, host, budget, call = {}) {
   const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
   const blocks =
     v.edits && typeof shellTargetBlocks === "function"
-      ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
+      ? shellTargetBlocks(v.edits.targets, v.edits.root, call.session, call.agent)
       : [];
   if (blocks.length === 0 || typeof selectAdvice !== "function") {
     return { text: fixed, selected: [] };

@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
+import * as vm from "node:vm";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -1620,4 +1621,84 @@ it("edit tiers › an edit-tier hold and a checklist hold on one file neither re
       expect(third.advisory, `${host} #3`).toBe("");
     }
   });
+});
+
+it("edit tiers › an absolute path to a ledger or live file is a hard deny from a subfolder", async () => {
+  await inEditTierRepo(async () => {
+    const repo = process.cwd();
+    process.chdir(path.join(repo, "docs"));
+    for (const host of HOSTS) {
+      for (const rel of ["docs/decisions.jsonl", ".claude/hooks/bkit-guardrails.cjs"]) {
+        const outcomes = await editCalls(host, path.join(repo, rel), 2);
+        expect(
+          outcomes.map((o) => o.blocked),
+          `${host}: ${rel}`,
+        ).toEqual([true, true]);
+        expect(outcomes[1].advisory, `${host}: ${rel}`).not.toContain("First edit to");
+      }
+    }
+  });
+});
+
+it("shell advice › a shell edit from a subfolder acknowledges the file the edit tools name", async () => {
+  const tmp = fs.mkdtempSync(path.join(GENERATED, "tmp-"));
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "sub-repo-")));
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  const init = spawnSync("git", ["init", "-q"], { cwd: repo, env, encoding: "utf-8" });
+  expect(init.status, init.stderr).toBe(0);
+  const sub = path.join(repo, "src");
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, "notes.md"), "a\n");
+  const file = path.join(sub, "notes.md");
+  const before = process.cwd();
+  process.chdir(sub);
+  try {
+    for (const host of SHELL_HOSTS) {
+      const fresh = await run(host, { file, session: newSession(), env: { TMPDIR: tmp } });
+      expect(fresh.advisory, `${host}: edit tool alone`).toContain("First edit to `notes.md`");
+      const session = newSession();
+      const shell = runShellHost(host, "sed -i s/a/b/ notes.md", session, sub, { TMPDIR: tmp });
+      expect(shell.text, host).toContain("First edit to `notes.md`");
+      // the shell call acknowledged `src/notes.md`, so the edit tool on that file is silent
+      const edit = await run(host, { file, session, env: { TMPDIR: tmp } });
+      expect(edit.advisory, `${host}: edit tool after the shell edit`).not.toContain(
+        "First edit to",
+      );
+    }
+  } finally {
+    process.chdir(before);
+  }
+});
+
+it("shell advice › every gateguard bundle holds what shellTargetBlocks calls", () => {
+  const tmp = fs.mkdtempSync(path.join(GENERATED, "tmp-"));
+  const dir = fs.mkdtempSync(path.join(GENERATED, "bundle-"));
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    for (const template of [
+      ".bkit/core/.claude/hooks/bkit-gateguard.cjs",
+      ".bkit/core/.cursor/hooks/bkit-gateguard.cjs",
+      ".bkit/core/.codex/hooks/bkit-gateguard.cjs",
+      ".bkit/core/.agents/plugins/bkit/hooks/bkit-gateguard.cjs",
+      ".bkit/core/.opencode/plugin/bkit-gateguard.js",
+    ]) {
+      const parts = [...fs.readFileSync(template, "utf-8").matchAll(/BKIT_PART ([a-z-]+\.js)/g)];
+      const source = parts
+        .map((m) => fs.readFileSync(path.join(".bkit/core/hooks", m[1]), "utf-8"))
+        .join("\n");
+      const script = `(function () {\nconst fs = require("node:fs");\nconst os = require("node:os");\nconst path = require("node:path");\nconst crypto = require("node:crypto");\n${source}\nreturn { shellTargetBlocks };\n})()`;
+      const context = vm.createContext({
+        require: createRequire(import.meta.url),
+        process,
+        Buffer,
+      });
+      const { shellTargetBlocks } = vm.runInContext(script, context);
+      const blocks = shellTargetBlocks(["notes.md"], dir, newSession(), undefined);
+      expect(blocks.length, template).toBe(1);
+    }
+  } finally {
+    process.env.TMPDIR = saved;
+  }
 });

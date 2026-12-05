@@ -123,7 +123,7 @@ function composeAdvice(v, host, budget, call = {}) {
   const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
   const blocks =
     v.edits && typeof shellTargetBlocks === "function"
-      ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
+      ? shellTargetBlocks(v.edits.targets, v.edits.root, call.session, call.agent)
       : [];
   if (blocks.length === 0 || typeof selectAdvice !== "function") {
     return { text: fixed, selected: [] };
@@ -493,11 +493,11 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 }
 
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
-// relative to the evidence root (`ctx.root`, else `ctx.cwd`); they normalize to the same
+// relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
 // edit is advisory only and never a new-file reuse check: the file may not exist yet.
-function shellTargetBlocks(targets, ctx, sessionId, agentId) {
-  const base = (ctx && (ctx.root || ctx.cwd)) || process.cwd();
+function shellTargetBlocks(targets, root, sessionId, agentId) {
+  const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
@@ -1264,6 +1264,8 @@ const VALUE_OPTIONS = {
   pnpm: ["CF", ["--dir", "--filter", "--workspace-concurrency"]],
   npm: ["C", ["--prefix", "--workspace", "--userconfig"]],
   bun: ["", ["--cwd", "--config"]],
+  truncate: ["sr", ["--size", "--reference"]],
+  shred: ["ns", ["--iterations", "--size", "--random-source"]],
 };
 VALUE_OPTIONS.egrep = VALUE_OPTIONS.fgrep = VALUE_OPTIONS.grep;
 
@@ -1400,13 +1402,89 @@ function cpuMs() {
   return (u.user + u.system) / 1000;
 }
 
+/**
+ * What `abs` is: `"folder"`, `"file"`, `"missing"`, or null when the guard cannot tell (a
+ * folder on the way cannot be searched, or a loader gives the parts no file system, as the
+ * install-time permission check in `.bkit/core/engine/install/shell-permissions.ts` does).
+ * Never throws: it only asks `fs.existsSync`, which answers false where a look would fail.
+ */
+function pathKind(abs) {
+  if (typeof fs === "undefined") return null;
+  if (fs.existsSync(abs + path.sep)) return "folder";
+  if (fs.existsSync(abs)) return "file";
+  let dir = path.dirname(abs);
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  // the nearest folder that exists can be searched, so the path is missing
+  return fs.existsSync(`${dir}${path.sep}.`) ? "missing" : null;
+}
+
+/** The nearest folder at or above `dir` that exists (or cannot be looked at). */
+function nearestFolder(dir) {
+  let near = dir;
+  while (pathKind(near) === "missing" && path.dirname(near) !== near) near = path.dirname(near);
+  return near;
+}
+
+/** `dir` with its symlinks resolved; a folder that cannot be resolved keeps its spelling. */
+function realFolder(dir) {
+  if (typeof fs === "undefined") return dir;
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    // the folder went away or cannot be read since it was found
+    return dir;
+  }
+}
+
+/** `abs` with the symlinks of its nearest existing folder resolved, so two spellings of one path compare equal. */
+function realPathOf(abs) {
+  const rest = [];
+  let dir = abs;
+  while (pathKind(dir) === "missing") {
+    const up = path.dirname(dir);
+    if (up === dir) return abs;
+    rest.unshift(path.basename(dir));
+    dir = up;
+  }
+  return path.join(realFolder(dir), ...rest);
+}
+
+/**
+ * The top folder of the checkout the guard found (`ctx.guard`), spelled the way the cwd is when
+ * the cwd lies inside it (git names it with symlinks resolved) and a folder above the cwd's
+ * spelling is that top, else as git names it; null without a checkout.
+ */
+function checkoutTop(ctx) {
+  const top = ctx && ctx.guard && ctx.guard.commonDir ? ctx.guard.root : null;
+  if (!top) return null;
+  const cwd = path.resolve((ctx && ctx.cwd) || process.cwd());
+  const up = path.relative(realPathOf(cwd), top);
+  if (!/^(?:\.\.(?:[\\/]\.\.)*)?$/.test(up)) return path.resolve(top);
+  // a symlink to a subfolder (`x/link` -> `top/src`) has no spelling of the top above it
+  const spelled = path.resolve(cwd, up);
+  return realPathOf(spelled) === realPathOf(path.resolve(top)) ? spelled : path.resolve(top);
+}
+
+/** The edit-evidence root for a checkout top `top`: the top, else the workspace root, else the cwd. */
+function rootFor(ctx, top) {
+  return top || path.resolve((ctx && ctx.root) || (ctx && ctx.cwd) || process.cwd());
+}
+
+/** The folder edit-evidence targets are relative to (`rootFor` the call's `checkoutTop`). */
+function evidenceRoot(ctx) {
+  return rootFor(ctx, checkoutTop(ctx));
+}
+
+/** Edit-evidence state for a call's `ctx`, with `root` from `evidenceRoot` and `top` from `checkoutTop`. */
 function newEvidence(ctx) {
   const cwd = path.resolve((ctx && ctx.cwd) || process.cwd());
-  const root = path.resolve((ctx && ctx.root) || (ctx && ctx.cwd) || process.cwd());
+  const top = checkoutTop(ctx);
   return {
-    root,
+    root: rootFor(ctx, top),
+    top,
     baseCwd: cwd,
     targets: [],
+    written: [],
     seen: new Set(),
     uncertain: new Set(),
     limit: null,
@@ -1536,31 +1614,381 @@ function operands(args, spec) {
   return out;
 }
 
+/** Programs that set shell variables from their `NAME=value` operands. */
+const ASSIGNING_HEADS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+/** An assignment of the variables that move every later git command to another repository. */
+const GIT_PLACE_ASSIGN = /^GIT_(?:DIR|WORK_TREE)=/;
+
+/** The programs that move the shell to another directory. */
+const DIR_MOVERS = new Set(["cd", "pushd", "popd"]);
+/** A directory operand the guard cannot resolve: a variable, a substitution, `~` or a glob. */
+const UNRESOLVED_DIR = /[$`~*?\u0000]/;
+/** The most places one command keeps track of; past it the place counts as unresolved. */
+const PLACE_LIMIT = 8;
+/** The name a place uses for the fresh empty folder a `mktemp -d` made in the temp folder. */
+const FRESH_FOLDER = "\u0000mktemp";
+
+/**
+ * `c` when it is the only command of the substitution a placeholder in `next` holds (`c` runs
+ * one scope deeper, just before `next`, and `before` is not in its scope), else null.
+ */
+function soleSubstitution(c, next, before) {
+  if (!c || !next) return null;
+  const inner = next.scope.length + 1 === c.scope.length;
+  const same = (a) => a && a.scope.length === c.scope.length && a.scope.at(-1) === c.scope.at(-1);
+  return inner && next.scope.every((id, k) => c.scope[k] === id) && !same(before) ? c : null;
+}
+
+/**
+ * Whether `c` is a `mktemp -d` that makes a new folder in the temp folder (`$TMPDIR`, else
+ * `/tmp`): options `-d`, `-q` and a `-t` prefix without a slash only, and literal assignments
+ * as its only prefix.
+ */
+function makesFreshFolder(c) {
+  if (!c || c.program !== "mktemp" || c.dyn.length > 0) return false;
+  if (!c.prefix.every((w) => /^[A-Za-z_]\w*=/.test(w))) return false;
+  const args = c.words.slice(1).join(" ");
+  const opts = /^(?:(?:-[dq]+|--directory|--quiet)\s*)*(?:-[dq]*t[dq]*\s+[^/\s]+\s*)?$/;
+  return opts.test(args) && /(?:^|\s)(?:-[a-z]*d|--directory)/.test(args);
+}
+
+/**
+ * The temp folder `mktemp` makes folders in, for a `TMPDIR` the command set (`tmpdir`: a
+ * literal value, null when it set one the guard cannot read, `undefined` when it set none):
+ * null when that value is unknown or not an absolute path.
+ */
+function tempFolder(tmpdir) {
+  if (tmpdir === null) return null;
+  const dir = tmpdir === undefined ? process.env.TMPDIR : tmpdir;
+  if (!dir) return "/tmp";
+  return path.isAbsolute(dir) ? path.resolve(dir) : null;
+}
+
+/**
+ * The `TMPDIR` value an assignment word `w` of `c` sets: the literal value, else null (a
+ * variable, a substitution or an append).
+ */
+function tmpdirValue(w, c) {
+  const value = w.slice(w.indexOf("=") + 1);
+  if (!w.startsWith("TMPDIR=") || c.dyn.includes(w)) return null;
+  return UNRESOLVED_DIR.test(value) ? null : value;
+}
+
+/**
+ * The fresh folder (`FRESH_FOLDER` in the temp folder) a `mktemp -d` command `c` makes, with
+ * `tmpdir` the `TMPDIR` the command set before it (`tempFolder`) and any `TMPDIR` on `c`'s
+ * own prefix; null when `c` is not one or its temp folder is unknown.
+ */
+function freshFolder(c, tmpdir) {
+  if (!makesFreshFolder(c)) return null;
+  let dir = tmpdir;
+  for (const w of c.prefix) if (/^TMPDIR\+?=/.test(w)) dir = tmpdirValue(w, c);
+  const top = tempFolder(dir);
+  return top && path.join(top, FRESH_FOLDER);
+}
+
+/**
+ * The directories `dirs` (resolved in order against the call's directory) become after `c`
+ * (the `i`th of `cmds`) moves to `arg`, or null when the guard cannot resolve them, as
+ * `{ dirs, missing, near }`. `cd "$(git rev-parse --show-toplevel)"` from the call's own
+ * directory is `where.top`; `cd "$(mktemp -d)"` (`freshFolder`, with the `TMPDIR` the command
+ * set, `state.tmpdir`), or a `cd "$T"` while `T` holds one (`state.fresh`, `[name, folder]`
+ * pairs), is that fresh folder; `~` and `~/x` are in `$HOME`. An absolute target starts the
+ * directories again. `missing` is true when the target does not exist now and no earlier
+ * literal `mkdir` (`state.made`) makes it; `near` is then its nearest existing parent folder,
+ * as a one-entry `dirs`.
+ */
+function movedTo(dirs, arg, c, i, cmds, where, state = {}) {
+  const { fresh = [], made = new Map(), tmpdir } = state;
+  let out = null;
+  const sub = /^\u0000((?:\/[^\u0000]*)?)$/.exec(arg || "");
+  const inner = sub && soleSubstitution(cmds[i - 1], c, cmds[i - 2]);
+  const home = process.env.HOME;
+  const named = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})((?:\/.*)?)$/.exec(arg || "");
+  const held = named && fresh.find(([n]) => n === (named[1] || named[2]));
+  if (
+    inner &&
+    inner.prefix.length === 0 &&
+    inner.words.join(" ") === "git rev-parse --show-toplevel"
+  ) {
+    out = dirs && dirs.length === 0 && where.top ? [where.top + sub[1]] : null;
+  } else if (inner && makesFreshFolder(inner)) {
+    const folder = freshFolder(inner, tmpdir);
+    out = folder && !UNRESOLVED_DIR.test(sub[1]) ? [folder + sub[1]] : null;
+  } else if (held) {
+    out = held[1] && !UNRESOLVED_DIR.test(named[3]) ? [held[1] + named[3]] : null;
+  } else if (
+    (arg === "~" || /^~\//.test(arg || "")) &&
+    c.dyn.includes(arg) &&
+    home &&
+    path.isAbsolute(home) &&
+    !UNRESOLVED_DIR.test(arg.slice(1))
+  ) {
+    out = [path.join(home, arg.slice(1))];
+  } else if (arg === undefined || arg === "-" || /^[+-]\d+$/.test(arg)) out = null;
+  else if (c.dyn.includes(arg) || UNRESOLVED_DIR.test(arg)) out = null;
+  else if (path.isAbsolute(arg)) out = [arg];
+  else if (dirs !== null) out = [...dirs, arg];
+  if (out === null || !where.cwd) return { dirs: out, missing: false, near: null };
+  const into = path.resolve(where.cwd, ...out);
+  if (into.includes(FRESH_FOLDER) || made.has(into) || pathKind(into) !== "missing") {
+    return { dirs: out, missing: false, near: null };
+  }
+  return { dirs: out, missing: true, near: [nearestFolder(into)] };
+}
+
+/** Programs that create nothing a later `cd` could move into. */
+const MAKES_NO_DIR = new Set([
+  "",
+  "cd",
+  "pushd",
+  "popd",
+  "true",
+  "false",
+  "test",
+  "[",
+  ":",
+  "echo",
+]);
+
+/** How the command of a `find -exec` runs (`shellCommands`): once per file, in its own process. */
+const FIND_EXEC_RUNS = { sure: false, link: "|", inShell: false };
+
+/** Programs that set or clear a shell variable named by an operand. */
+const VARIABLE_SETTERS = new Set([...ASSIGNING_HEADS, "unset", "read", "for", "select"]);
+
+/** `options` without repeats, or `[null]` when more than `PLACE_LIMIT` remain. */
+function placeOptions(options) {
+  const seen = new Set();
+  const out = options.filter((o) => {
+    const key = JSON.stringify(o);
+    return !seen.has(key) && seen.add(key);
+  });
+  return out.length > PLACE_LIMIT ? [null] : out;
+}
+
+/**
+ * The absolute folders a `mkdir` command `c` makes, run from each of `options` (resolved
+ * against `cwd`), with the missing parents `-p` makes; null when an operand or a place cannot
+ * be resolved.
+ */
+function madeFolders(c, options, cwd, made) {
+  const args = c.words.slice(1);
+  const ops = operands(args, ["m", ["--mode"]]);
+  if (
+    !cwd ||
+    options.includes(null) ||
+    ops.some((o) => c.dyn.includes(o) || UNRESOLVED_DIR.test(o))
+  ) {
+    return null;
+  }
+  const parents = args.some((a) => a === "--parents" || /^-[a-zA-Z]*p/.test(a));
+  const out = [];
+  for (const dirs of options) {
+    for (const op of ops) {
+      const dir = path.resolve(cwd, ...dirs, op);
+      const up = path.dirname(dir);
+      if (!parents && pathKind(up) === "missing" && !made.has(up) && !out.includes(up)) continue;
+      for (let d = dir; d !== path.dirname(d) && parents; d = path.dirname(d)) out.push(d);
+      out.push(dir);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where each of `cmds` (from `shellCommands`) runs, in order, as `{ options, gitEnv, made }`;
+ * `made(p)` says whether a literal `mkdir` before it makes the absolute folder `p`. Each
+ * option is the directories the literal `cd`, `pushd` and `popd` moves before it went to,
+ * resolved in order against the call's directory `where.cwd` (empty when none ran), or null
+ * when one of them cannot be resolved (a variable, a bare `cd`, `popd` with operands); a later
+ * absolute `cd` resolves again. `cd -` goes back to the place before the last move, and a bare
+ * `popd` to the place before the `pushd` it matches; with no earlier move in the command, or
+ * after a move or `pushd` that may not have taken effect, that place is unresolved. A
+ * `TMPDIR` a bare assignment or `ASSIGNING_HEADS` sets decides where a later `mktemp -d`
+ * makes its folder (`freshFolder`). A command linked by `&&` (or a `then` / `do` body) runs only
+ * where the command before it succeeded, so after a move it runs only at the target. Any other
+ * command after a move that may not take effect sees the place before the move as an option
+ * beside its target: a move that is not `sure` (after `&&` or `||`, conditional, in a loop,
+ * branch, function body, pipeline or background job) or has more than one operand. `pushd -n`
+ * does not move. A target that does not exist fails the move, so the place stays, with the
+ * target's nearest existing parent folder as a second option; a target an earlier literal
+ * `mkdir` makes resolves, and when another earlier command could have created it
+ * (`MAKES_NO_DIR`), the move is unresolved. `gitEnv` is true once a bare assignment or an
+ * `export` set `GIT_DIR` or `GIT_WORK_TREE`. A move and an assignment hold within their own
+ * subshell scope.
+ */
+function commandPlaces(cmds, where = {}) {
+  const places = new Map();
+  // each folder a literal `mkdir` makes, with the index of the first command that makes it
+  const made = new Map();
+  let others = false;
+  const unchained = { chain: null, chainPrev: null, chainStack: null };
+  return cmds.map((c, i) => {
+    let at = { options: [[]], gitEnv: false, prev: null, stack: [], fresh: [], ...unchained };
+    for (const id of c.scope) {
+      if (places.has(id)) at = places.get(id);
+      else places.set(id, (at = { ...at, ...unchained }));
+    }
+    const own = c.scope[c.scope.length - 1];
+    const chained = c.link === "&&" && at.chain;
+    const base = chained ? at.chain : at.options;
+    const prevSet = chained ? at.chainPrev : at.prev;
+    const stackSet = chained ? at.chainStack : at.stack;
+    let next = { ...at, ...(c.link === "&&" ? {} : unchained) };
+    const args = c.words.slice(1);
+    const ops = operands(args);
+    if (DIR_MOVERS.has(c.program) && !(c.program === "pushd" && args.includes("-n"))) {
+      const back = c.program === "cd" && ops.length === 1 && ops[0] === "-";
+      const pop = c.program === "popd" && args.length === 0;
+      const results = base.map((dirs) => {
+        if (back) return { dirs: null, options: prevSet || [null], missing: false };
+        if (pop) {
+          const top = stackSet && stackSet.length > 0 ? stackSet.at(-1) : [null];
+          return { dirs: null, options: top, missing: false };
+        }
+        const arg = c.program === "popd" ? undefined : ops[0];
+        const m = movedTo(dirs, arg, c, i, cmds, where, {
+          fresh: at.fresh,
+          made,
+          tmpdir: at.tmpdir,
+        });
+        if (!m.missing) return { ...m, options: [m.dirs] };
+        return { ...m, options: others ? [null] : [dirs, m.near] };
+      });
+      const moved = placeOptions(results.flatMap((r) => r.options));
+      const one = ops.length <= 1;
+      const landed = one && results.every((r) => !r.missing) && !moved.includes(null);
+      const took = c.sure && landed;
+      const chainTook = c.inShell && c.link !== "||" && one;
+      const pushed = (stack) => (c.program === "pushd" && stack ? [...stack, base] : stack);
+      const popped = (stack) => (stack && stack.length > 0 ? stack.slice(0, -1) : null);
+      const stackAfter = (stack, sure) => {
+        if (c.program === "cd") return stack;
+        if (!sure || (c.program === "popd" && !pop)) return null;
+        return pop ? popped(stack) : pushed(stack);
+      };
+      next = {
+        ...next,
+        options: c.sure && one ? moved : placeOptions([...at.options, ...moved]),
+        chain: chainTook ? moved : placeOptions([...base, ...moved]),
+        prev: took ? base : placeOptions([...base, ...(at.prev || [null])]),
+        chainPrev: chainTook ? base : placeOptions([...base, ...(prevSet || [null])]),
+        stack: stackAfter(at.stack, took),
+        chainStack: stackAfter(stackSet, chainTook && !moved.includes(null)),
+      };
+    } else if (c.program === "pushd") {
+      next = { ...next, stack: null, chainStack: null };
+    } else if (c.program === "mkdir") {
+      const dirs = madeFolders(c, base, where.cwd, made);
+      if (dirs) {
+        for (const d of dirs) if (!made.has(d)) made.set(d, i);
+      } else others = true;
+    } else if (!MAKES_NO_DIR.has(c.program)) others = true;
+    if (c.program === "") {
+      for (const w of c.prefix) {
+        const name = (/^([A-Za-z_]\w*)\+?=/.exec(w) || [])[1];
+        if (!name) continue;
+        if (name === "TMPDIR") next = { ...next, tmpdir: tmpdirValue(w, c) };
+        const subs = c.prefix.filter((p) => p.includes("\u0000")).length;
+        const inner =
+          w === `${name}=\u0000` && subs === 1 && soleSubstitution(cmds[i - 1], c, cmds[i - 2]);
+        const rest = next.fresh.filter(([n]) => n !== name);
+        const fresh = makesFreshFolder(inner) ? [[name, freshFolder(inner, next.tmpdir)]] : [];
+        next = { ...next, fresh: [...rest, ...fresh] };
+      }
+    } else if (VARIABLE_SETTERS.has(c.program)) {
+      const named = new Set(args.map((w) => /^[^=+]*/.exec(w)[0]));
+      next = { ...next, fresh: next.fresh.filter(([n]) => !named.has(n)) };
+      const assigning = ASSIGNING_HEADS.has(c.program);
+      for (const w of args) {
+        if (!/^TMPDIR(?:\+?=|$)/.test(w)) continue;
+        if (c.program === "unset") next = { ...next, tmpdir: "" };
+        else if (!assigning) next = { ...next, tmpdir: null };
+        else if (w !== "TMPDIR") next = { ...next, tmpdir: tmpdirValue(w, c) };
+      }
+    }
+    const assigned =
+      c.program === ""
+        ? c.prefix.some((w) => GIT_PLACE_ASSIGN.test(w))
+        : ASSIGNING_HEADS.has(c.program) && c.words.some((w) => GIT_PLACE_ASSIGN.test(w));
+    if (assigned) next = { ...next, gitEnv: true };
+    places.set(own, next);
+    return { options: base, gitEnv: at.gitEnv, made: (p) => made.has(p) && made.get(p) < i };
+  });
+}
+
 /**
  * The simple commands a shell text runs, quote-aware (`lexShell`): each list and pipeline
  * member, the bodies of `$(…)`, backticks, subshells and `<(…)`, the script of a `sh -c '…'`,
  * the words of `eval`, the string of `env -S`, the command of `find -exec`, a heredoc or
  * here-string fed to a shell, the literal text `echo`, `printf` or `cat <<` pipes into a shell
  * or a `<(…)` hands to a shell or `source`, and the substitutions of an unquoted heredoc,
- * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope }`;
- * `fdRedirects` are the targets of numbered `>` / `>>` redirects other than fd 1.
+ * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope,
+ * sure, link, inShell }`; `fdRedirects` are the targets of numbered `>` / `>>` redirects other
+ * than fd 1. `sure` is false when the command may not run in its own scope's shell: after `&&`
+ * or `||`, inside an `if`, `while`, `until`, `for`, `select` or `case` or a function body, as a
+ * pipeline member, negated by `!`, as a background job, or as the command of `find -exec`.
+ * `link` says when it runs: `&&` only after the command before it succeeded (an `&&`, or a
+ * `then` / `do` body), `||` only after it failed (an `||`, `else` or `elif`), `|` as a later
+ * pipeline member, else empty. `inShell` is false for a pipeline member, a background job and
+ * a command negated by `!`.
  */
 function shellCommands(text, st = newEvidence()) {
   const out = [];
   let nextScope = 0;
+  const newFrame = () => ({ term: "", depth: 0, braces: [], fnNext: false, count: 0 });
   const collect = (src, depth, outer) => {
     const scope = [...outer, nextScope++];
+    const frames = [newFrame()];
     let prev = null;
     for (const item of lexShell(src, st, depth)) {
-      if (item.kind === "open") scope.push(nextScope++);
-      else if (item.kind === "close" && scope.length > outer.length + 1) scope.pop();
+      if (item.kind === "open") {
+        scope.push(nextScope++);
+        frames.push(newFrame());
+      } else if (item.kind === "close" && scope.length > outer.length + 1) {
+        scope.pop();
+        // `name()` with nothing inside heads a function definition
+        if (frames.pop().count === 0) frames[frames.length - 1].fnNext = true;
+      }
       if (item.kind !== "cmd") continue;
       const before = prev;
       prev = item;
-      judge(item, item.words, depth, scope, before);
+      judge(item, item.words, depth, scope, before, runsSurely(frames[frames.length - 1], item));
     }
   };
-  const judge = (item, rawWords, depth, scope, before) => {
+  // Steps `frame` past `item` and says whether `item` surely runs in the frame's shell.
+  const runsSurely = (frame, item) => {
+    const { words, prefix } = stripCommandPrefix(item.words);
+    let fn = frame.fnNext;
+    for (let k = 0; k < prefix.length; k++) {
+      const w = prefix[k];
+      if (w === "if" || w === "while" || w === "until") frame.depth++;
+      else if (w === "function") {
+        fn = true;
+        k++;
+      } else if (w === "{") {
+        frame.braces.push(fn);
+        if (fn) frame.depth++;
+        fn = false;
+      } else if (w === "}" && frame.braces.pop()) frame.depth--;
+    }
+    const inShell = !item.piped && !["|", "|&", "&"].includes(item.term) && !prefix.includes("!");
+    const sure = frame.depth === 0 && frame.term !== "&&" && frame.term !== "||" && inShell;
+    let link = "";
+    if (prefix.includes("then") || prefix.includes("do")) link = "&&";
+    else if (prefix.includes("else") || prefix.includes("elif")) link = "||";
+    else if (frame.term === "&&" || frame.term === "||") link = frame.term;
+    else if (item.piped) link = "|";
+    const program = words[0] || "";
+    if (program === "for" || program === "select" || program === "case") frame.depth++;
+    if (program === "fi" || program === "done" || program === "esac") {
+      frame.depth = Math.max(0, frame.depth - 1);
+    }
+    Object.assign(frame, { term: item.term, fnNext: false, count: frame.count + 1 });
+    return { sure, link, inShell };
+  };
+  const judge = (item, rawWords, depth, scope, before, runs) => {
     const { words, prefix } = stripCommandPrefix(rawWords);
     const program = (words[0] || "").replace(/^.*\//, "");
     out.push({
@@ -1572,6 +2000,7 @@ function shellCommands(text, st = newEvidence()) {
       stdinFile: item.stdinFile,
       dyn: [...item.dyn],
       scope: [...scope],
+      ...runs,
     });
     if (item.heredoc && !item.heredoc.quoted && depth < EVIDENCE_LIMITS.depth) {
       for (const body of heredocSubstitutions(item.heredoc.body)) collect(body, depth + 1, scope);
@@ -1597,7 +2026,7 @@ function shellCommands(text, st = newEvidence()) {
           hereString: null,
         };
         Object.assign(run, { piped: false, procSubs: [], dyn: new Set([...item.dyn, "{}"]) });
-        judge(run, words.slice(i + 1, end), depth, scope, null);
+        judge(run, words.slice(i + 1, end), depth, scope, null, FIND_EXEC_RUNS);
         i = end;
       }
     }
@@ -1680,12 +2109,12 @@ function addEvidenceTarget(st, literal, cwd, force) {
   const abs = path.resolve(cwd === null ? path.sep : cwd, literal);
   if (isQuietLiteral(literal) && !insideRoot(st, abs)) return;
   const shown = insideRoot(st, abs) ? path.relative(st.root, abs).split(path.sep).join("/") : abs;
-  // A target reaches hook output: control characters, backticks, overlong names and
-  // directories become uncertainty instead of text.
+  // A target reaches hook output: control characters, backticks, overlong names, directories
+  // and paths the guard cannot look at become uncertainty instead of text.
   if (
     shown === "" ||
     shown.length > EVIDENCE_LIMITS.targetChars ||
-    (force && fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) ||
+    (force && ["folder", null].includes(pathKind(abs))) ||
     /[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/.test(shown)
   ) {
     st.uncertain.add("unresolved-target");
@@ -1712,9 +2141,37 @@ function addWordTarget(st, cmd, text, cwd, force) {
   addEvidenceTarget(st, text, cwd, force);
 }
 
-function resolveCwd(cwd, dir) {
-  if (cwd === null) return path.isAbsolute(dir) ? path.resolve(dir) : null;
-  return path.resolve(cwd, dir);
+/**
+ * Record a path one command writes (`removes` false) or deletes (`removes` true) for the ledger
+ * and live-file checks, whatever its extension. A computed word, or a relative one under an
+ * unresolved directory, names no path.
+ */
+function addWritten(st, c, word, cwd, removes) {
+  if (c.dyn.includes(word) || (cwd === null && !path.isAbsolute(word))) return;
+  st.written.push({ path: path.resolve(cwd === null ? path.sep : cwd, word), removes });
+}
+
+/** Programs that delete or empty the files they name (`rm` whole folders too). */
+const REMOVERS = new Set(["rm", "unlink", "truncate", "shred"]);
+
+/**
+ * Record what one writer call writes for the ledger and live-file checks: its `targets`, and
+ * for `cp` / `mv` into an existing folder the file each source becomes there. `mv` deletes its
+ * sources.
+ */
+function addWriterWrites(st, c, program, targets, cwd) {
+  const moves = program === "mv" || program === "cp";
+  const dest = moves ? targets[targets.length - 1] : null;
+  const sources = program === "mv" ? targets.slice(0, -1) : [];
+  for (const w of sources) addWritten(st, c, w, cwd, true);
+  for (const w of moves ? [dest] : targets) addWritten(st, c, w, cwd, false);
+  if (!moves || c.dyn.includes(dest) || (cwd === null && !path.isAbsolute(dest))) return;
+  const into = path.resolve(cwd === null ? path.sep : cwd, dest);
+  if (pathKind(into) !== "folder") return;
+  const named = program === "mv" ? sources : operands(c.words.slice(1)).slice(0, -1);
+  for (const src of named) {
+    if (!c.dyn.includes(src)) addWritten(st, c, path.join(into, path.basename(src)), cwd, false);
+  }
 }
 
 // --- Known writers -------------------------------------------------------------
@@ -1959,7 +2416,17 @@ function unwrapRunner(words) {
 
 /** Record what one parsed command writes, from its redirects and `KNOWN_WRITERS`. */
 function addCommandEdits(st, c, cwd) {
-  for (const t of c.redirects) if (!t.startsWith("&")) addWordTarget(st, c, t, cwd, false);
+  for (const t of c.redirects) {
+    if (t.startsWith("&")) continue;
+    addWordTarget(st, c, t, cwd, false);
+    addWritten(st, c, t, cwd, false);
+  }
+  for (const t of c.fdRedirects || []) if (!t.startsWith("&")) addWritten(st, c, t, cwd, false);
+  if (REMOVERS.has(c.program) && !c.dyn.includes(c.words[0])) {
+    for (const w of operands(c.words.slice(1), VALUE_OPTIONS[c.program])) {
+      addWritten(st, c, w, cwd, true);
+    }
+  }
   const words = unwrapRunner(c.words);
   const program = (words[0] || "").replace(/^.*\//, "");
   if (!Object.hasOwn(KNOWN_WRITERS, program) || c.dyn.includes(words[0])) return;
@@ -1970,7 +2437,10 @@ function addCommandEdits(st, c, cwd) {
   if (typeof hit === "string") st.uncertain.add(hit);
   else if (c.prefix.some((w) => w.replace(/^.*\//, "") === "xargs"))
     st.uncertain.add("unresolved-target");
-  else for (const w of hit) addWordTarget(st, c, w, cwd, writer.force);
+  else {
+    for (const w of hit) addWordTarget(st, c, w, cwd, writer.force);
+    addWriterWrites(st, c, program, hit, cwd);
+  }
 }
 
 const EVIDENCE_REASONS = {
@@ -1991,28 +2461,27 @@ const LIMIT_REASONS = {
  * `targets` are ordered unique paths (workspace-relative where inside it), `uncertain` lists
  * reason codes for writes whose targets cannot be named, and `limit` is the first analysis
  * limit reached (the targets found before it are kept). A literal `cd` moves the directory
- * relative targets resolve against, within its own subshell scope. A command that matches no
- * writer returns empty `targets` and `uncertain` and a null `limit`.
+ * relative targets resolve against, within its own subshell scope (`commandPlaces`); a move
+ * that may not take effect resolves them against both places. A command
+ * that matches no writer returns empty `targets` and `uncertain` and a null `limit`.
+ * `st.written` gets `{ path, removes }` for the ledger and live-file checks: every absolute path
+ * a redirect (numbered ones too), a writer or a `REMOVERS` program writes or deletes, whatever
+ * its extension; it never reaches the advisory.
  *
  * Quiet on `> /dev/null`, `>> "$GITHUB_ENV"`, `mktemp` handoff files and log capture.
- * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`.
+ * `st` is the `newEvidence(ctx)` state `shellCommands` filled while it parsed `cmds`;
+ * `places` is `commandPlaces` for `cmds` from `st.baseCwd`, when the caller has it.
  */
-function shellEditTargets(cmds, st) {
-  // The directory of each scope: a scope starts in its parent's directory.
-  const cwds = new Map();
-  for (const c of cmds) {
+function shellEditTargets(
+  cmds,
+  st,
+  places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top }),
+) {
+  for (let i = 0; i < cmds.length; i++) {
     if (evidenceExpired(st)) break;
-    let cwd = st.baseCwd;
-    for (const id of c.scope) {
-      if (cwds.has(id)) cwd = cwds.get(id);
-      else cwds.set(id, cwd);
+    for (const dirs of places[i].options) {
+      addCommandEdits(st, cmds[i], dirs === null ? null : path.resolve(st.baseCwd, ...dirs));
     }
-    if (c.program === "cd" || c.program === "pushd" || c.program === "popd") {
-      const arg = c.program === "popd" ? undefined : operands(c.words.slice(1))[0];
-      const known = arg !== undefined && arg !== "-" && !c.dyn.includes(arg);
-      cwds.set(c.scope[c.scope.length - 1], known ? resolveCwd(cwd, arg) : null);
-    }
-    addCommandEdits(st, c, cwd);
   }
   return { targets: st.targets, uncertain: [...st.uncertain], limit: st.limit };
 }
@@ -2400,9 +2869,11 @@ function denyRule(cmds) {
 
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
 // source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
-// in scope, `shellCommands` from `guardrails-cmd.js` (plus optional `shellEditTargets` from
-// `guardrails-shell.js`), and `parseGit`, `runsWords` and `denyRule` from `guardrails-deny.js`,
-// above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
+// in scope; `shellCommands`, `commandPlaces`, `newEvidence`, `checkoutTop`, `operands`,
+// `VALUE_OPTIONS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
+// `nearestFolder`, `realPathOf` and `FRESH_FOLDER` from `guardrails-cmd.js` (plus optional
+// `shellEditTargets` and `hasEditEvidence` from `guardrails-shell.js`); and `parseGit`,
+// `runsWords` and `denyRule` from `guardrails-deny.js`, above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
 
 /** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
 const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
@@ -2914,18 +3385,31 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
   }
 }
 
-/** `{ rule, g }` for the `SHELL_TIER_TABLE` row each parsed command matches first, in command order. `g` is its git parse. */
-function tierHits(cmds, location, ctx) {
+/**
+ * `{ rule, g, target, made }` for the `SHELL_TIER_TABLE` row each parsed command matches
+ * first, in command order, once per place it may run in. `g` is its git parse and `made` the
+ * folders made before it (`commandPlaces`). `places` is `commandPlaces` for `cmds`, when the
+ * caller has it.
+ */
+function tierHits(cmds, location, ctx, places = null) {
   const out = [];
-  for (const c of cmds) {
+  if (!places) {
+    const cwd = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+    places = commandPlaces(cmds, { cwd, top: checkoutTop(ctx) });
+  }
+  cmds.forEach((c, i) => {
     const g = parseGit(c.words);
     const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
-    const base = gitTarget({}, c, g);
-    const rule = SHELL_TIER_TABLE.find(
-      (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
-    );
-    if (rule) out.push({ rule, g, target: gitTarget(rule, c, g) });
-  }
+    // one hit per place the command may run in, so a place at risk makes the command at risk
+    for (const dirs of places[i].options) {
+      const at = { dirs, gitEnv: places[i].gitEnv };
+      const base = gitTarget({}, c, g, at);
+      const rule = SHELL_TIER_TABLE.find(
+        (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
+      );
+      if (rule) out.push({ rule, g, target: gitTarget(rule, c, g, at), made: places[i].made });
+    }
+  });
   return out;
 }
 
@@ -2934,16 +3418,19 @@ const UNRESOLVABLE_PATH = /[$`~*?]/;
 
 /**
  * The tree a git row acts on: `undefined` for the cwd, `{ dirs }` (resolved in order against
- * the cwd) for a `-C` chain, a `--work-tree`, or the path `git worktree remove` names, and
- * `null` when the guard cannot resolve it (`--git-dir` alone, `GIT_DIR`, a variable or a glob).
+ * the cwd) for the `cd` / `pushd` moves before it (`at`, one option of `commandPlaces`), a `-C` chain, a
+ * `--work-tree`, or the path `git worktree remove` names, and `null` when the guard cannot
+ * resolve it (an unresolved move, `--git-dir` alone, `GIT_DIR` or `GIT_WORK_TREE` set before
+ * or on the command, a variable or a glob).
  */
-function gitTarget(rule, c, g) {
+function gitTarget(rule, c, g, at) {
   if (!g) return undefined;
+  if (at.dirs === null || at.gitEnv) return null;
   const tree = g.tree;
-  const dirs = [...tree.dirs];
+  const dirs = [...at.dirs, ...tree.dirs];
   if (tree.workTree !== null) dirs.push(tree.workTree);
   else if (tree.gitDir !== null) return null;
-  if ((c.prefix || []).some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w))) return null;
+  if ((c.prefix || []).some((w) => GIT_PLACE_ASSIGN.test(w))) return null;
   if (rule.id === "git-worktree-remove-force") {
     if (g.args[1] === undefined) return null;
     dirs.push(g.args[1]);
@@ -2952,11 +3439,44 @@ function gitTarget(rule, c, g) {
   return dirs.some((d) => UNRESOLVABLE_PATH.test(d)) ? null : { dirs };
 }
 
+/** The folder git commands run in from `ctx` (the cwd `withGuardContext` checks from). */
+function guardCwd(ctx) {
+  return (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+}
+
+/** The top folder of the checkout that holds the existing folder `dir` (a `.git` in it or above), else null. */
+function checkoutHolding(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (pathKind(path.join(d, ".git")) !== "missing") return d;
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/**
+ * The target a git row checks when its folder does not exist yet but the command makes it (a
+ * `mktemp -d` folder, or one a literal `mkdir` before it makes: `made` from `commandPlaces`):
+ * the nearest existing folder above it when a checkout holds that, as `{ dirs, whole: true }`
+ * (the whole tree is checked), else false (no checkout, nothing to lose). Any other `target`
+ * comes back unchanged.
+ */
+function madeTarget(target, ctx, made) {
+  if (!target || typeof fs === "undefined") return target;
+  const abs = path.resolve(guardCwd(ctx), ...target.dirs);
+  if (pathKind(abs) !== "missing") return target;
+  const near = nearestFolder(abs);
+  let isMade = abs.includes(FRESH_FOLDER);
+  for (let d = abs; !isMade && d !== near; d = path.dirname(d)) isMade = Boolean(made && made(d));
+  if (!isMade) return target;
+  return checkoutHolding(near) === null ? false : { dirs: [near], whole: true };
+}
+
 /** Whether the work a `lost-work` or `cleanup` row would touch is at risk; an absent or failed check counts as at risk. */
 function rowAtRisk(hit, ctx) {
-  const { rule, g, target } = hit;
+  const { rule, g } = hit;
   if (rule.always || !ctx) return true;
-  if (target === null) return true;
+  if (hit.target === null) return true;
+  const target = madeTarget(hit.target, ctx, hit.made);
+  if (target === false) return false;
   // taking one side of a conflict (`--theirs` / `--ours`) of unmerged paths loses no finished work
   const side = g.long.has("--theirs") || g.long.has("--ours");
   if (
@@ -2973,14 +3493,38 @@ function rowAtRisk(hit, ctx) {
   if (typeof ctx.workAtRisk !== "function") return ctx.workAtRisk !== false;
   const flags = [...g.short].map((s) => "-" + s);
   // a checkout without `--` may name a branch or a path, so it checks the whole tree
-  const paths = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout") ? g.args : [];
+  const named = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout");
+  const paths = named && !(target && target.whole) ? g.args : [];
   return ctx.workAtRisk(paths, flags, target) !== false;
 }
 
-/** Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names. */
+/**
+ * Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names;
+ * `feature` for a folder the command makes outside any checkout (`madeTarget`).
+ */
 function hitLocation(hit, location, ctx) {
   if (!hit.target || !ctx || typeof ctx.targetLocation !== "function") return location;
-  return ctx.targetLocation(hit.target) || location;
+  const target = madeTarget(hit.target, ctx, hit.made);
+  if (target === false) return "feature";
+  return ctx.targetLocation(target) || location;
+}
+
+/**
+ * `ctx` with `workAtRisk` asking each checkout once per call: a whole-tree check is keyed by the
+ * checkout that holds the target folder (`checkoutHolding`), a check of named paths by the
+ * folder they are relative to.
+ */
+function sharedChecks(ctx) {
+  if (!ctx || typeof ctx.workAtRisk !== "function") return ctx;
+  const asked = new Map();
+  const workAtRisk = (paths, flags, target) => {
+    const dir = path.resolve(guardCwd(ctx), ...((target && target.dirs) || []));
+    const where = paths.length === 0 && pathKind(dir) === "folder" ? checkoutHolding(dir) : null;
+    const key = JSON.stringify([where || dir, flags, paths]);
+    if (!asked.has(key)) asked.set(key, ctx.workAtRisk(paths, flags, target));
+    return asked.get(key);
+  };
+  return { ...ctx, workAtRisk };
 }
 
 /** The tier one hit takes at `location`: `hard`, `refuse-once`, `allow`, or the row's own tier. */
@@ -3416,15 +3960,23 @@ function curlWgetHostAllowed(cmds, dirs) {
   return hosts.every((h) => [...bases].some((b) => hostMatchesBase(h, b)));
 }
 
-/**
- * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
- * (relative to `root` when absolute). The edit-tool hooks carry the same pattern in
- * `gateguard-engine.js`.
- */
-function isLedgerTarget(target, root) {
+/** A shell write target relative to `root` when absolute, `/` separated and normalized (`.` for the root). */
+function rootRelative(target, root) {
   let rel = String(target || "").replace(/\\/g, "/");
   if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
-  return /^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(path.posix.normalize(rel));
+  return path.posix.normalize(rel);
+}
+
+/**
+ * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
+ * (relative to `root` when absolute). A deletion (`removes`) also counts for a folder that
+ * holds one: `docs`, `.bkit` or the root itself. The edit-tool hooks carry the same file
+ * pattern in `gateguard-engine.js`.
+ */
+function isLedgerTarget(target, root, removes) {
+  const rel = rootRelative(target, root);
+  if (/^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(rel)) return true;
+  return removes === true && /^(?:\.|docs|\.bkit)\/?$/.test(rel);
 }
 
 // The live hook and permission files; `EDIT_LIVE_PATTERNS` in `gateguard-engine.js` carries the same patterns.
@@ -3436,12 +3988,127 @@ const LIVE_FILE_PATTERNS = [
   /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
 ];
 
-/** Whether a shell write target is a live hook or permission file (relative to `root` when absolute). */
-function isLiveFileTarget(target, root) {
-  let rel = String(target || "").replace(/\\/g, "/");
-  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
-  rel = path.posix.normalize(rel);
-  return LIVE_FILE_PATTERNS.some((re) => re.test(rel));
+/** The folders that hold a live file (`LIVE_FILE_PATTERNS`): deleting one deletes the files in it. */
+const LIVE_FILE_FOLDERS = [
+  /^\.claude(?:\/hooks)?\/?$/,
+  /^\.cursor(?:\/hooks)?\/?$/,
+  /^\.codex(?:\/hooks|\/rules)?\/?$/,
+  /^\.opencode(?:\/plugins?)?\/?$/,
+  /^\.agents(?:\/plugins(?:\/[^/]+(?:\/hooks)?)?)?\/?$/,
+];
+
+/**
+ * Whether a shell write target is a live hook or permission file (relative to `root` when
+ * absolute). A deletion (`removes`) also counts for a folder that holds one
+ * (`LIVE_FILE_FOLDERS`, or the root itself).
+ */
+function isLiveFileTarget(target, root, removes) {
+  const rel = rootRelative(target, root);
+  if (LIVE_FILE_PATTERNS.some((re) => re.test(rel))) return true;
+  return removes === true && (rel === "." || LIVE_FILE_FOLDERS.some((re) => re.test(rel)));
+}
+
+/**
+ * The folders a shell write is checked against, each as spelled and with its symlinks resolved:
+ * the evidence root, the workspace root, the cwd (so a project in a subfolder of a bigger
+ * repository keeps its own) and the main checkout's top folder (`ctx.guard.commonDir`, so a
+ * linked worktree cannot reach the main checkout's files).
+ */
+function protectedRoots(ctx, st) {
+  const common = ctx && ctx.guard && ctx.guard.commonDir;
+  const main = common && path.basename(common) === ".git" ? path.dirname(common) : null;
+  const list = [st.root, ctx && ctx.root, ctx && ctx.cwd, main].filter(Boolean);
+  return [...new Set(list.flatMap((r) => [path.resolve(r), realPathOf(path.resolve(r))]))];
+}
+
+/** The most folder entries one call reads to find a protected file in a deleted folder. */
+const HOLDS_LIMIT = 2000;
+
+/**
+ * Whether the folder `abs` (under `root`) holds a file `isTarget` protects, searching only the
+ * folders that can hold one. A folder that does not exist, or is a file, holds none; a folder
+ * the guard cannot read, a search past `HOLDS_LIMIT` entries, or no file system counts as
+ * holding one.
+ */
+function holdsProtected(abs, root, isTarget) {
+  const kind = pathKind(abs);
+  if (kind === "missing" || kind === "file") return false;
+  if (kind === null) return true;
+  const stack = [abs];
+  let read = 0;
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // a folder the guard cannot read may hold one
+      return true;
+    }
+    read += entries.length;
+    if (read > HOLDS_LIMIT) return true;
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      const isFile = isTarget(p, root, false);
+      if (isFile && !e.isDirectory()) return true;
+      if (e.isDirectory() && (isFile || isTarget(p, root, true))) stack.push(p);
+    }
+  }
+  return false;
+}
+
+/** A path that can be a protected file or folder: it names a protected folder or is a `.jsonl` file. */
+const PROTECTED_NAME =
+  /(?:^|[\\/])(?:docs|\.bkit|\.claude|\.cursor|\.codex|\.opencode|\.agents)(?:[\\/]|$)|\.jsonl$/;
+
+/**
+ * The paths of `written` (`{ path, removes }`) that can match a protected file or folder under
+ * `roots` (`protectedRoots`), each once, as spelled and with the symlinks of its folder resolved
+ * (one look per folder): a `PROTECTED_NAME` path, or a deleted root folder.
+ */
+function protectedCandidates(written, roots) {
+  const realDirs = new Map();
+  const names = new Set(roots.map((r) => path.basename(r)));
+  const seen = new Set();
+  const out = [];
+  for (const w of written) {
+    const key = (w.removes ? "-" : "+") + w.path;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const dir = path.dirname(w.path);
+    let real = realDirs.get(dir);
+    if (real === undefined) realDirs.set(dir, (real = realPathOf(dir)));
+    const spellings = real === dir ? [w.path] : [w.path, path.join(real, path.basename(w.path))];
+    for (const p of spellings) {
+      const root = w.removes && (roots.includes(p) || names.has(path.basename(p)));
+      if (root || PROTECTED_NAME.test(p)) out.push({ path: p, removes: w.removes });
+    }
+  }
+  return out;
+}
+
+/**
+ * The first of `candidates` (`protectedCandidates`) that `isTarget` (`isLedgerTarget`,
+ * `isLiveFileTarget`) matches under `roots` (`protectedRoots`): `{ rel, folder, removes }`,
+ * `folder` for a deleted folder that holds a protected file (`holdsProtected`); else null.
+ */
+function protectedWrite(candidates, roots, isTarget) {
+  for (const { path: p, removes } of candidates) {
+    const file = roots.find((r) => isTarget(p, r, false));
+    if (file) return { rel: rootRelative(p, file), folder: false, removes };
+    if (!removes) continue;
+    const folder = roots.find((r) => isTarget(p, r, true) && holdsProtected(p, r, isTarget));
+    if (folder) return { rel: rootRelative(p, folder), folder: true, removes: true };
+  }
+  return null;
+}
+
+/** The `what` of a protected write `hit` (`protectedWrite`): `one` names the file kind, `held` what a folder holds. */
+function protectedWhat(hit, one, held) {
+  if (!hit.folder) return `a shell ${hit.removes ? "deletion of" : "write to"} ${hit.rel}, ${one}`;
+  if (hit.rel === ".")
+    return `a shell deletion of the project's top folder, which holds the ${held}`;
+  return `a shell deletion of ${hit.rel}, a folder that holds ${held}`;
 }
 
 /** Hosts that can show a prompt to the person in the chat. */
@@ -3492,9 +4159,11 @@ function classifyShell(c, host, ctx) {
     });
   }
   const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };
-  const hits = tierHits(cmds, guard.location, ctx);
+  const places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top });
+  const hits = tierHits(cmds, guard.location, ctx, places);
   const rows = hits.map((h) => h.rule);
-  const tiers = hits.map((h) => hitTier(h, guard.location, ctx));
+  const checks = sharedChecks(ctx);
+  const tiers = hits.map((h) => hitTier(h, guard.location, checks));
   const ownerApply = rows.find((r) => r.kind === "decisions-owner");
   if (ownerApply && guard.mode === "managed") {
     return hardVerdict({
@@ -3505,9 +4174,19 @@ function classifyShell(c, host, ctx) {
   }
   const lostAt = tiers.indexOf("hard");
   if (lostAt >= 0) {
+    // every hard hit is hard only because its checkout is unknown: committing would not help
+    const unresolved = hits.every(
+      (h, k) => tiers[k] !== "hard" || (h.target === null && !h.rule.always),
+    );
+    const lost = { id: rows[lostAt].id, what: rows[lostAt].what };
+    if (unresolved) {
+      return hardVerdict({
+        ...lost,
+        fix: "The guard cannot tell which checkout this acts on (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot resolve), so it counts as at risk. Run this git step as a call of its own, with a literal path to a folder that exists: `git -C /path/to/checkout ...`.",
+      });
+    }
     return hardVerdict({
-      id: rows[lostAt].id,
-      what: rows[lostAt].what,
+      ...lost,
       fix: "NEVER run this while uncommitted or unpushed work could be lost. Commit or push it first.",
     });
   }
@@ -3521,23 +4200,33 @@ function classifyShell(c, host, ctx) {
   // The parse limit, read before the edit analysis can add its own.
   const limit = st.limit;
   // A ledger or live-file write is hard even when a production or refused-once command runs beside it.
-  const edits = typeof shellEditTargets === "function" ? shellEditTargets(cmds, st) : null;
+  const edits =
+    typeof shellEditTargets === "function"
+      ? { ...shellEditTargets(cmds, st, places), root: st.root }
+      : null;
   const found = edits !== null && hasEditEvidence(edits);
-  const fdTargets = cmds.flatMap((c) => (c.fdRedirects || []).filter((t) => !t.startsWith("&")));
-  const written = (found ? edits.targets : []).concat(fdTargets);
-  const ledger = written.find((t) => isLedgerTarget(t, ctx && (ctx.root || ctx.cwd)));
+  const written = edits
+    ? st.written
+    : cmds.flatMap((c) =>
+        (c.fdRedirects || [])
+          .filter((t) => !t.startsWith("&"))
+          .map((t) => ({ path: path.resolve(st.baseCwd, t), removes: false })),
+      );
+  const roots = protectedRoots(ctx, st);
+  const candidates = protectedCandidates(written, roots);
+  const ledger = protectedWrite(candidates, roots, isLedgerTarget);
   if (ledger) {
     return hardVerdict({
       id: "ledger-write",
-      what: `a shell write to ${ledger}, a ledger file`,
+      what: protectedWhat(ledger, "a ledger file", "ledger files"),
       fix: "NEVER write a ledger file through the shell. Add rows with `bkit ledgers append`.",
     });
   }
-  const live = written.find((t) => isLiveFileTarget(t, ctx && (ctx.root || ctx.cwd)));
+  const live = protectedWrite(candidates, roots, isLiveFileTarget);
   if (live) {
     return hardVerdict({
       id: "live-file-write",
-      what: `a shell write to ${live}, a live hook or permission file`,
+      what: protectedWhat(live, "a live hook or permission file", "live hook and permission files"),
       fix: "NEVER write a live hook or permission file through the shell. Ask the user to change it.",
     });
   }

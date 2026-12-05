@@ -349,6 +349,9 @@ describe("cursor guardrails.cjs — tiers judge the commands that run, not quote
         stdinFile: ".env",
         dyn: [],
         scope: [0],
+        sure: true,
+        link: "",
+        inShell: true,
       },
     ]);
     // A subshell or substitution opens a scope of its own, nested in the one around it.

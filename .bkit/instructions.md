@@ -9685,6 +9685,17 @@ NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run
 NEVER run this while uncommitted or unpushed work could be lost. Commit or push it first.
 ```
 
+### guardrails-lost-work-unresolved
+
+- hook: Guardrails
+- fires: A lost-work command whose checkout the guard cannot resolve (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot read), as the fix text of a deny
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
+
+```text
+The guard cannot tell which checkout this acts on (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot resolve), so it counts as at risk. Run this git step as a call of its own, with a literal path to a folder that exists: `git -C /path/to/checkout ...`.
+```
+
 ### guardrails-production-deny
 
 - hook: Guardrails

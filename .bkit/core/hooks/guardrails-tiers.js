@@ -1,8 +1,10 @@
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
 // source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
-// in scope, `shellCommands` from `guardrails-cmd.js` (plus optional `shellEditTargets` from
-// `guardrails-shell.js`), and `parseGit`, `runsWords` and `denyRule` from `guardrails-deny.js`,
-// above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
+// in scope; `shellCommands`, `commandPlaces`, `newEvidence`, `checkoutTop`, `operands`,
+// `VALUE_OPTIONS`, `GIT_PLACE_ASSIGN`, `SHELLS`, `shellScriptSource`, `pathKind`,
+// `nearestFolder`, `realPathOf` and `FRESH_FOLDER` from `guardrails-cmd.js` (plus optional
+// `shellEditTargets` and `hasEditEvidence` from `guardrails-shell.js`); and `parseGit`,
+// `runsWords` and `denyRule` from `guardrails-deny.js`, above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
 
 /** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
 const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
@@ -514,18 +516,31 @@ function tierRuleHits(rule, c, g, ops, ctx, target) {
   }
 }
 
-/** `{ rule, g }` for the `SHELL_TIER_TABLE` row each parsed command matches first, in command order. `g` is its git parse. */
-function tierHits(cmds, location, ctx) {
+/**
+ * `{ rule, g, target, made }` for the `SHELL_TIER_TABLE` row each parsed command matches
+ * first, in command order, once per place it may run in. `g` is its git parse and `made` the
+ * folders made before it (`commandPlaces`). `places` is `commandPlaces` for `cmds`, when the
+ * caller has it.
+ */
+function tierHits(cmds, location, ctx, places = null) {
   const out = [];
-  for (const c of cmds) {
+  if (!places) {
+    const cwd = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+    places = commandPlaces(cmds, { cwd, top: checkoutTop(ctx) });
+  }
+  cmds.forEach((c, i) => {
     const g = parseGit(c.words);
     const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
-    const base = gitTarget({}, c, g);
-    const rule = SHELL_TIER_TABLE.find(
-      (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
-    );
-    if (rule) out.push({ rule, g, target: gitTarget(rule, c, g) });
-  }
+    // one hit per place the command may run in, so a place at risk makes the command at risk
+    for (const dirs of places[i].options) {
+      const at = { dirs, gitEnv: places[i].gitEnv };
+      const base = gitTarget({}, c, g, at);
+      const rule = SHELL_TIER_TABLE.find(
+        (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
+      );
+      if (rule) out.push({ rule, g, target: gitTarget(rule, c, g, at), made: places[i].made });
+    }
+  });
   return out;
 }
 
@@ -534,16 +549,19 @@ const UNRESOLVABLE_PATH = /[$`~*?]/;
 
 /**
  * The tree a git row acts on: `undefined` for the cwd, `{ dirs }` (resolved in order against
- * the cwd) for a `-C` chain, a `--work-tree`, or the path `git worktree remove` names, and
- * `null` when the guard cannot resolve it (`--git-dir` alone, `GIT_DIR`, a variable or a glob).
+ * the cwd) for the `cd` / `pushd` moves before it (`at`, one option of `commandPlaces`), a `-C` chain, a
+ * `--work-tree`, or the path `git worktree remove` names, and `null` when the guard cannot
+ * resolve it (an unresolved move, `--git-dir` alone, `GIT_DIR` or `GIT_WORK_TREE` set before
+ * or on the command, a variable or a glob).
  */
-function gitTarget(rule, c, g) {
+function gitTarget(rule, c, g, at) {
   if (!g) return undefined;
+  if (at.dirs === null || at.gitEnv) return null;
   const tree = g.tree;
-  const dirs = [...tree.dirs];
+  const dirs = [...at.dirs, ...tree.dirs];
   if (tree.workTree !== null) dirs.push(tree.workTree);
   else if (tree.gitDir !== null) return null;
-  if ((c.prefix || []).some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w))) return null;
+  if ((c.prefix || []).some((w) => GIT_PLACE_ASSIGN.test(w))) return null;
   if (rule.id === "git-worktree-remove-force") {
     if (g.args[1] === undefined) return null;
     dirs.push(g.args[1]);
@@ -552,11 +570,44 @@ function gitTarget(rule, c, g) {
   return dirs.some((d) => UNRESOLVABLE_PATH.test(d)) ? null : { dirs };
 }
 
+/** The folder git commands run in from `ctx` (the cwd `withGuardContext` checks from). */
+function guardCwd(ctx) {
+  return (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+}
+
+/** The top folder of the checkout that holds the existing folder `dir` (a `.git` in it or above), else null. */
+function checkoutHolding(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (pathKind(path.join(d, ".git")) !== "missing") return d;
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/**
+ * The target a git row checks when its folder does not exist yet but the command makes it (a
+ * `mktemp -d` folder, or one a literal `mkdir` before it makes: `made` from `commandPlaces`):
+ * the nearest existing folder above it when a checkout holds that, as `{ dirs, whole: true }`
+ * (the whole tree is checked), else false (no checkout, nothing to lose). Any other `target`
+ * comes back unchanged.
+ */
+function madeTarget(target, ctx, made) {
+  if (!target || typeof fs === "undefined") return target;
+  const abs = path.resolve(guardCwd(ctx), ...target.dirs);
+  if (pathKind(abs) !== "missing") return target;
+  const near = nearestFolder(abs);
+  let isMade = abs.includes(FRESH_FOLDER);
+  for (let d = abs; !isMade && d !== near; d = path.dirname(d)) isMade = Boolean(made && made(d));
+  if (!isMade) return target;
+  return checkoutHolding(near) === null ? false : { dirs: [near], whole: true };
+}
+
 /** Whether the work a `lost-work` or `cleanup` row would touch is at risk; an absent or failed check counts as at risk. */
 function rowAtRisk(hit, ctx) {
-  const { rule, g, target } = hit;
+  const { rule, g } = hit;
   if (rule.always || !ctx) return true;
-  if (target === null) return true;
+  if (hit.target === null) return true;
+  const target = madeTarget(hit.target, ctx, hit.made);
+  if (target === false) return false;
   // taking one side of a conflict (`--theirs` / `--ours`) of unmerged paths loses no finished work
   const side = g.long.has("--theirs") || g.long.has("--ours");
   if (
@@ -573,14 +624,38 @@ function rowAtRisk(hit, ctx) {
   if (typeof ctx.workAtRisk !== "function") return ctx.workAtRisk !== false;
   const flags = [...g.short].map((s) => "-" + s);
   // a checkout without `--` may name a branch or a path, so it checks the whole tree
-  const paths = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout") ? g.args : [];
+  const named = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout");
+  const paths = named && !(target && target.whole) ? g.args : [];
   return ctx.workAtRisk(paths, flags, target) !== false;
 }
 
-/** Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names. */
+/**
+ * Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names;
+ * `feature` for a folder the command makes outside any checkout (`madeTarget`).
+ */
 function hitLocation(hit, location, ctx) {
   if (!hit.target || !ctx || typeof ctx.targetLocation !== "function") return location;
-  return ctx.targetLocation(hit.target) || location;
+  const target = madeTarget(hit.target, ctx, hit.made);
+  if (target === false) return "feature";
+  return ctx.targetLocation(target) || location;
+}
+
+/**
+ * `ctx` with `workAtRisk` asking each checkout once per call: a whole-tree check is keyed by the
+ * checkout that holds the target folder (`checkoutHolding`), a check of named paths by the
+ * folder they are relative to.
+ */
+function sharedChecks(ctx) {
+  if (!ctx || typeof ctx.workAtRisk !== "function") return ctx;
+  const asked = new Map();
+  const workAtRisk = (paths, flags, target) => {
+    const dir = path.resolve(guardCwd(ctx), ...((target && target.dirs) || []));
+    const where = paths.length === 0 && pathKind(dir) === "folder" ? checkoutHolding(dir) : null;
+    const key = JSON.stringify([where || dir, flags, paths]);
+    if (!asked.has(key)) asked.set(key, ctx.workAtRisk(paths, flags, target));
+    return asked.get(key);
+  };
+  return { ...ctx, workAtRisk };
 }
 
 /** The tier one hit takes at `location`: `hard`, `refuse-once`, `allow`, or the row's own tier. */
@@ -1016,15 +1091,23 @@ function curlWgetHostAllowed(cmds, dirs) {
   return hosts.every((h) => [...bases].some((b) => hostMatchesBase(h, b)));
 }
 
-/**
- * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
- * (relative to `root` when absolute). The edit-tool hooks carry the same pattern in
- * `gateguard-engine.js`.
- */
-function isLedgerTarget(target, root) {
+/** A shell write target relative to `root` when absolute, `/` separated and normalized (`.` for the root). */
+function rootRelative(target, root) {
   let rel = String(target || "").replace(/\\/g, "/");
   if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
-  return /^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(path.posix.normalize(rel));
+  return path.posix.normalize(rel);
+}
+
+/**
+ * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
+ * (relative to `root` when absolute). A deletion (`removes`) also counts for a folder that
+ * holds one: `docs`, `.bkit` or the root itself. The edit-tool hooks carry the same file
+ * pattern in `gateguard-engine.js`.
+ */
+function isLedgerTarget(target, root, removes) {
+  const rel = rootRelative(target, root);
+  if (/^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(rel)) return true;
+  return removes === true && /^(?:\.|docs|\.bkit)\/?$/.test(rel);
 }
 
 // The live hook and permission files; `EDIT_LIVE_PATTERNS` in `gateguard-engine.js` carries the same patterns.
@@ -1036,12 +1119,127 @@ const LIVE_FILE_PATTERNS = [
   /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
 ];
 
-/** Whether a shell write target is a live hook or permission file (relative to `root` when absolute). */
-function isLiveFileTarget(target, root) {
-  let rel = String(target || "").replace(/\\/g, "/");
-  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
-  rel = path.posix.normalize(rel);
-  return LIVE_FILE_PATTERNS.some((re) => re.test(rel));
+/** The folders that hold a live file (`LIVE_FILE_PATTERNS`): deleting one deletes the files in it. */
+const LIVE_FILE_FOLDERS = [
+  /^\.claude(?:\/hooks)?\/?$/,
+  /^\.cursor(?:\/hooks)?\/?$/,
+  /^\.codex(?:\/hooks|\/rules)?\/?$/,
+  /^\.opencode(?:\/plugins?)?\/?$/,
+  /^\.agents(?:\/plugins(?:\/[^/]+(?:\/hooks)?)?)?\/?$/,
+];
+
+/**
+ * Whether a shell write target is a live hook or permission file (relative to `root` when
+ * absolute). A deletion (`removes`) also counts for a folder that holds one
+ * (`LIVE_FILE_FOLDERS`, or the root itself).
+ */
+function isLiveFileTarget(target, root, removes) {
+  const rel = rootRelative(target, root);
+  if (LIVE_FILE_PATTERNS.some((re) => re.test(rel))) return true;
+  return removes === true && (rel === "." || LIVE_FILE_FOLDERS.some((re) => re.test(rel)));
+}
+
+/**
+ * The folders a shell write is checked against, each as spelled and with its symlinks resolved:
+ * the evidence root, the workspace root, the cwd (so a project in a subfolder of a bigger
+ * repository keeps its own) and the main checkout's top folder (`ctx.guard.commonDir`, so a
+ * linked worktree cannot reach the main checkout's files).
+ */
+function protectedRoots(ctx, st) {
+  const common = ctx && ctx.guard && ctx.guard.commonDir;
+  const main = common && path.basename(common) === ".git" ? path.dirname(common) : null;
+  const list = [st.root, ctx && ctx.root, ctx && ctx.cwd, main].filter(Boolean);
+  return [...new Set(list.flatMap((r) => [path.resolve(r), realPathOf(path.resolve(r))]))];
+}
+
+/** The most folder entries one call reads to find a protected file in a deleted folder. */
+const HOLDS_LIMIT = 2000;
+
+/**
+ * Whether the folder `abs` (under `root`) holds a file `isTarget` protects, searching only the
+ * folders that can hold one. A folder that does not exist, or is a file, holds none; a folder
+ * the guard cannot read, a search past `HOLDS_LIMIT` entries, or no file system counts as
+ * holding one.
+ */
+function holdsProtected(abs, root, isTarget) {
+  const kind = pathKind(abs);
+  if (kind === "missing" || kind === "file") return false;
+  if (kind === null) return true;
+  const stack = [abs];
+  let read = 0;
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // a folder the guard cannot read may hold one
+      return true;
+    }
+    read += entries.length;
+    if (read > HOLDS_LIMIT) return true;
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      const isFile = isTarget(p, root, false);
+      if (isFile && !e.isDirectory()) return true;
+      if (e.isDirectory() && (isFile || isTarget(p, root, true))) stack.push(p);
+    }
+  }
+  return false;
+}
+
+/** A path that can be a protected file or folder: it names a protected folder or is a `.jsonl` file. */
+const PROTECTED_NAME =
+  /(?:^|[\\/])(?:docs|\.bkit|\.claude|\.cursor|\.codex|\.opencode|\.agents)(?:[\\/]|$)|\.jsonl$/;
+
+/**
+ * The paths of `written` (`{ path, removes }`) that can match a protected file or folder under
+ * `roots` (`protectedRoots`), each once, as spelled and with the symlinks of its folder resolved
+ * (one look per folder): a `PROTECTED_NAME` path, or a deleted root folder.
+ */
+function protectedCandidates(written, roots) {
+  const realDirs = new Map();
+  const names = new Set(roots.map((r) => path.basename(r)));
+  const seen = new Set();
+  const out = [];
+  for (const w of written) {
+    const key = (w.removes ? "-" : "+") + w.path;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const dir = path.dirname(w.path);
+    let real = realDirs.get(dir);
+    if (real === undefined) realDirs.set(dir, (real = realPathOf(dir)));
+    const spellings = real === dir ? [w.path] : [w.path, path.join(real, path.basename(w.path))];
+    for (const p of spellings) {
+      const root = w.removes && (roots.includes(p) || names.has(path.basename(p)));
+      if (root || PROTECTED_NAME.test(p)) out.push({ path: p, removes: w.removes });
+    }
+  }
+  return out;
+}
+
+/**
+ * The first of `candidates` (`protectedCandidates`) that `isTarget` (`isLedgerTarget`,
+ * `isLiveFileTarget`) matches under `roots` (`protectedRoots`): `{ rel, folder, removes }`,
+ * `folder` for a deleted folder that holds a protected file (`holdsProtected`); else null.
+ */
+function protectedWrite(candidates, roots, isTarget) {
+  for (const { path: p, removes } of candidates) {
+    const file = roots.find((r) => isTarget(p, r, false));
+    if (file) return { rel: rootRelative(p, file), folder: false, removes };
+    if (!removes) continue;
+    const folder = roots.find((r) => isTarget(p, r, true) && holdsProtected(p, r, isTarget));
+    if (folder) return { rel: rootRelative(p, folder), folder: true, removes: true };
+  }
+  return null;
+}
+
+/** The `what` of a protected write `hit` (`protectedWrite`): `one` names the file kind, `held` what a folder holds. */
+function protectedWhat(hit, one, held) {
+  if (!hit.folder) return `a shell ${hit.removes ? "deletion of" : "write to"} ${hit.rel}, ${one}`;
+  if (hit.rel === ".")
+    return `a shell deletion of the project's top folder, which holds the ${held}`;
+  return `a shell deletion of ${hit.rel}, a folder that holds ${held}`;
 }
 
 /** Hosts that can show a prompt to the person in the chat. */
@@ -1092,9 +1290,11 @@ function classifyShell(c, host, ctx) {
     });
   }
   const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };
-  const hits = tierHits(cmds, guard.location, ctx);
+  const places = commandPlaces(cmds, { cwd: st.baseCwd, top: st.top });
+  const hits = tierHits(cmds, guard.location, ctx, places);
   const rows = hits.map((h) => h.rule);
-  const tiers = hits.map((h) => hitTier(h, guard.location, ctx));
+  const checks = sharedChecks(ctx);
+  const tiers = hits.map((h) => hitTier(h, guard.location, checks));
   const ownerApply = rows.find((r) => r.kind === "decisions-owner");
   if (ownerApply && guard.mode === "managed") {
     return hardVerdict({
@@ -1105,9 +1305,19 @@ function classifyShell(c, host, ctx) {
   }
   const lostAt = tiers.indexOf("hard");
   if (lostAt >= 0) {
+    // every hard hit is hard only because its checkout is unknown: committing would not help
+    const unresolved = hits.every(
+      (h, k) => tiers[k] !== "hard" || (h.target === null && !h.rule.always),
+    );
+    const lost = { id: rows[lostAt].id, what: rows[lostAt].what };
+    if (unresolved) {
+      return hardVerdict({
+        ...lost,
+        fix: "The guard cannot tell which checkout this acts on (a `cd`, `-C`, `GIT_DIR` or `GIT_WORK_TREE` it cannot resolve), so it counts as at risk. Run this git step as a call of its own, with a literal path to a folder that exists: `git -C /path/to/checkout ...`.",
+      });
+    }
     return hardVerdict({
-      id: rows[lostAt].id,
-      what: rows[lostAt].what,
+      ...lost,
       fix: "NEVER run this while uncommitted or unpushed work could be lost. Commit or push it first.",
     });
   }
@@ -1121,23 +1331,33 @@ function classifyShell(c, host, ctx) {
   // The parse limit, read before the edit analysis can add its own.
   const limit = st.limit;
   // A ledger or live-file write is hard even when a production or refused-once command runs beside it.
-  const edits = typeof shellEditTargets === "function" ? shellEditTargets(cmds, st) : null;
+  const edits =
+    typeof shellEditTargets === "function"
+      ? { ...shellEditTargets(cmds, st, places), root: st.root }
+      : null;
   const found = edits !== null && hasEditEvidence(edits);
-  const fdTargets = cmds.flatMap((c) => (c.fdRedirects || []).filter((t) => !t.startsWith("&")));
-  const written = (found ? edits.targets : []).concat(fdTargets);
-  const ledger = written.find((t) => isLedgerTarget(t, ctx && (ctx.root || ctx.cwd)));
+  const written = edits
+    ? st.written
+    : cmds.flatMap((c) =>
+        (c.fdRedirects || [])
+          .filter((t) => !t.startsWith("&"))
+          .map((t) => ({ path: path.resolve(st.baseCwd, t), removes: false })),
+      );
+  const roots = protectedRoots(ctx, st);
+  const candidates = protectedCandidates(written, roots);
+  const ledger = protectedWrite(candidates, roots, isLedgerTarget);
   if (ledger) {
     return hardVerdict({
       id: "ledger-write",
-      what: `a shell write to ${ledger}, a ledger file`,
+      what: protectedWhat(ledger, "a ledger file", "ledger files"),
       fix: "NEVER write a ledger file through the shell. Add rows with `bkit ledgers append`.",
     });
   }
-  const live = written.find((t) => isLiveFileTarget(t, ctx && (ctx.root || ctx.cwd)));
+  const live = protectedWrite(candidates, roots, isLiveFileTarget);
   if (live) {
     return hardVerdict({
       id: "live-file-write",
-      what: `a shell write to ${live}, a live hook or permission file`,
+      what: protectedWhat(live, "a live hook or permission file", "live hook and permission files"),
       fix: "NEVER write a live hook or permission file through the shell. Ask the user to change it.",
     });
   }

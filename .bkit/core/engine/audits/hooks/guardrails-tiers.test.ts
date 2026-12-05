@@ -445,6 +445,26 @@ it("lost-work tier › plain git restore and git clean are refused once, a force
   expect(tiers).toEqual(["refuse-once", "refuse-once", "deny"]);
 });
 
+it("lost-work tier › one call checks each checkout once, however many places a cd leaves", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  fs.mkdirSync(path.join(tmp, ".git"));
+  fs.mkdirSync(path.join(tmp, "src"));
+  let checks = 0;
+  const ctx = {
+    cwd: tmp,
+    root: tmp,
+    dirs: [tmp],
+    guard: { mode: "chat", location: "feature" },
+    workAtRisk: () => {
+      checks += 1;
+      return false;
+    },
+  };
+  // the cd may not run, so the reset may run in tmp or tmp/src: one checkout, one check
+  classifyShell("true && cd src; git reset --hard", "claude", ctx);
+  expect(checks).toBe(1);
+});
+
 // Production tier probes. They stay in this file as plain strings: no shell runs them, and
 // the tiers read the text only.
 const PRODUCTION_COMMANDS = [
@@ -750,6 +770,149 @@ it("chained forms › a shell write into a live hook or permission file is a har
   }
   // a write into an ordinary file is not a hard deny
   expect(classifyShell("echo {} > notes.txt", "claude", guardedCtx(tmp))?.tier).not.toBe("deny");
+});
+
+/** A call's context as Claude Code and Codex pass it: a cwd and no workspace root; the guard found the checkout at `top`. */
+const subfolderCtx = (cwd: string, top: string) => ({
+  cwd,
+  dirs: [cwd],
+  guard: { mode: "chat", location: "feature", root: top, commonDir: path.join(top, ".git") },
+});
+
+it("edit tiers › a ledger or live-file write from a subfolder resolves against the checkout's top folder", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const docs = path.join(tmp, "docs");
+  fs.mkdirSync(docs);
+  const ctx = subfolderCtx(docs, tmp);
+  for (const { command, id } of [
+    { command: "echo x >> decisions.jsonl", id: "ledger-write" },
+    { command: "echo x 2>> failures.jsonl", id: "ledger-write" },
+    { command: "sed -i '' s/a/b/ knowledge.jsonl", id: "ledger-write" },
+    { command: "printf x > ../.claude/settings.json", id: "live-file-write" },
+    { command: "cd .. && echo x >> docs/decisions.jsonl", id: "ledger-write" },
+  ]) {
+    const verdict = classifyShell(command, "claude", ctx);
+    expect({ command, tier: verdict?.tier, table: verdict?.table, id: verdict?.id }).toEqual({
+      command,
+      tier: "deny",
+      table: "hard",
+      id,
+    });
+  }
+  // a top-level ledger name in a subfolder other than docs/ is no ledger
+  const plans = path.join(docs, "plans");
+  fs.mkdirSync(plans);
+  const inPlans = classifyShell("echo x >> decisions.jsonl", "claude", subfolderCtx(plans, tmp));
+  expect(inPlans?.tier).not.toBe("deny");
+});
+
+/** Removals and writes of ledger and live files, or of the folders holding them, through programs other than a redirect. */
+const PROTECTED_REMOVALS = [
+  { command: "rm -rf .claude/hooks", id: "live-file-write" },
+  { command: "rm -rf .claude", id: "live-file-write" },
+  { command: "rm .claude/settings.json", id: "live-file-write" },
+  { command: "rm -f -- .codex/hooks.json", id: "live-file-write" },
+  { command: "rm -r .agents/plugins/bkit", id: "live-file-write" },
+  { command: "unlink .cursor/hooks.json", id: "live-file-write" },
+  { command: "mv .claude/hooks /tmp/old-hooks", id: "live-file-write" },
+  { command: "cp payload .claude/hooks/run", id: "live-file-write" },
+  { command: "cp payload.cjs .claude/hooks", id: "live-file-write" },
+  { command: "tee .claude/hooks/run < payload", id: "live-file-write" },
+  { command: "dd if=payload of=.claude/hooks/run", id: "live-file-write" },
+  { command: "echo x > .claude/hooks/run", id: "live-file-write" },
+  { command: "truncate -s 0 docs/decisions.jsonl", id: "ledger-write" },
+  { command: "truncate --size=0 .bkit/issues.jsonl", id: "ledger-write" },
+  { command: "rm docs/decisions.jsonl", id: "ledger-write" },
+  { command: "rm -rf docs", id: "ledger-write" },
+  { command: "rm -rf .bkit", id: "ledger-write" },
+  { command: "rm -rf .", id: "ledger-write" },
+  { command: "shred -u docs/knowledge.jsonl", id: "ledger-write" },
+  { command: "mv docs/failures.jsonl /tmp/f.jsonl", id: "ledger-write" },
+];
+
+/** The same programs on files and folders that hold no ledger or live file. */
+const PLAIN_REMOVALS = [
+  "rm -rf docs/plans/202612",
+  "rm notes.txt",
+  "rm -rf .claude/skills",
+  "truncate -s 0 out.txt",
+  "mv .claude/old.md /tmp/old.md",
+  "cp notes.md docs",
+  "cp payload.cjs .claude",
+];
+
+it("edit tiers › rm, unlink, truncate, shred, mv, cp, tee and dd of a ledger or live file are hard denies", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  // a deleted folder is protected only while it holds a ledger or live file
+  for (const file of [
+    ".claude/hooks/run.cjs",
+    ".agents/plugins/bkit/hooks.json",
+    "docs/decisions.jsonl",
+    ".bkit/issues.jsonl",
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
+    fs.writeFileSync(path.join(tmp, file), "{}\n");
+  }
+  for (const host of ALL_HOSTS) {
+    for (const { command, id } of PROTECTED_REMOVALS) {
+      const verdict = classifyShell(command, host, guardedCtx(tmp));
+      expect({
+        host,
+        command,
+        tier: verdict?.tier,
+        table: verdict?.table,
+        id: verdict?.id,
+      }).toEqual({ host, command, tier: "deny", table: "hard", id });
+    }
+  }
+  for (const command of PLAIN_REMOVALS) {
+    expect({ command, tier: classifyShell(command, "claude", guardedCtx(tmp))?.tier }).not.toEqual({
+      command,
+      tier: "deny",
+    });
+  }
+});
+
+/** A folder under `tmp` the test process cannot search, so a path under it cannot be looked at. */
+function lockedFolder(): string {
+  const locked = path.join(tmp, "locked");
+  fs.mkdirSync(locked);
+  fs.chmodSync(locked, 0o000);
+  // the precondition the probes rely on: looking at a path inside throws EACCES
+  expect(() => fs.statSync(path.join(locked, "x"), { throwIfNoEntry: false })).toThrow(/EACCES/);
+  return locked;
+}
+
+it("edit tiers › an in-place edit under an unreadable folder keeps the push and refuse-once verdicts", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const target = path.join(lockedFolder(), "x");
+  try {
+    const sed = `sed -i '' s/a/b/ ${target}`;
+    expect(classifyShell(`git push origin main; ${sed}`, "claude", guardedCtx(tmp))).toMatchObject({
+      tier: "ask",
+      id: "git-push-production",
+    });
+    expect(classifyShell(`git reset; ${sed}`, "claude", guardedCtx(tmp))).toMatchObject({
+      tier: "refuse-once",
+      id: "git-reset",
+    });
+    // alone, the path is a target the guard cannot name, not a crash and not a named target
+    const alone = classifyShell(sed, "claude", guardedCtx(tmp)) as {
+      tier?: string;
+      edits?: { targets: string[]; uncertain: string[] };
+    };
+    expect(alone?.tier).toBe("edit");
+    expect(alone?.edits?.uncertain).toContain("unresolved-target");
+    expect(alone?.edits?.targets).not.toContain(target);
+  } finally {
+    fs.chmodSync(path.dirname(target), 0o700);
+  }
 });
 
 it("edit tiers › the live-file pattern lists of gateguard-engine.js and guardrails-tiers.js are identical", () => {

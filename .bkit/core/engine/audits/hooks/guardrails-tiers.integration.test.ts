@@ -622,6 +622,386 @@ it("lost work › git -C into a dirty worktree keeps reset --hard a hard deny", 
   }
 });
 
+/** Probes that reach another checkout through a `cd`, a `pushd` or the `GIT_DIR` / `GIT_WORK_TREE` environment. */
+const MOVED_INTO_MAIN = [
+  "cd {main} && git reset --hard",
+  "cd {main}; git reset --hard",
+  "pushd {main} && git restore .",
+  "(cd {main} && git reset --hard)",
+  "export GIT_DIR={main}/.git; git reset --hard",
+  "export GIT_WORK_TREE={main}; git reset --hard",
+  "GIT_DIR={main}/.git; export GIT_DIR; git reset --hard",
+  "GIT_DIR={main}/.git git reset --hard",
+  "GIT_WORK_TREE={main} git reset --hard",
+];
+
+it("lost work › a cd, pushd or GIT_DIR into a dirty main checkout keeps reset --hard and restore . a hard deny", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of MOVED_INTO_MAIN.map(fill)) {
+    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › a cd into a target the guard cannot resolve counts as at risk", () => {
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  expect(RUNS).toContain(tierAt(worktree, RESET_HARD));
+  for (const command of ['cd "$X" && git reset --hard', "cd - && git reset --hard"]) {
+    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › a cd into a clean worktree checks that worktree, not the call's own", () => {
+  const second = addWorktree("second", "feat/second");
+  modify(worktree);
+  expect(verdictAt(worktree, RESET_HARD)).toMatchObject({ tier: "deny", table: "hard" });
+  expect(git(second, ["status", "--porcelain"])).toBe("");
+  expect(RUNS).toContain(tierAt(worktree, `cd ${second} && git reset --hard`));
+  // a subshell's cd ends with the subshell
+  const scoped = `(cd ${second}) && git reset --hard`;
+  expect({ scoped, verdict: verdictAt(worktree, scoped) }).toMatchObject({
+    scoped,
+    verdict: { tier: "deny", table: "hard" },
+  });
+});
+
+/** `cd` and `pushd` forms that may leave the shell where it was, each moving into `{worktree}`. */
+const MAYBE_MOVED = [
+  "true || cd {worktree}; git reset --hard",
+  "false && cd {worktree}; git reset --hard",
+  "[ -d /nonexistent ] && cd {worktree}; git reset --hard",
+  "if false; then cd {worktree}; fi; git reset --hard",
+  "while false; do cd {worktree}; done; git reset --hard",
+  "cd {worktree} | cat; git reset --hard",
+  "cd {worktree} & git reset --hard",
+  "f() { cd {worktree}; }; git reset --hard",
+  "pushd -n {worktree}; git reset --hard",
+  "cd {worktree} extra; git reset --hard",
+];
+
+it("lost work › a cd that may not take effect checks the folder before it as well as its target", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of MAYBE_MOVED.map(fill)) {
+    expect({ command, verdict: verdictAt(repo, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+  // a cd that runs moves the reset into the clean worktree
+  expect(RUNS).toContain(tierAt(repo, fill("cd {worktree} && git reset --hard")));
+  // both places clean: nothing is at risk, so the forms stay allowed
+  const second = addWorktree("second", "feat/second");
+  for (const command of MAYBE_MOVED) {
+    const filled = command.split("{worktree}").join(second);
+    expect({ filled, tier: tierAt(worktree, filled) }).toMatchObject({ filled });
+    expect(RUNS).toContain(tierAt(worktree, filled));
+  }
+  // a cd into a folder that does not exist leaves the shell in the clean worktree
+  expect(RUNS).toContain(tierAt(worktree, "cd .worktrees 2>/dev/null; git reset --hard"));
+});
+
+it("lost work › a cd into a folder that does not exist also checks the checkout that would hold it", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of [
+    `cd ${worktree} 2>/dev/null; cd ${repo}/nonexistent 2>/dev/null; git reset --hard`,
+    `ln -s ${repo} linked && cd linked && git reset --hard`,
+  ]) {
+    const at = command.startsWith("ln") ? worktree : repo;
+    expect({ command, verdict: verdictAt(at, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › a command chained by && after a cd runs only in the cd's folder", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of [
+    "git status && cd {worktree} && git reset --hard",
+    "git status && cd {worktree} && git clean -fd",
+    "true && cd {worktree} && git checkout -- a.txt",
+    "if cd {worktree}; then git reset --hard; fi",
+  ].map(fill)) {
+    expect(RUNS, command).toContain(tierAt(repo, command));
+  }
+  // a command that can run after the cd failed or was skipped still checks the folder before it
+  for (const command of [
+    "git status && cd {worktree}; git reset --hard",
+    "git status && cd {worktree} || git reset --hard",
+    "true || cd {worktree} && git reset --hard",
+  ].map(fill)) {
+    expect({ command, verdict: verdictAt(repo, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › cd - and popd go back to a folder the command moved from", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of [
+    "cd /tmp; ls; cd -; git checkout -- a.txt",
+    "cd /tmp && ls && cd - && git restore a.txt",
+    "pushd {main} && git status && popd && git checkout -- .",
+    "pushd {main} && git status; popd; git reset --hard",
+    "true && cd /tmp && cd - && git reset --hard",
+  ].map(fill)) {
+    expect(RUNS, command).toContain(tierAt(worktree, command));
+  }
+  // with no earlier move in the command, or one that may not have run, the folder is unknown
+  for (const command of [
+    "cd - && git reset --hard",
+    "popd; git reset --hard",
+    "cd {main}; cd /tmp; cd -; git reset --hard",
+    "pushd {main}; pushd /tmp; popd; git reset --hard",
+    "true && cd /tmp; cd -; git reset --hard",
+  ].map(fill)) {
+    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › a TMPDIR the command sets decides where mktemp makes its folder", () => {
+  modify(repo);
+  expect(RUNS).toContain(
+    tierAt(worktree, `export TMPDIR=${base}; cd "$(mktemp -d)" && git init -q && git reset --hard`),
+  );
+  for (const command of [
+    `export TMPDIR=${repo}/tmp; cd "$(mktemp -d)" && git reset --hard`,
+    `TMPDIR=${repo}/tmp; cd "$(mktemp -d)" && git reset --hard`,
+    `cd "$(TMPDIR=${repo}/tmp mktemp -d)" && git reset --hard`,
+    `T=$(TMPDIR=${repo}/tmp mktemp -d); cd "$T" && git reset --hard`,
+    'export TMPDIR="$X"; cd "$(mktemp -d)" && git reset --hard',
+  ]) {
+    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("lost work › a git command in a folder the command makes is judged by the checkout that holds it", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of [
+    'cd "$(mktemp -d)" && git init -q && git reset --hard',
+    'T=$(mktemp -d); cd "$T"; git init -q; git checkout -- f',
+    `mkdir -p ${base}/fresh && cd ${base}/fresh && git init -q && git reset --hard`,
+  ]) {
+    expect(RUNS, command).toContain(tierAt(worktree, command));
+  }
+  // a new folder inside the dirty main checkout is judged by the main checkout
+  const inside = `mkdir -p ${repo}/made && cd ${repo}/made && git reset --hard`;
+  expect(verdictAt(worktree, inside)).toMatchObject({ tier: "deny", table: "hard" });
+});
+
+it("lost work › a cd to ~ or ~/x resolves with the home folder", () => {
+  modify(repo);
+  const home = process.env.HOME;
+  try {
+    process.env.HOME = path.dirname(worktree);
+    const clean = `cd ~/${path.basename(worktree)} && git reset --hard`;
+    expect(RUNS, clean).toContain(tierAt(repo, clean));
+    process.env.HOME = repo;
+    expect(verdictAt(worktree, "cd ~ && git reset --hard")).toMatchObject({
+      tier: "deny",
+      table: "hard",
+    });
+  } finally {
+    process.env.HOME = home;
+  }
+});
+
+const WRITE_PARTS = [...TIER_PARTS, "guardrails-shell.js"];
+
+/** The verdict of one command for a hook context `hookCtx`, with the shell edit analysis loaded. */
+function writeVerdict(hookCtx: Record<string, unknown>, command: string): Record<string, any> {
+  const script = scriptFor(WRITE_PARTS, ["classifyShell", "withGuardContext"]);
+  const context = vm.createContext({ require: nodeRequire, process, Buffer, queueMicrotask });
+  const parts = vm.runInContext(script, context) as Record<string, any>;
+  return parts.classifyShell(command, "claude", parts.withGuardContext(hookCtx)) ?? {};
+}
+
+const claudeCtx = (cwd: string) => ({ cwd, dirs: [cwd] });
+
+it("edit tiers › a cd that may not take effect keeps a ledger or live-file write a hard deny", () => {
+  protectedFiles(repo);
+  for (const command of [
+    "true || cd /tmp; echo x >> docs/decisions.jsonl",
+    "cd /tmp | true; rm -rf .claude/hooks",
+    "cd /tmp & rm docs/decisions.jsonl",
+  ]) {
+    expect({ command, verdict: writeVerdict(claudeCtx(repo), command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("edit tiers › a ledger or live-file write through a symlinked folder is a hard deny", () => {
+  const link = `${base}-link`;
+  fs.symlinkSync(base, link);
+  try {
+    const logical = path.join(link, "repo");
+    fs.mkdirSync(path.join(repo, "docs"));
+    const forms: [Record<string, unknown>, string][] = [
+      [claudeCtx(logical), "echo x >> docs/decisions.jsonl"],
+      [claudeCtx(logical), "echo x > .claude/settings.json"],
+      [claudeCtx(logical), "sed -i '' s/a/b/ docs/decisions.jsonl"],
+      [claudeCtx(logical), `echo x >> ${logical}/docs/decisions.jsonl`],
+      [claudeCtx(logical), `echo x >> ${repo}/docs/decisions.jsonl`],
+      [claudeCtx(repo), `echo x >> ${logical}/docs/decisions.jsonl`],
+      [claudeCtx(path.join(logical, "docs")), "echo x >> decisions.jsonl"],
+      [ctxFor(logical), "echo x >> docs/decisions.jsonl"],
+    ];
+    for (const [hookCtx, command] of forms) {
+      expect({ command, cwd: hookCtx.cwd, verdict: writeVerdict(hookCtx, command) }).toMatchObject({
+        command,
+        verdict: { tier: "deny", table: "hard" },
+      });
+    }
+  } finally {
+    fs.unlinkSync(link);
+  }
+});
+
+it("edit tiers › a project in a subfolder of a bigger repository keeps its own ledgers and live files", () => {
+  const app = path.join(repo, "packages", "app");
+  fs.mkdirSync(path.join(app, "docs"), { recursive: true });
+  for (const hookCtx of [claudeCtx(app), ctxFor(app)]) {
+    for (const command of ["echo x >> docs/decisions.jsonl", "echo x > .claude/settings.json"]) {
+      expect({ command, root: hookCtx, verdict: writeVerdict(hookCtx, command) }).toMatchObject({
+        command,
+        verdict: { tier: "deny", table: "hard" },
+      });
+    }
+  }
+});
+
+it("lost work › a cd to the checkout's own top folder resolves; an unresolved target says how to name it", () => {
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  const top = [
+    'cd "$(git rev-parse --show-toplevel)" && git restore a.txt',
+    "cd $(git rev-parse --show-toplevel) && git checkout -- a.txt",
+    "cd `git rev-parse --show-toplevel` && git reset --hard",
+  ];
+  for (const command of top) expect(RUNS).toContain(tierAt(worktree, command));
+  modify(worktree);
+  for (const command of top) {
+    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard", fix: expect.stringContaining("Commit or push") },
+    });
+  }
+  for (const command of ['cd "$X" && git reset --hard', 'git -C "$X" reset --hard']) {
+    const verdict = verdictAt(worktree, command) as Record<string, any>;
+    expect({ command, verdict }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard", fix: expect.stringContaining("a call of its own") },
+    });
+    expect(verdict.fix, command).toContain("literal path to a folder that exists");
+    expect(verdict.fix, command).not.toContain("Commit or push");
+  }
+});
+
+/** A plain folder with a ledger and a live hook file in it. */
+function protectedFiles(dir: string): void {
+  fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "docs", "decisions.jsonl"), "{}\n");
+  fs.mkdirSync(path.join(dir, ".claude", "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".claude", "hooks", "h.cjs"), "h\n");
+}
+
+it("edit tiers › deleting a folder is a hard deny only when it holds a ledger or live file", () => {
+  const plain = path.join(base, "plain");
+  fs.mkdirSync(path.join(plain, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(plain, "docs", "notes.md"), "n\n");
+  fs.mkdirSync(path.join(plain, ".claude", "skills"), { recursive: true });
+  const deletions = ["rm -rf docs", "rm -rf .claude", "rm -rf .claude/hooks", "rm -rf ."];
+  for (const command of [...deletions, "rm -rf .bkit"]) {
+    expect(writeVerdict(claudeCtx(plain), command).tier, command).not.toBe("deny");
+  }
+  protectedFiles(plain);
+  protectedFiles(repo);
+  for (const [dir, command] of deletions.flatMap((c) => [plain, repo].map((d) => [d, c]))) {
+    expect({ dir, command, verdict: writeVerdict(claudeCtx(dir!), command!) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+  expect(writeVerdict(claudeCtx(plain), "rm -rf .").what).toBe(
+    "a shell deletion of the project's top folder, which holds the ledger files",
+  );
+});
+
+it("edit tiers › a write chained by && after a cd is judged in the cd's folder", () => {
+  protectedFiles(repo);
+  const empty = path.join(base, "empty");
+  fs.mkdirSync(empty);
+  for (const command of [
+    `mkdir -p ${base}/made && cd ${base}/made && mkdir -p docs && echo '{}' > docs/decisions.jsonl`,
+    `git status && cd ${empty} && rm -rf .claude`,
+    "mkdir -p out && cd out && rm -rf .",
+  ]) {
+    expect(writeVerdict(claudeCtx(repo), command).tier, command).not.toBe("deny");
+  }
+  // after a list separator the cd may not have run, so the folder before it counts too
+  expect(writeVerdict(claudeCtx(repo), `git status && cd ${empty}; rm -rf .claude`)).toMatchObject({
+    tier: "deny",
+    table: "hard",
+  });
+});
+
+it("edit tiers › from a worktree or a nested project the protected files stay protected", () => {
+  protectedFiles(repo);
+  for (const command of [
+    "echo x >> ../../docs/decisions.jsonl",
+    `echo x >> ${repo}/docs/decisions.jsonl`,
+    `rm -rf ${repo}/docs`,
+    `rm -rf ${repo}/.claude/hooks`,
+  ]) {
+    expect({ command, verdict: writeVerdict(claudeCtx(worktree), command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+  const app = path.join(repo, "packages", "app");
+  protectedFiles(app);
+  for (const command of ["rm -rf .claude", "rm -rf docs"]) {
+    expect({ command, verdict: writeVerdict(claudeCtx(app), command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
+it("edit tiers › a cwd that is a symlink to a subfolder keeps the checkout's top folder", () => {
+  protectedFiles(repo);
+  fs.mkdirSync(path.join(repo, "src"));
+  fs.mkdirSync(path.join(base, "x"));
+  const link = path.join(base, "x", "link");
+  fs.symlinkSync(path.join(repo, "src"), link);
+  expect(writeVerdict(claudeCtx(link), "echo x > notes.md").edits?.root).toBe(repo);
+  for (const command of [`echo x > ${repo}/docs/decisions.jsonl`, `rm -rf ${repo}/docs`]) {
+    expect({ command, verdict: writeVerdict(claudeCtx(link), command) }).toMatchObject({
+      command,
+      verdict: { tier: "deny", table: "hard" },
+    });
+  }
+});
+
 it("production › a push of HEAD or a remote-only push from the default branch is production", () => {
   expect(git(repo, ["branch", "--show-current"])).toBe("main");
   for (const command of HEAD_PUSHES) {
