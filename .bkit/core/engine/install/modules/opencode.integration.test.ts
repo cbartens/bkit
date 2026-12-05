@@ -1064,6 +1064,84 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     }
     expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
   });
+
+  it("reconcileOpencodeJson — a webfetch map with a non-allow row survives the shipped plain allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    const consumerRules = {
+      "*": "ask",
+      "*a.com*": "allow",
+      "https://b/*": "deny",
+    };
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: consumerRules } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown; websearch: unknown };
+    };
+    // The retired `"*": "ask"` row is pruned; the non-allow row keeps the map.
+    expect(merged.permission.webfetch).toEqual({ "*a.com*": "allow", "https://b/*": "deny" });
+    // Other plain-string template values still apply as before.
+    expect(merged.permission.websearch).toBe("allow");
+  });
+
+  it("reconcileOpencodeJson — the v6.2.0 bkit-written webfetch map (ask plus host allows) becomes the shipped allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    const v620 = {
+      "*": "ask",
+      "*github.com*": "allow",
+      "*registry.npmjs.org*": "allow",
+      "*example.org*": "allow",
+    };
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: v620 } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(merged.permission.webfetch).toBe("allow");
+  });
+
+  it("reconcileOpencodeJson — a fresh install and an empty webfetch map get the shipped plain allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const fresh = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(fresh.permission.webfetch).toBe("allow");
+
+    fs.writeFileSync(DST, JSON.stringify({ permission: { webfetch: {} } }) + "\n", "utf-8");
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const healed = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(healed.permission.webfetch).toBe("allow");
+  });
 });
 
 describe("renderOpencodeJson — fail closed on shell permission or JSON failure", () => {

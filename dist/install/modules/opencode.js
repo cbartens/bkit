@@ -327,6 +327,23 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
     }
     const prunedExisting = pruneRetiredOpencodeBashEntries(existing, template);
     const merged = deepMergeJson(prunedExisting, template);
+    // A permission the template ships as a plain string (`"webfetch": "allow"`) must not replace
+    // a per-pattern map holding a choice of the consumer's: the merge above lets the plain value
+    // win. A map whose rows are all `"allow"` adds nothing over the shipped string (bkit v6.1 and
+    // v6.2 wrote one `*<host>*` allow row per allowlisted host), so the shipped string replaces it.
+    // Retired bkit rows were pruned first, so an emptied map takes the shipped value too.
+    const tmplPerm = template.permission;
+    const heldPerm = prunedExisting.permission;
+    if (isJsonObject(tmplPerm) && isJsonObject(heldPerm) && isJsonObject(merged.permission)) {
+        for (const [k, v] of Object.entries(tmplPerm)) {
+            const held = heldPerm[k];
+            if (typeof v === "string" &&
+                isJsonObject(held) &&
+                Object.values(held).some((x) => x !== "allow")) {
+                merged.permission[k] = held;
+            }
+        }
+    }
     // The tracker `mcp` entry keeps the consumer's extra toolsets (`mergeTrackerEntry`), which
     // the plain merge above would overwrite with the template's list.
     const tmplMcp = template.mcp;
