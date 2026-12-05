@@ -173,14 +173,13 @@ function splitTopLevelArgs(argsText: string): string[] {
   return args;
 }
 
-function isWholeNodeModulesLiteral(expr: string): boolean {
-  return /^(["'`])(?:[^"'`]*\/)?node_modules\/?\1$/.test(expr);
-}
+/** A quoted string that is, or ends in, the whole `node_modules` folder. */
+const WHOLE_NODE_MODULES_LITERAL = /^(["'`])(?:[^"'`]*\/)?node_modules\/?\1$/;
 
 function isWholeNodeModulesJsExpr(rawExpr: string): boolean {
   const expr = rawExpr.trim();
   if (!expr) return false;
-  if (isWholeNodeModulesLiteral(expr)) return true;
+  if (WHOLE_NODE_MODULES_LITERAL.test(expr)) return true;
   if (/\+\s*(["'`])(?:[^"'`]*\/)?node_modules\/?\1$/.test(expr)) return true;
 
   const unwrapMatch = /^(?:(?:fs\.)?realpathSync|fileURLToPath)\s*\(([\s\S]*)\)$/.exec(expr);
@@ -194,7 +193,7 @@ function isWholeNodeModulesJsExpr(rawExpr: string): boolean {
   if (joinMatch?.[1]) {
     const parts = splitTopLevelArgs(joinMatch[1]);
     const last = parts.at(-1);
-    return last !== undefined && isWholeNodeModulesLiteral(last);
+    return last !== undefined && WHOLE_NODE_MODULES_LITERAL.test(last);
   }
   return false;
 }
