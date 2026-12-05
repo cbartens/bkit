@@ -3,5 +3,24 @@
     "critical": 7,
     "high": 30
   },
-  "accepted": []
+  "accepted": [
+    {
+      "advisory": "GHSA-ghv9-86vm-4v8m",
+      "module": "cross-spawn",
+      "reason": "Windows-only command injection. bkit loads cross-spawn only on Windows, in scripts/ci/bkit-test-awake.mjs. The fix, cross-spawn 7.1.2, is younger than the 7-day minimumReleaseAge in pnpm-workspace.yaml until 2026-12-06; upgrade then and remove this row.",
+      "expires": "2026-12-08"
+    },
+    {
+      "advisory": "GHSA-m6qr-m48x-3xhh",
+      "module": "cross-spawn",
+      "reason": "Windows-only argument injection. bkit loads cross-spawn only on Windows, in scripts/ci/bkit-test-awake.mjs. The fix, cross-spawn 7.1.2, is younger than the 7-day minimumReleaseAge in pnpm-workspace.yaml until 2026-12-06; upgrade then and remove this row.",
+      "expires": "2026-12-08"
+    },
+    {
+      "advisory": "GHSA-w3gc-668g-rf8f",
+      "module": "cross-spawn",
+      "reason": "Windows-only command injection. bkit loads cross-spawn only on Windows, in scripts/ci/bkit-test-awake.mjs. The fix, cross-spawn 7.1.2, is younger than the 7-day minimumReleaseAge in pnpm-workspace.yaml until 2026-12-06; upgrade then and remove this row.",
+      "expires": "2026-12-08"
+    }
+  ]
 }
