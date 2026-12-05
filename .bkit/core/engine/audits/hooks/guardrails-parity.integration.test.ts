@@ -178,6 +178,23 @@ function hostCall(
   };
 }
 
+/** Claude Code's hook called as one agent of `session`: its decision and whether it offers a retry. */
+function claudeAgentCall(repo: string, state: string, session: string) {
+  return (agent: string, call: Record<string, unknown>) => {
+    const out = callHook(CLAUDE, repo, state, {
+      hook_event_name: "PreToolUse",
+      cwd: repo,
+      session_id: session,
+      agent_id: agent,
+      ...call,
+    });
+    return {
+      decision: String(out.hookSpecificOutput?.permissionDecision ?? "allow"),
+      retryLine: out.raw.includes(RETRY_MARKER),
+    };
+  };
+}
+
 /** What a host did with one command, its identical retry and a different command. */
 function observeRefuseOnce(host: "claude" | "codex" | "cursor" | "antigravity") {
   const { command, other } = REFUSE_ONCE_PROBES.retry;
@@ -666,19 +683,7 @@ it("refuse once — Claude Code refuses a subagent's first call after another ag
     const session = `gr-parity-agents-${process.pid}-${runs}`;
     // Two agents of one session: the same session_id, each with its own agent_id. Agent B's
     // first call lands while agent A's hold is still pending.
-    const asAgent = (agent: string, call: Record<string, unknown>) => {
-      const out = callHook(CLAUDE, repo, state, {
-        hook_event_name: "PreToolUse",
-        cwd: repo,
-        session_id: session,
-        agent_id: agent,
-        ...call,
-      });
-      return {
-        decision: String(out.hookSpecificOutput?.permissionDecision ?? "allow"),
-        retryLine: out.raw.includes(RETRY_MARKER),
-      };
-    };
+    const asAgent = claudeAgentCall(repo, state, session);
     const shell = { tool_name: "Bash", tool_input: { command } };
     const envRead = { tool_name: "Read", tool_input: { file_path: path.join(repo, ".env") } };
     const seen = {
