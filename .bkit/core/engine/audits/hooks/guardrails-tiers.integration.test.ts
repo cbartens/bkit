@@ -710,11 +710,10 @@ it("lost work › a cd that may not take effect checks the folder before it as w
 it("lost work › a cd into a folder that does not exist also checks the checkout that would hold it", () => {
   modify(repo);
   expect(git(worktree, ["status", "--porcelain"])).toBe("");
-  for (const command of [
-    `cd ${worktree} 2>/dev/null; cd ${repo}/nonexistent 2>/dev/null; git reset --hard`,
-    `ln -s ${repo} linked && cd linked && git reset --hard`,
+  for (const [at, command] of [
+    [repo, `cd ${worktree} 2>/dev/null; cd ${repo}/nonexistent 2>/dev/null; git reset --hard`],
+    [worktree, `ln -s ${repo} linked && cd linked && git reset --hard`],
   ]) {
-    const at = command.startsWith("ln") ? worktree : repo;
     expect({ command, verdict: verdictAt(at, command) }).toMatchObject({
       command,
       verdict: { tier: "deny", table: "hard" },
