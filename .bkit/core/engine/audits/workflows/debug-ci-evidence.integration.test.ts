@@ -4,7 +4,12 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { getPkgRoot, getTemplatesRoot, getWorkflowsRoot } from "../../shared/package-roots";
+import {
+  getCoreRoot,
+  getPkgRoot,
+  getTemplatesRoot,
+  getWorkflowsRoot,
+} from "../../shared/package-roots";
 
 const ROOT = getPkgRoot();
 const WORKFLOW = fs.readFileSync(path.join(getWorkflowsRoot(), "bkit-debug.md"), "utf8");
@@ -16,6 +21,16 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
+
+/** The `## ` headings the agent's prompt requires in its report, read from the report template. */
+function reportHeadings(kind: string): string[] {
+  const prompt = fs.readFileSync(
+    path.join(getCoreRoot(), "prompts", `bkit-debug-failure-${kind}.md`),
+    "utf8",
+  );
+  const template = prompt.slice(prompt.search(/^Verdict: /m)).split("\n```")[0]!;
+  return template.split("\n").filter((line) => line.startsWith("## "));
+}
 
 function stepText(number: number): string {
   const headings = [...WORKFLOW.matchAll(/^## .*Step (\d+) —[^\n]*$/gm)];
@@ -316,9 +331,12 @@ reject("unsupported fixture endpoint "+endpoint);
       }
       header = `Verdict: ${reproduced === "YES" ? "PASS" : "FAIL"}\nReproduced: ${reproduced}\nTests: ${tests}\n`;
     }
+    const sections = reportHeadings(kind)
+      .map((heading) => `${heading}\n\n${kind} selected run evidence.\n`)
+      .join("\n");
     write(
       `${LOG}/debug-failure-${kind}-${vars.ROUND}${suffix}.md`,
-      `${header}\n<!-- verdict:end -->\n\n# Agent fixture\n\n${kind} selected run evidence.\n`,
+      `${header}\n<!-- verdict:end -->\n\n# Agent fixture\n\n${sections}`,
     );
     if (kind === "remediate") write("source.txt", "fixed\n");
     fs.appendFileSync(
