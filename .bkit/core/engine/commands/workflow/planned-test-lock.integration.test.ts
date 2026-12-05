@@ -175,6 +175,8 @@ describe("the planned-test lock across groups", () => {
         "",
         "# Build Plan",
         "",
+        "## Execution Log",
+        "",
         `BLOCKED — TASK 2: test \`${FIRST.file}\` \`${FIRST.name}\` — the new src/c.ts needs setup()`,
         "DONE — TASK 2: added other",
         "",
@@ -242,7 +244,7 @@ describe("the planned-test lock across groups", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const holistic = bkit(
       ...finishArgs(
@@ -376,6 +378,8 @@ describe("the planned-test lock across groups", () => {
         "<!-- verdict:end -->",
         "",
         "# Build Plan",
+        "",
+        "## Execution Log",
         "",
         "DONE — TASK 2: added other",
         "",
@@ -551,6 +555,8 @@ describe("the planned-test lock across groups", () => {
         "",
         "# Build Plan",
         "",
+        "## Execution Log",
+        "",
         "DONE — TASK 2: added other",
         "",
       ].join("\n"),
@@ -683,6 +689,8 @@ describe("the planned-test lock across groups", () => {
         "",
         "# Build Plan",
         "",
+        "## Execution Log",
+        "",
         "DONE — TASK 2: added other",
         "",
       ].join("\n"),
@@ -814,6 +822,8 @@ describe("the planned-test lock across groups", () => {
         "<!-- verdict:end -->",
         "",
         "# Build Plan",
+        "",
+        "## Execution Log",
         "",
         "DONE — TASK 2: added other",
         "",
@@ -1004,7 +1014,7 @@ describe("the planned-test lock across groups", () => {
     write("src/c.ts", "export const other = () => 2;\n");
     write(
       "logs/execute-2-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 2: added other\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 2: added other\n",
     );
     const finish = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
@@ -1136,7 +1146,7 @@ describe("the planned-test lock across groups", () => {
     write("src/c.ts", "export const other = () => 2;\n");
     write(
       "logs/execute-2-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 2: added other\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 2: added other\n",
     );
     const finish = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
@@ -1237,7 +1247,7 @@ describe("a planned test whose name holds backticks", () => {
     write("src/h.ts", "export const ask = () => true;\n");
     write(
       "logs/execute-1-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 1: asks on a soft reset\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: asks on a soft reset\n",
     );
     return bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-1-log.md", 1),
@@ -1335,7 +1345,7 @@ const openOwnerFix = () => {
   write("src/c.ts", "export const other = () => 2;\n");
   write(
     "logs/fix-log.md",
-    "Verdict: PASS\nStrategy: STANDARD\nFailures: 0\nFixed: 1\n\n<!-- verdict:end -->\n\n# Fix\n\nDONE — Gap 1: corrected row setup\n",
+    "Verdict: PASS\nStrategy: STANDARD\nFailures: 0\nFixed: 1\n\n<!-- verdict:end -->\n\n# Fix\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup\n",
   );
 };
 
@@ -1389,7 +1399,7 @@ describe("planned-test refusal and takeover", () => {
     write(FIRST.file, FIRST_BODY.replace("    expect", "    const setup = 1;\n    expect"));
     write(
       "logs/execute-log.md",
-      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Code\n\nBLOCKED — TASK 2: test \`${FIRST.file}\` \`${FIRST.name}\` — new setup\nDONE — TASK 2: added setup\n`,
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Code\n\n## Execution Log\n\nBLOCKED — TASK 2: test \`${FIRST.file}\` \`${FIRST.name}\` — new setup\nDONE — TASK 2: added setup\n`,
     );
     const refused = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-log.md", 2),
@@ -1424,7 +1434,7 @@ describe("planned-test refusal and takeover", () => {
     git("commit", "-q", "-m", "different head test");
     write(
       "logs/tests-log.md",
-      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nWROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`\n`,
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nWROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\`\n`,
     );
     const refused = bkit(
       ...finishArgs("build-plan-tests", "bkit-build-plan-tests", "logs/tests-log.md", 2),
@@ -1473,7 +1483,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/c.ts", "export const other = () => 1;\n");
     write(
       "logs/execute-2-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 2: rows count two\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 2: rows count two\n",
     );
     const code = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-2-log.md", 2),
@@ -1493,6 +1503,8 @@ describe("a takeover of an earlier task's planned test", () => {
       "<!-- verdict:end -->",
       "",
       "# Build Plan",
+      "",
+      "## Execution Log",
       "",
       `BLOCKED — TASK 2: test \`${FIRST.file}\` \`${FIRST.name}\` — rows now start at 0`,
       "DONE — TASK 2: added other",
@@ -1520,7 +1532,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write(FIRST.file, removed);
     write(
       "logs/build-plan-tests-3-log.md",
-      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nWROTE — TASK 3: ${FIRST.file} ${FIRST.name}\n`,
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nWROTE — TASK 3: ${FIRST.file} ${FIRST.name}\n`,
     );
     const testsStep = bkit(
       "steps",
@@ -1556,7 +1568,7 @@ describe("a takeover of an earlier task's planned test", () => {
     // Group 3's code step has nothing left to write: its finish passes on the moved lock.
     write(
       "logs/execute-3-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 3: already landed\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 3: already landed\n",
     );
     const code = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-3-log.md", 3),
@@ -1599,7 +1611,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write(FIRST.file, takeoverBody);
     write(
       "logs/execute-1-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 1: rows start at 2\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: rows start at 2\n",
     );
     const refused = bkit(
       ...finishArgs("build-plan-tasks", "bkit-build-plan-tasks", "logs/execute-1-log.md", 1),
@@ -1630,7 +1642,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write(FIRST.file, takeoverBody);
     write(
       "logs/build-plan-tests-3-log.md",
-      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nPASSES — TASK 3: \`${FIRST.file}\` \`${FIRST.name}\`: group 1 landed addRow = 2\n`,
+      `Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nPASSES — TASK 3: \`${FIRST.file}\` \`${FIRST.name}\`: group 1 landed addRow = 2\n`,
     );
     const tests3 = bkit(
       "steps",
@@ -1683,6 +1695,8 @@ describe("a takeover of an earlier task's planned test", () => {
         "<!-- verdict:end -->",
         "",
         "# Tests",
+        "",
+        "## Test Log",
         "",
         `WROTE — TASK 2: \`${FIRST.file}\` \`${FIRST.name}\``,
         `WROTE — TASK 2: \`${SECOND.file}\` \`${SECOND.name}\``,
@@ -1821,7 +1835,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const unapprovedFinish = bkit(
       ...finishArgs(
@@ -1909,7 +1923,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 3;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const approvedFinish = bkit(
       ...finishArgs(
@@ -2099,7 +2113,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const rejectedFinish = bkit(
       ...finishArgs(
@@ -2232,7 +2246,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const forgedFinish = bkit(
       ...finishArgs(
@@ -2405,7 +2419,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const rewrittenFinish = bkit(
       ...finishArgs(

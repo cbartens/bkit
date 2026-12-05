@@ -107,12 +107,6 @@ export function fencedLines(lines) {
         return fenced;
     });
 }
-/** `text`'s lines that sit outside code fences. */
-export const unfencedLines = (text) => {
-    const lines = text.split("\n");
-    const fenced = fencedLines(lines);
-    return lines.filter((_, i) => !fenced[i]);
-};
 /** The section of a report under `heading` (`## Name`) and its first line's number (1-based); "" when none. A fenced `## ` line neither starts nor ends a section. */
 export function reportSection(text, heading) {
     const lines = text.split("\n");

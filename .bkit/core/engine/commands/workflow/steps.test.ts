@@ -71,7 +71,7 @@ function repo() {
   write(
     cwd,
     "logs/verify-1.md",
-    "Verdict: FAIL\nFailures: 2\nFixable: true\nTasks: none\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Identified Gaps Log\n\n- Gap one at `a.ts:1` — Fixable: true\n- Gap two at `b.ts:2` — Fixable: true\n",
+    "Verdict: FAIL\nFailures: 2\nFixable: true\nTasks: none\nLoosened: none\n\n<!-- verdict:end -->\n\n# Verify\n\n## Scope\n\nGroup 1\n\n## Groups Verified\n\nNone\n\n## Integration Gaps\n\nNone\n\n## Previously Attempted\n\nNone\n\n## Notes\n\nTwo tasks miss their checks.\n\n## Identified Gaps Log\n\n- Gap one at `a.ts:1` — Fixable: true\n- Gap two at `b.ts:2` — Fixable: true\n",
   );
   return cwd;
 }
@@ -1674,7 +1674,7 @@ describe("placeholderLines", () => {
         "```",
       ].join("\n"),
     );
-    expect(placeholderLines(file, true)).toEqual([2, 3]);
+    expect(placeholderLines(file)).toEqual([2, 3]);
   });
 
   it("flags a bare PENDING or a field left at PENDING, not prose that mentions it", () => {
@@ -1683,6 +1683,45 @@ describe("placeholderLines", () => {
     const f = path.join(d, "a.md");
     fs.writeFileSync(f, "Scope: PENDING\nPENDING\n[PENDING]\nThe PENDING rows were cleared.\n");
     expect(placeholderLines(f)).toEqual([1, 2, 3]);
+  });
+
+  it("flags a placeholder behind a list marker, table pipe, bold label or code span, not prose naming it", () => {
+    const file = path.join(repo(), "logs/notes.md");
+    fs.writeFileSync(
+      file,
+      [
+        "# Report",
+        "`PENDING`",
+        "**Root cause:** PENDING",
+        "| Task 3 | PENDING |",
+        "- PENDING",
+        "2. [PENDING].",
+        "Status was PENDING before the rerun.",
+        "`PENDING` → `COMPLETE` is the next transition.",
+        "| PENDING rows | 3 |",
+        "Initially set to `PENDING`.",
+        "DONE — Gap 1: finish now refuses a header left at `Strategy: PENDING`.",
+        "- TASK 2: the stub's Scope line reads `Scope: PENDING`.",
+        "The check now flags a line left at `Scope: PENDING`.",
+        "```text",
+        "PENDING",
+        "```",
+        "<!-- PENDING -->",
+      ].join("\n"),
+    );
+    expect(placeholderLines(file)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it.each([
+    "Root cause: PENDING",
+    "**Root cause:** PENDING",
+    "`Strategy: PENDING`",
+    "Strategy: `PENDING`.",
+    "| Scope: PENDING |",
+  ])("flags the short label left at PENDING in %s", (line) => {
+    const file = path.join(repo(), "logs/notes.md");
+    fs.writeFileSync(file, `# Report\n${line}\n`);
+    expect(placeholderLines(file)).toEqual([2]);
   });
 });
 
@@ -2214,7 +2253,11 @@ describe("bkit steps finish", () => {
 
   it("records the header's Strategy on the row", async () => {
     const cwd = repo();
-    write(cwd, "logs/rem.md", "Verdict: PASS\nStrategy: PIVOT\n<!-- verdict:end -->\n");
+    write(
+      cwd,
+      "logs/rem.md",
+      "Verdict: PASS\nStrategy: PIVOT\n<!-- verdict:end -->\n\n## Remediation Log\n\nDONE — Step 1: retry — fixed (src/a.ts)\n",
+    );
     const r = await run(cwd, [
       "steps",
       "finish",
@@ -2411,7 +2454,11 @@ describe("bkit steps finish --post", () => {
     write(
       cwd,
       `${LOG}/verify-1.md`,
-      "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: none\nLoosened: none\n<!-- verdict:end -->\n",
+      [
+        "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: none\nLoosened: none\n<!-- verdict:end -->\n",
+        "## Scope\n\nGroup 1\n\n## Groups Verified\n\nNone\n\n## Integration Gaps\n\nNone\n",
+        "## Previously Attempted\n\nNone\n\n## Notes\n\nEvery task landed.\n\n## Identified Gaps Log\n\nNone\n",
+      ].join("\n"),
     );
     return cwd;
   }
@@ -2852,17 +2899,17 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(
       cwd,
       "logs/execute-1-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 1: added\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: added\n",
     );
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(
       cwd,
       "logs/build-plan-tests-1-log.md",
-      "# Tests\n\nWROTE — TASK 1: src/a.test.ts adds a row\n",
+      "# Tests\n\n## Test Log\n\nWROTE — TASK 1: src/a.test.ts adds a row\n",
     );
     return cwd;
   }
@@ -3221,7 +3268,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(
       cwd,
       "logs/build-plan-tests-2-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nWROTE — TASK 2: src/a.test.ts counts rows\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nWROTE — TASK 2: src/a.test.ts counts rows\n",
     );
     git(cwd, "add", "-A");
     git(cwd, "commit", "-qm", "plan");
@@ -3867,7 +3914,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(
       cwd,
       "logs/build-plan-tests-2-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\nWROTE — TASK 2: src/a.test.ts counts rows\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Tests\n\n## Test Log\n\nWROTE — TASK 2: src/a.test.ts counts rows\n",
     );
     const finish = () => {
       write(cwd, TEST.file, after);
@@ -4494,6 +4541,18 @@ describe("bkit steps finish", () => {
     "--artifact=logs/verify-1.md",
     "--commit=none",
   ];
+  const VERIFY_SECTIONS = [
+    "## Scope",
+    "Group 1",
+    "## Groups Verified",
+    "None",
+    "## Integration Gaps",
+    "None",
+    "## Previously Attempted",
+    "None",
+    "## Notes",
+    "Checked each task against the group diff.",
+  ];
   const verifyReport = (fixable: string, failures: number, gaps: string[]) =>
     [
       "Verdict: FAIL",
@@ -4502,8 +4561,25 @@ describe("bkit steps finish", () => {
       "Tasks: none",
       "Loosened: none",
       "<!-- verdict:end -->",
+      ...VERIFY_SECTIONS,
       "## Identified Gaps Log",
       ...gaps,
+      "",
+    ].join("\n");
+  const reviewReport = (failures: number, critical: string[]) =>
+    [
+      `Verdict: ${failures ? "CONCERNS" : "PASS"}`,
+      `Failures: ${failures}`,
+      "Redesign: false",
+      "<!-- verdict:end -->",
+      "## CRITICAL",
+      ...critical,
+      "## OPTIONAL",
+      "None",
+      "## OUT OF SCOPE",
+      "None",
+      "## SUGGESTED SCOPE EXPANSION",
+      "None",
       "",
     ].join("\n");
 
@@ -4707,6 +4783,246 @@ describe("bkit steps finish", () => {
     expect(r.code).toBe(0);
     expect(r.json.problem).toBeUndefined();
   });
+
+  it.each([
+    ["numbered", ["1. The first problem.", "2) The second problem."]],
+    ["plus", ["+ The first problem.", "+ The second problem."]],
+  ])("counts %s items under ## CRITICAL", async (_, critical) => {
+    const cwd = repo();
+    write(cwd, "logs/review.md", reviewReport(2, critical));
+    const r = await run(cwd, REVIEW);
+    expect(r.code).toBe(0);
+    expect(r.json.failures).toBe(2);
+  });
+
+  it("refuses a line under ## CRITICAL that is no item, naming the line, instead of reading zero", async () => {
+    const cwd = repo();
+    const heading = "### C1 — The plan drops the migration task.";
+    const report = reviewReport(0, [heading, "Task 4 removes the column before the backfill."]);
+    write(cwd, "logs/review.md", report);
+    const r = await run(cwd, REVIEW);
+    expect(r.code).toBe(6);
+    expect(r.json.reask).toEqual({ agent: "bkit-plan-review-1", artifact: "logs/review.md" });
+    expect(r.json.problem).toContain(`line ${report.split("\n").indexOf(heading) + 1}`);
+    expect(r.json.problem).toContain(heading);
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it.each([
+    ["a trailing period", "— Fixable: true."],
+    ["a bold label", "— **Fixable:** true"],
+    ["a code span", "— `Fixable: true`"],
+  ])("counts a verify gap line ending Fixable with %s", async (_, ending) => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/verify-1.md",
+      verifyReport("true", 2, [
+        `- Gap one at \`a.ts:1\` ${ending}`,
+        `- Gap two at \`b.ts:2\` ${ending}`,
+      ]),
+    );
+    const r = await run(cwd, VERIFY);
+    expect(r.code).toBe(0);
+    expect(r.json.failures).toBe(2);
+  });
+
+  it("refuses a verify gap line whose Fixable value it cannot read, naming the line", async () => {
+    const cwd = repo();
+    const odd = "- Gap two at `b.ts:2` — Fixable: maybe";
+    const report = verifyReport("false", 1, ["- Gap one at `a.ts:1` — Fixable: false", odd]);
+    write(cwd, "logs/verify-1.md", report);
+    const r = await run(cwd, VERIFY);
+    expect(r.code).toBe(6);
+    expect(r.json.reask).toEqual({ agent: "bkit-build-plan-verify", artifact: "logs/verify-1.md" });
+    expect(r.json.problem).toContain(`line ${report.split("\n").indexOf(odd) + 1}`);
+    expect(r.json.problem).toContain(odd);
+  });
+
+  it("reads a gap-count line that names Fixable values without counting it", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/verify-1.md",
+      verifyReport("true", 2, [
+        "Gaps: 2 (0 `Fixable: false`, 2 `Fixable: true`).",
+        "- Gap one at `a.ts:1` — Fixable: true",
+        "- Gap two at `b.ts:2` — Fixable: true",
+      ]),
+    );
+    const r = await run(cwd, VERIFY);
+    expect(r.code).toBe(0);
+    expect(r.json.failures).toBe(2);
+  });
+
+  it.each([
+    ["7 gaps: 6 `Fixable: true`, 1 `Fixable: false`.", "true", ["true", "true", "false"]],
+    ["4 gaps: 2 `Fixable: true`, 2 `Fixable: false`.", "true", ["true", "false"]],
+    ["2 gaps: 0 `Fixable: true`, 2 `Fixable: false`.", "false", ["false", "false"]],
+    ["6 gaps, all `Fixable: true`.", "true", ["true", "true"]],
+    ["2 gaps, both `Fixable: true`.", "true", ["true", "true"]],
+    ["Gap count: 1 (one root cause across TASK 6, TASK 7 and TASK 8)", "true", ["true"]],
+  ])("never counts the gap-count line %s, however it ends", async (count, fixable, values) => {
+    const cwd = repo();
+    const gaps = values.map((v, i) => `- TASK ${i + 1}: gap at \`a.ts:${i + 1}\` — Fixable: ${v}`);
+    write(cwd, "logs/verify-1.md", verifyReport(fixable, values.length, [count, ...gaps]));
+    const r = await run(cwd, VERIFY);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.failures).toBe(values.length);
+  });
+
+  it("counts a first gap line that carries no list marker", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/verify-1.md",
+      verifyReport("true", 2, [
+        "TASK 1: `a.ts:1` misses its check — Fixable: true",
+        "TASK 2: `b.ts:2` misses its check — Fixable: true",
+      ]),
+    );
+    const r = await run(cwd, VERIFY);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.failures).toBe(2);
+  });
+});
+
+describe("required sections in every agent's report", () => {
+  /** Each non-review agent whose prompt declares report sections, with its workflow and step. */
+  const AGENT_STEPS: Record<string, [string, string]> = {
+    "bkit-build-plan-current": ["build", "build-plan-current"],
+    "bkit-build-plan-gaps-remediate": ["build", "build-plan-gaps-remediate"],
+    "bkit-build-plan-tasks": ["build", "build-plan-tasks"],
+    "bkit-build-plan-tests": ["build", "build-plan-tests"],
+    "bkit-build-plan-verify": ["build", "build-plan-verify"],
+    "bkit-debug-failure-diagnose": ["debug", "debug-failure-diagnose"],
+    "bkit-debug-failure-remediate": ["debug", "debug-failure-remediate"],
+    "bkit-debug-failure-reproduce": ["debug", "debug-failure-reproduce"],
+    "bkit-debug-failure-soak": ["debug", "debug-failure-soak"],
+    "bkit-design-organise": ["design", "design-organise"],
+    "bkit-design-spike": ["design", "design-spike"],
+    "bkit-ship-conflict-resolve": ["ship", "ship-conflict-resolve"],
+    "bkit-ship-deferred-sweep": ["ship", "ship-deferred-sweep"],
+  };
+  const finishArgs = (agent: string, ...extra: string[]) => [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    `--workflow=${AGENT_STEPS[agent]![0]}`,
+    `--step=${AGENT_STEPS[agent]![1]}`,
+    "--attempt=1",
+    `--agent=${agent}`,
+    "--artifact=logs/report.md",
+    "--commit=none",
+    ...extra,
+  ];
+  /** A header the prompt's declared fields accept: the given value, else its first listed value, 0 or none. */
+  const header = (agent: string, values: Record<string, string> = {}) =>
+    [
+      "Verdict: PASS",
+      ...promptHeader(agent).fields.map(
+        (f) => `${f.name}: ${values[f.name] ?? f.values?.[0] ?? (f.integer ? "0" : "none")}`,
+      ),
+      "<!-- verdict:end -->",
+      "",
+    ].join("\n");
+  /** Every declared section filled: `None` where the prompt allows it, else the given or a plain line. */
+  const body = (agent: string, filled: Record<string, string> = {}) =>
+    promptHeader(agent)
+      .sections.map(({ heading, allowNone }) =>
+        [
+          heading,
+          "",
+          filled[heading] ?? (allowNone ? "None" : "Checked the supplied inputs against the code."),
+          "",
+        ].join("\n"),
+      )
+      .join("\n");
+
+  it("names every non-review prompt that declares report sections", () => {
+    const reviewers = new Set<string>(REVIEW_REPORTS.map((r) => r.agent));
+    const prompts = path.join(REPO_ROOT, ".bkit/core/prompts");
+    const sectioned = fs
+      .readdirSync(prompts)
+      .filter((f) => /^Verdict: /m.test(fs.readFileSync(path.join(prompts, f), "utf-8")))
+      .map((f) => f.replace(/\.md$/, ""))
+      .filter((agent) => promptHeader(agent).sections.length > 0);
+    expect(sectioned.filter((agent) => !reviewers.has(agent)).sort()).toEqual(
+      Object.keys(AGENT_STEPS).sort(),
+    );
+  });
+
+  it.each(Object.keys(AGENT_STEPS))("re-asks %s for a header-only report", async (agent) => {
+    const cwd = repo();
+    write(cwd, "logs/report.md", header(agent, { Fixable: "false" }));
+    const r = await run(cwd, finishArgs(agent));
+    expect(r.code).toBe(6);
+    expect(r.json.reask).toEqual({ agent, artifact: "logs/report.md" });
+    expect(r.json.problem).toContain(
+      `missing section(s) ${promptHeader(agent)
+        .sections.map((s) => s.heading)
+        .join(", ")}`,
+    );
+    expect(r.json.problem).not.toContain("incomplete");
+    expect(fs.existsSync(path.join(cwd, "logs/status.jsonl"))).toBe(false);
+  });
+
+  it("names a missing heading apart from one left without content", async () => {
+    const agent = "bkit-build-plan-verify";
+    const cwd = repo();
+    const filled = body(agent, { "## Notes": "None" }).replace("## Integration Gaps\n\nNone\n", "");
+    write(cwd, "logs/report.md", header(agent, { Fixable: "false" }) + filled);
+    const r = await run(cwd, finishArgs(agent));
+    expect(r.code).toBe(6);
+    expect(r.json.problem).toContain("missing section(s) ## Integration Gaps");
+    expect(r.json.problem).toContain("incomplete section(s) ## Notes");
+  });
+
+  it("refuses None in a verify section whose prompt asks for content", async () => {
+    const agent = "bkit-build-plan-verify";
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/report.md",
+      header(agent, { Fixable: "false" }) + body(agent, { "## Notes": "None" }),
+    );
+    const r = await run(cwd, finishArgs(agent));
+    expect(r.code).toBe(6);
+    expect(r.json.problem).toContain("incomplete section(s) ## Notes");
+  });
+
+  it.each([
+    ["bkit-build-plan-verify", { "## Notes": "`PENDING`" }],
+    ["bkit-debug-failure-diagnose", { "## Root Cause": "**Root cause:** PENDING" }],
+    ["bkit-ship-deferred-sweep", { "## Planned vs Delivered": "| Task 3 | PENDING |" }],
+    ["bkit-build-plan-current", { "## Affected Tasks": "- PENDING" }],
+  ])("re-asks %s for a placeholder left in a section", async (agent, filled) => {
+    const cwd = repo();
+    const report = header(agent, { Fixable: "false" }) + body(agent, filled);
+    write(cwd, "logs/report.md", report);
+    const r = await run(cwd, finishArgs(agent));
+    const line = report.split("\n").indexOf(Object.values(filled)[0]!) + 1;
+    expect(r.code).toBe(6);
+    expect(r.json.reask).toEqual({ agent, artifact: "logs/report.md" });
+    expect(r.json.problem).toContain(`PENDING left on line(s) ${line}`);
+  });
+
+  it.each([
+    ["bkit-build-plan-verify", { "## Scope": "Group 1" }, []],
+    [
+      "bkit-debug-failure-diagnose",
+      { "## Verification Commands": "```bash\npnpm test\n```" },
+      ["--strategy=STANDARD"],
+    ],
+    ["bkit-ship-deferred-sweep", {}, []],
+    ["bkit-build-plan-current", {}, []],
+  ])("finishes a filled %s report", async (agent, filled, extra) => {
+    const cwd = repo();
+    write(cwd, "logs/report.md", header(agent, { Fixable: "false" }) + body(agent, filled));
+    const r = await run(cwd, finishArgs(agent, ...extra));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.row).toMatchObject({ verdict: "PASS", attempt: 1 });
+  });
 });
 
 describe("generateFailure", () => {
@@ -4790,12 +5106,12 @@ describe("bkit steps finish — a build code step makes the generated output cur
     write(
       cwd,
       "logs/execute-1-log.md",
-      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\nDONE — TASK 1: added\n",
+      "Verdict: PASS\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nDONE — TASK 1: added\n",
     );
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n",
+      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(cwd, "source.txt", "v2\n");
     fs.mkdirSync(path.join(cwd, ".git/hooks"), { recursive: true });
@@ -4857,7 +5173,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     write(
       cwd,
       "logs/execute-1-log.md",
-      `Verdict: ${verdict}\n\n<!-- verdict:end -->\n\n# Build Plan\n\nBLOCKED — bkit:generate: generate-boom\n`,
+      `Verdict: ${verdict}\n\n<!-- verdict:end -->\n\n# Build Plan\n\n## Execution Log\n\nBLOCKED — bkit:generate: generate-boom\n`,
     );
   const frictionRows = (cwd: string) => {
     const p = path.join(cwd, ".bkit/friction.jsonl");

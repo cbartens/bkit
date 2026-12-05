@@ -24,7 +24,7 @@ import { activeRunStart, savedPointLimit } from "./counters.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
 import { skipProblem } from "./open-decision.js";
-import { mergeFindings, parseFindings, reportSection, unfencedLines } from "./challenge.js";
+import { mergeFindings, parseFindings, reportSection } from "./challenge.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { buildComment } from "./issues.js";
 import { EXIT_FOREIGN_PATH, activeRecord, ownPathCommit, ownSet, } from "./ledgers.js";
@@ -227,7 +227,12 @@ export function promptHeader(agent) {
 }
 /** Allowed verdicts from a prompt's own `Verdict: A | B | C [note]` output line. */
 export const promptVerdicts = (agent) => promptHeader(agent).verdicts;
-const PLACEHOLDER = /^(?:\[?PENDING\]?|.*:\s*\[?PENDING\]?\.?)$/;
+/**
+ * A stub placeholder once emphasis, brackets and a final period are stripped: a bare `PENDING`,
+ * or a label of at most four words directly before it, each part optionally in a code span.
+ * A code span that opens mid-sentence is a quote, not a placeholder.
+ */
+const PLACEHOLDER = /^(?:`?[A-Za-z][\w/-]*(?: [\w/-]+){0,3}:`?\s*)?`?PENDING`?$/;
 /**
  * Read an artifact's header — every line above `<!-- verdict:end -->` — as
  * `Key: value` fields. `require` names fields that must be present; `declared`
@@ -295,8 +300,11 @@ export function readHeader(file, allowed, require = [], declared = []) {
 /** The content after an ordinary Markdown list marker and optional task checkbox. */
 const listContent = (line) => line.trim().replace(/^(?:[-+*]|\d+[.)])(?:\s+|$)(?:\[[ xX]\](?:\s+|$))?/, "");
 const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
-/** Read section evidence outside comments and fences, leaving quoted inline examples intact. */
-function reviewSectionText(report) {
+/**
+ * Read section evidence outside comments, leaving quoted inline examples intact. Fenced
+ * lines read as blank, or as written when `keepFenced`; the line count never changes.
+ */
+function reviewSectionText(report, keepFenced = false) {
     let fence = null;
     let openComment = false;
     const lines = report.split(/\r?\n/).map((line) => {
@@ -311,7 +319,7 @@ function reviewSectionText(report) {
             const previous = fence;
             fence = nextFence(line, fence);
             if (previous !== null || fence !== null)
-                return "";
+                return keepFenced ? line : "";
         }
         return line.replace(REVIEW_SPAN_OR_COMMENT, (token) => {
             if (!token.startsWith("<!--"))
@@ -322,15 +330,56 @@ function reviewSectionText(report) {
     });
     return { text: lines.join("\n"), openComment };
 }
-function pendingLineNumbers(text, reviewer) {
-    return text
-        .split("\n")
-        .flatMap((line, i) => PLACEHOLDER.test(reviewer ? listContent(line) : line.trim()) ? [i + 1] : []);
+/** A line's text without emphasis, brackets and a final period; code-span backticks stay. */
+const plainText = (text) => text
+    .replace(/[*_[\]]/g, "")
+    .trim()
+    .replace(/\.$/, "")
+    .trim();
+/** A line, after its list marker, that is a placeholder in whole or in one table cell. */
+const isPlaceholder = (line) => {
+    const content = listContent(line);
+    const cells = content.startsWith("|") ? content.split("|") : [content];
+    return cells.some((cell) => PLACEHOLDER.test(plainText(cell)));
+};
+function pendingLineNumbers(text) {
+    return text.split("\n").flatMap((line, i) => (isPlaceholder(line) ? [i + 1] : []));
 }
-/** Find draft markers in the text used to validate this kind of artifact. */
-export function placeholderLines(file, reviewer = false) {
-    const report = fs.readFileSync(file, "utf-8");
-    return pendingLineNumbers(reviewer ? reviewSectionText(report).text : report, reviewer);
+/** Lines left as a stub placeholder, read outside comments and code fences. */
+export function placeholderLines(file) {
+    return pendingLineNumbers(reviewSectionText(fs.readFileSync(file, "utf-8")).text);
+}
+const FENCE_LINE = /^\s*(?:`{3,}|~{3,})/;
+/**
+ * Why a report's body is unfinished: an HTML comment left open, a placeholder left, or a
+ * section its prompt declares missing, left at the template text or without evidence (`None`
+ * counts only where the prompt allows it). A fenced block counts as evidence when `fencedEvidence`.
+ * Undefined when the body is complete.
+ */
+function unfinishedBody(report, sections, fencedEvidence) {
+    const { text, openComment } = reviewSectionText(report);
+    if (openComment)
+        return "unfinished HTML comment at end of report";
+    const pending = pendingLineNumbers(text);
+    if (pending.length)
+        return `PENDING left on line(s) ${pending.join(", ")}`;
+    const evidenceText = fencedEvidence ? reviewSectionText(report, true).text : text;
+    const present = sections.filter(({ heading }) => reportSection(evidenceText, heading).line > 0);
+    const missing = sections.filter((s) => !present.includes(s)).map((s) => s.heading);
+    const incomplete = present.filter(({ heading, allowNone, placeholder }) => {
+        const body = reportSection(evidenceText, heading).body;
+        const evidence = body
+            .split("\n")
+            .filter((line) => !FENCE_LINE.test(line))
+            .map(listContent);
+        return (body.trim() === placeholder ||
+            !evidence.some((line) => line !== "" && (allowNone || !/^None\.?$/.test(line))));
+    });
+    const problems = [
+        missing.length ? `missing section(s) ${missing.join(", ")}` : "",
+        incomplete.length ? `incomplete section(s) ${incomplete.map((s) => s.heading).join(", ")}` : "",
+    ].filter(Boolean);
+    return problems.length ? problems.join("; ") : undefined;
 }
 const ALLOWED_FLAGS = [
     {
@@ -796,7 +845,7 @@ function gateChecks(cwd, o) {
         add(`artifact ${a}`, problem, "present and non-empty");
         if (problem || i >= o.artifacts.length)
             continue;
-        const left = placeholderLines(path.resolve(cwd, a), REVIEW_AGENTS.has(o.agents?.[i] ?? ""));
+        const left = placeholderLines(path.resolve(cwd, a));
         add(`placeholders ${a}`, left.length ? `PENDING left on line(s) ${left.join(", ")}` : undefined, "none left");
     }
     let headerVerdict;
@@ -1075,11 +1124,48 @@ function continueCheck(cwd, decisionFile) {
         ? { check, ok: true, detail: `${decisionFile} passes decisions skip` }
         : { check, ok: false, detail: `${decisionFile}: ${problem}` };
 }
-/** Gap lines of a verify report: those outside code fences ending `Fixable: true` or `Fixable: false`. */
-const fixableLines = (text) => unfencedLines(reportSection(text, "## Identified Gaps Log").body).flatMap((l) => {
-    const m = /Fixable:\s*(true|false)\s*$/.exec(l.trim());
-    return m ? [m[1] === "true"] : [];
-});
+/** The non-blank lines of a report section, read outside comments and code fences. */
+function sectionLines(report, heading) {
+    const section = reportSection(reviewSectionText(report).text, heading);
+    return section.body
+        .split("\n")
+        .map((text, i) => ({ line: section.line + i, text }))
+        .filter((l) => l.text.trim() !== "");
+}
+/** A list item: a `-`, `*` or `+` marker, or a number with `.` or `)`. */
+const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s/;
+/** `None` alone, or as the only text of a list item. */
+const NONE_LINE = /^(?:(?:[-*+]|\d+[.)])\s+)?None\.?\s*$/;
+/** A gap line's ending once emphasis and code-span backticks are dropped. */
+const FIXABLE_END = /Fixable:\s*(true|false)\.?$/;
+/** A line naming the `Fixable` field, emphasis or a code span allowed before its colon. */
+const FIXABLE_FIELD = /\bFixable[*`]*:/;
+/** The top-level items under `heading`, or the first top-level line that is neither an item nor `None`. */
+function countedItems(report, heading) {
+    const lines = sectionLines(report, heading).filter((l) => !/^\s/.test(l.text) && !NONE_LINE.test(l.text));
+    return { items: lines.length, odd: lines.find((l) => !LIST_ITEM.test(l.text)) };
+}
+/** The gap-count line the prompt allows first: a number then `gap(s)`, or `Gap(s):` / `Gap count:` then a number. */
+const GAP_COUNT_LINE = /^(?:\d+ (?:[\w-]+ ){0,3}gaps?\b|gaps?(?: count)?:\s*\d)/i;
+/**
+ * The gap lines under a verify report's gaps log, each as its `Fixable` value, or the first
+ * line naming `Fixable` whose value cannot be read. A first line shaped as the gap-count line
+ * is never counted, however it ends.
+ */
+function fixableLines(report, heading) {
+    const values = [];
+    for (const [i, l] of sectionLines(report, heading).entries()) {
+        const text = l.text.replace(/[*`]/g, "").trim();
+        if (i === 0 && GAP_COUNT_LINE.test(text))
+            continue;
+        const m = FIXABLE_END.exec(text);
+        if (m)
+            values.push(m[1] === "true");
+        else if (FIXABLE_FIELD.test(l.text))
+            return { values, odd: l };
+    }
+    return { values };
+}
 /**
  * What a report's body says against its header: each declared count equals the lines it
  * counts, verify's `Fixable` agrees with its gap lines, and a challenge verdict fits its
@@ -1094,10 +1180,15 @@ function bodyProblem(ctx, agent, artifact, declared, header, verdict) {
         const value = Number(header[d.name]);
         let counted;
         if (d.count.rule === "items") {
-            counted = unfencedLines(reportSection(text, d.count.heading).body).filter((l) => /^[-*]\s/.test(l) && !/^[-*]\s+None\.?\s*$/.test(l)).length;
+            const { items, odd } = countedItems(text, d.count.heading);
+            if (odd)
+                return `${at}: line ${odd.line} under ${d.count.heading} is not a top-level list item or None, so ${d.name} cannot be counted: "${odd.text.trim()}"`;
+            counted = items;
         }
         else if (d.count.rule === "fixable-lines") {
-            const lines = fixableLines(text);
+            const { values: lines, odd } = fixableLines(text, d.count.heading);
+            if (odd)
+                return `${at}: line ${odd.line} under ${d.count.heading} names Fixable but does not end "Fixable: true" or "Fixable: false", so ${d.name} cannot be counted: "${odd.text.trim()}"`;
             counted = lines.length;
             if (header.Fixable !== undefined && (header.Fixable === "true") !== lines.includes(true))
                 return `${at}: Fixable is ${header.Fixable} but ${lines.includes(true) ? "a" : "no"} gap line under ${d.count.heading} ends Fixable: true`;
@@ -1117,7 +1208,7 @@ function bodyProblem(ctx, agent, artifact, declared, header, verdict) {
                 return `${at}: CONCERNS allows HIGH or lower, got ${counted} CRITICAL task block(s)`;
         }
         if (counted !== value)
-            return `${at}: ${d.name} is ${value} but ${d.count.heading} counted ${counted}${d.count.rule === "items" ? ' (the rule: top-level "- " lines outside code fences, not "- None")' : ""}`;
+            return `${at}: ${d.name} is ${value} but ${d.count.heading} counted ${counted}${d.count.rule === "items" ? ' (the rule: top-level "-", "*", "+" or numbered items outside code fences and comments, not "None")' : ""}`;
     }
     return undefined;
 }
@@ -1369,26 +1460,15 @@ async function finish(ctx) {
                 ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
                 return read.code;
             }
-            if (REVIEW_AGENTS.has(agent)) {
-                const { text, openComment } = reviewSectionText(fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]), "utf-8"));
-                const pending = pendingLineNumbers(text, true);
-                const incomplete = header.sections.filter(({ heading, allowNone, placeholder }) => {
-                    const body = reportSection(text, heading).body;
-                    const evidence = body.split("\n").map(listContent);
-                    return (body.trim() === placeholder ||
-                        !evidence.some((line) => line !== "" && (allowNone || !/^None\.?$/.test(line))));
-                });
-                if (openComment || pending.length || incomplete.length) {
-                    const reason = openComment
-                        ? "unfinished HTML comment at end of report"
-                        : pending.length
-                            ? `PENDING left on line(s) ${pending.join(", ")}`
-                            : `incomplete section(s) ${incomplete.map((s) => s.heading).join(", ")}`;
-                    const problem = `${artifacts[i]}: ${reason}`;
-                    ctx.log(problem);
-                    ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
-                    return EXIT_INVALID;
-                }
+            // A review section is evidence only outside code fences; other reports may answer in one.
+            const reason = header.sections.length > 0
+                ? unfinishedBody(fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]), "utf-8"), header.sections, !REVIEW_AGENTS.has(agent))
+                : undefined;
+            if (reason !== undefined) {
+                const problem = `${artifacts[i]}: ${reason}`;
+                ctx.log(problem);
+                ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+                return EXIT_INVALID;
             }
             const wrong = bodyProblem(ctx, agent, artifacts[i], header.fields, read.fields, read.verdict);
             if (wrong !== undefined) {
@@ -1514,7 +1594,6 @@ async function finish(ctx) {
         step,
         artifacts,
         derivedArtifacts,
-        agents,
         verdictRequired: false,
         allowed,
         placeholders: [],
@@ -1924,7 +2003,6 @@ async function finish(ctx) {
         attempt,
         artifacts,
         derivedArtifacts,
-        agents,
         verdictRequired: false,
         allowed,
         placeholders: [],
