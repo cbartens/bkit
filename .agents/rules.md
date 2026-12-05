@@ -218,8 +218,10 @@ Goals break ties: when two options both satisfy the rules, pick the one that ser
 - **Quality code out:** bkit exists so that agents ship production-grade code in a consumer's repo. Judge every workflow, prompt and engine change by the code it makes agents produce.
 - **Runs finish unattended:** A run asks the owner only for decisions that need a human. Every other stop, question or hand repair is a defect.
 - **Fewer tokens:** Every line an agent reads is sent again on each later request. Prefer the change that puts fewer lines in front of an agent.
+- **Build on the host:** bkit carries one set of agent-run best practices (workflows, prompts, guards) across hosts. Where a host has the feature (subagents, skills, hooks, permissions, sessions), use it. Write bkit code only for what no host provides.
 - **Engine over agents:** Anything with one right answer (counting, routing, resume points, ledger rows, gate checks) belongs in a `bkit <noun> <verb>` command. A model turn is for writing code or for a call that needs judgement (design, review, diagnosis).
 - **Checks over instructions:** Enforce a requirement that matters with a gate that fails, not with a sentence asking the agent to comply.
+- **Agents mean well:** bkit assumes agents follow instructions and try to do the right thing. Build guards and gates for honest mistakes (a misread step, a skipped check, a wrong default), not for an agent trying to get around them. Untrusted input stays in scope: an injected instruction misleads an honest agent.
 - **One home per fact:** Keep each kind of fact in one plain file, ledger or tracker comment, and point to it from everywhere else instead of copying it.
 - **Nothing is fixed:** No rule, workflow step, prompt, gate or doc is beyond question, these goals included. When changing one would serve a goal better, propose the change with evidence, and follow the current text until the owner approves.
 
