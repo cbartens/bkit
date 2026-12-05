@@ -542,7 +542,8 @@ function readable(file: string): { ok: true; buf: Buffer } | { ok: false; proble
   }
 }
 
-function replaceFile(file: string, tmp: string, content: Buffer): string | undefined {
+/** Replace `file` with `content` through `tmp` and a rename; returns the failure message, else undefined. */
+export function replaceFile(file: string, tmp: string, content: Buffer): string | undefined {
   try {
     fs.writeFileSync(tmp, content);
     fs.renameSync(tmp, file);

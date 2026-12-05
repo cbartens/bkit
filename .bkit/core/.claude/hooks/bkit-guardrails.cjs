@@ -3,7 +3,7 @@
 //
 // Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`: bkit
 // generates the same shell parser and `classifyShell` tiers into all of them at install.
-// Wired from `.claude/settings.json` → PreToolUse, matcher `Bash`.
+// Wired from `.claude/settings.json` → PreToolUse, matcher `Bash|Read`.
 //
 // SCOPE — the shell checks a command-PREFIX permission table cannot express:
 //
@@ -16,10 +16,13 @@
 //   3. SHELL-AS-EDIT-CHANNEL. `sed -i` and redirection into a source file bypass every
 //      pre-edit gate (GateGuard only sees Edit/Write/MultiEdit). Detection parses the
 //      target path.
+//   4. READ TOOL. A `Read` of a private-key file is denied every time, one of an env or
+//      secrets file once.
 //
-// VERDICTS — prints `permissionDecision: "deny"` for deny-tier commands,
-// `permissionDecision: "ask"` for ask-tier and secret-read commands, and
-// `additionalContext` for URL-host and shell-edit advisories, then exits 0.
+// VERDICTS — prints `permissionDecision: "deny"` for deny-tier commands and for the first
+// call of a refuse-once command (its identical retry in the same session prints nothing),
+// `permissionDecision: "ask"` for the production tier, and `additionalContext` for
+// shell-edit advisories, then exits 0.
 //
 // CONTRACT — do not regress:
 //   - FAIL OPEN: one top-level catch swallows runtime payload errors and exits 0.
@@ -39,6 +42,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 // {{BKIT_PART guardrails-advice.js}}
 
@@ -54,19 +58,42 @@ const path = require("node:path");
 
 // {{BKIT_PART guardrails-tiers.js}}
 
+// {{BKIT_PART guardrails-read.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
 if (typeof lexShell !== "function") {
   throw new Error("bkit: unrendered hook template");
 }
 
 const SHELL_TOOL_NAMES = new Set(["Bash", "bash"]);
 
+/** A `Read` of a private-key file is denied every time, an env file once; else `null`. */
+function decideRead(payload) {
+  const input = payload.tool_input || {};
+  const v = classifyRead(input.file_path);
+  if (!v) return null;
+  const read = readVerdict(v, "claude", {
+    hookCtx: hookContext(payload),
+    session: payload.session_id,
+    agent: payload.agent_id,
+  });
+  if (!read.allow) return { verdict: "deny", reason: read.reason };
+  return read.reason ? { context: read.reason } : null;
+}
+
 /**
  * Entry point — pure. Returns `{ verdict: "deny" | "ask", reason }` for a command the
- * deny, ask or secret tier catches, `{ context }` when bkit has advice about this call,
- * or `null` when it does not.
+ * deny, ask or secret tier catches or a `Read` it refuses, `{ context }` when bkit has
+ * advice about this call, or `null` when it does not.
  */
 function bkitGuardrails(payload) {
   if (!payload || typeof payload !== "object") return null;
+  if (payload.tool_name === "Read") return decideRead(payload);
   if (!SHELL_TOOL_NAMES.has(payload.tool_name)) return null;
   const input = payload.tool_input || {};
   const cmd = shellCommandText(input.command);
@@ -74,7 +101,7 @@ function bkitGuardrails(payload) {
   const c = cmd.trim();
   if (!c) return null;
 
-  const ctx = hookContext(payload);
+  const ctx = withGuardContext(hookContext(payload));
   const v = classifyShell(c, "claude", ctx);
   if (!v) return null;
   const advice = composeAdvice(v, "claude", ADVICE_BUDGETS.claude, {
@@ -82,10 +109,32 @@ function bkitGuardrails(payload) {
     ctx,
     session: payload.session_id,
     agent: payload.agent_id,
+    reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.claude.unit),
   });
+  if (v.tier === "refuse-once") {
+    const held = holdOrRetry(
+      "guardrails",
+      dedupKey(payload.session_id, payload.agent_id),
+      JSON.stringify([ctx.cwd || "", c]),
+      advice.text,
+      {
+        host: "claude",
+        session: payload.session_id,
+        agent: payload.agent_id,
+        cwd: ctx.cwd,
+        fid: ctx.guard.fid,
+        rule: v.id,
+        command: c,
+      },
+      ctx.guard,
+    );
+    if (held.allow) return held.reason ? { context: held.reason } : null;
+    acknowledgeSelected(advice.selected);
+    return { verdict: "deny", reason: held.reason };
+  }
   acknowledgeSelected(advice.selected);
   if (v.tier === "deny") return { verdict: "deny", reason: advice.text };
-  if (v.tier === "ask" || v.tier === "secret") return { verdict: "ask", reason: advice.text };
+  if (v.tier === "ask") return { verdict: "ask", reason: advice.text };
   return { context: advice.text };
 }
 

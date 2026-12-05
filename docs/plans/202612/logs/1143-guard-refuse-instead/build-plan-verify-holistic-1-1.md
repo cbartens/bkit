@@ -1,0 +1,63 @@
+Verdict: CONCERNS
+Failures: 4
+Fixable: true
+Tasks: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+Loosened: none
+
+<!-- verdict:end -->
+
+# Plan Verification
+
+## Scope
+
+Holistic
+
+## Groups Verified
+
+10 of the plan's 10 groups verified (31 tasks: 1-31).
+
+## Integration Gaps
+
+0. The cross-group contracts hold in the tree:
+
+- Retry log: the hooks write `<git-common>/bkit-outbox/guard/retries.jsonl` from `rev-parse --path-format=absolute --git-common-dir` (`guardrails-context.js:22`, `guardrails-retry.js:70-71`); `bkit guard retries` reads the same file through `outboxRoot` (`commands/lib.ts:1193-1195`, `guard.ts:97-100`) and needs only the `at` and `rule` fields the hook writes.
+- Consumer rules: the migration writes plain command prefixes into `package.json` `bkit.guard.production` (`local-asks.ts:186-194`); the hook reads the same lists (`consumerGuardRules`, `guardrails-context.js:202-210`) and matches prefixes (`consumerPrefixHit`, `guardrails-tiers.js:921`); `readBkitConfig` validates the same shape (Task 12).
+- `bkit check` reads repo-local asks through `findLocalAsks` (Task 16 -> Task 18).
+- Permission files are generated from `SHELL_DENY_TABLE` / `SHELL_TIER_TABLE` hard rows only, and the retired-entry tables prune the v6.2.0 asks (Task 14), consistent with the tier rows the hooks use (Tasks 3-13).
+- Every guardrails driver splices `guardrails-context.js`, `guardrails-retry.js` and `antigravity-hook.js`, and every gateguard driver splices them for the edit tier.
+
+## Previously Attempted
+
+None for the holistic scope (this is attempt 1). Per-group history: Group 1 PASS at `build-plan-verify-1-3.md`; Group 2 PASS at `2-3` / `2-4` (Tasks 4, 5, 6); Group 3 PASS at `3-2` / `3-3`; Group 4 PASS at `4-2` (11, 12; 13 satisfied at `4-1`); Group 5 PASS at `5-3`; Group 6 FAIL at `6-1` / `6-2` (18 satisfied; gaps on 19, 20, 21, 22 went to the owner in `build-decision-1-6.md`); Group 7 PASS at `7-2` (29, 30, 31 closed the 21 / 19 / 20 fix-now gaps); Groups 8, 9 and 10 PASS at `8-1`, `9-1`, `10-1`.
+
+## Notes
+
+- Partial diff coverage: `tmp/bkit-diff-1143-guard-refuse-instead.md` shows only the 20 largest files at 500 lines each (34113 diff lines across 331 files). I judged from the tree: every hook part, driver splice list, `guard.ts`, `guardrails-retry.js`, the tier table and `classifyShell` (`guardrails-tiers.js:14-213`, `:940-1081`), the rules and doc lines named below. No source or test file changed after `01dd82e49` (`git diff --stat 01dd82e49 HEAD` with `docs/plans` excluded is empty); Groups 8-10 changed only plan and log files.
+- Decision records (`bkit decisions answers`): `build-decision-1-1.md` to `1-5.md` hold only `Verify` "Try again" answers. `build-decision-1-6.md` (owner, 2026-12-04, `assumed: false` on every item) accepts Q2-Q5 (TASK 21: Claude desktop `auto`, Antigravity quota, Cursor login, Codex hook trust) and Q9 (TASK 22 fixture clause); Q6-Q8 "Fix now" became Tasks 29-31. These accepted gaps are not re-raised, so TASK 21 and TASK 22 count as satisfied. The four new gaps are not covered by any record: Q7 named only § Pushes, § Other parallel agents and § Production merge, and Q8 only the `curl` / `wget` / `.env` advisory lines of `providers.md`.
+- TASK 4 and TASK 5 (`[ ]` in the plan, PASS at `2-3` / `2-4`): satisfied in the tree. `git grep -w` for `SHELL_ASK_TABLE`, `askRule`, `gitAskRule`, `shellAskRule`, `ocPendingHolds`, `OC_HOLD_MAX`, `OC_RETRY_SUFFIX`, `holdOnceKey`, `appendOpencodeAskEntries`, `claudePatternsForAskRule` and `leaseFlag` under `.bkit/core/` found none; the same pattern found the known hits `SHELL_TIER_TABLE` (6) and `adviseOnceDelivery` (3), and a second plain `grep -r` over `.bkit/core` and `dist` also found none. All five guardrails drivers splice `guardrails-context.js` and `guardrails-retry.js`.
+- TASK 19 and TASK 20 (`[ ]`): left off `Tasks:` for the gaps logged. Their other DONE WHEN clauses pass: `instructions.ts` printed nothing; the ceiling check printed `[bkit:text:ceiling] ok — prompts 79590, workflows 56689`; the `grep -i "ask tier"` over `providers.md` and `prompts.md` finds no text expecting an ask outside production; the three `utility-new-release` copies carry the same production-tier sentence; `docs/security.md:22` names the tiers and the owner-only retry log. The plan's 79598 / 56692 figures are stale: `scripts/gate/bkit-text-ceiling.json` holds 79590 / 56689, last changed in `c57eabda0` before this build, and is unchanged, so the clause's intent holds (the same reading as earlier rounds).
+- TASK 22 is satisfied for the current tree, but a fix to TASK 19 or TASK 20 changes `rules.md` (and its synced prompt copies), `providers.md` and `prompts.md`, so the fix round has to re-render the mirrors (`.agents/rules.md`, `.bkit/providers.md`, `.bkit/prompts.md`, the host agent copies) after it. `.bkit/providers.md` differs from its source only in the managed marker today.
+- Checks I ran this attempt (load average 1.14 before the first run):
+  - `vitest run` on `guardrails-tiers.test.ts`, `guardrails-tiers.integration.test.ts`, `guard.integration.test.ts`, `local-asks.test.ts`, `host-permissions.test.ts`, `shell-permissions.test.ts`, `journal.test.ts`, `settings.test.ts`, `repo.test.ts`, `instructions-sources.test.ts`, `instructions.test.ts`: `Test Files 11 passed (11)`, `Tests 316 passed (316)`.
+  - `vitest run` on `guardrails-parity.integration.test.ts` (tier matrix included), `gateguard-parity.integration.test.ts`, `guardrails-cursor.integration.test.ts` (T6 mirror tests included), `gateguard-dogfood.integration.test.ts`, `guardrails-antigravity.integration.test.ts`, `claude.integration.test.ts`, `opencode.integration.test.ts`, `write.test.ts`, `settings-ask-rules.test.ts`, `checks/after/index.test.ts`: `Test Files 10 passed (10)`, `Tests 944 passed (944)`.
+  - `vitest run` on `install/modules/index.integration.test.ts` and `commands/install/upgrade.integration.test.ts`: `Test Files 2 passed (2)`, `Tests 334 passed (334)`.
+  - `pnpm bkit:check:dist`: no output, exit 0. `pnpm bkit:graph:check`: `[graph] docs/capabilities.md matches a rebuild at f3a7e8d96.` and left no tracked change.
+  - Not run: `pnpm bkit:slop:delta`, `pnpm build`, and the live host checks (accepted).
+- Test-first audit: none was supplied for this holistic round, so step 8 had nothing to decide. Every earlier group audit was `Enforced: true` with 0 gaps; Tasks 23-28 are the takeovers those audits reported, verified PASS in Groups 8-10.
+- Mandatory tasks: every `Derived Test Matrix` row names a task, and the group rounds checked each against its `DONE WHEN`; the suites above cover the rows of Tasks 1-18 and 23-28. Error logging fits `docs/observability.md`: the guard writes no logs-only catch, a failed retry-log write surfaces as the `retry not logged` note, and `docs/observability.md:45` holds the `Guard retries` signal row. `Documentation Updates`: every row is done except the `prompts.md` Guardrails row and the parts of `providers.md` logged on TASK 20 and the `rules.md` bullet logged on TASK 19.
+- Observations, not logged as gaps:
+  - `docs/data-schema.md:64` lists the retry-line fields without `hold`, which `holdOrRetry` always writes (`"retried"` or `"store-error"`, `guardrails-retry.js:97-98`) and the plan's schema names. One word to add whenever the data-schema row is next touched.
+  - The roll-up writes friction rows with `scope: "bkit-repo"` (`guard.ts:82`), while the plan's Data Schema Changes say `universal`. `bkit-repo` matches the engine's other self-written friction rows (`journal.ts:163`, `:200`), and no reader branches on `scope` (`git grep` found only writers), so nothing behaves differently.
+  - `rollup.json` stores `{ lines }` rather than the plan's `{ offset, at }`; `docs/data-schema.md:65` describes the shipped shape. Group 5 accepted this.
+  - The OpenCode main-checkout plugin shadowing that `build-plan-verify-6-2.md` described still has no `docs/failures.jsonl` row (`grep -i shadow` finds only an unrelated `runs-fork-verification-shadow-timeout` row). I did not append one; the caller should decide whether to record it with `bkit ledgers append`.
+  - I wrote the gap lines with the Edit tool instead of `echo >>`, because they quote guarded command text, which the caller's command rules keep off a Bash command line.
+  - Process slip: `git show {base}:.bkit/core/.agents/rules.md --output=tmp/holistic-rules-base.md` printed the file and also wrote that scratch file, which was not created with the Write tool. I left it in place under `tmp/`.
+  - No host refused any call this run.
+
+## Identified Gaps Log
+
+Gap count: 4 (1 on TASK 19, 3 on TASK 20; all doc or rule wording that contradicts the code; no integration gap).
+TASK 19: § Destructive git in `.bkit/core/.agents/rules.md:105` (synced into `.agents/rules.md`, `.bkit/instructions.md` and 35 prompt sources with their host copies) says `git stash drop` and `git stash clear` "are refused once", but the guard hard-denies them on every call: row `git-stash-drop` is `tier: "lost-work"` with `always: true` (`.bkit/core/hooks/guardrails-tiers.js:86-95`), which `classifyShell` turns into a hard verdict (`:995-1002`). The plan's Edge Cases row ("`git stash drop` / `clear` always ... Refused"), its Breaking Changes row ("now hard denies on every call: ... `git stash drop` / `clear`") and success criterion 9 ("describe the tiers") say the same. An agent that trusts the bullet retries a command that can never run. Reword the bullet word-neutrally so stash drop / clear sit with the never-run commands, then re-check `instructions.ts`, sync, and keep `pnpm bkit:text:ceiling check` passing — Fixable: true
+TASK 20: `.bkit/core/.bkit/providers.md:289` (§ Guardrails, Secret files) says a command that prints or sends a private key's content is denied on every call "on Codex and OpenCode", and `:541` (§ Permissions / auto-approve, shell secrets row) describes key-file shell reads as refused once in the Cursor column ("refuses once any program naming ... a key file") and the Antigravity column ("same detection as Cursor ... refused once"), with no key-content deny in the Claude column. The code denies key-content exposure on every host: `privateKeyContentRead` runs in the shared `classifyShell` before any host branch and returns a hard `key-read` verdict (`.bkit/core/hooks/guardrails-tiers.js:967-974`), as TASK 6 set ("a private-key content read -> hard on every host") and its parity test `private-key shell reads are a hard deny on all five hosts` proves (passed this run). Correct both lines to the every-host hard deny — Fixable: true
+TASK 20: the `.bkit/core/.bkit/providers.md` § Hooks part table is stale for the parts this build rewired. Row `:336` lists `antigravity-hook.js` users as "Antigravity `gateguard`, `guardrails`, `readguard`, `rules`" and its function as `adviseOnce`, but all five guardrails and all five gateguard drivers now splice it for `adviseOnceDelivery` (`{{BKIT_PART antigravity-hook.js}}` in `.bkit/core/.claude/hooks/bkit-guardrails.cjs:65`, `.bkit/core/.codex/hooks/bkit-guardrails.cjs:59`, `.bkit/core/.cursor/hooks/bkit-guardrails.cjs:53`, `.bkit/core/.opencode/plugin/bkit-guardrails.js:50`, and each `bkit-gateguard`). Row `:338` attributes `usesFetch` and `curlWgetHostAllowed` to `guardrails-shell.js`, but this build moved them to `guardrails-tiers.js:801` and `:888` (they sat in `guardrails-shell.js:11` and `:519` at base `976b8071b`), and row `:340` does not name them. Rows `:341` and `:342` list only `guardrails` as users of `guardrails-context.js` and `guardrails-retry.js`, but all five gateguard drivers splice both for the edit tier (TASK 13). The TASK 20 UPDATE names this table — Fixable: true
+TASK 20: the Guardrails row of `.bkit/core/.bkit/prompts.md:450` (the TASK 20 UPDATE target) still says "Codex private-key content exposure" and "Codex private-key content exposure -> refusal", and "Shell edit and unlisted `curl` / `wget` (not on OpenCode) -> advisory naming the bypassed gate", and names `.bkit/core/hooks/guardrails-shell.js` as the enforcement file. The code hard-denies key-content exposure on every host (`guardrails-tiers.js:967-974`) and refuses an off-allowlist fetch once on every host, OpenCode included (`fetch`, `refuse-once`, `guardrails-tiers.js:1058` and `:1070-1077`; the OpenCode plugin also checks `webfetch` through `curlWgetHostAllowed` at `.bkit/core/.opencode/plugin/bkit-guardrails.js:74`). Only the shell-edit advisory is still advice and still skips OpenCode. TASK 31 fixed the same wording in `providers.md` only. Correct the row to the tiers the code has — Fixable: true

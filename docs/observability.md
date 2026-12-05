@@ -42,6 +42,7 @@ flowchart LR
 | Workflow steps, engine calls, corrections and CI handoff | Workflow commands | The feature's `status.jsonl` and close summary. |
 | Compliance, counters, outcomes and completeness | Grader and workflow close | `.bkit/stats.jsonl` and the project stats report. |
 | Tool failures and tracker reporting failures | Command journal and tracker adapter | `.bkit/friction.jsonl` and the bounded diagnostics described below. |
+| Guard retries | `bkit guard retries` over the guard hooks' retry log | `.bkit/friction.jsonl` rows keyed `guard-retry-{rule}`, `recurrenceCount` = retries counted. The commands stay in the private outbox. |
 | Status-hole sweep | Completeness check | The CI step log contains the sweep summary. |
 | Cloud router verdict | Cloud workflow's context job | Actions annotation and job summary. |
 | Promotion lag | CI scope check on a push to dev | Actions warning and summary naming the stale files. |

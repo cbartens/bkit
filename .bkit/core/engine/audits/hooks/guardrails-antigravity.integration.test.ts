@@ -93,11 +93,14 @@ describe("antigravity guardrails.cjs — secret-file reads (view_file + read_fil
         ).toBe("deny");
       });
 
-      it("hands env / secrets files to Antigravity's own approval prompt", () => {
+      it("refuses env / secrets files once, then lets the identical retry run", () => {
         for (const file of [".env", ".bkit/.env", ".env.local"]) {
-          const r = view(path.join(GENERATED, file), newConversation(), tool);
-          expect({ file, decision: r.decision }).toEqual({ file, decision: "ask" });
-          expect(r.reason).toContain("secrets");
+          const conversation = newConversation();
+          const first = view(path.join(GENERATED, file), conversation, tool);
+          expect({ file, decision: first.decision }).toEqual({ file, decision: "deny" });
+          expect(first.reason).toContain("secrets");
+          const retry = view(path.join(GENERATED, file), conversation, tool);
+          expect({ file, decision: retry.decision }).toEqual({ file, decision: "allow" });
         }
       });
 
@@ -121,19 +124,33 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
     expect(run("rm -rf /").reason).toContain("Blocked by bkit Antigravity guardrails");
   });
 
-  it("hands the ask tier to Antigravity's own approval prompt", () => {
-    const r = run("git reset --hard HEAD~1");
-    expect(r.decision).toBe("ask");
-    expect(r.reason).toContain("(git reset --hard)");
-    expect(r.reason).toContain("Git, CI & Merges");
-    expect(r.reason).toContain(".agents/rules.md");
-    expect(r.reason).not.toContain("PROHIBITED list");
+  it("denies the production tier every time, with the advice to use a host that can prompt", () => {
+    const conversation = newConversation();
+    for (const command of ["gh release delete v1.0.0", "gh pr merge 12 --squash"]) {
+      for (const attempt of [1, 2]) {
+        const r = run(command, conversation);
+        expect(r.decision, `${command} #${attempt}`).toBe("deny");
+        expect(r.reason).toContain("Blocked by bkit Antigravity guardrails");
+        expect(r.reason).toContain("direct Claude Code or Cursor chat");
+      }
+    }
   });
 
-  it("hands a shell read of a secret file to Antigravity's own approval prompt", () => {
+  it("refuses a recoverable git command once; the identical retry passes", () => {
+    const conversation = newConversation();
+    const first = run("git reset HEAD~1", conversation);
+    expect(first.decision).toBe("deny");
+    expect(first.reason).toContain("(git reset)");
+    expect(first.reason).toContain("Git, CI & Merges");
+    expect(first.reason).toContain("Repeat the same call to proceed.");
+    expect(run("git reset HEAD~1", conversation)).toEqual({ decision: "allow" });
+  });
+
+  it("refuses a shell read of a secret file once", () => {
     const r = run("cat .bkit/.env");
-    expect(r.decision).toBe("ask");
+    expect(r.decision).toBe("deny");
     expect(r.reason).toContain("reads .bkit/.env");
+    expect(r.reason).toContain("Repeat the same call to proceed.");
   });
 
   it("delivers an advisory tier by denying once; the identical retry passes", () => {
@@ -147,13 +164,13 @@ describe("antigravity guardrails.cjs — Antigravity contract", () => {
 
   it("preserves stronger shell decisions and compound advice", () => {
     // A stronger decision is never downgraded by edit context beside it.
-    const ask = run("git reset --hard HEAD~1 && sed -i s/a/b/ src/a.ts");
-    expect(ask.decision).toBe("ask");
-    expect(ask.reason).toContain("Git, CI & Merges");
-    expect(ask.reason).not.toContain("PROHIBITED list");
+    const hard = run("git reset --hard HEAD~1 && sed -i s/a/b/ src/a.ts");
+    expect(hard.decision).toBe("deny");
+    expect(hard.reason).toContain("git reset --hard");
+    expect(hard.reason).not.toContain("Repeat the same call to proceed.");
     expect(run("git push --force origin main; echo x > src/a.ts").decision).toBe("deny");
     const secret = run("cat .env > src/copy.ts");
-    expect(secret.decision).toBe("ask");
+    expect(secret.decision).toBe("deny");
     expect(secret.reason).toContain("secrets");
 
     // An allowed fetch cannot hide a following edit: both the notice and the edit

@@ -182,15 +182,33 @@
     "deny": [
       "Bash(git push --force)",
       "Bash(git push --force *)",
+      "Bash(git push --force=*)",
+      "Bash(git push * --force=*)",
+      "Bash(git push --force-with-lease)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git push --force-with-lease=*)",
+      "Bash(git push * --force-with-lease=*)",
+      "Bash(git push --force-if-includes)",
+      "Bash(git push --force-if-includes *)",
+      "Bash(git push --force-if-includes=*)",
+      "Bash(git push * --force-if-includes=*)",
       "Bash(git push -f)",
       "Bash(git push -f *)",
       "Bash(git push -f*)",
       "Bash(git push * --force)",
       "Bash(git push * --force *)",
+      "Bash(git push * --force-with-lease)",
+      "Bash(git push * --force-with-lease *)",
+      "Bash(git push * --force-if-includes)",
+      "Bash(git push * --force-if-includes *)",
       "Bash(git push * -f*)",
       "Bash(git push * +*)",
       "Bash(git -* push* --force)",
       "Bash(git -* push* --force *)",
+      "Bash(git -* push* --force-with-lease)",
+      "Bash(git -* push* --force-with-lease *)",
+      "Bash(git -* push* --force-if-includes)",
+      "Bash(git -* push* --force-if-includes *)",
       "Bash(git -* push* -f*)",
       "Bash(git -* push* +*)",
       "Bash(git push* -uf*)",
@@ -207,6 +225,20 @@
       "Bash(git -* push* -4f*)",
       "Bash(git push* -6f*)",
       "Bash(git -* push* -6f*)",
+      "Bash(git * --no-verify)",
+      "Bash(git * --no-verify *)",
+      "Bash(git commit -n*)",
+      "Bash(git commit * -n)",
+      "Bash(git commit * -n *)",
+      "Bash(sudo:*)",
+      "Bash(doas:*)",
+      "Bash(pnpm publish:*)",
+      "Bash(npm publish:*)",
+      "Bash(bun publish:*)",
+      "Bash(gh repo delete:*)",
+      "Bash(pnpm bkit:text:ceiling raise:*)",
+      "Bash(bkit manage end:*)",
+      "Bash(pnpm bkit manage end:*)",
       "Bash(rm -rf /*)",
       "Bash(rm -rf ~)",
       "Bash(rm -rf ~/*)",
@@ -226,61 +258,6 @@
       "Read(./**/*.p12)",
       "Read(./**/id_rsa)"
     ],
-    "ask": [
-      "Bash(git * --no-verify)",
-      "Bash(git * --no-verify *)",
-      "Bash(git commit -n*)",
-      "Bash(git commit * -n)",
-      "Bash(git commit * -n *)",
-      "Bash(git reset:*)",
-      "Bash(git reset *)",
-      "Bash(git -* reset)",
-      "Bash(git -* reset *)",
-      "Bash(git reset --hard:*)",
-      "Bash(git reset *--hard*)",
-      "Bash(git -* reset *--hard*)",
-      "Bash(git clean -fd:*)",
-      "Bash(git clean -fdx:*)",
-      "Bash(git clean -*f*)",
-      "Bash(git checkout -- .:*)",
-      "Bash(git checkout *.)",
-      "Bash(git checkout * . *)",
-      "Bash(git restore .:*)",
-      "Bash(git restore *.)",
-      "Bash(git restore * . *)",
-      "Bash(git stash:*)",
-      "Bash(git stash *)",
-      "Bash(git -* stash)",
-      "Bash(git -* stash *)",
-      "Bash(git stash drop:*)",
-      "Bash(git stash clear:*)",
-      "Bash(git push:*)",
-      "Bash(git push *)",
-      "Bash(git -* push)",
-      "Bash(git -* push *)",
-      "Bash(git rebase -i:*)",
-      "Bash(git rebase * -i)",
-      "Bash(git rebase * -i *)",
-      "Bash(git rebase *--interactive*)",
-      "Bash(git filter-branch:*)",
-      "Bash(sudo:*)",
-      "Bash(doas:*)",
-      "Bash(brew install:*)",
-      "Bash(pnpm publish:*)",
-      "Bash(npm publish:*)",
-      "Bash(bun publish:*)",
-      "Bash(gh repo delete:*)",
-      "Bash(gh pr close:*)",
-      "Bash(gh release delete:*)",
-      "Bash(*bkit*tests jump*)",
-      "Bash(*cli.js tests jump*)",
-      "Bash(*cli.ts tests jump*)",
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./**/.env)",
-      "Read(./**/.env.*)",
-      "Read(./.bkit/.env)"
-    ],
     "defaultMode": "acceptEdits"
   },
   "hooks": {
@@ -289,11 +266,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/bkit-preflight.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-preflight.sh"
           },
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-cloud-bootstrap.sh && bash .claude/hooks/bkit-cloud-bootstrap.sh || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-cloud-bootstrap.sh || exit 0; bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-cloud-bootstrap.sh"
           }
         ]
       }
@@ -304,16 +281,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-gateguard.cjs && node .claude/hooks/bkit-gateguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-gateguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-gateguard.cjs"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Read",
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-guardrails.cjs && node .claude/hooks/bkit-guardrails.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-guardrails.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-guardrails.cjs"
           }
         ]
       },
@@ -322,7 +299,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-readguard.cjs && node .claude/hooks/bkit-readguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs"
           }
         ]
       }
@@ -332,7 +309,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-readguard.cjs && node .claude/hooks/bkit-readguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs"
           }
         ]
       }

@@ -71,6 +71,10 @@ function parseEditTargets(input, cwd) {
 
 // {{BKIT_PART antigravity-hook.js}}
 
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
 // Pure: takes the already-parsed hook payload, returns Antigravity's `{ decision, reason }`
 // or null for no opinion. Never touches process.stdin / process.stdout — the driver below
 // owns both.
@@ -82,6 +86,10 @@ function bkitGateguard(payload) {
   const input = p.tool_input || {};
   const cwd = typeof p.cwd === "string" ? p.cwd : "";
   const sessionId = dedupKey(p.session_id, p.agent_id);
+  for (const t of parseEditTargets(input, cwd)) {
+    const gate = editTierGate(t.file, p.session_id, p.agent_id, cwd || undefined, "antigravity");
+    if (gate) return { decision: "deny", reason: gate.reason };
+  }
   // Prepare every unwarned target (nothing recorded), select complete blocks inside the
   // budget, and acknowledge them only once the deny-once transport has delivered them.
   const blocks = [];

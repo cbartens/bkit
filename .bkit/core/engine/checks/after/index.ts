@@ -15,6 +15,7 @@ import { getPkgRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { detectOpencodeYmlProviderDrift } from "../../install/modules/opencode.js";
 import { detectManagedDuplicate, detectManagedStale } from "./managed.js";
+import { detectHostPermissionAsks, detectUserHostSettings } from "./host-permissions.js";
 import { buildCloudDashboardsAdvisory, detectCiRouterSecrets, detectGhMcpToken } from "./auth.js";
 import {
   buildCloudSetupAdvisory,
@@ -415,6 +416,9 @@ export function runPostInstallCheck(
 
   // bkit-cloud.yml's claude job needs the ANTHROPIC_API_KEY repo secret or federation variables.
   for (const f of detectCiRouterSecrets(cwd)) phase3.push(f);
+
+  for (const f of detectHostPermissionAsks(cwd)) phase3.push(f);
+  for (const f of detectUserHostSettings()) phase3.push(f);
 
   // bkit-cloud.yml also needs repo Actions write permissions + PR-creation
   // allowance, else `actions/checkout` and `gh pr create` 403. Detectable at the

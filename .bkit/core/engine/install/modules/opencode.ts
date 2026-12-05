@@ -10,6 +10,7 @@ import {
   isJsonObject,
   mergeTrackerEntry,
   RETIRED_OPENCODE_BASH_ENTRIES,
+  RETIRED_OPENCODE_PERMISSION_ENTRIES,
   type WriteSet,
   type JsonValue,
 } from "../write.js";
@@ -26,7 +27,7 @@ import {
 } from "../../shared/package-roots.js";
 import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
-import { resolveNetworkAllowlist, extractMcpServers, networkAllowlistBases } from "../cloud-env.js";
+import { extractMcpServers } from "../cloud-env.js";
 import { OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
@@ -243,9 +244,7 @@ const OPENCODE_PROVIDER_BASE_URL_SENTINEL = "@@OPENCODE_PROVIDER_BASE_URL@@";
  * Resolves the @@OPENCODE_TRACKER_MCP@@ sentinel into the correct mcpServers entry
  * and fills in provider-specific fields.
  *
- * Also injects derived **allow** rules for {@link resolveNetworkAllowlist} so
- * context-fetch / provider hosts do not prompt on the fetch tool: `*{domain}*` into the
- * `permission.webfetch` URL map (after its `"*": "ask"`); shell fetches keep asking. Adds `<server>_*` allows for the consumer's `mcp-servers` block.
+ * Adds `<server>_*` allows for the consumer's `mcp-servers` block.
  */
 export function renderOpencodeJson(
   templatePath: string,
@@ -347,28 +346,16 @@ export function renderOpencodeJson(
 }
 
 /**
- * Append derived allows for the consumer's resolved network allowlist (OpenCode
- * last-match-wins), and one `<server>_*` allow per declared MCP server — opencode names
- * MCP tools `<server>_<tool>` and matches permission keys as globs against the tool name.
- *
- * Only the fetch tool gets derived allows: `permission.webfetch` is a URL-keyed map
- * (`{ "*": "ask" }` from the template); opencode matches the resource against the URL, so
- * `*{base}*` allows it (accepted risk, decision 551). Shell `curl` / `wget` keep the
- * template's ask, because a glob over the command string also matches a host in a query.
+ * Append one `<server>_*` allow per declared MCP server — opencode names MCP tools
+ * `<server>_<tool>` and matches permission keys as globs against the tool name. The fetch
+ * tool and shell `curl` / `wget` get no derived allow: the template allows the fetch tool
+ * outright and the guard hook judges the URL host.
  */
 function injectOpencodeDerivedAllows(parsed: Record<string, unknown>, cwd: string): void {
   const permission = parsed.permission as Record<string, unknown> | undefined;
   if (!permission) return;
   for (const server of extractMcpServers(cwd)) {
     permission[`${server}_*`] = "allow";
-  }
-  const bases = networkAllowlistBases(resolveNetworkAllowlist(cwd));
-  // Fetch tool — opencode matches the webfetch resource against the requested URL.
-  if (typeof permission.webfetch === "object" && permission.webfetch !== null) {
-    const webfetch = permission.webfetch as Record<string, string>;
-    for (const base of bases) {
-      webfetch[`*${base}*`] = "allow";
-    }
   }
 }
 
@@ -463,35 +450,43 @@ export function reconcileOpencodeJson(
   ws.writes.push({ path: relDst, action: "update" });
 }
 
+/** Drop the retired `retired[key] === value` entries of one `permission` map the template no longer ships. */
+function pruneRetiredPermissionMap(
+  held: Record<string, JsonValue>,
+  shipped: Record<string, JsonValue>,
+  retired: Readonly<Record<string, string>>,
+): Record<string, JsonValue> | undefined {
+  let changed = false;
+  const next: Record<string, JsonValue> = {};
+  for (const [k, v] of Object.entries(held)) {
+    if (!(k in shipped) && retired[k] === v) {
+      changed = true;
+      continue;
+    }
+    next[k] = v;
+  }
+  return changed ? next : undefined;
+}
+
 function pruneRetiredOpencodeBashEntries(
   existing: Record<string, JsonValue>,
   template: Record<string, JsonValue>,
 ): Record<string, JsonValue> {
-  if (!isJsonObject(existing.permission) || !isJsonObject(existing.permission.bash)) {
-    return existing;
-  }
-  const tmplBash =
-    isJsonObject(template.permission) && isJsonObject(template.permission.bash)
-      ? template.permission.bash
-      : {};
-  const bashObj = existing.permission.bash;
-  let changed = false;
-  const nextBash: Record<string, JsonValue> = {};
-  for (const [k, v] of Object.entries(bashObj)) {
-    if (!(k in tmplBash) && RETIRED_OPENCODE_BASH_ENTRIES[k] === v) {
-      changed = true;
-      continue;
-    }
-    nextBash[k] = v;
-  }
-  if (!changed) return existing;
-  return {
-    ...existing,
-    permission: {
-      ...existing.permission,
-      bash: nextBash,
-    },
+  if (!isJsonObject(existing.permission)) return existing;
+  const tmplPermission = isJsonObject(template.permission) ? template.permission : {};
+  const retiredByMap: Record<string, Readonly<Record<string, string>>> = {
+    bash: RETIRED_OPENCODE_BASH_ENTRIES,
+    ...RETIRED_OPENCODE_PERMISSION_ENTRIES,
   };
+  let permission = existing.permission;
+  for (const [name, retired] of Object.entries(retiredByMap)) {
+    const held = permission[name];
+    if (!isJsonObject(held)) continue;
+    const shipped = isJsonObject(tmplPermission[name]) ? tmplPermission[name] : {};
+    const next = pruneRetiredPermissionMap(held, shipped, retired);
+    if (next) permission = { ...permission, [name]: next };
+  }
+  return permission === existing.permission ? existing : { ...existing, permission };
 }
 
 /**

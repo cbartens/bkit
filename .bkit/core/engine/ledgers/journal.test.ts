@@ -309,6 +309,56 @@ describe("appendFrictionRow", () => {
   });
 });
 
+const frictionLedger = (root: string) => path.join(root, ".bkit", "friction.jsonl");
+const frictionLines = (root: string) =>
+  fs.readFileSync(frictionLedger(root), "utf-8").trim().split("\n");
+
+it("appendFrictionRow › raises recurrenceCount by amount", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first, { amount: 3 })).toMatchObject({ ok: true });
+  expect(JSON.parse(frictionLines(root)[0]!)).toMatchObject({
+    key: first["key"],
+    recurrenceCount: 3,
+  });
+  expect(appendFrictionRow(root, own(root), { amount: 4 })).toMatchObject({ ok: true });
+  const last = JSON.parse(frictionLines(root).at(-1)!) as Record<string, unknown>;
+  expect(last).toMatchObject({ key: first["key"], recurrenceCount: 7 });
+  expect(validate(last)).toEqual({ ok: true });
+  const { state } = foldFrom([frictionLedger(root)]);
+  const winner = [...state.values()].find((e) => e.key === first["key"]);
+  expect(winner).toMatchObject({ recurrenceCount: 7 });
+});
+
+it("appendFrictionRow › amount defaults to 1", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first)).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root))).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root), {})).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root), { amount: 1 })).toMatchObject({ ok: true });
+  const counts = frictionLines(root).map(
+    (l) => (JSON.parse(l) as Record<string, unknown>)["recurrenceCount"],
+  );
+  expect(counts).toEqual([1, 2, 3, 4]);
+});
+
+it("appendFrictionRow › amount reopens a CLOSED row", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first)).toMatchObject({ ok: true });
+  const winner = JSON.parse(frictionLines(root)[0]!) as Record<string, unknown>;
+  const ts = (winner["ts"] as number) + 1;
+  fs.appendFileSync(
+    frictionLedger(root),
+    `${JSON.stringify({ ...winner, ts, status: "CLOSED" })}\n`,
+  );
+  expect(appendFrictionRow(root, own(root), { amount: 5 })).toMatchObject({ ok: true });
+  const last = JSON.parse(frictionLines(root).at(-1)!) as Record<string, unknown>;
+  expect(last).toMatchObject({ key: first["key"], status: "OPEN", recurrenceCount: 6 });
+  expect(validate(last)).toEqual({ ok: true });
+});
+
 describe("engineCallRow", () => {
   it("journals flag names only", () => {
     const row = engineCallRow({

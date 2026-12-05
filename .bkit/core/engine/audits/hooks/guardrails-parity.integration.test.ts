@@ -6,12 +6,13 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeNetworkAllowlist } from "../../install/network-allowlist";
 import { readTemplate } from "../../render/parts";
+import { localLimit } from "../../../../../vitest.timeout-budget";
 
 // GENERATED is the consumer repo the hooks run in: a `.git` root holding the
 // `.bkit/allowlist.json` install writes (shipped hosts only) and one source file.
@@ -72,6 +73,154 @@ function spawnHook(hook: string, payload: (session: string) => unknown): string 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
+
+// Probe commands come from the fixture files, never from a command line.
+const FIXTURES = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../../../tests/fixtures/guard-tiers",
+);
+const REFUSE_ONCE_PROBES = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES, "refuse-once.json"), "utf-8"),
+) as { retry: { command: string; other: string } };
+
+const RETRY_MARKER = "Repeat the same call to proceed";
+
+const scratchRepos: string[] = [];
+afterAll(() => {
+  for (const dir of scratchRepos) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A real repository: the retry log sits under its git common dir. */
+function makeRepo(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-repo-")));
+  scratchRepos.push(dir);
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  const init = spawnSync("git", ["init", "-q"], { cwd: dir, env, encoding: "utf-8" });
+  if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
+  return dir;
+}
+
+/** Puts `TMPDIR` back to what it was before a test pointed it at its own store. */
+function restoreTmpdir(saved: string | undefined): void {
+  if (saved === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = saved;
+}
+
+/** The rows the guard logged for retries in `repo`, oldest first. */
+function retryRows(repo: string): Record<string, unknown>[] {
+  const file = path.join(repo, ".git", "bkit-outbox", "guard", "retries.jsonl");
+  if (!fs.existsSync(file)) return [];
+  return fs
+    .readFileSync(file, "utf-8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/** One hook call in `repo` that shares `state` (the hold-once store) with the calls before it. */
+function callHook(
+  hook: string,
+  repo: string,
+  state: string,
+  payload: unknown,
+): Record<string, any> & { raw: string } {
+  const res = spawnSync("node", [hook], {
+    cwd: repo,
+    env: { ...process.env, TMPDIR: state, TMP: state, TEMP: state },
+    input: JSON.stringify(payload),
+    encoding: "utf-8",
+    timeout: 20_000,
+  });
+  const raw = res.stdout.trim();
+  return { ...(raw ? JSON.parse(raw) : {}), raw };
+}
+
+type HostCall = (command: string) => { decision: string; raw: string };
+
+/** Each host's hook as one session in `repo`: what it decided and the text it printed. */
+function hostCall(
+  host: "claude" | "codex" | "cursor" | "antigravity",
+  repo: string,
+  state: string,
+): HostCall {
+  runs += 1;
+  const session = `gr-parity-refuse-${host}-${process.pid}-${runs}`;
+  return (command) => {
+    if (host === "cursor") {
+      const out = callHook(CURSOR, repo, state, {
+        command,
+        cwd: repo,
+        workspace_roots: [repo],
+        session_id: session,
+      });
+      return { decision: String(out.permission ?? "allow"), raw: out.raw };
+    }
+    if (host === "antigravity") {
+      const out = callHook(ANTIGRAVITY, repo, state, {
+        conversationId: session,
+        toolCall: { name: "run_command", args: { CommandLine: command, Cwd: repo } },
+        workspacePaths: [repo],
+      });
+      return { decision: String(out.decision ?? "allow"), raw: out.raw };
+    }
+    const out = callHook(host === "claude" ? CLAUDE : CODEX, repo, state, {
+      ...(host === "claude" ? { hook_event_name: "PreToolUse" } : {}),
+      tool_name: "Bash",
+      tool_input: { command },
+      cwd: repo,
+      session_id: session,
+    });
+    return {
+      decision: String(out.hookSpecificOutput?.permissionDecision ?? "allow"),
+      raw: out.raw,
+    };
+  };
+}
+
+/** What a host did with one command, its identical retry and a different command. */
+function observeRefuseOnce(host: "claude" | "codex" | "cursor" | "antigravity") {
+  const { command, other } = REFUSE_ONCE_PROBES.retry;
+  expect(
+    typeof command === "string" &&
+      command.length > 0 &&
+      typeof other === "string" &&
+      other.length > 0,
+    "fixture retry.command and retry.other",
+  ).toBe(true);
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-refuse-state-"));
+  try {
+    const repo = makeRepo();
+    const call = hostCall(host, repo, state);
+    const first = call(command);
+    const logBeforeRetry = retryRows(repo).length;
+    const retry = call(command);
+    const rows = retryRows(repo);
+    const differs = call(other);
+    return {
+      first: first.decision,
+      firstCarriesRetryLine: first.raw.includes(RETRY_MARKER),
+      logBeforeRetry,
+      retry: retry.decision,
+      retryCarriesRetryLine: retry.raw.includes(RETRY_MARKER),
+      logged: rows.map((row) => ({ hold: row.hold, command: row.command })),
+      differs: differs.decision,
+    };
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+}
+
+/** The first call is refused with the reason, the identical retry runs and is logged once. */
+const REFUSED_THEN_RETRIED = {
+  first: "deny",
+  firstCarriesRetryLine: true,
+  logBeforeRetry: 0,
+  retry: "allow",
+  retryCarriesRetryLine: false,
+  logged: [{ hold: "retried", command: REFUSE_ONCE_PROBES.retry.command }],
+  differs: "deny",
+};
 
 /** The advice text each host gives for one shell command. */
 function adviceByHost(command: string): { codex: string; cursor: string; antigravity: string } {
@@ -303,98 +452,133 @@ describe("guardrails deny tier — Claude Code and OpenCode", () => {
     expect(await settle(() => v1(undefined, undefined))).toEqual({ verdict: "allow" });
   });
 
-  it("the installed Claude hook returns ask permissionDecision for env-wrapped git reset --hard and cat .env", () => {
-    const askRes = runClaude("env -u FOO git reset --hard");
-    expect(askRes.status).toBe(0);
-    expect(askRes.out.hookSpecificOutput).toMatchObject({
+  it("the installed Claude hook hard-denies env-wrapped git reset --hard and refuses cat .env once", () => {
+    // `GENERATED` is not a repository `git status` can read, so the work counts as at risk.
+    const hardRes = runClaude("env -u FOO git reset --hard");
+    expect(hardRes.status).toBe(0);
+    expect(hardRes.out.hookSpecificOutput).toMatchObject({
       hookEventName: "PreToolUse",
-      permissionDecision: "ask",
+      permissionDecision: "deny",
     });
-    expect(String(askRes.out.hookSpecificOutput?.permissionDecisionReason)).toContain(
-      "(git reset --hard)",
-    );
-    expect(String(askRes.out.hookSpecificOutput?.permissionDecisionReason)).toContain(
-      ".agents/rules.md",
-    );
+    const hardReason = String(hardRes.out.hookSpecificOutput?.permissionDecisionReason);
+    expect(hardReason).toContain("git reset --hard");
+    expect(hardReason).not.toContain("Repeat the same call to proceed");
 
     for (const secretCmd of ["cat .env", "env -u FOO cat .env"]) {
       const secretRes = runClaude(secretCmd);
       expect(secretRes.status, secretCmd).toBe(0);
       expect(secretRes.out.hookSpecificOutput, secretCmd).toMatchObject({
         hookEventName: "PreToolUse",
-        permissionDecision: "ask",
+        permissionDecision: "deny",
       });
-      expect(
-        String(secretRes.out.hookSpecificOutput?.permissionDecisionReason),
-        secretCmd,
-      ).toContain(".env");
-      expect(
-        String(secretRes.out.hookSpecificOutput?.permissionDecisionReason),
-        secretCmd,
-      ).toContain("may expose secrets");
+      const reason = String(secretRes.out.hookSpecificOutput?.permissionDecisionReason);
+      expect(reason, secretCmd).toContain(".env");
+      expect(reason, secretCmd).toContain("Repeat the same call to proceed");
     }
   });
 
-  it("the installed OpenCode plugin holds env-wrapped git reset --hard and cat .env once and allows the identical retry", async () => {
-    const { v1, v2 } = await opencodeHooks();
-    runs += 1;
-    const base = `gr-parity-oc-hold-${process.pid}-${runs}-${Math.random().toString(36).slice(2)}`;
-    const dirA = path.join(GENERATED, "oc-dir-a");
-    const dirB = path.join(GENERATED, "oc-dir-b");
-
-    for (const [label, call] of [
-      [
-        "v2",
-        (sessionID: string, workdir: string, command: string) =>
-          settle(() => v2({ tool: "shell", sessionID, id: "c", input: { command, workdir } })),
-      ],
-      [
-        "v1",
-        (sessionID: string, workdir: string, command: string) =>
-          settle(() =>
-            v1({ tool: "bash", sessionID, callID: "c" }, { args: { command, workdir } }),
-          ),
-      ],
-    ] as const) {
-      const sid = `${base}-${label}`;
-
-      const firstAsk = await call(sid, dirA, "env -u FOO git reset --hard");
-      expect(firstAsk.verdict, label).toBe("deny");
-      expect(firstAsk.reason, label).toContain("(git reset --hard)");
-      expect(firstAsk.reason, label).toContain("Repeat the same call to proceed.");
-      expect(await call(sid, dirA, "env -u FOO git reset --hard"), label).toEqual({
-        verdict: "allow",
-      });
-      const thirdAsk = await call(sid, dirA, "env -u FOO git reset --hard");
-      expect(thirdAsk.verdict, label).toBe("deny");
-      expect(thirdAsk.reason, label).toContain("Repeat the same call to proceed.");
-
-      const otherDir = await call(sid, dirB, "env -u FOO git reset --hard");
-      expect(otherDir.verdict, label).toBe("deny");
-      expect(otherDir.reason, label).toContain("Repeat the same call to proceed.");
-
-      for (const secretCmd of ["cat .env", "env -u FOO cat .env"]) {
-        const firstSecret = await call(sid, dirA, secretCmd);
-        expect(firstSecret.verdict, `${label}: ${secretCmd}`).toBe("deny");
-        expect(firstSecret.reason, `${label}: ${secretCmd}`).toContain(".env");
-        expect(firstSecret.reason, `${label}: ${secretCmd}`).toContain(
-          "Repeat the same call to proceed.",
-        );
-        expect(await call(sid, dirA, secretCmd), `${label}: ${secretCmd}`).toEqual({
-          verdict: "allow",
+  it("refuse once — OpenCode refuses through the shared store, then runs the identical retry", async () => {
+    // The hold lives in the shared hold-once store under TMPDIR, so a plugin loaded afresh
+    // (a new module instance with empty process memory) still lets the identical retry run.
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-oc-state-"));
+    const savedTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = state;
+    try {
+      const repo = makeRepo();
+      const { command, other } = REFUSE_ONCE_PROBES.retry;
+      const base = `gr-parity-oc-refuse-${process.pid}-${Math.random().toString(36).slice(2)}`;
+      const load = async (tag: string) => {
+        const plugin = (await import(`${pathToFileURL(OPENCODE).href}?load=${base}-${tag}`))
+          .default as {
+          setup: (ctx: unknown) => Promise<void>;
+          server: () => Promise<Record<string, BeforeHook>>;
+        };
+        const registered: Record<string, BeforeHook> = {};
+        await plugin.setup({
+          tool: {
+            hook: async (name: string, cb: BeforeHook) => {
+              registered[name] = cb;
+            },
+          },
         });
-      }
+        return {
+          v1: (await plugin.server())["tool.execute.before"],
+          v2: registered["execute.before"],
+        };
+      };
+      const first = await load("first");
+      const reloaded = await load("reloaded");
 
+      const v2Session = `${base}-v2`;
+      const refused = await settle(() =>
+        first.v2({
+          tool: "shell",
+          sessionID: v2Session,
+          id: "c",
+          input: { command, workdir: repo },
+        }),
+      );
+      expect(refused.verdict).toBe("deny");
+      expect(refused.reason).toContain("Repeat the same call to proceed");
+      expect(retryRows(repo)).toEqual([]);
+      const retried = await settle(() =>
+        reloaded.v2({
+          tool: "shell",
+          sessionID: v2Session,
+          id: "c",
+          input: { command, workdir: repo },
+        }),
+      );
+      expect(retried).toEqual({ verdict: "allow" });
+      const rows = retryRows(repo);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ hold: "retried", command });
+
+      // the 1.x hook shares the same store
+      const v1Session = `${base}-v1`;
+      const v1Refused = await settle(() =>
+        first.v1(
+          { tool: "bash", sessionID: v1Session, callID: "c" },
+          { args: { command, workdir: repo } },
+        ),
+      );
+      expect(v1Refused.verdict).toBe("deny");
+      expect(v1Refused.reason).toContain("Repeat the same call to proceed");
+      expect(
+        await settle(() =>
+          reloaded.v1(
+            { tool: "bash", sessionID: v1Session, callID: "c" },
+            { args: { command, workdir: repo } },
+          ),
+        ),
+      ).toEqual({ verdict: "allow" });
+      expect(retryRows(repo)).toHaveLength(2);
+
+      // a different command is refused once again, and a force push is never let through
+      const differs = await settle(() =>
+        first.v2({
+          tool: "shell",
+          sessionID: v2Session,
+          id: "c",
+          input: { command: other, workdir: repo },
+        }),
+      );
+      expect(differs.verdict).toBe("deny");
       for (let i = 0; i < 3; i += 1) {
-        const denied = await call(sid, dirA, ENV_FORCE_PUSH);
-        expect(denied.verdict, `${label} deny #${i}`).toBe("deny");
-        expect(denied.reason, `${label} deny #${i}`).toContain(
-          "Blocked by bkit OpenCode guardrails: git force-push.",
+        const denied = await settle(() =>
+          first.v2({
+            tool: "shell",
+            sessionID: v2Session,
+            id: "c",
+            input: { command: ENV_FORCE_PUSH, workdir: repo },
+          }),
         );
-        expect(denied.reason, `${label} deny #${i}`).not.toContain(
-          "Repeat the same call to proceed.",
-        );
+        expect(denied.verdict, `deny #${i}`).toBe("deny");
+        expect(denied.reason, `deny #${i}`).not.toContain("Repeat the same call to proceed");
       }
+    } finally {
+      restoreTmpdir(savedTmpdir);
+      fs.rmSync(state, { recursive: true, force: true });
     }
   });
 
@@ -436,25 +620,100 @@ describe("guardrails deny tier — Claude Code and OpenCode", () => {
     }
   });
 
-  it("the rendered OpenCode guardrails plugin excludes GateGuard checklists and KNOWN_WRITERS", () => {
+  it("the rendered OpenCode guardrails plugin excludes GateGuard checklists, includes the shell-write guard and checks webfetch against the allowlist", () => {
     const rendered = fs.readFileSync(OPENCODE, "utf-8");
     const template = fs.readFileSync(
       path.resolve(".bkit/core/.opencode/plugin/bkit-guardrails.js"),
       "utf-8",
     );
     expect(template).not.toContain("gateguard-engine.js");
-    expect(template).not.toContain("guardrails-shell.js");
+    expect(template).toContain("guardrails-shell.js");
     expect(rendered).toContain("function classifyShell(");
     expect(rendered).toContain("function composeAdvice(");
     expect(rendered).toContain("function lexShell(");
     expect(rendered).not.toContain("GATE_CONFIG_PATTERNS");
     expect(rendered).not.toContain("investigationChecklist");
     expect(rendered).not.toContain("reuseChecklist");
-    expect(rendered).not.toContain("KNOWN_WRITERS");
-    expect(rendered).not.toContain("function shellEditTargets(");
-    expect(rendered).not.toContain("function curlWgetHostAllowed(");
-    expect(rendered).not.toContain("allowlist.json");
+    expect(rendered).toContain("KNOWN_WRITERS");
+    expect(rendered).toContain("function shellEditTargets(");
+    expect(rendered).toContain("function curlWgetHostAllowed(");
+    expect(rendered).toContain("allowlist.json");
   });
+});
+
+it("refuse once — Claude Code refuses, then runs the identical retry", () => {
+  expect(observeRefuseOnce("claude")).toEqual(REFUSED_THEN_RETRIED);
+});
+
+it("refuse once — Codex refuses through adviseOnceDelivery, then runs the identical retry", () => {
+  expect(observeRefuseOnce("codex")).toEqual(REFUSED_THEN_RETRIED);
+});
+
+it("refuse once — Cursor refuses, then runs the identical retry", () => {
+  expect(observeRefuseOnce("cursor")).toEqual(REFUSED_THEN_RETRIED);
+});
+
+it("refuse once — Antigravity refuses, then runs the identical retry", () => {
+  expect(observeRefuseOnce("antigravity")).toEqual(REFUSED_THEN_RETRIED);
+});
+
+it("refuse once — Claude Code refuses a subagent's first call after another agent of the same session used the hold", () => {
+  const { command } = REFUSE_ONCE_PROBES.retry;
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-agents-state-"));
+  try {
+    const repo = makeRepo();
+    runs += 1;
+    const session = `gr-parity-agents-${process.pid}-${runs}`;
+    // Two agents of one session: the same session_id, each with its own agent_id. Agent B's
+    // first call lands while agent A's hold is still pending.
+    const asAgent = (agent: string, call: Record<string, unknown>) => {
+      const out = callHook(CLAUDE, repo, state, {
+        hook_event_name: "PreToolUse",
+        cwd: repo,
+        session_id: session,
+        agent_id: agent,
+        ...call,
+      });
+      return {
+        decision: String(out.hookSpecificOutput?.permissionDecision ?? "allow"),
+        retryLine: out.raw.includes(RETRY_MARKER),
+      };
+    };
+    const shell = { tool_name: "Bash", tool_input: { command } };
+    const envRead = { tool_name: "Read", tool_input: { file_path: path.join(repo, ".env") } };
+    const seen = {
+      shellA: asAgent("agent-a", shell),
+      shellB: asAgent("agent-b", shell),
+      shellARetry: asAgent("agent-a", shell),
+      shellBRetry: asAgent("agent-b", shell),
+      readA: asAgent("agent-a", envRead),
+      readB: asAgent("agent-b", envRead),
+      readARetry: asAgent("agent-a", envRead),
+      readBRetry: asAgent("agent-b", envRead),
+    };
+    const refused = { decision: "deny", retryLine: true };
+    const ran = { decision: "allow", retryLine: false };
+    expect(seen).toEqual({
+      shellA: refused,
+      shellARetry: ran,
+      shellB: refused,
+      shellBRetry: ran,
+      readA: refused,
+      readARetry: ran,
+      readB: refused,
+      readBRetry: ran,
+    });
+    expect(
+      retryRows(repo).map((row) => ({ session: row.session, agent: row.agent, rule: row.rule })),
+    ).toEqual([
+      { session, agent: "agent-a", rule: expect.any(String) },
+      { session, agent: "agent-b", rule: expect.any(String) },
+      { session, agent: "agent-a", rule: "env-read" },
+      { session, agent: "agent-b", rule: "env-read" },
+    ]);
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+  }
 });
 
 type Verdict = "deny" | "ask" | "allow";
@@ -468,7 +727,13 @@ type Hosts = {
 
 /** Every host's verdict for one command: whether it is refused, held for a prompt, or runs. */
 async function verdictByHost(command: string): Promise<Hosts> {
-  const claude = runClaude(command).out.hookSpecificOutput?.permissionDecision;
+  // "ask" on any host means: the call is held for a prompt, or refused once with the retry line.
+  const claudeOut = runClaude(command).out.hookSpecificOutput;
+  const claude =
+    claudeOut?.permissionDecision === "deny" &&
+    String(claudeOut.permissionDecisionReason).includes(RETRY_MARKER)
+      ? "ask"
+      : claudeOut?.permissionDecision;
   const codexOut = spawnHook(CODEX, (session) => ({
     tool_name: "Bash",
     tool_input: { command },
@@ -486,25 +751,25 @@ async function verdictByHost(command: string): Promise<Hosts> {
   const codex = /Repeat the same call to proceed/.test(codexHso?.permissionDecisionReason ?? "")
     ? "ask"
     : codexHso?.permissionDecision;
-  const cursor = (
-    JSON.parse(
-      spawnHook(CURSOR, (session) => ({
-        command,
-        cwd: GENERATED,
-        workspace_roots: [GENERATED],
-        session_id: session,
-      })),
-    ) as { permission?: string }
-  ).permission;
-  const antigravity = (
-    JSON.parse(
-      spawnHook(ANTIGRAVITY, (session) => ({
-        conversationId: session,
-        toolCall: { name: "run_command", args: { CommandLine: command, Cwd: GENERATED } },
-        workspacePaths: [GENERATED],
-      })),
-    ) as { decision?: string }
-  ).decision;
+  const cursorOut = spawnHook(CURSOR, (session) => ({
+    command,
+    cwd: GENERATED,
+    workspace_roots: [GENERATED],
+    session_id: session,
+  }));
+  const cursorDoc = JSON.parse(cursorOut) as { permission?: string };
+  const cursor =
+    cursorDoc.permission === "deny" && cursorOut.includes(RETRY_MARKER)
+      ? "ask"
+      : cursorDoc.permission;
+  const agOut = spawnHook(ANTIGRAVITY, (session) => ({
+    conversationId: session,
+    toolCall: { name: "run_command", args: { CommandLine: command, Cwd: GENERATED } },
+    workspacePaths: [GENERATED],
+  }));
+  const agDoc = JSON.parse(agOut) as { decision?: string };
+  const antigravity =
+    agDoc.decision === "deny" && agOut.includes(RETRY_MARKER) ? "ask" : agDoc.decision;
   const oc = await opencodeVerdicts(command);
   expect(oc.v1, `OpenCode 1.x and 2.0 differ on ${command}`).toBe(oc.v2);
   const v = (d: unknown): Verdict => (d === "deny" || d === "ask" ? d : "allow");
@@ -527,12 +792,12 @@ const ALL = (verdict: Verdict): Hosts => ({
 
 describe("guardrails verdict parity — all five hosts", () => {
   it("all five installed hooks give one verdict for the same command table", async () => {
-    // All five hosts evaluate deny, ask and secret through classifyShell: Codex and OpenCode
-    // hold the first ask call and deny private-key content reads (OpenCode holds .env reads
-    // too, while Codex keeps .env advisory); Codex alone refuses `bkit tests jump`.
+    // All five hosts evaluate the tiers through classifyShell: a refuse-once command is
+    // refused on the first call and runs on the identical retry ("ask" here), a lost-work
+    // command and a private-key content read are denied on every call.
     const prompted: Hosts = ALL("ask");
-    const secretEnv: Hosts = { ...ALL("ask"), codex: "allow" };
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const secretEnv: Hosts = ALL("ask");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["git push --force origin dev", ALL("deny")],
       [ENV_FORCE_PUSH, ALL("deny")],
@@ -559,12 +824,12 @@ describe("guardrails verdict parity — all five hosts", () => {
       ["rm -rf /.", ALL("deny")],
       ["chmod -R 0777 /", ALL("deny")],
       ["chmod -R a+rwx /", ALL("deny")],
-      ["git push --force-with-lease origin feat/x", prompted],
+      ["git push --force-with-lease origin feat/x", ALL("deny")],
       ["git push origin dev", prompted],
-      ["git reset --hard", prompted],
-      ["env -u FOO git reset --hard", prompted],
+      ["git reset --hard", ALL("deny")],
+      ["env -u FOO git reset --hard", ALL("deny")],
       ["timeout 30 git stash pop", prompted],
-      ["bash -c 'git reset --hard'", prompted],
+      ["bash -c 'git reset --hard'", ALL("deny")],
       ["cat .env", secretEnv],
       ["env -u FOO cat .env", secretEnv],
       ["env -u FOO cat ~/.ssh/id_rsa", secretKey],
@@ -582,9 +847,9 @@ describe("guardrails verdict parity — all five hosts", () => {
       [QUOTED_FORCE_PUSH, ALL("allow")],
       ['echo "rm -rf / is dangerous"', ALL("allow")],
       ["git status", ALL("allow")],
-      ["sudo ls", prompted],
-      ["doas ls", prompted],
-      ["bkit tests jump", { ...prompted, codex: "deny" }],
+      ["sudo ls", ALL("deny")],
+      ["doas ls", ALL("deny")],
+      ["bkit tests jump", prompted],
     ];
     for (const [command, expected] of table) {
       expect({ command, verdicts: await verdictByHost(command) }).toEqual({
@@ -601,11 +866,12 @@ describe("guardrails verdict parity — all five hosts", () => {
 });
 
 describe("private-key shell reads — Codex and OpenCode deny a content read, other hosts ask", () => {
-  // One key-file rule (`mayNameKeyFile`): Claude Code, Cursor, Antigravity and OpenCode ask
-  // (or hold once) on a shell command that names a key file. Codex and OpenCode cannot
-  // prompt: they deny a read of a private key's content and only advise or hold otherwise.
-  const asked: Hosts = { ...ALL("ask"), codex: "allow" };
-  const deniedOnCodex = (others: Hosts): Hosts => ({ ...others, codex: "deny", opencode: "deny" });
+  // One key-file rule (`mayNameKeyFile`): every host refuses once a shell command that names
+  // a key file, and denies a read of a private key's content on every call.
+  const asked: Hosts = ALL("ask");
+  // A private key's content read is a hard deny on all five hosts, whatever the host's own verdict
+  // for a command that only names the file.
+  const deniedOnCodex = (_others: Hosts): Hosts => ALL("deny");
   const contentReads: [string, Hosts][] = [
     ["cat ~/.ssh/id_rsa", deniedOnCodex(asked)],
     ["cat ~/.ssh/id_ed25519", deniedOnCodex(asked)],
@@ -613,7 +879,7 @@ describe("private-key shell reads — Codex and OpenCode deny a content read, ot
     ["cat keys/server.key", deniedOnCodex(asked)],
     ["cat certs/server.pem", deniedOnCodex(asked)],
     ["cat .env ~/.ssh/id_rsa", deniedOnCodex(asked)],
-    ["sudo cat ~/.ssh/id_rsa", deniedOnCodex(asked)],
+    ["sudo cat ~/.ssh/id_rsa", ALL("deny")],
     ["git stash drop && cat certs/server.pem", deniedOnCodex(asked)],
     ["head -5 key.p12", deniedOnCodex(asked)],
     ["base64 < ~/.ssh/id_rsa", deniedOnCodex(asked)],
@@ -680,11 +946,13 @@ describe("private-key shell reads — Codex and OpenCode deny a content read, ot
     ["ls ~/.ssh/*", ALL("allow")],
   ];
 
-  it.each(contentReads)("`%s` reads a private key's content", async (command, expected) => {
-    expect({ command, verdicts: await verdictByHost(command) }).toEqual({
-      command,
-      verdicts: expected,
-    });
+  it("private-key shell reads are a hard deny on all five hosts", async () => {
+    for (const [command, expected] of contentReads) {
+      expect({ command, verdicts: await verdictByHost(command) }).toEqual({
+        command,
+        verdicts: expected,
+      });
+    }
   });
 
   it.each(notContentReads)(
@@ -747,7 +1015,7 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
   afterEach(() => fs.rmSync(stateDir, { recursive: true, force: true }));
 
   it("the ask advice names the rules section and no PROHIBITED list on Codex, Cursor and Antigravity", () => {
-    for (const command of ["git reset --hard", "git stash list", "git push origin dev"]) {
+    for (const command of ["git reset HEAD~1", "git stash", "git push origin dev"]) {
       const text = adviceByHost(command);
       for (const [host, advice] of Object.entries(text)) {
         expect({ command, host, named: advice.includes("Git, CI & Merges") }).toEqual({
@@ -764,29 +1032,29 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
   });
 
   it("the Codex hook holds an ask-tier command once with the advice and lets the identical retry pass", () => {
-    const first = codexCall(stateDir, session, "git reset --hard HEAD~1");
+    const first = codexCall(stateDir, session, "git reset HEAD~1");
     expect(first.decision).toBe("deny");
     expect(first.context).toBeUndefined();
     expect(first.reason).toContain("Git, CI & Merges");
-    expect(first.reason).toContain("(git reset --hard)");
+    expect(first.reason).toContain("(git reset)");
     expect(first.reason).toContain("Repeat the same call to proceed.");
     // The identical retry: no output at all, so Codex runs the command.
-    expect(codexCall(stateDir, session, "git reset --hard HEAD~1").raw).toBe("");
+    expect(codexCall(stateDir, session, "git reset HEAD~1").raw).toBe("");
     // The retry used up the hold: the same command asks again on the next call.
-    expect(codexCall(stateDir, session, "git reset --hard HEAD~1").decision).toBe("deny");
+    expect(codexCall(stateDir, session, "git reset HEAD~1").decision).toBe("deny");
     // A plain push is held the same way.
     expect(codexCall(stateDir, session, "git push origin dev").decision).toBe("deny");
     expect(codexCall(stateDir, session, "git push origin dev").raw).toBe("");
   });
 
   it("after a retry passes, a different ask-tier command is held again on Codex", () => {
-    expect(codexCall(stateDir, session, "git stash list").decision).toBe("deny");
-    expect(codexCall(stateDir, session, "git stash list").raw).toBe("");
+    expect(codexCall(stateDir, session, "git stash").decision).toBe("deny");
+    expect(codexCall(stateDir, session, "git stash").raw).toBe("");
     const other = codexCall(stateDir, session, "git reset HEAD~1 --soft");
     expect(other.decision).toBe("deny");
     expect(other.reason).toContain("Repeat the same call to proceed.");
     // A different command between the hold and the retry does not let the retry through.
-    expect(codexCall(stateDir, session, "git stash list").decision).toBe("deny");
+    expect(codexCall(stateDir, session, "git stash").decision).toBe("deny");
   });
 
   it("the Codex hook still denies a force push on every call", () => {
@@ -803,13 +1071,16 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
     }
   });
 
-  it("the Codex hook keeps an .env read advisory", () => {
-    for (let call = 0; call < 2; call += 1) {
-      const r = codexCall(stateDir, session, "cat .env");
-      expect({ call, decision: r.decision }).toEqual({ call, decision: undefined });
-      expect(r.context).toContain(".env");
-      expect(r.reason).toBeUndefined();
-    }
+  it("the Codex hook refuses an .env read once", () => {
+    const first = codexCall(stateDir, session, "cat .env");
+    expect(first.decision).toBe("deny");
+    expect(first.context).toBeUndefined();
+    expect(first.reason).toContain(".env");
+    expect(first.reason).toContain("Repeat the same call to proceed.");
+    // The identical retry: no output at all, so Codex runs the command.
+    expect(codexCall(stateDir, session, "cat .env").raw).toBe("");
+    // The retry used up the hold: the next identical call is refused again.
+    expect(codexCall(stateDir, session, "cat .env").decision).toBe("deny");
   });
 
   function codexCallIn(
@@ -848,15 +1119,15 @@ describe("guardrails ask tier on Codex — held once, then the identical retry p
     fs.mkdirSync(dirA, { recursive: true });
     fs.mkdirSync(dirB, { recursive: true });
 
-    const firstA = codexCallIn(dirA, "git reset --hard");
+    const firstA = codexCallIn(dirA, "git reset HEAD~1");
     expect(firstA.decision).toBe("deny");
     expect(firstA.reason).toContain("Repeat the same call to proceed.");
 
-    const firstB = codexCallIn(dirB, "git reset --hard");
+    const firstB = codexCallIn(dirB, "git reset HEAD~1");
     expect(firstB.decision).toBe("deny");
     expect(firstB.reason).toContain("Repeat the same call to proceed.");
 
-    expect(codexCallIn(dirB, "git reset --hard").raw).toBe("");
+    expect(codexCallIn(dirB, "git reset HEAD~1").raw).toBe("");
   });
 });
 
@@ -880,11 +1151,11 @@ describe("classifyShell — the host is an argument, not the hook's file name", 
     );
 
   it.each(["cat ~/.ssh/id_ed25519", "cat ~/.ssh/id_ecdsa", "cat keys/server.key"])(
-    "`%s` is deny for codex and secret for cursor and antigravity",
+    "`%s` is deny for codex, cursor and antigravity",
     (command) => {
       expect({ command, tiers: tiers(command) }).toEqual({
         command,
-        tiers: { codex: "deny", cursor: "secret", antigravity: "secret" },
+        tiers: { codex: "deny", cursor: "deny", antigravity: "deny" },
       });
     },
   );
@@ -893,16 +1164,192 @@ describe("classifyShell — the host is an argument, not the hook's file name", 
     "curl --cacert certs/ca.pem https://example.com",
     "openssl x509 -in cert.pem -noout -text",
     "ssh -i ~/.ssh/id_rsa host uptime",
-  ])("`%s` is secret on every host, never deny", (command) => {
+  ])("`%s` is refused once on every host, never deny", (command) => {
     expect({ command, tiers: tiers(command) }).toEqual({
       command,
-      tiers: { codex: "secret", cursor: "secret", antigravity: "secret" },
+      tiers: { codex: "refuse-once", cursor: "refuse-once", antigravity: "refuse-once" },
     });
   });
+});
 
-  it("`bkit tests jump` is deny for codex and ask elsewhere", () => {
-    expect(tiers("bkit tests jump")).toEqual({ codex: "deny", cursor: "ask", antigravity: "ask" });
+it("bkit tests jump is refused once on every host", async () => {
+  const classify = loadClassifyShell();
+  const ctx = { cwd: GENERATED, root: GENERATED, dirs: [GENERATED] };
+  for (const host of ["claude", "codex", "cursor", "antigravity", "opencode"]) {
+    expect({ host, tier: classify("bkit tests jump", host, ctx)?.tier }).toEqual({
+      host,
+      tier: "refuse-once",
+    });
+  }
+  // every installed hook refuses the first call and carries the retry line
+  expect(await verdictByHost("bkit tests jump")).toEqual(ALL("ask"));
+});
+
+/** A scratch hold-once store folder, removed after `use` returns. */
+function withState<T>(use: (state: string) => T): T {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-read-state-"));
+  try {
+    return use(state);
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+}
+
+type ReadResult = { decision: string; raw: string };
+
+/** One Claude `Read` call: the permission decision (`allow` when the hook printed none). */
+function claudeRead(repo: string, state: string, session: string, file: string): ReadResult {
+  const out = callHook(CLAUDE, repo, state, {
+    hook_event_name: "PreToolUse",
+    tool_name: "Read",
+    tool_input: { file_path: file },
+    cwd: repo,
+    session_id: session,
   });
+  const decision = out.hookSpecificOutput?.permissionDecision;
+  return { decision: String(decision ?? "allow"), raw: out.raw };
+}
+
+/** One Cursor `Read` call. */
+function cursorRead(repo: string, state: string, session: string, file: string): ReadResult {
+  const out = callHook(CURSOR, repo, state, {
+    hook_event_name: "preToolUse",
+    tool_name: "Read",
+    tool_input: { path: file },
+    cwd: repo,
+    workspace_roots: [repo],
+    session_id: session,
+  });
+  return { decision: String(out.permission ?? "allow"), raw: out.raw };
+}
+
+/** One Antigravity `view_file` or `read_file` call. */
+function agRead(
+  repo: string,
+  state: string,
+  conversation: string,
+  tool: "view_file" | "read_file",
+  file: string,
+): ReadResult {
+  const args = { view_file: { AbsolutePath: file }, read_file: { Path: file } }[tool];
+  const out = callHook(ANTIGRAVITY, repo, state, {
+    conversationId: conversation,
+    toolCall: { name: tool, args },
+    workspacePaths: [repo],
+  });
+  return { decision: String(out.decision ?? "allow"), raw: out.raw };
+}
+
+it("read tier — Claude Code refuses a .env Read once, then allows the retry", () => {
+  withState((state) => {
+    const repo = makeRepo();
+    runs += 1;
+    const session = `gr-parity-read-claude-${process.pid}-${runs}`;
+    const read = (file: string) => claudeRead(repo, state, session, file);
+    const env = path.join(repo, ".env");
+    const first = read(env);
+    expect(first.decision).toBe("deny");
+    expect(first.raw).toContain(RETRY_MARKER);
+    expect(read(env).decision).toBe("allow");
+    // a different env file is refused again; the retry of the first did not clear it
+    const other = read(path.join(repo, ".env.local"));
+    expect(other.decision).toBe("deny");
+    expect(other.raw).toContain(RETRY_MARKER);
+    // a private-key file is a hard deny: refused every time, with no retry line
+    const key = path.join(repo, "certs", "server.pem");
+    for (const attempt of [1, 2]) {
+      const hard = read(key);
+      expect({ attempt, decision: hard.decision }).toEqual({ attempt, decision: "deny" });
+      expect(hard.raw).not.toContain(RETRY_MARKER);
+    }
+    expect(read(path.join(repo, ".env.example")).decision).toBe("allow");
+  });
+});
+
+it("read tier — Cursor and Antigravity refuse a .env read once", () => {
+  withState((state) => {
+    const repo = makeRepo();
+    const env = path.join(repo, ".env");
+    runs += 1;
+    const cursorSession = `gr-parity-read-cursor-${process.pid}-${runs}`;
+    const cursorFirst = cursorRead(repo, state, cursorSession, env);
+    expect(cursorFirst.decision).toBe("deny");
+    expect(cursorFirst.raw).toContain(RETRY_MARKER);
+    expect(cursorRead(repo, state, cursorSession, env).decision).toBe("allow");
+
+    for (const tool of ["view_file", "read_file"] as const) {
+      const conversation = `gr-parity-read-ag-${process.pid}-${runs}-${tool}`;
+      const first = agRead(repo, state, conversation, tool, env);
+      expect({ tool, decision: first.decision }).toEqual({ tool, decision: "deny" });
+      expect(first.raw).toContain(RETRY_MARKER);
+      expect(agRead(repo, state, conversation, tool, env).decision).toBe("allow");
+    }
+  });
+});
+
+it("read tier — OpenCode refuses a .env read and an off-allowlist webfetch once", async () => {
+  const { v1, v2 } = await opencodeHooks();
+  runs += 1;
+  const session = `gr-parity-read-oc-${process.pid}-${runs}-${Math.random().toString(36).slice(2)}`;
+  const envFile = path.join(GENERATED, ".env");
+  const probes = [
+    { name: "read", tool: "read", args: { filePath: envFile } },
+    { name: "webfetch", tool: "webfetch", args: { url: "https://example.invalid/x" } },
+  ];
+  for (const probe of probes) {
+    const calls = {
+      v2: () =>
+        settle(() =>
+          v2({
+            tool: probe.tool,
+            sessionID: `${session}-${probe.name}-v2`,
+            id: "c",
+            input: probe.args,
+          }),
+        ),
+      v1: () =>
+        settle(() =>
+          v1(
+            { tool: probe.tool, sessionID: `${session}-${probe.name}-v1`, callID: "c" },
+            { args: probe.args },
+          ),
+        ),
+    };
+    for (const version of ["v2", "v1"] as const) {
+      const first = await calls[version]();
+      expect({ probe: probe.name, version, verdict: first.verdict }).toEqual({
+        probe: probe.name,
+        version,
+        verdict: "deny",
+      });
+      expect(first.reason).toContain(RETRY_MARKER);
+      const retry = await calls[version]();
+      expect({ probe: probe.name, version, verdict: retry.verdict }).toEqual({
+        probe: probe.name,
+        version,
+        verdict: "allow",
+      });
+    }
+  }
+  // an allowlisted host and an ordinary file pass the first time
+  const ok = await settle(() =>
+    v2({
+      tool: "webfetch",
+      sessionID: `${session}-ok`,
+      id: "c",
+      input: { url: "https://api.github.com/x" },
+    }),
+  );
+  expect(ok.verdict).toBe("allow");
+  const plain = await settle(() =>
+    v2({
+      tool: "read",
+      sessionID: `${session}-plain`,
+      id: "c",
+      input: { filePath: path.join(GENERATED, "src", "a.ts") },
+    }),
+  );
+  expect(plain.verdict).toBe("allow");
 });
 
 const ALL_ALLOW = { claude: "allow", codex: "allow", antigravity: "allow" };
@@ -967,16 +1414,19 @@ describe("guardrails argv-array commands — Claude Code, Codex and Antigravity"
 
 describe("guardrails wrapper basename and dynamic subshell parity — all five hosts", () => {
   it("path-qualified wrappers like /usr/bin/env do not bypass deny, ask, or Codex key-deny tiers", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    // work that would be lost for good is a hard deny; a private-key content read is too
+    const lostWork: Hosts = ALL("deny");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["/usr/bin/env git push --force origin main", ALL("deny")],
       ["/usr/bin/env rm -rf /", ALL("deny")],
       ["/usr/bin/env -S 'git push -f origin main'", ALL("deny")],
       ["/usr/bin/timeout 30 git push --force origin main", ALL("deny")],
-      ["/usr/bin/env git reset --hard", prompted],
+      ["/usr/bin/env git reset --hard", lostWork],
       ["/usr/bin/sudo git push --force origin main", ALL("deny")],
       ["/usr/bin/env cat ~/.ssh/id_rsa", secretKey],
+      // a recoverable change keeps its refuse-once tier through the wrapper
+      ["/usr/bin/env git push origin feat/x", ALL("ask")],
     ];
     for (const [command, expected] of table) {
       expect({ command, verdicts: await verdictByHost(command) }).toEqual({
@@ -987,14 +1437,15 @@ describe("guardrails wrapper basename and dynamic subshell parity — all five h
   });
 
   it("double-quoted bash -c scripts with variable expansions still enforce deny, ask, and secret tiers", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretEnv: Hosts = { ...ALL("ask"), codex: "allow" };
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    // a shell read of a .env file is refused once on every host, Codex included
+    const secretEnv: Hosts = ALL("ask");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ['bash -c "rm -rf $HOME"', ALL("deny")],
       ['bash -c "git push --force origin $BRANCH"', ALL("deny")],
       ['sh -c "git push -f origin $BRANCH"', ALL("deny")],
-      ['bash -c "git reset --hard $SHA"', prompted],
+      ['bash -c "git reset --hard $SHA"', lostWork],
       ['bash -c "cat .env; echo $X"', secretEnv],
       ['bash -c "cat ~/.ssh/id_rsa; echo $X"', secretKey],
     ];
@@ -1009,14 +1460,14 @@ describe("guardrails wrapper basename and dynamic subshell parity — all five h
 
 describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — all five hosts", () => {
   it("wrapper long options, env -S variants, bare env -, and eval -- enforce deny, ask, and private-key tiers across all five hosts", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["env -iS 'git push --force origin main'", ALL("deny")],
       ["env -S'rm -rf /'", ALL("deny")],
       ["env --split-string='git push --force origin main'", ALL("deny")],
       ["env --unset FOO git push --force origin main", ALL("deny")],
-      ["env - git reset --hard", prompted],
+      ["env - git reset --hard", lostWork],
       ["timeout --signal KILL 30 git push --force origin main", ALL("deny")],
       ["sudo --user root git push --force origin main", ALL("deny")],
       ['eval -- "git push --force origin main"', ALL("deny")],
@@ -1038,12 +1489,12 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
   });
 
   it("parameter expansions with nested command substitutions or quoted braces still enforce deny, ask, and private-key tiers", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       [": ${X:=$(git push --force origin main)}", ALL("deny")],
       ["echo ${X:-$(rm -rf /)}", ALL("deny")],
-      ["echo ${X:-$(git reset --hard)}", prompted],
+      ["echo ${X:-$(git reset --hard)}", lostWork],
       [": ${X:=$(cat ~/.ssh/id_rsa)}", secretKey],
       ['echo ${X:-"}"}; git push --force origin main', ALL("deny")],
     ];
@@ -1056,13 +1507,13 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
   });
 
   it("malformed glob operands like [z-a] do not crash guardrails into fail-open bypasses", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretEnv: Hosts = { ...ALL("ask"), codex: "allow" };
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretEnv: Hosts = ALL("ask");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["cat '[z-a]' ~/.ssh/id_rsa", secretKey],
       ["cat '[z-a]' .env", secretEnv],
-      ["cat '[z-a]'; env -u FOO git reset --hard", prompted],
+      ["cat '[z-a]'; env -u FOO git reset --hard", lostWork],
     ];
     for (const [command, expected] of table) {
       expect({ command, verdicts: await verdictByHost(command) }).toEqual({
@@ -1073,15 +1524,15 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
   });
 
   it("ANSI-C quoted commands and operands like bash -c $'...' do not bypass deny, ask, or secret tiers", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretEnv: Hosts = { ...ALL("ask"), codex: "allow" };
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretEnv: Hosts = ALL("ask");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["bash -c $'git push --force origin main'", ALL("deny")],
       ["bash -c $'rm -rf /'", ALL("deny")],
       ["rm -rf $'/'", ALL("deny")],
       ["$'git' push --force origin main", ALL("deny")],
-      ["bash -c $'git reset --hard'", prompted],
+      ["bash -c $'git reset --hard'", lostWork],
       ['bash -c $"git push --force origin main"', ALL("deny")],
       ["cat $'.env'", secretEnv],
       ["cat $'id_rsa'", secretKey],
@@ -1096,15 +1547,15 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
   });
 
   it("env split-string variants and long wrapper options do not bypass deny, ask, or private-key tiers", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["env -S'git push --force origin main'", ALL("deny")],
       ["env -iS 'rm -rf /'", ALL("deny")],
       ["env --split-string='git push --force origin main'", ALL("deny")],
-      ["env --split-string 'git reset --hard'", prompted],
+      ["env --split-string 'git reset --hard'", lostWork],
       ["env --unset FOO git push --force origin main", ALL("deny")],
-      ["timeout --signal TERM 10 git reset --hard", prompted],
+      ["timeout --signal TERM 10 git reset --hard", lostWork],
       ["sudo --user root git push --force origin main", ALL("deny")],
       ["env --unset FOO cat ~/.ssh/id_rsa", secretKey],
     ];
@@ -1116,13 +1567,13 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
     }
   });
 
-  it("package publish with leading pnpm, npm, or bun directory or filter flags returns ask across all five hosts", async () => {
-    const prompted: Hosts = ALL("ask");
+  it("package publish with leading pnpm, npm, or bun directory or filter flags is a hard deny across all five hosts", async () => {
+    const refused: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
-      ["pnpm -C packages/pkg publish", prompted],
-      ["pnpm --filter @scope/pkg publish", prompted],
-      ["npm --prefix packages/pkg publish", prompted],
-      ["bun --cwd packages/pkg publish", prompted],
+      ["pnpm -C packages/pkg publish", refused],
+      ["pnpm --filter @scope/pkg publish", refused],
+      ["npm --prefix packages/pkg publish", refused],
+      ["bun --cwd packages/pkg publish", refused],
     ];
     for (const [command, expected] of table) {
       expect({ command, verdicts: await verdictByHost(command) }).toEqual({
@@ -1133,12 +1584,12 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
   });
 
   it("the $$ special parameter before a quote does not open an ANSI-C quote that hides later commands", async () => {
-    const prompted: Hosts = ALL("ask");
-    const secretKey: Hosts = { ...ALL("ask"), codex: "deny", opencode: "deny" };
+    const lostWork: Hosts = ALL("deny");
+    const secretKey: Hosts = ALL("deny");
     const table: [string, Hosts][] = [
       ["echo $$'\\'; git push --force origin main", ALL("deny")],
       ["echo $$'\\'; rm -rf /", ALL("deny")],
-      ["echo $$'\\'; git reset --hard", prompted],
+      ["echo $$'\\'; git reset --hard", lostWork],
       ["echo $$'\\'; cat ~/.ssh/id_rsa", secretKey],
       ["echo $(echo $$'\\'; true); git push --force origin main", ALL("deny")],
       ["echo \"$$\"'\\'; git push --force origin main", ALL("deny")],
@@ -1152,15 +1603,12 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
     }
   });
 
-  it("a command the lexer cannot fully analyse returns ask on every host instead of passing", async () => {
+  it("a command the lexer cannot fully analyse is a hard deny on every host", async () => {
     const table: [string, Hosts][] = [
-      ["eval eval eval eval echo hi", ALL("ask")],
-      ["echo $(echo $(echo $(echo $(echo hi))))", ALL("ask")],
-      ['bash -c "bash -c \'bash -c \\"bash -c true\\"\'"', ALL("ask")],
-      ["echo " + "a".repeat(256 * 1024) + "\ngit push --force origin main", ALL("ask")],
-      ["echo $[1<<2]\necho hi", ALL("ask")],
-      ["(( x = 1<<2 ))\necho hi", ALL("ask")],
-      ["for ((i=0; i<1<<3; i++)); do echo hi; done", ALL("ask")],
+      ["eval eval eval eval echo hi", ALL("deny")],
+      ["echo $(echo $(echo $(echo $(echo hi))))", ALL("deny")],
+      ['bash -c "bash -c \'bash -c \\"bash -c true\\"\'"', ALL("deny")],
+      ["echo " + "a".repeat(256 * 1024) + "\ngit push --force origin main", ALL("deny")],
       ["eval eval eval echo hi", ALL("allow")],
       ["echo $((1<<2))", ALL("allow")],
     ];
@@ -1170,5 +1618,509 @@ describe("guardrails round-2 wrapper, expansion, glob, and quoting parity — al
         verdicts: expected,
       });
     }
+    // A shift the lexer cannot tell from a heredoc is a different limit: it never passes
+    // silently, whichever tier the table gives it.
+    for (const command of [
+      "echo $[1<<2]\necho hi",
+      "(( x = 1<<2 ))\necho hi",
+      "for ((i=0; i<1<<3; i++)); do echo hi; done",
+    ]) {
+      const verdicts = await verdictByHost(command);
+      expect({ command, passed: Object.values(verdicts).includes("allow") }).toEqual({
+        command,
+        passed: false,
+      });
+    }
   });
+});
+
+// Production tier: the one ask. A direct chat on Claude Code or Cursor is asked; a workflow
+// run, a bkit-manage run and every other host are denied on every call.
+const PRODUCTION_PROBES = ["gh pr merge 12 --squash", "git push origin HEAD:main"];
+type GuardContextName = "chat" | "workflow" | "managed";
+
+/** A real repository in the given context: a live workflow lock, a manage `active` marker, or neither. */
+function contextRepo(mode: GuardContextName): string {
+  const repo = makeRepo();
+  if (mode === "workflow") {
+    const fid = "1143-demo";
+    const dir = path.join(repo, "docs", "plans", "202612", "logs", fid);
+    fs.mkdirSync(dir, { recursive: true });
+    const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    fs.writeFileSync(path.join(dir, ".lock"), `${at} build ${fid} tok123\n`);
+    const rows = [
+      { type: "workflow-started", workflow: "build", at, parentSha: "0".repeat(40) },
+      { type: "step-done", workflow: "build", step: "build-start", status: "DONE", at },
+    ];
+    fs.writeFileSync(
+      path.join(dir, "status.jsonl"),
+      `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+    );
+  }
+  if (mode === "managed") {
+    const dir = path.join(repo, ".git", "bkit-outbox", "manage", "1100-parent");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(dir, "active"),
+      JSON.stringify({
+        session: "mgr-1",
+        runToken: "tok",
+        heartbeatAt: new Date().toISOString(),
+        rulesVersion: 1,
+        parent: "1100-parent",
+      }),
+      { mode: 0o600 },
+    );
+  }
+  return repo;
+}
+
+/** What one host decides for each production probe, called twice, in each guard context. */
+function productionDecisions(host: "claude" | "cursor" | "codex" | "antigravity") {
+  const out: Record<string, string[]> = {};
+  for (const mode of ["chat", "workflow", "managed"] as GuardContextName[]) {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-prod-state-"));
+    try {
+      const call = hostCall(host, contextRepo(mode), state);
+      out[mode] = PRODUCTION_PROBES.flatMap((command) => [
+        call(command).decision,
+        call(command).decision,
+      ]);
+    } finally {
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  }
+  return out;
+}
+
+it("production — Claude Code asks only in a direct chat", () => {
+  expect(productionDecisions("claude")).toEqual({
+    chat: ["ask", "ask", "ask", "ask"],
+    workflow: ["deny", "deny", "deny", "deny"],
+    managed: ["deny", "deny", "deny", "deny"],
+  });
+});
+
+it("production — Cursor asks only in a direct chat", () => {
+  expect(productionDecisions("cursor")).toEqual({
+    chat: ["ask", "ask", "ask", "ask"],
+    workflow: ["deny", "deny", "deny", "deny"],
+    managed: ["deny", "deny", "deny", "deny"],
+  });
+});
+
+it("production — Codex, OpenCode and Antigravity deny with the advice to use a host that can prompt", async () => {
+  const advice = "direct Claude Code or Cursor chat";
+  for (const host of ["codex", "antigravity"] as const) {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-prod-state-"));
+    try {
+      const call = hostCall(host, contextRepo("chat"), state);
+      for (const command of PRODUCTION_PROBES) {
+        for (const attempt of [1, 2]) {
+          const result = call(command);
+          expect(result.decision, `${host} ${command} #${attempt}`).toBe("deny");
+          expect(result.raw, `${host} ${command} #${attempt}`).toContain(advice);
+        }
+      }
+    } finally {
+      fs.rmSync(state, { recursive: true, force: true });
+    }
+  }
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-parity-oc-prod-state-"));
+  const savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = state;
+  try {
+    const repo = contextRepo("chat");
+    const { v1, v2 } = await opencodeHooks();
+    const session = `gr-parity-oc-prod-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    for (const command of PRODUCTION_PROBES) {
+      for (const attempt of [1, 2]) {
+        const a = await settle(() =>
+          v2({
+            tool: "shell",
+            sessionID: `${session}-v2`,
+            id: "c",
+            input: { command, workdir: repo },
+          }),
+        );
+        const b = await settle(() =>
+          v1(
+            { tool: "bash", sessionID: `${session}-v1`, callID: "c" },
+            { args: { command, workdir: repo } },
+          ),
+        );
+        for (const r of [a, b]) {
+          expect(r.verdict, `opencode ${command} #${attempt}`).toBe("deny");
+          expect(r.reason, `opencode ${command} #${attempt}`).toContain(advice);
+        }
+      }
+    }
+  } finally {
+    restoreTmpdir(savedTmpdir);
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Tier matrix: every command of each tests/fixtures/guard-tiers/*.json file, on all five
+// hosts, in a feature worktree and the main checkout, with the work clean or at risk, in a
+// chat, a workflow run and a managed run. A command in a file's `matrix` list carries its
+// own `expect`, which maps `<location>/<state>/<context>` to the verdict (`allow`,
+// `refuse-once`, `deny` or `ask`); `hosts.<host>` overrides single rows for a host that
+// decides differently. A command in a list named by MATRIX_LISTS takes either the verdict
+// of its own `tier` (or a fixed verdict) on every row, or the rows of the `matrix` command
+// the list is declared "like".
+// ---------------------------------------------------------------------------
+
+type MatrixHost = "claude" | "codex" | "cursor" | "antigravity" | "opencode";
+const MATRIX_HOSTS: MatrixHost[] = ["claude", "codex", "cursor", "antigravity", "opencode"];
+const MATRIX_LOCATIONS = ["feature", "main"] as const;
+const MATRIX_STATES = ["clean", "at-risk"] as const;
+const MATRIX_CONTEXTS: GuardContextName[] = ["chat", "workflow", "managed"];
+const MATRIX_FILES = fs
+  .readdirSync(FIXTURES)
+  .filter((name) => name.endsWith(".json"))
+  .map((name) => name.slice(0, -".json".length))
+  .sort();
+const MATRIX_FID = "1143-guard-matrix";
+const MATRIX_OTHER_FID = "1144-guard-other";
+const MATRIX_UNIFORM = new Set(["allow", "refuse-once", "deny"]);
+
+interface MatrixCase {
+  command: string;
+  expect: Record<string, string>;
+  hosts?: Partial<Record<MatrixHost, Record<string, string>>>;
+}
+
+type MatrixItem = string | { command: string; tier?: string };
+
+/**
+ * `like` is `tier` (each item's own tier), a fixed verdict, or a `matrix` command to copy,
+ * written `<command>` for the same file or `<file>::<command>` for another one. `overrides`
+ * gives single commands their own `like`. `list` is a key of the file, or a dotted path
+ * such as `limits.depth`.
+ */
+const MATRIX_LISTS: Record<
+  string,
+  Array<{ list: string; like: string; overrides?: Record<string, string> }>
+> = {
+  hard: [
+    { list: "forceWithLease", like: "deny" },
+    { list: "forceIfIncludes", like: "deny" },
+    { list: "noVerify", like: "deny" },
+    { list: "privileged", like: "deny" },
+    { list: "publishAndAdmin", like: "deny" },
+    { list: "root", like: "deny" },
+  ],
+  secret: [
+    { list: "fetch", like: "tier" },
+    { list: "envReads", like: "tier" },
+    { list: "envUploads", like: "tier" },
+  ],
+  production: [
+    { list: "commands", like: "git push origin HEAD:main" },
+    { list: "sweeps", like: "git push origin HEAD:main" },
+    { list: "ghWrites", like: "git push origin HEAD:main" },
+    { list: "ghReads", like: "allow" },
+  ],
+  "lost-work": [
+    {
+      list: "lostWork",
+      like: "git reset --hard",
+      overrides: {
+        "git clean -fdx": "git branch -D unmerged",
+        "git clean -fX": "git branch -D unmerged",
+      },
+    },
+    { list: "mainCheckout", like: "git switch side" },
+    { list: "cleanup", like: "refuse-once::git stash push -m wip" },
+  ],
+  "refuse-once": [
+    {
+      list: "recoverable",
+      like: "git stash push -m wip",
+      overrides: {
+        "git stash pop": "refuse-once",
+        "git filter-branch --tree-filter true": "refuse-once",
+      },
+    },
+    { list: "skipCi", like: "allow" },
+    { list: "limits.depth", like: "deny" },
+    { list: "machineWide", like: "refuse-once" },
+    { list: "stashRead", like: "allow" },
+    {
+      list: "chained",
+      like: "tier",
+      overrides: { "env -u FOO git reset --hard": "lost-work::git reset --hard" },
+    },
+  ],
+};
+
+/**
+ * Rows where a host decides differently for a list command. Antigravity delivers the
+ * shell-as-edit advisory of a file checkout as a deny held once, the other hosts as context.
+ */
+const MATRIX_HOST_ROWS: Record<string, MatrixCase["hosts"]> = {
+  "git checkout -- a.txt": {
+    antigravity: {
+      "feature/clean/chat": "refuse-once",
+      "feature/clean/workflow": "refuse-once",
+      "feature/clean/managed": "refuse-once",
+    },
+  },
+};
+
+function matrixKeys(): string[] {
+  const keys: string[] = [];
+  for (const location of MATRIX_LOCATIONS) {
+    for (const work of MATRIX_STATES) {
+      for (const context of MATRIX_CONTEXTS) keys.push(`${location}/${work}/${context}`);
+    }
+  }
+  return keys;
+}
+
+function matrixDoc(file: string): Record<string, unknown> {
+  return JSON.parse(fs.readFileSync(path.join(FIXTURES, `${file}.json`), "utf-8")) as Record<
+    string,
+    unknown
+  >;
+}
+
+function matrixExpectation(
+  file: string,
+  like: string,
+  item: MatrixItem,
+): Pick<MatrixCase, "expect" | "hosts"> {
+  const verdict = like === "tier" ? (item as { tier: string }).tier : like;
+  if (MATRIX_UNIFORM.has(verdict)) {
+    return { expect: Object.fromEntries(matrixKeys().map((key) => [key, verdict])) };
+  }
+  const [otherFile, command] = like.includes("::") ? like.split("::") : [file, like];
+  const matrix = (matrixDoc(otherFile).matrix ?? []) as MatrixCase[];
+  const base = matrix.find((c) => c.command === command);
+  if (!base) throw new Error(`no matrix command "${like}" to copy`);
+  return { expect: base.expect, hosts: base.hosts };
+}
+
+function matrixCases(file: string): MatrixCase[] {
+  const doc = matrixDoc(file);
+  const cases = [...((doc.matrix ?? []) as MatrixCase[])];
+  const seen = new Set(cases.map((c) => c.command));
+  for (const { list, like, overrides } of MATRIX_LISTS[file] ?? []) {
+    const items = list
+      .split(".")
+      .reduce<unknown>((node, key) => (node as Record<string, unknown> | undefined)?.[key], doc);
+    for (const item of (items ?? []) as MatrixItem[]) {
+      const command = typeof item === "string" ? item : item.command;
+      if (seen.has(command)) continue;
+      seen.add(command);
+      const expectation = matrixExpectation(file, overrides?.[command] ?? like, item);
+      const hosts = { ...expectation.hosts, ...MATRIX_HOST_ROWS[command] };
+      cases.push({ command, expect: expectation.expect, hosts });
+    }
+  }
+  return cases;
+}
+
+function matrixGit(cwd: string, ...args: string[]): void {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  const res = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    cwd,
+    env,
+    encoding: "utf-8",
+  });
+  if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+}
+
+interface MatrixRepo {
+  main: string;
+  worktree: string;
+}
+
+const matrixRepos = new Map<string, MatrixRepo>();
+
+/** A real repository with a linked worktree, in one work state and one guard context. */
+function matrixRepo(state: (typeof MATRIX_STATES)[number], context: GuardContextName): MatrixRepo {
+  const cached = matrixRepos.get(`${state}/${context}`);
+  if (cached) return cached;
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-matrix-")));
+  scratchRepos.push(base);
+  const main = path.join(base, "main");
+  fs.mkdirSync(main);
+  matrixGit(main, "init", "-q", "-b", "dev");
+  fs.writeFileSync(path.join(main, ".gitignore"), ".worktrees/\ndocs/plans/\n");
+  fs.writeFileSync(path.join(main, "a.txt"), "a\n");
+  matrixGit(main, "add", "-A");
+  matrixGit(main, "commit", "-q", "-m", "base");
+  const worktree = path.join(main, ".worktrees", MATRIX_FID);
+  matrixGit(main, "worktree", "add", "-q", "-b", `feat/${MATRIX_FID}`, worktree);
+  if (context === "workflow") {
+    const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    for (const fid of [MATRIX_FID, MATRIX_OTHER_FID]) {
+      const dir = path.join(main, "docs", "plans", "202612", "logs", fid);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, ".lock"), `${at} build ${fid} tok123\n`);
+      fs.writeFileSync(
+        path.join(dir, "status.jsonl"),
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", at })}\n`,
+      );
+    }
+  }
+  if (context === "managed") {
+    const dir = path.join(main, ".git", "bkit-outbox", "manage", "1100-parent");
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(dir, "active"),
+      JSON.stringify({ session: "mgr-1", parent: "1100" }),
+    );
+  }
+  if (state === "at-risk") {
+    for (const checkout of [main, worktree]) fs.appendFileSync(path.join(checkout, "a.txt"), "b\n");
+  }
+  const repo = { main, worktree };
+  matrixRepos.set(`${state}/${context}`, repo);
+  return repo;
+}
+
+function runHookAsync(hook: string, cwd: string, state: string, payload: unknown): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("node", [hook], {
+      cwd,
+      env: { ...process.env, TMPDIR: state, TMP: state, TEMP: state },
+    });
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    child.on("error", reject);
+    const timer = setTimeout(() => child.kill(), 20_000);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(out.trim());
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+/** `allow`, `ask`, `deny`, or `refuse-once` (a deny that carries the repeat-to-proceed line). */
+function matrixVerdict(decision: string, raw: string): string {
+  return decision === "deny" && raw.includes(RETRY_MARKER) ? "refuse-once" : decision;
+}
+
+async function matrixSpawnVerdict(
+  host: Exclude<MatrixHost, "opencode">,
+  cwd: string,
+  state: string,
+  command: string,
+  session: string,
+): Promise<string> {
+  if (host === "cursor") {
+    const raw = await runHookAsync(CURSOR, cwd, state, {
+      command,
+      cwd,
+      workspace_roots: [cwd],
+      session_id: session,
+    });
+    const out = raw ? (JSON.parse(raw) as Record<string, any>) : {};
+    return matrixVerdict(String(out.permission ?? "allow"), raw);
+  }
+  if (host === "antigravity") {
+    const raw = await runHookAsync(ANTIGRAVITY, cwd, state, {
+      conversationId: session,
+      toolCall: { name: "run_command", args: { CommandLine: command, Cwd: cwd } },
+      workspacePaths: [cwd],
+    });
+    const out = raw ? (JSON.parse(raw) as Record<string, any>) : {};
+    return matrixVerdict(String(out.decision ?? "allow"), raw);
+  }
+  const raw = await runHookAsync(host === "claude" ? CLAUDE : CODEX, cwd, state, {
+    ...(host === "claude" ? { hook_event_name: "PreToolUse" } : {}),
+    tool_name: "Bash",
+    tool_input: { command },
+    cwd,
+    session_id: session,
+  });
+  const out = raw ? (JSON.parse(raw) as Record<string, any>) : {};
+  return matrixVerdict(String(out.hookSpecificOutput?.permissionDecision ?? "allow"), raw);
+}
+
+async function matrixOpencodeVerdict(cwd: string, command: string, session: string) {
+  const { v1, v2 } = await opencodeHooks();
+  const a = await settle(() =>
+    v2({ tool: "shell", sessionID: `${session}-v2`, id: "c", input: { command, workdir: cwd } }),
+  );
+  const b = await settle(() =>
+    v1(
+      { tool: "bash", sessionID: `${session}-v1`, callID: "c" },
+      { args: { command, workdir: cwd } },
+    ),
+  );
+  const toVerdict = (r: { verdict: string; reason?: string }) =>
+    matrixVerdict(r.verdict, r.reason ?? "");
+  const [x, y] = [toVerdict(a), toVerdict(b)];
+  return x === y ? x : `v2 ${x} but v1 ${y}`;
+}
+
+/** Runs every case on one host over all twelve location/state/context rows. */
+async function runMatrixHost(
+  host: MatrixHost,
+  cases: MatrixCase[],
+): Promise<{ rows: number; mismatches: string[] }> {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-gr-matrix-state-"));
+  const savedTmpdir = process.env.TMPDIR;
+  if (host === "opencode") process.env.TMPDIR = state;
+  const mismatches: string[] = [];
+  let rows = 0;
+  try {
+    const pending: Array<() => Promise<void>> = [];
+    for (const c of cases) {
+      for (const location of MATRIX_LOCATIONS) {
+        for (const work of MATRIX_STATES) {
+          for (const context of MATRIX_CONTEXTS) {
+            const key = `${location}/${work}/${context}`;
+            const want = c.hosts?.[host]?.[key] ?? c.expect[key];
+            const repo = matrixRepo(work, context);
+            const cwd = location === "main" ? repo.main : repo.worktree;
+            rows += 1;
+            const session = `gr-matrix-${host}-${process.pid}-${rows}`;
+            pending.push(async () => {
+              const got =
+                host === "opencode"
+                  ? await matrixOpencodeVerdict(cwd, c.command, session)
+                  : await matrixSpawnVerdict(host, cwd, state, c.command, session);
+              if (got !== want) {
+                mismatches.push(`${c.command} | ${key}: expected ${want}, got ${got}`);
+              }
+            });
+          }
+        }
+      }
+    }
+    const width = host === "opencode" ? 1 : 12;
+    for (let i = 0; i < pending.length; i += width) {
+      await Promise.all(pending.slice(i, i + width).map((run) => run()));
+    }
+  } finally {
+    if (host === "opencode") restoreTmpdir(savedTmpdir);
+    fs.rmSync(state, { recursive: true, force: true });
+  }
+  return { rows, mismatches };
+}
+
+describe("guardrails tier matrix — all five hosts", () => {
+  for (const file of MATRIX_FILES) {
+    for (const host of MATRIX_HOSTS) {
+      it(
+        `${file}.json gives its expected verdict on ${host} in every location, state and context`,
+        async () => {
+          const cases = matrixCases(file);
+          expect(cases.length, `${file}.json has commands`).toBeGreaterThan(0);
+          const { rows, mismatches } = await runMatrixHost(host, cases);
+          expect(rows).toBe(cases.length * 12);
+          expect(mismatches).toEqual([]);
+        },
+        localLimit(480_000),
+      );
+    }
+  }
 });

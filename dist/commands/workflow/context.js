@@ -436,7 +436,8 @@ function readable(file) {
         return { ok: false, problem: err.message };
     }
 }
-function replaceFile(file, tmp, content) {
+/** Replace `file` with `content` through `tmp` and a rename; returns the failure message, else undefined. */
+export function replaceFile(file, tmp, content) {
     try {
         fs.writeFileSync(tmp, content);
         fs.renameSync(tmp, file);

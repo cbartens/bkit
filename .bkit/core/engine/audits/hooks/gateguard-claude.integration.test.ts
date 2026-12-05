@@ -288,8 +288,8 @@ describe("gateguard hook — docs/*.md density advisory (#422)", () => {
     expect(hookOutput(r)["additionalContext"]).not.toContain("docs/*.md authoring");
   });
 
-  it("does NOT match docs/knowledge.jsonl (gated on .md)", () => {
-    const r = run(editPayload("docs/knowledge.jsonl", newSession()));
+  it("does NOT match a docs/ jsonl file below the ledger folder (gated on .md)", () => {
+    const r = run(editPayload("docs/plans/notes.jsonl", newSession()));
     expect(r.status).toBe(0);
     expect(hookOutput(r)["additionalContext"]).not.toContain("docs/*.md authoring");
   });
@@ -343,6 +343,7 @@ describe("gateguard hook — shell and notebook advice (shared identity)", () =>
       session_id: session,
       hook_event_name: "PreToolUse",
       tool_name: "NotebookEdit",
+      cwd: ws,
       tool_input: { notebook_path: nb, new_source: "x = 1", edit_mode: "replace" },
     });
     expect(notebook.status).toBe(0);
@@ -355,6 +356,7 @@ describe("gateguard hook — shell and notebook advice (shared identity)", () =>
       run({
         session_id: session,
         tool_name: "NotebookEdit",
+        cwd: ws,
         tool_input: { notebook_path: nb, new_source: "y", edit_mode: "replace" },
       }).raw.trim(),
     ).toBe("");
@@ -376,11 +378,11 @@ describe("gateguard hook — shell and notebook advice (shared identity)", () =>
     expect(shell.context).toContain("Which Sections Apply");
 
     // The shell acknowledgement and the edit tool share one warning record.
-    const afterShell = run(editPayload(path.join(ws, "docs", "one.md"), session));
+    const afterShell = run(editPayload(path.join(ws, "docs", "one.md"), session, { cwd: ws }));
     expect(afterShell.raw.trim()).toBe("");
 
     // And the other direction: an edit-tool warning silences the shell checklist.
-    run(editPayload(path.join(ws, "docs", "three.md"), session));
+    run(editPayload(path.join(ws, "docs", "three.md"), session, { cwd: ws }));
     const again = runGuard({
       session_id: session,
       tool_name: "Bash",

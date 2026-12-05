@@ -17,5 +17,9 @@ function bkitGateguard(payload) {
   const isNewFile =
     payload.tool_name === "Write" && typeof filePath === "string" && !fs.existsSync(filePath);
   const cwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
+  // The Claude and Cursor hooks carry this block byte for byte; the hook's folder names the host.
+  const host = /[\\/]\.cursor[\\/]/.test(process.argv[1] || "") ? "cursor" : "claude";
+  const gate = editTierGate(filePath, payload.session_id, payload.agent_id, cwd, host);
+  if (gate) return { mode: "deny", context: gate.reason };
   return firstTouchAdvice(filePath, dedupKey(payload.session_id, payload.agent_id), isNewFile, cwd);
 }

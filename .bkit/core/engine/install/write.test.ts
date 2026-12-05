@@ -1467,6 +1467,82 @@ function allowOf(doc: unknown): string[] {
   return (doc as { permissions: { allow: string[] } }).permissions.allow;
 }
 
+/** Every `permissions.ask` row the v6.2.0 release shipped in .claude/settings.json. */
+const V620_CLAUDE_ASKS = [
+  "Bash(sudo:*)",
+  "Bash(doas:*)",
+  "Bash(brew install:*)",
+  "Bash(pnpm publish:*)",
+  "Bash(npm publish:*)",
+  "Bash(bun publish:*)",
+  "Bash(git reset --hard:*)",
+  "Bash(git clean -fd:*)",
+  "Bash(git clean -fdx:*)",
+  "Bash(git filter-branch:*)",
+  "Bash(git checkout -- .:*)",
+  "Bash(git restore .:*)",
+  "Bash(git stash drop:*)",
+  "Bash(git stash clear:*)",
+  "Bash(git rebase -i:*)",
+  "Bash(gh repo delete:*)",
+  "Bash(gh pr close:*)",
+  "Bash(gh release delete:*)",
+  "Bash(git reset *--hard*)",
+  "Bash(git -* reset *--hard*)",
+  "Bash(git clean -*f*)",
+  "Bash(git checkout *.)",
+  "Bash(git checkout * . *)",
+  "Bash(git restore *.)",
+  "Bash(git restore * . *)",
+  "Bash(git rebase * -i)",
+  "Bash(git rebase * -i *)",
+  "Bash(git rebase *--interactive*)",
+  "Bash(git * --no-verify)",
+  "Bash(git * --no-verify *)",
+  "Bash(git commit -n*)",
+  "Bash(git commit * -n)",
+  "Bash(git commit * -n *)",
+  "Bash(*bkit*tests jump*)",
+  "Bash(*cli.js tests jump*)",
+  "Bash(*cli.ts tests jump*)",
+  "Read(./.env)",
+  "Read(./.env.*)",
+  "Read(./**/.env)",
+  "Read(./**/.env.*)",
+  "Read(./.bkit/.env)",
+];
+
+it("retired settings entries — find and prune › upgrade prunes the v6.2.0 Claude ask entries", () => {
+  const mine = "Bash(my-custom-ask *)";
+  const doc = {
+    permissions: {
+      allow: ["Bash(*)"],
+      deny: ["Read(./**/*.pem)"],
+      ask: [...V620_CLAUDE_ASKS, mine],
+    },
+  };
+  const out = pruneRetiredSettingsEntries(".claude/settings.json", doc as JsonValue) as {
+    permissions: { allow: string[]; deny: string[]; ask: string[] };
+  };
+  expect(out.permissions.ask).toEqual([mine]);
+  expect(out.permissions.deny).toEqual(["Read(./**/*.pem)"]);
+  expect(out.permissions.allow).toEqual(["Bash(*)"]);
+  const again = pruneRetiredSettingsEntries(".claude/settings.json", out as JsonValue);
+  expect(again).toEqual(out);
+});
+
+it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask", () => {
+  expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(12 + V620_CLAUDE_ASKS.length);
+  const keys = RETIRED_SETTINGS_ENTRIES.map((e) => `${e.file}|${e.path}|${e.value}`);
+  expect(keys).toEqual(
+    expect.arrayContaining(
+      V620_CLAUDE_ASKS.map((value) => `.claude/settings.json|permissions.ask|${value}`),
+    ),
+  );
+  const earlier = RETIRED_SETTINGS_ENTRIES.filter((e) => e.path !== "permissions.ask");
+  expect(earlier).toHaveLength(12);
+});
+
 describe("retired settings entries — find and prune", () => {
   it("shipped list holds mcp__claude_ai_Linear__* for .claude/settings.json permissions.allow", () => {
     expect(RETIRED_SETTINGS_ENTRIES).toBeDefined();
@@ -1474,7 +1550,7 @@ describe("retired settings entries — find and prune", () => {
     expect(text).toContain(".claude/settings.json");
     expect(text).toContain("permissions.allow");
     expect(text).toContain(RETIRED_LINEAR);
-    expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(12);
+    expect(RETIRED_SETTINGS_ENTRIES.length).toBeGreaterThanOrEqual(12);
     expect(text).toContain("Bash(git push --force-with-lease:*)");
     expect(text).not.toContain("Bash(rm -rf ~/*)");
   });
@@ -1839,13 +1915,24 @@ describe("writeTier2JsonContained — retired settings entries", () => {
 describe("retired settings list — shipped settings", () => {
   it("no retired value is in the shipped .bkit/shared/.claude/settings.json at its path", () => {
     const sharedRoot = path.join(__dirname, "..", "..", "..", "shared");
-    for (const entry of RETIRED_SETTINGS_ENTRIES) {
+    // A retired `permissions.ask` row counts as absent once the shipped file has no ask key;
+    // the ask key itself is checked below.
+    for (const entry of RETIRED_SETTINGS_ENTRIES.filter((e) => e.path !== "permissions.ask")) {
       const shippedPath = path.join(sharedRoot, entry.file);
       expect(fs.existsSync(shippedPath), `${shippedPath} is not shipped`).toBe(true);
       let node: unknown = JSON.parse(fs.readFileSync(shippedPath, "utf-8"));
       for (const key of entry.path.split(".")) node = (node as Record<string, unknown>)[key];
       expect(Array.isArray(node), `${entry.file} has no ${entry.path} array`).toBe(true);
       expect(node as unknown[]).not.toContain(entry.value);
+    }
+    const shipped = JSON.parse(
+      fs.readFileSync(path.join(sharedRoot, ".claude/settings.json"), "utf-8"),
+    ) as {
+      permissions: Record<string, unknown>;
+    };
+    expect(shipped.permissions.ask).toBeUndefined();
+    for (const value of V620_CLAUDE_ASKS) {
+      expect(shipped.permissions.allow as string[]).not.toContain(value);
     }
   });
 });

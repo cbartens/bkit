@@ -162,6 +162,8 @@
         ".bkit/core/hooks/guardrails-read.js",
         ".bkit/core/hooks/guardrails-shell.js",
         ".bkit/core/hooks/guardrails-tiers.js",
+        ".bkit/core/hooks/guardrails-context.js",
+        ".bkit/core/hooks/guardrails-retry.js",
         "**/.claude/hooks/bkit-guardrails.cjs",
         "**/.cursor/hooks/bkit-guardrails.cjs",
         "**/.codex/hooks/bkit-guardrails.cjs",
@@ -183,6 +185,15 @@
           "enabled": false
         },
         "boundary/gate-suppression": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "files": [".bkit/core/hooks/guardrails-context.js", ".bkit/core/hooks/guardrails-retry.js"],
+      "_reason": "Hook parts run in a host's guard path and fail open: a failed context lookup or retry-log write must never block or break the call, so each catch returns the documented default. Scoped to these two files and this rule.",
+      "rules": {
+        "defensive.empty-catch": {
           "enabled": false
         }
       }

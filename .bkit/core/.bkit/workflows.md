@@ -1675,7 +1675,7 @@ Auto mode drops broad allow rules that grant arbitrary code execution: blanket `
 | `deny` | Blocks | Blocks, before the classifier is consulted |
 | Undeclared network host | Reachable once trusted | Classifier-blocked unless named in `autoMode.environment` |
 
-`.mcp.json` declares the wired tracker's server: `mcpServers.github.url = https://api.githubcopilot.com/mcp/`, `mcpServers.linear.url = https://mcp.linear.app/mcp` or `mcpServers.jira.url = https://mcp.atlassian.com/v2/mcp`. SessionStart hook `bash .claude/hooks/bkit-preflight.sh` runs at every session start.
+`.mcp.json` declares the wired tracker's server: `mcpServers.github.url = https://api.githubcopilot.com/mcp/`, `mcpServers.linear.url = https://mcp.linear.app/mcp` or `mcpServers.jira.url = https://mcp.atlassian.com/v2/mcp`. SessionStart hook `bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/bkit-preflight.sh` runs at every session start.
 
 **Anti-pattern:** never use `--dangerously-skip-permissions` on a host. It is for sandbox CI containers only.
 

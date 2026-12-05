@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-rules.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-rules.cjs",
             "statusMessage": "bkit rules"
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-gateguard.cjs && node .codex/hooks/bkit-gateguard.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-gateguard.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-gateguard.cjs",
             "statusMessage": "bkit GateGuard"
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-guardrails.cjs && node .codex/hooks/bkit-guardrails.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-guardrails.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-guardrails.cjs",
             "statusMessage": "bkit guardrails"
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-readguard.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-readguard.cjs",
             "statusMessage": "bkit ReadGuard"
           }
         ]
@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-rules.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-rules.cjs",
             "statusMessage": "bkit rules"
           }
         ]
@@ -57,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-rules.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-rules.cjs",
             "statusMessage": "bkit rules"
           }
         ]
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+            "command": "d=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"; test -f \"$d\"/.codex/hooks/bkit-readguard.cjs || exit 0; node \"$d\"/.codex/hooks/bkit-readguard.cjs",
             "statusMessage": "bkit ReadGuard"
           }
         ]

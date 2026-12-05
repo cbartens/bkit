@@ -7,12 +7,13 @@
 //
 // TWO THINGS DIFFER FROM THE CURSOR TWIN:
 //
-//   1. ASK IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not implement it —
-//      an attempt is recorded as an error and the tool call proceeds anyway. The ask
-//      tier is blocked once with the advice as the reason (verdict `hold`); the identical
-//      retry passes. The secret tier is `additionalContext`: an advisory the model reads,
-//      the command still runs. The deny tier is a real block on every call. Asserted in
-//      bkit's hook parity tests; see providers.md.
+//   1. REFUSE-ONCE IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not
+//      implement it — an attempt is recorded as an error and the tool call proceeds anyway.
+//      A refuse-once command is blocked once with the advice as the reason (verdict `hold`);
+//      the identical retry passes and is logged. The production tier is blocked like the
+//      deny tier, because Codex cannot prompt. The edit tier is `additionalContext`: an
+//      advisory the model reads, the command still runs. The deny tier is a real block on
+//      every call. Asserted in bkit's hook parity tests; see providers.md.
 //   2. ENVELOPE. Codex is the Claude-family hook contract (stdin `tool_name` /
 //      `tool_input`, stdout `hookSpecificOutput`), not Cursor's `beforeShellExecution`
 //      + `{ permission }` shape.
@@ -57,6 +58,10 @@ const crypto = require("node:crypto");
 
 // {{BKIT_PART antigravity-hook.js}}
 
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
 if (typeof lexShell !== "function") {
   throw new Error("bkit: unrendered hook template");
 }
@@ -82,21 +87,49 @@ function deny(reason) {
  * @param {string} cmd
  * @param {{ cwd?: string, root?: string, dirs: string[] }} ctx the call's directories (`hookContext`)
  */
-function decideShell(cmd, ctx, session) {
+function decideShell(cmd, hookCtx, session) {
   const c = String(cmd || "").trim();
+  const ctx = withGuardContext(hookCtx);
   const v = classifyShell(c, "codex", ctx);
   if (!v) return allow();
-  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, { command: c, ctx, session });
-  acknowledgeSelected(advice.selected);
-  if (v.tier === "deny") return deny(advice.text);
-  // Codex cannot prompt: the ask tier is held once (the identical retry in the same cwd
-  // passes); the secret and other advisory tiers are context the model reads while the
-  // command runs.
-  if (v.tier === "ask") {
-    const signature = JSON.stringify([v.tier, ctx && ctx.cwd ? ctx.cwd : "", c]);
-    const held = adviseOnceDelivery("codex-ask", session, signature, advice.text);
-    return held.delivered ? hold(held.decision.reason) : allow();
+  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, {
+    command: c,
+    ctx,
+    session,
+    reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.codex.unit),
+  });
+  if (v.tier === "deny") {
+    acknowledgeSelected(advice.selected);
+    return deny(advice.text);
   }
+  // Codex cannot prompt: the production tier is refused every time like the deny tier, and a
+  // refuse-once command is held once, so its identical retry in the same cwd runs. The edit
+  // tier is context the model reads while the command runs.
+  if (v.tier === "ask") return deny(advice.text);
+  if (v.tier === "refuse-once") {
+    const signature = JSON.stringify([path.resolve((ctx && ctx.cwd) || process.cwd()), c]);
+    const held = holdOrRetry(
+      "guardrails",
+      session,
+      signature,
+      advice.text,
+      {
+        host: "codex",
+        session,
+        cwd: ctx.cwd,
+        fid: ctx.guard.fid,
+        rule: v.id,
+        command: c,
+      },
+      ctx.guard,
+    );
+    if (!held.allow) {
+      acknowledgeSelected(advice.selected);
+      return hold(held.reason);
+    }
+    return held.reason ? ask(held.reason) : allow();
+  }
+  acknowledgeSelected(advice.selected);
   return ask(advice.text);
 }
 

@@ -594,3 +594,65 @@ describe("Scenario: .envrc (template) and the .bkit/.env gitignore entry", () =>
     expect(after2).toContain(".bkit/.env");
   });
 });
+
+// ---------------------------------------------------------------------------
+// The guardrails hook covers the Read tool as well as Bash: one PreToolUse group, and an
+// upgrade of an older settings file keeps a consumer's own hook on Bash.
+// ---------------------------------------------------------------------------
+
+const GUARDRAILS =
+  "test -f .claude/hooks/bkit-guardrails.cjs && node .claude/hooks/bkit-guardrails.cjs || true";
+const CONSUMER = "echo consumer-bash-hook";
+
+type Group = { matcher?: string; hooks?: { command?: string }[] };
+const preToolUse = (): Group[] => {
+  const onDisk = JSON.parse(
+    fs.readFileSync(path.join(tmpDir, ".claude", "settings.json"), "utf-8"),
+  ) as { hooks?: { PreToolUse?: Group[] } };
+  return onDisk.hooks?.PreToolUse ?? [];
+};
+const hasCommand = (g: Group, needle: string) =>
+  (g.hooks ?? []).some((h) => (h.command ?? "").includes(needle));
+
+it("guardrails matcher › install ships one Bash|Read guardrails group and upgrade keeps a consumer hook on Bash", () => {
+  runClaudeModule(makeCtx());
+  const shipped = preToolUse().filter((g) => hasCommand(g, "bkit-guardrails.cjs"));
+  expect(shipped).toHaveLength(1);
+  expect(shipped[0]!.matcher).toBe("Bash|Read");
+
+  // The settings a v6.2.0 install wrote: the guardrails group matched Bash only, and the
+  // consumer added a hook of their own to it.
+  fs.rmSync(path.join(tmpDir, ".claude"), { recursive: true, force: true });
+  fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+  fs.writeFileSync(
+    path.join(tmpDir, ".claude", "settings.json"),
+    JSON.stringify(
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Bash",
+              hooks: [
+                { type: "command", command: GUARDRAILS },
+                { type: "command", command: CONSUMER },
+              ],
+            },
+          ],
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf-8",
+  );
+  runClaudeModule(makeCtx());
+  const groups = preToolUse();
+  const guardGroups = groups.filter((g) => hasCommand(g, "bkit-guardrails.cjs"));
+  expect(guardGroups).toHaveLength(1);
+  expect(guardGroups[0]!.matcher).toBe("Bash|Read");
+  expect(hasCommand(guardGroups[0]!, CONSUMER)).toBe(false);
+  const consumerGroups = groups.filter((g) => hasCommand(g, CONSUMER));
+  expect(consumerGroups).toHaveLength(1);
+  expect(consumerGroups[0]!.matcher).toBe("Bash");
+  expect(hasCommand(consumerGroups[0]!, "bkit-guardrails.cjs")).toBe(false);
+});

@@ -304,13 +304,14 @@ describe("Permissions", () => {
   function readShippedPermissions() {
     const rawClaude = read(".bkit/shared/.claude/settings.json");
     const rawSettings = JSON.parse(rawClaude) as {
-      permissions: { deny: string[]; ask: string[]; allow: string[] };
+      permissions: { deny: string[]; ask?: string[]; allow: string[] };
     };
-    const sharedBash = [...rawSettings.permissions.deny, ...rawSettings.permissions.ask].filter(
-      (p) => p.startsWith("Bash("),
-    );
+    const sharedBash = [
+      ...rawSettings.permissions.deny,
+      ...(rawSettings.permissions.ask ?? []),
+    ].filter((p) => p.startsWith("Bash("));
     const settings = JSON.parse(renderClaudeSettingsJson(rawClaude)) as {
-      permissions: { deny: string[]; ask: string[]; allow: string[] };
+      permissions: { deny: string[]; ask?: string[]; allow: string[] };
     };
     const opencode = JSON.parse(read(".bkit/shared/.opencode/opencode.json")) as {
       permission?: Record<string, unknown>;

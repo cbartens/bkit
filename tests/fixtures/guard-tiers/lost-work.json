@@ -1,0 +1,113 @@
+{
+  "matrix": [
+    {
+      "command": "git reset --hard",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "git clean -fd",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "git restore a.txt",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "git branch -D unmerged",
+      "expect": {
+        "feature/clean/chat": "deny",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "deny",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "git switch side",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "allow",
+        "feature/at-risk/workflow": "allow",
+        "feature/at-risk/managed": "allow",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    }
+  ],
+  "lostWork": [
+    "git reset --hard",
+    "git clean -fd",
+    "git clean -fdx",
+    "git clean -fX",
+    "git restore a.txt",
+    "git checkout -- a.txt",
+    "git branch -D unmerged"
+  ],
+  "cleanup": ["git reset", "git restore a.txt", "git clean -fd", "git stash push -m wip"],
+  "mainCheckout": ["git switch side", "git checkout side"],
+  "conflicted": [
+    "git checkout --theirs -- a.txt",
+    "git checkout --ours -- a.txt",
+    "git checkout --theirs a.txt",
+    "git restore --ours a.txt",
+    "git restore --theirs a.txt"
+  ],
+  "notConflicted": [
+    "git checkout --theirs -- b.txt",
+    "git restore --ours b.txt",
+    "git checkout --ours -- src/",
+    "git restore --theirs src/"
+  ]
+}

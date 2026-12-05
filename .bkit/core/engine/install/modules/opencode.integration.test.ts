@@ -493,40 +493,41 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(perm.task).toBe("allow");
     expect(typeof perm.bash).toBe("object");
     expect(perm.bash["git push --force*"]).toBe("deny");
-    expect(perm.bash["git push --force-with-lease*"]).toBe("ask");
+    expect(perm.bash["git push --force-with-lease*"]).toBe("deny");
     expect(perm.bash["rm -rf /*"]).toBe("deny");
     expect(perm.bash["chmod -R 777 /*"]).toBe("deny");
-    expect(perm.bash["sudo *"]).toBe("ask");
-    expect(perm.bash["curl *"]).toBe("ask");
-    expect(perm.bash["wget *"]).toBe("ask");
+    expect(perm.bash["sudo *"]).toBe("deny");
+    expect(perm.bash["gh repo delete*"]).toBe("deny");
+    expect(perm.bash["curl *"]).toBeUndefined();
+    expect(perm.bash["wget *"]).toBeUndefined();
     // Stack hosts (vercel/supabase/…) are NOT shipped — only tooling defaults +
     // consumer `.agents/context.md` allowed-domains (after bkit:end).
     expect(perm.bash["curl *vercel.com*"]).toBeUndefined();
     expect(perm.bash["curl *github.com*"]).toBeUndefined();
     expect(perm.bash["wget *github.com*"]).toBeUndefined();
     expect(Object.keys(perm.bash).filter((k) => /^(curl|wget) \*[^*\s]+\*$/.test(k))).toEqual([]);
-    expect(perm.webfetch["*github.com*"]).toBe("allow");
     expect(perm.websearch).toBe("allow");
-    // webfetch is a URL-keyed map (opencode matches the resource against the requested
-    // URL); the template seeds `{ "*": "ask" }` and the resolved allowlist is layered on
-    // top (last-match-wins) — see injectOpencodeDerivedAllows.
-    expect(perm.webfetch["*"]).toBe("ask");
-    // Destructive-git + delete commands gated to parity with the Claude host
-    // (.claude/settings.json ask-list); opencode is never weaker than the Claude peer.
+    // The fetch tool is allowed outright: the hook refuses an off-allowlist URL once.
+    expect(perm.webfetch).toBe("allow");
+    // No ask row survives in the permission file: the hook refuses these once.
+    for (const cmd of [
+      "git filter-branch*",
+      "git rebase -i*",
+      "gh pr close*",
+      "gh release delete*",
+    ]) {
+      expect(perm.bash[cmd], `${cmd} must not be gated 'ask'`).not.toBe("ask");
+    }
+    // Work-loss commands are denied by the hook alone: no permission-file row for them.
     for (const cmd of [
       "git reset --hard*",
       "git clean -fd*",
-      "git filter-branch*",
       "git checkout -- .*",
       "git restore .*",
       "git stash drop*",
       "git stash clear*",
-      "git rebase -i*",
-      "gh repo delete*",
-      "gh pr close*",
-      "gh release delete*",
     ]) {
-      expect(perm.bash[cmd], `${cmd} must be gated 'ask'`).toBe("ask");
+      expect(perm.bash[cmd], `${cmd} carries no permission row`).toBeUndefined();
     }
     // last-match-wins: the --force-with-lease ask MUST come after the --force deny,
     // else force-with-lease (which matches "git push --force*") would be denied.
@@ -547,11 +548,11 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
   }
 
   const PUSH_VERDICTS = {
-    plain: "ask",
+    plain: "allow",
     force: "deny",
     forceShort: "deny",
     forceAfterArgs: "deny",
-    lease: "ask",
+    lease: "deny",
   };
 
   function pushVerdicts(table: Record<string, string>): typeof PUSH_VERDICTS {
@@ -564,7 +565,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     } as typeof PUSH_VERDICTS;
   }
 
-  it("the rendered config ends on ask for a plain push, deny for a force push and ask for a lease push", () => {
+  it("the rendered config ends on allow for a plain push, deny for a force push and deny for a lease push", () => {
     const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
     expect(pushVerdicts(parsed.permission.bash)).toEqual(PUSH_VERDICTS);
     const keys = Object.keys(parsed.permission.bash);
@@ -577,8 +578,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
       keys.indexOf("git push --force *"),
     );
-    expect(parsed.permission.bash["git push*"]).toBe("ask");
-    expect(keys.indexOf("git push*")).toBeLessThan(keys.indexOf("git push --force*"));
+    expect(parsed.permission.bash["git push*"]).toBeUndefined();
   });
 
   it("an old consumer config holding the lease allow value gives the same three verdicts after the merge", () => {
@@ -612,7 +612,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
       string,
       string
     >;
-    expect(bash["git push --force-with-lease*"]).toBe("ask");
+    expect(bash["git push --force-with-lease*"]).toBe("deny");
     expect(bash["my-own-tool*"]).toBe("ask");
     expect(pushVerdicts(bash)).toEqual(PUSH_VERDICTS);
     // The template's key order wins, keeping lease rows after "git push *--force*" and ahead
@@ -686,15 +686,13 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
   // UNDECLARED host, where Cursor and opencode ask and Claude does not.
   function sharedClaudeBashEntries(templatePath: string): string[] {
     const parsed = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
-      permissions: { ask: string[]; deny: string[] };
+      permissions: { deny: string[] };
     };
-    return [...parsed.permissions.ask, ...parsed.permissions.deny].filter((entry) =>
-      entry.startsWith("Bash("),
-    );
+    return parsed.permissions.deny.filter((entry) => entry.startsWith("Bash("));
   }
 
   function renderClaudeSettingsInTempRepo(): {
-    permissions: { ask: string[]; deny: string[] };
+    permissions: { deny: string[] };
   } {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-claude-parity-"));
     const prevCwd = process.cwd();
@@ -723,7 +721,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
         issueTracker: "github",
       });
       return JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf-8")) as {
-        permissions: { ask: string[]; deny: string[] };
+        permissions: { deny: string[] };
       };
     } finally {
       process.chdir(prevCwd);
@@ -742,25 +740,9 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
       bashKeys.indexOf("git push *--force*"),
     );
     const claudeSettings = renderClaudeSettingsInTempRepo();
-    const gated = new Set<string>([
-      ...claudeSettings.permissions.ask,
-      ...claudeSettings.permissions.deny,
-    ]);
-    // opencode `"<cmd> *": "ask"|"deny"` ↔ claude `Bash(<cmd>:*)` / `Bash(<cmd> *)`.
-    for (const cmd of [
-      "sudo",
-      "git reset --hard",
-      "git clean -fd",
-      "git filter-branch",
-      "git checkout -- .",
-      "git restore .",
-      "git stash drop",
-      "git stash clear",
-      "git rebase -i",
-      "gh repo delete",
-      "gh pr close",
-      "gh release delete",
-    ]) {
+    const gated = new Set<string>(claudeSettings.permissions.deny);
+    // opencode `"<cmd> *": "deny"` ↔ claude `Bash(<cmd>:*)` / `Bash(<cmd> *)`.
+    for (const cmd of ["sudo", "gh repo delete"]) {
       const gatedHere = [...gated].some((p) => p.startsWith(`Bash(${cmd}`));
       expect(gatedHere, `Bash(${cmd}...) must be gated on the Claude host too`).toBe(true);
     }
@@ -773,7 +755,7 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     }
   });
 
-  it("injects consumer allowed-domains into the fetch tool and never into shell allows", () => {
+  it("adds no consumer allowed-domain to the fetch tool or to shell allows", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-net-"));
     try {
       fs.mkdirSync(path.join(tmp, ".agents"), { recursive: true });
@@ -783,18 +765,13 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
         "utf-8",
       );
       const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter", tmp));
-      // Shell fetch: no derived allow; `curl *` / `wget *` keep asking.
+      // Shell fetch: no derived allow and no `curl *` / `wget *` row.
       expect(parsed.permission.bash["curl *vercel.com*"]).toBeUndefined();
       expect(parsed.permission.bash["wget *supabase.com*"]).toBeUndefined();
-      expect(parsed.permission.bash["curl *"]).toBe("ask");
-      expect(parsed.permission.bash["wget *"]).toBe("ask");
-      // Fetch tool — the same bases must reach the webfetch URL map, or a host on the
-      // allowlist still prompts when the agent uses the fetch tool instead of a shell.
-      expect(parsed.permission.webfetch["*vercel.com*"]).toBe("allow");
-      expect(parsed.permission.webfetch["*supabase.com*"]).toBe("allow");
-      // Last-match-wins: the catch-all ask must precede the derived allows.
-      const wfKeys = Object.keys(parsed.permission.webfetch);
-      expect(wfKeys.indexOf("*vercel.com*")).toBeGreaterThan(wfKeys.indexOf("*"));
+      expect(parsed.permission.bash["curl *"]).toBeUndefined();
+      expect(parsed.permission.bash["wget *"]).toBeUndefined();
+      // Fetch tool: allowed outright, so no per-host URL map exists.
+      expect(parsed.permission.webfetch).toBe("allow");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -1012,8 +989,80 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     expect(merged.permission.bash["rm -rf ~/*"]).toBe("deny");
     expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
     expect(merged.permission.bash["*"]).toBe("allow");
-    expect(merged.permission.bash["curl *"]).toBe("ask");
-    expect(merged.permission.bash["git push --force-with-lease*"]).toBe("ask");
+    expect(merged.permission.bash["curl *"]).toBeUndefined();
+    expect(merged.permission.bash["git push --force-with-lease*"]).toBe("deny");
+  });
+
+  it("reconcileOpencodeJson — retired permission.bash keys › prunes the retired OpenCode ask entries", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              "curl *": "ask",
+              "wget *": "ask",
+              "sudo *": "ask",
+              "git push*": "ask",
+              "my-custom-tool *": "ask",
+            },
+            read: { "*.env": "ask", "*.env.*": "ask", "*.pem": "deny", "my-own.txt": "ask" },
+            webfetch: { "*": "ask" },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: {
+        bash: Record<string, string>;
+        read: Record<string, string>;
+        webfetch: unknown;
+      };
+    };
+    expect(merged.permission.bash["curl *"]).toBeUndefined();
+    expect(merged.permission.bash["wget *"]).toBeUndefined();
+    expect(merged.permission.bash["sudo *"]).not.toBe("ask");
+    expect(merged.permission.bash["git push*"]).toBeUndefined();
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.read["*.env"]).toBeUndefined();
+    expect(merged.permission.read["*.env.*"]).toBeUndefined();
+    expect(merged.permission.read["my-own.txt"]).toBe("ask");
+    expect(merged.permission.webfetch).not.toEqual({ "*": "ask" });
+  });
+
+  it("reconcileOpencodeJson — the shipped config holds no sudo, curl, wget or webfetch ask", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: { "*": "ask" } } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string>; webfetch: unknown };
+    };
+    expect(merged.permission.webfetch).not.toEqual({ "*": "ask" });
+    expect(JSON.stringify(merged.permission.webfetch)).not.toContain('"ask"');
+    for (const key of ["sudo *", "curl *", "wget *"]) {
+      expect(merged.permission.bash[key], `${key} must not be 'ask'`).not.toBe("ask");
+    }
+    expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
   });
 });
 

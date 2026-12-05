@@ -209,7 +209,14 @@ Every `--auto` variant works with GitHub, Linear or Jira as the tracker; only `t
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "bash .claude/hooks/bkit-preflight.sh" }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-preflight.sh"
+          }
+        ]
+      }
     ],
     "Stop": [{ "hooks": [{ "type": "command", "command": "postflight.sh" }] }]
   },

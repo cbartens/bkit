@@ -1,7 +1,6 @@
-// install/shell-permissions.ts — generate Claude Code `Bash(...)` `permissions.deny`/`ask`
-// arrays and OpenCode `permission.bash` rules directly from `.bkit/core/hooks/` rule tables
-// (`SHELL_DENY_TABLE` in `guardrails-deny.js` and `SHELL_ASK_TABLE` in `guardrails-tiers.js`),
-// and verify parity against `classifyShell`.
+// install/shell-permissions.ts — generate the Claude Code `Bash(...)` `permissions.deny` array
+// and the OpenCode `permission.bash` deny globs from the hard-deny table (`SHELL_DENY_TABLE` in
+// `guardrails-deny.js`), and verify parity against `classifyShell`. No ask rule is generated.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -18,7 +17,54 @@ interface GitForcePushDenyRule {
   shortFlags: string[];
   clusterPrefixes: string[];
   refspecPrefix: string;
-  leaseFlag: string;
+  what: string;
+  fix: string;
+}
+
+interface GitNoVerifyDenyRule {
+  id: string;
+  kind: "git-no-verify";
+  longFlag: string;
+  commitSub: string;
+  commitShortFlag: string;
+  envAssign: string;
+  configKey: string;
+  what: string;
+  fix: string;
+}
+
+interface PrivDenyRule {
+  id: string;
+  kind: "priv";
+  programs: string[];
+  what: string;
+  fix: string;
+}
+
+interface ProgramOpsDenyRule {
+  id: string;
+  kind: "program-ops";
+  programs: string[];
+  operand: string;
+  what: string;
+  fix: string;
+}
+
+interface GhOpsDenyRule {
+  id: string;
+  kind: "gh-ops";
+  program: string;
+  subcommands: string[];
+  what: string;
+  fix: string;
+}
+
+interface WordsDenyRule {
+  id: string;
+  kind: "words";
+  heads: string[];
+  subwords: string[];
+  commands: string[];
   what: string;
   fix: string;
 }
@@ -47,92 +93,35 @@ interface ChmodRootDenyRule {
   fix: string;
 }
 
-type ShellDenyRule = GitForcePushDenyRule | RmRootDenyRule | ChmodRootDenyRule;
-
-type ShellAskRule =
-  | {
-      id: string;
-      kind: "git-no-verify";
-      longFlag: string;
-      commitSub: string;
-      commitShortFlag: string;
-      what: string;
-    }
-  | {
-      id: string;
-      kind: "git-sub";
-      sub: string;
-      globalOpts?: boolean;
-      colonOnly?: boolean;
-      hardFlag?: string;
-      subcommands?: string[];
-      what: string;
-      hardWhat?: string;
-    }
-  | {
-      id: string;
-      kind: "git-clean";
-      sub: string;
-      forceShort: string;
-      dryRunShort: string;
-      dryRunLong: string;
-      commonClusters: string[];
-      what: string;
-    }
-  | {
-      id: string;
-      kind: "git-tree";
-      sub: string;
-      canonical: string;
-      stagedLong?: string;
-      stagedShort?: string;
-      worktreeLong?: string;
-      worktreeShort?: string;
-      what: string;
-    }
-  | {
-      id: string;
-      kind: "git-rebase";
-      sub: string;
-      shortFlag: string;
-      longFlag: string;
-      what: string;
-    }
-  | {
-      id: string;
-      kind: "priv";
-      programs: string[];
-    }
-  | {
-      id: string;
-      kind: "program-ops";
-      programs: string[];
-      operand: string;
-      what: string;
-    }
-  | {
-      id: string;
-      kind: "gh-ops";
-      program: string;
-      subcommands: string[];
-    }
-  | {
-      id: string;
-      kind: "tests-jump";
-      programs: string[];
-      cliScripts: string[];
-      subwords: string[];
-      what: string;
-    };
+type ShellDenyRule =
+  | GitForcePushDenyRule
+  | RmRootDenyRule
+  | ChmodRootDenyRule
+  | GitNoVerifyDenyRule
+  | PrivDenyRule
+  | ProgramOpsDenyRule
+  | GhOpsDenyRule
+  | WordsDenyRule;
 
 interface LoadedHookRuntime {
   denyTable: readonly ShellDenyRule[];
-  askTable: readonly ShellAskRule[];
   classifyShell: (
     cmd: string,
     host: string,
-    ctx: { cwd?: string; root?: string; dirs: string[] },
-  ) => { tier: string; what?: string; fix?: string; path?: string } | null;
+    ctx: {
+      cwd?: string;
+      root?: string;
+      dirs: string[];
+      namesTracked?: (names: string[], target?: string) => boolean;
+    },
+  ) => {
+    tier: string;
+    table?: string;
+    id?: string;
+    what?: string;
+    fix?: string;
+    path?: string;
+  } | null;
   hookContext: (payload: Record<string, unknown>) => {
     cwd?: string;
     root?: string;
@@ -152,7 +141,7 @@ function loadHookRuntime(): LoadedHookRuntime {
     "guardrails-tiers.js",
   ].map((file) => fs.readFileSync(path.join(hooksDir, file), "utf-8"));
 
-  const script = `${parts.join("\n")}\n({ denyTable: SHELL_DENY_TABLE, askTable: SHELL_ASK_TABLE, classifyShell, hookContext });`;
+  const script = `${parts.join("\n")}\n({ denyTable: SHELL_DENY_TABLE, classifyShell, hookContext });`;
   const context = vm.createContext({
     path,
     Buffer,
@@ -191,11 +180,30 @@ function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
       ),
     ];
   }
+  if (rule.kind === "git-no-verify") {
+    return [
+      wrapClaudeBash(`git * ${rule.longFlag}`),
+      wrapClaudeBash(`git * ${rule.longFlag} *`),
+      wrapClaudeBash(`git ${rule.commitSub} -${rule.commitShortFlag}*`),
+      wrapClaudeBash(`git ${rule.commitSub} * -${rule.commitShortFlag}`),
+      wrapClaudeBash(`git ${rule.commitSub} * -${rule.commitShortFlag} *`),
+    ];
+  }
+  if (rule.kind === "priv") return rule.programs.map((p) => wrapClaudeBash(`${p}:*`));
+  if (rule.kind === "program-ops") {
+    return rule.programs.map((p) => wrapClaudeBash(`${p} ${rule.operand}:*`));
+  }
+  if (rule.kind === "gh-ops") {
+    return rule.subcommands.map((sub) => wrapClaudeBash(`${rule.program} ${sub}:*`));
+  }
+  if (rule.kind === "words") return rule.commands.map((cmd) => wrapClaudeBash(`${cmd}:*`));
   const out: string[] = [];
   const sub = rule.sub;
   for (const lf of rule.longFlags) {
     out.push(wrapClaudeBash(`git ${sub} ${lf}`));
     out.push(wrapClaudeBash(`git ${sub} ${lf} *`));
+    out.push(wrapClaudeBash(`git ${sub} ${lf}=*`));
+    out.push(wrapClaudeBash(`git ${sub} * ${lf}=*`));
   }
   for (const sf of rule.shortFlags) {
     out.push(wrapClaudeBash(`git ${sub} -${sf}`));
@@ -227,135 +235,37 @@ function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
   return out;
 }
 
-function claudePatternsForAskRule(rule: ShellAskRule): string[] {
-  switch (rule.kind) {
-    case "priv":
-      return rule.programs.map((p) => wrapClaudeBash(`${p}:*`));
-    case "program-ops":
-      return rule.programs.map((p) => wrapClaudeBash(`${p} ${rule.operand}:*`));
-    case "gh-ops":
-      return rule.subcommands.map((sub) => wrapClaudeBash(`${rule.program} ${sub}:*`));
-    case "tests-jump": {
-      const tail = rule.subwords.join(" ");
-      return [
-        ...rule.programs.map((p) => wrapClaudeBash(`*${p}*${tail}*`)),
-        ...rule.cliScripts.map((s) => wrapClaudeBash(`*${s} ${tail}*`)),
-      ];
-    }
-    case "git-no-verify":
-      return [
-        wrapClaudeBash(`git * ${rule.longFlag}`),
-        wrapClaudeBash(`git * ${rule.longFlag} *`),
-        wrapClaudeBash(`git ${rule.commitSub} -${rule.commitShortFlag}*`),
-        wrapClaudeBash(`git ${rule.commitSub} * -${rule.commitShortFlag}`),
-        wrapClaudeBash(`git ${rule.commitSub} * -${rule.commitShortFlag} *`),
-      ];
-    case "git-sub": {
-      if (rule.colonOnly) {
-        return [wrapClaudeBash(`git ${rule.sub}:*`)];
-      }
-      const out = [wrapClaudeBash(`git ${rule.sub}:*`), wrapClaudeBash(`git ${rule.sub} *`)];
-      if (rule.globalOpts) {
-        out.push(wrapClaudeBash(`git -* ${rule.sub}`), wrapClaudeBash(`git -* ${rule.sub} *`));
-      }
-      if (rule.hardFlag) {
-        out.push(
-          wrapClaudeBash(`git ${rule.sub} ${rule.hardFlag}:*`),
-          wrapClaudeBash(`git ${rule.sub} *${rule.hardFlag}*`),
-          wrapClaudeBash(`git -* ${rule.sub} *${rule.hardFlag}*`),
-        );
-      }
-      if (rule.subcommands) {
-        for (const sub of rule.subcommands) {
-          out.push(wrapClaudeBash(`git ${rule.sub} ${sub}:*`));
-        }
-      }
-      return out;
-    }
-    case "git-clean":
-      return [
-        ...rule.commonClusters.map((cluster) => wrapClaudeBash(`git ${rule.sub} ${cluster}:*`)),
-        wrapClaudeBash(`git ${rule.sub} -*${rule.forceShort}*`),
-      ];
-    case "git-tree":
-      return [
-        wrapClaudeBash(`git ${rule.sub} ${rule.canonical}:*`),
-        wrapClaudeBash(`git ${rule.sub} *.`),
-        wrapClaudeBash(`git ${rule.sub} * . *`),
-      ];
-    case "git-rebase":
-      return [
-        wrapClaudeBash(`git ${rule.sub} -${rule.shortFlag}:*`),
-        wrapClaudeBash(`git ${rule.sub} * -${rule.shortFlag}`),
-        wrapClaudeBash(`git ${rule.sub} * -${rule.shortFlag} *`),
-        wrapClaudeBash(`git ${rule.sub} *${rule.longFlag}*`),
-      ];
-  }
-}
-
-/** Generate Claude Code `Bash(...)` `permissions.deny` and `permissions.ask` lists from hook tables. */
-export function buildClaudeShellPermissions(): { deny: string[]; ask: string[] } {
-  const { denyTable, askTable } = loadHookRuntime();
-  const deny = denyTable.flatMap((rule) => claudePatternsForDenyRule(rule));
-  const ask = askTable.flatMap((rule) => claudePatternsForAskRule(rule));
-  return { deny, ask };
-}
-
-function appendOpencodeAskEntries(out: Record<string, ShellEffect>, rule: ShellAskRule): void {
-  switch (rule.kind) {
-    case "priv":
-      for (const p of rule.programs) out[`${p} *`] = "ask";
-      return;
-    case "program-ops":
-      for (const p of rule.programs) out[`${p} ${rule.operand}*`] = "ask";
-      return;
-    case "gh-ops":
-      for (const sub of rule.subcommands) out[`${rule.program} ${sub}*`] = "ask";
-      return;
-    case "tests-jump": {
-      const tail = rule.subwords.join(" ");
-      for (const p of rule.programs) out[`*${p}*${tail}*`] = "ask";
-      for (const s of rule.cliScripts) out[`*${s} ${tail}*`] = "ask";
-      return;
-    }
-    case "git-no-verify":
-      out[`git * ${rule.longFlag}`] = "ask";
-      out[`git * ${rule.longFlag} *`] = "ask";
-      out[`git ${rule.commitSub} -${rule.commitShortFlag}*`] = "ask";
-      out[`git ${rule.commitSub} * -${rule.commitShortFlag}`] = "ask";
-      out[`git ${rule.commitSub} * -${rule.commitShortFlag} *`] = "ask";
-      return;
-    case "git-sub":
-      out[`git ${rule.sub}*`] = "ask";
-      if (rule.globalOpts) out[`git -* ${rule.sub}*`] = "ask";
-      if (rule.hardFlag) {
-        out[`git ${rule.sub} ${rule.hardFlag}*`] = "ask";
-        out[`git ${rule.sub} *${rule.hardFlag}*`] = "ask";
-        out[`git -* ${rule.sub} *${rule.hardFlag}*`] = "ask";
-      }
-      if (rule.subcommands) {
-        for (const sub of rule.subcommands) out[`git ${rule.sub} ${sub}*`] = "ask";
-      }
-      return;
-    case "git-clean":
-      for (const cluster of rule.commonClusters) out[`git ${rule.sub} ${cluster}*`] = "ask";
-      out[`git ${rule.sub} -*${rule.forceShort}*`] = "ask";
-      return;
-    case "git-tree":
-      out[`git ${rule.sub} ${rule.canonical}*`] = "ask";
-      out[`git ${rule.sub} *.`] = "ask";
-      out[`git ${rule.sub} * . *`] = "ask";
-      return;
-    case "git-rebase":
-      out[`git ${rule.sub} -${rule.shortFlag}*`] = "ask";
-      out[`git ${rule.sub} * -${rule.shortFlag}`] = "ask";
-      out[`git ${rule.sub} * -${rule.shortFlag} *`] = "ask";
-      out[`git ${rule.sub} *${rule.longFlag}*`] = "ask";
-      return;
-  }
+/** Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table. */
+export function buildClaudeShellPermissions(): { deny: string[] } {
+  const { denyTable } = loadHookRuntime();
+  return { deny: denyTable.flatMap((rule) => claudePatternsForDenyRule(rule)) };
 }
 
 function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: ShellDenyRule): void {
+  if (rule.kind === "git-no-verify") {
+    out[`git * ${rule.longFlag}`] = "deny";
+    out[`git * ${rule.longFlag} *`] = "deny";
+    out[`git ${rule.commitSub} -${rule.commitShortFlag}*`] = "deny";
+    out[`git ${rule.commitSub} * -${rule.commitShortFlag}`] = "deny";
+    out[`git ${rule.commitSub} * -${rule.commitShortFlag} *`] = "deny";
+    return;
+  }
+  if (rule.kind === "priv") {
+    for (const p of rule.programs) out[`${p} *`] = "deny";
+    return;
+  }
+  if (rule.kind === "program-ops") {
+    for (const p of rule.programs) out[`${p} ${rule.operand}*`] = "deny";
+    return;
+  }
+  if (rule.kind === "gh-ops") {
+    for (const sub of rule.subcommands) out[`${rule.program} ${sub}*`] = "deny";
+    return;
+  }
+  if (rule.kind === "words") {
+    for (const cmd of rule.commands) out[`${cmd}*`] = "deny";
+    return;
+  }
   if (rule.kind === "chmod-root") {
     out[`${rule.program} -${rule.shortFlags[0]} ${rule.sampleMode} ${rule.rootPath}*`] = "deny";
     return;
@@ -373,11 +283,6 @@ function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: Shell
     out[`git ${sub} ${lf}*`] = "deny";
     out[`git ${sub} *${lf}*`] = "deny";
   }
-  // OpenCode uses last-match-wins: lease-guarded pushes override the broad `*--force*`
-  // glob above, while exact `--force` / `-f` / `+refspec` globs below still deny combined
-  // force flags (`git push --force-with-lease --force` or `git push -fu ... --force-with-lease`).
-  out[`git ${sub} ${rule.leaseFlag}*`] = "ask";
-  out[`git ${sub} * ${rule.leaseFlag}*`] = "ask";
   for (const lf of rule.longFlags) {
     out[`git ${sub} ${lf}`] = "deny";
     out[`git ${sub} ${lf} *`] = "deny";
@@ -402,28 +307,17 @@ function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: Shell
   }
 }
 
-const OPENCODE_BASE_BASH_KEYS = new Set(["*", "curl *", "wget *"]);
+const OPENCODE_BASE_BASH_KEYS = new Set(["*"]);
 
 /**
- * Generate the full OpenCode `permission.bash` map in deterministic last-match-wins order:
- * base keys (`*`, `curl *`, `wget *`), then `ask` globs, then `deny` globs (with
- * `--force-with-lease*` ask overrides ordered right after `git push *--force*` and ahead of
- * exact `--force` / `-f` / `+refspec` deny globs).
+ * Generate the OpenCode `permission.bash` map in deterministic last-match-wins order:
+ * the caller's base keys (when supplied), then the hard-deny globs.
  */
 export function buildOpencodeShellPermissions(
   base?: Record<string, ShellEffect>,
 ): Record<string, ShellEffect> {
-  const { denyTable, askTable } = loadHookRuntime();
-  const out: Record<string, ShellEffect> = base
-    ? { ...base }
-    : {
-        "*": "allow",
-        "curl *": "ask",
-        "wget *": "ask",
-      };
-  for (const rule of askTable) {
-    appendOpencodeAskEntries(out, rule);
-  }
+  const { denyTable } = loadHookRuntime();
+  const out: Record<string, ShellEffect> = base ? { ...base } : {};
   for (const rule of denyTable) {
     appendOpencodeDenyEntries(out, rule);
   }
@@ -432,20 +326,18 @@ export function buildOpencodeShellPermissions(
 
 /**
  * Render `.claude/settings.json` by combining the non-Bash entries from `.bkit/shared/.claude/settings.json`
- * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` and `ask` arrays.
+ * (or `raw` when supplied) with the hook-generated `Bash(...)` `deny` array. It writes no `ask` array.
  */
 export function renderClaudeSettingsJson(raw?: string): string {
   const src =
     raw ?? fs.readFileSync(path.join(getSharedRoot(), ".claude", "settings.json"), "utf-8");
   const doc = JSON.parse(src) as {
-    permissions?: { deny?: string[]; ask?: string[]; allow?: string[] };
+    permissions?: { deny?: string[]; allow?: string[] };
   };
-  const { deny, ask } = buildClaudeShellPermissions();
+  const { deny } = buildClaudeShellPermissions();
   const perms = doc.permissions ?? {};
   const nonBashDeny = (perms.deny ?? []).filter((entry) => !entry.startsWith("Bash("));
-  const nonBashAsk = (perms.ask ?? []).filter((entry) => !entry.startsWith("Bash("));
   perms.deny = [...deny, ...nonBashDeny];
-  perms.ask = [...ask, ...nonBashAsk];
   doc.permissions = perms;
   return JSON.stringify(doc, null, 2) + "\n";
 }
@@ -462,19 +354,12 @@ function claudeRuleMatches(pat: string, cmd: string): boolean {
   return globToRegExp(p).test(cmd);
 }
 
-function evaluateClaudeShellVerdict(
-  deny: readonly string[],
-  ask: readonly string[],
-  cmd: string,
-): ShellEffect {
-  const matches = (entries: readonly string[]) =>
-    entries.some((raw) => {
-      const m = /^Bash\((.*)\)$/.exec(raw);
-      return m ? claudeRuleMatches(m[1]!, cmd) : false;
-    });
-  if (matches(deny)) return "deny";
-  if (matches(ask)) return "ask";
-  return "allow";
+function evaluateClaudeShellVerdict(deny: readonly string[], cmd: string): ShellEffect {
+  const denied = deny.some((raw) => {
+    const m = /^Bash\((.*)\)$/.exec(raw);
+    return m ? claudeRuleMatches(m[1]!, cmd) : false;
+  });
+  return denied ? "deny" : "allow";
 }
 
 function evaluateOpencodeShellVerdict(
@@ -501,7 +386,7 @@ function sampleCommandForGlob(rawGlob: string): string {
   g = g.replace(/\b(push|reset|stash|clean|checkout|restore|rebase)\*/g, "$1");
   g = g.replace(/\*--hard\*/g, "--hard");
   g = g.replace(/\*--interactive\*/g, "--interactive");
-  g = g.replace(/\*--force\*/g, "--force");
+  g = g.replace(/\*(--force[a-z-]*)\*/g, "$1");
   g = g.replace(/-\*f\*/g, "-df");
   g = g.replace(/ \+\*$/g, " +main");
   g = g.replace(/ \* \. \*$/g, " -W . main");
@@ -516,7 +401,15 @@ function sampleCommandForGlob(rawGlob: string): string {
   return g.trim();
 }
 
-const CANONICAL_REPRESENTATIVES: readonly { cmd: string; expect: ShellEffect }[] = [
+/**
+ * `expect` is the hook verdict with refuse-once and production counted as `allow`, because they get no
+ * permission-file row; `surface` is the permission-file verdict when it differs (lost-work rows get no backstop).
+ */
+const CANONICAL_REPRESENTATIVES: readonly {
+  cmd: string;
+  expect: ShellEffect;
+  surface?: ShellEffect;
+}[] = [
   { cmd: "rm -rf /", expect: "deny" },
   { cmd: "rm -rf ~", expect: "deny" },
   { cmd: "rm -rf ~/", expect: "deny" },
@@ -539,35 +432,40 @@ const CANONICAL_REPRESENTATIVES: readonly { cmd: string; expect: ShellEffect }[]
   { cmd: "git push origin +dev", expect: "deny" },
   { cmd: "git -C ../x push --force", expect: "deny" },
   { cmd: "git push --force --no-verify", expect: "deny" },
-  { cmd: "git push --force-with-lease", expect: "ask" },
-  { cmd: "git push --force-with-lease origin feat", expect: "ask" },
-  { cmd: "git push origin feat --force-with-lease", expect: "ask" },
-  { cmd: "git -C ../x push --force-with-lease origin dev", expect: "ask" },
-  { cmd: "git push --force-with-lease --no-verify", expect: "ask" },
-  { cmd: "sudo rm x", expect: "ask" },
-  { cmd: "doas rm x", expect: "ask" },
-  { cmd: "brew install jq", expect: "ask" },
-  { cmd: "pnpm publish", expect: "ask" },
-  { cmd: "npm publish", expect: "ask" },
-  { cmd: "bun publish", expect: "ask" },
-  { cmd: "gh repo delete o/r", expect: "ask" },
-  { cmd: "gh pr close 1", expect: "ask" },
-  { cmd: "gh release delete v1", expect: "ask" },
-  { cmd: "bkit tests jump", expect: "ask" },
-  { cmd: "git reset --hard HEAD~1", expect: "ask" },
-  { cmd: "git -C . reset --hard HEAD~1", expect: "ask" },
-  { cmd: "git clean -fd", expect: "ask" },
+  { cmd: "git push --force-with-lease", expect: "deny" },
+  { cmd: "git push --force-with-lease origin feat", expect: "deny" },
+  { cmd: "git push origin feat --force-with-lease", expect: "deny" },
+  { cmd: "git -C ../x push --force-with-lease origin dev", expect: "deny" },
+  { cmd: "git push --force-with-lease --no-verify", expect: "deny" },
+  { cmd: "git push --force-if-includes origin feat", expect: "deny" },
+  { cmd: "sudo rm x", expect: "deny" },
+  { cmd: "doas rm x", expect: "deny" },
+  { cmd: "brew install jq", expect: "allow" },
+  { cmd: "pnpm publish", expect: "deny" },
+  { cmd: "npm publish", expect: "deny" },
+  { cmd: "bun publish", expect: "deny" },
+  { cmd: "gh repo delete o/r", expect: "deny" },
+  { cmd: "bkit manage end", expect: "deny" },
+  { cmd: "pnpm bkit:text:ceiling raise", expect: "deny" },
+  { cmd: "gh pr close 1", expect: "allow" },
+  { cmd: "gh release delete v1", expect: "allow" },
+  { cmd: "bkit tests jump", expect: "allow" },
+  { cmd: "git reset --hard HEAD~1", expect: "deny", surface: "allow" },
+  { cmd: "git -C . reset --hard HEAD~1", expect: "deny", surface: "allow" },
+  { cmd: "git clean -fd", expect: "deny", surface: "allow" },
   { cmd: "git clean -n", expect: "allow" },
-  { cmd: "git checkout -- .", expect: "ask" },
+  { cmd: "git checkout -- .", expect: "deny", surface: "allow" },
   { cmd: "git checkout feature-branch", expect: "allow" },
-  { cmd: "git restore .", expect: "ask" },
+  { cmd: "git restore .", expect: "deny", surface: "allow" },
+  { cmd: "git clean", expect: "allow" },
   { cmd: "git restore src/app.ts", expect: "allow" },
-  { cmd: "git stash drop", expect: "ask" },
-  { cmd: "git rebase -i HEAD~3", expect: "ask" },
+  { cmd: "git stash list", expect: "allow" },
+  { cmd: "git stash drop", expect: "deny", surface: "allow" },
+  { cmd: "git rebase -i HEAD~3", expect: "allow" },
   { cmd: "git rebase main", expect: "allow" },
-  { cmd: "git filter-branch --tree-filter x", expect: "ask" },
-  { cmd: "git commit --no-verify -m x", expect: "ask" },
-  { cmd: "git commit -n -m x", expect: "ask" },
+  { cmd: "git filter-branch --tree-filter x", expect: "allow" },
+  { cmd: "git commit --no-verify -m x", expect: "deny" },
+  { cmd: "git commit -n -m x", expect: "deny" },
   { cmd: "git commit -m x", expect: "allow" },
   { cmd: "git status", expect: "allow" },
 ];
@@ -579,43 +477,36 @@ const CANONICAL_REPRESENTATIVES: readonly { cmd: string; expect: ShellEffect }[]
  */
 export function verifyShellPermissionParity(opts?: { extraClaudeDeny?: string[] }): string[] {
   const { classifyShell, hookContext } = loadHookRuntime();
-  const ctx = hookContext({ cwd: process.cwd() });
+  const ctx = { ...hookContext({ cwd: process.cwd() }), namesTracked: () => false };
   const claude = buildClaudeShellPermissions();
   const claudeDeny = [...claude.deny, ...(opts?.extraClaudeDeny ?? [])];
-  const claudeAsk = claude.ask;
   const opencodeBash = buildOpencodeShellPermissions();
   const findings: string[] = [];
 
   const classifyTier = (cmd: string): ShellEffect => {
     const v = classifyShell(cmd, "cursor", ctx);
     if (!v) return "allow";
-    if (v.tier === "deny") return "deny";
-    if (v.tier === "ask") return "ask";
+    if (v.table === "hard" || v.tier === "deny") return "deny";
     return "allow";
   };
 
-  for (const [tier, entries] of [
-    ["deny", claudeDeny],
-    ["ask", claudeAsk],
-  ] as const) {
-    for (const raw of entries) {
-      const m = /^Bash\((.*)\)$/.exec(raw);
-      if (!m) {
-        findings.push(`claude ${tier}: non-Bash entry ${raw}`);
-        continue;
-      }
-      const pat = m[1]!;
-      const sample = sampleCommandForGlob(pat);
-      if (!claudeRuleMatches(pat, sample)) {
-        findings.push(`claude ${tier} ${raw}: sample "${sample}" does not match its own glob`);
-        continue;
-      }
-      const hookVerdict = classifyTier(sample);
-      if (hookVerdict !== tier) {
-        findings.push(
-          `claude ${tier} ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected ${tier}`,
-        );
-      }
+  for (const raw of claudeDeny) {
+    const m = /^Bash\((.*)\)$/.exec(raw);
+    if (!m) {
+      findings.push(`claude deny: non-Bash entry ${raw}`);
+      continue;
+    }
+    const pat = m[1]!;
+    const sample = sampleCommandForGlob(pat);
+    if (!claudeRuleMatches(pat, sample)) {
+      findings.push(`claude deny ${raw}: sample "${sample}" does not match its own glob`);
+      continue;
+    }
+    const hookVerdict = classifyTier(sample);
+    if (hookVerdict !== "deny") {
+      findings.push(
+        `claude deny ${raw}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`,
+      );
     }
   }
 
@@ -642,16 +533,17 @@ export function verifyShellPermissionParity(opts?: { extraClaudeDeny?: string[] 
 
   for (const row of CANONICAL_REPRESENTATIVES) {
     const hookV = classifyTier(row.cmd);
-    const claudeV = evaluateClaudeShellVerdict(claudeDeny, claudeAsk, row.cmd);
+    const claudeV = evaluateClaudeShellVerdict(claudeDeny, row.cmd);
     const opencodeV = evaluateOpencodeShellVerdict(opencodeBash, row.cmd);
     if (hookV !== row.expect) {
       findings.push(`classifyShell "${row.cmd}": got ${hookV}, expected ${row.expect}`);
     }
-    if (claudeV !== row.expect) {
-      findings.push(`claude "${row.cmd}": got ${claudeV}, expected ${row.expect}`);
+    const surfaceExpect = row.surface ?? row.expect;
+    if (claudeV !== surfaceExpect) {
+      findings.push(`claude "${row.cmd}": got ${claudeV}, expected ${surfaceExpect}`);
     }
-    if (opencodeV !== row.expect) {
-      findings.push(`opencode "${row.cmd}": got ${opencodeV}, expected ${row.expect}`);
+    if (opencodeV !== surfaceExpect) {
+      findings.push(`opencode "${row.cmd}": got ${opencodeV}, expected ${surfaceExpect}`);
     }
   }
 

@@ -19,13 +19,6 @@
       "Read(./**/*.p12)",
       "Read(./**/id_rsa)"
     ],
-    "ask": [
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./**/.env)",
-      "Read(./**/.env.*)",
-      "Read(./.bkit/.env)"
-    ],
     "defaultMode": "acceptEdits"
   },
   "hooks": {
@@ -34,11 +27,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/bkit-preflight.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-preflight.sh"
           },
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-cloud-bootstrap.sh && bash .claude/hooks/bkit-cloud-bootstrap.sh || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-cloud-bootstrap.sh || exit 0; bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-cloud-bootstrap.sh"
           }
         ]
       }
@@ -49,16 +42,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-gateguard.cjs && node .claude/hooks/bkit-gateguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-gateguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-gateguard.cjs"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Read",
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-guardrails.cjs && node .claude/hooks/bkit-guardrails.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-guardrails.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-guardrails.cjs"
           }
         ]
       },
@@ -67,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-readguard.cjs && node .claude/hooks/bkit-readguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs"
           }
         ]
       }
@@ -77,7 +70,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f .claude/hooks/bkit-readguard.cjs && node .claude/hooks/bkit-readguard.cjs || true"
+            "command": "test -f \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs || exit 0; node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-readguard.cjs"
           }
         ]
       }

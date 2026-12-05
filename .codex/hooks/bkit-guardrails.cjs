@@ -7,12 +7,13 @@
 //
 // TWO THINGS DIFFER FROM THE CURSOR TWIN:
 //
-//   1. ASK IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not implement it —
-//      an attempt is recorded as an error and the tool call proceeds anyway. The ask
-//      tier is blocked once with the advice as the reason (verdict `hold`); the identical
-//      retry passes. The secret tier is `additionalContext`: an advisory the model reads,
-//      the command still runs. The deny tier is a real block on every call. Asserted in
-//      bkit's hook parity tests; see providers.md.
+//   1. REFUSE-ONCE IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not
+//      implement it — an attempt is recorded as an error and the tool call proceeds anyway.
+//      A refuse-once command is blocked once with the advice as the reason (verdict `hold`);
+//      the identical retry passes and is logged. The production tier is blocked like the
+//      deny tier, because Codex cannot prompt. The edit tier is `additionalContext`: an
+//      advisory the model reads, the command still runs. The deny tier is a real block on
+//      every call. Asserted in bkit's hook parity tests; see providers.md.
 //   2. ENVELOPE. Codex is the Claude-family hook contract (stdin `tool_name` /
 //      `tool_input`, stdout `hookSpecificOutput`), not Cursor's `beforeShellExecution`
 //      + `{ permission }` shape.
@@ -77,36 +78,43 @@ function adviceCommand(command) {
 }
 
 // The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its secret tier ran
-// without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
-// `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
-// host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
-// blocks in the text, acknowledged by the caller when `selectAdvice` is spliced in.
+// apart from the host name in the deny line. `budget` is the host's `ADVICE_BUDGETS` entry;
+// `call` is `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any
+// text the host adds after the advice. Returns `{ text, selected }`: `selected` are the
+// per-file blocks in the text, acknowledged by the caller when `selectAdvice` is spliced in.
 function composeAdvice(v, host, budget, call = {}) {
   const label = ADVICE_HOST_LABELS[host] || host;
   const shown = adviceCommand(call.command);
-  const noPrompt =
-    host === "codex"
-      ? "\nIt runs without confirmation, because Codex cannot prompt for one. Tell the user that you ran it."
-      : "";
   switch (v.tier) {
     case "deny":
-      return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
+      return {
+        text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}${v.table === "hard" ? ` Rule ${v.id}: repeating the call does not run it.` : ""}`,
+        selected: [],
+      };
     case "ask":
       return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
+        text: `bkit guardrails: this is a production command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nCommand: ${shown}`,
         selected: [],
       };
-    case "secret":
-      return {
-        text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
-        selected: [],
-      };
+    case "refuse-once":
+      if (v.kind === "secret") {
+        return {
+          text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
+          selected: [],
+        };
+      }
+      if (v.kind !== "fetch") {
+        return {
+          text: `bkit guardrails: this command is refused once (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\nAn identical retry in this session runs and is logged for review.\nCommand: ${shown}`,
+          selected: [],
+        };
+      }
+      break;
     default:
       break;
   }
   const fetchNote =
-    v.tier === "fetch"
+    v.kind === "fetch"
       ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
       : "";
   const notice =
@@ -503,6 +511,118 @@ function shellTargetBlocks(targets, ctx, sessionId, agentId) {
   return blocks;
 }
 
+// Edit tiers. Every pattern is anchored to the repo-root-relative path, never a basename or a
+// substring, so bkit's own sources (`.bkit/core/**`), shipped settings (`.bkit/shared/**`) and
+// template copies (`.bkit/templates/**`) are never live files.
+const EDIT_LIVE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+];
+// Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
+const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;
+const EDIT_ONCE_PATTERN = /^\.github\/workflows\/.+/;
+
+// The nearest directory at or above `dir` that holds a `.git` entry (a folder, or a file in a
+// worktree), or null.
+function editRepoRoot(dir) {
+  let at = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
+}
+
+// `abs` with its symlinks resolved as far as it exists, so a temp dir spelled two ways compares equal.
+function editRealPath(abs) {
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    // the file does not exist yet: resolve its folder instead
+    const dir = path.dirname(abs);
+    return dir === abs ? abs : path.join(editRealPath(dir), path.basename(abs));
+  }
+}
+
+// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
+// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
+// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
+// outside the repository. No repository above `cwd` means no tier.
+function editTier(filePath, cwd) {
+  if (!filePath || typeof filePath !== "string") return null;
+  const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const root = editRepoRoot(base);
+  if (!root) return null;
+  const abs = editRealPath(path.resolve(base, filePath));
+  const rel = path.relative(editRealPath(root), abs).replace(/\\/g, "/");
+  if (rel === "") return null;
+  if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) {
+    return { tier: "refuse-once", rel: abs };
+  }
+  if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
+    return { tier: "hard", rel };
+  }
+  return EDIT_ONCE_PATTERN.test(rel) ? { tier: "refuse-once", rel } : null;
+}
+
+function editTierAdvice(tier, rel) {
+  if (tier === "hard") {
+    return (
+      `[bkit GateGuard] \`${rel}\` is a live hook, permission or ledger file, so an edit tool call never changes it.\n` +
+      `- Change a hook or permission file through its source in bkit and \`bkit upgrade\`.\n` +
+      `- Add ledger rows with \`bkit ledgers append\`.\n` +
+      `Repeating the call does not run it.`
+    );
+  }
+  return `[bkit GateGuard] \`${rel}\` is a CI workflow file or lies outside the repository, so this first edit call is refused.\nCheck the change is intended before you repeat it.`;
+}
+
+// The edit-tier decision for one edit: null to go on to the checklist, or `{ reason }` to refuse.
+// A hard tier refuses every call. A refuse-once tier refuses the first call under its own
+// `gateguard-edit` hold and logs the identical retry; the retry is spent for the session, so
+// the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
+// and `guardContext` from the guard parts in scope.
+function editTierGate(filePath, sessionId, agentId, cwd, host) {
+  const found = editTier(filePath, cwd);
+  if (!found) return null;
+  const text = editTierAdvice(found.tier, found.rel);
+  if (found.tier === "hard") return { reason: text };
+  if (process.env.BKIT_GATEGUARD === "off") return null;
+  const sid = dedupKey(sessionId, agentId);
+  const key = normalizeIdentity(filePath, cwd);
+  const spent = `edit-tier:${key}`;
+  if (alreadyWarned(sid, spent)) return null;
+  const guard = guardContext({ cwd: cwd || process.cwd() });
+  const held = holdOrRetry(
+    "gateguard-edit",
+    sid,
+    JSON.stringify(["edit-tier", key]),
+    text,
+    {
+      host,
+      session: sessionId,
+      agent: agentId,
+      cwd: cwd || process.cwd(),
+      fid: guard.fid,
+      rule: "edit-tier",
+      command: `edit ${found.rel}`,
+    },
+    guard,
+  );
+  if (!held.allow) return { reason: held.reason };
+  try {
+    markWarned(sid, spent);
+  } catch {
+    // the state file cannot be written: remember the spent hold in this process
+    warnedInProcess.add(inProcessKey(sid, spent));
+  }
+  return null;
+}
+
 // --- Shared shell lexer: spliced into every guardrails and ReadGuard hook.
 // Plain quote-aware tokenization with no host imports or runtime dependencies.
 
@@ -641,7 +761,7 @@ function findBacktickEnd(text, from) {
 }
 
 /**
- * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, heredoc,
+ * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, fdRedirects, heredoc,
  * stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus `open` /
  * `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
  * heredoc bodies and substitutions are honoured. `redirected` is true when the command
@@ -668,6 +788,7 @@ function lexShell(text, st = null, depth = 0) {
       words: [],
       dyn: new Set(),
       redirects: [],
+      fdRedirects: [],
       heredoc: null,
       stdinFile: null,
       hereString: null,
@@ -694,6 +815,7 @@ function lexShell(text, st = null, depth = 0) {
       else if (r.op === "<<<") cmd.hereString = word.t;
       else if (r.op === ">" && !r.ignore) cmd.redirects.push(word.t);
       else if (r.op === ">" && r.dup && !/^(\d+|-)$/.test(word.t)) cmd.redirects.push(word.t);
+      else if (r.op === ">" && r.fdWrite) cmd.fdRedirects.push(word.t);
       return;
     }
     cmd.words.push(word.t);
@@ -701,7 +823,13 @@ function lexShell(text, st = null, depth = 0) {
   function endCommand(pipe, term = "") {
     pushWord();
     pending = null;
-    if (cmd.words.length > 0 || cmd.redirects.length > 0 || cmd.stdinFile || cmd.heredoc) {
+    if (
+      cmd.words.length > 0 ||
+      cmd.redirects.length > 0 ||
+      cmd.fdRedirects.length > 0 ||
+      cmd.stdinFile ||
+      cmd.heredoc
+    ) {
       cmd.piped = pipedFromPrev;
       cmd.term = term;
       items.push(cmd);
@@ -1000,11 +1128,13 @@ function lexShell(text, st = null, depth = 0) {
       let strip = false;
       let ignore = fd && !stdoutFd;
       let dup = false;
+      let fdWrite = ch === ">" && fd && !stdoutFd;
       let j = i + 1;
       if (ch === ">") {
         if (text[j] === ">" || text[j] === "|") j++;
         else if (text[j] === "&") {
           ignore = true;
+          fdWrite = false;
           dup = !fd || stdoutFd;
           j++;
         }
@@ -1028,7 +1158,7 @@ function lexShell(text, st = null, depth = 0) {
         j++;
       }
       i = j - 1;
-      pending = { op, strip, ignore, dup };
+      pending = { op, strip, ignore, dup, fdWrite };
       continue;
     }
     if (!cur.started && ch === "~") cur.dyn = true;
@@ -1411,7 +1541,8 @@ function operands(args, spec) {
  * the words of `eval`, the string of `env -S`, the command of `find -exec`, a heredoc or
  * here-string fed to a shell, the literal text `echo`, `printf` or `cat <<` pipes into a shell
  * or a `<(…)` hands to a shell or `source`, and the substitutions of an unquoted heredoc,
- * to depth 3. Each is `{ program, words, prefix, redirects, stdinFile, dyn, scope }`.
+ * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope }`;
+ * `fdRedirects` are the targets of numbered `>` / `>>` redirects other than fd 1.
  */
 function shellCommands(text, st = newEvidence()) {
   const out = [];
@@ -1436,6 +1567,7 @@ function shellCommands(text, st = newEvidence()) {
       words,
       prefix,
       redirects: item.redirects,
+      fdRedirects: item.fdRedirects,
       stdinFile: item.stdinFile,
       dyn: [...item.dyn],
       scope: [...scope],
@@ -1455,7 +1587,14 @@ function shellCommands(text, st = newEvidence()) {
         if (!/^-(exec|execdir|ok|okdir)$/.test(words[i])) continue;
         let end = i + 1;
         while (end < words.length && words[end] !== ";" && words[end] !== "+") end++;
-        const run = { ...item, redirects: [], stdinFile: null, heredoc: null, hereString: null };
+        const run = {
+          ...item,
+          redirects: [],
+          fdRedirects: [],
+          stdinFile: null,
+          heredoc: null,
+          hereString: null,
+        };
         Object.assign(run, { piped: false, procSubs: [], dyn: new Set([...item.dyn, "{}"]) });
         judge(run, words.slice(i + 1, end), depth, scope, null);
         i = end;
@@ -1493,19 +1632,9 @@ function shellCommands(text, st = newEvidence()) {
   return out;
 }
 
-// --- Shell edit and network-allowlist detection: spliced into the Claude, Cursor, Codex and
-// Antigravity guardrails hooks. Needs `fs` and `path` in scope, `guardrails-cmd.js` above it,
-// and `parseGit` from `guardrails-deny.js` spliced beside it.
-
-/**
- * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
- * `sh -c '…'`, `$(…)`, backticks and `( … )`.
- *
- * A token that only appears as an argument (`grep -n 'curl' file`) is not a program.
- */
-function usesFetch(cmds) {
-  return cmds.some((c) => c.program === "curl" || c.program === "wget");
-}
+// --- Shell edit detection: spliced into the Claude, Cursor, Codex, Antigravity and OpenCode
+// guardrails hooks. Needs `fs` and `path` in scope, `guardrails-cmd.js` above it, and `parseGit` from
+// `guardrails-deny.js` spliced beside it.
 
 // --- Shell edit evidence -----------------------------------------------------
 //
@@ -1519,7 +1648,7 @@ const SOURCE_EXT_RE =
 
 /** Agent-read locations an edit reaches even without a source extension. */
 const EVIDENCE_AGENT_READ_RE =
-  /(?:^|\/)(?:\.agents|\.bkit)\/|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/;
+  /(?:^|\/)(?:\.agents|\.bkit|\.codex\/rules)\/|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/;
 
 function isQuietLiteral(literal) {
   return (
@@ -1928,6 +2057,1274 @@ function shellEditAdvisory(ev) {
   return lines.join("\n");
 }
 
+// --- Shell deny tier: identical in every host's guardrails hook (bkit renders it from one
+// source). Reads the parsed commands `shellCommands` (`guardrails-cmd.js`) returns, and
+// splits their words with `operands` from the same file.
+//
+// git commands are classified by their parsed words — subcommand, flag set (any order,
+// short clusters such as `-fdx` expanded), positionals, `+refspec` — never by a literal
+// prefix, so `git reset -q --hard` and `git push origin +dev` land in the same tier as
+// `git reset --hard` and `git push --force`.
+
+/**
+ * Declarative deny-tier rule table shared by runtime `denyRule` and install-time
+ * `.bkit/core/engine/install/shell-permissions.ts`.
+ */
+function shellDenyTable() {
+  return [
+    {
+      id: "force-push",
+      kind: "git",
+      sub: "push",
+      longFlags: ["--force", "--force-with-lease", "--force-if-includes"],
+      shortFlags: ["f"],
+      clusterPrefixes: ["u", "v", "q", "n", "d", "4", "6"],
+      refspecPrefix: "+",
+      what: "git force-push",
+      fix: "NEVER force-push (--force, --force-with-lease, --force-if-includes, -f or a +refspec). Use a normal push.",
+    },
+    {
+      id: "no-verify",
+      kind: "git-no-verify",
+      longFlag: "--no-verify",
+      commitSub: "commit",
+      commitShortFlag: "n",
+      envAssign: "HUSKY=0",
+      configKey: "core.hookspath",
+      what: "skipping git hooks",
+      fix: "NEVER skip git hooks (--no-verify, commit -n, HUSKY=0, core.hooksPath). Fix what the hook reports.",
+    },
+    {
+      id: "privileged",
+      kind: "priv",
+      programs: ["sudo", "doas"],
+      what: "privilege escalation",
+      fix: "NEVER run a command as root (sudo, doas). Ask the user to run the step.",
+    },
+    {
+      id: "package-publish",
+      kind: "program-ops",
+      programs: ["pnpm", "npm", "bun"],
+      operand: "publish",
+      what: "package publish",
+      fix: "NEVER publish a package from a run. Ask the user to publish it.",
+    },
+    {
+      id: "gh-repo-delete",
+      kind: "gh-ops",
+      program: "gh",
+      subcommands: ["repo delete"],
+      what: "gh repo delete",
+      fix: "NEVER delete a repository from a run.",
+    },
+    {
+      id: "text-ceiling-raise",
+      kind: "words",
+      heads: ["bkit:text:ceiling"],
+      subwords: ["raise"],
+      commands: ["pnpm bkit:text:ceiling raise"],
+      what: "raising the text ceiling",
+      fix: "NEVER raise the text ceiling. Cut words instead.",
+    },
+    {
+      id: "manage-end",
+      kind: "words",
+      heads: ["bkit", "cli.js", "cli.ts"],
+      subwords: ["manage", "end"],
+      commands: ["bkit manage end", "pnpm bkit manage end"],
+      what: "bkit manage end",
+      fix: "NEVER end a manage run from the shell. The owner ends it.",
+    },
+    {
+      id: "root-delete",
+      kind: "rm-root",
+      program: "rm",
+      shortAll: [["r", "R"], ["f"]],
+      longAll: [["--recursive"], ["--force"]],
+      flagClusters: ["-rf", "-fr"],
+      rootGlobs: ["/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*"],
+      what: "recursive delete of a filesystem root",
+      fix: "NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.",
+    },
+    {
+      id: "root-chmod",
+      kind: "chmod-root",
+      program: "chmod",
+      shortFlags: ["R"],
+      longFlags: ["--recursive"],
+      sampleMode: "777",
+      rootPath: "/",
+      what: "world-writable chmod -R on the filesystem root",
+      fix: "NEVER make the filesystem root world-writable.",
+    },
+  ];
+}
+
+const SHELL_DENY_TABLE = shellDenyTable();
+
+/** git global options that take the next word as their value (`git -C dir push`). */
+const GIT_GLOBAL_VALUE_OPTS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+  "--super-prefix",
+  "--attr-source",
+]);
+
+/**
+ * Per subcommand, the options that take a value: `short` letters consume the rest of their
+ * cluster or the next word, `long` names consume the next word when written without `=`.
+ * A value is never read as a flag or a positional (`git commit -m "drop -n"`).
+ */
+const GIT_VALUE_OPTS = {
+  push: { short: "o", long: ["--push-option", "--repo", "--receive-pack", "--exec"] },
+  clean: { short: "e", long: ["--exclude"] },
+  checkout: { short: "bB", long: ["--orphan"] },
+  restore: { short: "s", long: ["--source"] },
+  rebase: { short: "xsXC", long: ["--onto", "--exec", "--strategy", "--strategy-option"] },
+  commit: {
+    short: "mFCct",
+    long: [
+      "--message",
+      "--file",
+      "--author",
+      "--date",
+      "--reuse-message",
+      "--reedit-message",
+      "--fixup",
+      "--squash",
+      "--template",
+      "--cleanup",
+      "--trailer",
+    ],
+  },
+};
+
+/**
+ * A git invocation's parsed words, or null when `words` does not run git:
+ * `{ sub, long: Set<"--name">, short: Set<letter>, args: string[], dashdash: boolean, tree }`.
+ * Words after `--` are positionals; `dashdash` says a `--` was present. `tree` is the global
+ * options that move git off the cwd: `{ dirs: string[] (every -C), workTree, gitDir }`.
+ */
+function parseGit(words) {
+  if ((words[0] || "").replace(/^.*\//, "") !== "git") return null;
+  let i = 1;
+  const tree = { dirs: [], workTree: null, gitDir: null };
+  while (i < words.length && words[i].startsWith("-")) {
+    const w = words[i];
+    const next = words[i + 1];
+    if (w === "-C" && next !== undefined) tree.dirs.push(next);
+    else if (w === "--work-tree" && next !== undefined) tree.workTree = next;
+    else if (w.startsWith("--work-tree=")) tree.workTree = w.slice("--work-tree=".length);
+    else if (w === "--git-dir" && next !== undefined) tree.gitDir = next;
+    else if (w.startsWith("--git-dir=")) tree.gitDir = w.slice("--git-dir=".length);
+    i += GIT_GLOBAL_VALUE_OPTS.has(w) ? 2 : 1;
+  }
+  const sub = words[i];
+  if (!sub) return null;
+  const spec = GIT_VALUE_OPTS[sub] || { short: "", long: [] };
+  const long = new Set();
+  const short = new Set();
+  const args = [];
+  let positionalOnly = false;
+  let dashdash = false;
+  for (let j = i + 1; j < words.length; j++) {
+    const w = words[j];
+    if (positionalOnly || w === "-" || !w.startsWith("-")) {
+      args.push(w);
+    } else if (w === "--") {
+      positionalOnly = true;
+      dashdash = true;
+    } else if (w.startsWith("--")) {
+      const name = w.split("=")[0];
+      long.add(name);
+      if (!w.includes("=") && spec.long.includes(name)) j++;
+    } else {
+      for (let k = 1; k < w.length; k++) {
+        short.add(w[k]);
+        if (spec.short.includes(w[k])) {
+          if (k === w.length - 1) j++;
+          break;
+        }
+      }
+    }
+  }
+  return { sub, long, short, args, dashdash, tree };
+}
+
+/** `{ id, what, fix }` when a parsed command's words match a git rule in `SHELL_DENY_TABLE`, else null. */
+function gitDenyRule(words) {
+  const g = parseGit(words);
+  if (!g) return null;
+  for (const rule of SHELL_DENY_TABLE) {
+    if (rule.kind !== "git" || g.sub !== rule.sub) continue;
+    const hasLong = rule.longFlags.some((f) => g.long.has(f));
+    const hasShort = rule.shortFlags.some((f) => g.short.has(f));
+    const hasRefspec = rule.refspecPrefix && g.args.some((a) => a.startsWith(rule.refspecPrefix));
+    if (hasLong || hasShort || hasRefspec) {
+      return { id: rule.id, what: rule.what, fix: rule.fix };
+    }
+  }
+  return null;
+}
+
+/** The values of git's global `-c key=value` and `--config-env=key=env` options before the subcommand. */
+function gitGlobalConfigs(words) {
+  const out = [];
+  let i = 1;
+  while (i < words.length && words[i].startsWith("-")) {
+    if (words[i] === "-c" && i + 1 < words.length) out.push(words[i + 1]);
+    else if (words[i].startsWith("--config-env=")) out.push(words[i].slice("--config-env=".length));
+    i += GIT_GLOBAL_VALUE_OPTS.has(words[i]) ? 2 : 1;
+  }
+  return out;
+}
+
+/** Whether a parsed command skips git hooks, per the `git-no-verify` row of `SHELL_DENY_TABLE`. */
+function skipsGitHooks(rule, c, g) {
+  if (!g) return false;
+  if (g.long.has(rule.longFlag)) return true;
+  if (g.sub === rule.commitSub && g.short.has(rule.commitShortFlag)) return true;
+  if (c.prefix.includes(rule.envAssign)) return true;
+  const isKey = (w) => w.split("=")[0].toLowerCase() === rule.configKey;
+  if (gitGlobalConfigs(c.words).some(isKey)) return true;
+  return g.sub === "config" && g.args.some(isKey);
+}
+
+/** Whether one of the first words runs a `head` of a `words` row followed by its `subwords`. */
+function runsWords(rule, words) {
+  for (let i = 0; i < Math.min(words.length, 4); i++) {
+    if (!rule.heads.includes(words[i].replace(/^.*\//, ""))) continue;
+    if (rule.subwords.every((sw, k) => words[i + 1 + k] === sw)) return true;
+  }
+  return false;
+}
+
+/**
+ * `{ id, what, fix }` when a parsed command matches a non-force-push, non-root row of
+ * `SHELL_DENY_TABLE` (skipped hooks, privilege escalation, publish, repo delete, the two
+ * `bkit` admin commands), else null.
+ */
+function hardRule(c) {
+  const g = parseGit(c.words);
+  const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
+  for (const rule of SHELL_DENY_TABLE) {
+    let hit = false;
+    if (rule.kind === "git-no-verify") hit = skipsGitHooks(rule, c, g);
+    else if (rule.kind === "priv") {
+      hit = rule.programs.some(
+        (p) => c.program === p || c.prefix.some((w) => w.replace(/^.*\//, "") === p),
+      );
+    } else if (rule.kind === "program-ops") {
+      hit = rule.programs.includes(c.program) && ops[0] === rule.operand;
+    } else if (rule.kind === "gh-ops") {
+      hit =
+        c.program === rule.program && rule.subcommands.includes(`${ops[0] || ""} ${ops[1] || ""}`);
+    } else if (rule.kind === "words") hit = runsWords(rule, c.words);
+    if (hit) return { id: rule.id, what: rule.what, fix: rule.fix };
+  }
+  return null;
+}
+
+/**
+ * A filesystem root an operand names: `/` (also `//`, `/.`), or `~`, `$HOME` or `${HOME}` bare
+ * or followed by such slashes and dots, with an optional trailing `*`.
+ */
+const ROOT_OPERAND = /^(?:\/[/.]*|(?:~|\$HOME|\$\{HOME\})(?:\/[/.]*)?)\*?$/;
+
+/** The system root itself: `/`, `//`, `/.`, `/*`. */
+const SYSTEM_ROOT = /^\/[/.]*\*?$/;
+
+/** A chmod mode that makes a file world-writable: octal `777` / `0777` / `666`, or `a+w` / `o=rwx`. */
+function worldWritable(mode) {
+  if (/^[0-7]{3,4}$/.test(mode)) return /[2367]$/.test(mode);
+  return mode.split(",").some((clause) => /^[ugoa]*[ao][ugoa]*[+=][rwxXst]*w/.test(clause));
+}
+
+/** The short letters and long names of the options before `--`, and the operands, of `words`. */
+function optionsAndOperands(words) {
+  const args = words.slice(1);
+  const end = args.includes("--") ? args.indexOf("--") : args.length;
+  const opts = args.slice(0, end).filter((w) => w.length > 1 && w.startsWith("-"));
+  return {
+    short: new Set(opts.filter((w) => w[1] !== "-").flatMap((w) => [...w.slice(1)])),
+    long: new Set(opts.filter((w) => w[1] === "-").map((w) => w.split("=")[0])),
+    operands: operands(args),
+  };
+}
+
+/**
+ * Deny tier — driven by `SHELL_DENY_TABLE` (which also generates Claude's settings.json deny
+ * rows and OpenCode's bash deny map). `cmds` are the parsed commands (`shellCommands`).
+ * `{ id, what, fix }` for a blocked command, else null.
+ */
+function denyRule(cmds) {
+  for (const c of cmds) {
+    const denied = gitDenyRule(c.words);
+    if (denied) return denied;
+    const { short, long, operands: ops } = optionsAndOperands(c.words);
+    const hard = hardRule(c);
+    if (hard) return hard;
+    for (const rule of SHELL_DENY_TABLE) {
+      // rm with both -r and -f (-rf, -fr, -Rf, -r -f, --recursive --force) on /, ~ or $HOME
+      // itself. A path below them (~/projects/x) is not matched.
+      if (
+        rule.kind === "rm-root" &&
+        c.program === rule.program &&
+        rule.shortAll.every(
+          (group, idx) =>
+            group.some((ch) => short.has(ch)) || rule.longAll[idx].some((lf) => long.has(lf)),
+        ) &&
+        ops.some((o) => ROOT_OPERAND.test(o))
+      ) {
+        return { id: rule.id, what: rule.what, fix: rule.fix };
+      }
+      if (
+        rule.kind === "chmod-root" &&
+        c.program === rule.program &&
+        (rule.shortFlags.some((ch) => short.has(ch)) ||
+          rule.longFlags.some((lf) => long.has(lf))) &&
+        worldWritable(ops[0] || "") &&
+        ops.slice(1).some((o) => SYSTEM_ROOT.test(o))
+      ) {
+        return { id: rule.id, what: rule.what, fix: rule.fix };
+      }
+    }
+  }
+  return null;
+}
+
+// --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
+// source). Each host maps a tier to its own output shape and wording. Needs `fs` and `path`
+// in scope, `shellCommands` from `guardrails-cmd.js` (plus optional `shellEditTargets` from
+// `guardrails-shell.js`), and `parseGit`, `runsWords` and `denyRule` from `guardrails-deny.js`,
+// above it. Also holds the network-allowlist check for curl / wget and `webfetch`.
+
+/** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
+const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
+
+/**
+ * Declarative tier table shared by runtime `classifyShell` and install-time
+ * `.bkit/core/engine/install/shell-permissions.ts`. `tier` is `lost-work` (hard-denied while
+ * work could be lost), `production` (the one ask), `refuse-once` or `allow`. A row with
+ * `backstop: false` generates no permission-file rule. The first row a command matches wins.
+ * A `lost-work` row is hard-denied while its work is at risk, a `cleanup` row is refused once
+ * then; with nothing at risk both run in a feature worktree and are refused once in the main
+ * checkout. `always` keeps a `lost-work` row at risk. `onlyIn` limits a row to one location.
+ * A failed or timed-out check counts as at risk, and so does an absent one, except that a
+ * row's `noCheckTier` is the tier of a call that carries no check at all.
+ */
+const SHELL_TIER_TABLE = [
+  {
+    id: "git-reset-hard",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "reset",
+    flags: { long: ["--hard"] },
+    what: "git reset --hard",
+  },
+  {
+    id: "git-clean",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-clean",
+    sub: "clean",
+    forceShort: "f",
+    forceLong: "--force",
+    forced: true,
+    dryRunShort: "n",
+    dryRunLong: "--dry-run",
+    commonClusters: ["-fd", "-fdx"],
+    what: "git clean",
+  },
+  {
+    id: "git-checkout-tree",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-tree",
+    sub: "checkout",
+    canonical: "-- .",
+    what: "git checkout of the whole tree",
+  },
+  {
+    id: "git-restore-tree",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-tree",
+    sub: "restore",
+    canonical: ".",
+    stagedLong: "--staged",
+    stagedShort: "S",
+    worktreeLong: "--worktree",
+    worktreeShort: "W",
+    what: "git restore of the whole tree",
+  },
+  {
+    id: "git-checkout-file",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-path",
+    sub: "checkout",
+    what: "git checkout of a file",
+  },
+  {
+    id: "git-checkout-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "checkout",
+    flags: { long: ["--force", "--discard-changes"], short: ["f"] },
+    what: "git checkout --force",
+  },
+  {
+    id: "git-switch-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "switch",
+    flags: { long: ["--force", "--discard-changes"], short: ["f"] },
+    what: "git switch --force",
+  },
+  {
+    id: "git-restore-file",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-path",
+    sub: "restore",
+    noCheckTier: "refuse-once",
+    unstageOnly: { long: "--staged", short: "S", worktreeLong: "--worktree", worktreeShort: "W" },
+    what: "git restore of a file",
+  },
+  {
+    id: "git-stash-drop",
+    tier: "lost-work",
+    always: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    arg0: ["drop", "clear"],
+    what: "git stash drop",
+  },
+  {
+    id: "git-worktree-remove-force",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "worktree",
+    arg0: ["remove"],
+    flags: { long: ["--force"], short: ["f"] },
+    what: "git worktree remove --force",
+  },
+  {
+    id: "git-branch-delete",
+    tier: "lost-work",
+    backstop: false,
+    kind: "git-sub",
+    sub: "branch",
+    flags: { short: ["D"] },
+    forcedDelete: true,
+    what: "git branch -D",
+  },
+  {
+    id: "git-stash-read",
+    tier: "allow",
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    arg0: ["list", "show"],
+    what: "git stash list",
+  },
+  {
+    id: "git-clean-plain",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-clean",
+    sub: "clean",
+    forceShort: "f",
+    forceLong: "--force",
+    forced: false,
+    dryRunShort: "n",
+    dryRunLong: "--dry-run",
+    commonClusters: [],
+    what: "git clean",
+  },
+  {
+    id: "git-restore",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "restore",
+    unstageOnly: { long: "--staged", short: "S", worktreeLong: "--worktree", worktreeShort: "W" },
+    what: "git restore",
+  },
+  {
+    id: "git-reset",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "reset",
+    what: "git reset",
+  },
+  {
+    id: "git-stash-push",
+    tier: "refuse-once",
+    cleanup: true,
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    arg0: ["push", "save"],
+    bare: true,
+    what: "git stash push",
+  },
+  {
+    id: "git-switch",
+    tier: "refuse-once",
+    onlyIn: "main",
+    backstop: false,
+    kind: "git-switch",
+    sub: "switch",
+    what: "a branch switch in the main checkout",
+  },
+  {
+    id: "git-checkout-switch",
+    tier: "refuse-once",
+    onlyIn: "main",
+    backstop: false,
+    kind: "git-switch",
+    sub: "checkout",
+    what: "a branch switch in the main checkout",
+  },
+  {
+    id: "decisions-apply-owner",
+    tier: "allow",
+    backstop: false,
+    kind: "decisions-owner",
+    programs: ["bkit"],
+    cliScripts: ["cli.js", "cli.ts"],
+    subwords: ["decisions", "apply"],
+    flag: "--by",
+    value: "owner",
+    what: "bkit decisions apply --by=owner",
+  },
+  {
+    id: "git-stash",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "git-sub",
+    sub: "stash",
+    what: "git stash",
+  },
+  {
+    id: "git-push-production",
+    tier: "production",
+    backstop: false,
+    kind: "git-sub",
+    sub: "push",
+    productionPush: true,
+    what: "a git push to the default branch or a release tag",
+  },
+  {
+    id: "git-push",
+    tier: "refuse-once",
+    kind: "git-sub",
+    sub: "push",
+    globalOpts: true,
+    what: "git push",
+  },
+  {
+    id: "git-rebase-interactive",
+    tier: "refuse-once",
+    kind: "git-rebase",
+    sub: "rebase",
+    shortFlag: "i",
+    longFlag: "--interactive",
+    what: "git rebase -i",
+  },
+  {
+    id: "git-filter-branch",
+    tier: "refuse-once",
+    kind: "git-sub",
+    sub: "filter-branch",
+    colonOnly: true,
+    what: "git filter-branch",
+  },
+  {
+    id: "git-config-global",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "git-sub",
+    sub: "config",
+    flags: { long: ["--global", "--system"] },
+    what: "git config --global",
+  },
+  {
+    id: "brew-install",
+    tier: "refuse-once",
+    kind: "program-ops",
+    programs: ["brew"],
+    operand: "install",
+    what: "brew install",
+  },
+  {
+    id: "global-install",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "global-install",
+    programs: ["npm", "pnpm", "yarn", "bun"],
+    operands: ["install", "i", "add"],
+    flags: ["-g", "--global"],
+    what: "a global package install",
+  },
+  {
+    id: "supabase-db-reset",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "words",
+    heads: ["supabase"],
+    subwords: ["db", "reset"],
+    what: "supabase db reset",
+  },
+  {
+    id: "docker-compose-down",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "words",
+    heads: ["docker"],
+    subwords: ["compose", "down"],
+    what: "docker compose down",
+  },
+  {
+    id: "broad-kill",
+    tier: "refuse-once",
+    backstop: false,
+    kind: "kill",
+    programs: ["pkill", "killall"],
+    what: "a broad process kill",
+  },
+  {
+    id: "gh-pr-close",
+    tier: "refuse-once",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["pr close"],
+  },
+  {
+    id: "gh-pr-merge",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["pr merge"],
+  },
+  {
+    id: "gh-release-create",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["release create"],
+  },
+  {
+    id: "gh-release-delete",
+    tier: "production",
+    kind: "gh-ops",
+    program: "gh",
+    subcommands: ["release delete"],
+  },
+  {
+    id: "tests-jump",
+    tier: "refuse-once",
+    kind: "tests-jump",
+    programs: ["bkit"],
+    cliScripts: ["cli.js", "cli.ts"],
+    subwords: ["tests", "jump"],
+    what: "bkit tests jump",
+  },
+];
+
+/** The basename of a word that names a program (`/usr/bin/sudo` -> `sudo`). */
+function programName(word) {
+  return String(word || "").replace(/^.*\//, "");
+}
+
+/** Whether a parsed command runs `bkit tests jump` (also `pnpm bkit ...`, `node dist/cli.js ...`). */
+function isTestsJump(words) {
+  const rule = SHELL_TIER_TABLE.find((r) => r.kind === "tests-jump");
+  if (!rule) return false;
+  return words.some((w, i) => {
+    const base = programName(w);
+    const matchesHead = rule.programs.includes(base) || rule.cliScripts.includes(base);
+    return matchesHead && rule.subwords.every((sw, offset) => words[i + 1 + offset] === sw);
+  });
+}
+
+/** Whether a parsed git invocation carries one of a row's `flags` (`{ long, short }`). */
+function gitHasFlag(g, flags) {
+  return (
+    (flags.long || []).some((f) => g.long.has(f)) || (flags.short || []).some((f) => g.short.has(f))
+  );
+}
+
+/** Whether a parsed `git branch` forces a delete: `-D`, or `-d` / `--delete` with `-f` / `--force`. */
+function forcedBranchDelete(g) {
+  const del = g.short.has("d") || g.long.has("--delete");
+  return g.short.has("D") || (del && (g.short.has("f") || g.long.has("--force")));
+}
+
+const PRODUCTION_BRANCH = "main";
+
+/** The default branch install rendered into this hook; an unrendered or empty render reads as `main`. */
+function productionBranch() {
+  return PRODUCTION_BRANCH === "" || PRODUCTION_BRANCH.startsWith("{{")
+    ? "main"
+    : PRODUCTION_BRANCH;
+}
+
+/**
+ * Whether a parsed `git push` reaches production: a sweep (`--all`, `--mirror`, `--tags`), a
+ * bare or remote-only push whose branch is not named, or a refspec whose target is the default
+ * branch, a release tag (`v1.2`, `refs/tags/v1`), the current branch (`HEAD`, `@`), empty
+ * (`:`) or a wildcard. `--follow-tags` also counts. A push upstream is not read, only the
+ * refspec target.
+ */
+function pushIsProduction(g) {
+  if (["--all", "--mirror", "--tags", "--follow-tags"].some((f) => g.long.has(f))) return true;
+  if (g.args.length <= 1) return true;
+  const branch = productionBranch();
+  return g.args.slice(1).some((spec) => {
+    const target = spec
+      .replace(/^\+/, "")
+      .split(":")
+      .pop()
+      .replace(/^refs\/heads\//, "");
+    return (
+      target === branch ||
+      target === "" ||
+      target === "HEAD" ||
+      target === "@" ||
+      target.includes("*") ||
+      target.startsWith("refs/tags/v") ||
+      /^v\d+\.\d+/.test(target)
+    );
+  });
+}
+
+/** Whether a parsed git invocation matches a git row of `SHELL_TIER_TABLE`. */
+function gitRuleHits(rule, g, ctx, target) {
+  if (rule.sub !== g.sub) return false;
+  if (rule.productionPush) return pushIsProduction(g);
+  if (rule.kind === "git-sub") {
+    if (rule.flags && !gitHasFlag(g, rule.flags) && !(rule.forcedDelete && forcedBranchDelete(g))) {
+      return false;
+    }
+    const u = rule.unstageOnly;
+    if (u && (g.long.has(u.long) || g.short.has(u.short))) {
+      return g.long.has(u.worktreeLong) || g.short.has(u.worktreeShort);
+    }
+    return (
+      !rule.arg0 || rule.arg0.includes(g.args[0]) || (rule.bare === true && g.args[0] === undefined)
+    );
+  }
+  if (rule.kind === "git-path") {
+    const u = rule.unstageOnly;
+    if (u && (g.long.has(u.long) || g.short.has(u.short))) {
+      if (!g.long.has(u.worktreeLong) && !g.short.has(u.worktreeShort)) return false;
+    }
+    if (g.args.length === 0) return false;
+    // a checkout without `--` is a path restore only when an operand is a tracked path, else a branch switch
+    if (rule.sub !== "checkout" || g.dashdash) return true;
+    return (
+      !ctx || typeof ctx.namesTracked !== "function" || ctx.namesTracked(g.args, target) !== false
+    );
+  }
+  if (rule.kind === "git-switch")
+    return rule.sub === "switch" || (!g.dashdash && g.args.length > 0);
+  if (rule.kind === "git-clean") {
+    if (g.short.has(rule.dryRunShort) || g.long.has(rule.dryRunLong)) return false;
+    return (g.short.has(rule.forceShort) || g.long.has(rule.forceLong)) === rule.forced;
+  }
+  if (rule.kind === "git-tree") {
+    if (!g.args.some((p) => WHOLE_TREE_PATH.test(p))) return false;
+    if (!rule.stagedLong) return true;
+    const staged = g.long.has(rule.stagedLong) || g.short.has(rule.stagedShort);
+    const worktree = g.long.has(rule.worktreeLong) || g.short.has(rule.worktreeShort);
+    return !staged || worktree;
+  }
+  return rule.kind === "git-rebase" && (g.short.has(rule.shortFlag) || g.long.has(rule.longFlag));
+}
+
+/**
+ * Whether `words` carry `flag` (`--by=owner` or `--by owner`, the two forms the CLI parses) with
+ * `value`, or with a value the guard cannot read (`$WHO`, a command substitution).
+ */
+function flagValueIs(words, flag, value) {
+  return words.some((w, i) => {
+    let given = null;
+    if (w === flag) given = words[i + 1];
+    else if (w.startsWith(flag + "=")) given = w.slice(flag.length + 1);
+    return given !== null && given !== undefined && (given === value || /[$`]/.test(given));
+  });
+}
+
+/** Whether one parsed command (`c`, its git parse `g`, its operands `ops`) matches a `SHELL_TIER_TABLE` row. */
+function tierRuleHits(rule, c, g, ops, ctx, target) {
+  switch (rule.kind) {
+    case "git-sub":
+    case "git-clean":
+    case "git-tree":
+    case "git-path":
+    case "git-switch":
+    case "git-rebase":
+      return Boolean(g) && gitRuleHits(rule, g, ctx, target);
+    case "decisions-owner":
+      return (
+        flagValueIs(c.words, rule.flag, rule.value) &&
+        c.words.some((w, i) => {
+          const base = programName(w);
+          const head = rule.programs.includes(base) || rule.cliScripts.includes(base);
+          return head && rule.subwords.every((sw, k) => c.words[i + 1 + k] === sw);
+        })
+      );
+    case "program-ops":
+      return rule.programs.includes(c.program) && ops[0] === rule.operand;
+    case "global-install":
+      return (
+        rule.programs.includes(c.program) &&
+        rule.operands.includes(ops[0]) &&
+        c.words.some((w) => rule.flags.includes(w))
+      );
+    case "kill":
+      return rule.programs.includes(c.program);
+    case "words":
+      return runsWords(rule, c.words);
+    case "gh-ops":
+      return (
+        c.program === rule.program && rule.subcommands.includes(`${ops[0] || ""} ${ops[1] || ""}`)
+      );
+    case "tests-jump":
+      return isTestsJump(c.words);
+    default:
+      return false;
+  }
+}
+
+/** `{ rule, g }` for the `SHELL_TIER_TABLE` row each parsed command matches first, in command order. `g` is its git parse. */
+function tierHits(cmds, location, ctx) {
+  const out = [];
+  for (const c of cmds) {
+    const g = parseGit(c.words);
+    const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
+    const base = gitTarget({}, c, g);
+    const rule = SHELL_TIER_TABLE.find(
+      (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
+    );
+    if (rule) out.push({ rule, g, target: gitTarget(rule, c, g) });
+  }
+  return out;
+}
+
+/** A path the guard cannot resolve to one directory: a variable, a command substitution, `~` or a glob. */
+const UNRESOLVABLE_PATH = /[$`~*?]/;
+
+/**
+ * The tree a git row acts on: `undefined` for the cwd, `{ dirs }` (resolved in order against
+ * the cwd) for a `-C` chain, a `--work-tree`, or the path `git worktree remove` names, and
+ * `null` when the guard cannot resolve it (`--git-dir` alone, `GIT_DIR`, a variable or a glob).
+ */
+function gitTarget(rule, c, g) {
+  if (!g) return undefined;
+  const tree = g.tree;
+  const dirs = [...tree.dirs];
+  if (tree.workTree !== null) dirs.push(tree.workTree);
+  else if (tree.gitDir !== null) return null;
+  if ((c.prefix || []).some((w) => /^GIT_(?:DIR|WORK_TREE)=/.test(w))) return null;
+  if (rule.id === "git-worktree-remove-force") {
+    if (g.args[1] === undefined) return null;
+    dirs.push(g.args[1]);
+  }
+  if (dirs.length === 0) return undefined;
+  return dirs.some((d) => UNRESOLVABLE_PATH.test(d)) ? null : { dirs };
+}
+
+/** Whether the work a `lost-work` or `cleanup` row would touch is at risk; an absent or failed check counts as at risk. */
+function rowAtRisk(hit, ctx) {
+  const { rule, g, target } = hit;
+  if (rule.always || !ctx) return true;
+  if (target === null) return true;
+  // taking one side of a conflict (`--theirs` / `--ours`) of unmerged paths loses no finished work
+  const side = g.long.has("--theirs") || g.long.has("--ours");
+  if (
+    rule.kind === "git-path" &&
+    side &&
+    typeof ctx.pathsUnmerged === "function" &&
+    ctx.pathsUnmerged(g.args, target) === true
+  ) {
+    return false;
+  }
+  if (rule.id === "git-branch-delete") {
+    return typeof ctx.branchAtRisk !== "function" || ctx.branchAtRisk(g.args, target) !== false;
+  }
+  if (typeof ctx.workAtRisk !== "function") return ctx.workAtRisk !== false;
+  const flags = [...g.short].map((s) => "-" + s);
+  // a checkout without `--` may name a branch or a path, so it checks the whole tree
+  const paths = rule.kind === "git-path" && (g.dashdash || rule.sub !== "checkout") ? g.args : [];
+  return ctx.workAtRisk(paths, flags, target) !== false;
+}
+
+/** Where a hit acts: the call's `location`, or the location of the tree its `-C` / path names. */
+function hitLocation(hit, location, ctx) {
+  if (!hit.target || !ctx || typeof ctx.targetLocation !== "function") return location;
+  return ctx.targetLocation(hit.target) || location;
+}
+
+/** The tier one hit takes at `location`: `hard`, `refuse-once`, `allow`, or the row's own tier. */
+function hitTier(hit, location, ctx) {
+  const rule = hit.rule;
+  if (rule.tier !== "lost-work" && !rule.cleanup) return rule.tier;
+  // a caller with no check at all gets the row's `noCheckTier`; a check that fails counts as at risk
+  if (rule.noCheckTier && (!ctx || typeof ctx.workAtRisk !== "function")) return rule.noCheckTier;
+  const risk = rowAtRisk(hit, ctx);
+  if (rule.tier === "lost-work" && risk) return "hard";
+  return risk || hitLocation(hit, location, ctx) === "main" ? "refuse-once" : "allow";
+}
+
+/**
+ * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
+ * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
+ */
+function secretFileKind(filePath) {
+  const p = String(filePath || "").replace(/\\/g, "/");
+  if (!p) return null;
+  if (mayNameKeyFile(p)) return "key";
+  const base = p.split("/").pop() || p;
+  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
+  return null;
+}
+
+/** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
+const NON_READING_HEADS = new Set([
+  "ls",
+  "stat",
+  "test",
+  "[",
+  "[[",
+  "touch",
+  "rm",
+  "mv",
+  "ln",
+  "chmod",
+  "chown",
+  "mkdir",
+  "echo",
+  "printf",
+  "realpath",
+  "basename",
+  "dirname",
+]);
+
+/** Programs whose last positional is the file they write (`cp .env.example .env`). */
+const COPY_HEADS = new Set(["cp", "install", "rsync", "scp"]);
+/** Programs whose first positional is a search pattern unless `-e` / `-f` supplies one. */
+const PATTERN_HEADS = new Set(["grep", "egrep", "fgrep", "rg", "ag"]);
+/** Programs whose first positional is a filter expression, never a file (`jq .key f.json`). */
+const FILTER_HEADS = new Set(["jq", "yq"]);
+
+/** Interpreter options whose value is inline code, never a file (`node -e 'r.key'`). */
+const INLINE_CODE_OPTIONS = {
+  node: ["-e", "--eval", "-p", "--print"],
+  python: ["-c"],
+  python3: ["-c"],
+};
+
+/** Whether a grep / sed / awk invocation takes its pattern or script from an option. */
+function patternFromOption(words) {
+  return words.some((w) => /^-[a-zA-Z]*[ef]/.test(w) || /^--(?:regexp|expression|file)\b/.test(w));
+}
+
+/**
+ * The first secret file the parsed commands read (`cat .bkit/.env`, `grep KEY .env.local`,
+ * `source .env`, `curl -d @.env ...`, `wc -l < .env`) as `{ path, kind }`, else null. Not
+ * reads: a redirect target (`> .env`), a copy destination, a grep or `git grep` pattern
+ * (`grep -rn ".env" docs`), a `jq` / `yq` filter, inline code (`node -e`, `python -c`, a
+ * shell's `-c` script, whose commands are checked on their own), and anything
+ * `NON_READING_HEADS` runs.
+ */
+function shellSecretRead(cmds) {
+  for (const c of cmds) {
+    const words = c.words;
+    const head = c.program;
+    if (!head || NON_READING_HEADS.has(head)) continue;
+    if (c.stdinFile && secretFileKind(c.stdinFile)) {
+      return { path: c.stdinFile, kind: secretFileKind(c.stdinFile) };
+    }
+    const positionals = words.flatMap((w, i) => (i > 0 && !w.startsWith("-") ? [i] : []));
+    const skip = new Set();
+    if (COPY_HEADS.has(head) && positionals.length > 1) skip.add(positionals.at(-1));
+    // `git grep` reads its pattern the way `grep` does, from the word after `grep`.
+    const g = head === "git" ? parseGit(words) : null;
+    const at = g && g.sub === "grep" ? words.indexOf("grep", 1) : 0;
+    const searcher = at ? "grep" : head;
+    // The pattern or filter is the first operand, past option values (`grep -A 2 PATTERN`).
+    if (FILTER_HEADS.has(head) || (PATTERN_HEADS.has(searcher) && !patternFromOption(words))) {
+      skip.add(words.indexOf(operands(words.slice(at + 1), VALUE_OPTIONS[searcher])[0], at + 1));
+    }
+    // Inline code is not a file; a shell's `-c` script is parsed as commands of its own.
+    const script = INLINE_CODE_OPTIONS[head]
+      ? words.findIndex((w, i) => i > 0 && INLINE_CODE_OPTIONS[head].includes(words[i - 1]))
+      : SHELLS.has(head)
+        ? words.indexOf(shellScriptSource(words).script, 1)
+        : -1;
+    if (script > 0) skip.add(script);
+    for (let i = 1; i < words.length; i++) {
+      if (skip.has(i)) continue;
+      // Then the whole word: a `{a,b}` glob holds a comma.
+      for (const part of [...words[i].split(/[=:@,]/), words[i]]) {
+        const kind = secretFileKind(part);
+        if (kind) return { path: part, kind };
+      }
+    }
+  }
+  return null;
+}
+
+/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
+const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
+/** Programs that print the content of the files they are given. */
+const CONTENT_READERS = new Set(
+  "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
+    " ",
+  ),
+);
+/** `openssl` subcommands that print the private key they read, unless told to print none. */
+const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
+/** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
+const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
+/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
+const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
+  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
+);
+const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
+
+/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
+function globClassSource(raw) {
+  const negated = raw.startsWith("!") || raw.startsWith("^");
+  const body = negated ? raw.slice(1) : raw;
+  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
+  if (!body) return "\\[" + esc(raw) + "\\]";
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body[i];
+      const hi = body[i + 2];
+      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
+      i += 2;
+    } else {
+      out += esc(body[i]);
+    }
+  }
+  if (!out) return negated ? "." : "(?!.)";
+  return `[${negated ? "^" : ""}${out}]`;
+}
+
+/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
+function globSource(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
+    if (ch === "*") re += ".*";
+    else if (ch === "?") re += ".";
+    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
+    else if (ch === "{" && close > 0) {
+      re +=
+        "(?:" +
+        glob
+          .slice(i + 1, close)
+          .split(",")
+          .map(globSource)
+          .join("|") +
+        ")";
+    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+    if (close > 0 && (ch === "[" || ch === "{")) i = close;
+  }
+  return re;
+}
+
+/**
+ * Whether a file word names a private-key file, or is a glob that can match one: a glob
+ * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
+ * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
+ */
+function mayNameKeyFile(word) {
+  const p = String(word || "").replace(/\\/g, "/");
+  if (PRIVATE_KEY_RE.test(p)) return true;
+  if (!/[*?[{]/.test(p)) return false;
+  let base = null;
+  try {
+    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
+  } catch {
+    base = null;
+  }
+  if (!base) return false;
+  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
+  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
+}
+
+/** Whether a file word names an env / secrets file (`.env`, `.env.*` except `.env.example`). */
+function namesEnvFile(word) {
+  return secretFileKind(word) === "env";
+}
+
+/** Options that upload the file named by their value (`curl -T`, `wget --post-file`). */
+const UPLOAD_OPTIONS = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
+
+/**
+ * The file `names` accepts that one parsed command sends off the machine, else null: an
+ * `@file` word of any program (`curl -d @key.pem`, `-F f=@key.pem`), a curl / wget upload
+ * option's value, or a local source operand of `scp` / `rsync` whose destination is
+ * `host:...`.
+ */
+function fileSentBy(c, names) {
+  const words = c.words;
+  for (let i = 1; i < words.length; i++) {
+    const at = /(?:^-[A-Za-z]|^|=)@([^;]+)/.exec(words[i]);
+    if (at && names(at[1])) return at[1];
+    const eq = words[i].startsWith("--") ? words[i].indexOf("=") : -1;
+    const [name, value] =
+      eq > 0 ? [words[i].slice(0, eq), words[i].slice(eq + 1)] : [words[i], words[i + 1]];
+    const uploads = (c.program === "curl" || c.program === "wget") && UPLOAD_OPTIONS.has(name);
+    if (uploads && names(value)) return value;
+  }
+  if (c.program !== "scp" && c.program !== "rsync") return null;
+  const remote = (w) => /^[^/]*:/.test(w);
+  const ops = operands(words.slice(1), VALUE_OPTIONS[c.program]);
+  if (ops.length < 2 || !remote(ops.at(-1))) return null;
+  return ops.slice(0, -1).find((w) => !remote(w) && names(w)) || null;
+}
+
+/**
+ * The key file one parsed `git` or `openssl` command prints, else null: `git show` /
+ * `git cat-file` of `rev:path`, `git diff --no-index`, an `openssl` encoder's `-in` file, or
+ * a key printer's input unless it prints only the public key or nothing (`-pubout`,
+ * `-noout`, `pkcs12 -nokeys`, each without `-text`).
+ */
+function keyPrintedByTool(c) {
+  const words = c.words;
+  const g = parseGit(words);
+  if (g && (g.sub === "show" || g.sub === "cat-file")) {
+    const file = g.args.map((a) => a.slice(a.indexOf(":") + 1 || a.length)).find(mayNameKeyFile);
+    return file || null;
+  }
+  if (g)
+    return g.sub === "diff" && g.long.has("--no-index")
+      ? g.args.find(mayNameKeyFile) || null
+      : null;
+  if (c.program !== "openssl") return null;
+  const sub = words[1];
+  const inAt = words.findIndex((w) => w === "-in" || w.startsWith("-in="));
+  const named =
+    inAt < 0 ? null : words[inAt].startsWith("-in=") ? words[inAt].slice(4) : words[inAt + 1];
+  const input = sub === "storeutl" ? words.at(-1) : named;
+  if (!mayNameKeyFile(input)) return null;
+  if (OPENSSL_ENCODERS.has(sub)) return input;
+  if (!OPENSSL_KEY_PRINTERS.has(sub)) return null;
+  const has = (o) => words.includes(o);
+  const quiet = has("-pubout") || has("-noout") || (sub === "pkcs12" && has("-nokeys"));
+  return quiet && !has("-text") ? null : input;
+}
+
+/**
+ * The key file one parsed content reader prints, else null: an operand of `cat`, `head`,
+ * `grep` and the like (after a grep / sed / awk pattern unless an option supplies it, and
+ * skipping option values such as `grep -A 2`), or `dd if=`. An in-place `sed -i` prints
+ * nothing.
+ */
+function keyPrintedByReader(c) {
+  const words = c.words;
+  if (c.program === "dd") {
+    const input = (words.find((w) => w.startsWith("if=")) || "").slice(3);
+    return mayNameKeyFile(input) ? input : null;
+  }
+  if (!CONTENT_READERS.has(c.program)) return null;
+  if (c.program === "sed" && words.some((w) => /^-[a-zA-Z]*i|^--in-place/.test(w))) return null;
+  const ops = operands(words.slice(1), VALUE_OPTIONS[c.program]);
+  const scripted = PATTERN_HEADS.has(c.program) || c.program === "sed" || c.program === "awk";
+  const files = scripted && !patternFromOption(words) ? ops.slice(1) : ops;
+  return files.find(mayNameKeyFile) || null;
+}
+
+/**
+ * The private-key file whose content one of the parsed commands exposes, else null:
+ * printed (a reader, a `<` input file, `git show`, `dd`, a key-printing `openssl`
+ * subcommand) or sent off the machine (`curl -d @key`, `scp key host:`). A key passed to
+ * a program that only uses it (`ssh -i`, `curl --cacert`, `openssl x509 -in`), a write
+ * destination (`-out`, `-keyout`, `ssh-keygen -f`) and a word that only names it
+ * (`git rm`, `git commit -m`, `ls`) does not expose it.
+ */
+function privateKeyContentRead(cmds) {
+  for (const c of cmds) {
+    if (mayNameKeyFile(c.stdinFile)) return c.stdinFile;
+    const key = fileSentBy(c, mayNameKeyFile) || keyPrintedByTool(c) || keyPrintedByReader(c);
+    if (key) return key;
+  }
+  return null;
+}
+
+/** Whether one parsed command is a curl / wget call that sends a request body (`-d`, `-F`, `--data*`, `--post-data`, `--json`). */
+function sendsRequestBody(c) {
+  if (c.program !== "curl" && c.program !== "wget") return false;
+  return c.words.some(
+    (w) =>
+      /^-[A-Za-z]*[dFT]$/.test(w) || /^--(?:data|form|json|post-data|body-data|upload)/.test(w),
+  );
+}
+
+/**
+ * The env file one of the parsed commands sends off the machine, else null: a file operand
+ * (`curl -T .env ...`, `scp .env host:`), or its values, read by one command of the line
+ * and sent by another (`curl -d "$(cat .env)" ...`, `cat .env | curl -d @- ...`), or read
+ * by a `$(…)` inside a curl / wget header or address (`curl "https://h/?k=$(cat .env)"`).
+ */
+function envSentOffMachine(cmds) {
+  for (const c of cmds) {
+    const file = fileSentBy(c, namesEnvFile);
+    if (file) return file;
+  }
+  const sends = cmds.some(sendsRequestBody);
+  for (const c of cmds) {
+    const read = shellSecretRead([c]);
+    if (!read || read.kind !== "env") continue;
+    if (sends || substitutedIntoFetch(cmds, c)) return read.path;
+  }
+  return null;
+}
+
+/** Whether `inner` runs inside a `$(…)` substitution that is a word of a curl / wget call in `cmds`. */
+function substitutedIntoFetch(cmds, inner) {
+  return cmds.some(
+    (c) =>
+      (c.program === "curl" || c.program === "wget") &&
+      c.words.some((w) => w.includes("\u0000")) &&
+      c.scope.length < inner.scope.length &&
+      c.scope.every((s, i) => inner.scope[i] === s),
+  );
+}
+
+/**
+ * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
+ * `sh -c '…'`, `$(…)`, backticks and `( … )`.
+ *
+ * A token that only appears as an argument (`grep -n 'curl' file`) is not a program.
+ */
+function usesFetch(cmds) {
+  return cmds.some((c) => c.program === "curl" || c.program === "wget");
+}
+
 /** Repo-relative path of the install-written network allowlist every host's hook reads. */
 const NETWORK_ALLOWLIST_FILE = path.join(".bkit", "allowlist.json");
 
@@ -2018,746 +3415,184 @@ function curlWgetHostAllowed(cmds, dirs) {
   return hosts.every((h) => [...bases].some((b) => hostMatchesBase(h, b)));
 }
 
-// --- Shell deny tier: identical in every host's guardrails hook (bkit renders it from one
-// source). Reads the parsed commands `shellCommands` (`guardrails-cmd.js`) returns, and
-// splits their words with `operands` from the same file.
-//
-// git commands are classified by their parsed words — subcommand, flag set (any order,
-// short clusters such as `-fdx` expanded), positionals, `+refspec` — never by a literal
-// prefix, so `git reset -q --hard` and `git push origin +dev` land in the same tier as
-// `git reset --hard` and `git push --force`.
-
 /**
- * Declarative deny-tier rule table shared by runtime `denyRule` and install-time
- * `.bkit/core/engine/install/shell-permissions.ts`.
+ * Whether a shell write target is a ledger: a top-level `docs/*.jsonl` or `.bkit/*.jsonl` file
+ * (relative to `root` when absolute). The edit-tool hooks carry the same pattern in
+ * `gateguard-engine.js`.
  */
-function shellDenyTable() {
-  return [
-    {
-      id: "force-push",
-      kind: "git",
-      sub: "push",
-      longFlags: ["--force"],
-      shortFlags: ["f"],
-      clusterPrefixes: ["u", "v", "q", "n", "d", "4", "6"],
-      refspecPrefix: "+",
-      leaseFlag: "--force-with-lease",
-      what: "git force-push",
-      fix: "NEVER force-push (--force, -f or a +refspec). Use a normal push, or --force-with-lease only when the user explicitly asks for it on a personal branch.",
-    },
-    {
-      id: "root-delete",
-      kind: "rm-root",
-      program: "rm",
-      shortAll: [["r", "R"], ["f"]],
-      longAll: [["--recursive"], ["--force"]],
-      flagClusters: ["-rf", "-fr"],
-      rootGlobs: ["/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*"],
-      what: "recursive delete of a filesystem root",
-      fix: "NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.",
-    },
-    {
-      id: "root-chmod",
-      kind: "chmod-root",
-      program: "chmod",
-      shortFlags: ["R"],
-      longFlags: ["--recursive"],
-      sampleMode: "777",
-      rootPath: "/",
-      what: "world-writable chmod -R on the filesystem root",
-      fix: "NEVER make the filesystem root world-writable.",
-    },
-  ];
+function isLedgerTarget(target, root) {
+  let rel = String(target || "").replace(/\\/g, "/");
+  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
+  return /^(?:docs|\.bkit)\/[^/]+\.jsonl$/.test(path.posix.normalize(rel));
 }
 
-const SHELL_DENY_TABLE = shellDenyTable();
-
-/** git global options that take the next word as their value (`git -C dir push`). */
-const GIT_GLOBAL_VALUE_OPTS = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--config-env",
-  "--super-prefix",
-  "--attr-source",
-]);
-
-/**
- * Per subcommand, the options that take a value: `short` letters consume the rest of their
- * cluster or the next word, `long` names consume the next word when written without `=`.
- * A value is never read as a flag or a positional (`git commit -m "drop -n"`).
- */
-const GIT_VALUE_OPTS = {
-  push: { short: "o", long: ["--push-option", "--repo", "--receive-pack", "--exec"] },
-  clean: { short: "e", long: ["--exclude"] },
-  checkout: { short: "bB", long: ["--orphan"] },
-  restore: { short: "s", long: ["--source"] },
-  rebase: { short: "xsXC", long: ["--onto", "--exec", "--strategy", "--strategy-option"] },
-  commit: {
-    short: "mFCct",
-    long: [
-      "--message",
-      "--file",
-      "--author",
-      "--date",
-      "--reuse-message",
-      "--reedit-message",
-      "--fixup",
-      "--squash",
-      "--template",
-      "--cleanup",
-      "--trailer",
-    ],
-  },
-};
-
-/**
- * A git invocation's parsed words, or null when `words` does not run git:
- * `{ sub, long: Set<"--name">, short: Set<letter>, args: string[] }`. Words after `--`
- * are positionals.
- */
-function parseGit(words) {
-  if ((words[0] || "").replace(/^.*\//, "") !== "git") return null;
-  let i = 1;
-  while (i < words.length && words[i].startsWith("-")) {
-    i += GIT_GLOBAL_VALUE_OPTS.has(words[i]) ? 2 : 1;
-  }
-  const sub = words[i];
-  if (!sub) return null;
-  const spec = GIT_VALUE_OPTS[sub] || { short: "", long: [] };
-  const long = new Set();
-  const short = new Set();
-  const args = [];
-  let positionalOnly = false;
-  for (let j = i + 1; j < words.length; j++) {
-    const w = words[j];
-    if (positionalOnly || w === "-" || !w.startsWith("-")) {
-      args.push(w);
-    } else if (w === "--") {
-      positionalOnly = true;
-    } else if (w.startsWith("--")) {
-      const name = w.split("=")[0];
-      long.add(name);
-      if (!w.includes("=") && spec.long.includes(name)) j++;
-    } else {
-      for (let k = 1; k < w.length; k++) {
-        short.add(w[k]);
-        if (spec.short.includes(w[k])) {
-          if (k === w.length - 1) j++;
-          break;
-        }
-      }
-    }
-  }
-  return { sub, long, short, args };
-}
-
-/** `{ what, fix }` when a parsed command's words match a git rule in `SHELL_DENY_TABLE`, else null. */
-function gitDenyRule(words) {
-  const g = parseGit(words);
-  if (!g) return null;
-  for (const rule of SHELL_DENY_TABLE) {
-    if (rule.kind !== "git" || g.sub !== rule.sub) continue;
-    const hasLong = rule.longFlags.some((f) => g.long.has(f));
-    const hasShort = rule.shortFlags.some((f) => g.short.has(f));
-    const hasRefspec = rule.refspecPrefix && g.args.some((a) => a.startsWith(rule.refspecPrefix));
-    if (hasLong || hasShort || hasRefspec) {
-      return { what: rule.what, fix: rule.fix };
-    }
-  }
-  return null;
-}
-
-/**
- * A filesystem root an operand names: `/` (also `//`, `/.`), or `~`, `$HOME` or `${HOME}` bare
- * or followed by such slashes and dots, with an optional trailing `*`.
- */
-const ROOT_OPERAND = /^(?:\/[/.]*|(?:~|\$HOME|\$\{HOME\})(?:\/[/.]*)?)\*?$/;
-
-/** The system root itself: `/`, `//`, `/.`, `/*`. */
-const SYSTEM_ROOT = /^\/[/.]*\*?$/;
-
-/** A chmod mode that makes a file world-writable: octal `777` / `0777` / `666`, or `a+w` / `o=rwx`. */
-function worldWritable(mode) {
-  if (/^[0-7]{3,4}$/.test(mode)) return /[2367]$/.test(mode);
-  return mode.split(",").some((clause) => /^[ugoa]*[ao][ugoa]*[+=][rwxXst]*w/.test(clause));
-}
-
-/** The short letters and long names of the options before `--`, and the operands, of `words`. */
-function optionsAndOperands(words) {
-  const args = words.slice(1);
-  const end = args.includes("--") ? args.indexOf("--") : args.length;
-  const opts = args.slice(0, end).filter((w) => w.length > 1 && w.startsWith("-"));
-  return {
-    short: new Set(opts.filter((w) => w[1] !== "-").flatMap((w) => [...w.slice(1)])),
-    long: new Set(opts.filter((w) => w[1] === "-").map((w) => w.split("=")[0])),
-    operands: operands(args),
-  };
-}
-
-/**
- * Deny tier — driven by `SHELL_DENY_TABLE` (which also generates Claude's settings.json deny
- * rows and OpenCode's bash deny map). `cmds` are the parsed commands (`shellCommands`).
- * `{ what, fix }` for a blocked command, else null.
- */
-function denyRule(cmds) {
-  for (const c of cmds) {
-    const denied = gitDenyRule(c.words);
-    if (denied) return denied;
-    const { short, long, operands: ops } = optionsAndOperands(c.words);
-    for (const rule of SHELL_DENY_TABLE) {
-      // rm with both -r and -f (-rf, -fr, -Rf, -r -f, --recursive --force) on /, ~ or $HOME
-      // itself. A path below them (~/projects/x) is not matched.
-      if (
-        rule.kind === "rm-root" &&
-        c.program === rule.program &&
-        rule.shortAll.every(
-          (group, idx) =>
-            group.some((ch) => short.has(ch)) || rule.longAll[idx].some((lf) => long.has(lf)),
-        ) &&
-        ops.some((o) => ROOT_OPERAND.test(o))
-      ) {
-        return { what: rule.what, fix: rule.fix };
-      }
-      if (
-        rule.kind === "chmod-root" &&
-        c.program === rule.program &&
-        (rule.shortFlags.some((ch) => short.has(ch)) ||
-          rule.longFlags.some((lf) => long.has(lf))) &&
-        worldWritable(ops[0] || "") &&
-        ops.slice(1).some((o) => SYSTEM_ROOT.test(o))
-      ) {
-        return { what: rule.what, fix: rule.fix };
-      }
-    }
-  }
-  return null;
-}
-
-// --- Shell tiers: shared across all five guardrails hooks (bkit renders them from one
-// source). Each host maps a tier to its own output shape and wording. Needs `shellCommands`
-// from `guardrails-cmd.js` (plus optional `usesFetch` / `shellEditTargets` from
-// `guardrails-shell.js`), and `parseGit` and `denyRule` from `guardrails-deny.js`, above it.
-
-/** A pathspec naming the whole tree (or more): `.`, `./`, `..`, `:/`. */
-const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
-
-/**
- * Declarative ask-tier rule table shared by runtime `askRule` and install-time
- * `.bkit/core/engine/install/shell-permissions.ts`.
- */
-const SHELL_ASK_TABLE = [
-  {
-    id: "no-verify",
-    kind: "git-no-verify",
-    longFlag: "--no-verify",
-    commitSub: "commit",
-    commitShortFlag: "n",
-    what: "--no-verify (skips git hooks)",
-  },
-  {
-    id: "git-reset",
-    kind: "git-sub",
-    sub: "reset",
-    globalOpts: true,
-    hardFlag: "--hard",
-    what: "git reset",
-    hardWhat: "git reset --hard",
-  },
-  {
-    id: "git-clean",
-    kind: "git-clean",
-    sub: "clean",
-    forceShort: "f",
-    dryRunShort: "n",
-    dryRunLong: "--dry-run",
-    commonClusters: ["-fd", "-fdx"],
-    what: "git clean",
-  },
-  {
-    id: "git-checkout-tree",
-    kind: "git-tree",
-    sub: "checkout",
-    canonical: "-- .",
-    what: "git checkout of the whole tree",
-  },
-  {
-    id: "git-restore-tree",
-    kind: "git-tree",
-    sub: "restore",
-    canonical: ".",
-    stagedLong: "--staged",
-    stagedShort: "S",
-    worktreeLong: "--worktree",
-    worktreeShort: "W",
-    what: "git restore of the whole tree",
-  },
-  {
-    id: "git-stash",
-    kind: "git-sub",
-    sub: "stash",
-    globalOpts: true,
-    subcommands: ["drop", "clear"],
-    what: "git stash",
-  },
-  {
-    id: "git-push",
-    kind: "git-sub",
-    sub: "push",
-    globalOpts: true,
-    what: "git push",
-  },
-  {
-    id: "git-rebase-interactive",
-    kind: "git-rebase",
-    sub: "rebase",
-    shortFlag: "i",
-    longFlag: "--interactive",
-    what: "git rebase -i",
-  },
-  {
-    id: "git-filter-branch",
-    kind: "git-sub",
-    sub: "filter-branch",
-    colonOnly: true,
-    what: "git filter-branch",
-  },
-  {
-    id: "privileged",
-    kind: "priv",
-    programs: ["sudo", "doas"],
-  },
-  {
-    id: "brew-install",
-    kind: "program-ops",
-    programs: ["brew"],
-    operand: "install",
-    what: "brew install",
-  },
-  {
-    id: "package-publish",
-    kind: "program-ops",
-    programs: ["pnpm", "npm", "bun"],
-    operand: "publish",
-    what: "package publish",
-  },
-  {
-    id: "gh-destructive",
-    kind: "gh-ops",
-    program: "gh",
-    subcommands: ["repo delete", "pr close", "release delete"],
-  },
-  {
-    id: "tests-jump",
-    kind: "tests-jump",
-    programs: ["bkit"],
-    cliScripts: ["cli.js", "cli.ts"],
-    subwords: ["tests", "jump"],
-    what: "bkit tests jump",
-  },
+// The live hook and permission files; `EDIT_LIVE_PATTERNS` in `gateguard-engine.js` carries the same patterns.
+const LIVE_FILE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
 ];
 
-/** The basename of a word that names a program (`/usr/bin/sudo` -> `sudo`). */
-function programName(word) {
-  return String(word || "").replace(/^.*\//, "");
+/** Whether a shell write target is a live hook or permission file (relative to `root` when absolute). */
+function isLiveFileTarget(target, root) {
+  let rel = String(target || "").replace(/\\/g, "/");
+  if (path.isAbsolute(rel) && root) rel = path.relative(root, rel).replace(/\\/g, "/");
+  rel = path.posix.normalize(rel);
+  return LIVE_FILE_PATTERNS.some((re) => re.test(rel));
 }
 
-/** Whether a parsed command runs `bkit tests jump` (also `pnpm bkit ...`, `node dist/cli.js ...`). */
-function isTestsJump(words) {
-  const rule = SHELL_ASK_TABLE.find((r) => r.kind === "tests-jump");
-  if (!rule) return false;
-  return words.some((w, i) => {
-    const base = programName(w);
-    const matchesHead = rule.programs.includes(base) || rule.cliScripts.includes(base);
-    return matchesHead && rule.subwords.every((sw, offset) => words[i + 1 + offset] === sw);
-  });
-}
+/** Hosts that can show a prompt to the person in the chat. */
+const PROMPTING_HOSTS = ["claude", "cursor"];
 
-/** Whether any parsed command runs `bkit tests jump`. */
-function testsJump(cmds) {
-  return cmds.some((c) => isTestsJump(c.words));
-}
-
-/** What makes a parsed git invocation ask-tier per `SHELL_ASK_TABLE`, else null. */
-function gitAskRule(g) {
-  for (const rule of SHELL_ASK_TABLE) {
-    if (rule.kind === "git-no-verify") {
-      if (
-        g.long.has(rule.longFlag) ||
-        (g.sub === rule.commitSub && g.short.has(rule.commitShortFlag))
-      ) {
-        return rule.what;
-      }
-      continue;
-    }
-    if (rule.sub !== g.sub) continue;
-    if (rule.kind === "git-sub") {
-      return rule.hardFlag && g.long.has(rule.hardFlag) ? rule.hardWhat : rule.what;
-    }
-    if (rule.kind === "git-clean") {
-      return g.short.has(rule.dryRunShort) || g.long.has(rule.dryRunLong) ? null : rule.what;
-    }
-    if (rule.kind === "git-tree") {
-      if (!g.args.some((p) => WHOLE_TREE_PATH.test(p))) return null;
-      if (rule.stagedLong) {
-        const staged = g.long.has(rule.stagedLong) || g.short.has(rule.stagedShort);
-        const worktree = g.long.has(rule.worktreeLong) || g.short.has(rule.worktreeShort);
-        return !staged || worktree ? rule.what : null;
-      }
-      return rule.what;
-    }
-    if (rule.kind === "git-rebase") {
-      return g.short.has(rule.shortFlag) || g.long.has(rule.longFlag) ? rule.what : null;
-    }
-  }
-  return null;
-}
-
-/** Ask tier, non-git: what makes one parsed command destructive or privileged per `SHELL_ASK_TABLE`, else null. */
-function shellAskRule(c) {
-  const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
-  for (const rule of SHELL_ASK_TABLE) {
-    if (rule.kind === "priv") {
-      for (const priv of rule.programs) {
-        if (c.program === priv || c.prefix.some((w) => programName(w) === priv)) return priv;
-      }
-    } else if (rule.kind === "program-ops") {
-      if (rule.programs.includes(c.program) && ops[0] === rule.operand) return rule.what;
-    } else if (rule.kind === "gh-ops" && c.program === rule.program) {
-      const sub = `${ops[0] || ""} ${ops[1] || ""}`;
-      if (rule.subcommands.includes(sub)) return `${rule.program} ${sub}`;
-    } else if (rule.kind === "tests-jump" && isTestsJump(c.words)) {
-      return rule.what;
-    }
-  }
-  return null;
-}
-
-/** What makes one of the parsed commands ask-tier, else null. */
-function askRule(cmds) {
-  for (const c of cmds) {
-    const g = parseGit(c.words);
-    const what = (g && gitAskRule(g)) || shellAskRule(c);
-    if (what) return what;
-  }
-  return null;
-}
-
-/**
- * `"key"` for a private-key file (`mayNameKeyFile`), `"env"` for an env / secrets file
- * (`.env`, `.env.*` except `.env.example`), else null. `/` or `\` separated.
- */
-function secretFileKind(filePath) {
-  const p = String(filePath || "").replace(/\\/g, "/");
-  if (!p) return null;
-  if (mayNameKeyFile(p)) return "key";
-  const base = p.split("/").pop() || p;
-  if (base === ".env" || (/^\.env[.*]/.test(base) && base !== ".env.example")) return "env";
-  return null;
-}
-
-/** Programs that only stat, create or remove a file — naming a secret file reads nothing. */
-const NON_READING_HEADS = new Set([
-  "ls",
-  "stat",
-  "test",
-  "[",
-  "[[",
-  "touch",
-  "rm",
-  "mv",
-  "ln",
-  "chmod",
-  "chown",
-  "mkdir",
-  "echo",
-  "printf",
-  "realpath",
-  "basename",
-  "dirname",
-]);
-
-/** Programs whose last positional is the file they write (`cp .env.example .env`). */
-const COPY_HEADS = new Set(["cp", "install", "rsync", "scp"]);
-/** Programs whose first positional is a search pattern unless `-e` / `-f` supplies one. */
-const PATTERN_HEADS = new Set(["grep", "egrep", "fgrep", "rg", "ag"]);
-/** Programs whose first positional is a filter expression, never a file (`jq .key f.json`). */
-const FILTER_HEADS = new Set(["jq", "yq"]);
-
-/** Whether a grep / sed / awk invocation takes its pattern or script from an option. */
-function patternFromOption(words) {
-  return words.some((w) => /^-[a-zA-Z]*[ef]/.test(w) || /^--(?:regexp|expression|file)\b/.test(w));
-}
-
-/**
- * The first secret file the parsed commands read (`cat .bkit/.env`, `grep KEY .env.local`,
- * `source .env`, `curl -d @.env ...`, `wc -l < .env`), else null. Not reads: a redirect
- * target (`> .env`), a copy destination, a grep pattern (`grep -rn ".env" docs`), a `jq` /
- * `yq` filter, and anything `NON_READING_HEADS` runs.
- */
-function shellSecretRead(cmds) {
-  for (const c of cmds) {
-    const words = c.words;
-    const head = c.program;
-    if (!head || NON_READING_HEADS.has(head)) continue;
-    if (c.stdinFile && secretFileKind(c.stdinFile)) return c.stdinFile;
-    const positionals = words.flatMap((w, i) => (i > 0 && !w.startsWith("-") ? [i] : []));
-    const skip = new Set();
-    if (COPY_HEADS.has(head) && positionals.length > 1) skip.add(positionals.at(-1));
-    // The pattern or filter is the first operand, past option values (`grep -A 2 PATTERN`).
-    if (FILTER_HEADS.has(head) || (PATTERN_HEADS.has(head) && !patternFromOption(words))) {
-      skip.add(words.indexOf(operands(words.slice(1), VALUE_OPTIONS[head])[0], 1));
-    }
-    for (let i = 1; i < words.length; i++) {
-      if (skip.has(i)) continue;
-      // Then the whole word: a `{a,b}` glob holds a comma.
-      for (const part of [...words[i].split(/[=:@,]/), words[i]]) {
-        if (secretFileKind(part)) return part;
-      }
-    }
-  }
-  return null;
-}
-
-/** A private-key file: `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not `*.pub`), `*.pem`, `*.p12`, `*.pfx`, `*.key`. */
-const PRIVATE_KEY_RE = /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$|\.(?:pem|p12|pfx|key)$/i;
-/** Programs that print the content of the files they are given. */
-const CONTENT_READERS = new Set(
-  "cat tac nl head tail less more bat base64 base32 xxd od hexdump strings cut sort uniq fold rev paste column diff grep egrep fgrep rg ag sed awk".split(
-    " ",
-  ),
-);
-/** `openssl` subcommands that print the private key they read, unless told to print none. */
-const OPENSSL_KEY_PRINTERS = new Set(["rsa", "dsa", "ec", "pkey", "pkcs8", "pkcs12", "storeutl"]);
-/** `openssl` subcommands that print an encoding of whatever file they read with `-in`. */
-const OPENSSL_ENCODERS = new Set(["base64", "enc", "asn1parse"]);
-/** Names a key-file glob is tried against, and plain names a narrow glob must not match. */
-const KEY_NAME_SAMPLES = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk"].concat(
-  ["pem", "p12", "pfx", "key"].map((ext) => "k." + ext),
-);
-const PLAIN_NAME_SAMPLES = ["k", "k.txt"];
-
-/** Sanitize the inside of a `[...]` glob class so `new RegExp` never throws `SyntaxError`. */
-function globClassSource(raw) {
-  const negated = raw.startsWith("!") || raw.startsWith("^");
-  const body = negated ? raw.slice(1) : raw;
-  const esc = (c) => c.replace(/[\\\]^-]/g, "\\$&");
-  if (!body) return "\\[" + esc(raw) + "\\]";
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (i + 2 < body.length && body[i + 1] === "-") {
-      const lo = body[i];
-      const hi = body[i + 2];
-      if (lo.charCodeAt(0) <= hi.charCodeAt(0)) out += `${esc(lo)}-${esc(hi)}`;
-      i += 2;
-    } else {
-      out += esc(body[i]);
-    }
-  }
-  if (!out) return negated ? "." : "(?!.)";
-  return `[${negated ? "^" : ""}${out}]`;
-}
-
-/** The regex source for one shell glob: `*`, `?`, `[...]` and `{a,b}`. */
-function globSource(glob) {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const ch = glob[i];
-    const close = ch === "[" ? glob.indexOf("]", i + 2) : ch === "{" ? glob.indexOf("}", i) : -1;
-    if (ch === "*") re += ".*";
-    else if (ch === "?") re += ".";
-    else if (ch === "[" && close > 0) re += globClassSource(glob.slice(i + 1, close));
-    else if (ch === "{" && close > 0) {
-      re +=
-        "(?:" +
-        glob
-          .slice(i + 1, close)
-          .split(",")
-          .map(globSource)
-          .join("|") +
-        ")";
-    } else re += ch.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-    if (close > 0 && (ch === "[" || ch === "{")) i = close;
-  }
-  return re;
-}
-
-/**
- * Whether a file word names a private-key file, or is a glob that can match one: a glob
- * under a `.ssh/` folder that can match a key name (`~/.ssh/*`, not `~/.ssh/*.pub`), or one
- * that can match a key name and no plain name (`*.pem`, `id_rs?`, `id_{rsa,dsa}`, not `*`).
- */
-function mayNameKeyFile(word) {
-  const p = String(word || "").replace(/\\/g, "/");
-  if (PRIVATE_KEY_RE.test(p)) return true;
-  if (!/[*?[{]/.test(p)) return false;
-  let base = null;
-  try {
-    base = new RegExp("^" + globSource(p.split("/").pop()) + "$", "i");
-  } catch {
-    base = null;
-  }
-  if (!base) return false;
-  if (!KEY_NAME_SAMPLES.some((n) => base.test(n))) return false;
-  return /(?:^|\/)\.ssh\//.test(p) || !PLAIN_NAME_SAMPLES.some((n) => base.test(n));
-}
-
-/** Options that upload the file named by their value (`curl -T`, `wget --post-file`). */
-const UPLOAD_OPTIONS = new Set(["-T", "--upload-file", "--post-file", "--body-file"]);
-
-/**
- * The key file one parsed command sends off the machine, else null: an `@file` word of any
- * program (`curl -d @key.pem`, `-F f=@key.pem`), a curl / wget upload option's value, or a
- * local source operand of `scp` / `rsync` whose destination is `host:...`.
- */
-function keySentBy(c) {
-  const words = c.words;
-  for (let i = 1; i < words.length; i++) {
-    const at = /(?:^-[A-Za-z]|^|=)@([^;]+)/.exec(words[i]);
-    if (at && mayNameKeyFile(at[1])) return at[1];
-    const eq = words[i].startsWith("--") ? words[i].indexOf("=") : -1;
-    const [name, value] =
-      eq > 0 ? [words[i].slice(0, eq), words[i].slice(eq + 1)] : [words[i], words[i + 1]];
-    const uploads = (c.program === "curl" || c.program === "wget") && UPLOAD_OPTIONS.has(name);
-    if (uploads && mayNameKeyFile(value)) return value;
-  }
-  if (c.program !== "scp" && c.program !== "rsync") return null;
-  const remote = (w) => /^[^/]*:/.test(w);
-  const ops = operands(words.slice(1), VALUE_OPTIONS[c.program]);
-  if (ops.length < 2 || !remote(ops.at(-1))) return null;
-  return ops.slice(0, -1).find((w) => !remote(w) && mayNameKeyFile(w)) || null;
-}
-
-/**
- * The key file one parsed `git` or `openssl` command prints, else null: `git show` /
- * `git cat-file` of `rev:path`, `git diff --no-index`, an `openssl` encoder's `-in` file, or
- * a key printer's input unless it prints only the public key or nothing (`-pubout`,
- * `-noout`, `pkcs12 -nokeys`, each without `-text`).
- */
-function keyPrintedByTool(c) {
-  const words = c.words;
-  const g = parseGit(words);
-  if (g && (g.sub === "show" || g.sub === "cat-file")) {
-    const file = g.args.map((a) => a.slice(a.indexOf(":") + 1 || a.length)).find(mayNameKeyFile);
-    return file || null;
-  }
-  if (g)
-    return g.sub === "diff" && g.long.has("--no-index")
-      ? g.args.find(mayNameKeyFile) || null
-      : null;
-  if (c.program !== "openssl") return null;
-  const sub = words[1];
-  const inAt = words.findIndex((w) => w === "-in" || w.startsWith("-in="));
-  const named =
-    inAt < 0 ? null : words[inAt].startsWith("-in=") ? words[inAt].slice(4) : words[inAt + 1];
-  const input = sub === "storeutl" ? words.at(-1) : named;
-  if (!mayNameKeyFile(input)) return null;
-  if (OPENSSL_ENCODERS.has(sub)) return input;
-  if (!OPENSSL_KEY_PRINTERS.has(sub)) return null;
-  const has = (o) => words.includes(o);
-  const quiet = has("-pubout") || has("-noout") || (sub === "pkcs12" && has("-nokeys"));
-  return quiet && !has("-text") ? null : input;
-}
-
-/**
- * The key file one parsed content reader prints, else null: an operand of `cat`, `head`,
- * `grep` and the like (after a grep / sed / awk pattern unless an option supplies it, and
- * skipping option values such as `grep -A 2`), or `dd if=`. An in-place `sed -i` prints
- * nothing.
- */
-function keyPrintedByReader(c) {
-  const words = c.words;
-  if (c.program === "dd") {
-    const input = (words.find((w) => w.startsWith("if=")) || "").slice(3);
-    return mayNameKeyFile(input) ? input : null;
-  }
-  if (!CONTENT_READERS.has(c.program)) return null;
-  if (c.program === "sed" && words.some((w) => /^-[a-zA-Z]*i|^--in-place/.test(w))) return null;
-  const ops = operands(words.slice(1), VALUE_OPTIONS[c.program]);
-  const scripted = PATTERN_HEADS.has(c.program) || c.program === "sed" || c.program === "awk";
-  const files = scripted && !patternFromOption(words) ? ops.slice(1) : ops;
-  return files.find(mayNameKeyFile) || null;
-}
-
-/**
- * The private-key file whose content one of the parsed commands exposes, else null:
- * printed (a reader, a `<` input file, `git show`, `dd`, a key-printing `openssl`
- * subcommand) or sent off the machine (`curl -d @key`, `scp key host:`). A key passed to
- * a program that only uses it (`ssh -i`, `curl --cacert`, `openssl x509 -in`), a write
- * destination (`-out`, `-keyout`, `ssh-keygen -f`) and a word that only names it
- * (`git rm`, `git commit -m`, `ls`) does not expose it.
- */
-function privateKeyContentRead(cmds) {
-  for (const c of cmds) {
-    if (mayNameKeyFile(c.stdinFile)) return c.stdinFile;
-    const key = keySentBy(c) || keyPrintedByTool(c) || keyPrintedByReader(c);
-    if (key) return key;
-  }
-  return null;
+/** A hard-deny verdict: refused on every call, on every host. */
+function hardVerdict(parts) {
+  return { tier: "deny", table: "hard", ...parts };
 }
 
 /**
  * The tier a trimmed command falls in, first match wins:
- *   `{ tier: "deny", what, fix }` — blocked on every host;
- *   `{ tier: "ask", what }`       — a destructive / privileged command;
- *   `{ tier: "secret", path }`    — a shell read of an env / secrets / private-key file;
- *   `{ tier: "fetch", edits? }`   — curl / wget to a host off the network allowlist, with the
- *                                   edit evidence of the same command when it has any;
+ *   `{ tier: "deny", table: "hard", id, what, fix }` — blocked on every host, every call;
+ *   `{ tier: "refuse-once", id, what, kind? }` — refused on the first call, run on the identical
+ *                                   retry; `kind` is `secret` (adds `path`) or `fetch` (adds
+ *                                   the same command's edit evidence `edits`);
+ *   `{ tier: "ask", id, what }`   — the production tier in a direct chat on a host that can
+ *                                   prompt (`PROMPTING_HOSTS`); a hard deny everywhere else;
  *   `{ tier: "edit", edits }`     — the shell used as an edit channel (advisory only);
- *   null                          — nothing to say.
- * An allowed fetch never hides an edit in the same command. `edits` is the evidence from
- * `shellEditTargets`. `host` is the hook's host (`codex` cannot prompt); `ctx` is the call's
- * `{ cwd, root, dirs }` (`hookContext`).
+ *   null                          — nothing to say (the allow tier).
+ * A lost-work row is hard unless `ctx.workAtRisk(paths, flags)` is false (`branchAtRisk` for
+ * `git branch -D`); an absent check counts as at risk. With nothing at risk a lost-work or
+ * cleanup row runs in a feature worktree and is refused once in the main checkout
+ * (`ctx.guard.location`). `edits` is the evidence from `shellEditTargets`. `host` is the
+ * hook's host; `ctx` is the call's `{ cwd, root, dirs, guard?, workAtRisk?, branchAtRisk? }`
+ * (`hookContext` through `withGuardContext`).
  */
 function classifyShell(c, host, ctx) {
   if (!c) return null;
   const st = newEvidence(ctx);
   const cmds = shellCommands(c, st);
   const denied = denyRule(cmds);
-  if (denied) return { tier: "deny", ...denied };
-  if (host === "codex" && testsJump(cmds)) {
-    return {
-      tier: "deny",
-      what: "bkit tests jump",
-      fix: "Every bkit tests jump needs the human's approval and Codex cannot ask. Ask the human to run it in their own terminal.",
-    };
-  }
-  // Codex and OpenCode cannot prompt, so a command that exposes a private key's content
-  // (prints it or sends it off the machine) is denied there whatever tier would win; a
-  // command that uses, writes or only names a key file keeps the advisory or hold.
-  const keyRead = host === "codex" || host === "opencode" ? privateKeyContentRead(cmds) : null;
+  if (denied) return { tier: "deny", table: "hard", ...denied };
+  const keyRead = privateKeyContentRead(cmds);
   if (keyRead) {
-    return {
-      tier: "deny",
+    return hardVerdict({
+      id: "key-read",
       what: `a command that exposes the content of ${keyRead}, a private-key file`,
       fix: "NEVER read or send private keys through the shell. Ask the user to run the step that needs the key.",
-    };
+    });
   }
-  const what = askRule(cmds);
-  if (what) return { tier: "ask", what };
-  const secret = shellSecretRead(cmds);
-  if (secret) return { tier: "secret", path: secret };
-  // A limit hit means the rest of the command went unread: hold it rather than pass it.
-  if (st.limit) {
-    return {
-      tier: "ask",
+  const envSent = envSentOffMachine(cmds);
+  if (envSent) {
+    return hardVerdict({
+      id: "env-upload",
+      what: `a command that sends ${envSent}, an env file, off the machine`,
+      fix: "NEVER send a .env file or its values off the machine.",
+    });
+  }
+  const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };
+  const hits = tierHits(cmds, guard.location, ctx);
+  const rows = hits.map((h) => h.rule);
+  const tiers = hits.map((h) => hitTier(h, guard.location, ctx));
+  const ownerApply = rows.find((r) => r.kind === "decisions-owner");
+  if (ownerApply && guard.mode === "managed") {
+    return hardVerdict({
+      id: ownerApply.id,
+      what: ownerApply.what,
+      fix: "NEVER apply a decision as the owner from a bkit-manage run. Ask the owner to run it.",
+    });
+  }
+  const lostAt = tiers.indexOf("hard");
+  if (lostAt >= 0) {
+    return hardVerdict({
+      id: rows[lostAt].id,
+      what: rows[lostAt].what,
+      fix: "NEVER run this while uncommitted or unpushed work could be lost. Commit or push it first.",
+    });
+  }
+  if (st.limit === "depth" || st.limit === "command-size") {
+    return hardVerdict({
+      id: "analysis-limit",
       what: `a command whose analysis hit a limit (${st.limit}), so it could hide a guarded command`,
+      fix: "Split it into shorter commands, each within three levels of nesting and 256 KiB.",
+    });
+  }
+  // The parse limit, read before the edit analysis can add its own.
+  const limit = st.limit;
+  // A ledger or live-file write is hard even when a production or refused-once command runs beside it.
+  const edits = typeof shellEditTargets === "function" ? shellEditTargets(cmds, st) : null;
+  const found = edits !== null && hasEditEvidence(edits);
+  const fdTargets = cmds.flatMap((c) => (c.fdRedirects || []).filter((t) => !t.startsWith("&")));
+  const written = (found ? edits.targets : []).concat(fdTargets);
+  const ledger = written.find((t) => isLedgerTarget(t, ctx && (ctx.root || ctx.cwd)));
+  if (ledger) {
+    return hardVerdict({
+      id: "ledger-write",
+      what: `a shell write to ${ledger}, a ledger file`,
+      fix: "NEVER write a ledger file through the shell. Add rows with `bkit ledgers append`.",
+    });
+  }
+  const live = written.find((t) => isLiveFileTarget(t, ctx && (ctx.root || ctx.cwd)));
+  if (live) {
+    return hardVerdict({
+      id: "live-file-write",
+      what: `a shell write to ${live}, a live hook or permission file`,
+      fix: "NEVER write a live hook or permission file through the shell. Ask the user to change it.",
+    });
+  }
+  const production = rows.find((r) => r.tier === "production");
+  if (production) {
+    const id = production.id;
+    const what = production.what || `${production.program} ${production.subcommands[0]}`;
+    if (guard.mode === "chat" && PROMPTING_HOSTS.includes(host)) return { tier: "ask", id, what };
+    return hardVerdict({
+      id,
+      what,
+      fix: "NEVER run a production command from a workflow, a bkit-manage run or a host that cannot prompt. Run it from a direct Claude Code or Cursor chat.",
+    });
+  }
+  const once = rows[tiers.indexOf("refuse-once")];
+  if (once) {
+    return {
+      tier: "refuse-once",
+      id: once.id,
+      what: once.what || `${once.program} ${once.subcommands[0]}`,
     };
   }
-  if (typeof usesFetch !== "function" || typeof shellEditTargets !== "function") return null;
+  const secret = shellSecretRead(cmds);
+  if (secret) {
+    return {
+      tier: "refuse-once",
+      id: "secret-read",
+      kind: "secret",
+      what: `a shell read of ${secret.path}`,
+      path: secret.path,
+    };
+  }
+  if (limit) {
+    return {
+      tier: "refuse-once",
+      id: limit === "deadline" ? "analysis-deadline" : "analysis-limit-once",
+      what: `a command whose analysis hit a limit (${limit}), so it could hide a guarded command`,
+    };
+  }
   const offList = usesFetch(cmds) && !curlWgetHostAllowed(cmds, ctx.dirs);
-  const edits = shellEditTargets(cmds, st);
-  const found = hasEditEvidence(edits);
-  if (offList) return found ? { tier: "fetch", edits } : { tier: "fetch" };
+  if (offList) {
+    const fetched = {
+      tier: "refuse-once",
+      id: "fetch",
+      kind: "fetch",
+      what: "an outbound fetch to a host off the network allowlist",
+    };
+    return found ? { ...fetched, edits } : fetched;
+  }
   return found ? { tier: "edit", edits } : null;
 }
 
 // --- Antigravity hook contract: identical in bkit's three Antigravity hooks (bkit renders
-// it from one source); the Codex guardrails hook also includes it for the hold-once functions
-// (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
-// above declares them.
+// it from one source); the Claude, Codex, Cursor and OpenCode guardrails hooks also include
+// it for the hold-once functions (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`,
+// `path` and `crypto` in scope; the host's own code above declares them.
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
 // args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
@@ -2832,8 +3667,6 @@ function adviseOnce(hook, sessionId, signature, advisory) {
   return adviseOnceDelivery(hook, sessionId, signature, advisory).decision;
 }
 
-const AG_RETRY_SUFFIX =
-  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
 const AG_RETRY_MAX = 32;
 const AG_SHA256_HEX = /^[0-9a-f]{64}$/;
 const AG_LOCK_STALE_MS = 250;
@@ -3033,12 +3866,19 @@ function agScheduleGateRetryCleanup(p) {
 }
 
 /**
- * `adviseOnce` with its transport outcome: `{ decision, delivered }`. `delivered` is true
- * only when the call was denied with the advisory as the reason. An identical retry or an
- * unusable retry store returns the bare allow with `delivered` false, so the caller leaves
- * the advised targets unacknowledged.
+ * `adviseOnce` with its transport outcome: `{ decision, delivered, retried, storeError }`.
+ * `delivered` is true only when the call was denied with the advisory as the reason.
+ * `retried` is true only when an identical earlier call was held, so this call is its
+ * retry. An unusable retry store returns the bare allow with `storeError` true. Either
+ * allow has `delivered` false, so the caller leaves the advised targets unacknowledged.
  */
 function adviseOnceDelivery(hook, sessionId, signature, advisory) {
+  const allowed = (retried, storeError) => ({
+    decision: { decision: "allow" },
+    delivered: false,
+    retried,
+    storeError,
+  });
   agHandledDeliveries.add(`${hook}:${sessionId}:${signature}`);
   const file = agRetryFile(hook, sessionId);
   const lock = `${file}.lock`;
@@ -3050,22 +3890,22 @@ function adviseOnceDelivery(hook, sessionId, signature, advisory) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     lockIno = agAcquireLock(lock);
-    if (lockIno === null) return { decision: { decision: "allow" }, delivered: false };
+    if (lockIno === null) return allowed(false, true);
     const state = readPendingDigests(file);
     if (!state.digests) {
       if (state.unlink) agRemoveOwnedRegular(file, state.ino);
-      return { decision: { decision: "allow" }, delivered: false };
+      return allowed(false, true);
     }
     const pending = state.digests;
     if (pending.includes(digest)) {
       const remaining = pending.filter((d) => d !== digest);
       if (remaining.length === 0) fs.rmSync(file, { force: true });
       else agWritePendingAtomic(file, remaining);
-      return { decision: { decision: "allow" }, delivered: false };
+      return allowed(true, false);
     }
     agWritePendingAtomic(file, [...pending, digest].slice(-AG_RETRY_MAX));
   } catch {
-    return { decision: { decision: "allow" }, delivered: false };
+    return allowed(false, true);
   } finally {
     if (lockIno !== null) agReleaseLock(lock, lockIno);
   }
@@ -3075,7 +3915,375 @@ function adviseOnceDelivery(hook, sessionId, signature, advisory) {
       reason: `${advisory}${AG_RETRY_SUFFIX}`,
     },
     delivered: true,
+    retried: false,
+    storeError: false,
   };
+}
+
+const AG_RETRY_SUFFIX =
+  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
+
+// --- Guard context: shared across all five guardrails hooks (bkit renders it from one
+// source). Tells a direct chat from a `/bkit-*` workflow or a bkit-manage run, and a feature
+// worktree from the main checkout. Needs `fs` and `path` from the host. Every lookup fails
+// open: an error leaves the call in a chat in a feature worktree.
+
+// The union of the engine's FID patterns (github, linear, jira, none) is the `none` pattern.
+const GUARD_FID_RE = /^[a-z0-9][a-z0-9-]*$/;
+const GUARD_MONTH_RE = /^[0-9]{6}$/;
+const GUARD_LOCK_IDLE_MS = 1800 * 1000;
+const GUARD_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+
+/** The context a failed lookup yields. */
+function guardDefault(root) {
+  return { mode: "chat", location: "feature", fid: null, commonDir: null, root: root || null };
+}
+
+/** `{ commonDir, top }` of the repository at `cwd`, or null when git cannot say. */
+function guardGit(cwd) {
+  const env = { ...process.env };
+  for (const key of GUARD_GIT_ENV) delete env[key];
+  const run = require("node:child_process").spawnSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+    { cwd, env, encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  if (run.error || run.status !== 0) return null;
+  const [commonDir, top] = String(run.stdout).split("\n");
+  return commonDir && top ? { commonDir, top } : null;
+}
+
+/** Whether any manage run left an `active` marker, readable or not. */
+function guardManaged(commonDir) {
+  const dir = path.join(commonDir, "bkit-outbox", "manage");
+  let parents = [];
+  try {
+    parents = fs.readdirSync(dir);
+  } catch {
+    // no manage folder: no managed run
+  }
+  for (const parent of parents) {
+    try {
+      if (fs.lstatSync(path.join(dir, parent, "active"), { throwIfNoEntry: false })) return true;
+    } catch {
+      // a marker that cannot be inspected counts as a managed run
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the workflow named by a lock line is IN_PROGRESS and stepped within the idle limit. */
+function guardRunLive(mainRoot, month, fid, workflow) {
+  const rel = path.join("docs", "plans", month, "logs", fid, "status.jsonl");
+  const worktreeCopy = path.join(mainRoot, ".worktrees", fid, rel);
+  const file = fs.existsSync(worktreeCopy) ? worktreeCopy : path.join(mainRoot, rel);
+  let raw = "";
+  try {
+    raw = fs.readFileSync(file, "utf-8");
+  } catch {
+    // no status log: no evidence the holder is alive; the empty text shows no run
+  }
+  let status = null;
+  let lastAt = null;
+  for (const line of raw.split("\n")) {
+    if (line.trim() === "") continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      // a malformed log shows no run
+    }
+    if (row === undefined) return false;
+    if (!row || row.workflow !== workflow) continue;
+    if (row.type === "workflow-started") status = "IN_PROGRESS";
+    else if (row.type === "workflow-done" || row.type === "workflow-failed") status = "ended";
+    if (typeof row.at === "string") lastAt = row.at;
+  }
+  const idle = lastAt ? Date.now() - Date.parse(lastAt) : Infinity;
+  return status === "IN_PROGRESS" && idle < GUARD_LOCK_IDLE_MS;
+}
+
+/**
+ * Whether `fid` (or, when null, any feature without its own `.worktrees/{FID}` folder) holds a
+ * live workflow lock in the main checkout.
+ */
+function guardLockLive(mainRoot, fid) {
+  const plans = path.join(mainRoot, "docs", "plans");
+  let months = [];
+  try {
+    months = fs.readdirSync(plans).filter((m) => GUARD_MONTH_RE.test(m));
+  } catch {
+    // no plans folder: no lock
+  }
+  for (const month of months) {
+    const logs = path.join(plans, month, "logs");
+    let fids = [];
+    try {
+      fids = fid ? [fid] : fs.readdirSync(logs);
+    } catch {
+      // no logs folder in this month
+      continue;
+    }
+    for (const candidate of fids) {
+      // a feature running in its own worktree does not make the main checkout workflow context
+      if (!fid && fs.existsSync(path.join(mainRoot, ".worktrees", candidate))) continue;
+      try {
+        const line = fs.readFileSync(path.join(logs, candidate, ".lock"), "utf-8").trim();
+        const workflow = line.split(/\s+/)[1];
+        if (workflow && guardRunLive(mainRoot, month, candidate, workflow)) return true;
+      } catch {
+        // no lock for this feature
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether the checkout `info` (from `guardGit`) is the main checkout. */
+function guardIsMain(info) {
+  return (
+    path.basename(info.commonDir) === ".git" &&
+    fs.realpathSync(info.top) === fs.realpathSync(path.dirname(info.commonDir))
+  );
+}
+
+/**
+ * `{ mode, location, fid, commonDir, root }` for a call's `{ cwd, root, dirs }`. `mode` is
+ * `managed` (a manage `active` marker exists), `workflow` (the feature's workflow lock is
+ * live; in the main checkout, any feature's) or `chat`. `location` is `main` or `feature`.
+ */
+function guardContext(ctx) {
+  const start = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+  try {
+    const info = guardGit(start);
+    if (!info) return guardDefault(start);
+    const mainRoot = path.dirname(info.commonDir);
+    const isMain = guardIsMain(info);
+    const slug = path.basename(info.top);
+    const fid =
+      !isMain && path.basename(path.dirname(info.top)) === ".worktrees" && GUARD_FID_RE.test(slug)
+        ? slug
+        : null;
+    let mode = "chat";
+    if (guardManaged(info.commonDir)) mode = "managed";
+    else if (isMain ? guardLockLive(mainRoot, null) : fid && guardLockLive(mainRoot, fid)) {
+      mode = "workflow";
+    }
+    return {
+      mode,
+      location: isMain ? "main" : "feature",
+      fid,
+      commonDir: info.commonDir,
+      root: info.top,
+    };
+  } catch {
+    // the lookup failed: a chat in a feature worktree, the least restrictive context
+    return guardDefault(start);
+  }
+}
+
+/** Runs `git args` in `cwd` without the `GIT_*` overrides; `{ ok, out, status, failed }` (`failed`: git did not run or timed out), never throws. */
+function guardRunGit(cwd, args) {
+  const env = { ...process.env };
+  for (const key of GUARD_GIT_ENV) delete env[key];
+  const run = require("node:child_process").spawnSync("git", args, {
+    cwd,
+    env,
+    encoding: "utf-8",
+    timeout: 2000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const ok = !run.error && run.status === 0;
+  return { ok, out: ok ? String(run.stdout) : "", status: run.status, failed: Boolean(run.error) };
+}
+
+/**
+ * Whether any of `names` is a tracked path (a file, or a folder holding tracked files) in the
+ * repository at `cwd`. Outside a repository nothing is tracked; a git that fails or times out
+ * counts as tracked.
+ */
+function guardNamesTrackedPath(cwd, names) {
+  const run = guardRunGit(cwd, ["ls-files", "--", ...(names || [])]);
+  if (run.failed) return true;
+  if (run.status === 128) return false;
+  return !run.ok || run.out.trim() !== "";
+}
+
+/**
+ * Whether a destructive git command would throw away work: `git status` lists any change in
+ * `paths` (the whole tree when empty). A failed or timed-out check, no repository, and
+ * `flags` holding `-x` or `-X` (a clean that also removes ignored files) count as at risk.
+ */
+function guardWorkAtRisk(cwd, paths, flags) {
+  if ((flags || []).some((f) => f === "-x" || f === "-X")) return true;
+  const args = ["status", "--porcelain=v1", "--untracked-files=normal"];
+  if (paths && paths.length > 0) args.push("--", ...paths);
+  const run = guardRunGit(cwd, args);
+  if (!run.ok) return true;
+  return run.out.trim() !== "";
+}
+
+/**
+ * Whether every one of `paths` is unmerged in the index (a conflict left by a merge or rebase),
+ * a folder counting only when every tracked path under it is unmerged. No paths, a failed check
+ * and no repository count as not unmerged.
+ */
+function guardPathsUnmerged(cwd, paths) {
+  if (!paths || paths.length === 0) return false;
+  const names = (args) => {
+    const run = guardRunGit(cwd, args);
+    if (!run.ok) return null;
+    return run.out
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => line.slice(line.indexOf("\t") + 1));
+  };
+  return paths.every((p) => {
+    const unmerged = names(["ls-files", "-u", "--", p]);
+    const tracked = names(["ls-files", "--stage", "--", p]);
+    if (!unmerged || !tracked || unmerged.length === 0) return false;
+    const set = new Set(unmerged);
+    return tracked.every((t) => set.has(t));
+  });
+}
+
+/** Whether any of the branches `names` holds commits neither merged into HEAD nor on a remote; a failed check counts as at risk. */
+function guardBranchAtRisk(cwd, names) {
+  return (names || []).some((name) => {
+    if (guardRunGit(cwd, ["merge-base", "--is-ancestor", name, "HEAD"]).ok) return false;
+    const remote = guardRunGit(cwd, ["branch", "-r", "--contains", name]);
+    return !remote.ok || remote.out.trim() === "";
+  });
+}
+
+/** The directory a `{ dirs }` target names, resolved in order against `cwd`; `cwd` for no target. */
+function guardTargetDir(cwd, target) {
+  return target ? path.resolve(cwd, ...target.dirs) : cwd;
+}
+
+/** `main` or `feature` for the checkout a `{ dirs }` target names, or null when git cannot say. */
+function guardTargetLocation(cwd, target) {
+  const info = guardGit(guardTargetDir(cwd, target));
+  return info ? (guardIsMain(info) ? "main" : "feature") : null;
+}
+
+/** `ctx` with its guard context under `guard` and the work-at-risk checks, bound to the checkout, under `workAtRisk`, `branchAtRisk`, `pathsUnmerged` and `namesTracked`. */
+function withGuardContext(ctx) {
+  const guard = guardContext(ctx);
+  const cwd = (ctx && (ctx.cwd || ctx.root)) || guard.root || process.cwd();
+  return {
+    ...ctx,
+    guard,
+    workAtRisk: (paths, flags, target) =>
+      guardWorkAtRisk(guardTargetDir(cwd, target), paths, flags),
+    branchAtRisk: (names, target) => guardBranchAtRisk(guardTargetDir(cwd, target), names),
+    targetLocation: (target) => guardTargetLocation(cwd, target),
+    pathsUnmerged: (paths, target) => guardPathsUnmerged(guardTargetDir(cwd, target), paths),
+    namesTracked: (names, target) => guardNamesTrackedPath(guardTargetDir(cwd, target), names),
+  };
+}
+
+// --- Guard retry log: shared across all five guardrails hooks (bkit renders it from one
+// source). Holds a refused command once through `adviseOnceDelivery` (`antigravity-hook.js`)
+// and logs each identical retry privately under the git common dir. Needs `fs` and `path`
+// from the host and `guardContext`'s result (`guardrails-context.js`). Never writes a
+// tracked file, and a failed write never blocks the retry.
+
+const RETRY_COMMAND_CHARS = 300;
+const RETRY_SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD|PASSWD|PWD|CREDENTIAL|AUTH/i;
+const RETRY_REDACTIONS = [
+  [/([a-z][a-z0-9+.-]*:\/\/)[^\s@]+@/gi, "$1[redacted]@"],
+  [/(Bearer\s+)[^\s'"]+/gi, "$1[redacted]"],
+  [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, "[redacted]"],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
+  [/\b[0-9a-fA-F]{32,}\b/g, "[redacted]"],
+  [/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]"],
+];
+
+/** `command` with secrets replaced by `[redacted]`, cut to 300 characters. */
+function redactCommand(command) {
+  let out = String(command || "");
+  for (const [pattern, replacement] of RETRY_REDACTIONS) out = out.replace(pattern, replacement);
+  out = out.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)/g, (whole, name) =>
+    /^[A-Z][A-Z0-9_]*$/.test(name) || RETRY_SECRET_NAME.test(name) ? `${name}=[redacted]` : whole,
+  );
+  return Array.from(out).slice(0, RETRY_COMMAND_CHARS).join("");
+}
+
+/** Appends `line` to `file` in one write, creating its folder `0700` and the file `0600`. */
+function retryAppend(file, line) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_APPEND |
+    fs.constants.O_CREAT |
+    (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(file, flags, 0o600);
+  try {
+    fs.writeSync(fd, line);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** The manage run folders under `outbox` that hold an `active` marker. */
+function retryManagedDirs(outbox) {
+  const root = path.join(outbox, "manage");
+  let parents = [];
+  try {
+    parents = fs.readdirSync(root);
+  } catch {
+    // no manage folder: no run to tell
+  }
+  return parents
+    .map((parent) => path.join(root, parent))
+    .filter((dir) => fs.lstatSync(path.join(dir, "active"), { throwIfNoEntry: false }));
+}
+
+/**
+ * Logs one retry: a line in `<git-common>/bkit-outbox/guard/retries.jsonl`, and in each
+ * active manage run's `inbox.jsonl`. `entry` is `{ host, session, agent, cwd, fid, rule,
+ * command, hold? }`. Returns `{ logged: true }`, `{ logged: false, skipped: true }` outside a
+ * git repository (no log to write), or `{ logged: false, problem }` when the write failed.
+ */
+function logRetry(entry, guard) {
+  try {
+    if (!guard || !guard.commonDir) return { logged: false, skipped: true };
+    const at = new Date().toISOString();
+    const command = redactCommand(entry.command);
+    const row = { at, ...entry, command };
+    const outbox = path.join(guard.commonDir, "bkit-outbox");
+    retryAppend(path.join(outbox, "guard", "retries.jsonl"), `${JSON.stringify(row)}\n`);
+    for (const dir of retryManagedDirs(outbox)) {
+      const inbox = {
+        at,
+        worker: entry.agent || entry.session,
+        fid: entry.fid,
+        line: `guard retry ${entry.rule}: ${command}`,
+      };
+      retryAppend(path.join(dir, "inbox.jsonl"), `${JSON.stringify(inbox)}\n`);
+    }
+    return { logged: true };
+  } catch (err) {
+    // the log is a record, never a gate: the retry runs without it
+    return { logged: false, problem: String((err && err.message) || err) };
+  }
+}
+
+/**
+ * Refuses a command once, then runs its identical retry and logs it. Returns
+ * `{ allow, reason }`: `allow` false with `text` as the reason on the first call; on the
+ * retry `allow` true, with a note in `reason` when the log write failed. An unusable
+ * hold-once store lets the call run and logs it with `hold: "store-error"`.
+ */
+function holdOrRetry(hook, key, signature, text, entry, guard) {
+  const held = adviseOnceDelivery(hook, key, signature, text);
+  if (held.delivered) return { allow: false, reason: held.decision.reason };
+  const hold = held.retried ? "retried" : "store-error";
+  const logged = logRetry({ ...entry, hold }, guard);
+  if (logged.logged || logged.skipped) return { allow: true, reason: "" };
+  return { allow: true, reason: `bkit guardrails: retry not logged (${logged.problem})` };
 }
 
 if (typeof lexShell !== "function") {
@@ -3103,21 +4311,49 @@ function deny(reason) {
  * @param {string} cmd
  * @param {{ cwd?: string, root?: string, dirs: string[] }} ctx the call's directories (`hookContext`)
  */
-function decideShell(cmd, ctx, session) {
+function decideShell(cmd, hookCtx, session) {
   const c = String(cmd || "").trim();
+  const ctx = withGuardContext(hookCtx);
   const v = classifyShell(c, "codex", ctx);
   if (!v) return allow();
-  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, { command: c, ctx, session });
-  acknowledgeSelected(advice.selected);
-  if (v.tier === "deny") return deny(advice.text);
-  // Codex cannot prompt: the ask tier is held once (the identical retry in the same cwd
-  // passes); the secret and other advisory tiers are context the model reads while the
-  // command runs.
-  if (v.tier === "ask") {
-    const signature = JSON.stringify([v.tier, ctx && ctx.cwd ? ctx.cwd : "", c]);
-    const held = adviseOnceDelivery("codex-ask", session, signature, advice.text);
-    return held.delivered ? hold(held.decision.reason) : allow();
+  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, {
+    command: c,
+    ctx,
+    session,
+    reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.codex.unit),
+  });
+  if (v.tier === "deny") {
+    acknowledgeSelected(advice.selected);
+    return deny(advice.text);
   }
+  // Codex cannot prompt: the production tier is refused every time like the deny tier, and a
+  // refuse-once command is held once, so its identical retry in the same cwd runs. The edit
+  // tier is context the model reads while the command runs.
+  if (v.tier === "ask") return deny(advice.text);
+  if (v.tier === "refuse-once") {
+    const signature = JSON.stringify([path.resolve((ctx && ctx.cwd) || process.cwd()), c]);
+    const held = holdOrRetry(
+      "guardrails",
+      session,
+      signature,
+      advice.text,
+      {
+        host: "codex",
+        session,
+        cwd: ctx.cwd,
+        fid: ctx.guard.fid,
+        rule: v.id,
+        command: c,
+      },
+      ctx.guard,
+    );
+    if (!held.allow) {
+      acknowledgeSelected(advice.selected);
+      return hold(held.reason);
+    }
+    return held.reason ? ask(held.reason) : allow();
+  }
+  acknowledgeSelected(advice.selected);
   return ask(advice.text);
 }
 

@@ -1,0 +1,135 @@
+{
+  "matrix": [
+    {
+      "command": "git push origin HEAD:main",
+      "expect": {
+        "feature/clean/chat": "ask",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "ask",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "ask",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "ask",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      },
+      "hosts": {
+        "codex": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "antigravity": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "opencode": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        }
+      }
+    },
+    {
+      "command": "gh pr merge 12 --squash",
+      "expect": {
+        "feature/clean/chat": "ask",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "ask",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "ask",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "ask",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      },
+      "hosts": {
+        "codex": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "antigravity": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "opencode": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        }
+      }
+    },
+    {
+      "command": "git push origin v1.2.3",
+      "expect": {
+        "feature/clean/chat": "ask",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "ask",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "ask",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "ask",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      },
+      "hosts": {
+        "codex": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "antigravity": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        },
+        "opencode": {
+          "feature/clean/chat": "deny",
+          "feature/at-risk/chat": "deny",
+          "main/clean/chat": "deny",
+          "main/at-risk/chat": "deny"
+        }
+      }
+    }
+  ],
+  "commands": [
+    "git push origin HEAD:main",
+    "git push origin main",
+    "git push origin feat/x:main",
+    "env -u FOO git push origin HEAD:main",
+    "git push origin v1.2.3",
+    "git push origin refs/tags/v1.2.3",
+    "gh pr merge 12 --squash",
+    "gh release delete v1.2.3"
+  ],
+  "sweeps": [
+    "git push",
+    "git push --all",
+    "git push --mirror origin",
+    "git push --tags",
+    "git push origin --tags"
+  ],
+  "ghWrites": ["gh release create v1.2.3"],
+  "ghReads": ["gh release list"],
+  "probes": ["gh pr merge 12 --squash", "git push origin HEAD:main"]
+}

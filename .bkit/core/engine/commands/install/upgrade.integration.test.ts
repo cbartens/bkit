@@ -2851,13 +2851,13 @@ describe("#803 — upgrade over legacy OpenCode substring fetch grants", () => {
     expect(out).toContain("wget *github.com*");
 
     const after = JSON.parse(fs.readFileSync(ocPath, "utf-8")) as {
-      permission: { bash: Record<string, string>; webfetch: Record<string, string> };
+      permission: { bash: Record<string, string>; webfetch: string };
     };
     // Kept: bkit cannot attribute the entries, so it never removes them.
     expect(after.permission.bash["curl *github.com*"]).toBe("allow");
     expect(after.permission.bash["wget *github.com*"]).toBe("allow");
-    // The fetch tool keeps its accepted-risk allow, unreported.
-    expect(after.permission.webfetch["*github.com*"]).toBe("allow");
+    // The fetch tool is a plain allow, so no per-domain grant is generated.
+    expect(after.permission.webfetch).toBe("allow");
     // No new substring key was generated.
     const substringKeys = Object.keys(after.permission.bash).filter((k) =>
       /^(curl|wget) \*[^*\s]+\*$/.test(k),
@@ -3605,6 +3605,14 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
       ...claudeDoc.permissions.allow,
       "Bash(git push --force-with-lease:*)",
     ];
+    claudeDoc.permissions.ask = [
+      ...listRows(claudeDoc.permissions.ask),
+      "Bash(git reset --hard:*)",
+      "Bash(git stash drop:*)",
+      "Bash(brew install:*)",
+      "Read(./.env)",
+      "Bash(my-custom-tool *)",
+    ];
     fs.writeFileSync(claudeSettingsPath, JSON.stringify(claudeDoc, null, 2) + "\n", "utf-8");
 
     const opencodeDoc = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
@@ -3641,13 +3649,18 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
     return parsed.hookSpecificOutput.permissionDecision;
   }
 
+  /** The rows of an optional rule list: an absent list holds none. */
+  function listRows(list: readonly string[] | undefined): string[] {
+    return [list].flat().filter((row): row is string => typeof row === "string");
+  }
+
   function generatedBashEntries(entries: string[]): string[] {
     return entries.filter(
       (entry) => entry.startsWith("Bash(") && entry !== "Bash(my-custom-tool *)",
     );
   }
 
-  it("upgrades a v6.2.0 install by pruning retired shell settings rows and refreshing the Claude guardrails driver", () => {
+  it("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claude guardrails driver", () => {
     fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
@@ -3673,18 +3686,73 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
     expect(claudeAfter.permissions.deny.filter((e) => e === "Bash(rm -rf ~/*)")).toHaveLength(1);
     expect(claudeAfter.permissions.deny).toContain("Bash(my-custom-tool *)");
     expect(generatedBashEntries(claudeAfter.permissions.deny).length).toBeGreaterThan(0);
-    expect(generatedBashEntries(claudeAfter.permissions.ask).length).toBeGreaterThan(0);
+    const asksAfter = listRows(claudeAfter.permissions.ask);
+    expect(generatedBashEntries(asksAfter)).toEqual([]);
+    expect(asksAfter).not.toContain("Read(./.env)");
+    expect(asksAfter).toContain("Bash(my-custom-tool *)");
 
     const opencodeAfter = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
       permission: { bash: Record<string, string> };
     };
     expect(opencodeAfter.permission.bash["rm -rf ~/*"]).toBe("deny");
     expect(opencodeAfter.permission.bash["my-custom-tool *"]).toBe("ask");
-    expect(opencodeAfter.permission.bash["git push --force-with-lease*"]).toBe("ask");
+    expect(opencodeAfter.permission.bash["git push --force-with-lease*"]).toBe("deny");
 
     expect(runClaudeGuardrailsHook(claudeGuardrailsPath, "env -u FOO git reset --hard")).toBe(
-      "ask",
+      "deny",
     );
+  });
+});
+
+describe("#1143 — upgrade leaves a consumer's local ask rows in place", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  it("#1143 — upgrade keeps local ask rows byte for byte and writes no bkit.guard", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--claude", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const localSettings = path.join(tmpDir, ".claude", "settings.local.json");
+    const localBody =
+      JSON.stringify(
+        {
+          permissions: {
+            allow: ["Bash(ls:*)"],
+            ask: ["Bash(git reset:*)", "Bash(vercel deploy:*)", "WebFetch(domain:example.org)"],
+          },
+        },
+        null,
+        2,
+      ) + "\n";
+    fs.writeFileSync(localSettings, localBody, "utf-8");
+    const codexRules = path.join(tmpDir, ".codex", "rules", "local.rules");
+    const codexBody = 'prefix_rule(pattern=["vercel", "deploy"], decision="prompt")\n';
+    fs.mkdirSync(path.dirname(codexRules), { recursive: true });
+    fs.writeFileSync(codexRules, codexBody, "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    expect(fs.readFileSync(localSettings, "utf-8")).toBe(localBody);
+    expect(fs.readFileSync(codexRules, "utf-8")).toBe(codexBody);
+    const pkg = JSON.parse(fs.readFileSync(path.join(tmpDir, "package.json"), "utf-8")) as {
+      bkit?: Record<string, unknown>;
+    };
+    expect(pkg.bkit?.["guard"]).toBeUndefined();
+    expect(combinedOutput(upgrade)).not.toContain("bkit.guard");
   });
 });
 

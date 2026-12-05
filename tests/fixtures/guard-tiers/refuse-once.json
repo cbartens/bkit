@@ -1,0 +1,174 @@
+{
+  "matrix": [
+    {
+      "command": "git push origin feat/1143-demo",
+      "expect": {
+        "feature/clean/chat": "refuse-once",
+        "feature/clean/workflow": "refuse-once",
+        "feature/clean/managed": "refuse-once",
+        "feature/at-risk/chat": "refuse-once",
+        "feature/at-risk/workflow": "refuse-once",
+        "feature/at-risk/managed": "refuse-once",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    },
+    {
+      "command": "git stash push -m wip",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "refuse-once",
+        "feature/at-risk/workflow": "refuse-once",
+        "feature/at-risk/managed": "refuse-once",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    },
+    {
+      "command": "git rebase -i HEAD~2",
+      "expect": {
+        "feature/clean/chat": "refuse-once",
+        "feature/clean/workflow": "refuse-once",
+        "feature/clean/managed": "refuse-once",
+        "feature/at-risk/chat": "refuse-once",
+        "feature/at-risk/workflow": "refuse-once",
+        "feature/at-risk/managed": "refuse-once",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    },
+    {
+      "command": "gh pr close 1",
+      "expect": {
+        "feature/clean/chat": "refuse-once",
+        "feature/clean/workflow": "refuse-once",
+        "feature/clean/managed": "refuse-once",
+        "feature/at-risk/chat": "refuse-once",
+        "feature/at-risk/workflow": "refuse-once",
+        "feature/at-risk/managed": "refuse-once",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    },
+    {
+      "command": "npm install -g typescript",
+      "expect": {
+        "feature/clean/chat": "refuse-once",
+        "feature/clean/workflow": "refuse-once",
+        "feature/clean/managed": "refuse-once",
+        "feature/at-risk/chat": "refuse-once",
+        "feature/at-risk/workflow": "refuse-once",
+        "feature/at-risk/managed": "refuse-once",
+        "main/clean/chat": "refuse-once",
+        "main/clean/workflow": "refuse-once",
+        "main/clean/managed": "refuse-once",
+        "main/at-risk/chat": "refuse-once",
+        "main/at-risk/workflow": "refuse-once",
+        "main/at-risk/managed": "refuse-once"
+      }
+    },
+    {
+      "command": "git stash list",
+      "expect": {
+        "feature/clean/chat": "allow",
+        "feature/clean/workflow": "allow",
+        "feature/clean/managed": "allow",
+        "feature/at-risk/chat": "allow",
+        "feature/at-risk/workflow": "allow",
+        "feature/at-risk/managed": "allow",
+        "main/clean/chat": "allow",
+        "main/clean/workflow": "allow",
+        "main/clean/managed": "allow",
+        "main/at-risk/chat": "allow",
+        "main/at-risk/workflow": "allow",
+        "main/at-risk/managed": "allow"
+      }
+    }
+  ],
+  "recoverable": [
+    "git rebase -i HEAD~2",
+    "git push origin feat/1143-demo",
+    "git reset HEAD~1 --soft",
+    "git stash push -m wip",
+    "git stash pop",
+    "git filter-branch --tree-filter true",
+    "gh pr close 1"
+  ],
+  "machineWide": [
+    "npm install -g typescript",
+    "pnpm add --global typescript",
+    "git config --global user.name someone",
+    "supabase db reset",
+    "docker compose down",
+    "pkill node",
+    "killall node",
+    "brew install jq"
+  ],
+  "stashRead": ["git stash list", "git stash show", "git -C sub stash list"],
+  "skipCi": ["git commit -m 'chore: record ledger rows bkit [skip ci]'"],
+  "chained": [
+    { "command": "git -C x stash drop", "tier": "deny" },
+    { "command": "git stash list; git stash drop", "tier": "deny" },
+    { "command": "env -u FOO git reset --hard", "tier": "deny" },
+    { "command": "HUSKY=0 git commit -m x", "tier": "deny" },
+    { "command": "git stash list && git push origin feat/1143-demo", "tier": "refuse-once" },
+    { "command": "env -u FOO git push origin feat/1143-demo", "tier": "refuse-once" },
+    { "command": "bash -c 'git rebase -i HEAD~2'", "tier": "refuse-once" }
+  ],
+  "limits": {
+    "depth": ["eval eval eval eval echo hi", "eval eval eval eval eval git status"],
+    "deadline": "echo one; echo two; echo three"
+  },
+  "retry": {
+    "command": "git push origin feat/1143-demo",
+    "other": "git push origin feat/1143-other"
+  },
+  "redaction": {
+    "assignment": {
+      "input": "API_TOKEN=abc123verysecret git push origin feat/x",
+      "secret": "abc123verysecret"
+    },
+    "bearer": {
+      "input": "curl -H 'Authorization: Bearer abcdef0123456789zz' https://example.com",
+      "secret": "abcdef0123456789zz"
+    },
+    "urlSlashPassword": {
+      "input": "git push https://alice:hunter2/restofpass@example.com/org/repo.git feat/x",
+      "secret": "hunter2"
+    },
+    "urlSlashPasswordTail": {
+      "input": "git push https://alice:hunter2/restofpass@example.com/org/repo.git feat/x",
+      "secret": "restofpass"
+    },
+    "githubToken": {
+      "input": "git push https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r.git",
+      "secret": "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    },
+    "skKey": {
+      "input": "run-thing --key sk-abcdefghijklmnopqrstuvwx",
+      "secret": "sk-abcdefghijklmnopqrstuvwx"
+    },
+    "hexWord": {
+      "input": "run-thing 0123456789abcdef0123456789abcdef0123",
+      "secret": "0123456789abcdef0123456789abcdef0123"
+    }
+  }
+}

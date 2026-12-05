@@ -180,7 +180,7 @@ function findBacktickEnd(text, from) {
 }
 
 /**
- * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, heredoc,
+ * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, fdRedirects, heredoc,
  * stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus `open` /
  * `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
  * heredoc bodies and substitutions are honoured. `redirected` is true when the command
@@ -207,6 +207,7 @@ function lexShell(text, st = null, depth = 0) {
       words: [],
       dyn: new Set(),
       redirects: [],
+      fdRedirects: [],
       heredoc: null,
       stdinFile: null,
       hereString: null,
@@ -233,6 +234,7 @@ function lexShell(text, st = null, depth = 0) {
       else if (r.op === "<<<") cmd.hereString = word.t;
       else if (r.op === ">" && !r.ignore) cmd.redirects.push(word.t);
       else if (r.op === ">" && r.dup && !/^(\d+|-)$/.test(word.t)) cmd.redirects.push(word.t);
+      else if (r.op === ">" && r.fdWrite) cmd.fdRedirects.push(word.t);
       return;
     }
     cmd.words.push(word.t);
@@ -240,7 +242,13 @@ function lexShell(text, st = null, depth = 0) {
   function endCommand(pipe, term = "") {
     pushWord();
     pending = null;
-    if (cmd.words.length > 0 || cmd.redirects.length > 0 || cmd.stdinFile || cmd.heredoc) {
+    if (
+      cmd.words.length > 0 ||
+      cmd.redirects.length > 0 ||
+      cmd.fdRedirects.length > 0 ||
+      cmd.stdinFile ||
+      cmd.heredoc
+    ) {
       cmd.piped = pipedFromPrev;
       cmd.term = term;
       items.push(cmd);
@@ -539,11 +547,13 @@ function lexShell(text, st = null, depth = 0) {
       let strip = false;
       let ignore = fd && !stdoutFd;
       let dup = false;
+      let fdWrite = ch === ">" && fd && !stdoutFd;
       let j = i + 1;
       if (ch === ">") {
         if (text[j] === ">" || text[j] === "|") j++;
         else if (text[j] === "&") {
           ignore = true;
+          fdWrite = false;
           dup = !fd || stdoutFd;
           j++;
         }
@@ -567,7 +577,7 @@ function lexShell(text, st = null, depth = 0) {
         j++;
       }
       i = j - 1;
-      pending = { op, strip, ignore, dup };
+      pending = { op, strip, ignore, dup, fdWrite };
       continue;
     }
     if (!cur.started && ch === "~") cur.dyn = true;
@@ -926,9 +936,9 @@ function bkitReadguard(payload) {
 }
 
 // --- Antigravity hook contract: identical in bkit's three Antigravity hooks (bkit renders
-// it from one source); the Codex guardrails hook also includes it for the hold-once functions
-// (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`, `path` and `crypto` in scope; the host's own code
-// above declares them.
+// it from one source); the Claude, Codex, Cursor and OpenCode guardrails hooks also include
+// it for the hold-once functions (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`,
+// `path` and `crypto` in scope; the host's own code above declares them.
 //
 // Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
 // args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
@@ -1003,8 +1013,6 @@ function adviseOnce(hook, sessionId, signature, advisory) {
   return adviseOnceDelivery(hook, sessionId, signature, advisory).decision;
 }
 
-const AG_RETRY_SUFFIX =
-  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
 const AG_RETRY_MAX = 32;
 const AG_SHA256_HEX = /^[0-9a-f]{64}$/;
 const AG_LOCK_STALE_MS = 250;
@@ -1204,12 +1212,19 @@ function agScheduleGateRetryCleanup(p) {
 }
 
 /**
- * `adviseOnce` with its transport outcome: `{ decision, delivered }`. `delivered` is true
- * only when the call was denied with the advisory as the reason. An identical retry or an
- * unusable retry store returns the bare allow with `delivered` false, so the caller leaves
- * the advised targets unacknowledged.
+ * `adviseOnce` with its transport outcome: `{ decision, delivered, retried, storeError }`.
+ * `delivered` is true only when the call was denied with the advisory as the reason.
+ * `retried` is true only when an identical earlier call was held, so this call is its
+ * retry. An unusable retry store returns the bare allow with `storeError` true. Either
+ * allow has `delivered` false, so the caller leaves the advised targets unacknowledged.
  */
 function adviseOnceDelivery(hook, sessionId, signature, advisory) {
+  const allowed = (retried, storeError) => ({
+    decision: { decision: "allow" },
+    delivered: false,
+    retried,
+    storeError,
+  });
   agHandledDeliveries.add(`${hook}:${sessionId}:${signature}`);
   const file = agRetryFile(hook, sessionId);
   const lock = `${file}.lock`;
@@ -1221,22 +1236,22 @@ function adviseOnceDelivery(hook, sessionId, signature, advisory) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     lockIno = agAcquireLock(lock);
-    if (lockIno === null) return { decision: { decision: "allow" }, delivered: false };
+    if (lockIno === null) return allowed(false, true);
     const state = readPendingDigests(file);
     if (!state.digests) {
       if (state.unlink) agRemoveOwnedRegular(file, state.ino);
-      return { decision: { decision: "allow" }, delivered: false };
+      return allowed(false, true);
     }
     const pending = state.digests;
     if (pending.includes(digest)) {
       const remaining = pending.filter((d) => d !== digest);
       if (remaining.length === 0) fs.rmSync(file, { force: true });
       else agWritePendingAtomic(file, remaining);
-      return { decision: { decision: "allow" }, delivered: false };
+      return allowed(true, false);
     }
     agWritePendingAtomic(file, [...pending, digest].slice(-AG_RETRY_MAX));
   } catch {
-    return { decision: { decision: "allow" }, delivered: false };
+    return allowed(false, true);
   } finally {
     if (lockIno !== null) agReleaseLock(lock, lockIno);
   }
@@ -1246,8 +1261,13 @@ function adviseOnceDelivery(hook, sessionId, signature, advisory) {
       reason: `${advisory}${AG_RETRY_SUFFIX}`,
     },
     delivered: true,
+    retried: false,
+    storeError: false,
   };
 }
+
+const AG_RETRY_SUFFIX =
+  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
 
 // Pure: takes the already-parsed hook payload, returns Antigravity's `{ decision, reason }`
 // or null for no opinion. Never touches process.stdin / process.stdout.

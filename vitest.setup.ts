@@ -99,15 +99,24 @@ process.env.COREPACK_DEFAULT_TO_LATEST ??= "0";
 // Each test file gets an empty folder of its own, removed when the file ends; a test that needs
 // one sets its own. A worker killed mid-file leaves its folder for the >24h sweep in
 // `vitest.test-lock.ts`.
-const priorXdg = {
+const USER_CONFIG_ENV = [
+  "BKIT_CLAUDE_USER_CONFIG",
+  "BKIT_CODEX_USER_CONFIG",
+  "BKIT_OPENCODE_USER_CONFIG",
+  "BKIT_CURSOR_USER_CONFIG",
+  "BKIT_ANTIGRAVITY_USER_CONFIG",
+] as const;
+const priorXdg: Record<string, string | undefined> = {
   XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
   XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
   BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG: process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG,
+  ...Object.fromEntries(USER_CONFIG_ENV.map((key) => [key, process.env[key]])),
 };
 const xdg = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-xdg-"));
 process.env.XDG_CONFIG_HOME = path.join(xdg, "config");
 process.env.XDG_CACHE_HOME = path.join(xdg, "cache");
 process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG = path.join(xdg, "gemini-mcp_config.json");
+for (const key of USER_CONFIG_ENV) process.env[key] = path.join(xdg, `${key}.missing`);
 afterAll(() => {
   for (const [key, value] of Object.entries(priorXdg)) {
     if (value === undefined) delete process.env[key];

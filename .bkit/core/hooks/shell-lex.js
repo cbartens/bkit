@@ -136,7 +136,7 @@ function findBacktickEnd(text, from) {
 }
 
 /**
- * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, heredoc,
+ * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, fdRedirects, heredoc,
  * stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus `open` /
  * `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
  * heredoc bodies and substitutions are honoured. `redirected` is true when the command
@@ -163,6 +163,7 @@ function lexShell(text, st = null, depth = 0) {
       words: [],
       dyn: new Set(),
       redirects: [],
+      fdRedirects: [],
       heredoc: null,
       stdinFile: null,
       hereString: null,
@@ -189,6 +190,7 @@ function lexShell(text, st = null, depth = 0) {
       else if (r.op === "<<<") cmd.hereString = word.t;
       else if (r.op === ">" && !r.ignore) cmd.redirects.push(word.t);
       else if (r.op === ">" && r.dup && !/^(\d+|-)$/.test(word.t)) cmd.redirects.push(word.t);
+      else if (r.op === ">" && r.fdWrite) cmd.fdRedirects.push(word.t);
       return;
     }
     cmd.words.push(word.t);
@@ -196,7 +198,13 @@ function lexShell(text, st = null, depth = 0) {
   function endCommand(pipe, term = "") {
     pushWord();
     pending = null;
-    if (cmd.words.length > 0 || cmd.redirects.length > 0 || cmd.stdinFile || cmd.heredoc) {
+    if (
+      cmd.words.length > 0 ||
+      cmd.redirects.length > 0 ||
+      cmd.fdRedirects.length > 0 ||
+      cmd.stdinFile ||
+      cmd.heredoc
+    ) {
       cmd.piped = pipedFromPrev;
       cmd.term = term;
       items.push(cmd);
@@ -495,11 +503,13 @@ function lexShell(text, st = null, depth = 0) {
       let strip = false;
       let ignore = fd && !stdoutFd;
       let dup = false;
+      let fdWrite = ch === ">" && fd && !stdoutFd;
       let j = i + 1;
       if (ch === ">") {
         if (text[j] === ">" || text[j] === "|") j++;
         else if (text[j] === "&") {
           ignore = true;
+          fdWrite = false;
           dup = !fd || stdoutFd;
           j++;
         }
@@ -523,7 +533,7 @@ function lexShell(text, st = null, depth = 0) {
         j++;
       }
       i = j - 1;
-      pending = { op, strip, ignore, dup };
+      pending = { op, strip, ignore, dup, fdWrite };
       continue;
     }
     if (!cur.started && ch === "~") cur.dyn = true;

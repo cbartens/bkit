@@ -306,6 +306,8 @@ describe("gateguard opencode plugin — advisory mode (default)", () => {
     const session = newSession();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gg-oc-newfile-"));
     const target = path.join(dir, "created.ts");
+    const prevCwd = process.cwd();
+    process.chdir(dir);
     try {
       const hooks: Record<string, (input: unknown, output: unknown) => Promise<void>> = {};
       const ctx = {
@@ -334,6 +336,7 @@ describe("gateguard opencode plugin — advisory mode (default)", () => {
         expect(advice).toContain("Evolve existing code first");
       });
     } finally {
+      process.chdir(prevCwd);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -342,6 +345,8 @@ describe("gateguard opencode plugin — advisory mode (default)", () => {
     const session = newSession();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gg-oc-newfile-v1-"));
     const target = path.join(dir, "created.ts");
+    const prevCwd = process.cwd();
+    process.chdir(dir);
     try {
       const hooks = (await plugin.server()) as Record<
         string,
@@ -357,6 +362,7 @@ describe("gateguard opencode plugin — advisory mode (default)", () => {
         expect(afterOutput.output).toContain("Evolve existing code first");
       });
     } finally {
+      process.chdir(prevCwd);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

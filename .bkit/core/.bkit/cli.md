@@ -204,6 +204,15 @@ Feature-id format per tracker; the issue, FID, plan files and plan inputs Step 1
 | `design` | by hand | **`--fid`** `--month` `--description-file` `--prompt-file` | The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md; plus the audit reports and the **Workstreams:** ids they name (exit 0 a parent, exit 1 none). |
 | `find` | by hand | **`--issue`** | The feature already logged for an issue: exit 0 one, exit 1 none, exit 4 several. |
 
+### `guard`
+
+Roll the guard's refused-once retries up into friction rows.
+
+<!-- prettier-ignore -->
+| Verb | Use | Flags | What it does |
+| --- | --- | --- | --- |
+| `retries` | workflow | **`--since`** | List the guard retries since a time and count each new retry once into .bkit/friction.jsonl, one row per rule. |
+
 ### `issues`
 
 Tracker payloads (issue text, label transitions, comments); --post / --write send them.

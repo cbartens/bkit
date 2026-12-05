@@ -19,7 +19,7 @@
 | Entry point | Data crossing the boundary | Receiving runtime and control |
 | --- | --- | --- |
 | Agent host | Tracker text, diffs, retrieved logs, web results and installed skills. | Workflows and specialist agents treat external content as evidence. See § Untrusted Content & Prompt Injection. |
-| CLI and project hooks | Command arguments, status logs, repository paths, subprocess output and edit requests. | The CLI validates its inputs. Host hooks inspect shell input before execution. See § Input validation. |
+| CLI and project hooks | Command arguments, status logs, repository paths, subprocess output and edit requests. | The CLI validates its inputs. Host hooks inspect shell input before execution and sort each command into one of four tiers: hard deny, production (the only ask, and only in a direct chat on a host that can prompt), refused once (the identical retry runs) and allowed. Each retry goes to an owner-only log under the git common directory, never to a tracked file. See § Input validation. |
 | Cloud continuation | A GitHub event and files from the triggering commit. | The Actions router checks the originating repository, obtains its routing code and configuration from the trusted checkout and rechecks the issue label. See § CI Auto-Route Trust (bkit-cloud). |
 | External services | GitHub, Linear and Jira authorize tracker calls. Model providers and npm authorize agent runs and package publication. | Credentials belong to the calling process or job. See § Authentication and § Authorization. |
 
@@ -272,6 +272,8 @@ The shell hooks read a command, an inline script, a patch or a directly named sc
 - **Fixed bounds.** 256 KiB of command text, depth 3, 64 exact targets and a 200 ms cooperative deadline. At the first limit the hook keeps the targets already found and reports `analysis-limit`.
 - **No source in output or state.** Output carries safe reason codes, counts and display paths only: no command, inline source or environment value. GateGuard state in `os.tmpdir()/bkit-gateguard-<uid>` holds normalized edited paths.
 - **Advisory, fail-open.** An analysis failure never blocks the command and never downgrades a stronger deny, ask, secret or fetch decision.
+- **Hard denies on found targets.** A found write target, a numbered-descriptor redirect such as `2> file` included, that is a ledger (`ledger-write`) or a live hook or permission file such as `.claude/settings.json`, `.codex/hooks.json`, `.codex/rules/*` or `.agents/plugins/*/hooks.json` (`live-file-write`) is a hard deny on all five hosts, the same targets the Edit tool refuses. They are checked before the production, refused-once and secret-read tiers, so such a write chained after one of those commands (`git push origin feat && echo x >> docs/decisions.jsonl`) is a hard deny too.
+- **Accidents, not deliberate bypass.** The shell guard catches accidental commands. It does not defend against a command deliberately respelled to avoid a rule, hook-skipping through exported or `GIT_CONFIG_*` variables, a `gh api` call that writes refs, tags, merges or releases, or an agent editing the guard's own state under `<git-common>/bkit-outbox/`.
 - **Known limit.** The state folder is not yet created owner-only (`0o700`) and checked before use, so on a shared `/tmp` another local user can plant a symlink there. `docs/deferrals.jsonl` records the limit.
 
 ## CI Auto-Route Trust (bkit-cloud)

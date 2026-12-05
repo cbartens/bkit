@@ -367,7 +367,8 @@ function operands(args, spec) {
  * the words of `eval`, the string of `env -S`, the command of `find -exec`, a heredoc or
  * here-string fed to a shell, the literal text `echo`, `printf` or `cat <<` pipes into a shell
  * or a `<(…)` hands to a shell or `source`, and the substitutions of an unquoted heredoc,
- * to depth 3. Each is `{ program, words, prefix, redirects, stdinFile, dyn, scope }`.
+ * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope }`;
+ * `fdRedirects` are the targets of numbered `>` / `>>` redirects other than fd 1.
  */
 function shellCommands(text, st = newEvidence()) {
   const out = [];
@@ -392,6 +393,7 @@ function shellCommands(text, st = newEvidence()) {
       words,
       prefix,
       redirects: item.redirects,
+      fdRedirects: item.fdRedirects,
       stdinFile: item.stdinFile,
       dyn: [...item.dyn],
       scope: [...scope],
@@ -411,7 +413,14 @@ function shellCommands(text, st = newEvidence()) {
         if (!/^-(exec|execdir|ok|okdir)$/.test(words[i])) continue;
         let end = i + 1;
         while (end < words.length && words[end] !== ";" && words[end] !== "+") end++;
-        const run = { ...item, redirects: [], stdinFile: null, heredoc: null, hereString: null };
+        const run = {
+          ...item,
+          redirects: [],
+          fdRedirects: [],
+          stdinFile: null,
+          heredoc: null,
+          hereString: null,
+        };
         Object.assign(run, { piped: false, procSubs: [], dyn: new Set([...item.dyn, "{}"]) });
         judge(run, words.slice(i + 1, end), depth, scope, null);
         i = end;

@@ -3,8 +3,6 @@
   "permission": {
     "read": {
       "*": "allow",
-      "*.env": "ask",
-      "*.env.*": "ask",
       "*.env.example": "allow",
       "*.pem": "deny",
       "*.p12": "deny",
@@ -15,13 +13,9 @@
     "glob": "allow",
     "task": "allow",
     "websearch": "allow",
-    "webfetch": {
-      "*": "ask"
-    },
+    "webfetch": "allow",
     "bash": {
-      "*": "allow",
-      "curl *": "ask",
-      "wget *": "ask"
+      "*": "allow"
     }
   },
   "mcp": {

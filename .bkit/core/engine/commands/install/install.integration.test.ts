@@ -1395,8 +1395,8 @@ describe("Scenario — Codex + Antigravity install side by side without conflict
         /configured to deny, not verified on a real Codex host|denied \(verified on codex-cli/,
       );
       expect(out).toMatch(/private-key/i);
-      // `.env` stays advisory, with the direnv corrective action.
-      expect(out).toMatch(/\.env[^\n]*advisory|advisory[^\n]*\.env/i);
+      // `.env` is refused once, with the direnv corrective action.
+      expect(out).toMatch(/\.env[^\n]*refused once/i);
       expect(out).toContain("direnv");
     },
     localLimit(180_000),

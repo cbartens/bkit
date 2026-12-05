@@ -101,15 +101,15 @@
 - **Docs commits:** Append `bkit [skip ci]` ONLY to a commit that carries no code.
 - **Code commits:** A push that carries code MUST have a HEAD without `[skip ci]`: batch doc commits into that push, or add a bare trigger commit on top.
 - **Secrets:** NEVER stage `.env*`, credentials, tokens or API keys. Review `git status` before every commit.
-- **Pushes:** ALWAYS ask before a push; one approval covers that one push, not later ones. Before asking, show `git log origin/{branch}..HEAD`.
-- **Destructive git:** NEVER run any of these: `git reset` (any flavour), `git checkout -- .`, `git restore .`, `git clean` (any flavour), `git rebase -i`, `git stash drop`, `git stash clear`, `git push --force` (any flavour). In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
-- **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them; NEVER `git stash`, switch branches, or `git checkout` / `git restore` files you did not touch.
-- **Pre-push:** Before a push, let the pre-push hook run the full suite and the gates instead of running them by hand. **If** the hook is not installed → run them by hand. Fix a hook failure locally. NEVER push with `--no-verify`. **If** a failure cannot be fixed → document it and **STOP**.
-- **Force push:** NEVER force-push a shared branch (`dev` / `main`). On a personal branch, use only `--force-with-lease`, the sole exception to `Destructive git`.
+- **Pushes:** A push is refused once; the identical retry runs. Show `git log origin/{branch}..HEAD` first. A `main` push asks the owner.
+- **Destructive git:** NEVER run `git push --force`, `git stash drop`, `git stash clear` or a command losing work. `git reset`, `git checkout -- .`, `git restore .`, `git clean` and `git rebase -i` are refused once. In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
+- **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them, switch branches, or `git checkout` / `git restore` files you did not touch (guards may refuse).
+- **Pre-push:** Before a push, let the pre-push hook run the full suite and the gates, not by hand. **If** the hook is not installed → run them by hand. Fix a hook failure locally. NEVER push with `--no-verify`: the guard denies it. **If** a failure cannot be fixed → document it and **STOP**.
+- **Force push:** NEVER force-push any branch: the guard denies every force push, `--force-with-lease` included. Push a new commit instead, or a new branch.
 - **CI:** **If** the repo runs CI on push → the push triggers it, so do not trigger it manually. A PR push that needs a CI run follows `Code commits`. See `docs/deployments.md` § Run-level decision matrix for the commit tags that change a run.
 - **PRs:** Target the default integration branch (`dev`) with every PR. Docs-only landings may push directly to `dev` through `bkit branches land`, and open a PR only when the push is refused.
 - **Merge bodies:** Every squash-merge landing code MUST pass an explicit body (empty is fine), so the default list of commit subjects does not get through; keep `[skip ci]` and any other unintended marker out of the body.
-- **Production merge:** Any merge into the default production branch (`main`) MUST go through a PR with explicit human confirmation.
+- **Production merge:** A merge into the production branch (`main`) MUST go through a PR and the owner's explicit confirmation.
 - **Shallow history:** Before reading git history (log, blame, bisect, churn, history scans), run `git rev-parse --is-shallow-repository`. **If** it prints `true` → state the boundary commit and that older history is unread, and do not report partial history as complete.
 
 #### Testing & Debugging

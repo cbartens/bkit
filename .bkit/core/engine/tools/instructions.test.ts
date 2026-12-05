@@ -1130,7 +1130,7 @@ describe("fully retired clauses", () => {
 
 describe("sync", () => {
   const RULE = clause("destructive-git").texts[0]!;
-  const DRIFTED = RULE.replace("NEVER run any of these:", "NEVER run:");
+  const DRIFTED = RULE.replace("NEVER run `git push --force`", "NEVER run: `git push --force`");
 
   it("rewrites a near-copy and keeps the list marker", () => {
     const out = syncClauses([synthetic({ texts: [RULE] })], [prompt("p", `- ${DRIFTED}\n`)]);

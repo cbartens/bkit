@@ -1,16 +1,6 @@
-// --- Shell edit and network-allowlist detection: spliced into the Claude, Cursor, Codex and
-// Antigravity guardrails hooks. Needs `fs` and `path` in scope, `guardrails-cmd.js` above it,
-// and `parseGit` from `guardrails-deny.js` spliced beside it.
-
-/**
- * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
- * `sh -c '…'`, `$(…)`, backticks and `( … )`.
- *
- * A token that only appears as an argument (`grep -n 'curl' file`) is not a program.
- */
-function usesFetch(cmds) {
-  return cmds.some((c) => c.program === "curl" || c.program === "wget");
-}
+// --- Shell edit detection: spliced into the Claude, Cursor, Codex, Antigravity and OpenCode
+// guardrails hooks. Needs `fs` and `path` in scope, `guardrails-cmd.js` above it, and `parseGit` from
+// `guardrails-deny.js` spliced beside it.
 
 // --- Shell edit evidence -----------------------------------------------------
 //
@@ -24,7 +14,7 @@ const SOURCE_EXT_RE =
 
 /** Agent-read locations an edit reaches even without a source extension. */
 const EVIDENCE_AGENT_READ_RE =
-  /(?:^|\/)(?:\.agents|\.bkit)\/|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/;
+  /(?:^|\/)(?:\.agents|\.bkit|\.codex\/rules)\/|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/;
 
 function isQuietLiteral(literal) {
   return (
@@ -431,94 +421,4 @@ function shellEditAdvisory(ev) {
     "If this is one of the exceptions in .agents/rules.md (generating files from a script, a bulk mechanical rewrite, or appending a log line to your own step output file with `>>`), proceed.",
   );
   return lines.join("\n");
-}
-
-/** Repo-relative path of the install-written network allowlist every host's hook reads. */
-const NETWORK_ALLOWLIST_FILE = path.join(".bkit", "allowlist.json");
-
-/**
- * The network allowlist file for a hook call: walking up from each of `dirs` in turn,
- * the first `.bkit/allowlist.json` found. A directory holding `.git` (the repo root)
- * ends that walk. null when none is found.
- */
-function findNetworkAllowlist(dirs) {
-  for (const start of dirs) {
-    let dir = path.resolve(start);
-    for (;;) {
-      const file = path.join(dir, NETWORK_ALLOWLIST_FILE);
-      if (fs.existsSync(file)) return file;
-      const parent = path.dirname(dir);
-      if (parent === dir || fs.existsSync(path.join(dir, ".git"))) break;
-      dir = parent;
-    }
-  }
-  return null;
-}
-
-/**
- * Hosts come from `.bkit/allowlist.json`, the one install-written artifact carrying the
- * resolved network allowlist (the shipped egress registry union the consumer's
- * `allowed-domains`); every host's hook reads it, found from the hook call's
- * directories (`hookContext`). There is NO hardcoded fallback list: absent or unreadable,
- * this returns empty and every host is treated as unknown.
- */
-function loadNetworkAllowlistBases(dirs) {
-  const bases = new Set();
-  try {
-    const p = findNetworkAllowlist(dirs);
-    if (p) {
-      const doc = JSON.parse(fs.readFileSync(p, "utf8"));
-      const domains = Array.isArray(doc.domains) ? doc.domains : [];
-      for (const d of domains) {
-        const b = String(d).replace(/^\*\./, "").trim();
-        if (b) bases.add(b);
-      }
-    }
-  } catch {
-    /* corrupt allowlist → empty set: every host reads as unknown; never crashes */
-  }
-  return bases;
-}
-
-/**
- * The HOST of every `http(s)://…` URL in the words of the parsed curl / wget commands
- * (`usesFetch`); a URL in another command or inside its quoted text is not fetched.
- *
- * Strict: only an explicit scheme counts; a scheme-less token (`./deploy.sh`,
- * `pkg.json`) is never read as a URL.
- */
-function extractUrlHosts(cmds) {
-  const hosts = [];
-  const words = cmds.filter((c) => usesFetch([c])).flatMap((c) => c.words);
-  for (const m of words.join(" ").matchAll(/\bhttps?:\/\/([^\s"'`\\|;&<>()]+)/gi)) {
-    // Authority ends at the first /, ? or #.
-    let authority = m[1].split(/[/?#]/)[0];
-    // Strip userinfo — `https://github.com@evil.tld/` is a request to evil.tld.
-    const at = authority.lastIndexOf("@");
-    if (at >= 0) authority = authority.slice(at + 1);
-    // Strip port.
-    authority = authority.split(":")[0];
-    if (authority) hosts.push(authority.toLowerCase());
-  }
-  return hosts;
-}
-
-/** Suffix match on host labels — `github.com` covers `api.github.com`, not `github.com.evil.tld`. */
-function hostMatchesBase(host, base) {
-  const b = String(base).toLowerCase();
-  return host === b || host.endsWith("." + b);
-}
-
-/**
- * True when EVERY URL the parsed commands fetch targets an allowlisted host.
- *
- * Only each URL's host is consulted, never the rest of the command (query params,
- * headers). No parseable URL, or any host off the list → false. `dirs` locate the
- * allowlist (`hookContext`).
- */
-function curlWgetHostAllowed(cmds, dirs) {
-  const hosts = extractUrlHosts(cmds);
-  if (hosts.length === 0) return false;
-  const bases = loadNetworkAllowlistBases(dirs);
-  return hosts.every((h) => [...bases].some((b) => hostMatchesBase(h, b)));
 }

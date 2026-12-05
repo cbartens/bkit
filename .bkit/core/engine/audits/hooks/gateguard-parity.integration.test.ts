@@ -330,6 +330,17 @@ describe("gateguard behaviour parity — template copies", () => {
   const consumer = repo("consumer-app");
   const dogfood = repo("@cbartens/bkit");
 
+  /** Runs `use` with `dir` as the working directory, so a file in `dir` is inside the project. */
+  async function inDir<T>(dir: string, use: () => Promise<T>): Promise<T> {
+    const before = process.cwd();
+    process.chdir(dir);
+    try {
+      return await use();
+    } finally {
+      process.chdir(before);
+    }
+  }
+
   for (const host of HOSTS) {
     it(`${host}: a consumer's .bkit/templates/.vale.ini is not a gate config`, async () => {
       const file = path.join(consumer, ".bkit/templates/.vale.ini");
@@ -340,13 +351,13 @@ describe("gateguard behaviour parity — template copies", () => {
 
     it(`${host}: a consumer's root .vale.ini is a gate config`, async () => {
       const file = path.join(consumer, ".vale.ini");
-      const r = await run(host, { file, session: newSession() });
+      const r = await inDir(consumer, () => run(host, { file, session: newSession() }));
       expect(r.advisory).toContain("quality-gate config");
     });
 
     it(`${host}: bkit's own .bkit/templates/.vale.ini is a gate config`, async () => {
       const file = path.join(dogfood, ".bkit/templates/.vale.ini");
-      const r = await run(host, { file, session: newSession() });
+      const r = await inDir(dogfood, () => run(host, { file, session: newSession() }));
       expect(r.advisory).toContain("quality-gate config");
     });
 
@@ -354,7 +365,7 @@ describe("gateguard behaviour parity — template copies", () => {
       `${host}: bkit's own .bkit/templates/%s sample is a gate config`,
       async (name) => {
         const file = path.join(dogfood, ".bkit/templates", name);
-        const r = await run(host, { file, session: newSession() });
+        const r = await inDir(dogfood, () => run(host, { file, session: newSession() }));
         expect(r.advisory).toContain("quality-gate config");
       },
     );
@@ -376,7 +387,7 @@ describe("gateguard behaviour parity — template copies", () => {
 
     it(`${host}: a folder that merely ends in .bkit/templates is not a template copy`, async () => {
       const file = path.join(consumer, "x.bkit/templates/.vale.ini");
-      const r = await run(host, { file, session: newSession() });
+      const r = await inDir(consumer, () => run(host, { file, session: newSession() }));
       expect(r.advisory).toContain("quality-gate config");
     });
   }
@@ -1209,7 +1220,10 @@ function runShellHost(
   const out = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
   const hso = (out.hookSpecificOutput ?? {}) as Record<string, unknown>;
   const text = String(
-    hso.additionalContext ?? out.agent_message ?? (out.decision === "deny" ? out.reason : ""),
+    hso.additionalContext ??
+      hso.permissionDecisionReason ??
+      out.agent_message ??
+      (out.decision === "deny" ? out.reason : ""),
   );
   return {
     text: text === "undefined" ? "" : text,
@@ -1313,7 +1327,7 @@ describe("gateguard parity — rendered shell advice", () => {
     expect(ag.text).toContain(".bkit/authoring.md");
 
     // Codex has a 2,000-byte budget: the checklist is omitted for it, the notice points at the
-    // authoring rules, and the target stays unacknowledged so a retry advises again.
+    // authoring rules, and the identical retry of the refused fetch runs without output.
     const session = newSession();
     const codex = runShellHost("codex", command, session, ws, env);
     expect(codex.status).toBe(0);
@@ -1322,9 +1336,8 @@ describe("gateguard parity — rendered shell advice", () => {
     expect(codex.text).not.toContain("First edit to");
     expect(codex.text).toContain("omitted (output limit)");
     expect(codex.text).toContain(".bkit/authoring.md");
-    expect(runShellHost("codex", command, session, ws, env).text).toContain(
-      "edits files through the shell",
-    );
+    const retry = runShellHost("codex", command, session, ws, env);
+    expect({ blocked: retry.blocked, text: retry.text }).toEqual({ blocked: false, text: "" });
   });
 
   it("bounds rendered cold-start time and complete response size", async () => {
@@ -1426,6 +1439,185 @@ describe("gateguard parity — rendered shell advice", () => {
       expect(completeBlocks(out.advisory).finished, host).toBe(
         completeBlocks(out.advisory).started,
       );
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Edit tiers: live hook and permission files and ledgers are hard denies; workflow files and
+// writes outside the repo are refused once. Every row runs in a scratch repository that holds
+// the paths, so no hold or retry log touches bkit's own repository.
+// ---------------------------------------------------------------------------
+
+const EDIT_TIER_FILES = [
+  ".claude/settings.json",
+  ".claude/hooks/bkit-guardrails.cjs",
+  ".agents/plugins/bkit/hooks.json",
+  ".codex/rules/local.rules",
+  ".bkit/shared/.claude/settings.json",
+  ".bkit/templates/.claude/settings.json",
+  ".bkit/core/.claude/hooks/bkit-guardrails.cjs",
+  "docs/decisions.jsonl",
+  "docs/failures.jsonl",
+  ".github/workflows/ci.yml",
+];
+
+let editTierScratch: { repo: string; outside: string } | null = null;
+afterAll(() => {
+  if (editTierScratch) {
+    fs.rmSync(editTierScratch.repo, { recursive: true, force: true });
+    fs.rmSync(editTierScratch.outside, { recursive: true, force: true });
+  }
+});
+
+/** Runs `use` with the working directory set to the scratch repository, then puts it back. */
+async function inEditTierRepo<T>(use: (outside: string) => Promise<T>): Promise<T> {
+  if (!editTierScratch) {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gg-parity-edit-tier-")));
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gg-parity-outside-")));
+    fs.writeFileSync(
+      path.join(repo, "package.json"),
+      JSON.stringify({ name: "edit-tier-scratch" }),
+    );
+    const env = { ...process.env };
+    for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+    const init = spawnSync("git", ["init", "-q"], { cwd: repo, env, encoding: "utf-8" });
+    if (init.status !== 0) throw new Error(`git init failed: ${init.stderr}`);
+    for (const file of EDIT_TIER_FILES) {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), "{}\n");
+    }
+    fs.writeFileSync(path.join(outside, "notes.txt"), "notes\n");
+    editTierScratch = { repo, outside };
+  }
+  const before = process.cwd();
+  process.chdir(editTierScratch.repo);
+  try {
+    return await use(editTierScratch.outside);
+  } finally {
+    process.chdir(before);
+  }
+}
+
+/** The `blocked` flag of four identical calls to a refused-once file: Antigravity adds the checklist's one-time deny. */
+function onceThenRuns(host: Host): boolean[] {
+  const checklistDeny = host === "antigravity";
+  return [true, checklistDeny, false, false];
+}
+
+/** The outcomes of up to `calls` identical edit calls in one session on one host. */
+async function editCalls(host: Host, file: string, calls: number): Promise<Outcome[]> {
+  const session = newSession();
+  const outcomes: Outcome[] = [];
+  for (let i = 0; i < calls; i += 1) outcomes.push(await run(host, { file, session }));
+  return outcomes;
+}
+
+it("edit tiers › a live hook or permission file edit is a hard deny on all five hosts", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      for (const file of [".claude/settings.json", ".claude/hooks/bkit-guardrails.cjs"]) {
+        // a hard deny holds on the retry; a checklist alone would let the second call through
+        const outcomes = await editCalls(host, file, 2);
+        expect(
+          outcomes.map((o) => o.blocked),
+          `${host}: ${file}`,
+        ).toEqual([true, true]);
+        expect(outcomes[1].advisory, `${host}: ${file}`).not.toContain("First edit to");
+      }
+    }
+  });
+});
+
+it("edit tiers › an edit to the Antigravity hooks.json or a Codex rules file is a hard deny", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      for (const file of [".agents/plugins/bkit/hooks.json", ".codex/rules/local.rules"]) {
+        // a hard deny holds on the retry; a checklist alone would let the second call through
+        const outcomes = await editCalls(host, file, 2);
+        expect(
+          outcomes.map((o) => o.blocked),
+          `${host}: ${file}`,
+        ).toEqual([true, true]);
+        expect(outcomes[1].advisory, `${host}: ${file}`).not.toContain("First edit to");
+      }
+    }
+  });
+});
+
+it("edit tiers › an edit to bkit's own hook sources, shipped settings or a template copy is not a live file", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      for (const file of [
+        ".bkit/shared/.claude/settings.json",
+        ".bkit/templates/.claude/settings.json",
+        ".bkit/core/.claude/hooks/bkit-guardrails.cjs",
+      ]) {
+        const outcomes = await editCalls(host, file, 2);
+        // the first edit gets the checklist; Antigravity delivers it as a one-time deny
+        expect(
+          outcomes.map((o) => o.blocked),
+          `${host}: ${file}`,
+        ).toEqual([host === "antigravity", false]);
+        expect(outcomes[0].advisory, `${host}: ${file}`).toContain("First edit to");
+      }
+    }
+  });
+});
+
+it("edit tiers › a ledger hand edit is a hard deny", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      for (const file of ["docs/decisions.jsonl", "docs/failures.jsonl"]) {
+        const outcomes = await editCalls(host, file, 2);
+        expect(
+          outcomes.map((o) => o.blocked),
+          `${host}: ${file}`,
+        ).toEqual([true, true]);
+        expect(outcomes[1].advisory, `${host}: ${file}`).not.toContain("First edit to");
+      }
+    }
+  });
+});
+
+it("edit tiers › a .github/workflows edit is refused once, then runs", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      const outcomes = await editCalls(host, ".github/workflows/ci.yml", 4);
+      // refused on the first call, then it runs; Antigravity's one-time checklist deny comes after
+      expect(
+        outcomes.map((o) => o.blocked),
+        host,
+      ).toEqual(onceThenRuns(host));
+    }
+  });
+});
+
+it("edit tiers › a write outside the repo is refused once", async () => {
+  await inEditTierRepo(async (outside) => {
+    const file = path.join(outside, "notes.txt");
+    for (const host of HOSTS) {
+      const outcomes = await editCalls(host, file, 4);
+      expect(
+        outcomes.map((o) => o.blocked),
+        host,
+      ).toEqual(onceThenRuns(host));
+    }
+  });
+});
+
+it("edit tiers › an edit-tier hold and a checklist hold on one file neither release nor repeat each other", async () => {
+  await inEditTierRepo(async () => {
+    for (const host of HOSTS) {
+      const [first, second, third] = await editCalls(host, ".github/workflows/ci.yml", 3);
+      // the edit-tier refusal is not the checklist, and the retry that releases it still gets the checklist
+      expect(first.blocked, `${host} #1`).toBe(true);
+      expect(first.advisory, `${host} #1`).not.toContain("First edit to");
+      expect(second.blocked, `${host} #2`).toBe(host === "antigravity");
+      expect(second.advisory, `${host} #2`).toContain("First edit to");
+      // each hold is spent once: the third call is silent and runs
+      expect(third.blocked, `${host} #3`).toBe(false);
+      expect(third.advisory, `${host} #3`).toBe("");
     }
   });
 });

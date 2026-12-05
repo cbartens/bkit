@@ -1057,3 +1057,33 @@ describe("project documentation advisories", () => {
     expect(formatChecklist(after, suppressed)).toContain("- project-docs-missing (.)");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Host permission asks through the Phase 3 runner
+// ---------------------------------------------------------------------------
+
+describe("runPostInstallCheck", () => {
+  it("runPostInstallCheck › runs the host-permission detector", () => {
+    for (const key of [
+      "BKIT_CLAUDE_USER_CONFIG",
+      "BKIT_CODEX_USER_CONFIG",
+      "BKIT_OPENCODE_USER_CONFIG",
+      "BKIT_CURSOR_USER_CONFIG",
+      "BKIT_ANTIGRAVITY_USER_CONFIG",
+    ]) {
+      process.env[key] = path.join(tmpDir, `${key}.missing`);
+    }
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "root" }));
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".claude", "settings.local.json"),
+      JSON.stringify({ permissions: { ask: ["Bash(git stash drop:*)"] } }),
+    );
+
+    const result = runPostInstallCheck([], tmpDir);
+
+    const hit = result.find((f) => f.detect.includes(".claude/settings.local.json"));
+    expect(hit).toBeDefined();
+    expect(hit?.severity).toBe("advisory");
+  });
+});

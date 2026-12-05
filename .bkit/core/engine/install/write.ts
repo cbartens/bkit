@@ -284,6 +284,12 @@ function mergeManagedList(base: JsonValue[], override: JsonValue[]): JsonValue[]
         ),
       );
       if (!target || !Array.isArray(target.hooks)) continue;
+      // The guardrails group matches `Bash|Read`; a consumer hook in its old `Bash` group must not start firing on `Read`.
+      const isGuardrails = cmds.some((c) => bkitHookFile(c) === "bkit-guardrails.cjs");
+      if (isGuardrails && group.matcher !== target.matcher) {
+        kept.push({ ...group, hooks: extras });
+        continue;
+      }
       const have = new Set(target.hooks.map((h) => JSON.stringify(h)));
       const add = extras.filter((h) => !have.has(JSON.stringify(h)));
       target.hooks = [...target.hooks, ...add];
@@ -467,14 +473,128 @@ export interface RetiredSettingsEntry {
 }
 
 /**
- * Exact `"deny"` keys a release shipped in `.opencode/opencode.json` `permission.bash` and a
- * later one dropped, pruned by `reconcileOpencodeJson` unless the template still ships the key.
- * Register: docs/migrations.md. Empty: every key shipped through v6.2.0 is still generated.
+ * Exact `"deny"` and `"ask"` keys a release shipped in `.opencode/opencode.json`
+ * `permission.bash` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
+ * template still ships the key. Register: docs/migrations.md.
  */
-export const RETIRED_OPENCODE_BASH_ENTRIES: Readonly<Record<string, "deny">> = {};
+export const RETIRED_OPENCODE_BASH_ENTRIES: Readonly<Record<string, "deny" | "ask">> = {
+  ...Object.fromEntries(
+    [
+      "sudo *",
+      "doas *",
+      "brew install*",
+      "pnpm publish*",
+      "npm publish*",
+      "bun publish*",
+      "curl *",
+      "wget *",
+      "git push*",
+      "git -* push*",
+      "git push * --force-with-lease*",
+      "git reset*",
+      "git -* reset*",
+      "git reset --hard*",
+      "git clean -fd*",
+      "git clean -fdx*",
+      "git filter-branch*",
+      "git checkout -- .*",
+      "git restore .*",
+      "git stash*",
+      "git -* stash*",
+      "git stash drop*",
+      "git stash clear*",
+      "git rebase -i*",
+      "gh repo delete*",
+      "gh pr close*",
+      "gh pr merge*",
+      "gh release delete*",
+      "git reset *--hard*",
+      "git -* reset *--hard*",
+      "git clean -*f*",
+      "git checkout *.",
+      "git checkout * . *",
+      "git restore *.",
+      "git restore * . *",
+      "git rebase * -i",
+      "git rebase * -i *",
+      "git rebase *--interactive*",
+      "git * --no-verify",
+      "git * --no-verify *",
+      "git commit -n*",
+      "git commit * -n",
+      "git commit * -n *",
+      "*bkit*tests jump*",
+      "*cli.js tests jump*",
+      "*cli.ts tests jump*",
+    ].map((key) => [key, "ask" as const]),
+  ),
+};
+
+/**
+ * Exact `"ask"` keys a release shipped in `.opencode/opencode.json` `permission.read` and
+ * `permission.webfetch` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
+ * template still ships the key. Register: docs/migrations.md.
+ */
+export const RETIRED_OPENCODE_PERMISSION_ENTRIES: Readonly<
+  Record<"read" | "webfetch", Readonly<Record<string, "ask">>>
+> = {
+  read: { "*.env": "ask", "*.env.*": "ask" },
+  webfetch: { "*": "ask" },
+};
+
+/** Every `permissions.ask` row the v6.2.0 release shipped in `.claude/settings.json`. */
+const V620_CLAUDE_ASK_ROWS: readonly string[] = [
+  "Bash(sudo:*)",
+  "Bash(doas:*)",
+  "Bash(brew install:*)",
+  "Bash(pnpm publish:*)",
+  "Bash(npm publish:*)",
+  "Bash(bun publish:*)",
+  "Bash(git reset --hard:*)",
+  "Bash(git clean -fd:*)",
+  "Bash(git clean -fdx:*)",
+  "Bash(git filter-branch:*)",
+  "Bash(git checkout -- .:*)",
+  "Bash(git restore .:*)",
+  "Bash(git stash drop:*)",
+  "Bash(git stash clear:*)",
+  "Bash(git rebase -i:*)",
+  "Bash(gh repo delete:*)",
+  "Bash(gh pr close:*)",
+  "Bash(gh release delete:*)",
+  "Bash(git reset *--hard*)",
+  "Bash(git -* reset *--hard*)",
+  "Bash(git clean -*f*)",
+  "Bash(git checkout *.)",
+  "Bash(git checkout * . *)",
+  "Bash(git restore *.)",
+  "Bash(git restore * . *)",
+  "Bash(git rebase * -i)",
+  "Bash(git rebase * -i *)",
+  "Bash(git rebase *--interactive*)",
+  "Bash(git * --no-verify)",
+  "Bash(git * --no-verify *)",
+  "Bash(git commit -n*)",
+  "Bash(git commit * -n)",
+  "Bash(git commit * -n *)",
+  "Bash(*bkit*tests jump*)",
+  "Bash(*cli.js tests jump*)",
+  "Bash(*cli.ts tests jump*)",
+  "Read(./.env)",
+  "Read(./.env.*)",
+  "Read(./**/.env)",
+  "Read(./**/.env.*)",
+  "Read(./.bkit/.env)",
+];
 
 export const RETIRED_SETTINGS_ENTRIES: readonly RetiredSettingsEntry[] = [
-  // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push asks, and Claude evaluates ask before allow.
+  // v6.2.0, dropped in v6.3.0: the shipped permission files carry no ask rule.
+  ...V620_CLAUDE_ASK_ROWS.map((value) => ({
+    file: ".claude/settings.json",
+    path: "permissions.ask",
+    value,
+  })),
+  // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
   {
     file: ".claude/settings.json",
     path: "permissions.allow",

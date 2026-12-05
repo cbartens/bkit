@@ -322,10 +322,13 @@ export function syncRules(store: string, masters: RuleMasters): string {
 
 /** Hook files whose messages `## Hook Text` copies. */
 export const HOOK_SOURCES = [
+  ".bkit/core/hooks/antigravity-hook.js",
   ".bkit/core/hooks/gateguard-engine.js",
   ".bkit/core/hooks/guardrails-advice.js",
+  ".bkit/core/hooks/guardrails-context.js",
   ".bkit/core/hooks/guardrails-deny.js",
   ".bkit/core/hooks/guardrails-read.js",
+  ".bkit/core/hooks/guardrails-retry.js",
   ".bkit/core/hooks/guardrails-shell.js",
   ".bkit/core/hooks/guardrails-tiers.js",
   ".bkit/core/hooks/readguard-engine.js",
@@ -437,7 +440,8 @@ function literals(src: string): Literal[] {
   return out;
 }
 
-const MESSAGE_START = /^(?:\[bkit [A-Za-z]+\]|bkit (?:[A-Za-z]+ )?guardrails:|Blocked)/;
+const MESSAGE_START =
+  /^(?:\[bkit [A-Za-z]+\]|bkit (?:[A-Za-z]+ |\$\{\w+\} )?guardrails:|Blocked|\nThis call was held once)/;
 
 /**
  * Agent-facing messages of a hook file: literals joined by `+` into one string, kept when
@@ -470,9 +474,9 @@ export function hookMessages(src: string, file: string): HookMessage[] {
     const start = group[0]!.start;
     const isFix = /\bfix:\s*$/.test(src.slice(Math.max(0, start - 20), start));
     const isNextArg = lastEnd !== -1 && /^\s*,\s*$/.test(src.slice(lastEnd, start));
-    if (!isFix && !isNextArg && !MESSAGE_START.test(parts[0]!)) continue;
-    lastEnd = group[group.length - 1]!.end;
     const text = parts.map((p, h) => (h === 0 ? p : `\${${holes[h - 1]}}${p}`)).join("");
+    if (!isFix && !isNextArg && !MESSAGE_START.test(text)) continue;
+    lastEnd = group[group.length - 1]!.end;
     const fn = fns.filter((f) => f.at < group[0]!.start).pop()?.name ?? "";
     out.push({ file, fn, text, parts });
   }
