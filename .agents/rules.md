@@ -211,6 +211,10 @@ Before creating, moving, prioritising or closing tracker work in this repository
 - **Install to mirror:** After editing `.bkit/core/workflows/*`, `.bkit/core/prompts/*`, `.bkit/core/.agents/*`, `.bkit/core/.bkit/*` or `.bkit/core/docs/templates/*`, run `pnpm tsx .bkit/core/engine/cli.ts upgrade` to re-render the installed copies in `.claude/`, `.cursor/`, `.opencode/`, `.codex/`, `.agents/`, `.bkit/` and `docs/templates/`, once at the end of the session rather than after each edit.
 - **Verify before complete:** Call work done only after a real dogfood run: `pnpm build` → `node dist/cli.js <verb> <flags>` on a fresh scratch consumer → inspect the on-disk footprint. Green tests are not proof.
 
+#### Security & Data
+
+- **Threat model:** Reviews apply `Agents mean well`: the owner, the agent running under bkit and their gitignored local files are trusted. Give a finding the review's lowest severity (`LOW` in a build challenge) when it needs that agent to get around a guard or gate on purpose (a forged record, a planted symbolic link, an edited local file). A finding that an honest mistake also triggers keeps its severity. Outside input (`External input`) and outside parties (another user of the machine, a fork's author, third-party code a gate runs) stay untrusted.
+
 ## Project Goals
 
 Goals break ties: when two options both satisfy the rules, pick the one that serves these goals better. The first three are the outcomes, in priority order; the rest are how bkit gets them. A goal never widens a task (`Scope discipline`): outside your task, propose the change.

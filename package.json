@@ -201,19 +201,19 @@
       },
       "build": {
         "verify": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         },
         "holistic": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         },
         "challenge": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         },
         "tests": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         },
         "publish": {
@@ -223,17 +223,17 @@
       },
       "debug": {
         "fix": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         },
         "soak": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         }
       },
       "ship": {
         "merge": {
-          "ask": true,
+          "ask": false,
           "maxAttempts": 2
         }
       }
