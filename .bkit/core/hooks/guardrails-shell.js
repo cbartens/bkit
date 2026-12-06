@@ -28,6 +28,24 @@ function insideRoot(st, abs) {
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
+function underTmp(rel) {
+  return rel === "tmp" || rel.startsWith("tmp" + path.sep);
+}
+
+/**
+ * True when `abs` is the `tmp` folder of the checkout `top` or under it, or is a system temp
+ * folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under one (real paths).
+ */
+function scratchTarget(top, abs) {
+  const real = realPathOf(abs);
+  const outside = (rel) => rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
+  const rel = path.relative(realPathOf(top), real);
+  if (!outside(rel)) return underTmp(rel);
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some(
+    (dir) => !outside(path.relative(realPathOf(dir), real)),
+  );
+}
+
 /**
  * Add one literal target. `force` skips the source-extension filter (in-place editors and
  * formatters name files whatever their extension); a forced target that is a directory is
@@ -43,6 +61,7 @@ function addEvidenceTarget(st, literal, cwd, force) {
     return;
   }
   const abs = path.resolve(cwd === null ? path.sep : cwd, literal);
+  if (st.top && scratchTarget(st.top, abs)) return;
   if (isQuietLiteral(literal) && !insideRoot(st, abs)) return;
   const shown = insideRoot(st, abs) ? path.relative(st.root, abs).split(path.sep).join("/") : abs;
   // A target reaches hook output: control characters, backticks, overlong names, directories
@@ -106,7 +125,10 @@ function addWriterWrites(st, c, program, targets, cwd) {
   if (pathKind(into) !== "folder") return;
   const named = program === "mv" ? sources : operands(c.words.slice(1)).slice(0, -1);
   for (const src of named) {
-    if (!c.dyn.includes(src)) addWritten(st, c, path.join(into, path.basename(src)), cwd, false);
+    if (c.dyn.includes(src)) continue;
+    const moved = path.join(into, path.basename(src));
+    addWritten(st, c, moved, cwd, false);
+    addEvidenceTarget(st, moved, null, false);
   }
 }
 

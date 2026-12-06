@@ -932,3 +932,282 @@ it("production tier › the fixture lists of gh writes and reads keep their tier
   expect(fixture.ghWrites).toEqual(GH_WRITES);
   expect(fixture.ghReads).toEqual(GH_READS);
 });
+
+/** A temp folder holding a `.git` folder: a repository root `isScratchPath` can find. */
+function scratchRepo(name: string): string {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  return dir;
+}
+
+const isScratchPathOf = () =>
+  loadParts(["gateguard-engine.js"], ["isScratchPath"]).isScratchPath as (
+    filePath: string,
+    cwd?: string,
+  ) => boolean;
+
+it("scratch › isScratchPath is true for a path under the repo-root tmp/, from the root and from a subfolder", () => {
+  const isScratchPath = isScratchPathOf();
+  const repo = scratchRepo("scratch-repo");
+  fs.mkdirSync(path.join(repo, "src"));
+  expect(isScratchPath("tmp/notes.md", repo)).toBe(true);
+  expect(isScratchPath("tmp", repo)).toBe(true);
+  expect(isScratchPath(path.join(repo, "tmp", "deep", "a.md"), repo)).toBe(true);
+  expect(isScratchPath("../tmp/notes.md", path.join(repo, "src"))).toBe(true);
+});
+
+it("scratch › isScratchPath is true for a path outside the repository", () => {
+  const isScratchPath = isScratchPathOf();
+  const repo = scratchRepo("scratch-repo");
+  const outside = path.join(os.tmpdir(), "bkit-scratch-notes.md");
+  expect(isScratchPath(outside, repo)).toBe(true);
+  expect(isScratchPath(path.relative(repo, outside), repo)).toBe(true);
+});
+
+it("scratch › isScratchPath is false for src/tmp/, a root file named tmp-notes.md, and any path with no repository above the working directory", () => {
+  const isScratchPath = isScratchPathOf();
+  const repo = scratchRepo("scratch-repo");
+  expect(isScratchPath("src/tmp/notes.md", repo)).toBe(false);
+  expect(isScratchPath("tmp-notes.md", repo)).toBe(false);
+  expect(isScratchPath("src/app.ts", repo)).toBe(false);
+  const bare = path.join(tmp, "no-repo");
+  fs.mkdirSync(bare);
+  expect(isScratchPath("tmp/notes.md", bare)).toBe(false);
+  expect(isScratchPath(path.join(tmp, "elsewhere", "a.md"), bare)).toBe(false);
+});
+
+it("scratch › isScratchPath compares real paths, so a symlinked spelling of the repository is not outside it", () => {
+  const isScratchPath = isScratchPathOf();
+  const repo = scratchRepo("scratch-repo");
+  const link = path.join(tmp, "scratch-link");
+  fs.symlinkSync(repo, link);
+  expect(isScratchPath(path.join(link, "src", "app.ts"), repo)).toBe(false);
+  expect(isScratchPath(path.join(link, "src", "app.ts"), link)).toBe(false);
+  expect(isScratchPath(path.join(link, "tmp", "a.md"), repo)).toBe(true);
+});
+
+const rootTmpFixtures: string[] = [];
+
+afterEach(() => {
+  for (const dir of rootTmpFixtures.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A unique folder under the repo-root `tmp/`, removed after the test: a path outside it is not in a system temp folder. */
+function rootTmpFixture(): string {
+  const base = path.resolve("tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, "guard-tiers-")));
+  rootTmpFixtures.push(dir);
+  return dir;
+}
+
+/** A checkout context: the guard carries `commonDir` and `root`, as the shell guard finds them in a repository. */
+const checkoutCtx = (repo: string) => ({
+  cwd: repo,
+  root: repo,
+  dirs: [repo],
+  guard: { mode: "chat", location: "feature", commonDir: path.join(repo, ".git"), root: repo },
+});
+
+type EditVerdict = { tier?: string; edits?: { targets: string[]; uncertain: string[] } } | null;
+
+it("scratch › a shell write whose every target is under tmp/ or outside the repository gets no edit verdict in a checkout", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = scratchRepo("scratch-repo");
+  fs.mkdirSync(path.join(repo, "tmp"));
+  const outside = path.join(os.tmpdir(), "bkit-scratch-notes.ts");
+  for (const command of ["echo x > tmp/notes.md", `echo x > ${outside}`, "prettier --write tmp/"]) {
+    const verdict = classifyShell(command, "claude", checkoutCtx(repo)) as EditVerdict;
+    expect({ command, edit: verdict?.tier === "edit" }).toEqual({ command, edit: false });
+  }
+  // a repo file still gets the edit verdict
+  const repoWrite = classifyShell("echo x > src/a.md", "claude", checkoutCtx(repo)) as EditVerdict;
+  expect(repoWrite?.tier).toBe("edit");
+  // with no checkout found, a tmp/ target keeps its verdict
+  const noCheckout = classifyShell(
+    "echo x > tmp/notes.md",
+    "claude",
+    guardedCtx(tmp),
+  ) as EditVerdict;
+  expect(noCheckout?.tier).toBe("edit");
+});
+
+it("scratch › a shell write naming a repo file and a tmp/ file lists only the repo file", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = scratchRepo("scratch-repo");
+  const verdict = classifyShell(
+    "echo x > src/a.md && echo y > tmp/b.md",
+    "claude",
+    checkoutCtx(repo),
+  ) as EditVerdict;
+  expect(verdict?.tier).toBe("edit");
+  expect(verdict?.edits?.targets).toContain("src/a.md");
+  expect(verdict?.edits?.targets).not.toContain("tmp/b.md");
+});
+
+it("scratch › a computed target beside a tmp/ target keeps the edit verdict with the unresolved-target reason and no tmp/ target", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = scratchRepo("scratch-repo");
+  const verdict = classifyShell(
+    'sed -i s/a/b/ "$(pick)" && echo y > tmp/a.md',
+    "claude",
+    checkoutCtx(repo),
+  ) as EditVerdict;
+  expect(verdict?.tier).toBe("edit");
+  expect(verdict?.edits?.uncertain).toContain("unresolved-target");
+  expect(verdict?.edits?.targets).not.toContain("tmp/a.md");
+});
+
+/** A main checkout with a linked worktree at `.worktrees/feat`, laid out the way git writes it. */
+function linkedWorktree(name: string): { main: string; worktree: string } {
+  const main = path.join(rootTmpFixture(), name);
+  fs.mkdirSync(path.join(main, ".git"), { recursive: true });
+  const worktree = path.join(main, ".worktrees", "feat");
+  const admin = path.join(main, ".git", "worktrees", "feat");
+  fs.mkdirSync(worktree, { recursive: true });
+  fs.mkdirSync(admin, { recursive: true });
+  fs.writeFileSync(path.join(admin, "commondir"), "../..\n");
+  fs.writeFileSync(path.join(admin, "gitdir"), `${path.join(worktree, ".git")}\n`);
+  fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${admin}\n`);
+  return { main, worktree };
+}
+
+it("scratch › a shell write from a linked worktree into the main checkout keeps the edit verdict", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const { main, worktree } = linkedWorktree("scratch-main");
+  const ctx = {
+    cwd: worktree,
+    root: worktree,
+    dirs: [worktree],
+    guard: {
+      mode: "chat",
+      location: "feature",
+      commonDir: path.join(main, ".git"),
+      root: worktree,
+    },
+  };
+  const verdict = classifyShell("echo x > ../../src/a.ts", "claude", ctx) as EditVerdict;
+  expect(verdict?.tier).toBe("edit");
+});
+
+it("scratch › isScratchPath from a linked worktree is false for a main-checkout file and for the main checkout's tmp/", () => {
+  const isScratchPath = isScratchPathOf();
+  const { main, worktree } = linkedWorktree("scratch-main");
+  expect(isScratchPath(path.join(main, "src", "a.ts"), worktree)).toBe(false);
+  expect(isScratchPath(path.join(main, "tmp", "notes.md"), worktree)).toBe(false);
+  expect(isScratchPath(path.join(main, "elsewhere-notes.md"), worktree)).toBe(false);
+});
+
+it("scratch › a shell write from a scratch repository under tmp/ into the enclosing repository keeps the edit verdict", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const outer = rootTmpFixture();
+  fs.mkdirSync(path.join(outer, ".git"));
+  fs.mkdirSync(path.join(outer, "src"));
+  const consumer = path.join(outer, "tmp", "consumer");
+  fs.mkdirSync(path.join(consumer, ".git"), { recursive: true });
+  const ctx = {
+    cwd: consumer,
+    root: consumer,
+    dirs: [consumer],
+    guard: {
+      mode: "chat",
+      location: "main",
+      commonDir: path.join(consumer, ".git"),
+      root: consumer,
+    },
+  };
+  const verdict = classifyShell("sed -i s/a/b/ ../../src/a.ts", "claude", ctx) as EditVerdict;
+  expect(verdict?.tier).toBe("edit");
+});
+
+it("scratch › isScratchPath from a scratch repository under tmp/ is false for a file of the enclosing repository", () => {
+  const isScratchPath = isScratchPathOf();
+  const outer = rootTmpFixture();
+  fs.mkdirSync(path.join(outer, ".git"));
+  fs.mkdirSync(path.join(outer, "src"));
+  const consumer = path.join(outer, "tmp", "consumer");
+  fs.mkdirSync(path.join(consumer, ".git"), { recursive: true });
+  expect(isScratchPath(path.join(outer, "src", "a.ts"), consumer)).toBe(false);
+  expect(isScratchPath("../../src/a.ts", consumer)).toBe(false);
+  expect(isScratchPath("tmp/notes.md", consumer)).toBe(true);
+});
+
+it("scratch › isScratchPath is false for a path outside the repository that is not in a system temp folder", () => {
+  const isScratchPath = isScratchPathOf();
+  const fixture = rootTmpFixture();
+  const repo = path.join(fixture, "repo");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(fixture, "elsewhere"));
+  expect(isScratchPath(path.join(fixture, "elsewhere", "notes.md"), repo)).toBe(false);
+  expect(isScratchPath("../elsewhere/notes.md", repo)).toBe(false);
+  expect(isScratchPath(path.join(os.tmpdir(), "bkit-scratch-notes.md"), repo)).toBe(true);
+});
+
+it("scratch › a shell write outside the repository and outside the system temp folders keeps the edit verdict", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const fixture = rootTmpFixture();
+  const repo = path.join(fixture, "repo");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  const opt = classifyShell(
+    "echo x > /opt/bkit-scratch/notes.ts",
+    "claude",
+    checkoutCtx(repo),
+  ) as EditVerdict;
+  expect(opt?.tier).toBe("edit");
+  // the parent of the repository root is outside it
+  const parent = classifyShell("prettier --write ..", "claude", checkoutCtx(repo)) as EditVerdict;
+  expect(parent?.tier).toBe("edit");
+  // a sibling worktree beside the main checkout
+  const main = path.join(fixture, "main");
+  const worktree = path.join(fixture, "x");
+  const admin = path.join(main, ".git", "worktrees", "x");
+  fs.mkdirSync(admin, { recursive: true });
+  fs.mkdirSync(path.join(worktree, "src"), { recursive: true });
+  fs.mkdirSync(path.join(fixture, "y", "src"), { recursive: true });
+  fs.writeFileSync(path.join(admin, "commondir"), "../..\n");
+  fs.writeFileSync(path.join(admin, "gitdir"), `${path.join(worktree, ".git")}\n`);
+  fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${admin}\n`);
+  const ctx = {
+    cwd: worktree,
+    root: worktree,
+    dirs: [worktree],
+    guard: {
+      mode: "chat",
+      location: "feature",
+      commonDir: path.join(main, ".git"),
+      root: worktree,
+    },
+  };
+  const sibling = classifyShell("echo x > ../y/src/a.ts", "claude", ctx) as EditVerdict;
+  expect(sibling?.tier).toBe("edit");
+});
+
+it("scratch › a shell move from tmp/ into an existing repo folder keeps the edit verdict and names the moved file", () => {
+  const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
+    classifyShell: Classify;
+  };
+  const repo = scratchRepo("scratch-repo");
+  fs.mkdirSync(path.join(repo, "src"));
+  fs.mkdirSync(path.join(repo, "tmp", "old"), { recursive: true });
+  const moved = classifyShell("mv tmp/draft.ts src/", "claude", checkoutCtx(repo)) as EditVerdict;
+  expect(moved?.tier).toBe("edit");
+  expect(moved?.edits?.targets).toContain("src/draft.ts");
+  const inside = classifyShell(
+    "mv tmp/draft.ts tmp/old/",
+    "claude",
+    checkoutCtx(repo),
+  ) as EditVerdict;
+  expect(inside?.tier === "edit").toBe(false);
+});

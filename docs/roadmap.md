@@ -23,7 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-04T13:05:35Z)_
+_(refreshed 2026-12-06T08:16:44Z)_
 
 ### Design
 
@@ -97,6 +97,7 @@ _(refreshed 2026-12-04T13:05:35Z)_
 | 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
+| 1173-skip-gateguard-checklists | Feature 1173-skip-gateguard-checklists reached BUILT after build close. | 1796545004401 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |

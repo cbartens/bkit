@@ -1594,7 +1594,7 @@ it("edit tiers › a .github/workflows edit is refused once, then runs", async (
   });
 });
 
-it("edit tiers › a write outside the repo is refused once", async () => {
+it("edit tiers › a write in a system temp folder is refused once, then runs with no checklist", async () => {
   await inEditTierRepo(async (outside) => {
     const file = path.join(outside, "notes.txt");
     for (const host of HOSTS) {
@@ -1602,8 +1602,112 @@ it("edit tiers › a write outside the repo is refused once", async () => {
       expect(
         outcomes.map((o) => o.blocked),
         host,
-      ).toEqual(onceThenRuns(host));
+      ).toEqual([true, false, false, false]);
+      expect(outcomes[0].advisory, `${host} #1`).not.toContain("First edit to");
+      for (const [i, outcome] of outcomes.slice(1).entries()) {
+        expect(outcome.advisory, `${host} #${i + 2}`).toBe("");
+      }
     }
+  });
+});
+
+it("edit tiers › a write outside the repo and outside the system temp folders is refused once, then its retry carries the checklist", async () => {
+  // the folder sits under the bkit repo-root tmp/, which is neither the scratch repository's tmp/ nor a system temp folder
+  const rootTmp = path.join(process.cwd(), "tmp");
+  fs.mkdirSync(rootTmp, { recursive: true });
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(rootTmp, "gg-parity-outside-repo-")));
+  try {
+    fs.writeFileSync(path.join(folder, "notes.txt"), "notes\n");
+    await inEditTierRepo(async () => {
+      const file = path.join(folder, "notes.txt");
+      for (const host of HOSTS) {
+        const outcomes = await editCalls(host, file, 4);
+        expect(
+          outcomes.map((o) => o.blocked),
+          host,
+        ).toEqual(onceThenRuns(host));
+        expect(outcomes[0].advisory, `${host} #1`).not.toContain("First edit to");
+        expect(outcomes[1].advisory, `${host} #2`).toMatch(/First edit to|New file/);
+        for (const [i, outcome] of outcomes.slice(2).entries()) {
+          expect(outcome.advisory, `${host} #${i + 3}`).toBe("");
+        }
+      }
+    });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+/** Writes `rel` (with its folders) under the scratch repository the test is running in. */
+function touchInRepo(rel: string): void {
+  const abs = path.join(process.cwd(), rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, "{}\n");
+}
+
+const CHECKLIST_TEXT = /\[bkit GateGuard\]|First edit to|New file/;
+
+it("scratch › an edit or create under the repo-root tmp/ gets no checklist on all five hosts, while src/tmp/ still does", async () => {
+  await inEditTierRepo(async () => {
+    touchInRepo("tmp/notes.md");
+    touchInRepo("src/tmp/notes.md");
+    for (const host of HOSTS) {
+      const edit = await run(host, { file: "tmp/notes.md", session: newSession() });
+      expect(edit.blocked, `${host} edit`).toBe(false);
+      expect(edit.advisory, `${host} edit`).toBe("");
+      const create = await run(host, {
+        file: "tmp/new.md",
+        session: newSession(),
+        kind: "create",
+      });
+      expect(create.blocked, `${host} create`).toBe(false);
+      expect(create.advisory, `${host} create`).toBe("");
+      const nested = await run(host, { file: "src/tmp/notes.md", session: newSession() });
+      expect(nested.advisory, `${host} src/tmp`).toContain("First edit to");
+    }
+  });
+});
+
+it("scratch › a docs, agent-read or gate-config path under tmp/ gets no advisory on all five hosts", async () => {
+  await inEditTierRepo(async () => {
+    const files = ["tmp/docs/guide.md", "tmp/.bkit/notes.md", "tmp/tsconfig.json"];
+    for (const file of files) touchInRepo(file);
+    for (const host of HOSTS) {
+      for (const file of files) {
+        const outcome = await run(host, { file, session: newSession() });
+        expect(outcome.advisory, `${host}: ${file}`).not.toMatch(CHECKLIST_TEXT);
+        expect(outcome.advisory, `${host}: ${file}`).not.toContain("quality-gate config");
+        expect(outcome.advisory, `${host}: ${file}`).toBe("");
+        expect(outcome.blocked, `${host}: ${file}`).toBe(false);
+      }
+    }
+  });
+});
+
+it("scratch › BKIT_GATEGUARD=deny does not deny a tmp/ write on any host", async () => {
+  await inEditTierRepo(async () => {
+    touchInRepo("tmp/notes.md");
+    for (const host of HOSTS) {
+      const outcome = await run(host, {
+        file: "tmp/notes.md",
+        session: newSession(),
+        env: { BKIT_GATEGUARD: "deny" },
+      });
+      expect(outcome.blocked, host).toBe(false);
+      expect(outcome.advisory, host).toBe("");
+    }
+  });
+});
+
+it("scratch › a Codex patch with a tmp/ target and a repo target advises only the repo target", async () => {
+  await inEditTierRepo(async () => {
+    touchInRepo("tmp/scratch-only.md");
+    touchInRepo("src/app-real.ts");
+    const tmp = fs.mkdtempSync(path.join(GENERATED, "tmp-"));
+    const advice = codexPatch(newSession(), ["tmp/scratch-only.md", "src/app-real.ts"], tmp);
+    expect(advice).toContain("First edit to");
+    expect(advice).toContain("app-real.ts");
+    expect(advice).not.toContain("scratch-only.md");
   });
 });
 
@@ -1668,6 +1772,31 @@ it("shell advice › a shell edit from a subfolder acknowledges the file the edi
     }
   } finally {
     process.chdir(before);
+  }
+});
+
+it("scratch › a shell write to tmp/ in a git repository prints no advisory and no checklist on the four shell hosts", () => {
+  const tmp = fs.mkdtempSync(path.join(GENERATED, "tmp-"));
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(GENERATED, "scratch-repo-")));
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
+  const init = spawnSync("git", ["init", "-q"], { cwd: repo, env, encoding: "utf-8" });
+  expect(init.status, init.stderr).toBe(0);
+  fs.mkdirSync(path.join(repo, "tmp"));
+  fs.mkdirSync(path.join(repo, "src"));
+  fs.writeFileSync(path.join(repo, "tmp", "notes.md"), "a\n");
+  fs.writeFileSync(path.join(repo, "src", "notes.md"), "a\n");
+  for (const host of SHELL_HOSTS) {
+    const scratch = runShellHost(host, "echo x > tmp/notes.md", newSession(), repo, {
+      TMPDIR: tmp,
+    });
+    expect(scratch.text, `${host}: tmp/ write`).not.toContain("edits files through the shell");
+    expect(scratch.text, `${host}: tmp/ write`).not.toContain("First edit to");
+    // the same command on a repo file still gets the advisory
+    const tracked = runShellHost(host, "echo x > src/notes.md", newSession(), repo, {
+      TMPDIR: tmp,
+    });
+    expect(tracked.text, `${host}: src/ write`).toContain("edits files through the shell");
   }
 });
 

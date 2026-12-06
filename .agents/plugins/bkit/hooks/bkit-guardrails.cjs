@@ -379,6 +379,8 @@ function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
+  if (isScratchPath(filePath, cwd)) return null;
+
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
 
@@ -549,19 +551,46 @@ function editRealPath(abs) {
   }
 }
 
-// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
-// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
-// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
-// outside the repository. No repository above `cwd` means no tier.
-function editTier(filePath, cwd) {
+// `filePath` resolved against `cwd` (empty means `process.cwd()`) and made relative to the
+// repository above it: `{ abs, rel }` with real paths, or null when the path is unusable or no
+// repository is found. `rel` starts with `..` or is absolute for a path outside the repository.
+function editRepoRelative(filePath, cwd) {
   if (!filePath || typeof filePath !== "string") return null;
   const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
   const root = editRepoRoot(base);
   if (!root) return null;
   const abs = editRealPath(path.resolve(base, filePath));
   const rel = path.relative(editRealPath(root), abs).replace(/\\/g, "/");
+  return { abs, rel };
+}
+
+function editRelOutside(rel) {
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+// True for a scratch path: the repo-root `tmp/` folder of the repository above `cwd` or a path
+// under it, or a path in a system temp folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under
+// one, each compared as a real path. False when no repository is found.
+function isScratchPath(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return false;
+  if (!editRelOutside(found.rel)) return found.rel === "tmp" || found.rel.startsWith("tmp/");
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some((dir) => {
+    const inTemp = path.relative(editRealPath(dir), found.abs).replace(/\\/g, "/");
+    return !editRelOutside(inTemp);
+  });
+}
+
+// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
+// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
+// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
+// outside the repository. No repository above `cwd` means no tier.
+function editTier(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return null;
+  const { abs, rel } = found;
   if (rel === "") return null;
-  if (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) {
+  if (editRelOutside(rel)) {
     return { tier: "refuse-once", rel: abs };
   }
   if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
@@ -2092,6 +2121,24 @@ function insideRoot(st, abs) {
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
+function underTmp(rel) {
+  return rel === "tmp" || rel.startsWith("tmp" + path.sep);
+}
+
+/**
+ * True when `abs` is the `tmp` folder of the checkout `top` or under it, or is a system temp
+ * folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under one (real paths).
+ */
+function scratchTarget(top, abs) {
+  const real = realPathOf(abs);
+  const outside = (rel) => rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
+  const rel = path.relative(realPathOf(top), real);
+  if (!outside(rel)) return underTmp(rel);
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some(
+    (dir) => !outside(path.relative(realPathOf(dir), real)),
+  );
+}
+
 /**
  * Add one literal target. `force` skips the source-extension filter (in-place editors and
  * formatters name files whatever their extension); a forced target that is a directory is
@@ -2107,6 +2154,7 @@ function addEvidenceTarget(st, literal, cwd, force) {
     return;
   }
   const abs = path.resolve(cwd === null ? path.sep : cwd, literal);
+  if (st.top && scratchTarget(st.top, abs)) return;
   if (isQuietLiteral(literal) && !insideRoot(st, abs)) return;
   const shown = insideRoot(st, abs) ? path.relative(st.root, abs).split(path.sep).join("/") : abs;
   // A target reaches hook output: control characters, backticks, overlong names, directories
@@ -2170,7 +2218,10 @@ function addWriterWrites(st, c, program, targets, cwd) {
   if (pathKind(into) !== "folder") return;
   const named = program === "mv" ? sources : operands(c.words.slice(1)).slice(0, -1);
   for (const src of named) {
-    if (!c.dyn.includes(src)) addWritten(st, c, path.join(into, path.basename(src)), cwd, false);
+    if (c.dyn.includes(src)) continue;
+    const moved = path.join(into, path.basename(src));
+    addWritten(st, c, moved, cwd, false);
+    addEvidenceTarget(st, moved, null, false);
   }
 }
 
