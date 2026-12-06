@@ -2526,7 +2526,7 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
 - rule: Project Rules › Universal Rules › Security & Data
 
 ```text
-**Threat model:** Reviews apply `Agents mean well`: the owner, the agent running under bkit and their gitignored local files are trusted. Give a finding the review's lowest severity (`LOW` in a build challenge) when it needs that agent to get around a guard or gate on purpose (a forged record, a planted symbolic link, an edited local file). A finding that an honest mistake also triggers keeps its severity. Outside input (`External input`) and outside parties (another user of the machine, a fork's author, third-party code a gate runs) stay untrusted.
+**Threat model:** Under `Agents mean well`, give a finding the review's lowest severity (`LOW` in a build challenge) when it needs the agent running under bkit to get around a guard or gate on purpose (a forged record, a planted symbolic link, an edited local file). A finding that an honest mistake, untrusted input or an outside party also triggers keeps its severity.
 ```
 
 ## Clauses
