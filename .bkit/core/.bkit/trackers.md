@@ -131,7 +131,7 @@ Each Feature, Task and Bug has one delivery parent: Features sit under their Are
 
 ## File an issue
 
-1. Choose the role and parent below. The parent owns the outcome. The assignee does the work.
+1. Choose the role and parent below. The parent owns the outcome. The assignee does the work. **If** the parent is full → roll it over first (§ Rank and close issues, **Roll over a full parent**).
 2. Give the issue a title of at most 70 characters (about two mobile lines).
 3. Assign the earliest milestone that needs the outcome. Keep a feature and its open and closed children together. Split later work when it has an independent outcome.
 4. Set the role, type, label, parent, assignee, milestone, status, priority, applicable size estimate and blockers. Preserve unrelated metadata.
@@ -290,6 +290,12 @@ Set priority and size separately in the tracker's fields. [GitHub Project single
 - **Estimate only Tasks and Bugs.** Leave size empty on Areas, Features, Audits, Management threads and this guide: `XS` = one file and its test, `S` = one surface, `M` = one package or pattern sweep, `L` = several packages or clients, `XL` = a new subsystem.
 - **Close a feature** only when all of its children are closed and the outcome meets its acceptance criteria; **if** work remains → file the missing Task or Bug before closing. Check Linear's parent auto-close setting before treating `Done` as acceptance. [Linear status automation](https://linear.app/docs/parent-and-sub-issues#status-automation)
 - **Merge duplicates** into the issue with the most useful history: transfer unique context and children, cross-link both issues and close the duplicate.
+- **Roll over a full parent.** When an Area, Feature or Audit parent reaches the tracker's sub-issue limit (GitHub allows 100 sub-issues per parent):
+  1. Create a copy with the same title, description, type, labels, milestone, parent, blockers and board fields.
+  2. Move every open sub-issue to the copy. Closed sub-issues stay under the old parent as its history.
+  3. Comment on the old parent `Continued in <new key> — <title>` and on the copy `Continues <old key> — <title>`, each with the other issue's URL.
+  4. Repoint every reference that names the old parent as the place to file: `docs/areas.md`, the `Manage: Audits` lookup and milestone descriptions.
+  5. Set the old parent's status to Done and close it as completed. [GitHub sub-issues](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/adding-sub-issues)
 - **Assess release readiness** from accepted feature outcomes and zero open blockers, rather than raw item-count percentage alone (GitHub's milestone progress bar counts every open and closed member item, including Feature parents, child Tasks/Bugs and the `Manage: <Milestone>` thread).
 
 ## Keep filing instructions discoverable
