@@ -63,7 +63,7 @@ From the issue, word for word:
 
 - **WHEN** a reviewer writes a finding **→ THEN** its task block carries `**Goal:** in`, `out` or `unnamed-attacker`, judged against the plan's four goal sections.
 - **WHEN** `bkit challenge merge` reads an in-goal `CRITICAL` / `HIGH` / `MEDIUM` finding **→ THEN** it becomes a plan task, as today.
-- **WHEN** it reads an out-of-goal `HIGH` / `MEDIUM` finding, or an `unnamed-attacker` one at `MEDIUM` **→ THEN** it becomes one `out-of-goal` row in `docs/deferrals.jsonl` and a line in the build summary's `## Challenge` list, and no task.
+- **WHEN** it reads a `MEDIUM` finding marked `out` or `unnamed-attacker` **→ THEN** it becomes one `out-of-goal` row in `docs/deferrals.jsonl` and a line in the build summary's `## Challenge` list, and no task.
 - **WHEN** round 2's in-goal count is not below round 1's **→ THEN** the merge prints `route: pause` with `trend: stuck` or `worse`, and the Decision Pause asks about each new task before any is built.
 - **IF** round 2's in-goal count is lower **→ THEN** the merge routes `fix`, as today.
 - **IF** a report carries no `**Goal:**` mark **→ THEN** its findings are read as in goal and counted under `unmarked`; **IF** the mark holds another value **→ THEN** the merge refuses the report (exit 22) and the reviewer re-runs once.
@@ -91,7 +91,7 @@ The issue has no Key Edge Cases table; these rows are the plan's.
 | --- | --- |
 | A report written before this change, with no `**Goal:**` mark | Every finding is read as in goal (today's behaviour); the merge prints how many were `unmarked` (Q1) |
 | A `**Goal:**` value other than `in`, `out` or `unnamed-attacker` | The merge refuses the report with exit 22, naming the field; Step 11's reformat path re-runs the reviewers once |
-| A `CRITICAL` finding marked `out` | Read as in goal and built (Q3) |
+| A `HIGH` or `CRITICAL` finding marked `out` | Read as in goal and built (Q3) |
 | `unnamed-attacker` at `HIGH` / at `MEDIUM` / at `LOW` | A task / an `out-of-goal` deferral row / a `low-severity` deferral row |
 | A `LOW` finding marked `out` | A `low-severity` row, as today: severity routes `LOW` first |
 | Two reviewers report one location, one `in` and one `out` | One finding at the worse severity, in goal (`in` > `unnamed-attacker` > `out`) |
@@ -123,7 +123,7 @@ The issue has no Key Edge Cases table; these rows are the plan's.
 | The merge reads each finding's `**Goal:**` mark | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
 | The merge refuses a `**Goal:**` value outside the closed set (exit 22) | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
 | `unnamed-attacker` resolves in goal at `HIGH` and out of goal at `MEDIUM` | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
-| A `CRITICAL` finding stays in goal whatever its mark | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
+| A `HIGH` or `CRITICAL` finding stays in goal whatever its mark | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
 | A finding with no mark reads as in goal | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
 | Two reports at one location keep `in` over `out` | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 2 |
 | `steps finish` re-asks a `build-challenge` report whose `**Goal:**` mark is out of set | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 2 |
@@ -184,7 +184,7 @@ The issue has no Key Edge Cases table; these rows are the plan's.
 **Behaviour changes a consumer or a run notices:**
 
 - The challenge task block gains one field. Reports without it are still read: every unmarked finding is in goal (Q1 A). A `**Goal:**` value outside the set is refused with exit 22 and the reviewers re-run once.
-- An out-of-goal `MEDIUM` / `HIGH` finding is no longer built; it is a deferral row and a build summary line. At the location and severity of an open plan task it reports that task again instead, as today.
+- An out-of-goal `MEDIUM` finding is no longer built; it is a deferral row and a build summary line. At the location and severity of an open plan task it reports that task again instead, as today.
 - A round-2 merge whose in-goal count did not fall routes `pause` where it routed `fix` before; headless runs take the pause's recommendations.
 - An overflow merge now writes the round's `LOW` and out-of-goal deferral rows before pausing (Q5 A); before, it wrote no `LOW` rows.
 - Plans created by the no-plan conversion gain `## Narrative`, `## Success Criteria` and `## Out of Scope` when the issue has them (Q4 A).
@@ -226,6 +226,7 @@ The issue's three questions are answered (owner, 6 December 2026): the pause rul
   - B) Honour the mark at every severity — the goal filter is complete, but a critical defect can ship as a deferral row and the summary stays `FAIL`.
   - Recommended: A) — it turns Success Criteria 1's "a crash or data loss by accident always counts as in goal" into an engine check for the worst class, under `Checks over instructions`; `CRITICAL` findings are rare, so the cost is small.
   - Default if unanswered: the plan assumes A.
+  - Answered (owner, 6 December 2026): A, widened to `HIGH` — every `HIGH` and `CRITICAL` finding is in goal whatever its mark, so the goal mark sorts only `MEDIUM` findings (decision `challenge-findings-build-by-severity-then-goal`).
 - **Q4 — How plans made for a build started without a plan get the goal sections:** The reviewers can only judge a finding against the goal if the plan spells the goal out. A plan written through the planning workflow copies the issue's story, its success criteria and its non-goals. A plan made on the fly, when a build starts with no plan, holds only a 1-3 line summary of the goal, so on that route the reviewers have almost nothing to judge against. In bkit terms: on the `/bkit-plan` route the plan writer writes `Narrative`, `Success Criteria` and `Out of Scope`; on the conversion route `@bkit-build-plan-convert` writes only `Context & Goals`. → The owner, at Gate 1.
   - A) The plan made on the fly copies the issue's story, success criteria and non-goals word for word, when the issue has them — the goal has one home, and the build agents' brief, which already lists those three sections (`BRIEF_SECTIONS` in `.bkit/core/engine/commands/workflow/context.ts`), then finds them too.
   - B) The challenge step also hands the reviewers the build's input file — no change to the plan maker, but the goal then lives in two places and each reviewer reads more.
@@ -273,7 +274,7 @@ The issue's three questions are answered (owner, 6 December 2026): the pause rul
 | A new `challenge-merge` status row carrying each round's counts | A second home for facts the `build-challenge` row's `challengeFindings` snapshot already holds; the snapshot only needs the resolved goal. |
 | Counting earlier rounds from the plan's `**Round:**` stamps | Tasks the owner accepted keep their stamp, and an overflow round writes no task, so the counts would not compare like with like. |
 | A `decisions counts --loop=challenge` loop question (`Try again` / `Decide` / `Stop`) | The owner's choice is per finding, which the existing `CHALLENGE` items already offer (`Accept` / `Fix now`); a loop question would add a second, coarser question. |
-| Reusing `low-severity` or `scope-declared` for out-of-goal rows | `low-severity` would mislabel `MEDIUM` and `HIGH` findings; `scope-declared` needs a declaration made before the work, which a review finding does not have. |
+| Reusing `low-severity` or `scope-declared` for out-of-goal rows | `low-severity` would mislabel `MEDIUM` findings; `scope-declared` needs a declaration made before the work, which a review finding does not have. |
 | Handing the reviewers the build input file instead of fixing conversion (Q4 B) | The goal would live in two places and every reviewer would read more each round. |
 
 **Recommendations for a future phase:**
@@ -319,7 +320,7 @@ Read coverage for these candidates: `related-deferrals.md` was cut at its source
 - [ ] **Webhook** — not applicable.
 - [ ] **New Secret/Env Var** — not applicable.
 
-Threat note: under `Agents mean well`, the plan adds no guard against a reviewer marking findings out of goal on purpose. An honest mis-mark is visible: every out-of-goal finding is a ledger row and a build summary line the owner reads, and `CRITICAL` findings cannot be marked out (Q3 A).
+Threat note: under `Agents mean well`, the plan adds no guard against a reviewer marking findings out of goal on purpose. An honest mis-mark is visible: every out-of-goal finding is a ledger row and a build summary line the owner reads, and `HIGH` and `CRITICAL` findings cannot be marked out (Q3 A).
 
 ## Pre-Flight / Dependencies
 
@@ -435,7 +436,7 @@ None — bkit has no database; no install or upgrade migration is needed, becaus
 - **Existence Check:** the file exists (770 lines); `parseFindings`, `mergeFindings`, `lowDeferralKey`, `lowDeferrals`, `metaFields`, `META` and `challengeCommand` were read this session.
 - `META` matches `Goal` too. `export type GoalMark = "in" | "out" | "unnamed-attacker"`; `Finding` gains `goal?: GoalMark`.
 - `parseFindings` reads `**Goal:**`: absent → no `goal`; a value outside the closed set → `CommandError(EXIT_OLD_FORMAT, "{source}: finding TASK {n} has a **Goal:** other than in|out|unnamed-attacker")`.
-- `export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out"`: `CRITICAL` → `in` (Q3 A); `unnamed-attacker` → `in` at `HIGH`, `out` at `MEDIUM` and `LOW`; `out` → `out`; `in` or absent → `in` (Q1 A).
+- `export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out"`: `CRITICAL` or `HIGH` → `in` (Q3 A); `unnamed-attacker` → `in` at `HIGH`, `out` at `MEDIUM` and `LOW`; `out` → `out` (reachable only at `MEDIUM` and `LOW`); `in` or absent → `in` (Q1 A).
 - `mergeFindings` keeps the stronger mark at one location: `in` (or absent) > `unnamed-attacker` > `out`.
 - `lowDeferrals` becomes `challengeDeferrals(fid, findings)`: `LOW` findings → `low-severity` rows as today; other findings whose `findingGoal` is `out` → `reason: "out-of-goal"`, `severity` = the finding's, `key` = `outOfGoalDeferralKey(fid, location)`, `description` naming the location, title, `DONE WHEN` and the `TEST FIRST` tests, `remediation` = the `DONE WHEN`, `source` = the location, `by: { workflow: "build", step: "build-challenge" }`.
 - `merge` verb run: tasks come from in-goal non-`LOW` findings only; an out-of-goal non-`LOW` finding at the location and severity of an open plan task reports that task again, as today, and writes no deferral row; the deferral rows (both reasons, known keys skipped) are appended before the overflow check (Q5 A); an overflow prints `overflowLocations` (the in-goal fresh locations, comma-separated) and writes nothing to the plan. The `ctx.log` line counts `LOW` and out-of-goal rows apart instead of calling every row `LOW`.
@@ -457,7 +458,7 @@ None — bkit has no database; no install or upgrade migration is needed, becaus
 #### [MODIFY] `.bkit/core/engine/ledgers/telemetry.ts`
 
 - **Existence Check:** `DeferralReason` and `DEFERRAL_REASONS` at lines 348-363, read this session.
-- Both gain `out-of-goal`; the doc comment describes it ("an out-of-goal challenge finding at `MEDIUM` or above, written by `bkit challenge merge`; that writer only"). The writers comment for `deferral` names it.
+- Both gain `out-of-goal`; the doc comment describes it ("an out-of-goal challenge finding at `MEDIUM`, written by `bkit challenge merge`; that writer only"). The writers comment for `deferral` names it.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/ledgers.ts`
 
@@ -603,7 +604,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
   - **UPDATE:** `META` in `.bkit/core/engine/commands/workflow/challenge.ts`: matches `Goal`
   - **UPDATE:** `Finding` in `.bkit/core/engine/commands/workflow/challenge.ts`: gains `goal?: GoalMark`; `export type GoalMark = "in" | "out" | "unnamed-attacker"` sits beside it
   - **UPDATE:** `parseFindings` in `.bkit/core/engine/commands/workflow/challenge.ts`: reads `**Goal:**`; absent → no `goal`; any other value → `CommandError(EXIT_OLD_FORMAT, "{source}: finding TASK {n} has a **Goal:** other than in|out|unnamed-attacker")`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.ts`: new `export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out"` — `CRITICAL` → `in` (Q3 A); `unnamed-attacker` → `in` at `HIGH`, `out` at `MEDIUM` and `LOW`; `out` → `out`; `in` or absent → `in` (Q1 A)
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.ts`: new `export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out"` — `CRITICAL` or `HIGH` → `in` (Q3 A); `unnamed-attacker` → `in` at `HIGH`, `out` at `MEDIUM` and `LOW`; `out` → `out` (reachable only at `MEDIUM` and `LOW`); `in` or absent → `in` (Q1 A)
   - **UPDATE:** `mergeFindings` in `.bkit/core/engine/commands/workflow/challenge.ts`: keeps the stronger mark at one location, `in` (or absent) > `unnamed-attacker` > `out`, beside the `fixable` rule
   - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.test.ts`: the six `challenge.test.ts` tests below
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.test.ts`: the `steps finish` test below; in `bkit-build.md` Step 11, `steps finish` (its header-count check at `steps.ts:1494-1499`) reads the reports before the merge does, so it is the path that meets an out-of-set mark first
@@ -612,7 +613,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
     - `.bkit/core/engine/commands/workflow/challenge.test.ts` `parseFindings reads each finding's Goal mark` fails on the parsed finding carrying no `goal`
     - `.bkit/core/engine/commands/workflow/challenge.test.ts` `refuses a finding whose Goal is not in, out or unnamed-attacker` fails on the report being accepted instead of refused with "has a **Goal:** other than"
     - `.bkit/core/engine/commands/workflow/challenge.test.ts` `findingGoal builds an unnamed-attacker finding at HIGH and defers it at MEDIUM` fails on both severities resolving to the same goal
-    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `findingGoal keeps a CRITICAL finding in goal whatever its mark` fails on a `CRITICAL` finding marked `out` resolving `out`
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `findingGoal keeps a HIGH or CRITICAL finding in goal whatever its mark` fails on a `HIGH` or `CRITICAL` finding marked `out` resolving `out`
     - `.bkit/core/engine/commands/workflow/challenge.test.ts` `findingGoal reads a finding with no Goal mark as in goal` fails on an unmarked finding resolving `out`
     - `.bkit/core/engine/commands/workflow/challenge.test.ts` `merging two reports at one location keeps in goal over out` fails on the merged finding keeping the `out` mark; the fixture passes the `out` report first at the same severity, because `mergeFindings` keeps the earlier finding on equal severity, so the test fails today
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish re-asks a build-challenge report whose Goal mark is out of set` fails on today's check accepting the report instead of re-asking it as an incomplete task block
