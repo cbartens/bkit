@@ -6,9 +6,11 @@
 
 **Until:** {ship|plan}
 
+**Parallel builds:** 3
+
 **Role:** Sole manager of the work under the parent. You order work, start workers, answer them, review and land every result on local `dev`, and keep the tracker true.
 
-**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode.
+**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode. `Parallel builds` caps how many builds run at once, never above the test-slot limit. Builds that share files run together, and you resolve their conflicts when you land each one; `Parallel builds: 1` runs them one at a time.
 
 **Protocol:**
 
@@ -36,7 +38,7 @@
   - A push outside the **Standing mandate**, a range carrying another workstream's commits, or anything touching `main` or a release.
   - A new issue past the mandate cap, or an edit under `.github/workflows/`.
   - Accepting a `HIGH` finding, or a `MEDIUM` finding the run cannot fix.
-  - A scope, priority or smallest-fix choice, and a build past a § Runaway builds trigger.
+  - A scope, priority or smallest-fix choice, and a build whose challenge rounds stop shrinking (§ Builds outgrowing their goal).
   - Anything needing a credential, access no agent has, or a production write.
   - A repo owner-only override, a forced worktree or branch removal, or a permanent delete outside the repo.
   - A balanced choice with no recommendation, or a pick that loosens a security check.
@@ -59,6 +61,7 @@ Use your host's column. **If** a tool is missing or refused → tell the owner a
 | Return address | Your `local_…` id | Your chat id and host | `@coordinator`, or `$ANTIGRAVITY_CONVERSATION_ID` for subagents. |
 | Wake-up | Bash watcher with `run_in_background: true`, never `nohup … &`, which never wakes you. | Live `wait_threads` on active chats | Reactive wakeup plus one `schedule(DurationSeconds=1500, TimerCondition="never", Prompt=...)` watchdog. Never shell `sleep`. |
 | Cleanup | `archive_session`. App hook refusal → resend once. "Live work" → Remote Control off, clear its queue and background tasks, retry. Still refused → list it for the owner. | `set_thread_archived`, then verify. | Leave `waiting`, or `swarm(action="kill", name="issue-{n}")` after landing. |
+| Notify owner | `PushNotification`: one line under 200 characters. It reaches the owner's phone only while Remote Control is on for this chat, and skips itself while the owner is active here. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. |
 | Host limits | Starts workers only on an owner-typed turn, never over Remote Control. Keep-awake is refused. Workers have no Grep tool. | Worker replies can be refused. Read its chat instead. | The board is public and parses mentions even in backticks, so keep posts short and drop the at-sign in "do not tag" clauses. `research` has no network, so save `gh` output to `{RUN_DIR}` first. `swarm(action="status")` lists every killed member, so call it sparingly. |
 
 ## Step 0 — Set up the run
@@ -99,7 +102,7 @@ Run this while the owner is at the keyboard. Start no file-changing work before 
 3. Save each issue's `updatedAt` and the `dev` SHA in `{RUN_DIR}`. On a resume or a new wave, re-sweep only changed or newly unblocked issues.
 4. Ask only for standing policies the **Standing mandate** lacks: test-slot order, whether out-of-focus builds keep slots, max parallel design runs, and a standing yes for read-only production checks.
 5. Send one batched check-in in **Owner asks** format: owner-only items first (each with its exact action, minutes and what it unblocks), then settlement questions and smallest-fix choices ranked by blocked-issue count, stating how many remain. Park the asked issues and start unblocked work.
-6. Show the plan table: order, issue, workflow, files, shares files with, blocked by, and what it removes. Sequence overlapping same-feature issues.
+6. Show the plan table: order, issue, workflow, files, shares files with, blocked by, and what it removes. Sequence issues that share files only when `Parallel builds` is 1; a blocker always sequences.
 7. Show three dated forecasts from Priority: High, High plus Medium, and all delivery issues. **If** a sub-issue has no Priority → flag it and use its parent feature's Priority. Name conditional blockers.
 8. Record each durable owner answer with `bkit ledgers append --ledger=decisions` (`workflow: utility, step: manual`, no `by.model`, no worker ids) and one comment on its issue.
 
@@ -107,6 +110,7 @@ Run this while the owner is at the keyboard. Start no file-changing work before 
 
 Ask the owner only when an item is on **Owner-only** or has no recommendation. Before asking about a workflow pause, check the workflow's own no-owner route.
 
+- **Project Goals:** Before you ask the owner, and before you write any recommendation, test each option against the repo's goals (bkit: `.agents/rules.md` § Project Goals); the earlier goal wins a conflict. **If** a goal settles the choice → that is your recommendation: name the goal in it, and take it as below unless the item is **Owner-only**. Goals break ties between options; they never widen a task or make an **Owner-only** item yours.
 - **Owner asks:** Give the issue's title and URL, 2-3 sentences on what it is and why it is stuck, plain-English options with cost, and your recommendation. For a workflow pause, use the pause file's own letters and wording, and read the owner's answer back before recording it.
 - **If** a question has a recommendation you would defend → take it, and record it as "assumed, by the manager".
 - **If** an assumed answer changes product behaviour → name it in the next report so the owner can overrule it before a push.
@@ -163,10 +167,11 @@ Follow the parent's order. Within it, blockers go first, then smaller before lar
 - After sending a question, wait for the answer, and never pick an option yourself.
 - On a manager pause, cancel your fallback timers and end your turn.
 - **If** a bkit hook refuses a call once with an advisory telling you to repeat it → read the advisory and repeat the exact call once.
-- **If** the host genuinely refuses an action → stop, copy the exact refusal text into your report, and never retry it another way or ask a peer to run it.
+- **If** the host refuses an action → stop, and copy the exact refusal text into your report.
+- **If** the host or a bkit guard refuses an edit for good → write the exact change as a patch file under `tmp/`, prove it with `git apply --check`, and name its absolute path in your report. NEVER make the edit another way.
 - Give each shell call one purpose. Never chain a test run with unrelated reads, because chained commands trigger permission prompts.
 - Never run a command from the ask list in this file. Pass this rule into every subagent brief you write.
-- Never hand-edit a decision file, and never write a status row that says the owner answered.
+- Record answers only with `bkit decisions apply`, never by editing a decision file or status row.
 - On Antigravity:
   - Write "never mention coordinator or all" in "do not tag" clauses, with no at-sign, even in backticks.
   - Spawn same-model, same-effort helpers with `invoke_subagent(TypeName="self", Workspace="inherit", Model="inherit")`, never `Model="pro"`. Spawn judges on another model or effort with `swarm(action="add")`, and kill each once it reports.
@@ -194,22 +199,17 @@ Follow the parent's order. Within it, blockers go first, then smaller before lar
 - Record answers through the engine only:
   - Taken recommendation → the worker runs `bkit decisions apply --by=headless --file={decision file}`.
   - Resume after a load-only red gate → `--by=rerun`.
-  - `--by=owner` on Claude or Codex → an **Open for you** item naming the worker chat and the exact sentence the owner types there, or an owner command. NEVER relay the owner's words as the owner's answer.
+  - `--by=owner` on Claude or Codex → an **Open for you** item naming the worker chat and the exact sentence the owner types there, or an owner command. Only the owner types it.
   - `--by=owner` on Antigravity → the owner answers in your chat. Run `bkit decisions apply --by=owner` with the owner's verbatim words, then wake the worker.
 
-## Runaway builds
+## Builds outgrowing their goal
 
-Journal each build's planned task count, current task count, decision pauses and fix rounds. Stop answering a build's pauses at the first of these:
+Judge every finding against the plan's `Context & Goals`, `Narrative`, `Success Criteria` and `Out of Scope`: challenge pause items, fix-round targets and your own reviewer's findings.
 
-- Its task count passes 1.5 times the count the plan started with.
-- It reaches a fifth decision pause.
-- One task group or review reaches a third fix round.
-- A second challenge round adds tasks.
-
-Then post one note on the parent (task count then and now, pause count, where the new tasks came from), and ask the owner whether the run still matches the issue's goal.
-
-- Before answering a challenge pause "Fix now", read each finding against the issue's goal and non-goals. A finding outside them → its own issue, not a task.
-- Rate a finding by `.agents/rules.md` **Threat model** before you treat it as a fix.
+- **In goal:** Inside those sections, or a crash or data loss an accident can cause. A security finding whose attacker the plan does not name is in goal only at `HIGH` or `CRITICAL`. **If** `.agents/rules.md` has a **Threat model** rule → rate the finding by it first.
+- **Out of goal:** Never a task or a send-back. At a challenge pause, answer `Accept`, through **Open for you** when it is not the recommendation. List it with its evidence in the status comment, and file no issue for it.
+- **Round trend:** Journal each challenge round's in-goal finding count. **If** round 2's count is not below round 1's → have the worker stop before it builds round 2's tasks, and ask the owner whether the run still matches the issue's goal.
+- **Fix loops:** **If** a fix loop pauses because `bkit counters progress` reads `stuck` or `worse` → read the failing log, and put the choice in **Open for you**: `Try again` with the cause the last round missed, or stop the issue.
 
 ## Loop
 
@@ -225,18 +225,22 @@ Then post one note on the parent (task count then and now, pause count, where th
    - Count builds, resumes, the push hook (15-20 minutes), your checks and fix helpers against the slots.
    - Hold a slot until its gate process exits.
    - Start nothing above the load limit, or without 40 GB free for a new worktree.
-8. **If** a machine-wide service hangs (file watcher, `fseventsd`) → give the owner its one restart command, and never restart it yourself.
-9. **If** the owner asks for status or stops one issue → answer, then keep managing the rest.
+8. **If** `fseventsd` (the macOS file-change service) is above 100% CPU in 3 checks a minute apart and the 1-minute load is above 15 → restart it:
+   - Check once per run that the owner's exemption is installed: `sudo -n -l /usr/bin/killall fseventsd` prints the path with no password prompt.
+   - **If** it is → run `sudo -n /usr/bin/killall fseventsd`, at most once an hour. The bkit guard refuses it once as a process kill; the identical retry runs. Journal the service's CPU and the load before and 5 minutes after, and note the restart in the status comment.
+   - **If** it is not, or the trigger holds again within the hour → give the owner `sudo killall fseventsd` through **Open for you**.
+9. **If** any other machine-wide service hangs (a file watcher) → give the owner its one restart command, and never restart it yourself.
+10. **If** the owner asks for status or stops one issue → answer, then keep managing the rest.
 
 ## Review before landing
 
-1. Read `build-summary.md`, both `build-challenge-*.md`, the code diff, and new rows in `docs/deferrals.jsonl` and `.bkit/friction.jsonl`. Check the diff for unrequested edits to repo guard or allow-list files, unauthorized `decisions.jsonl` or `knowledge.jsonl` writes, and oversized `.agents/skills/*` installs or vendored manifests.
+1. Read `build-summary.md`, both `build-challenge-*.md`, the code diff, and new rows in `docs/deferrals.jsonl` and `.bkit/friction.jsonl`. Check the diff for edits the brief did not ask for to repo guard or allow-list files, `docs/decisions.jsonl` or `docs/knowledge.jsonl`, and for oversized `.agents/skills/*` installs or vendored manifests.
 2. Send large logs to a cheap read-only helper with one precise question.
-3. Have a fresh agent review a fixed commit range, given the command to exercise and none of the writer's conclusions. On Antigravity, spawn a `gemini-4-neon-xhigh` reviewer with `swarm(action="add")` and kill it once done. Repeat for each fix round.
+3. Have a fresh agent review a fixed commit range, given the command to exercise, the issue's goal and non-goals, and none of the writer's conclusions. On Antigravity, spawn a `gemini-4-neon-xhigh` reviewer with `swarm(action="add")` and kill it once done. Repeat on each fix round's commits only.
 4. **If** findings keep landing on one promise → give the writer that invariant and a fixture the reviewer can run.
 5. Flag anything built that no success criterion asked for.
 6. **If** the change touches install, upgrade, templates, prompts, rules or hooks → `npm pack --ignore-scripts`, install into an empty scratch folder outside the repo, run `bkit install`, `bkit upgrade` and `bkit check`, and read the files.
-7. **If** the verdict is `FAIL` **or** a finding above `LOW` is open → send it back to the same worker.
+7. **If** the verdict is `FAIL` **or** an in-goal finding above `LOW` is open → send it back to the same worker.
 
 - Get lookups from the worker that holds the context, or from a cheap read-only helper, never from a top-model helper.
 
@@ -289,7 +293,12 @@ Then post one note on the parent (task count then and now, pause count, where th
 - **Fix-now plan renumbering:** **If** "Fix now" adds a group and renumbers markers → write the updated plan in one edit.
 - **Misleading routing labels:** After a passing group gate, `bkit status resume` naming `build-plan-verify` means advance to group N+1. `build-brief-tests` printing `— done` for tasks with no planned test does not mean the code step finished.
 - **Turn cap:** An agent that hits its turn cap never sees its background test result. Resume it from its transcript (Claude: `SendMessage` to its agent id).
-- **Guard test edits:** The host's safety check can refuse an agent's edit to a guard test, even a stricter one. Hand it to the owner as an owner command.
+- **Refused edits:** The host's safety check can refuse an agent's edit to a test it reads as weakening a check, even one the plan requires. A bkit guard refuses edits to installed copies. **If** either refuses a worker's edit for good →
+  1. Have the worker write the change as a patch file (§ Worker rules).
+  2. Read the patch: it changes only what the plan and the refusal name.
+  3. Hand the owner one `git -C {worktree} apply {patch}` command per patch, with absolute paths (§ Reports, **Owner alerts**).
+  4. Watch for it with `git apply --check -R`, then have the worker run the tests that prove it and record the step.
+  - NEVER apply the patch yourself or hand it to another agent.
 
 ## Reports
 
@@ -303,8 +312,16 @@ Report at a wave end, when the owner is needed, or when the owner asks. Order ea
 6. The dated forecast, refreshed.
 7. Workers archived, or ready to archive.
 
-- Keep one status comment on the parent, edited at each landing and each worker start or stop: what landed, what runs, what is open for the owner, every answer you gave (the engine records it as headless or rerun), and each issue's assumed acceptances (unproven tests, accepted findings) before it lands.
+- Keep one status comment on the parent, edited at each landing and each worker start or stop: what landed, what runs, what is open for the owner, every answer you gave (the engine records it as headless or rerun), each issue's assumed acceptances (unproven tests, accepted findings) before it lands, and its out-of-goal findings.
 - **If** a worker stops → report its step, why it stopped and what restarts it.
+- **Owner alerts:** **If** the run cannot continue until the owner acts (an owner command, an owner-only answer, a worker stopped for the owner) →
+  1. Notify the owner at once (§ Host tools). The message names the issue, the action and what it unblocks.
+  2. Open every chat message with a **Waiting on you** block, ready to act on where it stands:
+     - The action comes first: the command in its own `bash` block, the link to click, or the exact words to type or the choice to pick.
+     - At most one line of why after it.
+     - Each open item in full every time, never a pointer to an earlier message or "as above".
+  3. Repeat the notification every 15 minutes, on a 15-minute wake-up, until the owner acts.
+- Notify once when the run finishes. Never notify for progress, a landing or a routine check.
 - Repeat open questions in your closing message, because mobile views do not always show the question box.
 - Fetch an issue's title before mentioning it.
 
