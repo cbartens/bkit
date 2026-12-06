@@ -2450,10 +2450,11 @@ Rules below `bkit:end` in `.agents/rules.md`: bkit's own, never shipped; no ship
   - `docs/migrations.md`
 
 ```text
-**bkit migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
+**bkit migrations:** Engine code reads only the current file shape, with no fallback to an old name or layout. Propose a migration only when bkit code matches the old shape by exact text and would fail or write wrong data; agents read old wording as the same thing, so a shape only agents read needs none. State in the proposal how many files it would rewrite in this repo. Build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 ```
 
 ```retired
+**bkit migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 **Migrations:** Add a migration only when asked. **If** a change breaks old installs → propose a migration, and build it ONLY after the owner confirms. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 **Migrations:** NEVER add one unasked. A change breaks old installs → propose a migration, and build it ONLY on confirmation. Each migration is idempotent, sits in the install / upgrade path, is tested on the old shape and has a row in `docs/migrations.md`.
 **Migrations:** NEVER add unasked; old installs break → propose, build ONLY on confirmation. Each one idempotent, in install / upgrade path, tested on old shape, row in `docs/migrations.md`.
