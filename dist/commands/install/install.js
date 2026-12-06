@@ -111,7 +111,7 @@ function section(parent, key) {
  *  3. null — caller falls back to the install default so the model lookup still resolves.
  *
  * The manifest value is validated against the allowlist so a hand-edited package.json cannot
- * smuggle an unsupported provider into the render path.
+ * send an unsupported provider into the render path.
  */
 export function detectOpencodeProvider(cwd) {
     const stored = readBkitConfig(cwd).opencodeProvider;

@@ -557,7 +557,7 @@ A doc template is the skeleton of a document an agent fills in: the plan (`docs/
 
 - **Owner sections are marked:** Mark a section the owner must read and confirm with 👤 in its heading, a `> [!CAUTION]` box saying so, and a `### 👤 ✅ Human Confirmation` checkbox.
   - Why: The owner reads only the 👤 sections ("You only need 👤-marked sections", `docs/templates/bkit-plan.md` § Acceptance Scenario), so they must be easy to find.
-  - Agents NEVER tick a human-confirmation box. A box an agent ticks fakes the owner's approval.
+  - Agents NEVER tick a human-confirmation box. Only the owner ticks it; an agent's tick does not count as approval.
   - Example (`docs/templates/bkit-plan.md` § Breaking Changes & Naming Review): the 👤 heading, the box and the checkbox, in that order.
     ```markdown
     ## 👤 ⚠️ Breaking Changes & Naming Review

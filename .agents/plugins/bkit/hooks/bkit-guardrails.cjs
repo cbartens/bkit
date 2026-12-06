@@ -2559,7 +2559,7 @@ function shellEditAdvisory(ev) {
     named
       ? `bkit guardrails: this command edits files through the shell (targets: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}). The command is allowed.`
       : "bkit guardrails: this command may edit files through the shell. The command is allowed.",
-    "Pre-edit gates see only the edit and write tools, so a shell edit gets past every one of them.",
+    "Pre-edit gates see only the edit and write tools, so none of them checked this command.",
   ];
   if (ev.uncertain.length > 0) {
     lines.push(

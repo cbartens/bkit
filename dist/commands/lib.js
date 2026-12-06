@@ -553,7 +553,7 @@ function rebuildInvocation(cwd, id) {
     return false;
 }
 /**
- * Resolve `--invocation` against the outbox and refuse (exit 2) a forged, unissued,
+ * Resolve `--invocation` against the outbox and refuse (exit 2) a malformed, unissued,
  * other-checkout or stale id, and any asserted `--workflow`, `--step`, `--agent` or
  * `--file` that disagrees with it. A run-scoped id is stale once a newer run of its
  * workflow has started.
