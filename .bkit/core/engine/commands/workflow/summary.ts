@@ -944,10 +944,12 @@ export function buildSummary(input: SummaryInput): Summary {
       out.push(
         `- Task ${t.task} — ${SEVERITY.exec(t.text)![1]} — ${t.done ? "ticked" : "not ticked"} (\`${t.path}\`)`,
       );
-    for (const r of low)
-      out.push(
-        `- LOW, ${r.status === "CLOSED" ? "closed" : "deferred"}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`,
-      );
+    for (const r of low) {
+      const state = r.status === "CLOSED" ? "closed" : "deferred";
+      const label =
+        r.reason === "out-of-goal" ? `Out of goal, ${String(r.severity ?? "?")}` : "LOW";
+      out.push(`- ${label}, ${state}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`);
+    }
   }
 
   if (workflow === "build" || workflow === "debug") {

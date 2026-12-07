@@ -100,13 +100,13 @@ Sync, push, land and rebase branches; stamp and read a doc's base-commit anchor.
 
 ### `challenge`
 
-Size the build challenge (gate) and fold its reports into the plan (merge): findings become plan tasks or LOW deferrals.
+Size the build challenge (gate) and fold its reports into the plan (merge): in-goal findings become plan tasks, LOW and out-of-goal findings become deferrals.
 
 <!-- prettier-ignore -->
 | Verb | Use | Flags | What it does |
 | --- | --- | --- | --- |
 | `gate` | workflow | **`--file`** `--base` | Size the run's diff ({base}...HEAD, docs/plans/** excluded) and name the reviewers: small runs challenge-2 alone, large runs both. Writes a challenge-gate status row. |
-| `merge` | workflow | **`--report`** **`--plan`** **`--log`** **`--round`** | Merge the challenge reports' findings into the plan as tasks (LOW → deferral rows); prints the route: fix \| pause \| none. |
+| `merge` | workflow | **`--report`** **`--plan`** **`--log`** **`--round`** | Merge the challenge reports' findings into the plan as tasks (LOW and out-of-goal findings → deferral rows); prints the route: fix \| pause \| none. |
 
 ### `ci`
 

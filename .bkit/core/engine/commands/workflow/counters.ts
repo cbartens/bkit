@@ -315,7 +315,10 @@ export type LoopTrend = "first-round" | "closing" | "stuck" | "worse" | "unknown
  * `closing` when it fell and the rounds changed code, `stuck` otherwise, and `unknown` when
  * the first or last round recorded no count.
  */
-export function loopTrend(rounds: Step[], codeChanged: boolean | null): LoopTrend {
+export function loopTrend(
+  rounds: Array<Pick<Step, "failures">>,
+  codeChanged: boolean | null,
+): LoopTrend {
   if (rounds.length < 2) return "first-round";
   const first = rounds[0]?.failures;
   const last = rounds.at(-1)?.failures;

@@ -3933,6 +3933,24 @@ The title: the failure in one line, as an exploit scenario.
 `test first`: a test file and a test name that fails on the finding.
 ```
 
+### challenge-field-goal
+
+- prompt: where-used
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+`goal`: `in` or `out`, judged against the plan's `Context & Goals`, `Narrative`, `Success Criteria` and `Out of Scope`.
+```
+
+### challenge-goal-accident
+
+- prompt: where-used
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+A crash or data loss that can happen by accident is always `in`.
+```
+
 ### challenge-every-finding
 
 - prompt: where-used
@@ -10606,14 +10624,13 @@ Hold `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DON
 **If** `group` non-null → hold it as `GROUP`.
 **If** Step 2's `workflows start --session-dir="{SESSION_DIR}"` printed `openDecision` != null → the **Open decision** steps below.
 **If** `step` = `build-plan-gaps-remediate-holistic` → Step 10 sub-step 9.
-**If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`), then sub-step 2, then sub-step 5.
+**If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then sub-steps 2 and 5.
 **Open decision:** Resume the pause `openDecision` returned:
 Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT`, `testAttempt` as `TEST_ATTEMPT` and `sourceChanged` as `SOURCE_CHANGED` (null stays unset).
 Set `PAUSE_POINT` = `build.{from}`; hold `rerunFrom` as `RERUN_FROM`.
-**If** `from` = `challenge` → restore the round's tasks:
-Run Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`).
-Run Step 11 sub-steps 2 and 5: the merge writes nothing, printing the round's open tasks.
-Hold `fixTasks` as `CHALLENGE_TASKS`.
+**If** `from` = `challenge` → restore the tasks:
+Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5: the merge writes nothing and prints the open tasks.
+Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`.
 NEVER go on to Step 11 sub-step 6: the pause routes.
 **If** `gateRerun` = true → the **Gate rerun** steps below.
 **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
@@ -10650,8 +10667,9 @@ A fixable gap → options `Accept` and `Fix now`, with a recommendation per item
 Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 A group-gate failure is never an item: the loop question carries it.
 **If** `PAUSE_QUESTION` = `CHALLENGE`:
-**If** `CHALLENGE_OVERFLOW` is set → the merge wrote nothing to the plan. Write one item per `Location` of each `CRITICAL`, `HIGH` or `MEDIUM` finding in the merged reports: `build-challenge-2.md`, plus `build-challenge-1.md` when the change is large.
-**Else** → write one item per task of `CHALLENGE_TASKS` whose block in the plan says `**Fixable:** false`, at any severity.
+**If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per location in `CHALLENGE_OVERFLOW_LOCATIONS`.
+**If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per task of `CHALLENGE_TASKS`, naming the in-goal counts in `CHALLENGE_IN_GOAL_COUNTS`. Write `Recommended: B) Fix now` for each `CRITICAL` or `HIGH` task item. `Fix now` with no direction keeps the task as written.
+**Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
 Title each item with its task number, if any, then its `Location` in brackets.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
@@ -10878,11 +10896,11 @@ Test files changed since the latest passing holistic gate or fix run, falling ba
 Subagent invoked (`@bkit-build-plan-verify`, holistic, no inline work)
 Set the challenge round — first match wins:
 **If** `CHALLENGE_DONE` = true → Step 12.
-**If** `CHALLENGE_ROUND` is held → keep it, skip the `status resume` block below, and read the round limit.
-**Else** → read the round from status.jsonl with the `status resume` block below:
+**If** `CHALLENGE_ROUND` is held → keep it; skip the `status resume` block below.
+**Else** → read the round with the `status resume` block below:
 Set `CHALLENGE_ROUND` = `challengeRound`.
 **If** `challengeDone` = true → Step 12.
-Hold `value` as `CHALLENGE_MAX` → sub-step 2. A round over the limit never runs, because sub-step 5's `challenge merge --round` refuses it with exit 2, which goes to the **Failure Path**.
+Hold `value` as `CHALLENGE_MAX` → sub-step 2. Sub-step 5's `challenge merge --round` refuses a round over the limit with exit 2 → **Failure Path**.
 Size the change. A change under 300 lines and 10 files, not counting `docs/plans/**`, is small:
 Merge the findings into the plan. `CRITICAL` / `HIGH` / `MEDIUM` findings become task blocks in new groups of at most `MAX_TASKS_PER_GROUP` tasks, and `LOW` findings become deferral rows.
 **If** `CHALLENGE_SIZE` = small → drop the `--report` for `build-challenge-1.md`:
@@ -11547,17 +11565,17 @@ Open rows = whole winners from `bkit ledgers query --ledger=failures` (follow `n
 ```text
 **Role:** Veteran reviewer probing diffs for bugs, edge-case failures, and broken error paths.
 Explore each bug and edge-case vector below, favouring depth over breadth:
-Null and undefined values: missing guards, gaps in optional chaining, and default values that drift.
-Off-by-one errors and boundaries: array indexing, range queries, pagination, and `slice` / `splice` limits.
+Null and undefined values: missing guards, optional-chaining gaps and drifting defaults.
+Off-by-one errors and boundaries: range queries, pagination, and `slice` / `splice` limits.
 Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and carries on is a finding, because that code must fail closed.
-Edge cases: empty states, large payloads, Unicode, time zones, zero-length arrays, `NaN` and negative numbers.
+Edge cases: empty states, large payloads, Unicode, time zones, `NaN` and negative numbers.
 Data integrity: races, concurrent mutations, missing constraints, orphaned records, gaps in transactions, and guards or filters relaxed with no compensating limit, which opens a rate, quota or cost-amplification vector.
 Limit the findings to the content the diff shows.
 `severity` (`CRITICAL|HIGH|MEDIUM|LOW`).
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
-`class: mechanical` = a surgical edit with no redesign, such as a missing predicate, join or null guard, a missing column in a test fixture, a test that silently does nothing, a wrong import, a missing re-export, a naming mismatch, or a test client to swap → `fixable: true`.
+`class: mechanical` = a surgical edit with no redesign, such as a missing predicate, join or null guard, a missing column in a test fixture, a test that silently does nothing, or a test client to swap → `fixable: true`.
 [review-docs-first] Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
 ```
 
@@ -11568,20 +11586,21 @@ Limit the findings to the content the diff shows.
 ```text
 **Role:** Veteran security researcher probing diffs for auth holes, exploits and data exposure.
 Explore each security vector below on every modified surface, as an attacker would:
-Authentication and authorisation: missing checks, gaps in roles or permissions, session and token handling, and privilege escalation.
+Authentication and authorisation: missing checks, role or permission gaps, session and token handling, and privilege escalation.
 [data-access] Data-access control and tenancy: bypasses of row or tenant policies (e.g. Postgres RLS), missing soft-delete filters (e.g. `deleted_at`), leaked tenant ids, cross-tenant exposure, and policies left stale by a new schema.
-Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution and missing schema validation.
+Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution, and missing schema validation.
 [secrets; secrets-in-output] Secrets: hardcoded keys or tokens, and secrets in logs, errors or the repo.
-[pii] Data exposure: PII in logs or responses, internal ids, over-fetching, sensitive serialised fields and missing redaction.
-The rest of the OWASP Top 10: cryptographic failures, insecure design, misconfiguration, vulnerable dependencies, and identification, integrity or logging failures.
-Its second line lists the files not shown whole. For each one whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it too.
-Keep every other file out of scope.
-Supply chain: for each new dependency, its CVEs, its maintainers' trustworthiness and its install scripts.
+[pii] Data exposure: PII in logs or responses, internal ids, over-fetching, and unredacted sensitive serialised fields.
+Its second line lists the files not shown whole. For each whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it.
+Skip every other file.
+Supply chain: each new dependency's CVEs, maintainers' trustworthiness and install scripts.
 `severity` (`CRITICAL|HIGH|MEDIUM|LOW`).
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
+Mark `goal: unnamed-attacker` when the plan does not name the finding's attacker: built from `HIGH`, deferred at `MEDIUM`.
 `class: mechanical` = a surgical edit with no redesign, such as a missing soft-delete filter, auth check, input validator or redaction, or a hardcoded secret to move into an env var → `fixable: true`.
+OWASP: the rest of the Top 10.
 [review-docs-first] Cross-reference each finding against the relevant docs that `.agents/docs.md` lists, including `docs/security.md` when it is present.
 ```
 
@@ -11617,7 +11636,7 @@ Write the **Create** output in the Output format.
 **Role:** Senior engineer turning an issue or a free-form plan into a plan in task-block form.
 **Same scope:** Every task traces to the input file or the existing plan. Add no work that they do not ask for, and drop no work that they do ask for.
 **Matrix shape:** The plan's `Derived Test Matrix` has exactly the header `Test description | Type | Target file | Task`, in that order, with no extra columns. Each `Task` cell in it names the one runbook task that lands that row's test.
-Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block. The rules for filling them are the **Runbook tasks**, **TEST FIRST** and **TEST EXCEPTION** clauses above.
+Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block, and fill them by the clauses above.
 Set up the plan file:
 In both cases, carry over every end state and test that the inputs name, in their order. You may tighten them, but never weaken them.
 Split the work into tasks, each one a testable change, and group the tasks in build order:
@@ -11626,11 +11645,11 @@ In each group, `DEPENDS ON` names only tasks in earlier groups or in the same gr
 Number the tasks from 1 across the whole plan.
 For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the search you ran and why nothing existing fits.
 **If** it exits 0 → stop.
-**If** it exits non-zero on the third run → stop, and leave the plan as it stands. The caller runs the same check and handles the problems that are left.
+**If** it exits non-zero on the third run → stop, and leave the plan as it stands.
 **If** it exits non-zero → fix each problem its report lists, and run it again.
 Put each `READ` / `UPDATE` line for these documents in the task that needs it.
 **If** the plan file exists → keep every section except `Agent Execution Runbook` as written (add or refresh `Documentation Consultation` from step 1), and rewrite the runbook.
-**Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
+**Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Narrative`, `## Success Criteria` and `## Out of Scope` (word for word from the inputs when they carry them), `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
 ```
 
 #### bkit-build-plan-current

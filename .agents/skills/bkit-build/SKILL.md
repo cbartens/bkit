@@ -58,15 +58,14 @@ description: "Build Feature — Autonomous implementation (Codex)"
   - Route — first match wins:
     - **If** Step 2's `workflows start --session-dir="{SESSION_DIR}"` printed `openDecision` != null → the **Open decision** steps below.
     - **If** `step` = `build-plan-gaps-remediate-holistic` → Step 10 sub-step 9.
-    - **If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`), then sub-step 2, then sub-step 5.
+    - **If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then sub-steps 2 and 5.
     - **Else** → Step `number`.
   - **Open decision:** Resume the pause `openDecision` returned:
     1. Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT`, `testAttempt` as `TEST_ATTEMPT` and `sourceChanged` as `SOURCE_CHANGED` (null stays unset).
     2. Set `PAUSE_POINT` = `build.{from}`; hold `rerunFrom` as `RERUN_FROM`.
-    3. **If** `from` = `challenge` → restore the round's tasks:
-       - Run Step 11 sub-step 1's `counters max --point=build.challenge` block (hold `value` as `CHALLENGE_MAX`).
-       - Run Step 11 sub-steps 2 and 5: the merge writes nothing, printing the round's open tasks.
-       - Hold `fixTasks` as `CHALLENGE_TASKS`.
+    3. **If** `from` = `challenge` → restore the tasks:
+       - Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5: the merge writes nothing and prints the open tasks.
+       - Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
     4. Route on `status resume`:
        - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
@@ -200,8 +199,9 @@ An unconfigured host keeps its wait mechanism.
      - Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - A group-gate failure is never an item: the loop question carries it.
    - **If** `PAUSE_QUESTION` = `CHALLENGE`:
-     - **If** `CHALLENGE_OVERFLOW` is set → the merge wrote nothing to the plan. Write one item per `Location` of each `CRITICAL`, `HIGH` or `MEDIUM` finding in the merged reports: `build-challenge-2.md`, plus `build-challenge-1.md` when the change is large.
-     - **Else** → write one item per task of `CHALLENGE_TASKS` whose block in the plan says `**Fixable:** false`, at any severity.
+     - **If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per location in `CHALLENGE_OVERFLOW_LOCATIONS`.
+     - **If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per task of `CHALLENGE_TASKS`, naming the in-goal counts in `CHALLENGE_IN_GOAL_COUNTS`. Write `Recommended: B) Fix now` for each `CRITICAL` or `HIGH` task item. `Fix now` with no direction keeps the task as written.
+     - **Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
      - Title each item with its task number, if any, then its `Location` in brackets.
      - **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
@@ -1065,8 +1065,8 @@ This step checks the whole feature against the plan after the last group, and ag
 
 1. Set the challenge round — first match wins:
    - **If** `CHALLENGE_DONE` = true → Step 12.
-   - **If** `CHALLENGE_ROUND` is held → keep it, skip the `status resume` block below, and read the round limit.
-   - **Else** → read the round from status.jsonl with the `status resume` block below:
+   - **If** `CHALLENGE_ROUND` is held → keep it; skip the `status resume` block below.
+   - **Else** → read the round with the `status resume` block below:
      ```bash
      "{BKIT}" status resume --workflow=build --file="{STATUS}"
      ```
@@ -1079,7 +1079,7 @@ This step checks the whole feature against the plan after the last group, and ag
    "{BKIT}" counters max --point=build.challenge --file="{STATUS}" --workflow=build
    ```
 
-   Hold `value` as `CHALLENGE_MAX` → sub-step 2. A round over the limit never runs, because sub-step 5's `challenge merge --round` refuses it with exit 2, which goes to the **Failure Path**.
+   Hold `value` as `CHALLENGE_MAX` → sub-step 2. Sub-step 5's `challenge merge --round` refuses a round over the limit with exit 2 → **Failure Path**.
 
 2. Size the change. A change under 300 lines and 10 files, not counting `docs/plans/**`, is small:
    ```bash
@@ -1110,9 +1110,8 @@ This step checks the whole feature against the plan after the last group, and ag
    ```bash
    "{BKIT}" challenge merge --report="docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md" --report="docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --log="docs/plans/{YYYYMM}/logs/{FID}" --round={CHALLENGE_ROUND}
    ```
-   Exit 22 means a report is not in task-block form. Exit 23 means a finding names no test or exceeds the test caps.
-   Route:
-   - **If** exit 0 → hold `route` as `MERGE_ROUTE`, `fixTasks` as `CHALLENGE_TASKS` and `overflow` as `CHALLENGE_OVERFLOW` (empty when absent) → sub-step 6.
+   Each out-of-goal finding becomes an `out-of-goal` deferral row. Route:
+   - **If** exit 0 → hold `route` as `MERGE_ROUTE`, `fixTasks` as `CHALLENGE_TASKS`, `overflow` as `CHALLENGE_OVERFLOW`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` (each empty when absent) → sub-step 6.
    - **If** `CHALLENGE_REFORMAT` is not held **and** either exit 22 **or** 23 → set `CHALLENGE_REFORMAT` = true, then re-run sub-steps 3-5 once with one line added to each Context:
      - **If** exit 22 → add `Your last report was not in task-block form: {printed reason}. Write every finding under ## Findings Log as a task block.`
      - **If** exit 23 → hold the printed `problems` and add `Your last findings failed the plan check: {problems}. Give every finding a TEST FIRST within the plan caps.`

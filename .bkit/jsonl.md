@@ -94,7 +94,7 @@ Each `kind` goes to one file. Its writers:
 | `chat` | `harvest/stats.jsonl` (bkit repo only) | bkit's harvest script: per agent chat on the maintainer's machine, any repo or host |
 | `run` | `harvest/stats.jsonl` (bkit repo only) | Same script: per workflow run in the run logs of every repo a chat ran in |
 | `friction` | `.bkit/friction.jsonl` | orchestrator workflows (design / plan / build / debug / ship / auto) on observed friction; utility orchestrator (a direct chat outside any workflow that meets friction); the engine itself, as the active workflow, on a bkit command's undeclared non-zero exit (`category: "tool-failure"`, `scope: "bkit-repo"`, in the active run's own book root; `BKIT_ENGINE_JOURNAL=off` disables it), and from `status row --type=owner-pause` on each owner pause (`category: "human-confirm"`, same book root and kill switch) |
-| `deferral` | `docs/deferrals.jsonl` | `@bkit-design-generate`, `@bkit-design-update`, `@bkit-plan-generate`, `@bkit-plan-update`, `@bkit-debug-abort-handover`, `@bkit-ship-deferred-sweep` (adjudication only), `@bkit-utility-update-deferrals` (close / triage / locator), build orchestrator (`LOW` challenge finding → `low-severity`, through `bkit challenge merge`), ship orchestrator (assumed accept nobody confirmed → `needs-decision`, through `bkit decisions pending --defer`), utility orchestrator (a direct chat outside any workflow, the owner deciding in it) |
+| `deferral` | `docs/deferrals.jsonl` | `@bkit-design-generate`, `@bkit-design-update`, `@bkit-plan-generate`, `@bkit-plan-update`, `@bkit-debug-abort-handover`, `@bkit-ship-deferred-sweep` (adjudication only), `@bkit-utility-update-deferrals` (close / triage / locator), build orchestrator (`LOW` challenge finding → `low-severity`, out-of-goal challenge finding → `out-of-goal`, through `bkit challenge merge`), ship orchestrator (assumed accept nobody confirmed → `needs-decision`, through `bkit decisions pending --defer`), utility orchestrator (a direct chat outside any workflow, the owner deciding in it) |
 | `failure` | `docs/failures.jsonl` | any agent on a discovered bug; `@bkit-debug-abort-handover`; `@bkit-audit-generate` (`MEDIUM`+ findings; rerun closes rows it no longer finds); `@bkit-utility-update-failures` (close / triage / locator) |
 | `knowledge` | `docs/knowledge.jsonl` | any agent on a discovered gotcha; `@bkit-build-plan-tests`, `@bkit-build-plan-tasks`, `@bkit-build-plan-gaps-remediate`, `@bkit-debug-failure-remediate` (after verified fix), `@bkit-utility-update-knowledge` (supersede / correct) |
 | `decision` | `docs/decisions.jsonl` | `@bkit-debug-failure-remediate` (forced arch), `@bkit-plan-generate`, `@bkit-plan-update` (decision changed by review), `@bkit-utility-update-decisions` (supersede / correct), build orchestrator (Decision Pause accept), design orchestrator (owner's answer to an open question after close), plan orchestrator (open question answered after close), ship orchestrator (assumed accept confirmed by the owner, through `bkit decisions apply --by=owner`), utility orchestrator (a direct chat outside any workflow, the owner deciding in it); orchestrators ONLY after explicit human approval |
@@ -261,15 +261,16 @@ Every new entry across all 11 ledger kinds requires a single-line, one-sentence 
 | `needs-decision` | human decision missing; guessing worse than waiting. | State decision + options. |
 | `own-cycle` | plan-sized — new architecture, not a mechanical fix. | Say what makes it plan-sized. |
 | `low-severity` | `LOW` challenge finding, written by `bkit challenge merge`. | Name the finding. |
+| `out-of-goal` | Challenge finding outside the plan's goal, written by `bkit challenge merge`. | Name the finding. |
 | `unjustified` | adjudicator-only — in-scope work that should have been finished. | Which test it failed. |
 
-- **If** one of the first four fits, or `low-severity` where it applies → it is a deferral.
+- **If** one of the first four fits, `low-severity` or `out-of-goal` where it applies → it is a deferral.
 - **Else** → it is unfinished work, so do it (`.agents/rules.md` § "Finish over deferrals").
 - `unjustified` is never self-assigned. The writer picks from the first four. A reviewer adjudicating another agent's deferral sets it through a same-`key` append.
 - It is set once and carried verbatim by every later row, because the rate it feeds counts the deferral that should not have been written.
 - It is never free prose. A reason nobody can adjudicate reads as a justification while being none, and the closed enum prevents that.
 
-**The four tests.** A reviewer marks a row `unjustified` when all four hold. The tests never apply to a `low-severity` row:
+**The four tests.** A reviewer marks a row `unjustified` when all four hold. The tests never apply to a `low-severity` row or to an `out-of-goal` row from `build-challenge`:
 
 1. `remediation` names specific files and a bounded edit, not a new architecture.
 2. The surface is inside files the cycle already touched.

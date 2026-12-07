@@ -137,7 +137,7 @@ When you repair a missing or illegal `reason`, use one of the first four enum va
 | --- | --- | --- |
 | `ts` | Not numeric Unix milliseconds: a string, seconds, or missing. The fold order is then undefined | The same row with a fresh `ts` |
 | `status` | Outside `OPEN` / `TRIAGED` / `CLOSED` (`RESOLVED`, `BLOCKED`, `SUPERSEDED`, free text) | `TRIAGED` where the row records analysis, otherwise `OPEN`, with the old word kept in `description`. `CLOSED` comes only from a verdict |
-| `reason` | Missing, or outside `scope-declared` / `hard-blocked` / `needs-decision` / `own-cycle` / `low-severity` / `unjustified` | One of the first four values that the row's text supports, with the old text kept in `description`. Never `unjustified`, and `low-severity` only on a `LOW` row |
+| `reason` | Missing, or outside `scope-declared` / `hard-blocked` / `needs-decision` / `own-cycle` / `low-severity` / `out-of-goal` / `unjustified` | One of the first four values that the row's text supports, with the old text kept in `description`. Never `unjustified`, `low-severity` only on a `LOW` row, and `out-of-goal` only from `build-challenge` |
 
 **If** a winning row has a future `ts` → name its `key` in a finding for the owner, and propose no correction row. **Done when:** `Defects` holds the count of each defect and each `Expected` row, or `none`.
 
@@ -162,6 +162,7 @@ Pace the reference queries. Re-run an empty or surprisingly low result before gi
 | `needs-decision` | Was the decision made since? Search `docs/decisions.jsonl` |
 | `own-cycle` | Does a plan or an issue for it exist? |
 | `low-severity` | Is it still `LOW`? The four tests never make it `unjustified` |
+| `out-of-goal` | Is the finding still outside the plan's goal, and does the row come from `build-challenge`? The four tests never make it `unjustified` |
 | `scope-declared` | Does the cited doc section exist, and does it predate the row? |
 
 A lifted blocker is the highest-yield finding, so flag it on the verdict. Apply the KEEP trigger rule. **Done when:** every verified row's reason and every KEEP trigger has a result on its finding.

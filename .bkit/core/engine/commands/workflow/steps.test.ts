@@ -1761,7 +1761,7 @@ describe("bkit steps finish", () => {
     const r = await run(cwd, args);
     expect(r.code).toBe(0);
     expect(r.json.row.challengeFindings).toEqual([
-      { severity: "CRITICAL", location: "a.ts:10", title: "Handle missing value." },
+      { severity: "CRITICAL", location: "a.ts:10", title: "Handle missing value.", goal: "in" },
     ]);
     write(
       cwd,
@@ -1771,6 +1771,59 @@ describe("bkit steps finish", () => {
     const events = fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8");
     expect(events).toContain('"location":"a.ts:10"');
     expect(events).toContain('"severity":"CRITICAL"');
+    expect(events).toContain('"goal":"in"');
+  });
+
+  it("records each challenge finding's goal in the step row's snapshot", async () => {
+    const cwd = repo();
+    /** `mark` is the whole ` · **Goal:** x` tail, or empty for a finding with no mark. */
+    const block = (n: number, sev: string, loc: string, mark: string) => [
+      `<!-- bkit:task ${n} start -->`,
+      `- [ ] **TASK ${n}:** Finding ${n}.`,
+      `  **Severity:** ${sev} · **Fixable:** true · **Location:** \`${loc}\`${mark}`,
+      `  - **DONE WHEN:** finding ${n} is gone.`,
+      "  - **TEST FIRST:**",
+      `    - \`a.test.ts\` \`finding ${n}\` fails on the bug`,
+      `<!-- bkit:task ${n} end -->`,
+    ];
+    write(
+      cwd,
+      "logs/challenge.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 0",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        ...block(1, "MEDIUM", "a.ts:10", " · **Goal:** out"),
+        ...block(2, "MEDIUM", "b.ts:20", " · **Goal:** unnamed-attacker"),
+        ...block(3, "HIGH", "c.ts:30", " · **Goal:** unnamed-attacker"),
+        ...block(4, "MEDIUM", "d.ts:40", " · **Goal:** in"),
+        ...block(5, "MEDIUM", "e.ts:50", ""),
+      ].join("\n"),
+    );
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-challenge",
+      "--attempt=1",
+      "--field=round=1",
+      "--agent=bkit-build-challenge-1",
+      "--artifact=logs/challenge.md",
+      "--commit=none",
+    ]);
+    expect(r.code).toBe(0);
+    const goals = Object.fromEntries(
+      (r.json.row.challengeFindings as Array<{ location: string; goal: string }>).map((f) => [
+        f.location,
+        f.goal,
+      ]),
+    );
+    expect(goals).toEqual({
+      "a.ts:10": "out",
+      "b.ts:20": "out",
+      "c.ts:30": "in",
+      "d.ts:40": "in",
+      "e.ts:50": "in",
+    });
   });
 
   it("steps finish refuses route=continue that decisions skip would refuse", async () => {
@@ -4689,6 +4742,26 @@ describe("bkit steps finish", () => {
     const r = await run(cwd, CHALLENGE());
     expect(r.code).toBe(6);
     expect(r.json.problem).toContain("incomplete task block");
+    expect(r.json.reask).toMatchObject({ agent: "bkit-build-challenge-1" });
+  });
+
+  it("steps finish re-asks a build-challenge report whose Goal mark is out of set", async () => {
+    const cwd = repo();
+    const marked = (goal: string) =>
+      block(1, "HIGH").map((l) =>
+        l.replace("**Location:** `a.ts:1`", `**Location:** \`a.ts:1\` · **Goal:** ${goal}`),
+      );
+    // A mark in the closed set is read as it stands.
+    write(cwd, "logs/c1.md", challenge("CONCERNS", 0, [marked("unnamed-attacker")]));
+    const ok = await run(cwd, CHALLENGE());
+    expect(ok.code).toBe(0);
+    expect(ok.json.problem).toBeUndefined();
+    // A mark outside it is handed back as an incomplete task block.
+    write(cwd, "logs/c1.md", challenge("CONCERNS", 0, [marked("maybe")]));
+    const r = await run(cwd, CHALLENGE());
+    expect(r.code).toBe(6);
+    expect(r.json.problem).toContain("incomplete task block");
+    expect(r.json.problem).toContain("has a **Goal:** other than");
     expect(r.json.reask).toMatchObject({ agent: "bkit-build-challenge-1" });
   });
 

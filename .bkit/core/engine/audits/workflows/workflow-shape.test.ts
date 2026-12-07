@@ -3,12 +3,15 @@
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { callWords, stepSections } from "../../checks/status-holes";
 import { COMMANDS } from "../../commands/registry";
+import { parseFindings } from "../../commands/workflow/challenge";
+import { BRIEF_SECTIONS } from "../../commands/workflow/context";
 import { WORKFLOW_STEPS } from "../../commands/workflow/step-table";
 import { applyCodexSkill } from "../../install/modules/codex";
 import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
@@ -1022,6 +1025,52 @@ describe("build", () => {
     expect(small.join("\n")).toContain("--report");
     expect(commandLines(step11, "steps finish")).toHaveLength(1);
     expect(commandLines(step11, "challenge merge")).toHaveLength(1);
+  });
+
+  it("build challenge holds the merge's trend and overflow locations for the Decision Pause", () => {
+    const step11 = section(build, /Step 11 — Build Challenge/);
+    const route = step11.split("\n").find((l) => l.includes("hold `route` as `MERGE_ROUTE`"));
+    expect(route, "the exit 0 route line").toBeDefined();
+    for (const [field, name] of [
+      ["trend", "CHALLENGE_TREND"],
+      ["inGoalCounts", "CHALLENGE_IN_GOAL_COUNTS"],
+      ["overflowLocations", "CHALLENGE_OVERFLOW_LOCATIONS"],
+    ] as const)
+      expect(step11, `${field} held as ${name}`).toMatch(
+        new RegExp(`\`${field}\`[^\\n]*\`${name}\``),
+      );
+    expect(step11).toContain("out-of-goal");
+    // The resume path re-runs sub-steps 2 and 5, so it holds the same three values.
+    const resume = bulletBlock(build, "Resume");
+    for (const name of [
+      "CHALLENGE_TASKS",
+      "CHALLENGE_TREND",
+      "CHALLENGE_IN_GOAL_COUNTS",
+      "CHALLENGE_OVERFLOW_LOCATIONS",
+    ])
+      expect(resume, `resume path holds ${name}`).toContain(`\`${name}\``);
+    expect(resume.indexOf("`CHALLENGE_TREND`")).toBeLessThan(resume.indexOf("`questions` = 0"));
+  });
+
+  it("the challenge Decision Pause asks about each task on a stuck or worse trend", () => {
+    const pause = section(build, /Decision Pause/);
+    const start = pause.indexOf("- **If** `PAUSE_QUESTION` = `CHALLENGE`");
+    const end = pause.indexOf("- **If** `PAUSE_QUESTION` = `TESTS_LOOP`");
+    expect(start, "the CHALLENGE items block").toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const items = pause.slice(start, end);
+    expect(items, "overflow items come from the held locations").toContain(
+      "`CHALLENGE_OVERFLOW_LOCATIONS`",
+    );
+    const trendRule =
+      /`CHALLENGE_TREND`[^\n]*`stuck`[^\n]*`worse`|`CHALLENGE_TREND`[^\n]*`worse`[^\n]*`stuck`/.exec(
+        items,
+      );
+    expect(trendRule, "a rule keyed on a stuck or worse CHALLENGE_TREND").not.toBeNull();
+    const rule = items.slice(trendRule!.index);
+    expect(rule).toContain("`CHALLENGE_TASKS`");
+    expect(rule).toContain("`CHALLENGE_IN_GOAL_COUNTS`");
+    expect(rule).toMatch(/one item per task/);
   });
 
   it("Branch Sync merges docs and finishes as its own step", () => {
@@ -3292,5 +3341,109 @@ describe("rendered workflow header ceiling", () => {
     }
     const oversized = `---\nname: synthetic\n---\n${"x".repeat(20_001)}\n## Step 1\nbody\n`;
     expect(callRenderedWorkflowHeader(oversized).length).toBeGreaterThanOrEqual(20_001);
+  });
+});
+
+describe("challenge reviewer prompts", () => {
+  const prompt = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
+
+  /** The Output format task block with each placeholder filled the way a reviewer would. */
+  const filledBlock = (text: string, file: string): string => {
+    const format = text.slice(text.indexOf("**Output format:**"));
+    const block = /<!-- bkit:task \{N\} start -->[\s\S]*?<!-- bkit:task \{N\} end -->/.exec(
+      format,
+    )![0];
+    return block
+      .replace(/`\{file\}:\{line\}`/g, `\`${file}:1\``)
+      .replace(/\{([^{}|]+(?:\|[^{}|]+)+)\}/g, (_m, options: string) => options.split("|").pop()!)
+      .replace(/\{N\}/g, "1")
+      .replace(/\{[^{}]+\}/g, "fixed text");
+  };
+
+  it("each challenge prompt's Output format task block parses with a Goal mark", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "challenge-goal-"));
+    try {
+      fs.writeFileSync(path.join(dir, "target.ts"), "export const x = 1;\n");
+      for (const [name, lastGoal] of [
+        ["bkit-build-challenge-1", "out"],
+        ["bkit-build-challenge-2", "unnamed-attacker"],
+      ] as const) {
+        const text = prompt(name);
+        expect(text, `${name} lists the Goal options`).toMatch(/\*\*Goal:\*\* \{[^{}]*\}/);
+        const report = [
+          "Verdict: CONCERNS",
+          "Failures: 0",
+          "",
+          "<!-- verdict:end -->",
+          "",
+          "# Build Challenge",
+          "",
+          "## Findings Log",
+          "",
+          filledBlock(text, "target.ts"),
+          "",
+        ].join("\n");
+        const findings = parseFindings(report, name, dir);
+        expect(findings, name).toHaveLength(1);
+        expect(findings[0]!.severity).toBe("LOW");
+        expect(findings[0]!.goal, `${name} goal`).toBe(lastGoal);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the security challenge prompt still checks the rest of the OWASP Top 10", () => {
+    const text = prompt("bkit-build-challenge-2");
+    const start = text.search(/^6\. Explore each security vector/m);
+    expect(start, "Process step 6 exists").toBeGreaterThanOrEqual(0);
+    const step6 = /^6\. Explore each security vector[\s\S]*?(?=^7\. )/m.exec(text)?.[0];
+    expect(step6).toMatch(/^ {3}- OWASP: /m);
+  });
+
+  it("the security challenge prompt still has an Input validation line", () => {
+    const text = prompt("bkit-build-challenge-2");
+    const step6 = /^6\. Explore each security vector[\s\S]*?(?=^7\. )/m.exec(text)?.[0];
+    expect(step6, "Process step 6 exists").toBeDefined();
+    const line = step6!.split("\n").find((l) => l.includes("Input validation:"));
+    expect(line, "step 6 has an Input validation line").toBeDefined();
+  });
+});
+
+describe("challenge trend pause recommendation", () => {
+  it("a challenge trend pause recommends Fix now for every CRITICAL or HIGH task", () => {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "workflows", "bkit-build.md"),
+      "utf-8",
+    );
+    const start = text.indexOf("`PAUSE_QUESTION` = `CHALLENGE`");
+    expect(start, "the CHALLENGE items block exists").toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("`PAUSE_QUESTION` = `TESTS_LOOP`", start);
+    const block = text.slice(start, end);
+    expect(block).toMatch(/`CRITICAL`/);
+    expect(block).toMatch(/`HIGH`/);
+    expect(block).toMatch(/Recommended: B\) Fix now/);
+  });
+});
+
+describe("plan conversion goal sections", () => {
+  it("plan conversion creates every goal section the challenge reviewers judge against", () => {
+    expect(BRIEF_SECTIONS).toEqual([
+      "Context & Goals",
+      "Narrative",
+      "Success Criteria",
+      "Out of Scope",
+    ]);
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-convert.md"),
+      "utf-8",
+    );
+    const start = text.indexOf("3. Set up the plan file:");
+    const end = text.indexOf("\n4. ", start);
+    expect(start, "Process step 3").toBeGreaterThanOrEqual(0);
+    const step3 = text.slice(start, end);
+    for (const name of BRIEF_SECTIONS)
+      expect(step3, `step 3 names ## ${name}`).toContain(`## ${name}`);
   });
 });

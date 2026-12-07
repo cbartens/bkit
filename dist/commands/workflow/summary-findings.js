@@ -1,4 +1,4 @@
-import { parseFindings, mergeFindings, normalizeLocation, lowDeferralKey, } from "./challenge.js";
+import { parseFindings, mergeFindings, normalizeLocation, lowDeferralKey, outOfGoalDeferralKey, findingGoal, snapshotFindings, } from "./challenge.js";
 import { decisionItems } from "./open-decision.js";
 const artifacts = (row) => Array.isArray(row.artifacts)
     ? row.artifacts.filter((p) => typeof p === "string")
@@ -58,13 +58,8 @@ export function challengeResolution(input, row, index, tasks) {
     }
     let findings;
     if (row.challengeFindings !== undefined) {
-        const snapshot = row.challengeFindings;
-        if (!Array.isArray(snapshot) ||
-            !snapshot.every((f) => f !== null &&
-                typeof f === "object" &&
-                ["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(String(f.severity)) &&
-                typeof f.location === "string" &&
-                typeof f.title === "string"))
+        const snapshot = snapshotFindings(row.challengeFindings);
+        if (snapshot === undefined)
             return undefined;
         findings = snapshot;
     }
@@ -73,7 +68,7 @@ export function challengeResolution(input, row, index, tasks) {
         if (reports.some((t) => t === null))
             return undefined;
         try {
-            findings = mergeFindings(reports.map((t, i) => parseFindings(t, paths[i], input.root ?? process.cwd())), new Set()).findings;
+            findings = mergeFindings(reports.map((t, i) => parseFindings(t, paths[i], input.root ?? process.cwd())), new Set()).findings.map((f) => ({ ...f, goal: findingGoal(f) }));
         }
         catch (error) {
             return {
@@ -99,15 +94,23 @@ export function challengeResolution(input, row, index, tasks) {
         const label = `build-challenge round ${round}: ${f.severity} ${f.location}`;
         const accepted = input.decisionFiles.some((p) => decisionItems(input.read, p).some((item) => /^Accept\b/.test(item.decision ?? "") &&
             [...item.text.matchAll(/(?<![\w@./-])[\w@./-]*[A-Za-z_][\w@./-]*:\d+/g)].some((m) => normalizeLocation(m[0], input.root ?? process.cwd()) === f.location)));
-        const closed = f.severity === "LOW" &&
-            input.deferrals.some((d) => d.status === "CLOSED" &&
-                d.key === lowDeferralKey(input.fid, f.location) &&
+        const outOfGoal = f.severity !== "LOW" && f.goal === "out";
+        const deferralKey = f.severity === "LOW"
+            ? lowDeferralKey(input.fid, f.location)
+            : outOfGoal
+                ? outOfGoalDeferralKey(input.fid, f.location)
+                : undefined;
+        const rowFor = (status) => deferralKey !== undefined &&
+            input.deferrals.some((d) => d.status === status &&
+                d.key === deferralKey &&
                 typeof d.source === "string" &&
                 normalizeLocation(d.source, input.root ?? process.cwd()) === f.location);
         if (accepted)
             result.concerns.push(`${label}, accepted limitation`);
-        else if (closed)
+        else if (rowFor("CLOSED"))
             result.resolved.push(`${label}, resolved by closed deferral`);
+        else if (outOfGoal && rowFor("OPEN"))
+            result.concerns.push(`${label}, out of goal — deferred`);
         else if (matches.length === 1 && taskVerified(input, matches[0], index))
             result.resolved.push(`${label}, resolved by build-plan-verify (group ${matches[0].group}, task ${matches[0].task})`);
         else

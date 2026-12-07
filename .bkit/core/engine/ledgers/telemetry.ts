@@ -339,6 +339,8 @@ export const FEATURE_STATUSES: Set<string> = new Set([
  * - `own-cycle` — genuinely plan-sized: a new architecture, not a mechanical fix.
  * - `low-severity` — a `LOW` challenge finding, written by `bkit challenge merge`;
  *   that writer and that severity only.
+ * - `out-of-goal` — a challenge finding outside the plan's goal, written by
+ *   `bkit challenge merge` only; it is never built.
  * - `unjustified` — ADJUDICATOR-ONLY (see UNJUSTIFIED_REASON).
  *
  * A writer who cannot pick one of the first four, or `low-severity` where it
@@ -351,6 +353,7 @@ export type DeferralReason =
   | "needs-decision"
   | "own-cycle"
   | "low-severity"
+  | "out-of-goal"
   | "unjustified";
 
 export const DEFERRAL_REASONS: Set<string> = new Set([
@@ -359,6 +362,7 @@ export const DEFERRAL_REASONS: Set<string> = new Set([
   "needs-decision",
   "own-cycle",
   "low-severity",
+  "out-of-goal",
   "unjustified",
 ]);
 
@@ -449,7 +453,8 @@ export const KIND_WRITERS: Record<AppendKind, KindWriters> = {
     // All ONLY after explicit human approval.
     orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
   },
-  // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`). Ship:
+  // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`) and each
+  // out-of-goal finding (`out-of-goal`). Ship:
   // `bkit decisions pending --defer` writes each assumed accept nobody confirmed (`needs-decision`).
   // Utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
   deferral: { subagents: DEFERRAL_WRITERS, orchestrators: new Set(["build", "ship", "utility"]) },

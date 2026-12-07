@@ -167,6 +167,7 @@ export const DEFERRAL_REASONS = new Set([
     "needs-decision",
     "own-cycle",
     "low-severity",
+    "out-of-goal",
     "unjustified",
 ]);
 /**
@@ -240,7 +241,8 @@ export const KIND_WRITERS = {
         // All ONLY after explicit human approval.
         orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
     },
-    // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`). Ship:
+    // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`) and each
+    // out-of-goal finding (`out-of-goal`). Ship:
     // `bkit decisions pending --defer` writes each assumed accept nobody confirmed (`needs-decision`).
     // Utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
     deferral: { subagents: DEFERRAL_WRITERS, orchestrators: new Set(["build", "ship", "utility"]) },

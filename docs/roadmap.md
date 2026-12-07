@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-07T06:42:17Z)_
 _(refreshed 2026-12-07T04:54:43Z)_
 _(refreshed 2026-12-07T04:21:01Z)_
 
@@ -101,6 +102,7 @@ _(refreshed 2026-12-07T04:21:01Z)_
 | 1171-use-each-host | Feature 1171-use-each-host reached BUILT after build close. | 1796619283249 |
 | 1172-word-agent-instructions | Feature 1172-word-agent-instructions reached BUILT after build close. | 1796564364104 |
 | 1173-skip-gateguard-checklists | Feature 1173-skip-gateguard-checklists reached BUILT after build close. | 1796545004401 |
+| 1177-build-challenge-judge | Feature 1177-build-challenge-judge reached BUILT after build close. | 1796625737126 |
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |

@@ -2275,6 +2275,68 @@ describe("bkit ledgers triage", () => {
     expect(lines(r)).toHaveLength(1);
   });
 
+  it("triage keeps an out-of-goal deferral exempt", async () => {
+    // Both rows hold all four tests (an existing in-scope path, a reason that is not
+    // hard-blocked or needs-decision, no Out of Scope declaration), so only the writer
+    // step separates the Exempt row from the judged one.
+    const r = triageRepo([
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        by: { workflow: "build", step: "build-challenge" },
+      }),
+      deferral({
+        key: "701-hand-written-out-of-goal",
+        reason: "out-of-goal",
+        by: { workflow: "plan", step: "plan-generate" },
+      }),
+    ]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json.rows.map((x: { key: string; bucket: string }) => [x.key, x.bucket])).toEqual([
+      ["701-challenge-out-of-goal-challenge", "Exempt"],
+      ["701-hand-written-out-of-goal", "Lazy"],
+    ]);
+    expect(res.json.rows[0].tests).toEqual([]);
+    expect(held(res.json.rows[1])).toEqual([
+      "bounded-remediation",
+      "in-scope-surface",
+      "no-external-blocker",
+      "own-declaration",
+    ]);
+    expect(res.json.written).toBe(1);
+    const wrote = lines(r);
+    expect(wrote).toHaveLength(3);
+    const adjudicated = wrote[2] as Record<string, unknown>;
+    expect(adjudicated["key"]).toBe("701-hand-written-out-of-goal");
+    expect(adjudicated["reason"]).toBe("unjustified");
+  });
+
+  it("triage keeps an out-of-goal row exempt after a same-key update by another step", async () => {
+    const r = triageRepo([
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        by: { workflow: "build", step: "build-challenge" },
+      }),
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        ts: 1793000000002,
+        by: { workflow: "utility", step: "bkit-utility-update-deferrals" },
+        remediation: "Add the check in src/a.ts beside the guard, then a test in src/b.ts.",
+      }),
+    ]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json.rows.map((x: { key: string; bucket: string }) => [x.key, x.bucket])).toEqual([
+      ["701-challenge-out-of-goal-challenge", "Exempt"],
+    ]);
+    expect(res.json.rows[0].tests).toEqual([]);
+    expect(res.json.written).toBe(0);
+    expect(lines(r)).toHaveLength(2);
+  });
+
   it("triage keeps an own-cycle deferral exempt", async () => {
     const r = triageRepo([
       deferral({ key: "701-new-architecture", reason: "own-cycle", status: "OPEN" }),

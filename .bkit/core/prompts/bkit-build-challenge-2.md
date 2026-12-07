@@ -63,16 +63,16 @@ autoCompactWindow: 300000
 5. Read the supplied diff in full.
    - **If** its first line says `partial diff coverage`:
      - Record `partial diff coverage` in the verdict.
-     - Its second line lists the files not shown whole. For each one whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it too.
-     - Keep every other file out of scope.
+     - Its second line lists the files not shown whole. For each whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it.
+     - Skip every other file.
 6. Explore each security vector below on every modified surface, as an attacker would:
-   - Authentication and authorisation: missing checks, gaps in roles or permissions, session and token handling, and privilege escalation.
+   - Authentication and authorisation: missing checks, role or permission gaps, session and token handling, and privilege escalation.
    - Data-access control and tenancy: bypasses of row or tenant policies (e.g. Postgres RLS), missing soft-delete filters (e.g. `deleted_at`), leaked tenant ids, cross-tenant exposure, and policies left stale by a new schema.
-   - Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution and missing schema validation.
+   - Input validation: injection (SQL, NoSQL, command), path traversal, SSRF, XSS, deserialisation, prototype pollution, and missing schema validation.
    - Secrets: hardcoded keys or tokens, and secrets in logs, errors or the repo.
-   - Data exposure: PII in logs or responses, internal ids, over-fetching, sensitive serialised fields and missing redaction.
-   - The rest of the OWASP Top 10: cryptographic failures, insecure design, misconfiguration, vulnerable dependencies, and identification, integrity or logging failures.
-   - Supply chain: for each new dependency, its CVEs, its maintainers' trustworthiness and its install scripts.
+   - Data exposure: PII in logs or responses, internal ids, over-fetching, and unredacted sensitive serialised fields.
+   - OWASP: the rest of the Top 10.
+   - Supply chain: each new dependency's CVEs, maintainers' trustworthiness and install scripts.
    - **Static gate:** Do not report a formatting, lint or type-checking problem that the project's static gate checks, but still report one the gate cannot see, such as a type escape or lint suppression that hides a real bug, a change to the gate's own configuration, or a class of problem the project's gate has no check for.
 7. Write one task block per finding under `Findings Log`, in the Output format shape:
    - Fill in every field of the block:
@@ -81,8 +81,11 @@ autoCompactWindow: 300000
      - `class` (`mechanical|architectural`).
      - `fixable` (`true|false`).
      - `location` (`file:line`).
+     - `goal`: `in` or `out`, judged against the plan's `Context & Goals`, `Narrative`, `Success Criteria` and `Out of Scope`.
      - `done when`: the end state the fix leaves.
      - `test first`: a test file and a test name that fails on the finding.
+   - A crash or data loss that can happen by accident is always `in`.
+   - Mark `goal: unnamed-attacker` when the plan does not name the finding's attacker: built from `HIGH`, deferred at `MEDIUM`.
    - Write a task block for every finding, `LOW` included.
    - Read the test's logic against the code the diff leaves. The test must fail there, and never pass already.
    - Write no task block for a finding that an existing plan task or test already covers.
@@ -106,16 +109,16 @@ Failures: <count of CRITICAL task blocks under ## Findings Log>
 
 # Build Challenge
 
-Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-access policies / tenancy.
+Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-access policies, tenancy.
 
 ## Findings Log
 
-[**If** `Verdict` = `CONCERNS` **or** `FAIL` → one task block per finding, in the shape below. Each block has one or more `TEST FIRST` sub-bullets, within the per-task plan caps that your Context names (tests, test files). **Else** → `None`. Empty in the stub, and filled by appending with a Bash heredoc `>>` as the work goes.]
+[**If** `Verdict` != `PASS` → one task block per finding, each with `TEST FIRST` sub-bullets within your Context's plan caps. **Else** → `None`. Empty in the stub; append with Bash heredoc `>>`.]
 
 <!-- bkit:task {N} start -->
 
 - [ ] **TASK {N}:** {title}
-      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}`
+      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}` · **Goal:** {in|out|unnamed-attacker}
   - **DONE WHEN:** {end state}
   - **TEST FIRST:**
     - `{test file}` `{test name}` fails on {what goes wrong}
@@ -123,4 +126,4 @@ Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-a
 <!-- bkit:task {N} end -->
 ```
 
-> ⛔ **STOP** once the diff is challenged, every finding is logged and `Verdict` is set. Do not apply fixes.
+> ⛔ **STOP** once the diff is challenged, every finding is logged and `Verdict` is set. Fix nothing.

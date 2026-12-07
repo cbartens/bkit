@@ -1042,7 +1042,7 @@ export function writeDiffArtifact(
 export const BRIEF_WORK_WARN_BYTES = 8 * 1024;
 
 /** The plan sections a brief carries as its why and what, by heading text. */
-const BRIEF_SECTIONS = ["Context & Goals", "Narrative", "Success Criteria", "Out of Scope"];
+export const BRIEF_SECTIONS = ["Context & Goals", "Narrative", "Success Criteria", "Out of Scope"];
 
 /** The plan-execute logs whose `DONE — TASK N` lines mark a task done. */
 // `build-plan-execute-*` is the log's name from before the step rename: a run in flight

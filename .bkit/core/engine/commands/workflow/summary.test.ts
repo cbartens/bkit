@@ -1497,6 +1497,52 @@ describe("buildSummary", () => {
     expect(large.markdown).not.toContain("challenge-1 skipped");
   });
 
+  it("the Challenge section lists out-of-goal deferrals apart from LOW ones", () => {
+    const by = { workflow: "build", step: "build-challenge" };
+    const s = buildSummary(
+      input({
+        deferrals: [
+          {
+            key: "682-summary-verb-challenge-low-src-c-ts-1",
+            reason: "low-severity",
+            severity: "LOW",
+            status: "OPEN",
+            description: "Minor naming slip",
+            by,
+          },
+          {
+            key: "682-summary-verb-challenge-out-of-goal-src-a-ts-10",
+            reason: "out-of-goal",
+            severity: "MEDIUM",
+            status: "OPEN",
+            description: "Odd retry path",
+            by,
+          },
+          {
+            key: "682-summary-verb-challenge-out-of-goal-src-b-ts-4",
+            reason: "out-of-goal",
+            severity: "HIGH",
+            status: "CLOSED",
+            description: "Unnamed attacker path",
+            by,
+          },
+        ],
+      }),
+    );
+    const section = s.markdown.split("## Challenge")[1]!.split("\n## ")[0]!;
+    expect(section).toContain(
+      "- LOW, deferred: 682-summary-verb-challenge-low-src-c-ts-1 — Minor naming slip",
+    );
+    expect(section).toContain(
+      "- Out of goal, MEDIUM, deferred: 682-summary-verb-challenge-out-of-goal-src-a-ts-10 — Odd retry path",
+    );
+    expect(section).toContain(
+      "- Out of goal, HIGH, closed: 682-summary-verb-challenge-out-of-goal-src-b-ts-4 — Unnamed attacker path",
+    );
+    expect(section).not.toContain("LOW, deferred: 682-summary-verb-challenge-out-of-goal");
+    expect(section).not.toContain("LOW, closed: 682-summary-verb-challenge-out-of-goal");
+  });
+
   it("debug with Reproduced: NO recommends a repro re-run, not FAIL", () => {
     const s = buildSummary(
       input({

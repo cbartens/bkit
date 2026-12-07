@@ -24,7 +24,7 @@ import { activeRunStart, savedPointLimit } from "./counters.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
 import { skipProblem } from "./open-decision.js";
-import { mergeFindings, parseFindings, reportSection } from "./challenge.js";
+import { findingGoal, mergeFindings, parseFindings, reportSection } from "./challenge.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { buildComment } from "./issues.js";
 import { EXIT_FOREIGN_PATH, activeRecord, ownPathCommit, ownSet, } from "./ledgers.js";
@@ -1511,7 +1511,12 @@ async function finish(ctx) {
         try {
             extras.challengeFindings = mergeFindings(artifacts
                 .filter((a) => !isUrl(a))
-                .map((a) => parseFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd)), new Set()).findings.map(({ severity, location, title }) => ({ severity, location, title }));
+                .map((a) => parseFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd)), new Set()).findings.map((f) => ({
+                severity: f.severity,
+                location: f.location,
+                title: f.title,
+                goal: findingGoal(f),
+            }));
         }
         catch (error) {
             extras.challengeFindings = null;

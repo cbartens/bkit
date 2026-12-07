@@ -155,6 +155,14 @@ The issue has no Key Edge Cases table; these rows are the plan's.
 | The Decision Pause writes one item per challenge task naming the in-goal counts on a `stuck` or `worse` trend | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | Plan conversion creates every goal section the challenge reviewers judge against | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 9 |
 | Shared challenge sentences match `.bkit/instructions.md` § Clauses | Static | `.bkit/core/engine/tools/instructions.test.ts` | 7 |
+| The security challenge prompt still checks the rest of the OWASP Top 10 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 11 |
+| round 2 with a reviewer round 1 did not run reads trend unknown | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 12 |
+| a challenge trend pause recommends Fix now for every CRITICAL or HIGH task | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 13 |
+| a MEDIUM unnamed-attacker finding never merges deferred with route none and no owner decision | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 14 |
+| the security challenge prompt still checks missing schema validation | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 15 |
+| a goal token quoted in backticks in a finding's TEST FIRST text does not refuse the report | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 16 |
+| a goal token in a finding's TEST FIRST prose does not override the meta line's mark | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 16 |
+| triage keeps an out-of-goal row exempt after a same-key update by another step | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 17 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -577,7 +585,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add the `out-of-goal` deferral reason and keep such rows `Exempt` in triage
+- [x] **TASK 1:** Add the `out-of-goal` deferral reason and keep such rows `Exempt` in triage
   - **READ:** `docs/testing.md`: § Unit, § Which tier does a behaviour need?
   - **READ:** `.bkit/core/.bkit/jsonl.md`: § Deferral Reason, § Ledgers & Writers
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs, § Doc Templates, § Before You Save
@@ -598,7 +606,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Read each finding's `**Goal:**` mark and resolve it with `findingGoal`
+- [x] **TASK 2:** Read each finding's `**Goal:**` mark and resolve it with `findingGoal`
   - **READ:** `docs/testing.md`: § Unit
   - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection (the reports are agent-written input; the mark is a closed set)
   - **UPDATE:** `META` in `.bkit/core/engine/commands/workflow/challenge.ts`: matches `Goal`
@@ -622,7 +630,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Route out-of-goal findings to deferral rows in `bkit challenge merge`
+- [x] **TASK 3:** Route out-of-goal findings to deferral rows in `bkit challenge merge`
   - **READ:** `docs/testing.md`: § Integration, § Where tests live
   - **READ:** `docs/architecture.md`: § File placement (the new integration test sits beside the engine code)
   - **READ:** `.bkit/core/engine/commands/workflow/progress.integration.test.ts`: the `runCommand` with `COMMANDS` pattern
@@ -658,7 +666,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Store each finding's resolved goal in the `challengeFindings` snapshot
+- [x] **TASK 4:** Store each finding's resolved goal in the `challengeFindings` snapshot
   - **READ:** `docs/testing.md`: § Unit
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs, § Before You Save (for the `.bkit/core/.bkit/workflows.md` edit)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: the `build-challenge` snapshot block in `steps finish` adds `goal: findingGoal(f)` to each `challengeFindings` entry
@@ -674,7 +682,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Pause the challenge loop when the in-goal count does not fall between rounds
+- [x] **TASK 5:** Pause the challenge loop when the in-goal count does not fall between rounds
   - **READ:** `docs/testing.md`: § Unit, § Integration
   - **UPDATE:** `loopTrend` in `.bkit/core/engine/commands/workflow/counters.ts`: the parameter widens to `Array<Pick<Step, "failures">>`; the body and its callers stay the same
   - **READ:** `activeRunStart` in `.bkit/core/engine/commands/workflow/counters.ts`: finds the active build run's `workflow-started` row, and returns undefined with no `status.jsonl` (reused unchanged)
@@ -704,7 +712,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Report out-of-goal findings as deferred in the build summary
+- [x] **TASK 6:** Report out-of-goal findings as deferred in the build summary
   - **READ:** `docs/testing.md`: § Unit
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Docs, § Before You Save (for the `.bkit/core/.bkit/workflows.md` edit)
   - **UPDATE:** `challengeResolution` in `.bkit/core/engine/commands/workflow/summary-findings.ts`: takes each finding's goal from the snapshot's `goal` through `snapshotFindings` (an entry with no `goal` reads as `findingGoal({ severity })`), or from `findingGoal` on re-parsed reports; an out-of-goal non-`LOW` finding with an open `outOfGoalDeferralKey` row → concern `{label}, out of goal — deferred`; with a closed row → resolved `{label}, resolved by closed deferral`
@@ -729,7 +737,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Ask both challenge reviewers to mark each finding's goal
+- [x] **TASK 7:** Ask both challenge reviewers to mark each finding's goal
   - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Before You Save
   - **READ:** `.bkit/instructions.md`: the lines `pnpm instructions:show --file bkit-build-challenge-1.md` and `--file bkit-build-challenge-2.md` print (or `grep` the `#### bkit-build-challenge-1` / `#### bkit-build-challenge-2` local entries and the `challenge-*` clauses)
@@ -747,7 +755,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Wire the trend and the in-goal overflow locations into Step 11 and the Decision Pause
+- [x] **TASK 8:** Wire the trend and the in-goal overflow locations into Step 11 and the Decision Pause
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Before You Save
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Step 11 sub-step 5 names the out-of-goal deferral route and holds `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`; the Decision Pause for `PAUSE_QUESTION` = `CHALLENGE` takes overflow items from `CHALLENGE_OVERFLOW_LOCATIONS`, and when `CHALLENGE_TREND` is `stuck` or `worse` writes one item per task of `CHALLENGE_TASKS` naming the counts, where `Fix now` with no direction keeps the task as written
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the resume path's "Open decision" step 3 (`bkit-build.md:61-65`), which re-runs Step 11 sub-steps 2 and 5, holds `CHALLENGE_TREND`, `CHALLENGE_IN_GOAL_COUNTS` and `CHALLENGE_OVERFLOW_LOCATIONS` beside `CHALLENGE_TASKS` before the `questions` = 0 rewrite (`:67-70`) writes items
@@ -766,7 +774,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Carry the issue's goal sections into a converted plan
+- [x] **TASK 9:** Carry the issue's goal sections into a converted plan
   - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Before You Save
   - **READ:** `.bkit/instructions.md`: the lines `pnpm instructions:show --file bkit-build-plan-convert.md` prints (or `grep` the `#### bkit-build-plan-convert` local entries)
   - **UPDATE:** `.bkit/core/prompts/bkit-build-plan-convert.md`: Process step 3 creates `## Narrative`, `## Success Criteria` and `## Out of Scope`, copied word for word from the inputs when they carry them (Q4 A); under Q6 A, it cuts as many words as it adds
@@ -782,7 +790,7 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Rebuild the engine, regenerate the mirrors and the module register, and record the change
+- [x] **TASK 10:** Rebuild the engine, regenerate the mirrors and the module register, and record the change
   - **READ:** `docs/architecture.md`: § File placement
   - **READ:** `docs/knowledge.jsonl`: row `bkit-generate-graph-refresh-reads-index-not-worktree` (why the register is rebuilt from the working tree here)
   - **UPDATE:** `dist/cli.js`: rebuilt with `pnpm build`; the step's own commit carries `dist/`, because a build step runs no `git add`. Each earlier code step's `pnpm bkit:generate` already rebuilt `dist/`, ran `cli:sync` and `instructions:sync` and re-rendered the mirrors, so this task's own additions are the register, the `CHANGELOG.md` entry and the final checks
@@ -801,7 +809,95 @@ Build order: the ledger reason first, then the merge engine, then its snapshot, 
 
 <!-- bkit:task 10 end -->
 
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Restore the security reviewer's remaining OWASP Top 10 vector line
+  - **READ:** `.bkit/authoring.md`: § Which Sections Apply, § All Agent-Read Files, § Before You Save
+  - **READ:** `.bkit/instructions.md`: the lines `pnpm instructions:show --file bkit-build-challenge-2.md` prints (or `grep` the `#### bkit-build-challenge-2` local entries)
+  - **READ:** `docs/plans/202612/logs/1177-build-challenge-judge/build-plan-verify-3-2.md`: § Identified Gaps Log
+  - **UPDATE:** `.bkit/core/prompts/bkit-build-challenge-2.md`: Process step 6 names the vector line "The rest of the OWASP Top 10." again, so the reviewer still checks cryptographic failures, security misconfiguration, insecure design and integrity and logging failures; under Q6 A, it cuts as many words as the line adds, from wording that narrows no vector and drops no field
+  - **UPDATE:** `.bkit/instructions.md`: the `#### bkit-build-challenge-2` local entry for the restored line and for each reworded line, added by hand; then `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` (report only), then `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: the test below, beside `each challenge prompt's Output format task block parses with a Goal mark`
+  - **UPDATE:** `.claude/agents/bkit-build-challenge-2.md`: re-rendered by `pnpm tsx .bkit/core/engine/cli.ts upgrade`, run once
+  - **UPDATE:** `.cursor/agents/bkit-build-challenge-2.md`: re-rendered by the same `upgrade` run
+  - **UPDATE:** `.opencode/agents/bkit-build-challenge-2.md`: re-rendered by the same `upgrade` run
+  - **UPDATE:** `.codex/agents/bkit-build-challenge-2.toml`: re-rendered by the same `upgrade` run
+  - **UPDATE:** `.agents/plugins/bkit/agents/bkit-build-challenge-2.md`: re-rendered by the same `upgrade` run
+  - **DEPENDS ON:** 7
+  - **DONE WHEN:** step 6 of `.bkit/core/prompts/bkit-build-challenge-2.md` names "The rest of the OWASP Top 10.", `pnpm instructions:sync` leaves no diff on a second run, `.bkit/core/engine/tools/instructions.test.ts` and `.bkit/core/engine/tools/instructions-coverage.test.ts` pass, `pnpm bkit:text:ceiling check` passes with `scripts/gate/bkit-text-ceiling.json` unchanged (Q6 A), `node dist/cli.js check` reports no mirror drift, and the test below passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the security challenge prompt still checks the rest of the OWASP Top 10` fails on Process step 6 of `bkit-build-challenge-2.md` naming no "The rest of the OWASP Top 10." vector line
+
+<!-- bkit:task 11 end -->
+
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Round 1 sized small runs only challenge-2; round 2 sized large runs both reviewers, so the in-goal count jumps and `roundTrend` reads `worse` and pauses the run for the owner although no finding regressed
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:536` · **Round:** 1
+  - **DONE WHEN:** `roundTrend` compares only rounds with the same reviewer set: when the first-round `step-done` row's `artifacts` differ from this merge's `--report` paths it returns `unknown` and logs why (or it counts only the reports both rounds share), so a reviewer-set change never routes `pause`, per decision `912-loop-trend-compares-same-scope-rounds`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `round 2 with a reviewer round 1 did not run reads trend unknown` fails on the merge printing `trend: worse` and `route: pause` (fixture: a `workflow-started` build row, a round-1 `step-done` `build-challenge` row with `artifacts: [build-challenge-2.md]` and a one-entry in-goal `challengeFindings` snapshot; the round-2 merge passes `--report` for both build-challenge-1.md and build-challenge-2.md, each with one in-goal HIGH finding at a distinct location).
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** On an unattended run, a fixable HIGH or CRITICAL security finding (say an IDOR) that round 1 built and round 2 still reports trips the new stuck-trend pause, the orchestrator recommends Accept to end the loop, `decisions apply --by=headless` records `Accept (assumed)`, and ship merges the hole unfixed with only a `needs-decision` deferral; before this diff the engine routed every fixable finding to `fix`.
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:218` · **Round:** 1
+  - **DONE WHEN:** the trend-pause rule in the Decision Pause `CHALLENGE` items (`.bkit/core/workflows/bkit-build.md:218`, with the option line at :222) writes `Recommended: B) Fix now` for every task whose block's severity is `CRITICAL` or `HIGH`, leaving `Accept` for those tasks only to an owner's answer. A headless trend pause therefore spends the remaining `bkit.workflows.build.challenge` rounds on them instead of writing `Accept (assumed)`, and the round limit (`CHALLENGE_MAX`) still bounds the loop. The `.bkit/instructions.md` entry matches, `scripts/gate/bkit-text-ceiling.json` is unchanged (the words are cut elsewhere, as Q6 A requires), and the mirrors are re-rendered with no `bkit check` drift. The plan's assumption at `docs/plans/202612/1177-build-challenge-judge-plan.md:257` covers only "stop growing at round 2" and does not weigh this security effect; `docs/security.md` has no rule that allows an always-in-goal security finding to merge on an assumed answer.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `a challenge trend pause recommends Fix now for every CRITICAL or HIGH task` fails on the `CHALLENGE` items block (lines 216-222) giving trend items only "a recommendation per finding", with no rule naming `CRITICAL` or `HIGH`, so the recommendation for an always-in-goal finding is left to the orchestrator's judgement.
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** A MEDIUM security finding marked `unnamed-attacker` (say a missing rate limit or CSRF token on a consumer's login route) merges unfixed, and its exploit scenario, file and line are committed in `docs/deferrals.jsonl` and in the build summary, so anyone reading the repo is told where the unfixed hole is. — accepted by owner
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:238` · **Round:** 1
+  - **DONE WHEN:** the owner has decided, in a `docs/decisions.jsonl` row, how a MEDIUM security finding whose attacker the plan does not name is handled once its details are committed: (a) it raises a Decision Pause instead of a silent `out-of-goal` row, (b) it counts as in goal and is built, or (c) the risk is accepted as written and `docs/security.md` § Public repo content (line 247, "Details of an exploitable, unfixed vulnerability in a published version" go to a private advisory, never a commit) says which deferral rows are exempt. No agent can settle it: `findingGoal` (`challenge.ts:238-240`) and `challengeDeferrals` (`challenge.ts:561`, whose description carries the title, location and done-when) implement Success Criteria 4 of the plan (`docs/plans/202612/1177-build-challenge-judge-plan.md:59`), which the issue's owner wrote, and any fix reverses or narrows it.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `a MEDIUM unnamed-attacker finding never merges deferred with route none and no owner decision` fails on `bkit challenge merge` writing an `out-of-goal` row with the finding's title and location to `docs/deferrals.jsonl` and printing `route: none` when it is the round's only finding.
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** The security reviewer no longer lists missing schema validation, so a consumer endpoint that accepts an unvalidated request body (mass assignment, an unchecked enum or id reaching a query) ships without a finding, because the reviewer works through the listed vectors.
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-challenge-2.md:71` · **Round:** 1
+  - **DONE WHEN:** step 6's Input validation line in `.bkit/core/prompts/bkit-build-challenge-2.md` names missing schema validation again, its copy in `.bkit/instructions.md` (line 11512) matches. Two more cuts in the same file are restored under this task, unless the fix log judges one unchanged in meaning and says so (manager, 2026-12-07): (a) the Findings Log placeholder says "a Bash heredoc `>>`" again where it now says "append with Bash `echo >>`"; (b) the `class: mechanical` line's hardcoded-secret example says "to move into an env var" again, and `.bkit/core/.bkit/authoring.md:149`, which quotes that line word for word, matches it. The words for all three come from `.bkit/core/prompts/bkit-build-challenge-2.md` itself, the prompts word total in `scripts/gate/bkit-text-ceiling.json` is unchanged (the words are cut from wording that drops no vector, as Q6 A requires), `pnpm bkit:text:ceiling check` and `instructions-coverage.test.ts` pass, and the mirrors are re-rendered with no `bkit check` drift. `docs/security.md` § Input validation (line 59) makes validating every input before use the project's rule, which the reviewer's list no longer asks about.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the security challenge prompt still checks missing schema validation` fails on step 6's Input validation line (line 71) naming no "missing schema validation".
+
+<!-- bkit:task 15 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** A reviewer quotes the goal token in a finding's TEST FIRST or DONE WHEN text, and `challenge merge` either refuses the whole report (exit 22) or lets the prose override the meta line's goal mark, so a MEDIUM in-goal finding is deferred instead of built
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:115` · **Round:** 2
+  - **DONE WHEN:** `parseFindings` reads the severity, class, fixable, location, round and goal fields only from the block's meta line (the line after the TASK title), so a field token quoted anywhere in the DONE WHEN or TEST FIRST text never sets or overrides a field and never triggers the "other than in|out|unnamed-attacker" refusal. Today `metaFields` scans every line of `block.text` (markers, DONE WHEN and TEST FIRST included, per `plan-blocks.ts:98`) and the last hit wins, and the diff adds `Goal` to `META` at `challenge.ts:112`. Round 1 of this run shows the trigger is an honest one: its TASK 2 TEST FIRST (commit f58f93c33, line 28) quoted the bold Goal token twice in backticks. Parsed by this diff's code, that block yields a goal value of "in" with a trailing backtick and ")." attached, and the merge refuses the report.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `a goal token quoted in backticks in a finding's TEST FIRST text does not refuse the report` fails on the merge exiting 22 with "other than in|out|unnamed-attacker" (fixture: one MEDIUM `finding()` with `goal: "in"` and a `tests` entry ending in the bold Goal token followed by out, wrapped in backticks; expect exit 0 and one appended task)
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `a goal token in a finding's TEST FIRST prose does not override the meta line's mark` fails on the finding being written as an out-of-goal deferral row instead of an appended plan task (fixture: one MEDIUM `finding()` with `goal: "in"` and a `tests` entry containing the bold Goal token followed by out, with no backticks; expect one appended task and no out-of-goal deferral row)
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** A build-challenge out-of-goal deferral gets a routine same-key update from plan-update, plan-apply-review or a utility deferral update, and `ledgers triage` at ship then judges it, writes an `unjustified` row and sends the out-of-goal finding back as unfinished work
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2988` · **Round:** 2
+  - **DONE WHEN:** the out-of-goal exemption in `triageDeferrals` keys on something every same-key update carries, such as the challenge key shape built by `outOfGoalDeferralKey` (or the writer of the key's first row), not on `by.step` of the latest row. Per `.bkit/jsonl.md` § Who Wrote It, `by` names the writer of each row, and `featureDeferrals` keeps only the latest row per key, so today the exemption holds only until another step appends a non-closing row for that key. `docs/deferrals.jsonl` already has 8 non-closing same-key updates by a different step, 3 of them on build-challenge rows (the `1102-`, `1006-` and `1052-` challenge-low keys, later written by `utility:bkit-utility-update-deferrals`, `plan-apply-review` and `plan-update`). After the fix, a challenge out-of-goal row stays Exempt after such an update, and a hand-written out-of-goal row under another key is still judged (plan Q2 A).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `triage keeps an out-of-goal row exempt after a same-key update by another step` fails on the row landing in the `Lazy` bucket and an `unjustified` row being appended (fixture: `triageRepo` with `deferral({ key: "701-challenge-out-of-goal-challenge", reason: "out-of-goal", by: { workflow: "build", step: "build-challenge" } })`, then the same key with `ts: 1793000000002`, `by: { workflow: "utility", step: "bkit-utility-update-deferrals" }` and a new `remediation`, all four tests holding; expect the bucket `Exempt`, no test results and `written` 0)
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 5 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

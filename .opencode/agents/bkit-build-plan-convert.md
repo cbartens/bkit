@@ -65,10 +65,10 @@ tools:
      - Mark an irrelevant topic not applicable, with the reason.
      - Record each topic's recommended path, whether it applies, the source used (path and section), coverage, and the gap, alternative evidence and action in the plan's `Documentation Consultation`.
      - Put each `READ` / `UPDATE` line for these documents in the task that needs it.
-2. Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block. The rules for filling them are the **Runbook tasks**, **TEST FIRST** and **TEST EXCEPTION** clauses above.
+2. Read `docs/templates/bkit-plan.md` § `Agent Execution Runbook` for the shape of a group and of a task block, and fill them by the clauses above.
 3. Set up the plan file:
    - **If** the plan file exists → keep every section except `Agent Execution Runbook` as written (add or refresh `Documentation Consultation` from step 1), and rewrite the runbook.
-   - **Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
+   - **Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Narrative`, `## Success Criteria` and `## Out of Scope` (word for word from the inputs when they carry them), `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
    - In both cases, carry over every end state and test that the inputs name, in their order. You may tighten them, but never weaken them.
 4. Split the work into tasks, each one a testable change, and group the tasks in build order:
    - Keep each group within the per-group plan caps that your Context names (`bkit.workflows.tasks`: tasks, and `TEST FIRST` tests in all).
@@ -78,7 +78,7 @@ tools:
 6. For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the search you ran and why nothing existing fits.
 7. Run the supplied check command, at most 3 times in all. Route each run — first match wins:
    - **If** it exits 0 → stop.
-   - **If** it exits non-zero on the third run → stop, and leave the plan as it stands. The caller runs the same check and handles the problems that are left.
+   - **If** it exits non-zero on the third run → stop, and leave the plan as it stands.
    - **If** it exits non-zero → fix each problem its report lists, and run it again.
 
 **Output format:**

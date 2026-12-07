@@ -3,6 +3,9 @@ import {
   mergeFindings,
   normalizeLocation,
   lowDeferralKey,
+  outOfGoalDeferralKey,
+  findingGoal,
+  snapshotFindings,
   type Finding,
 } from "./challenge.js";
 import type { PlanTaskBlock } from "./plan-blocks.js";
@@ -100,21 +103,10 @@ export function challengeResolution(
       concerns: [],
     };
   }
-  let findings: Pick<Finding, "severity" | "location" | "title">[];
+  let findings: Array<Pick<Finding, "severity" | "location" | "title"> & { goal: "in" | "out" }>;
   if (row.challengeFindings !== undefined) {
-    const snapshot = row.challengeFindings;
-    if (
-      !Array.isArray(snapshot) ||
-      !snapshot.every(
-        (f): f is Pick<Finding, "severity" | "location" | "title"> =>
-          f !== null &&
-          typeof f === "object" &&
-          ["CRITICAL", "HIGH", "MEDIUM", "LOW"].includes(String(f.severity)) &&
-          typeof f.location === "string" &&
-          typeof f.title === "string",
-      )
-    )
-      return undefined;
+    const snapshot = snapshotFindings(row.challengeFindings);
+    if (snapshot === undefined) return undefined;
     findings = snapshot;
   } else {
     const reports = paths.map((p) => input.read(p));
@@ -123,7 +115,7 @@ export function challengeResolution(
       findings = mergeFindings(
         reports.map((t, i) => parseFindings(t!, paths[i]!, input.root ?? process.cwd())),
         new Set(),
-      ).findings;
+      ).findings.map((f) => ({ ...f, goal: findingGoal(f) }));
     } catch (error) {
       return {
         resolved: [],
@@ -156,17 +148,25 @@ export function challengeResolution(
           ),
       ),
     );
-    const closed =
-      f.severity === "LOW" &&
+    const outOfGoal = f.severity !== "LOW" && f.goal === "out";
+    const deferralKey =
+      f.severity === "LOW"
+        ? lowDeferralKey(input.fid, f.location)
+        : outOfGoal
+          ? outOfGoalDeferralKey(input.fid, f.location)
+          : undefined;
+    const rowFor = (status: string) =>
+      deferralKey !== undefined &&
       input.deferrals.some(
         (d) =>
-          d.status === "CLOSED" &&
-          d.key === lowDeferralKey(input.fid, f.location) &&
+          d.status === status &&
+          d.key === deferralKey &&
           typeof d.source === "string" &&
           normalizeLocation(d.source, input.root ?? process.cwd()) === f.location,
       );
     if (accepted) result.concerns.push(`${label}, accepted limitation`);
-    else if (closed) result.resolved.push(`${label}, resolved by closed deferral`);
+    else if (rowFor("CLOSED")) result.resolved.push(`${label}, resolved by closed deferral`);
+    else if (outOfGoal && rowFor("OPEN")) result.concerns.push(`${label}, out of goal — deferred`);
     else if (matches.length === 1 && taskVerified(input, matches[0]!, index))
       result.resolved.push(
         `${label}, resolved by build-plan-verify (group ${matches[0]!.group}, task ${matches[0]!.task})`,

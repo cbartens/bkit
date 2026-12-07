@@ -2448,6 +2448,12 @@ export function triageDeferrals(root, fid, planPath) {
             out.push({ key, bucket: "Exempt", tests: [], written: false });
             continue;
         }
+        if (row["reason"] === "out-of-goal" &&
+            typeof row["key"] === "string" &&
+            [fid, issue].some((id) => id !== "" && String(row["key"]).startsWith(`${id}-challenge-out-of-goal-`.toLowerCase()))) {
+            out.push({ key, bucket: "Exempt", tests: [], written: false });
+            continue;
+        }
         const paths = namedPaths(row);
         const verdicts = {
             // Test 1 reads "not a new architecture": an `own-cycle` row declares itself plan-sized.
