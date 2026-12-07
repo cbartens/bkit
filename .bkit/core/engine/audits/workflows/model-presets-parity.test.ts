@@ -4,6 +4,8 @@
 // § Models is the only table parsed at install. § Model Presets (the OpenRouter options and
 // their copy-paste override block) and the § Orchestrators session-model table each restate
 // pins by hand; these tests check they name what § Models and the Option 2 override block emit.
+// An orchestrator OpenAI cell may also name a model the providers.md LiveBench board lists, and
+// each subscription-host column names one model for every orchestrator row.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -87,14 +89,33 @@ const knownOpenrouterIds = new Set([...openrouter.values(), ...option2.values()]
 
 const [orchestratorTable] = tables(section(PROMPTS, "### Orchestrators (slash commands)"));
 
-/** Orchestrator rows whose OpenAI cell names a model the § Models OpenAI column never pins. */
-function strayOrchestratorOpenaiCells(): string[][] {
+const PROVIDERS = fs.readFileSync(path.join(getBkitDocsRoot(), "providers.md"), "utf-8");
+const liveBenchHeading =
+  PROVIDERS.split("\n").find((l) => l.startsWith("### LiveBench 2.0 board")) ?? "";
+/** Model ids in the providers.md LiveBench 2.0 board's first column. */
+const liveBenchModels = new Set(
+  (tables(section(PROVIDERS, liveBenchHeading))[0] ?? []).slice(1).map((r) => bareSlug(r[0])),
+);
+
+/** Columns where every orchestrator row names the same model: the subscription hosts. */
+const SUBSCRIPTION_COLUMNS = ["Anthropic", "OpenAI", "Google", "Cursor"];
+
+/** Orchestrator rows whose OpenAI cell names a model neither § Models pins nor the board lists. */
+function unknownOrchestratorOpenaiCells(): string[][] {
   const col = orchestratorTable[0].indexOf("OpenAI");
   const pinned = new Set(parseModelLookupForColumn(PROMPTS_MD, "OpenAI").values());
   return orchestratorTable
     .slice(1)
-    .map((r) => [r[0], r[col].replace(/`/g, "")])
-    .filter(([, model]) => !pinned.has(model));
+    .map((r) => [r[0], bareSlug(r[col])])
+    .filter(([, model]) => !pinned.has(model) && !liveBenchModels.has(model));
+}
+
+/** Subscription columns that name more than one model across the orchestrator rows. */
+function mixedSubscriptionColumns(): string[] {
+  return SUBSCRIPTION_COLUMNS.filter((name) => {
+    const col = orchestratorTable[0].indexOf(name);
+    return new Set(orchestratorTable.slice(1).map((r) => r[col])).size !== 1;
+  });
 }
 
 describe("§ Model Presets", () => {
@@ -138,8 +159,16 @@ describe("§ Model Presets", () => {
 });
 
 describe("§ Orchestrators session-model table", () => {
-  it("OpenAI cells only name models the § Models OpenAI column pins", () => {
+  it("OpenAI cells name a model § Models pins or the providers.md LiveBench board lists", () => {
     expect(orchestratorTable[0].indexOf("OpenAI")).toBeGreaterThan(0);
-    expect(strayOrchestratorOpenaiCells()).toEqual([]);
+    expect(liveBenchModels.size).toBeGreaterThan(0);
+    expect(unknownOrchestratorOpenaiCells()).toEqual([]);
+  });
+
+  it("each subscription column names one model for every orchestrator row", () => {
+    for (const name of SUBSCRIPTION_COLUMNS) {
+      expect(orchestratorTable[0]).toContain(name);
+    }
+    expect(mixedSubscriptionColumns()).toEqual([]);
   });
 });

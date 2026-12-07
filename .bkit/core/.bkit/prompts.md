@@ -243,7 +243,7 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 > **Verified against live provider APIs** (`providers.md` § Per-provider live model lookup). Last verification: 2026-11-29 (Google / Antigravity — `agy models`, models.dev `google` / `opencode` / `opencode-go`, OpenRouter `/api/v1/models` + `/endpoints` for Gemini 4); 2026-10-28 (all four OpenCode columns — existence via OpenRouter `/api/v1/models`, Ollama `/v1/models` and models.dev; tool-call smoke refused: the OpenRouter key is past its monthly limit, no Ollama or OpenCode key); 2026-10-09 (Claude; haiku cells of every column — existence only, no tool-call smoke: Ollama needs a paid plan, Zen balance zero, no Go subscription, no OpenAI key); 2026-10-06 (Cursor); 2026-07-25 (remaining columns).
 >
 > - **Claude** (`/v1/models`) — pins `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-5-5`. Opus 5, Sonnet 5 and Haiku 4.5 remain listed; not pinned.
-> - **Cursor** (`/v0/models`) — the defaults come from the first-party pool only: `cursor-grok-4.5-high` (depth / synthesizers / parallel diversity) + `composer-2.5` (volume / build+ship orchestrators). The catalog has no `cursor-grok-4.7` and no Opus 5.5 / Sonnet 5.5 IDs. API-pool IDs that are present but not pinned: `claude-opus-5-thinking-high`, `claude-sonnet-5-thinking-high`/`-xhigh`, `gpt-5.6-*`, `claude-fable-5-thinking-high`/`-xhigh`. Opt in through § Model Overrides.
+> - **Cursor** (`/v0/models`) — the defaults come from the first-party pool only: `cursor-grok-4.5-high` (depth / synthesizers / parallel diversity / every orchestrator) + `composer-2.5` (volume). The catalog has no `cursor-grok-4.7` and no Opus 5.5 / Sonnet 5.5 IDs. API-pool IDs that are present but not pinned: `claude-opus-5-thinking-high`, `claude-sonnet-5-thinking-high`/`-xhigh`, `gpt-5.6-*`, `claude-fable-5-thinking-high`/`-xhigh`. Opt in through § Model Overrides.
 > - **Google** (`agy models` + models.dev) — Antigravity pins `gemini-4-neon` on the 12 judges and `gemini-4-carbon` on the 28 builders (§ Models `Google` column).
 >
 > **OpenAI-compatible providers curated** (tool-call smoke = a `tools:` chat / completions round-trip per pin that confirms `tool_calls`, because `/models` existence != tool-calls; the 2026-10-28 pins are existence-only):
@@ -258,26 +258,28 @@ Canonical per-agent metadata, and the single source of truth for each agent's mo
 
 ### Orchestrators (slash commands)
 
-The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they dispatch subagents and synthesize the results. They are not subagents (no `effort:` / `maxTurns:` frontmatter), and they run on the session model. Pin the session model to the table below when you invoke one.
+The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they dispatch subagents and synthesize the results. They are not subagents (no `effort:` / `maxTurns:` frontmatter), and they run on the session model and effort. The manager (a bkit-manage run, which starts the `/bkit-*` sessions and watches them) runs the same way. Launch the session on the row's model and effort before the first prompt.
 
 <!-- prettier-ignore -->
-| Orchestrator | Anthropic | OpenAI | Google | Cursor | OpenRouter | Ollama | OpenCode Zen | OpenCode Go | Role |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/design` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
-| `/plan` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
-| `/build` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-carbon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Subagents own the heavy reasoning (`bkit-build-challenge-1`/`-2`, `bkit-build-plan-verify` are `high` effort). |
-| `/debug` | `claude-opus-5-5` | `gpt-6-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Picks remediation path under uncertainty; Standard / Pivot / Final escalation. |
-| `/ship` | `claude-sonnet-5-5` | `gpt-6.1-sol` | `gemini-4-carbon` | `composer-2.5` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | Mostly mechanical: merge + archive + parallel docs / summary. |
+| Orchestrator | Anthropic | OpenAI | Google | Cursor | OpenRouter | Ollama | OpenCode Zen | OpenCode Go | Effort | Role |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/design` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
+| `/plan` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
+| `/build` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Routes verify gaps, challenge findings and Failure Path branches. |
+| `/debug` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Picks remediation path under uncertainty; Standard / Pivot / Final escalation. |
+| `/ship` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merge + archive + parallel docs / summary. Routes the conflict-resolve and deferred-sweep verdicts before the merge. |
+| Manager | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | Starts the `/bkit-*` sessions, watches them and answers their routine pauses. |
 
-**Rule:** Opus where the orchestrator resolves ambiguity, and Sonnet for a defined sequence.
+**Rule:** Every orchestrator runs on its host's top model, the one closest to `claude-opus-5-5` that the host offers: the five workflow orchestrators at `medium`, and the manager at `high`.
 
-- **If** a Sonnet orchestrator skips Failure Path branches or mis-routes verify gaps → escalate to Opus.
+- Each subscription column (`Anthropic`, `OpenAI`, `Google`, `Cursor`) names one model for every row.
+- The OpenCode columns keep the § Models overflow pin, because OpenCode is the metered tier that carries the work once the subscriptions run out.
+- Fable never runs an orchestrator or the manager (§ Effort → Claude model mapping).
+- Cursor sets effort in the model-ID suffix and offers only `-high` on `cursor-grok-4.5-high`, so the manager and the workflow orchestrators share that ID.
 
-**Reasoning depth — default `medium`** for all orchestrators. Orchestration is procedural (verdict extraction, worst-of-N, gate verification, failure-path branching), not deep reasoning. Higher Sonnet thinking worsens inlining drift ("I could just do this myself"), so the drift escalation is `sonnet/medium → opus/medium`, never `sonnet/medium → sonnet/high`. Reserve `high` for one-off debugging of steps that mis-extract verdicts or malform `status.jsonl`.
+**Reasoning depth — `medium` for the five workflow orchestrators.** Orchestration is procedural (verdict extraction, worst-of-N, gate verification, failure-path branching), not deep reasoning, and every subagent carries its own effort. Reserve `high` on a workflow orchestrator for one-off debugging of steps that mis-extract verdicts or malform `status.jsonl`.
 
-**Inlining-drift risk.** Sonnet is more prone than Opus to inlining subagent work when the work is tractable (review / scope-check). `rules.md` § Orchestrators and the per-command CAUTION box mitigate it.
-
-- **If** drift is observed → bump the command to Opus, not to higher Sonnet reasoning.
+**Inlining-drift risk.** An orchestrator can inline subagent work when the work looks tractable (review / scope-check). `.agents/rules.md` § Orchestrator Rules (**Subagent work**) and the per-command CAUTION box guard against it.
 
 Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the launched agent runs the orchestrator model from the table.
 
@@ -286,7 +288,8 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Model per phase | Launch on the `Anthropic` cell above before the first prompt: `claude --model claude-opus-5-5` → `/bkit-design`, `/bkit-plan`, `/bkit-debug`; `claude --model claude-sonnet-5-5` → `/bkit-build`, `/bkit-ship`. Mid-session `/model` re-reads the whole conversation uncached (cache is per model). |
+| Workflow model | Launch on the `Anthropic` cell above before the first prompt: `claude --model claude-opus-5-5` → `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. Mid-session `/model` re-reads the whole conversation uncached (cache is per model). |
+| Manager | `claude --model claude-opus-5-5 --effort high`. |
 | Fable, by hand | `claude --model claude-fable-5-1` (2.5x `claude-opus-5-5`), outside any `/bkit-*` run: (1) refine a fuzzy idea into a brief before `/bkit-design` → start `/bkit-design` in a fresh `claude-opus-5-5` session; (2) `/bkit-debug` stuck on a bug → work it from `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`, `/effort xhigh`. No orchestrator or agent pins Fable. |
 | Effort `medium` | Claude default for `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` — set nothing. Top-level `effortLevel` in `~/.claude/settings.json` does not apply to these models; a level `/effort` saves lands in `~/.claude/settings.json` `modelSettings.<model>.effortLevel` and does. bkit ships no `effortLevel`. |
 | One session | `claude --effort <level>` at launch, or `/effort <level>` in-session. |
@@ -300,15 +303,17 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Model per phase | Launch on the `OpenAI` cell above before the first prompt: `codex -m gpt-6-astra -c model_reasoning_effort=medium` → `$bkit-design`, `$bkit-plan`, `$bkit-debug`; `codex -m gpt-6.1-sol -c model_reasoning_effort=medium` → `$bkit-build`, `$bkit-ship`. The `-c` flag sets the effort, because `.codex/config.toml` sets none. |
+| Workflow model | Launch on the `OpenAI` cell above before the first prompt: `codex -m gpt-6.2-astra -c model_reasoning_effort=medium` → `$bkit-design`, `$bkit-plan`, `$bkit-build`, `$bkit-debug`, `$bkit-ship`. The `-c` flag sets the effort, because `.codex/config.toml` sets none. |
+| Manager | `codex -m gpt-6.2-astra -c model_reasoning_effort=high`. |
 
 **Antigravity session setup:** the orchestrator runs on the session model and effort, and workflow skills read each subagent's `.agents/plugins/bkit/agents/*.md` `model:` and `effort:` pins to route subagents.
 
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Model per phase (CLI) | Launch on the `Google` cell above before the first prompt: `agy --model gemini-4-neon-medium` → `bkit-design`, `bkit-plan`, `bkit-debug`; `agy --model gemini-4-carbon-medium` → `bkit-build`, `bkit-ship`. |
-| Model per phase (App 2.0) | Select the phase's `Google` model (`gemini-4-neon` or `gemini-4-carbon`) at `medium` thinking in the Antigravity App 2.0 chat model selector before starting the workflow skill. |
+| Workflow model (CLI) | Launch on the `Google` cell above before the first prompt: `agy --model gemini-4-neon-medium` → `bkit-design`, `bkit-plan`, `bkit-build`, `bkit-debug`, `bkit-ship`. |
+| Workflow model (App 2.0) | Select `gemini-4-neon` at `medium` thinking in the Antigravity App 2.0 chat model selector before starting the workflow skill. |
+| Manager | CLI: `agy --model gemini-4-neon-high`. App 2.0: `gemini-4-neon` at `high` thinking. |
 | Subagent delegation | Matching pins spawn through `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Cross-model or cross-effort pins spawn through `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`). Never pass `Model: "pro"` to `invoke_subagent`, because `"pro"` resolves to `gemini-4-hydrogen` and downgrades `gemini-4-carbon` and `gemini-4-neon`. |
 
 ## Design Phase
@@ -661,7 +666,7 @@ OpenRouter IDs: `gpt-6.1-sol` = `openai/gpt-6.1-sol`, `deepseek-v4.1-flash-1017`
 | bkit-build-plan-current | openrouter | openai/gpt-6.1-sol |
 | bkit-debug-failure-soak | openrouter | openai/gpt-6.1-sol |
 
-**Cursor — first-party pins only.** `cursor-grok-4.5-high` carries depth, synthesizers and the parallel slots; `composer-2.5` carries volume, the build and ship pipelines. `/v0/models` has no Opus 5.5 ID: `claude-opus-5-thinking-high` is the API-pool equivalent for `claude-opus-5-5` rows and `claude-sonnet-5-thinking-high` for `claude-sonnet-5-5`, both opt-in through § Model Overrides. Orchestrators take the session model, not a table row.
+**Cursor — first-party pins only.** `cursor-grok-4.5-high` carries depth, synthesizers and the parallel slots; `composer-2.5` carries volume. `/v0/models` has no Opus 5.5 ID: `claude-opus-5-thinking-high` is the API-pool equivalent for `claude-opus-5-5` rows and `claude-sonnet-5-thinking-high` for `claude-sonnet-5-5`, both opt-in through § Model Overrides. Orchestrators take the session model (§ Orchestrators), not a table row.
 
 <!-- bkit:end -->
 

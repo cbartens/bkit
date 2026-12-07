@@ -196,14 +196,14 @@ The pinned selections are canonical in `prompts.md` (§ Models `Cursor` column a
 
 Tier guidance:
 
-- **`composer-2.5`** ($) — default. Fast and cheap: build executors, utilities, and the `/build` and `/ship` orchestrators. First-party pool.
-- **`cursor-grok-4.5-high`** ($$) — default. Depth slots, synthesizers and parallel diversity (the design / plan / debug orchestrators and the former Opus-tier agents). First-party pool (Cursor and SpaceXAI), with Coding Agent Index parity with GPT-5.5 at a lower per-task cost. A `-fast` variant exists.
+- **`composer-2.5`** ($) — default. Fast and cheap: build executors and utilities. First-party pool.
+- **`cursor-grok-4.5-high`** ($$) — default. Depth slots, synthesizers and parallel diversity (every orchestrator, the manager, and the agents that run `claude-opus-5-5` on Claude). First-party pool (Cursor and SpaceXAI), with Coding Agent Index parity with GPT-5.5 at a lower per-task cost. A `-fast` variant exists.
 - **`claude-opus-5-thinking-high`** ($$$) — override only. Deep review, audit and synthesis while API credits remain. `/v0/models` has Opus 5, not Opus 5.5 (`claude-opus-5-5` is the Claude pin). A `-fast` variant exists. It is on the API pool and burns credits, so pin it via § Model Overrides, never as a shipped default.
 - **`claude-sonnet-5-thinking-high`/`-xhigh`** ($$$) — override only. Sonnet 5 on the API pool. Not a shipped default. No Sonnet 5.5 ID exists.
 - **`gpt-5.*`** ($$$) — override only. An API-pool diversity hedge (`gpt-5.6-sol-high`, …). Not pinned.
 - **`claude-fable-5-thinking-high`/`-xhigh`** ($$$$) — override only. Fable 5. Available, but not adopted as a default (see `prompts.md` § Effort → Claude model mapping). `/v0/models` has no Fable 5.1 ID.
 
-Cloud Agents API: `curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"`, with an agent-specific API key, because general keys can return HTTP 500 on `POST /v0/agents`. Verify before install, because Cursor models churn. The latest probe is in § Per-provider live model lookup. The build / ship orchestrators use `composer-2.5`.
+Cloud Agents API: `curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"`, with an agent-specific API key, because general keys can return HTTP 500 on `POST /v0/agents`. Verify before install, because Cursor models churn. The latest probe is in § Per-provider live model lookup.
 
 > [!NOTE]
 > **Native-default Cursor pins.** The defaults are first-party only (`cursor-grok-4.5-high` / `composer-2.5`), so the harness still runs with zero API credits. API-pool IDs remain in the live `/v0/models` catalog for manual override. One gap remains: the IDE subagent-runner != the Cloud Agents API, and per-subagent dispatch via `Task` has not been smoke-tested in practice. Confirm one dispatch per model ID before full validation.
@@ -218,7 +218,7 @@ The per-subagent model assignment lives in `.bkit/prompts.md`, with the per-agen
 
 ### Per-workflow (orchestrator) model
 
-The orchestrator model for each workflow, on every provider, is canonical in `prompts.md` § Orchestrators, and is not repeated here. Orchestrators run on the session model, because command files have no frontmatter. On Claude, set it with `/model` before invoking the workflow. On Cursor, set it at workflow launch (Cloud Agent config / GH Action). Subagent `model:` pins are independent, so Opus-tier subagents stay pinned whatever the orchestrator runs on. Reasoning depth (default `medium`) and inlining-drift escalation are in `prompts.md` § Orchestrators.
+The model and effort of each orchestrator and of the manager, per provider, and the launch command per host are canonical in `prompts.md` § Orchestrators, and are not repeated here. Orchestrators run on the session model, because command files have no frontmatter, so set it at launch. On Cursor, set it at workflow launch (Cloud Agent config / GH Action). Subagent `model:` pins are independent, so each subagent keeps its own pin whatever the orchestrator runs on. Reasoning depth and the inlining-drift guard are in `prompts.md` § Orchestrators.
 
 ### Cursor model label IDs
 
@@ -718,7 +718,7 @@ Installed provider catalog changes. Look up model IDs before pinning in `.openco
 | Provider | Command | Notes |
 | --- | --- | --- |
 | Claude (Anthropic) | `curl https://api.anthropic.com/v1/models -H "x-api-key: $BKIT_ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01"` | Canonical `Claude` column source. No key in-shell → cross-check via the OpenRouter `anthropic/*` mirror. |
-| Cursor | `curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"` | `Cursor` column source. Catalog churns. Probed 2026-10-28: `composer-2.5`, `cursor-grok-4.5-high` (+`-fast`), `claude-opus-5-thinking-high` (+`-fast`), `claude-fable-5-thinking-high`/`-xhigh`, `claude-sonnet-5-thinking-high`/`-xhigh`, `gpt-5.6-sol-high`/`-xhigh` (+`-fast`), `gpt-5.6-luna-high`, `gemini-3.7-flash-high`. Still no Grok 4.6 or 4.7, and no Opus 5.5 / Sonnet 5.5. Cursor's first-party pins are therefore unmeasured on 2.0 and stay as inherited. |
+| Cursor | `curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"` | `Cursor` column source. Catalog churns. Probed 2026-12-07: `composer-2.5`, `cursor-grok-4.5-high` (+`-fast`), `claude-opus-5-thinking-high` (+`-fast`), `claude-fable-5-thinking-high`/`-xhigh`, `claude-sonnet-5-thinking-high`/`-xhigh`, `gpt-5.6-sol-high`/`-xhigh` (+`-fast`), `gpt-5.6-luna-high`. Still no Grok 4.6 or 4.7, and no Opus 5.5 / Sonnet 5.5. Cursor's first-party pins are therefore unmeasured on 2.0 and stay as inherited. |
 | OpenRouter | `curl https://openrouter.ai/api/v1/models` | Public, no key. Aggregator; `vendor/model` slugs (`:free` variants exist). Filter for tool-calling + coding models before pinning. |
 | Ollama | `curl https://ollama.com/v1/models -H "Authorization: Bearer $BKIT_OLLAMA_API_KEY"` | Hosted Ollama; cloud-tagged models (e.g. `qwen3.5:397b`, `kimi-k3`). |
 | OpenCode Zen / Go (OpenCode-native gateways) | `curl https://models.dev/api.json` — read providers `.opencode` (Zen) and `.["opencode-go"]` (Go) `.models` | models.dev is the source of truth, not `/zen/v1/models`. The REST catalog `curl https://opencode.ai/zen/v1/models` returns only the Zen catalog and cannot see Go-only models (`minimax-m3`, `qwen3.7-plus`/`qwen3.7-max`, …), so it must not be used to curate the Go column. Two distinct providers: `opencode` (name "OpenCode Zen", api `https://opencode.ai/zen/v1`) and `opencode-go` (name "OpenCode Go", api `https://opencode.ai/zen/**go**/v1` — nested under `/zen/`). Both auth via `BKIT_OPENCODE_API_KEY`. Tool-call smoke: `POST <api>/chat/completions` with a `tools:` payload (bare model id, e.g. `minimax-m3`). |
@@ -832,7 +832,7 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 | `claude-fable-5.1` | **74.2** | 89.7 | 84.0 | $1445.29 | — | — (Claude) |
 | `claude-opus-5.5` | **72.8** | 87.1 | 83.4 | $1510.52 | — | **opus bar** |
 | `gemini-4-carbon` | **71.8** | 91.0 | 83.3 | $162.99 | 5 | google · or · zen |
-| `gpt-6.2-astra` | **70.8** | 91.9 | 84.9 | $306.42 | — | — |
+| `gpt-6.2-astra` | **70.8** | 91.9 | 84.9 | $306.42 | 6 | or · zen |
 | `gpt-6.1-sol` | **64.7** | 82.1 | 81.2 | $115.59 | 8 | or · zen |
 | `gpt-6.2-sol` | **63.6** | 83.7 | 80.3 | $73.33 | — | — |
 | `claude-sonnet-5.5` | **62.5** | 77.2 | 76.8 | $1257.99 | — | **sonnet bar** |
@@ -858,7 +858,7 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 | `gemini-3.8-flash` | **16.5** | 73.3 | 57.3 | $102.75 | 7 | or · zen |
 | `qwen3.8-27b` | **15.9** | 69.3 | 54.1 | $139.86 | — | or |
 
-**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and is pinned on Google builders alongside `gemini-4-neon` (82.6) on Google judges. `gpt-6-astra` (74.7) bills ~8x sol per task ($911.16) and stays on the `OpenAI`/Codex judges. The Claude rows bill more still.
+**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and is pinned on Google builders alongside `gemini-4-neon` (82.6) on Google judges. `gpt-6-astra` (74.7) bills ~8x sol per task ($911.16) and stays on the `OpenAI`/Codex judges. The OpenAI orchestrators and the manager run `gpt-6.2-astra` (70.8, $306.42/task; `prompts.md` § Orchestrators), while the OpenAI judge subagents keep `gpt-6-astra`. The Claude rows bill more still.
 
 **One release is a weak signal.** `kimi-k3` read 42.8 on `20261014` and 26.4 on `20261025` for the same category, so a re-pin takes a second release as corroboration unless the gap exceeds the bar's margin. `$` is LiveBench's own direct-vendor basis. A gateway pin is billed at the gateway's price (Zen `deepseek-v4.1-flash` $0.30/$1.20, Go $0.15/$0.60, `gemini-4-argon` $2/$10 on both gateways).
 
@@ -923,7 +923,7 @@ The current cloud OpenAI-compatible pins are existence-validated only (`prompts.
 
 `Provider` = host / install key (`cursor`, `openrouter`, `ollama`, …). Install merges overrides over defaults (the override wins). Claude reads frontmatter, and is not overridable via the table yet.
 
-**Cursor API-credit restore:** when you have third-party / additional API credits and want Claude Opus on Cursor workflows, use the paste block in `prompts.md` § Model Overrides (Claude-opus-tier → `claude-opus-5-thinking-high`). That is the only way to put a Claude opus-tier model on Cursor (the first-party pins are unmeasured on 2.0, so the gap is not quantified). Sonnet-tier agents stay on the shipped Composer / Grok (correct under per-tier targeting, not a shortfall) unless you opt into `gpt-5.6-sol-high`. The orchestrators `/design` `/plan` `/debug` use the session model (set at launch), not the override table.
+**Cursor API-credit restore:** when you have third-party / additional API credits and want Claude Opus on Cursor workflows, use the paste block in `prompts.md` § Model Overrides (Claude-opus-tier → `claude-opus-5-thinking-high`). That is the only way to put a Claude opus-tier model on Cursor (the first-party pins are unmeasured on 2.0, so the gap is not quantified). Sonnet-tier agents stay on the shipped Composer / Grok (correct under per-tier targeting, not a shortfall) unless you opt into `gpt-5.6-sol-high`. Every orchestrator uses the session model (set at launch), not the override table.
 
 ---
 
