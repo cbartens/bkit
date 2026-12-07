@@ -39,7 +39,7 @@ import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
 import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
-import { detectEmbeddedGuideTemplateChanged, formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
+import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
 import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
@@ -543,18 +543,13 @@ export async function runUpgradeCommand(upgradeFlags) {
         cwd: process.cwd(),
         tokens,
     });
-    // Refresh the consumer's `.bkit/templates/` copies and name what changed, plus any
-    // change to the embedded tracker guide template in `.bkit/trackers.md` before
-    // `renderManagedOutputs` replaces that managed doc below. The copies carry no hash,
-    // so nothing here feeds `.bkit/version`.
-    const embeddedGuideChanged = detectEmbeddedGuideTemplateChanged(process.cwd());
+    // Refresh the consumer's `.bkit/templates/` copies and name what changed. The copies
+    // carry no hash, so nothing here feeds `.bkit/version`.
     const templateChanges = syncTemplateCopies(process.cwd(), {
         dryRun: upgradeFlags.dryRun,
         ws: { writes: [] },
     });
-    const templateReport = formatTemplateChanges(templateChanges, process.cwd(), {
-        embeddedGuideChanged,
-    });
+    const templateReport = formatTemplateChanges(templateChanges, process.cwd());
     if (templateReport)
         console.log(`${LOG_PREFIX} ${templateReport}`);
     // Payload view links — the same sync install runs (`.bkit/core` + `.bkit/shared`

@@ -173,7 +173,7 @@ bkit uses one custom label (`Auto`), plus families of integration labels. The se
 To organise roles, areas, milestones, audits and filing forms in a connected tracker (optional; zero writes happen before your approval; on GitHub only an owner- or collaborator-authored guide issue is reused), paste the adoption prompt from `.bkit/trackers.md` § Set up the tracker:
 
 ```text
-Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project's "How to organise work in the tracker" issue and follow it.
+Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project's "How to organise work in the tracker" issue and follow it.
 ```
 
 #### Bkit custom label (`Auto`)

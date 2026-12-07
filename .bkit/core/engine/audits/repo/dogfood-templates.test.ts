@@ -6,7 +6,8 @@
 //   adapt       — an adaptation `.bkit/templates.md` sanctions (app roots, rows, lanes, stubs);
 //   bkit-only   — a need of this repo with no consumer equivalent.
 // Any difference not listed here fails. Context-fetch files (`context/`) are pasted as blocks
-// into `.agents/context.md`, not copied as files, so they have no entry.
+// into `.agents/context.md`, and the tracker guide (`tracker/`) is pasted as the body of a tracker
+// issue; neither is copied as a file, so they have no entry.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -980,7 +981,7 @@ function templatePaths(): string[] {
   const root = getTemplatesRoot();
   return listFilesRecursive(root)
     .map((abs) => remapTemplateDest(path.relative(root, abs)).split(path.sep).join("/"))
-    .filter((rel) => !rel.startsWith("context/"))
+    .filter((rel) => !rel.startsWith("context/") && !rel.startsWith("tracker/"))
     .sort();
 }
 

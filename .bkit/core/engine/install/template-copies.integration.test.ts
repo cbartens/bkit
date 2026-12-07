@@ -494,13 +494,13 @@ describe("#1079 — renamed form starters and canonical area starter notices", (
       `superseded by ${path.join(COPIES, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml")}`,
     );
     expect(report).toContain(
-      "your copy at .github/ISSUE_TEMPLATE/bkit-idea.yml stays untouched until you choose to migrate it to .github/ISSUE_TEMPLATE/bkit-feature.yml",
+      "adopt it by migrating your copy at .github/ISSUE_TEMPLATE/bkit-idea.yml to .github/ISSUE_TEMPLATE/bkit-feature.yml",
     );
     expect(report).toContain(
       `superseded by ${path.join(COPIES, ".github", "ISSUE_TEMPLATE", "bkit-task.yml")}`,
     );
     expect(report).toContain(
-      "your copy at .github/ISSUE_TEMPLATE/bkit-change.yml stays untouched until you choose to migrate it to .github/ISSUE_TEMPLATE/bkit-task.yml",
+      "adopt it by migrating your copy at .github/ISSUE_TEMPLATE/bkit-change.yml to .github/ISSUE_TEMPLATE/bkit-task.yml",
     );
     expect(report).toContain("adopted at docs/areas.md, review your copy");
   });

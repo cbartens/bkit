@@ -8,14 +8,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  getBkitDocsRoot,
-  getPkgRoot,
-  getTemplatesRoot,
-  ENGINE_SUBPATH,
-} from "../shared/package-roots";
-import { bkitDocTokens, guardCoreRoot } from "./modules/core";
-import { applyTokens } from "./placeholders";
+import { getPkgRoot, getTemplatesRoot, ENGINE_SUBPATH } from "../shared/package-roots";
+import { guardCoreRoot } from "./modules/core";
 import {
   formatTemplateChanges,
   listFilesRecursive,
@@ -224,7 +218,7 @@ function seedMatchingTemplateCopies(consumerDir: string): void {
 }
 
 describe("formatTemplateChanges — guide and renamed issue forms (#1079)", () => {
-  it("guide template updates name the changed embedded source", () => {
+  it("a changed tracker guide template is reported as an ordinary changed template", () => {
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
       JSON.stringify({ name: "consumer", version: "0.0.0" }),
@@ -232,22 +226,12 @@ describe("formatTemplateChanges — guide and renamed issue forms (#1079)", () =
     );
     seedMatchingTemplateCopies(tmpDir);
 
-    const pkgTrackers = fs.readFileSync(path.join(getBkitDocsRoot(), "trackers.md"), "utf-8");
-    const renderedCurrent = applyTokens(
-      pkgTrackers,
-      bkitDocTokens({ DEFAULT_BRANCH: "main", PROJECT_NAME: "consumer", REPO_SLUG: "" }),
-    );
-    fs.mkdirSync(path.join(tmpDir, ".bkit"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, ".bkit", "trackers.md"), renderedCurrent, "utf-8");
-
     const unchanged = syncTemplateCopies(tmpDir, { dryRun: false, ws: { writes: [] } });
     expect(formatTemplateChanges(unchanged, tmpDir)).toBe("");
 
-    const staleTrackers =
-      "# Trackers\n\n<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->\n\n" +
-      "## Set up the tracker\n\n### How to organise work in the tracker\n\n" +
-      "~~~~markdown\n> [!CAUTION]\n> **Purpose:** Older embedded guide template.\n~~~~\n";
-    fs.writeFileSync(path.join(tmpDir, ".bkit", "trackers.md"), staleTrackers, "utf-8");
+    const guideRel = path.join("tracker", "bkit-tracker-guide.md");
+    const guideCopy = path.join(tmpDir, ".bkit", "templates", guideRel);
+    fs.writeFileSync(guideCopy, "> [!CAUTION]\n> **Purpose:** Older guide template.\n", "utf-8");
 
     const localRules =
       "<!-- bkit:start -->\n<!-- bkit:end -->\n\n## Project Rules\n\n" +
@@ -258,9 +242,12 @@ describe("formatTemplateChanges — guide and renamed issue forms (#1079)", () =
     const changes = syncTemplateCopies(tmpDir, { dryRun: false, ws: { writes: [] } });
     const report = formatTemplateChanges(changes, tmpDir);
 
-    expect(report).toContain("Templates updated");
-    expect(report).toContain(".bkit/trackers.md");
-    expect(report).toMatch(/How to organise work in the tracker|tracker guide|guide/i);
+    expect(changes.changed).toEqual([guideRel]);
+    expect(report.split("\n")).toContain(`  changed: ${path.join(".bkit", "templates", guideRel)}`);
+    expect(report).not.toContain(".bkit/trackers.md");
+    expect(fs.readFileSync(guideCopy, "utf-8")).toBe(
+      fs.readFileSync(path.join(getTemplatesRoot(), guideRel), "utf-8"),
+    );
     expect(fs.readFileSync(path.join(tmpDir, ".agents", "rules.md"), "utf-8")).toBe(localRules);
   });
 

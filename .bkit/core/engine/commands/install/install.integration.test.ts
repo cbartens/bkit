@@ -1811,6 +1811,9 @@ describe("#1079 — built package footprint for the guide, area map and form sta
     expect(r.status, combinedOutput(r)).toBe(0);
 
     expect(read(".bkit/trackers.md")).toContain("How to organise work in the tracker");
+    expect(read(".bkit/templates/tracker/bkit-tracker-guide.md")).toContain(
+      "## Issue hierarchy at a glance",
+    );
     expect(exists("docs/areas.md")).toBe(true);
     expect(exists("docs/components.md")).toBe(false);
     expect(exists(".bkit/templates/docs/areas.md")).toBe(true);

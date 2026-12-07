@@ -73,7 +73,6 @@ import {
   resolveClaudeDerivedAllows,
 } from "../../install/cloud-env.js";
 import {
-  detectEmbeddedGuideTemplateChanged,
   formatTrackerAdoptionOffer,
   syncTemplateCopies,
   formatTemplateChanges,
@@ -794,18 +793,13 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     tokens,
   });
 
-  // Refresh the consumer's `.bkit/templates/` copies and name what changed, plus any
-  // change to the embedded tracker guide template in `.bkit/trackers.md` before
-  // `renderManagedOutputs` replaces that managed doc below. The copies carry no hash,
-  // so nothing here feeds `.bkit/version`.
-  const embeddedGuideChanged = detectEmbeddedGuideTemplateChanged(process.cwd());
+  // Refresh the consumer's `.bkit/templates/` copies and name what changed. The copies
+  // carry no hash, so nothing here feeds `.bkit/version`.
   const templateChanges = syncTemplateCopies(process.cwd(), {
     dryRun: upgradeFlags.dryRun,
     ws: { writes: [] },
   });
-  const templateReport = formatTemplateChanges(templateChanges, process.cwd(), {
-    embeddedGuideChanged,
-  });
+  const templateReport = formatTemplateChanges(templateChanges, process.cwd());
   if (templateReport) console.log(`${LOG_PREFIX} ${templateReport}`);
 
   // Payload view links — the same sync install runs (`.bkit/core` + `.bkit/shared`

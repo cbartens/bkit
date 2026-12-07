@@ -2,7 +2,7 @@
 // refreshes them, and the dotfile remap they share with the install/upgrade walk.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { NPM_STRIP_REMAP, isBkitOwnRepo, getBkitDocsRoot, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../shared/package-roots.js";
+import { NPM_STRIP_REMAP, isBkitOwnRepo, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../shared/package-roots.js";
 import { hasLintStagedConfig } from "../checks/tips/detect.js";
 import { readDependencyNames, readPackageJson } from "../shared/package-json.js";
 import { adoptedProjectDocPath, inspectRepoFile, PROJECT_DOC_TOPICS, } from "./project-docs.js";
@@ -90,7 +90,7 @@ function pruneEmptyDirs(root) {
 /** One-line pointer to the template docs, shared by the install and upgrade messages. */
 export const TEMPLATES_POINTER = "Templates (adopt, do not skip): read .bkit/templates.md; bkit never applies templates, so adopt each copy in .bkit/templates/ unless adoption would break existing functionality — state which you did not adopt and why. (If your own gates scan the repo, ignore .bkit/templates/.)";
 /** Exact opt-in prompt offered when installing or upgrading with a connected tracker. */
-export const TRACKER_ADOPTION_PROMPT = 'Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
+export const TRACKER_ADOPTION_PROMPT = 'Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
 /** Console offer line pointing connected installations and upgrades to the opt-in tracker guide. */
 export function formatTrackerAdoptionOffer(logPrefix) {
     return `${logPrefix} Optional tracker guide (.bkit/trackers.md § Set up the tracker): ${TRACKER_ADOPTION_PROMPT}`;
@@ -109,52 +109,6 @@ const RENAMED_TEMPLATE_STARTERS = {
     ".github/ISSUE_TEMPLATE/bkit-idea.yml": ".github/ISSUE_TEMPLATE/bkit-feature.yml",
     ".github/ISSUE_TEMPLATE/bkit-change.yml": ".github/ISSUE_TEMPLATE/bkit-task.yml",
 };
-const TRACKERS_RELPATH = path.join(".bkit", "trackers.md");
-const TRACKER_GUIDE_HEADING = "### How to organise work in the tracker";
-/** Extract the first outer fenced block inside `text` (` ``` ` or `~~~` of length >= 3). */
-function extractFirstOuterFencedBody(text) {
-    let openMark = null;
-    const buf = [];
-    for (const line of text.split("\n")) {
-        const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-        if (openMark === null) {
-            if (m !== null)
-                openMark = m[1];
-            continue;
-        }
-        if (m !== null &&
-            m[1][0] === openMark[0] &&
-            m[1].length >= openMark.length &&
-            m[2].trim() === "") {
-            return buf.join("\n");
-        }
-        buf.push(line);
-    }
-    return "";
-}
-/** Extract the embedded `How to organise work in the tracker` issue template from `trackers.md`. */
-function extractEmbeddedTrackerGuide(trackersDoc) {
-    const idx = trackersDoc.indexOf(TRACKER_GUIDE_HEADING);
-    if (idx === -1)
-        return "";
-    return extractFirstOuterFencedBody(trackersDoc.slice(idx + TRACKER_GUIDE_HEADING.length));
-}
-/**
- * True when `.bkit/trackers.md` already exists in `cwd` and its embedded `How to organise work in
- * the tracker` template differs from the package's current `trackers.md`.
- */
-export function detectEmbeddedGuideTemplateChanged(cwd) {
-    if (isBkitOwnRepo(cwd))
-        return false;
-    if (inspectRepoFile(cwd, TRACKERS_RELPATH) !== "regular")
-        return false;
-    const pkgPath = path.join(getBkitDocsRoot(), "trackers.md");
-    if (!fs.existsSync(pkgPath))
-        return false;
-    const installedGuide = extractEmbeddedTrackerGuide(fs.readFileSync(path.join(cwd, TRACKERS_RELPATH), "utf-8"));
-    const shippedGuide = extractEmbeddedTrackerGuide(fs.readFileSync(pkgPath, "utf-8"));
-    return shippedGuide.length > 0 && installedGuide !== shippedGuide;
-}
 /** Where the project keeps its copy of a changed `docs/{topic}.md` starter, or null. */
 function adoptedDocCopy(rel, cwd) {
     const match = /^docs\/([^/]+)\.md$/.exec(rel);
@@ -182,8 +136,8 @@ function formatChangedLine(rel, cwd) {
     return parts.length === 0 ? line : `${line} \u2014 ${parts.join("; ")}`;
 }
 /**
- * `  removed: <dest>`, plus the renamed starter and owner-controlled copy note when a starter
- * moved to a new filename.
+ * `  removed: <dest>`, plus the renamed starter and where to migrate the project's copy when a
+ * starter moved to a new filename.
  */
 function formatRemovedLine(rel, cwd) {
     const line = `  removed: ${path.join(TEMPLATE_COPIES_DIR, rel)}`;
@@ -193,23 +147,16 @@ function formatRemovedLine(rel, cwd) {
         return line;
     const successorCopy = path.join(TEMPLATE_COPIES_DIR, ...successor.split("/"));
     const localNote = inspectRepoFile(cwd, rel) === "regular"
-        ? `your copy at ${posixRel} stays untouched until you choose to migrate it to ${successor}`
-        : `any local ${posixRel} copy stays untouched until you choose to migrate it to ${successor}`;
+        ? `adopt it by migrating your copy at ${posixRel} to ${successor}`
+        : `adopt it by migrating any local ${posixRel} copy to ${successor}`;
     return `${line} \u2014 superseded by ${successorCopy}; ${localNote}`;
 }
 /**
  * The upgrade report for a template sync: one line per changed, added or removed
- * template (including embedded guide-template updates in `.bkit/trackers.md`), then
- * where to read about adopting them. Empty when nothing changed.
+ * template, then where to read about adopting them. Empty when nothing changed.
  */
-export function formatTemplateChanges(changes, cwd, opts) {
-    const guideChanged = opts?.embeddedGuideChanged ?? detectEmbeddedGuideTemplateChanged(cwd);
+export function formatTemplateChanges(changes, cwd) {
     const lines = [
-        ...(guideChanged
-            ? [
-                '  changed: .bkit/trackers.md \u2014 embedded "How to organise work in the tracker" guide template updated; ordinary reruns keep your local tracker guide issue as written until you choose to refresh it',
-            ]
-            : []),
         ...changes.changed.map((rel) => formatChangedLine(rel, cwd)),
         ...changes.added.map((p) => `  added:   ${path.join(TEMPLATE_COPIES_DIR, p)}`),
         ...changes.removed.map((rel) => formatRemovedLine(rel, cwd)),

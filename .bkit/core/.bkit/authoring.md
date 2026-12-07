@@ -240,7 +240,7 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Say in one sentence what the arrows mean, and use node names from the doc's tables.
   - Keep a chart to about 15 nodes, and split larger ones with `subgraph` or a second chart.
   - Use only `flowchart`, `sequenceDiagram`, `erDiagram` or `stateDiagram-v2`, quote every label, and set no colours, `style` or `classDef`.
-  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/core/.bkit/trackers.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
+  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/templates/tracker/bkit-tracker-guide.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
   - Example: `.bkit/core/.bkit/templates.md` § Project docs — adoption order.
   - Checked by: `.bkit/core/engine/audits/templates/templates-content.test.ts`.
 

@@ -3762,7 +3762,7 @@ describe("#1079 — tracker adoption offer across connected and disconnected ins
     "../../cli.ts",
   );
   const ADOPTION_SENTENCE =
-    'Follow the template in `.bkit/trackers.md` to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
+    'Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
 
   function normalizeQuotes(text: string): string {
     return text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
@@ -3875,8 +3875,13 @@ describe("#1079 — tracker adoption offer across connected and disconnected ins
     );
     expect(trackersAfterInstall).toContain("Set up the tracker");
     expect(trackersAfterInstall).toContain("How to organise work in the tracker");
-    expect(trackersAfterInstall).toContain("Before changing the tracker");
-    expect(trackersAfterInstall).toContain("## Issue hierarchy at a glance");
+    expect(trackersAfterInstall).toContain(".bkit/templates/tracker/bkit-tracker-guide.md");
+    const guideCopy = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "templates", "tracker", "bkit-tracker-guide.md"),
+      "utf-8",
+    );
+    expect(guideCopy).toContain("## Before changing the tracker");
+    expect(guideCopy).toContain("## Issue hierarchy at a glance");
 
     const upgrade = runCliWithEnv(["upgrade", "--auto-apply"], spy.env);
     expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
@@ -4217,16 +4222,11 @@ describe("#1079 — area map migration and preservation across install and upgra
       );
       writeConsumerFile(consumer.dir, "docs/runbook.md", "# Runbook\n\nOps steps.\n");
 
-      const trackersPath = path.join(consumer.dir, ".bkit/trackers.md");
-      const staleTrackers = fs
-        .readFileSync(trackersPath, "utf-8")
-        .replace("## Issue hierarchy at a glance", "## Legacy hierarchy heading");
-      fs.writeFileSync(trackersPath, staleTrackers, "utf-8");
-      const versionPath = path.join(consumer.dir, ".bkit/version");
-      const ver = readBkitVersion(versionPath)!;
-      ver.canonicalHashes[".bkit/trackers.md"] = sha256(staleTrackers);
-      writeBkitVersion(versionPath, ver);
-
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/tracker/bkit-tracker-guide.md",
+        "> [!CAUTION]\n> **Purpose:** Old shipped guide template.\n",
+      );
       writeConsumerFile(
         consumer.dir,
         ".bkit/templates/.github/ISSUE_TEMPLATE/bkit-change.yml",
@@ -4267,7 +4267,7 @@ describe("#1079 — area map migration and preservation across install and upgra
       expect(docsIndexAfter).toContain("`docs/runbook.md`");
       expect(countOccurrences(docsIndexAfter, "| `docs/areas.md` |")).toBe(1);
 
-      expect(out).toContain("How to organise work in the tracker");
+      expect(out).toContain("  changed: .bkit/templates/tracker/bkit-tracker-guide.md");
       expect(out).toContain("bkit-task.yml");
       expect(out).toContain("adopted at docs/areas.md, review your copy");
     } finally {
