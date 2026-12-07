@@ -3683,7 +3683,8 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
       permissions: { deny: string[]; ask: string[]; allow: string[] };
     };
     expect(claudeAfter.permissions.allow).not.toContain("Bash(git push --force-with-lease:*)");
-    expect(claudeAfter.permissions.deny.filter((e) => e === "Bash(rm -rf ~/*)")).toHaveLength(1);
+    expect(claudeAfter.permissions.deny).not.toContain("Bash(rm -rf ~/*)");
+    expect(claudeAfter.permissions.deny.filter((e) => e === "Bash(rm -rf ~/)")).toHaveLength(1);
     expect(claudeAfter.permissions.deny).toContain("Bash(my-custom-tool *)");
     expect(generatedBashEntries(claudeAfter.permissions.deny).length).toBeGreaterThan(0);
     const asksAfter = listRows(claudeAfter.permissions.ask);
@@ -3694,7 +3695,8 @@ describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claud
     const opencodeAfter = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
       permission: { bash: Record<string, string> };
     };
-    expect(opencodeAfter.permission.bash["rm -rf ~/*"]).toBe("deny");
+    expect(opencodeAfter.permission.bash["rm -rf ~/*"]).toBeUndefined();
+    expect(opencodeAfter.permission.bash["rm -rf ~/"]).toBe("deny");
     expect(opencodeAfter.permission.bash["my-custom-tool *"]).toBe("ask");
     expect(opencodeAfter.permission.bash["git push --force-with-lease*"]).toBe("deny");
 

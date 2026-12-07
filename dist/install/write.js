@@ -377,6 +377,8 @@ export function trackerEntryInSync(existing, owned) {
         return false;
     return deepContains(mergeTrackerEntry(existing, owned), existing).ok;
 }
+/** The `rm` root-delete commands with a `/*` root that v6.2.0 shipped as host deny rows. */
+const OVER_BROAD_ROOT_RM_ARGS = ["rm -rf", "rm -fr"].flatMap((rm) => ["/*", "~/*", "$HOME/*", "${HOME}/*"].map((root) => `${rm} ${root}`));
 /**
  * Exact `"deny"` and `"ask"` keys a release shipped in `.opencode/opencode.json`
  * `permission.bash` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
@@ -431,6 +433,8 @@ export const RETIRED_OPENCODE_BASH_ENTRIES = {
         "*cli.js tests jump*",
         "*cli.ts tests jump*",
     ].map((key) => [key, "ask"])),
+    // v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
+    ...Object.fromEntries(["chmod -R 777 /*", ...OVER_BROAD_ROOT_RM_ARGS].map((key) => [key, "deny"])),
 };
 /**
  * Exact `"ask"` keys a release shipped in `.opencode/opencode.json` `permission.read` and
@@ -491,6 +495,12 @@ export const RETIRED_SETTINGS_ENTRIES = [
         file: ".claude/settings.json",
         path: "permissions.ask",
         value,
+    })),
+    // v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
+    ...OVER_BROAD_ROOT_RM_ARGS.map((cmd) => ({
+        file: ".claude/settings.json",
+        path: "permissions.deny",
+        value: `Bash(${cmd})`,
     })),
     // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
     {

@@ -494,8 +494,10 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(typeof perm.bash).toBe("object");
     expect(perm.bash["git push --force*"]).toBe("deny");
     expect(perm.bash["git push --force-with-lease*"]).toBe("deny");
-    expect(perm.bash["rm -rf /*"]).toBe("deny");
-    expect(perm.bash["chmod -R 777 /*"]).toBe("deny");
+    expect(perm.bash["rm -rf /"]).toBe("deny");
+    expect(perm.bash["rm -rf /*"]).toBeUndefined();
+    expect(perm.bash["chmod -R 777 /"]).toBe("deny");
+    expect(perm.bash["chmod -R 777 /*"]).toBeUndefined();
     expect(perm.bash["sudo *"]).toBe("deny");
     expect(perm.bash["gh repo delete*"]).toBe("deny");
     expect(perm.bash["curl *"]).toBeUndefined();
@@ -972,6 +974,7 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
             bash: {
               "*": "allow",
               "rm -rf ~/*": "deny",
+              "rm -rf ~/": "deny",
               "my-custom-tool *": "ask",
             },
           },
@@ -986,7 +989,8 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
       permission: { bash: Record<string, string> };
     };
-    expect(merged.permission.bash["rm -rf ~/*"]).toBe("deny");
+    expect(merged.permission.bash["rm -rf ~/*"]).toBeUndefined();
+    expect(merged.permission.bash["rm -rf ~/"]).toBe("deny");
     expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
     expect(merged.permission.bash["*"]).toBe("allow");
     expect(merged.permission.bash["curl *"]).toBeUndefined();
@@ -1039,6 +1043,79 @@ describe("reconcileOpencodeJson — retired permission.bash keys", () => {
     expect(merged.permission.read["*.env.*"]).toBeUndefined();
     expect(merged.permission.read["my-own.txt"]).toBe("ask");
     expect(merged.permission.webfetch).not.toEqual({ "*": "ask" });
+  });
+
+  it("reconcileOpencodeJson — retired permission.bash keys › prunes the over-broad root and chmod deny keys and keeps consumer keys", () => {
+    // The `/*` root and chmod keys v6.2.0 shipped in permission.bash.
+    const overBroad = [
+      "chmod -R 777 /*",
+      "rm -rf /*",
+      "rm -rf ~/*",
+      "rm -rf $HOME/*",
+      "rm -rf ${HOME}/*",
+      "rm -fr /*",
+      "rm -fr ~/*",
+      "rm -fr $HOME/*",
+      "rm -fr ${HOME}/*",
+    ];
+    // The bare root and chmod keys buildOpencodeShellPermissions still generates.
+    const bare = [
+      "rm -rf /",
+      "rm -rf ~",
+      "rm -rf ~/",
+      "rm -rf $HOME",
+      "rm -rf $HOME/",
+      "rm -rf ${HOME}",
+      "rm -rf ${HOME}/",
+      "rm -fr /",
+      "rm -fr ~",
+      "rm -fr ~/",
+      "rm -fr $HOME",
+      "rm -fr $HOME/",
+      "rm -fr ${HOME}",
+      "rm -fr ${HOME}/",
+      "chmod -R 777 /",
+      "chmod -R 777 / *",
+    ];
+    const consumer = { "rm -rf ./build/*": "deny", "my-custom-tool *": "ask" };
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              ...Object.fromEntries(overBroad.map((key) => [key, "deny"])),
+              ...Object.fromEntries(bare.map((key) => [key, "deny"])),
+              ...consumer,
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    const rendered = renderOpencodeJson(TEMPLATE, "github", "openrouter");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    for (const key of overBroad) {
+      expect(merged.permission.bash[key], `${key} must be pruned`).toBeUndefined();
+    }
+    for (const key of bare) {
+      expect(merged.permission.bash[key], `${key} must stay denied`).toBe("deny");
+    }
+    expect(merged.permission.bash["rm -rf ./build/*"]).toBe("deny");
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.bash["*"]).toBe("allow");
+
+    // A second upgrade changes nothing.
+    const firstRun = fs.readFileSync(DST, "utf-8");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    expect(fs.readFileSync(DST, "utf-8")).toBe(firstRun);
   });
 
   it("reconcileOpencodeJson — the shipped config holds no sudo, curl, wget or webfetch ask", () => {

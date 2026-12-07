@@ -128,7 +128,7 @@ function bkitGuardrails(toolName, args, sessionID) {
     ctx,
     reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.opencode.unit),
   });
-  if (v.tier === "deny" || v.tier === "ask") return advice.text;
+  if (v.tier === "deny") return advice.text;
   if (v.tier !== "refuse-once") return null;
   const dir = workdir ? path.resolve(workdir) : process.cwd();
   const held = holdOrRetry(

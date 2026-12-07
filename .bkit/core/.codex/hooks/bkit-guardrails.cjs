@@ -10,9 +10,9 @@
 //   1. REFUSE-ONCE IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not
 //      implement it — an attempt is recorded as an error and the tool call proceeds anyway.
 //      A refuse-once command is blocked once with the advice as the reason (verdict `hold`);
-//      the identical retry passes and is logged. The production tier is blocked like the
-//      deny tier, because Codex cannot prompt. The edit tier is `additionalContext`: an
-//      advisory the model reads, the command still runs. The deny tier is a real block on
+//      the identical retry passes and is logged. `classifyShell` returns the production tier
+//      to Codex as a deny, because Codex cannot prompt. The edit tier is `additionalContext`:
+//      an advisory the model reads, the command still runs. The deny tier is a real block on
 //      every call. Asserted in bkit's hook parity tests; see providers.md.
 //   2. ENVELOPE. Codex is the Claude-family hook contract (stdin `tool_name` /
 //      `tool_input`, stdout `hookSpecificOutput`), not Cursor's `beforeShellExecution`
@@ -102,10 +102,8 @@ function decideShell(cmd, hookCtx, session) {
     acknowledgeSelected(advice.selected);
     return deny(advice.text);
   }
-  // Codex cannot prompt: the production tier is refused every time like the deny tier, and a
-  // refuse-once command is held once, so its identical retry in the same cwd runs. The edit
+  // A refuse-once command is held once, so its identical retry in the same cwd runs. The edit
   // tier is context the model reads while the command runs.
-  if (v.tier === "ask") return deny(advice.text);
   if (v.tier === "refuse-once") {
     const signature = JSON.stringify([path.resolve((ctx && ctx.cwd) || process.cwd()), c]);
     const held = holdOrRetry(
@@ -179,8 +177,8 @@ try {
               permissionDecision: "deny",
               permissionDecisionReason: result.reason,
             }
-          : // `ask` is parsed-but-unimplemented on Codex; the advisory tiers are emitted as
-            // context.
+          : // Codex parses `permissionDecision: "ask"` but does not implement it, so the
+            // advisory verdicts are emitted as context.
             { hookEventName: "PreToolUse", additionalContext: result.reason },
       );
     }

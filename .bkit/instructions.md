@@ -9918,23 +9918,37 @@ Bash(pnpm bkit manage end:*)
 ### deny-root-delete
 
 - tier: deny
-- count: 14
+- count: 28
 
 ```text
-Bash(rm -rf /*)
+Bash(rm -rf /)
+Bash(rm -rf / *)
 Bash(rm -rf ~)
-Bash(rm -rf ~/*)
+Bash(rm -rf ~ *)
+Bash(rm -rf ~/)
+Bash(rm -rf ~/ *)
 Bash(rm -rf $HOME)
-Bash(rm -rf $HOME/*)
+Bash(rm -rf $HOME *)
+Bash(rm -rf $HOME/)
+Bash(rm -rf $HOME/ *)
 Bash(rm -rf ${HOME})
-Bash(rm -rf ${HOME}/*)
-Bash(rm -fr /*)
+Bash(rm -rf ${HOME} *)
+Bash(rm -rf ${HOME}/)
+Bash(rm -rf ${HOME}/ *)
+Bash(rm -fr /)
+Bash(rm -fr / *)
 Bash(rm -fr ~)
-Bash(rm -fr ~/*)
+Bash(rm -fr ~ *)
+Bash(rm -fr ~/)
+Bash(rm -fr ~/ *)
 Bash(rm -fr $HOME)
-Bash(rm -fr $HOME/*)
+Bash(rm -fr $HOME *)
+Bash(rm -fr $HOME/)
+Bash(rm -fr $HOME/ *)
 Bash(rm -fr ${HOME})
-Bash(rm -fr ${HOME}/*)
+Bash(rm -fr ${HOME} *)
+Bash(rm -fr ${HOME}/)
+Bash(rm -fr ${HOME}/ *)
 ```
 
 ### deny-root-chmod
@@ -9944,6 +9958,20 @@ Bash(rm -fr ${HOME}/*)
 
 ```text
 Bash(chmod -R 777 /:*)
+```
+
+### deny-git-stash-drop
+
+- tier: deny
+- count: 6
+
+```text
+Bash(git stash drop)
+Bash(git stash drop *)
+Bash(git -* stash drop*)
+Bash(git stash clear)
+Bash(git stash clear *)
+Bash(git -* stash clear*)
 ```
 
 ### deny-key-read
@@ -10061,21 +10089,42 @@ WebSearch
     "pnpm bkit:text:ceiling raise*": "deny",
     "bkit manage end*": "deny",
     "pnpm bkit manage end*": "deny",
-    "rm -rf /*": "deny",
+    "rm -rf /": "deny",
+    "rm -rf / *": "deny",
     "rm -rf ~": "deny",
-    "rm -rf ~/*": "deny",
+    "rm -rf ~ *": "deny",
+    "rm -rf ~/": "deny",
+    "rm -rf ~/ *": "deny",
     "rm -rf $HOME": "deny",
-    "rm -rf $HOME/*": "deny",
+    "rm -rf $HOME *": "deny",
+    "rm -rf $HOME/": "deny",
+    "rm -rf $HOME/ *": "deny",
     "rm -rf ${HOME}": "deny",
-    "rm -rf ${HOME}/*": "deny",
-    "rm -fr /*": "deny",
+    "rm -rf ${HOME} *": "deny",
+    "rm -rf ${HOME}/": "deny",
+    "rm -rf ${HOME}/ *": "deny",
+    "rm -fr /": "deny",
+    "rm -fr / *": "deny",
     "rm -fr ~": "deny",
-    "rm -fr ~/*": "deny",
+    "rm -fr ~ *": "deny",
+    "rm -fr ~/": "deny",
+    "rm -fr ~/ *": "deny",
     "rm -fr $HOME": "deny",
-    "rm -fr $HOME/*": "deny",
+    "rm -fr $HOME *": "deny",
+    "rm -fr $HOME/": "deny",
+    "rm -fr $HOME/ *": "deny",
     "rm -fr ${HOME}": "deny",
-    "rm -fr ${HOME}/*": "deny",
-    "chmod -R 777 /*": "deny"
+    "rm -fr ${HOME} *": "deny",
+    "rm -fr ${HOME}/": "deny",
+    "rm -fr ${HOME}/ *": "deny",
+    "chmod -R 777 /": "deny",
+    "chmod -R 777 / *": "deny",
+    "git stash drop": "deny",
+    "git stash drop *": "deny",
+    "git -* stash drop*": "deny",
+    "git stash clear": "deny",
+    "git stash clear *": "deny",
+    "git -* stash clear*": "deny"
   }
 }
 ```

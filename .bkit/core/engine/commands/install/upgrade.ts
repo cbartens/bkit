@@ -72,6 +72,7 @@ import {
   writeCursorCliPermissionsArtifact,
   resolveClaudeDerivedAllows,
 } from "../../install/cloud-env.js";
+import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
 import {
   formatTrackerAdoptionOffer,
   syncTemplateCopies,
@@ -984,6 +985,13 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     const cwd = process.cwd();
     if (renderModules.has("cursor")) {
       const art = writeCursorCliPermissionsArtifact(cwd, upgradeFlags.dryRun);
+      if (art.wrote) {
+        artifactWrites.push(art.path);
+        console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
+      }
+    }
+    if (renderModules.has("codex")) {
+      const art = writeCodexRulesArtifact(cwd, upgradeFlags.dryRun);
       if (art.wrote) {
         artifactWrites.push(art.path);
         console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);

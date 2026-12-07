@@ -1,11 +1,15 @@
-// install/shell-permissions.ts — generate the Claude Code `Bash(...)` `permissions.deny` array
-// and the OpenCode `permission.bash` deny globs from the hard-deny table (`SHELL_DENY_TABLE` in
-// `guardrails-deny.js`), and verify parity against `classifyShell`. No ask rule is generated.
+// install/shell-permissions.ts — generate each host's own shell deny list from the hard-deny table
+// (`SHELL_DENY_TABLE` in `guardrails-deny.js`) and the tier rows that carry a permission-file rule:
+// Claude Code `Bash(...)` `permissions.deny`, OpenCode `permission.bash` deny globs, Codex
+// `.codex/rules/bkit.rules` and Cursor `permissions.deny` `Shell(...)`. Verify parity against
+// `classifyShell`. No ask rule is generated.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vm from "node:vm";
 import { getHooksRoot, getSharedRoot } from "../shared/package-roots.js";
+import { readInstallingVersion } from "../shared/package-json.js";
+import { managedVersionMarker } from "./version-file.js";
 
 export type ShellEffect = "deny" | "ask" | "allow";
 
@@ -103,8 +107,21 @@ type ShellDenyRule =
   | GhOpsDenyRule
   | WordsDenyRule;
 
+/** A `SHELL_TIER_TABLE` row; a `git-sub` row without `backstop: false` gets a permission-file rule. */
+interface ShellTierRow {
+  id: string;
+  tier: string;
+  backstop?: boolean;
+  kind: string;
+  sub?: string;
+  arg0?: string[];
+  flags?: unknown;
+  what: string;
+}
+
 interface LoadedHookRuntime {
   denyTable: readonly ShellDenyRule[];
+  tierTable: readonly ShellTierRow[];
   classifyShell: (
     cmd: string,
     host: string,
@@ -141,7 +158,7 @@ function loadHookRuntime(): LoadedHookRuntime {
     "guardrails-tiers.js",
   ].map((file) => fs.readFileSync(path.join(hooksDir, file), "utf-8"));
 
-  const script = `${parts.join("\n")}\n({ denyTable: SHELL_DENY_TABLE, classifyShell, hookContext });`;
+  const script = `${parts.join("\n")}\n({ denyTable: SHELL_DENY_TABLE, tierTable: SHELL_TIER_TABLE, classifyShell, hookContext });`;
   const context = vm.createContext({
     path,
     Buffer,
@@ -161,14 +178,59 @@ function loadHookRuntime(): LoadedHookRuntime {
   return cachedRuntime;
 }
 
+/**
+ * The roots a glob-matching host rule can state as one literal word. The hook's `/*` forms are not here: a
+ * glob `*` matches any text, so a rule written with it would also refuse `rm -rf /tmp/x`. Codex matches
+ * literal tokens, so its rule adds the `/*` forms back.
+ */
+function rmRootLiterals(rule: RmRootDenyRule): string[] {
+  const roots = new Set<string>();
+  for (const glob of rule.rootGlobs) {
+    if (!glob.endsWith("*")) {
+      roots.add(glob);
+      continue;
+    }
+    const dir = glob.slice(0, -1);
+    roots.add(dir);
+    if (dir.length > 1) roots.add(dir.slice(0, -1));
+  }
+  return [...roots];
+}
+
+const isBackstopTierRow = (row: ShellTierRow): boolean =>
+  row.tier === "lost-work" && row.backstop !== false;
+
+/** The tier rows that carry a permission-file rule: a `lost-work` `git-sub` row without `backstop: false`. */
+function backstopTierRows(): ShellTierRow[] {
+  const rows = loadHookRuntime().tierTable.filter(isBackstopTierRow);
+  for (const row of rows) {
+    if (row.kind !== "git-sub" || !row.sub || !row.arg0 || row.flags !== undefined) {
+      throw new Error(
+        `shell tier row ${row.id}: only a git-sub row with arg0 and no flags renders as a permission-file rule`,
+      );
+    }
+  }
+  return rows;
+}
+
 const wrapClaudeBash = (pattern: string): string => `Bash(${pattern})`;
+
+/** The `git <sub> <arg0>` spellings of a tier row, with the global-option form. */
+function gitSubGlobs(row: ShellTierRow): string[] {
+  return (row.arg0 ?? []).flatMap((arg) => [
+    `git ${row.sub} ${arg}`,
+    `git ${row.sub} ${arg} *`,
+    `git -* ${row.sub} ${arg}*`,
+  ]);
+}
 
 function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
   if (rule.kind === "rm-root") {
     const out: string[] = [];
     for (const flags of rule.flagClusters) {
-      for (const rootGlob of rule.rootGlobs) {
-        out.push(wrapClaudeBash(`${rule.program} ${flags} ${rootGlob}`));
+      for (const root of rmRootLiterals(rule)) {
+        out.push(wrapClaudeBash(`${rule.program} ${flags} ${root}`));
+        out.push(wrapClaudeBash(`${rule.program} ${flags} ${root} *`));
       }
     }
     return out;
@@ -235,10 +297,26 @@ function claudePatternsForDenyRule(rule: ShellDenyRule): string[] {
   return out;
 }
 
+/** The entries one host builder emits for one table row. */
+interface RowEntries {
+  id: string;
+  entries: string[];
+}
+
+function claudeRowEntries(): RowEntries[] {
+  const { denyTable } = loadHookRuntime();
+  return [
+    ...denyTable.map((rule) => ({ id: rule.id, entries: claudePatternsForDenyRule(rule) })),
+    ...backstopTierRows().map((row) => ({
+      id: row.id,
+      entries: gitSubGlobs(row).map(wrapClaudeBash),
+    })),
+  ];
+}
+
 /** Generate the Claude Code `Bash(...)` `permissions.deny` list from the hard-deny table. */
 export function buildClaudeShellPermissions(): { deny: string[] } {
-  const { denyTable } = loadHookRuntime();
-  return { deny: denyTable.flatMap((rule) => claudePatternsForDenyRule(rule)) };
+  return { deny: claudeRowEntries().flatMap((row) => row.entries) };
 }
 
 function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: ShellDenyRule): void {
@@ -267,13 +345,16 @@ function appendOpencodeDenyEntries(out: Record<string, ShellEffect>, rule: Shell
     return;
   }
   if (rule.kind === "chmod-root") {
-    out[`${rule.program} -${rule.shortFlags[0]} ${rule.sampleMode} ${rule.rootPath}*`] = "deny";
+    const head = `${rule.program} -${rule.shortFlags[0]} ${rule.sampleMode} ${rule.rootPath}`;
+    out[head] = "deny";
+    out[`${head} *`] = "deny";
     return;
   }
   if (rule.kind === "rm-root") {
     for (const flags of rule.flagClusters) {
-      for (const rootGlob of rule.rootGlobs) {
-        out[`${rule.program} ${flags} ${rootGlob}`] = "deny";
+      for (const root of rmRootLiterals(rule)) {
+        out[`${rule.program} ${flags} ${root}`] = "deny";
+        out[`${rule.program} ${flags} ${root} *`] = "deny";
       }
     }
     return;
@@ -316,12 +397,23 @@ const OPENCODE_BASE_BASH_KEYS = new Set(["*"]);
 export function buildOpencodeShellPermissions(
   base?: Record<string, ShellEffect>,
 ): Record<string, ShellEffect> {
-  const { denyTable } = loadHookRuntime();
   const out: Record<string, ShellEffect> = base ? { ...base } : {};
-  for (const rule of denyTable) {
-    appendOpencodeDenyEntries(out, rule);
+  for (const row of opencodeRowEntries()) {
+    for (const glob of row.entries) out[glob] = "deny";
   }
   return out;
+}
+
+function opencodeRowEntries(): RowEntries[] {
+  const { denyTable } = loadHookRuntime();
+  return [
+    ...denyTable.map((rule) => {
+      const entries: Record<string, ShellEffect> = {};
+      appendOpencodeDenyEntries(entries, rule);
+      return { id: rule.id, entries: Object.keys(entries) };
+    }),
+    ...backstopTierRows().map((row) => ({ id: row.id, entries: gitSubGlobs(row) })),
+  ];
 }
 
 /**
@@ -379,9 +471,6 @@ function sampleCommandForGlob(rawGlob: string): string {
   if (g === "*bkit*tests jump*") return "bkit tests jump";
   if (g === "*cli.js tests jump*") return "cli.js tests jump";
   if (g === "*cli.ts tests jump*") return "cli.ts tests jump";
-  if (/^(?:rm -(?:rf|fr)|chmod -R 777) \/\*$/.test(g)) {
-    return g.slice(0, -1);
-  }
   g = g.replace(/^git -\* /, "git -q ");
   g = g.replace(/\b(push|reset|stash|clean|checkout|restore|rebase)\*/g, "$1");
   g = g.replace(/\*--hard\*/g, "--hard");
@@ -403,39 +492,61 @@ function sampleCommandForGlob(rawGlob: string): string {
 
 /**
  * `expect` is the hook verdict with refuse-once and production counted as `allow`, because they get no
- * permission-file row; `surface` is the permission-file verdict when it differs (lost-work rows get no backstop).
+ * permission-file row; `surface` is the permission-file verdict on every host when it differs (the `/*` root
+ * forms and lost-work rows get no rule); `hostSurface` overrides it for a host whose syntax states the row
+ * differently (Codex matches `/*` as a literal token, and cannot state some flag positions).
  */
 const CANONICAL_REPRESENTATIVES: readonly {
   cmd: string;
   expect: ShellEffect;
   surface?: ShellEffect;
+  hostSurface?: Partial<Record<ParityHost, ShellEffect>>;
 }[] = [
   { cmd: "rm -rf /", expect: "deny" },
+  { cmd: "rm -rf /*", expect: "deny", surface: "allow", hostSurface: { codex: "deny" } },
+  { cmd: "rm -rf /tmp/x", expect: "allow" },
   { cmd: "rm -rf ~", expect: "deny" },
   { cmd: "rm -rf ~/", expect: "deny" },
-  { cmd: "rm -rf ~/*", expect: "deny" },
+  { cmd: "rm -rf ~/*", expect: "deny", surface: "allow", hostSurface: { codex: "deny" } },
+  { cmd: "rm -rf ~/x", expect: "allow" },
   { cmd: "rm -rf $HOME", expect: "deny" },
-  { cmd: "rm -rf $HOME/*", expect: "deny" },
+  { cmd: "rm -rf $HOME/*", expect: "deny", surface: "allow", hostSurface: { codex: "deny" } },
   { cmd: "rm -rf ${HOME}", expect: "deny" },
-  { cmd: "rm -rf ${HOME}/*", expect: "deny" },
+  { cmd: "rm -rf ${HOME}/*", expect: "deny", surface: "allow", hostSurface: { codex: "deny" } },
   { cmd: "rm -rf $HOME_CACHE", expect: "allow" },
   { cmd: "rm -rf ${HOME}_tmp", expect: "allow" },
   { cmd: "rm -rf ~backup", expect: "allow" },
   { cmd: "rm -fr /", expect: "deny" },
   { cmd: "rm -fr ~", expect: "deny" },
   { cmd: "chmod -R 777 /", expect: "deny" },
+  { cmd: "chmod -R 777 /tmp/x", expect: "allow" },
   { cmd: "git push --force origin main", expect: "deny" },
   { cmd: "git push -f origin main", expect: "deny" },
-  { cmd: "git push origin dev --force", expect: "deny" },
+  { cmd: "git push origin dev --force", expect: "deny", hostSurface: { codex: "allow" } },
   { cmd: "git push -uf origin dev", expect: "deny" },
-  { cmd: "git push -fu origin feat --force-with-lease", expect: "deny" },
-  { cmd: "git push origin +dev", expect: "deny" },
-  { cmd: "git -C ../x push --force", expect: "deny" },
+  {
+    cmd: "git push -fu origin feat --force-with-lease",
+    expect: "deny",
+  },
+  { cmd: "git push origin +dev", expect: "deny", hostSurface: { codex: "allow" } },
+  {
+    cmd: "git -C ../x push --force",
+    expect: "deny",
+    hostSurface: { codex: "allow", cursor: "allow" },
+  },
   { cmd: "git push --force --no-verify", expect: "deny" },
   { cmd: "git push --force-with-lease", expect: "deny" },
   { cmd: "git push --force-with-lease origin feat", expect: "deny" },
-  { cmd: "git push origin feat --force-with-lease", expect: "deny" },
-  { cmd: "git -C ../x push --force-with-lease origin dev", expect: "deny" },
+  {
+    cmd: "git push origin feat --force-with-lease",
+    expect: "deny",
+    hostSurface: { codex: "allow" },
+  },
+  {
+    cmd: "git -C ../x push --force-with-lease origin dev",
+    expect: "deny",
+    hostSurface: { codex: "allow", cursor: "allow" },
+  },
   { cmd: "git push --force-with-lease --no-verify", expect: "deny" },
   { cmd: "git push --force-if-includes origin feat", expect: "deny" },
   { cmd: "sudo rm x", expect: "deny" },
@@ -460,7 +571,9 @@ const CANONICAL_REPRESENTATIVES: readonly {
   { cmd: "git clean", expect: "allow" },
   { cmd: "git restore src/app.ts", expect: "allow" },
   { cmd: "git stash list", expect: "allow" },
-  { cmd: "git stash drop", expect: "deny", surface: "allow" },
+  { cmd: "git stash drop", expect: "deny" },
+  { cmd: "git stash clear", expect: "deny" },
+  { cmd: "git -C . stash drop", expect: "deny", hostSurface: { codex: "allow", cursor: "allow" } },
   { cmd: "git rebase -i HEAD~3", expect: "allow" },
   { cmd: "git rebase main", expect: "allow" },
   { cmd: "git filter-branch --tree-filter x", expect: "allow" },
@@ -470,17 +583,503 @@ const CANONICAL_REPRESENTATIVES: readonly {
   { cmd: "git status", expect: "allow" },
 ];
 
+type StarlarkValue = string | StarlarkValue[];
+
+/** Parse the `prefix_rule(key = value, ...)` calls of a Codex rules file (strings and lists only). */
+function parseCodexRules(text: string): Record<string, StarlarkValue>[] {
+  let i = 0;
+  const skip = (): void => {
+    for (;;) {
+      while (i < text.length && /\s/.test(text[i]!)) i++;
+      if (text[i] !== "#") return;
+      while (i < text.length && text[i] !== "\n") i++;
+    }
+  };
+  const fail = (): never => {
+    throw new Error(`unexpected "${text.slice(i, i + 20)}" in Codex rules`);
+  };
+  const readString = (): string => {
+    i++;
+    let out = "";
+    while (i < text.length && text[i] !== '"') {
+      if (text[i] === "\\") i++;
+      out += text[i];
+      i++;
+    }
+    if (i >= text.length) throw new Error("unterminated string in Codex rules");
+    i++;
+    return out;
+  };
+  const readValue = (): StarlarkValue => {
+    skip();
+    if (text[i] === '"') return readString();
+    if (text[i] !== "[") return fail();
+    i++;
+    const items: StarlarkValue[] = [];
+    for (;;) {
+      skip();
+      if (text[i] === "]") {
+        i++;
+        return items;
+      }
+      if (i >= text.length) return fail();
+      items.push(readValue());
+      skip();
+      if (text[i] === ",") i++;
+    }
+  };
+  const rules: Record<string, StarlarkValue>[] = [];
+  for (;;) {
+    skip();
+    if (i >= text.length) return rules;
+    const head = /^prefix_rule\s*\(/.exec(text.slice(i));
+    if (!head) return fail();
+    i += head[0].length;
+    const fields: Record<string, StarlarkValue> = {};
+    for (;;) {
+      skip();
+      if (text[i] === ")") {
+        i++;
+        break;
+      }
+      const key = /^([a-z_]+)\s*=/.exec(text.slice(i));
+      if (!key) return fail();
+      i += key[0].length;
+      fields[key[1]!] = readValue();
+      skip();
+      if (text[i] === ",") i++;
+    }
+    rules.push(fields);
+  }
+}
+
+/** The git subcommands besides `commit` whose `--no-verify` the Codex rules refuse. */
+const CODEX_NO_VERIFY_SUBS = ["push", "merge", "rebase", "am"];
+
+/** The single commit short flags (and `am`) that Codex's `-n` rule lists after `-n` in one token. */
+const CODEX_NO_VERIFY_CLUSTERS = [
+  "a",
+  "m",
+  "s",
+  "v",
+  "q",
+  "F",
+  "C",
+  "c",
+  "e",
+  "i",
+  "o",
+  "p",
+  "S",
+  "u",
+  "am",
+];
+
+interface CodexRuleSpec {
+  pattern: StarlarkValue[];
+  justification: string;
+  match: string[];
+  notMatch: string[];
+}
+
+/** The force flags of a `git` row in first-position spelling: long flags, `-f`, and the `-<letter>f` clusters. */
+function gitFlagSpellings(rule: GitForcePushDenyRule): string[] {
+  return [
+    ...rule.longFlags,
+    ...rule.shortFlags.flatMap((sf) => [
+      `-${sf}`,
+      ...rule.clusterPrefixes.map((pfx) => `-${pfx}${sf}`),
+    ]),
+  ];
+}
+
+/** The `-f<letter>` clusters of a `git` row: the force letter first, then one more short flag. */
+function gitLeadingClusterSpellings(rule: GitForcePushDenyRule): string[] {
+  return rule.shortFlags.flatMap((sf) => rule.clusterPrefixes.map((pfx) => `-${sf}${pfx}`));
+}
+
+function codexSpecsForDenyRule(rule: ShellDenyRule): CodexRuleSpec[] {
+  const spec = (pattern: StarlarkValue[], match: string, notMatch: string): CodexRuleSpec => ({
+    pattern,
+    justification: rule.fix,
+    match: [match],
+    notMatch: [notMatch],
+  });
+  switch (rule.kind) {
+    case "git":
+      return [
+        spec(
+          ["git", rule.sub, gitFlagSpellings(rule)],
+          `git ${rule.sub} ${rule.longFlags[0]} origin HEAD`,
+          `git ${rule.sub} origin HEAD`,
+        ),
+        spec(
+          ["git", rule.sub, gitLeadingClusterSpellings(rule)],
+          `git ${rule.sub} ${gitLeadingClusterSpellings(rule)[0]} origin HEAD`,
+          `git ${rule.sub} origin HEAD`,
+        ),
+      ];
+    case "git-no-verify":
+      return [
+        spec(
+          ["git", [rule.commitSub, ...CODEX_NO_VERIFY_SUBS], rule.longFlag],
+          `git ${rule.commitSub} ${rule.longFlag} --allow-empty -m x`,
+          `git ${rule.commitSub} -m x`,
+        ),
+        spec(
+          ["git", rule.commitSub, `-${rule.commitShortFlag}`],
+          `git ${rule.commitSub} -${rule.commitShortFlag} -m x`,
+          `git ${rule.commitSub} -m x`,
+        ),
+        spec(
+          [
+            "git",
+            rule.commitSub,
+            CODEX_NO_VERIFY_CLUSTERS.map((tail) => `-${rule.commitShortFlag}${tail}`),
+          ],
+          `git ${rule.commitSub} -${rule.commitShortFlag}${CODEX_NO_VERIFY_CLUSTERS[1]} x`,
+          `git ${rule.commitSub} -m${rule.commitShortFlag} x`,
+        ),
+      ];
+    case "priv":
+      return [spec([rule.programs], `${rule.programs[0]} ls`, "ls -la")];
+    case "program-ops":
+      return [
+        spec(
+          [rule.programs, rule.operand],
+          `${rule.programs[0]} ${rule.operand}`,
+          `${rule.programs[0]} --version`,
+        ),
+      ];
+    case "gh-ops":
+      return rule.subcommands.map((sub) =>
+        spec(
+          [rule.program, ...sub.split(" ")],
+          `${rule.program} ${sub} o/r`,
+          `${rule.program} --version`,
+        ),
+      );
+    case "words":
+      return rule.commands.map((cmd) =>
+        spec(cmd.split(" "), cmd, `${cmd.split(" ")[0]} --version`),
+      );
+    case "rm-root":
+      return [
+        spec(
+          [
+            rule.program,
+            rule.flagClusters,
+            [...new Set([...rmRootLiterals(rule), ...rule.rootGlobs])],
+          ],
+          `${rule.program} ${rule.flagClusters[0]} ${rule.rootGlobs[0]!.replace(/\*$/, "")}`,
+          `${rule.program} ${rule.flagClusters[0]} /tmp/x`,
+        ),
+      ];
+    case "chmod-root": {
+      const head = `${rule.program} -${rule.shortFlags[0]} ${rule.sampleMode}`;
+      return [
+        spec(
+          [rule.program, `-${rule.shortFlags[0]}`, rule.sampleMode, rule.rootPath],
+          `${head} ${rule.rootPath}`,
+          `${head} /tmp/x`,
+        ),
+      ];
+    }
+  }
+}
+
+function codexSpecsForTierRow(row: ShellTierRow): CodexRuleSpec[] {
+  const args = row.arg0 ?? [];
+  return [
+    {
+      pattern: ["git", row.sub ?? "", args.length === 1 ? args[0]! : args],
+      justification: `NEVER run ${row.what}. Work it removes is not recoverable.`,
+      match: [`git ${row.sub} ${args[0]}`],
+      notMatch: ["git status"],
+    },
+  ];
+}
+
+const codexRulesHeader = (): string =>
+  [
+    managedVersionMarker(readInstallingVersion(), "hash"),
+    "# Written by bkit install and upgrade; a hand edit is reported as drift.",
+    "# Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook",
+    "# refuses the rest, and covers these too.",
+  ].join("\n");
+
+const starlarkLiteral = (value: StarlarkValue): string =>
+  Array.isArray(value) ? `[${value.map(starlarkLiteral).join(", ")}]` : JSON.stringify(value);
+
+function codexRowSpecs(): { id: string; specs: CodexRuleSpec[] }[] {
+  const { denyTable } = loadHookRuntime();
+  return [
+    ...denyTable.map((rule) => ({ id: rule.id, specs: codexSpecsForDenyRule(rule) })),
+    ...backstopTierRows().map((row) => ({ id: row.id, specs: codexSpecsForTierRow(row) })),
+  ];
+}
+
+/** The text of `.codex/rules/bkit.rules`: one `forbidden` `prefix_rule` per rendered row. */
+export function buildCodexRules(): string {
+  return renderCodexRules(codexRowSpecs().flatMap((row) => row.specs));
+}
+
+function renderCodexRules(specs: readonly CodexRuleSpec[]): string {
+  const rules = specs.map((s) =>
+    [
+      "prefix_rule(",
+      `    pattern = ${starlarkLiteral(s.pattern)},`,
+      '    decision = "forbidden",',
+      `    justification = ${starlarkLiteral(s.justification)},`,
+      `    match = ${starlarkLiteral(s.match)},`,
+      `    not_match = ${starlarkLiteral(s.notMatch)},`,
+      ")",
+    ].join("\n"),
+  );
+  return `${codexRulesHeader()}\n\n${rules.join("\n\n")}\n`;
+}
+
+/** Repo-relative path of the Codex rules file bkit writes. */
+export const CODEX_RULES_RELPATH = ".codex/rules/bkit.rules";
+
 /**
- * Verify every generated Claude `Bash(...)` rule and OpenCode `permission.bash` rule agrees
- * with `classifyShell`, and every canonical command gets the same verdict on all three surfaces.
+ * Write `.codex/rules/bkit.rules` whole from {@link buildCodexRules}. `wrote` is whether the
+ * on-disk bytes differ from the rendered text; under `dryRun` nothing is written.
+ */
+export function writeCodexRulesArtifact(
+  cwd: string,
+  dryRun: boolean,
+): { path: string; wrote: boolean } {
+  const abs = path.join(cwd, CODEX_RULES_RELPATH);
+  const body = buildCodexRules();
+  const prev = fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+  if (prev === body) return { path: CODEX_RULES_RELPATH, wrote: false };
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, body, "utf-8");
+  }
+  return { path: CODEX_RULES_RELPATH, wrote: true };
+}
+
+/** `deny` when a `forbidden` rule's pattern is a prefix of the command's whitespace-split tokens. */
+export function evaluateCodexShellVerdict(rulesText: string, cmd: string): "deny" | "allow" {
+  const tokens = cmd.split(/\s+/).filter(Boolean);
+  const denied = parseCodexRules(rulesText).some((rule) => {
+    const pattern = rule.pattern;
+    if (!Array.isArray(pattern) || pattern.length === 0 || pattern.length > tokens.length) {
+      return false;
+    }
+    if (rule.decision !== "forbidden") return false;
+    return pattern.every((position, idx) =>
+      Array.isArray(position) ? position.includes(tokens[idx]!) : position === tokens[idx],
+    );
+  });
+  return denied ? "deny" : "allow";
+}
+
+/** Every command a Codex pattern states: one spelling per alternative at each position. */
+function codexPatternSamples(pattern: StarlarkValue): string[] {
+  if (!Array.isArray(pattern)) return [];
+  let samples = [""];
+  for (const position of pattern) {
+    const spellings = Array.isArray(position) ? position.map(String) : [position];
+    samples = samples.flatMap((prefix) =>
+      spellings.map((word) => (prefix === "" ? word : `${prefix} ${word}`)),
+    );
+  }
+  return samples;
+}
+
+/** A Codex `match` / `not_match` example is a command string or a token list. */
+function codexExampleCommand(example: StarlarkValue): string {
+  if (typeof example === "string") return example;
+  return example.map(codexExampleCommand).join(" ");
+}
+
+/**
+ * The `permissions.deny` entries for `.cursor/cli.json`: `Shell(<command prefix>)` for each
+ * first-position spelling, and `Shell(<exe>:<argument glob>)` where a flag may come later.
+ * Cursor's glob turns `*` into any text (`/` included) and keeps every other character literal, so no entry escapes anything.
+ */
+export function buildCursorShellDeny(): string[] {
+  return [...new Set(cursorRowEntries().flatMap((row) => row.entries))];
+}
+
+function cursorRowEntries(): RowEntries[] {
+  const { denyTable } = loadHookRuntime();
+  return [
+    ...denyTable.map((rule) => ({ id: rule.id, entries: cursorEntriesForDenyRule(rule) })),
+    ...backstopTierRows().map((row) => ({
+      id: row.id,
+      entries: (row.arg0 ?? []).map((arg) => `Shell(git ${row.sub} ${arg})`),
+    })),
+  ];
+}
+
+function cursorEntriesForDenyRule(rule: ShellDenyRule): string[] {
+  const out = new Set<string>();
+  const prefix = (words: string): void => void out.add(`Shell(${words})`);
+  const argGlob = (exe: string, args: string[]): void =>
+    void out.add(`Shell(${exe}:${args.join("")})`);
+  switch (rule.kind) {
+    case "git": {
+      const sub = rule.sub;
+      for (const flag of gitFlagSpellings(rule)) prefix(`git ${sub} ${flag}`);
+      for (const lf of rule.longFlags) argGlob("git", [sub, "*", ` ${lf}`, "*"]);
+      for (const sf of rule.shortFlags) {
+        argGlob("git", [`${sub}`, "*", ` -${sf}`, "*"]);
+        for (const pfx of rule.clusterPrefixes) {
+          argGlob("git", [`${sub}`, "*", ` -${pfx}${sf}`, "*"]);
+        }
+      }
+      argGlob("git", [`${sub}`, "*", ` ${rule.refspecPrefix}`, "*"]);
+      break;
+    }
+    case "git-no-verify": {
+      for (const sub of [rule.commitSub, ...CODEX_NO_VERIFY_SUBS]) {
+        prefix(`git ${sub} ${rule.longFlag}`);
+        argGlob("git", [sub, "*", ` ${rule.longFlag}`]);
+      }
+      const short = `-${rule.commitShortFlag}`;
+      prefix(`git ${rule.commitSub} ${short}*`);
+      argGlob("git", [rule.commitSub, "*", ` ${short}`]);
+      break;
+    }
+    case "priv":
+      for (const program of rule.programs) prefix(program);
+      break;
+    case "program-ops":
+      for (const program of rule.programs) prefix(`${program} ${rule.operand}`);
+      break;
+    case "gh-ops":
+      for (const sub of rule.subcommands) prefix(`${rule.program} ${sub}`);
+      break;
+    case "words":
+      for (const cmd of rule.commands) prefix(cmd);
+      break;
+    case "rm-root":
+      for (const flags of rule.flagClusters) {
+        for (const root of rmRootLiterals(rule)) prefix(`${rule.program} ${flags} ${root}`);
+      }
+      break;
+    case "chmod-root":
+      prefix(`${rule.program} -${rule.shortFlags[0]} ${rule.sampleMode} ${rule.rootPath}`);
+      break;
+  }
+  return [...out];
+}
+
+/** A Cursor glob as a regular expression body: `*` is any text (`/` included), every other character is a literal. */
+function cursorGlobSource(glob: string): string {
+  return glob
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+}
+
+/**
+ * Mirrors Cursor's shell matcher: `Shell(x)` matches when `x` globs the command, the command starts
+ * with `x` and a space, or `x` globs the first word; `Shell(exe:args)` needs `exe` to glob the first
+ * word (or the whole command) and `args` to glob the text after the first space.
+ */
+export function evaluateCursorShellVerdict(deny: readonly string[], cmd: string): "deny" | "allow" {
+  const space = cmd.indexOf(" ");
+  const first = space < 0 ? cmd : cmd.slice(0, space);
+  const rest = space < 0 ? "" : cmd.slice(space + 1);
+  const globs = (glob: string, text: string): boolean =>
+    new RegExp(`^${cursorGlobSource(glob)}$`, "s").test(text);
+  const denied = deny.some((raw) => {
+    const inner = /^Shell\((.*)\)$/s.exec(raw)?.[1];
+    if (inner === undefined) return false;
+    const colon = /^([^\s:]+):(.*)$/s.exec(inner);
+    if (colon) return (globs(colon[1]!, first) || globs(colon[1]!, cmd)) && globs(colon[2]!, rest);
+    return (
+      globs(inner, cmd) ||
+      new RegExp(`^${cursorGlobSource(inner)} `, "s").test(cmd) ||
+      globs(inner, first)
+    );
+  });
+  return denied ? "deny" : "allow";
+}
+
+/** The command a `Shell(...)` entry is written to deny: `*` becomes a space. */
+function sampleCommandForCursorEntry(entry: string): string {
+  const inner = /^Shell\((.*)\)$/s.exec(entry)?.[1] ?? entry;
+  const colon = /^([^\s:]+):(.*)$/s.exec(inner);
+  const raw = colon ? `${colon[1]} ${colon[2]}` : inner;
+  return raw.replace(/\*/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export type ParityHost = "claude" | "opencode" | "codex" | "cursor";
+
+const PARITY_HOSTS: readonly ParityHost[] = ["claude", "opencode", "codex", "cursor"];
+
+/** Hook rows the generated permission-file rules never cover: the other lost-work and production tier rows plus the inline hook checks. */
+const HOOK_ONLY_INLINE_ROW_IDS = [
+  "key-read",
+  "env-upload",
+  "ledger-write",
+  "live-file-write",
+  "analysis-limit",
+  "decisions-owner",
+];
+
+function hookOnlyRowIds(): string[] {
+  const tierIds = loadHookRuntime()
+    .tierTable.filter(
+      (row) => !isBackstopTierRow(row) && (row.tier === "lost-work" || row.tier === "production"),
+    )
+    .map((row) => row.id);
+  return [...tierIds, ...HOOK_ONLY_INLINE_ROW_IDS];
+}
+
+/**
+ * Verify every generated Claude `Bash(...)` rule, OpenCode `permission.bash` rule, Codex `prefix_rule`
+ * and Cursor `Shell(...)` entry agrees with `classifyShell`, that every hook row is rendered on a host
+ * or listed as hook-only for it (Antigravity has no repo-level rules, so every row is hook-only there),
+ * and that every canonical command gets the expected verdict on each host.
+ * `opts.extra` adds entries per host in that host's own format; `opts.dropHookOnly` removes row ids from a host's
+ * hook-only list; `opts.dropRendered` removes the entries of row ids from a host's built output.
  * Returns human-readable mismatch lines (empty when in sync).
  */
-export function verifyShellPermissionParity(opts?: { extraClaudeDeny?: string[] }): string[] {
-  const { classifyShell, hookContext } = loadHookRuntime();
+export function verifyShellPermissionParity(opts?: {
+  extra?: Partial<Record<ParityHost, string[]>>;
+  dropHookOnly?: Partial<Record<ParityHost, string[]>>;
+  dropRendered?: Partial<Record<ParityHost, string[]>>;
+}): string[] {
+  const { classifyShell, hookContext, denyTable } = loadHookRuntime();
   const ctx = { ...hookContext({ cwd: process.cwd() }), namesTracked: () => false };
-  const claude = buildClaudeShellPermissions();
-  const claudeDeny = [...claude.deny, ...(opts?.extraClaudeDeny ?? [])];
-  const opencodeBash = buildOpencodeShellPermissions();
+  const droppedEntries = (host: ParityHost, rows: readonly RowEntries[]): Set<string> =>
+    new Set(
+      rows
+        .filter((row) => opts?.dropRendered?.[host]?.includes(row.id))
+        .flatMap((row) => row.entries),
+    );
+  const claudeRows = claudeRowEntries();
+  const claudeDropped = droppedEntries("claude", claudeRows);
+  const claudeDeny = [
+    ...buildClaudeShellPermissions().deny.filter((entry) => !claudeDropped.has(entry)),
+    ...(opts?.extra?.claude ?? []),
+  ];
+  const opencodeRows = opencodeRowEntries();
+  const opencodeBash: Record<string, ShellEffect> = buildOpencodeShellPermissions();
+  for (const glob of droppedEntries("opencode", opencodeRows)) delete opencodeBash[glob];
+  for (const glob of opts?.extra?.opencode ?? []) opencodeBash[glob] = "deny";
+  const codexRows = codexRowSpecs();
+  const codexBuilt = opts?.dropRendered?.codex
+    ? renderCodexRules(
+        codexRows
+          .filter((row) => !opts.dropRendered?.codex?.includes(row.id))
+          .flatMap((row) => row.specs),
+      )
+    : buildCodexRules();
+  const codexText = [codexBuilt, ...(opts?.extra?.codex ?? [])].join("\n");
+  const cursorRows = cursorRowEntries();
+  const cursorDropped = droppedEntries("cursor", cursorRows);
+  const cursorDeny = [
+    ...buildCursorShellDeny().filter((entry) => !cursorDropped.has(entry)),
+    ...(opts?.extra?.cursor ?? []),
+  ];
   const findings: string[] = [];
 
   const classifyTier = (cmd: string): ShellEffect => {
@@ -531,19 +1130,125 @@ export function verifyShellPermissionParity(opts?: { extraClaudeDeny?: string[] 
     }
   }
 
+  let codexRules: Record<string, StarlarkValue>[] = [];
+  let codexParsed = true;
+  try {
+    codexRules = parseCodexRules(codexText);
+  } catch (err) {
+    codexParsed = false;
+    findings.push(`codex rules: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  for (const rule of codexRules) {
+    const label = JSON.stringify(rule.pattern);
+    if (rule.decision !== "forbidden") {
+      findings.push(`codex rule ${label}: decision is not "forbidden"`);
+    }
+    for (const sample of codexPatternSamples(rule.pattern)) {
+      if (evaluateCodexShellVerdict(codexText, sample) !== "deny") {
+        findings.push(`codex rule ${label}: sample "${sample}" does not match its own pattern`);
+        continue;
+      }
+      const hookVerdict = classifyTier(sample);
+      if (hookVerdict !== "deny") {
+        findings.push(
+          `codex rule ${label}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`,
+        );
+      }
+    }
+    for (const [key, expected] of [
+      ["match", "deny"],
+      ["not_match", "allow"],
+    ] as const) {
+      const examples = Array.isArray(rule[key]) ? (rule[key] as StarlarkValue[]) : [];
+      for (const example of examples.map(codexExampleCommand)) {
+        const hookVerdict = classifyTier(example);
+        if (hookVerdict !== expected) {
+          findings.push(
+            `codex rule ${label}: ${key} example "${example}" classified by classifyShell as ${hookVerdict}, expected ${expected}`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const entry of cursorDeny) {
+    const sample = sampleCommandForCursorEntry(entry);
+    if (evaluateCursorShellVerdict([entry], sample) !== "deny") {
+      findings.push(`cursor deny ${entry}: sample "${sample}" does not match its own entry`);
+      continue;
+    }
+    const hookVerdict = classifyTier(sample);
+    if (hookVerdict !== "deny") {
+      findings.push(
+        `cursor deny ${entry}: sample "${sample}" classified by classifyShell as ${hookVerdict}, expected deny`,
+      );
+    }
+  }
+
+  /** A row is rendered on a host when its builder emits entries for it and the host's output carries every one. */
+  const renderedOn = (rows: readonly RowEntries[], output: ReadonlySet<string>): Set<string> =>
+    new Set(
+      rows
+        .filter((row) => row.entries.length > 0 && row.entries.every((e) => output.has(e)))
+        .map((row) => row.id),
+    );
+  const codexOutput = new Set(codexRules.map((rule) => JSON.stringify(rule.pattern)));
+  const renderedByHost: Record<ParityHost, Set<string>> = {
+    claude: renderedOn(claudeRows, new Set(claudeDeny)),
+    opencode: renderedOn(
+      opencodeRows,
+      new Set(Object.keys(opencodeBash).filter((glob) => opencodeBash[glob] === "deny")),
+    ),
+    codex: renderedOn(
+      codexRows.map((row) => ({
+        id: row.id,
+        entries: row.specs.map((spec) => JSON.stringify(spec.pattern)),
+      })),
+      codexOutput,
+    ),
+    cursor: renderedOn(cursorRows, new Set(cursorDeny)),
+  };
+  const hookOnlyIds = hookOnlyRowIds();
+  const allIds = [
+    ...new Set([
+      ...denyTable.map((rule) => rule.id),
+      ...backstopTierRows().map((row) => row.id),
+      ...hookOnlyIds,
+    ]),
+  ];
+  const coverage: { host: string; rendered: ReadonlySet<string>; hookOnly: ReadonlySet<string> }[] =
+    [
+      ...PARITY_HOSTS.map((host) => ({
+        host,
+        rendered: renderedByHost[host],
+        hookOnly: new Set(hookOnlyIds.filter((id) => !opts?.dropHookOnly?.[host]?.includes(id))),
+      })),
+      { host: "antigravity", rendered: new Set<string>(), hookOnly: new Set(allIds) },
+    ];
+  for (const { host, rendered, hookOnly } of coverage) {
+    for (const id of allIds) {
+      if (!rendered.has(id) && !hookOnly.has(id)) {
+        findings.push(`${host}: row "${id}" is neither rendered nor on the hook-only list`);
+      }
+    }
+  }
+
+  const surfaces: Record<ParityHost, (cmd: string) => ShellEffect> = {
+    claude: (cmd) => evaluateClaudeShellVerdict(claudeDeny, cmd),
+    opencode: (cmd) => evaluateOpencodeShellVerdict(opencodeBash, cmd),
+    codex: (cmd) => evaluateCodexShellVerdict(codexText, cmd),
+    cursor: (cmd) => evaluateCursorShellVerdict(cursorDeny, cmd),
+  };
   for (const row of CANONICAL_REPRESENTATIVES) {
     const hookV = classifyTier(row.cmd);
-    const claudeV = evaluateClaudeShellVerdict(claudeDeny, row.cmd);
-    const opencodeV = evaluateOpencodeShellVerdict(opencodeBash, row.cmd);
     if (hookV !== row.expect) {
       findings.push(`classifyShell "${row.cmd}": got ${hookV}, expected ${row.expect}`);
     }
-    const surfaceExpect = row.surface ?? row.expect;
-    if (claudeV !== surfaceExpect) {
-      findings.push(`claude "${row.cmd}": got ${claudeV}, expected ${surfaceExpect}`);
-    }
-    if (opencodeV !== surfaceExpect) {
-      findings.push(`opencode "${row.cmd}": got ${opencodeV}, expected ${surfaceExpect}`);
+    for (const host of PARITY_HOSTS) {
+      if (host === "codex" && !codexParsed) continue;
+      const expected = row.hostSurface?.[host] ?? row.surface ?? row.expect;
+      const got = surfaces[host](row.cmd);
+      if (got !== expected) findings.push(`${host} "${row.cmd}": got ${got}, expected ${expected}`);
     }
   }
 

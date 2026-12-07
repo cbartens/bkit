@@ -15,6 +15,7 @@ import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { writeCodexCloudDoc } from "../cloud-env.js";
+import { writeCodexRulesArtifact } from "../shell-permissions.js";
 import type { ModuleContext } from "./index.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
 
@@ -208,8 +209,9 @@ export function runCodexModule(ctx: ModuleContext): void {
 
   // --- bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor hook ---
   // Registered on matcher `Bash` in hooks.json above. Same decision engine as Cursor;
-  // the deny tier blocks, the ask tier is advisory because Codex parses but does not
-  // implement `permissionDecision: "ask"`.
+  // the deny tier (the production tier included) blocks, and the advisory tiers are
+  // `additionalContext` because Codex parses but does not implement
+  // `permissionDecision: "ask"`.
   {
     const railSrc = path.join(codexHooks, "bkit-guardrails.cjs");
     const railDst = ".codex/hooks/bkit-guardrails.cjs";
@@ -218,6 +220,16 @@ export function runCodexModule(ctx: ModuleContext): void {
       const prevLen = ws.writes.length;
       writeTier2(railSrc, railDst, ctx.tokens, "slash-comment", dryRun, ws);
       if (ws.writes.length > prevLen) console.log(`${logPrefix} ${tag}codex: ${railDst}`);
+    }
+  }
+
+  // --- .codex/rules/bkit.rules — whole file rendered from the hard-deny table; Codex refuses
+  // these commands itself, with the guardrails hook above gone or crashed ---
+  {
+    const art = writeCodexRulesArtifact(process.cwd(), dryRun);
+    if (art.wrote) {
+      ws.writes.push({ path: art.path, action: "write" });
+      console.log(`${logPrefix} ${tag}codex: ${art.path}`);
     }
   }
 

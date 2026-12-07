@@ -2921,8 +2921,8 @@ const WHOLE_TREE_PATH = /^(?:\.\.?\/?|:\/\.?)$/;
 /**
  * Declarative tier table shared by runtime `classifyShell` and install-time
  * `.bkit/core/engine/install/shell-permissions.ts`. `tier` is `lost-work` (hard-denied while
- * work could be lost), `production` (the one ask), `refuse-once` or `allow`. A row with
- * `backstop: false` generates no permission-file rule. The first row a command matches wins.
+ * work could be lost), `production` (the one ask), `refuse-once` or `allow`. Only a `lost-work` row
+ * without `backstop: false` generates a permission-file rule. The first row a command matches wins.
  * A `lost-work` row is hard-denied while its work is at risk, a `cleanup` row is refused once
  * then; with nothing at risk both run in a feature worktree and are refused once in the main
  * checkout. `always` keeps a `lost-work` row at risk. `onlyIn` limits a row to one location.
@@ -3015,7 +3015,6 @@ const SHELL_TIER_TABLE = [
     id: "git-stash-drop",
     tier: "lost-work",
     always: true,
-    backstop: false,
     kind: "git-sub",
     sub: "stash",
     arg0: ["drop", "clear"],

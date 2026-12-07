@@ -39,6 +39,7 @@ import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
 import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
 import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
+import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
 import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
@@ -719,6 +720,13 @@ export async function runUpgradeCommand(upgradeFlags) {
         const cwd = process.cwd();
         if (renderModules.has("cursor")) {
             const art = writeCursorCliPermissionsArtifact(cwd, upgradeFlags.dryRun);
+            if (art.wrote) {
+                artifactWrites.push(art.path);
+                console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
+            }
+        }
+        if (renderModules.has("codex")) {
+            const art = writeCodexRulesArtifact(cwd, upgradeFlags.dryRun);
             if (art.wrote) {
                 artifactWrites.push(art.path);
                 console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);

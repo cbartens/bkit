@@ -1,0 +1,116 @@
+# <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+# Written by bkit install and upgrade; a hand edit is reported as drift.
+# Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook
+# refuses the rest, and covers these too.
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "--force-with-lease", "--force-if-includes", "-f", "-uf", "-vf", "-qf", "-nf", "-df", "-4f", "-6f"]],
+    decision = "forbidden",
+    justification = "NEVER force-push (--force, --force-with-lease, --force-if-includes, -f or a +refspec). Use a normal push.",
+    match = ["git push --force origin HEAD"],
+    not_match = ["git push origin HEAD"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["-fu", "-fv", "-fq", "-fn", "-fd", "-f4", "-f6"]],
+    decision = "forbidden",
+    justification = "NEVER force-push (--force, --force-with-lease, --force-if-includes, -f or a +refspec). Use a normal push.",
+    match = ["git push -fu origin HEAD"],
+    not_match = ["git push origin HEAD"],
+)
+
+prefix_rule(
+    pattern = ["git", ["commit", "push", "merge", "rebase", "am"], "--no-verify"],
+    decision = "forbidden",
+    justification = "NEVER skip git hooks (--no-verify, commit -n, HUSKY=0, core.hooksPath). Fix what the hook reports.",
+    match = ["git commit --no-verify --allow-empty -m x"],
+    not_match = ["git commit -m x"],
+)
+
+prefix_rule(
+    pattern = ["git", "commit", "-n"],
+    decision = "forbidden",
+    justification = "NEVER skip git hooks (--no-verify, commit -n, HUSKY=0, core.hooksPath). Fix what the hook reports.",
+    match = ["git commit -n -m x"],
+    not_match = ["git commit -m x"],
+)
+
+prefix_rule(
+    pattern = ["git", "commit", ["-na", "-nm", "-ns", "-nv", "-nq", "-nF", "-nC", "-nc", "-ne", "-ni", "-no", "-np", "-nS", "-nu", "-nam"]],
+    decision = "forbidden",
+    justification = "NEVER skip git hooks (--no-verify, commit -n, HUSKY=0, core.hooksPath). Fix what the hook reports.",
+    match = ["git commit -nm x"],
+    not_match = ["git commit -mn x"],
+)
+
+prefix_rule(
+    pattern = [["sudo", "doas"]],
+    decision = "forbidden",
+    justification = "NEVER run a command as root (sudo, doas). Ask the user to run the step.",
+    match = ["sudo ls"],
+    not_match = ["ls -la"],
+)
+
+prefix_rule(
+    pattern = [["pnpm", "npm", "bun"], "publish"],
+    decision = "forbidden",
+    justification = "NEVER publish a package from a run. Ask the user to publish it.",
+    match = ["pnpm publish"],
+    not_match = ["pnpm --version"],
+)
+
+prefix_rule(
+    pattern = ["gh", "repo", "delete"],
+    decision = "forbidden",
+    justification = "NEVER delete a repository from a run.",
+    match = ["gh repo delete o/r"],
+    not_match = ["gh --version"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "bkit:text:ceiling", "raise"],
+    decision = "forbidden",
+    justification = "NEVER raise the text ceiling. Cut words instead.",
+    match = ["pnpm bkit:text:ceiling raise"],
+    not_match = ["pnpm --version"],
+)
+
+prefix_rule(
+    pattern = ["bkit", "manage", "end"],
+    decision = "forbidden",
+    justification = "NEVER end a manage run from the shell. The owner ends it.",
+    match = ["bkit manage end"],
+    not_match = ["bkit --version"],
+)
+
+prefix_rule(
+    pattern = ["pnpm", "bkit", "manage", "end"],
+    decision = "forbidden",
+    justification = "NEVER end a manage run from the shell. The owner ends it.",
+    match = ["pnpm bkit manage end"],
+    not_match = ["pnpm --version"],
+)
+
+prefix_rule(
+    pattern = ["rm", ["-rf", "-fr"], ["/", "~", "~/", "$HOME", "$HOME/", "${HOME}", "${HOME}/", "/*", "~/*", "$HOME/*", "${HOME}/*"]],
+    decision = "forbidden",
+    justification = "NEVER run rm -rf against /, ~, or $HOME. Narrow the path to the target directory.",
+    match = ["rm -rf /"],
+    not_match = ["rm -rf /tmp/x"],
+)
+
+prefix_rule(
+    pattern = ["chmod", "-R", "777", "/"],
+    decision = "forbidden",
+    justification = "NEVER make the filesystem root world-writable.",
+    match = ["chmod -R 777 /"],
+    not_match = ["chmod -R 777 /tmp/x"],
+)
+
+prefix_rule(
+    pattern = ["git", "stash", ["drop", "clear"]],
+    decision = "forbidden",
+    justification = "NEVER run git stash drop. Work it removes is not recoverable.",
+    match = ["git stash drop"],
+    not_match = ["git status"],
+)

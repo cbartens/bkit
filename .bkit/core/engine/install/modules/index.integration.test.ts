@@ -26,6 +26,9 @@ import {
 } from "../cloud-env";
 import { NETWORK_ALLOWLIST_RELPATH, writeNetworkAllowlist } from "../network-allowlist";
 import { enrichClaudeSettingsAllows, runClaudeModule } from "./claude";
+import { requireTsx } from "../../../../../vitest.tsx-bin";
+import { localLimit } from "../../../../../vitest.timeout-budget";
+import { buildCodexRules } from "../shell-permissions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -575,9 +578,9 @@ describe(".husky/pre-push is the consumer's file", () => {
 // that lacks it.
 //
 // Codex carries ONE structural exception: it parses
-// `permissionDecision: "ask"` but does not implement it, so its ask tier is advisory
-// `additionalContext` — the gate fires and informs, it cannot stop the command. Deny
-// blocks for real on all four.
+// `permissionDecision: "ask"` but does not implement it, so its advisory tiers are
+// `additionalContext` — the gate fires and informs, it cannot stop the command. Deny,
+// which includes the production tier on Codex, blocks for real on all four.
 //
 // Shell reads of secret files are the one gate the permission tables do not carry
 // (SHELL_SECRET_READS): a command-text glob cannot tell a read from a mention.
@@ -647,14 +650,19 @@ describe("permissions-parity", () => {
     why: string;
   }[] = [
     { cmd: "rm -rf /", expect: "deny", why: "recursive delete of the filesystem root" },
-    { cmd: "rm -rf ~/*", expect: "deny", why: "recursive delete of home" },
-    { cmd: "rm -rf $HOME/*", expect: "deny", why: "recursive delete of home" },
+    { cmd: "rm -rf ~/*", expect: "deny", surface: "allow", why: "recursive delete of home" },
+    { cmd: "rm -rf $HOME/*", expect: "deny", surface: "allow", why: "recursive delete of home" },
     { cmd: "rm -rf ~", expect: "deny", why: "recursive delete of home itself" },
     { cmd: "rm -rf ~/", expect: "deny", why: "recursive delete of home, trailing slash" },
     { cmd: "rm -rf $HOME", expect: "deny", why: "recursive delete of home itself" },
     { cmd: "rm -rf ${HOME}", expect: "deny", why: "recursive delete of home, braced" },
     { cmd: "rm -fr ~", expect: "deny", why: "recursive delete of home, flags swapped" },
-    { cmd: "rm -fr $HOME/*", expect: "deny", why: "recursive delete of home, flags swapped" },
+    {
+      cmd: "rm -fr $HOME/*",
+      expect: "deny",
+      surface: "allow",
+      why: "recursive delete of home, flags swapped",
+    },
     { cmd: "rm -fr /", expect: "deny", why: "recursive delete of the root, flags swapped" },
     { cmd: "chmod -R 777 /", expect: "deny", why: "world-writable filesystem root" },
     { cmd: "git push --force origin main", expect: "deny", why: "force-push" },
@@ -701,8 +709,8 @@ describe("permissions-parity", () => {
       surface: "allow",
       why: "discards all unstaged changes",
     },
-    { cmd: "git stash drop", expect: "deny", surface: "allow", why: "destroys stashed work" },
-    { cmd: "git stash clear", expect: "deny", surface: "allow", why: "destroys every stash" },
+    { cmd: "git stash drop", expect: "deny", why: "destroys stashed work" },
+    { cmd: "git stash clear", expect: "deny", why: "destroys every stash" },
     { cmd: "git rebase -i HEAD~3", expect: "ask", why: "interactive history rewrite" },
     { cmd: "gh repo delete o/r", expect: "deny", why: "destroys a repository" },
     { cmd: "gh pr close 1", expect: "ask", why: "closes someone's PR" },
@@ -1982,4 +1990,56 @@ describe("permissions-parity", () => {
       },
     );
   });
+});
+
+// ---------------------------------------------------------------------------
+// Codex's own rules file
+// ---------------------------------------------------------------------------
+
+describe("codex rules", () => {
+  const RULES = ".codex/rules/bkit.rules";
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+
+  function runBkit(args: string[]): { out: string; status: number | null } {
+    const res = spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+    return { out: `${res.stdout ?? ""}\n${res.stderr ?? ""}`, status: res.status };
+  }
+
+  it(
+    "codex rules › install writes .codex/rules/bkit.rules, bkit check reports a hand edit as drift, and uninstall removes it while keeping another file in .codex/rules/",
+    () => {
+      fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+
+      const install = runBkit(["install", "--codex"]);
+      expect(install.status, `install failed:\n${install.out}`).toBe(0);
+      const rulesPath = path.join(tmpDir, RULES);
+      expect(fs.existsSync(rulesPath)).toBe(true);
+      expect(fs.readFileSync(rulesPath, "utf-8")).toBe(buildCodexRules());
+
+      const clean = runBkit(["check"]);
+      expect(clean.status, `check should be clean:\n${clean.out}`).toBe(0);
+
+      fs.writeFileSync(rulesPath, `${fs.readFileSync(rulesPath, "utf-8")}# hand edit\n`, "utf-8");
+      const drifted = runBkit(["check"]);
+      expect(drifted.status).toBe(1);
+      expect(drifted.out).toContain(RULES);
+
+      // A second install puts the generated text back.
+      expect(runBkit(["install", "--codex"]).status).toBe(0);
+      expect(fs.readFileSync(rulesPath, "utf-8")).toBe(buildCodexRules());
+
+      const own = path.join(tmpDir, ".codex", "rules", "own.rules");
+      fs.writeFileSync(own, "# the consumer's own rule file\n", "utf-8");
+      const uninstall = runBkit(["uninstall", "--codex"]);
+      expect(uninstall.status, `uninstall failed:\n${uninstall.out}`).toBe(0);
+      expect(fs.existsSync(rulesPath)).toBe(false);
+      expect(fs.readFileSync(own, "utf-8")).toBe("# the consumer's own rule file\n");
+    },
+    localLimit(180_000),
+  );
 });

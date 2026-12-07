@@ -13,8 +13,8 @@
 //
 //   1. ENVELOPE. stdin is `{ conversationId, toolCall: { name, args }, workspacePaths }`;
 //      the command is `args.CommandLine`.
-//   2. OUTPUT. stdout is `{ decision, reason }`. deny → `deny` (private-key reads too);
-//      ask (the production tier) → Antigravity's own `ask`, which prompts the human;
+//   2. OUTPUT. stdout is `{ decision, reason }`. deny → `deny` (private-key reads too, and
+//      the production tier, which `classifyShell` returns to Antigravity as a deny);
 //      refuse-once commands, `.env` reads through the read tool and the shell-as-edit
 //      advisory deny the call once with the advisory as the reason, because only a deny's
 //      reason reaches the model — the agent's retry goes through and a refuse-once retry is
@@ -96,7 +96,7 @@ function decideRead(filePath, p) {
 
 /**
  * Entry point — pure. Takes the parsed hook payload, returns Antigravity's
- * `{ decision: "allow"|"ask"|"deny", reason? }`, or `null` when bkit has no opinion
+ * `{ decision: "allow"|"deny", reason? }`, or `null` when bkit has no opinion
  * (the caller decides what a no-opinion result means).
  */
 function bkitGuardrails(payload) {
@@ -114,7 +114,7 @@ function bkitGuardrails(payload) {
   const ctx = withGuardContext(hookContext(p));
   const tier = classifyShell(cmd, "antigravity", ctx);
   if (!tier) return null;
-  const hold = tier.tier !== "deny" && tier.tier !== "ask";
+  const hold = tier.tier !== "deny";
   const advice = composeAdvice(tier, "antigravity", ADVICE_BUDGETS.antigravity, {
     command: cmd,
     ctx,
@@ -123,7 +123,7 @@ function bkitGuardrails(payload) {
     // The retry text the hold-once delivery appends counts against the budget.
     reserve: hold ? adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.antigravity.unit) : 0,
   });
-  if (!hold) return { decision: tier.tier === "deny" ? "deny" : "ask", reason: advice.text };
+  if (!hold) return { decision: "deny", reason: advice.text };
   const signature = agCallSignature(tool, input);
   if (tier.tier === "refuse-once") {
     const held = holdOrRetry(

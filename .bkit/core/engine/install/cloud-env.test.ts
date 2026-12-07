@@ -51,6 +51,7 @@ import {
 import { isOpencodeProvider } from "../render/models";
 import { parsePins } from "../commands/ci/pins";
 import { ISSUE_TRACKERS } from "./manifest";
+import { buildCursorShellDeny } from "./shell-permissions";
 import type { TokenMap } from "./placeholders";
 
 let tmpDir: string;
@@ -1103,8 +1104,33 @@ describe("writeCursorCliPermissionsArtifact — .cursor/cli.json writer", () => 
     const res = writeCursorCliPermissionsArtifact(tmpDir, false);
     expect(res).toEqual({ path: rel, wrote: true });
     expect(JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8"))).toEqual({
-      permissions: { allow: ["Mcp(sentry:*)", "Mcp(supabase:*)"], deny: [] },
+      permissions: {
+        allow: ["Mcp(sentry:*)", "Mcp(supabase:*)"],
+        deny: buildCursorShellDeny(),
+      },
     });
+  });
+
+  it("writeCursorCliPermissionsArtifact — .cursor/cli.json writer › writes the generated Shell deny entries, with and without MCP servers", () => {
+    const expectedDeny = buildCursorShellDeny();
+    expect(expectedDeny.length).toBeGreaterThan(0);
+    expect(expectedDeny).toContain("Shell(git push --force)");
+    expect(expectedDeny).toContain("Shell(sudo)");
+    expect(expectedDeny.every((entry) => /^Shell\(.+\)$/.test(entry))).toBe(true);
+
+    writeCursorCliPermissionsArtifact(tmpDir, false);
+    const without = JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8"));
+    expect(without.permissions.allow).toEqual([]);
+    expect(without.permissions.deny).toEqual(expectedDeny);
+
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\nsentry\n<!-- mcp-servers:end -->\n",
+    );
+    writeCursorCliPermissionsArtifact(tmpDir, false);
+    const withServers = JSON.parse(fs.readFileSync(path.join(tmpDir, rel), "utf-8"));
+    expect(withServers.permissions.allow).toEqual(["Mcp(sentry:*)"]);
+    expect(withServers.permissions.deny).toEqual(expectedDeny);
   });
 
   it("writes an empty allow list when no servers are declared", () => {

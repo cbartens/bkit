@@ -1531,15 +1531,96 @@ it("retired settings entries — find and prune › upgrade prunes the v6.2.0 Cl
   expect(again).toEqual(out);
 });
 
-it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask", () => {
-  expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(12 + V620_CLAUDE_ASKS.length);
+/** The `/*` root rows v6.2.0 shipped in `.claude/settings.json` `permissions.deny`. */
+const OVER_BROAD_CLAUDE_ROOT_ROWS = [
+  "Bash(rm -rf /*)",
+  "Bash(rm -rf ~/*)",
+  "Bash(rm -rf $HOME/*)",
+  "Bash(rm -rf ${HOME}/*)",
+  "Bash(rm -fr /*)",
+  "Bash(rm -fr ~/*)",
+  "Bash(rm -fr $HOME/*)",
+  "Bash(rm -fr ${HOME}/*)",
+];
+
+/** The bare root rows `buildClaudeShellPermissions` still generates. */
+const BARE_CLAUDE_ROOT_ROWS = [
+  "Bash(rm -rf /)",
+  "Bash(rm -rf ~)",
+  "Bash(rm -rf ~/)",
+  "Bash(rm -rf $HOME)",
+  "Bash(rm -rf $HOME/)",
+  "Bash(rm -rf ${HOME})",
+  "Bash(rm -rf ${HOME}/)",
+  "Bash(rm -fr /)",
+  "Bash(rm -fr ~)",
+  "Bash(rm -fr ~/)",
+  "Bash(rm -fr $HOME)",
+  "Bash(rm -fr $HOME/)",
+  "Bash(rm -fr ${HOME})",
+  "Bash(rm -fr ${HOME}/)",
+  "Bash(chmod -R 777 /:*)",
+];
+
+it("retired settings entries — find and prune › upgrade prunes the over-broad Claude root rows and keeps the bare root rows", () => {
+  const mine = ["Bash(rm -rf ./build/*)", "Read(./**/*.pem)"];
+  const oldShape = {
+    permissions: {
+      allow: ["Bash(*)"],
+      deny: [...OVER_BROAD_CLAUDE_ROOT_ROWS, ...BARE_CLAUDE_ROOT_ROWS, ...mine],
+    },
+  };
+
+  const registered = RETIRED_SETTINGS_ENTRIES.filter((e) => e.path === "permissions.deny")
+    .filter((e) => e.file === ".claude/settings.json")
+    .map((e) => e.value);
+  expect(registered).toEqual(expect.arrayContaining(OVER_BROAD_CLAUDE_ROOT_ROWS));
+  for (const bare of BARE_CLAUDE_ROOT_ROWS) expect(registered).not.toContain(bare);
+
+  const pruned = pruneRetiredSettingsEntries(".claude/settings.json", oldShape as JsonValue) as {
+    permissions: { allow: string[]; deny: string[] };
+  };
+  expect(pruned.permissions.deny).toEqual([...BARE_CLAUDE_ROOT_ROWS, ...mine]);
+  expect(pruned.permissions.allow).toEqual(["Bash(*)"]);
+
+  // The upgrade path: the old-shape file on disk against the current template.
+  const src = path.join(tmpDir, "template-settings.json");
+  const dst = path.join(tmpDir, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.writeFileSync(
+    src,
+    JSON.stringify({ permissions: { allow: ["Bash(*)"], deny: BARE_CLAUDE_ROOT_ROWS } }, null, 2) +
+      "\n",
+    "utf-8",
+  );
+  fs.writeFileSync(dst, JSON.stringify(oldShape, null, 2) + "\n", "utf-8");
+
+  writeTier2JsonContained(src, dst, false, makeWriteSet());
+  const onDisk = JSON.parse(fs.readFileSync(dst, "utf-8")) as {
+    permissions: { allow: string[]; deny: string[] };
+  };
+  for (const row of OVER_BROAD_CLAUDE_ROOT_ROWS) expect(onDisk.permissions.deny).not.toContain(row);
+  for (const row of BARE_CLAUDE_ROOT_ROWS) expect(onDisk.permissions.deny).toContain(row);
+  for (const row of mine) expect(onDisk.permissions.deny).toContain(row);
+  expect(onDisk.permissions.allow).toEqual(["Bash(*)"]);
+
+  // A second upgrade changes nothing.
+  const firstRun = fs.readFileSync(dst, "utf-8");
+  writeTier2JsonContained(src, dst, false, makeWriteSet());
+  expect(fs.readFileSync(dst, "utf-8")).toBe(firstRun);
+});
+
+it("retired settings list holds the 12 earlier entries plus every v6.2.0 shipped ask and over-broad root row", () => {
+  expect(RETIRED_SETTINGS_ENTRIES).toHaveLength(
+    12 + V620_CLAUDE_ASKS.length + OVER_BROAD_CLAUDE_ROOT_ROWS.length,
+  );
   const keys = RETIRED_SETTINGS_ENTRIES.map((e) => `${e.file}|${e.path}|${e.value}`);
   expect(keys).toEqual(
     expect.arrayContaining(
       V620_CLAUDE_ASKS.map((value) => `.claude/settings.json|permissions.ask|${value}`),
     ),
   );
-  const earlier = RETIRED_SETTINGS_ENTRIES.filter((e) => e.path !== "permissions.ask");
+  const earlier = RETIRED_SETTINGS_ENTRIES.filter((e) => e.path === "permissions.allow");
   expect(earlier).toHaveLength(12);
 });
 
@@ -1552,7 +1633,8 @@ describe("retired settings entries — find and prune", () => {
     expect(text).toContain(RETIRED_LINEAR);
     expect(RETIRED_SETTINGS_ENTRIES.length).toBeGreaterThanOrEqual(12);
     expect(text).toContain("Bash(git push --force-with-lease:*)");
-    expect(text).not.toContain("Bash(rm -rf ~/*)");
+    expect(text).toContain("Bash(rm -rf ~/*)");
+    expect(text).not.toContain('"Bash(rm -rf ~/)"');
   });
 
   it("removes the retired force-with-lease allow row and keeps the person's entries", () => {
@@ -2498,7 +2580,7 @@ describe("pruneRetiredSettingsEntries — retired shell permission rows", () => 
     const doc = {
       permissions: {
         allow: ["Bash(*)", lease],
-        deny: ["Bash(rm -rf ~/*)", "Bash(my-custom-tool *)", "Read(./**/*.pem)"],
+        deny: ["Bash(rm -rf ~/*)", "Bash(rm -rf ~/)", "Bash(my-custom-tool *)", "Read(./**/*.pem)"],
         ask: ["Bash(my-custom-ask *)"],
       },
     };
@@ -2506,7 +2588,8 @@ describe("pruneRetiredSettingsEntries — retired shell permission rows", () => 
       permissions: { allow: string[]; deny: string[]; ask: string[] };
     };
     expect(pruned.permissions.allow).toEqual(["Bash(*)"]);
-    expect(pruned.permissions.deny).toContain("Bash(rm -rf ~/*)");
+    expect(pruned.permissions.deny).not.toContain("Bash(rm -rf ~/*)");
+    expect(pruned.permissions.deny).toContain("Bash(rm -rf ~/)");
     expect(pruned.permissions.deny).toContain("Bash(my-custom-tool *)");
     expect(pruned.permissions.deny).toContain("Read(./**/*.pem)");
     expect(pruned.permissions.ask).toEqual(["Bash(my-custom-ask *)"]);
@@ -2537,7 +2620,8 @@ describe("pruneRetiredSettingsEntries — retired shell permission rows", () => 
       permissions: { allow: string[]; deny: string[]; ask: string[] };
     };
     expect(onDisk.permissions.allow).not.toContain(lease);
-    expect(onDisk.permissions.deny).toContain("Bash(rm -rf ~/*)");
+    expect(onDisk.permissions.deny).not.toContain("Bash(rm -rf ~/*)");
+    expect(onDisk.permissions.deny).toContain("Bash(rm -rf ~/)");
     expect(onDisk.permissions.deny).toContain("Bash(my-custom-tool *)");
     expect(onDisk.permissions.ask).toEqual(["Bash(my-custom-ask *)"]);
   });

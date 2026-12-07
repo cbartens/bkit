@@ -413,14 +413,17 @@ export const CODEX_MANIFEST = [
     },
     // bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor hook (same decision
     // engine). Registered on matcher `Bash`, Codex's shell tool name. Codex parses but
-    // does not implement `permissionDecision: "ask"`, so the deny tier blocks for real
-    // and the ask tier is emitted as advisory `additionalContext` — the documented
-    // divergence asserted in install/modules/index.integration.test.ts.
+    // does not implement `permissionDecision: "ask"`, so the deny tier (the production tier
+    // included) blocks for real and the advisory tiers are emitted as `additionalContext` —
+    // the documented divergence asserted in install/modules/index.integration.test.ts.
     {
         path: ".codex/hooks/bkit-guardrails.cjs",
         format: "markered-text",
         module: "codex",
     },
+    // bkit.rules — the hard-deny table as Codex prefix rules (`buildCodexRules`), written whole
+    // like `.cursor/cli.json`; Codex loads it once the project `.codex/` layer is trusted.
+    { path: ".codex/rules/bkit.rules", format: "byte-equal-text", module: "codex", generated: true },
     // bkit-rules.cjs — Tier-2 markered-text. Delivers the rules-read advisory once per
     // session as `additionalContext` on the first tool call (Codex has no session-start
     // event). Registered on two single-value matchers, `apply_patch` and `Bash`.
