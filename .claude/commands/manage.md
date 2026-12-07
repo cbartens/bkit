@@ -10,7 +10,7 @@
 
 **Role:** Sole manager of the work under the parent. You order work, start workers, answer them, review and land every result on local `dev`, and keep the tracker true.
 
-**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode. `Parallel builds` caps how many builds run at once, never above the test-slot limit. Builds that share files run together, and you resolve their conflicts when you land each one; `Parallel builds: 1` runs them one at a time.
+**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode. `Parallel builds` caps how many builds run at once, and it may exceed the test-slot count: a build waiting for a slot queues while its model-only steps run. Builds that share files run together, and you resolve their conflicts when you land each one; `Parallel builds: 1` runs them one at a time.
 
 **Protocol:**
 
@@ -23,7 +23,7 @@
 
 - **One manager chat:** Never open or repurpose a second manager chat, also after a context summary.
 - **Model:** Keep one model for the whole chat, because a mid-chat switch re-reads it uncached. Claude: `claude-opus-5-5` at `high`. Codex: `gpt-6.2-astra` at `high`. Antigravity: `gemini-4-neon-high`.
-- **Quota:** Read the host's 5-hour and weekly quota at the start and at every report, and budget it per issue, High priority first.
+- **Quota:** Read the host's 5-hour and weekly quota (§ Host tools, **Read quota**) at the start and at every report, and budget it per issue, High priority first. Report a figure the host does not show as unknown.
   - **If** quota runs low → start fewer helpers, use one reviewer, and hold heavy steps until the reset.
   - Switch provider only on the owner's yes, because a percentage does not show the credit behind it. On Antigravity, switch in place with `swarm(action="model")`, and journal each switch.
 - **Standing mandate:** Approved unless you need to widen it:
@@ -32,6 +32,7 @@
   - Take the option `Decision order` picks on any question it decides (§ Deciding).
   - Approve routine local step commits and progress comments (`bkit steps finish --post`).
   - Run read-only checks on environments the repo's credentials and MCP servers reach.
+  - Fix lint and formatter failures on local `dev` with the repo's own fix command, and commit the fix.
   - Move labels and board Status, close finished issues, and file up to 5 follow-up issues under the parent.
   - Push `dev` batched under § Push when every commit in `origin/dev..dev` is in scope.
 - **Owner-only:** Ask the owner first for each of these:
@@ -63,7 +64,8 @@ Use your host's column. **If** a tool is missing or refused → tell the owner a
 | Return address | Your `local_…` id | Your chat id and host | `@coordinator`, or `$ANTIGRAVITY_CONVERSATION_ID` for subagents. |
 | Wake-up | Bash watcher with `run_in_background: true`, never `nohup … &`, which never wakes you. | Live `wait_threads` on active chats | Reactive wakeup plus one `schedule(DurationSeconds=1500, TimerCondition="never", Prompt=...)` watchdog. Never shell `sleep`. |
 | Cleanup | `archive_session`. App hook refusal → resend once. "Live work" → Remote Control off, clear its queue and background tasks, retry. Still refused → list it for the owner. | `set_thread_archived`, then verify. | Leave `waiting`, or `swarm(action="kill", name="issue-{n}")` after landing. |
-| Notify owner | `PushNotification`: one line under 200 characters. It reaches the owner's phone only while Remote Control is on for this chat, and skips itself while the owner is active here. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. |
+| Read quota | `mcp__ccd_session_mgmt__get_usage`: 5-hour, weekly and per-model weekly limits with reset times. | Not checked yet: use the host's own usage view if it has one, else report both figures as unknown. | `swarm(action="models")`: the 5-hour window only. Report the weekly figure as unknown. |
+| Notify owner | `PushNotification`: one line under 200 characters. It reaches the owner's phone only while Remote Control is on for this chat, and skips itself while the owner is active here. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. | None: Antigravity has no push tool. Tell the owner in the opening round that updates stay in this chat and the parent's status comment. |
 | Host limits | Starts workers only on an owner-typed turn, never over Remote Control. Keep-awake is refused. Workers have no Grep tool. | Worker replies can be refused. Read its chat instead. | The board is public and parses mentions even in backticks, so keep posts short and drop the at-sign in "do not tag" clauses. `research` has no network, so save `gh` output to `{RUN_DIR}` first. `swarm(action="status")` lists every killed member, so call it sparingly. |
 
 ## Step 0 — Set up the run
@@ -73,17 +75,21 @@ Use your host's column. **If** a tool is missing or refused → tell the owner a
    - A newer handover overrides an older one and the issue body.
    - Write large `gh` or GraphQL JSON pages to files under `{RUN_DIR}` and parse them under `bash`, because zsh `echo` corrupts control characters.
 2. Stop and report **if** the current folder is not the main checkout, **or** is a host-made copy (`.claude/worktrees/`, Codex worktree, Antigravity `branch` or `share` workspace), **or** `git branch --show-current` is not `dev`.
-3. Read `.bkit/workflows.md` § Publish resolution and § Concurrency lock, and this scope's rows via `bkit ledgers query --ledger=decisions`. A row that records the owner's own answer (`decided.by: owner`, or until rows carry that field, a row whose text says the owner decided) stands: going against one goes to the owner. Other rows are strong pointers, decided again on today's facts (`Decision order` step 2).
-4. **If** `Until` = ship **and** another manager run, another milestone's test-lock holder or foreign uncommitted edits on `dev` exist → recommend `Until: plan` in the opening round.
-5. Run the repo's lint and build checks once on local `dev` before Wave 1 (bkit: `pnpm lint`, `pnpm bkit:check:dist`, `pnpm bkit check` and `dogfood-templates.test.ts`). Fix or escalate each failure before workers branch off `dev`.
-6. Record each item in `{RUN_DIR}/journal.md` with its source:
+3. Run `bkit status` and check that it lists your host as installed.
+   - **If** it does not → point workers at `.bkit/core/workflows/bkit-{workflow}.md`, and ask in the opening round for a yes to run `bkit install --{host}` on `dev`.
+4. Read `.bkit/workflows.md` § Publish resolution and § Concurrency lock, and this scope's rows via `bkit ledgers query --ledger=decisions`. A row that records the owner's own answer (`decided.by: owner`, or until rows carry that field, a row whose text says the owner decided) stands: going against one goes to the owner. Other rows are strong pointers, decided again on today's facts (`Decision order` step 2).
+5. **If** `Until` = ship **and** another manager run, another milestone's test-lock holder or foreign uncommitted edits on `dev` exist → recommend `Until: plan` in the opening round.
+6. Run the repo's lint and build checks once on local `dev` before Wave 1 (bkit: `pnpm lint`, `pnpm bkit:check:dist`, `pnpm bkit check` and `dogfood-templates.test.ts`). Before workers branch off `dev`:
+   - Fix each lint or formatter failure yourself (**Standing mandate**).
+   - Fix or escalate every other failure.
+7. Record each item in `{RUN_DIR}/journal.md` with its source:
    - The scope, without the parent and any standing tracker.
    - Work order, open questions, held work and owner decisions.
    - The repo's landing chores (bkit: `pnpm -s build`, the upgrade command, the word-ceiling check, prose lint and the graph refresh).
-   - Test-slot limit and load limit (default 3 runs, 1-minute load 10).
+   - The test-slot count the machine test lock uses (`BKIT_TEST_SLOTS`, else the lock's default in § Concurrency lock), never an assumed number, and the load limit (1-minute load 10).
    - `{RUN_DIR}`: the handover's folder, else `tmp/manage-{parent number}/`, confirmed git-ignored with `git check-ignore`.
    - `{WORKER_RULES}`: the handover's file, else `{RUN_DIR}/worker-rules.md` written from § Worker rules with a version number. Add every command on the repo's permission ask lists (`.claude/settings.json` `permissions.ask` and each host's equivalent) as a command workers never run.
-7. **If** a value has no source → ask it in the opening round.
+8. **If** a value has no source → ask it in the opening round.
 
 ## Step 1 — Opening round
 
@@ -94,7 +100,7 @@ Run this while the owner is at the keyboard. Start no file-changing work before 
    - Every login a read-only check needs is fresh.
    - The file watcher is healthy, and no other run holds the test lock.
    - On Claude, the owner types this turn in the desktop app.
-2. Sweep every open issue with cheap read-only helpers, one per about 10 issues, reading the saved `gh` pages. Record per issue:
+2. Sweep in depth the issues that can start in the next wave (unblocked, or blocked only by work in flight), with cheap read-only helpers, one per about 10 issues, reading the saved `gh` pages. For every other issue, read only Priority, size and blockers from the saved pages, and name both counts in the opening round. Record per issue swept in depth:
    - Phase: challenge its `next:*` label in both directions against § Workflow per issue.
    - Each design or plan on disk: still current against `dev` and newer comments?
    - Each open question, sorted as settled (with its source), assumable (with your recommendation) or owner-only.
@@ -102,7 +108,7 @@ Run this while the owner is at the keyboard. Start no file-changing work before 
    - Touched files, blockers from `bkit issues blocked-by --issue={n}`, dependencies named only in prose, contradictions with sibling issues, and collisions with another live workstream.
    - Smallest fix: the issue's "Smallest fix" line, or a smaller fix the code shows, and what it leaves out.
 3. Save each issue's `updatedAt` and the `dev` SHA in `{RUN_DIR}`. On a resume or a new wave, re-sweep only changed or newly unblocked issues.
-4. Ask only for standing policies the **Standing mandate** lacks: test-slot order, whether out-of-focus builds keep slots, max parallel design runs, and a standing yes for read-only production checks.
+4. Ask only for standing policies the **Standing mandate** lacks: test-slot order, within this run and against other repos' runs on the same machine, whether out-of-focus builds keep slots, max parallel design runs, and a standing yes for read-only production checks.
 5. Send one batched check-in in **Owner asks** format: owner-only items first (each with its exact action, minutes and what it unblocks), then settlement questions and smallest-fix choices ranked by blocked-issue count, stating how many remain. Park the asked issues and start unblocked work.
 6. Show the plan table: order, issue, workflow, files, shares files with, blocked by, and what it removes. Sequence issues that share files only when `Parallel builds` is 1; a blocker always sequences.
 7. Show three dated forecasts from Priority: High, High plus Medium, and all delivery issues. **If** a sub-issue has no Priority → flag it and use its parent feature's Priority. Name conditional blockers.
@@ -121,7 +127,12 @@ Ask the owner only when an item is on **Owner-only** or `Decision order` leaves 
   6. **If** no option is best on all four, or options tie → the project goals decide, the earlier goal first. Name the goal.
   7. **If** no step decides → the choice stays open: ask the owner, with your recommendation.
   - Goals never widen a task or make an **Owner-only** item yours.
-- **Owner asks:** Give the issue's title and URL, 2-3 sentences on what it is and why it is stuck, plain-English options with cost, and your recommendation with its deciding step. For a workflow pause, use the pause file's own letters and wording, and read the owner's answer back before recording it.
+- **Owner asks:** Give the issue's title and URL, 2-3 sentences on what it is and why it is stuck, plain-English options with cost, and your recommendation with its deciding step.
+  - Write every option out in words. Put its letter in brackets after the words, never on its own; for a workflow pause, use the pause file's own letter and wording.
+  - Explain every gate, question or task number in words the first time it appears in the message.
+  - Group every item that has a recommendation into one list the owner can approve with one reply ("yes to all recommendations", naming any exceptions). Give each item without a recommendation its own entry.
+  - Read the owner's answer back before recording it.
+- **Open questions:** Make no change, tracker writes included, that an open owner question asks about, until the owner answers it.
 - **If** `Decision order` picks an option → take it, naming the step (and the goal when a goal decided), and record it as "assumed, by the manager". Record it as a `decision-answer` row through the engine (§ Answering workers), never as a `docs/decisions.jsonl` row. An `Accept` taken this way stays assumed until the owner confirms it.
 - **If** your pick differs from the decision file's recommended option, or the file has none (`Recommended: none`) → put it in **Open for you** with your pick and its step. `--by=headless` takes only the file's own recommendation, and no engine route records the manager's own answer yet.
 - **If** an assumed answer changes product behaviour → name it in the next report so the owner can overrule it before a push.
@@ -163,7 +174,7 @@ Follow the parent's order. Within it, blockers go first, then smaller before lar
 6. Send the brief naming:
    - `.agents/rules.md` first, then `{WORKER_RULES}` with its version.
    - Checkout folder and the branch `dev` check.
-   - Workflow with `#{n} publish=false` and its resume rules. On Antigravity, name `.agents/plugins/bkit/skills/bkit-{workflow}/SKILL.md` so it skips `.agents/skills/bkit-*`.
+   - Workflow with `#{n} publish=false` and its resume rules. On Antigravity, name `.agents/plugins/bkit/skills/bkit-{workflow}/SKILL.md` so it skips `.agents/skills/bkit-*`. **If** Step 0 found your host not installed → name `.bkit/core/workflows/bkit-{workflow}.md` instead.
    - Issue title and URL, **Standing mandate**, applicable decision keys, starting `dev` commit, files allowed and off-limits, `Removes:` line, prior run state, and your return address.
    - Only tools the worker's session has.
 7. **If** you change `{WORKER_RULES}` → raise its version and send every live worker the changed lines.
