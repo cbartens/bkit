@@ -1389,10 +1389,6 @@ function findStyledMermaidDocsOutsideGuide(): string[] {
   );
 }
 
-function formTopDescription(form: ParsedIssueForm): string {
-  return form.description ?? "";
-}
-
 function formIntroMarkdown(form: ParsedIssueForm): string {
   return form.body?.[0]?.attributes?.value ?? "";
 }
@@ -1469,7 +1465,6 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
   });
 
   it("tracker adoption requires a complete approved proposal before writes", () => {
-    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
     const guide = readTrackerGuide();
 
     const beforeIdx = guide.indexOf("Before changing the tracker");
@@ -1513,7 +1508,6 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
   });
 
   it("tracker guide examples parse with installed plan and blocker readers", () => {
-    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
     const guide = readTrackerGuide();
     const blocks = extractOuterFencedBlocks(guide);
 
@@ -1546,7 +1540,6 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
   });
 
   it("tracker hierarchy matches the approved diagram and text ownership", () => {
-    const trackersDoc = fs.readFileSync(trackersPath, "utf-8");
     const guide = readTrackerGuide();
     const mermaid = findFencedBodyByInfo(extractOuterFencedBlocks(guide), "mermaid");
 

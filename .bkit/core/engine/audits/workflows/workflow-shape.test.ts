@@ -3259,7 +3259,6 @@ describe("build planned-test takeovers", () => {
     // Step 7 runs a takeover group the holistic fix added: its code, verify and tick.
     const step10 = stepBody(build, /Step 10 — Plan Verify Holistic/);
     expect(step10).not.toContain("§ Pending takeovers");
-    const [fixed] = step10.split("\n").filter((l) => l.includes("**If** exit 0 → Step 7"));
     expect(step10).not.toContain("re-run Step 10");
     expect(build).toContain(
       "- **If** `DECISION_ROUTE` = `holistic` → Step 7, which runs a takeover group",
