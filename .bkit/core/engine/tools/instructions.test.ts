@@ -358,6 +358,68 @@ describe("the plan-runbook-tasks clause", () => {
   });
 });
 
+describe("the plan-out-of-scope clause", () => {
+  it(
+    "plan-out-of-scope names the issue's Out of Scope section as a word-for-word source",
+    CORPUS_CASE,
+    () => {
+      const entry = clause("plan-out-of-scope");
+      const text = entry.texts[0]!;
+      expect(text).toContain("Out of Scope");
+      expect(text).toMatch(/issue's `Out of Scope` section/);
+      expect(text).toMatch(/`Exempt` row/);
+      expect(entry.retired.join("\n")).toContain(
+        "**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (`Out of Scope` aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.",
+      );
+      for (const name of [
+        "bkit-plan-generate",
+        "bkit-plan-review-1",
+        "bkit-plan-scope-check",
+        "bkit-plan-update",
+      ]) {
+        const body = fs.readFileSync(
+          path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+          "utf-8",
+        );
+        expect(body, name).toContain(text);
+      }
+      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+    },
+  );
+});
+
+describe("the plan-out-of-scope clause, needed items", () => {
+  it(
+    "plan-out-of-scope sends an issue item that plan work needs to the runbook",
+    CORPUS_CASE,
+    () => {
+      const text = clause("plan-out-of-scope").texts[0]!;
+      const copySentence = text
+        .split(/(?<=\.)\s/)
+        .find((s) => s.startsWith("Copy each item of the issue's"));
+      expect(copySentence).toBeDefined();
+      expect(copySentence).toMatch(/unless|except/);
+    },
+  );
+});
+
+describe("the plan-out-of-scope clause, record of needed items", () => {
+  it(
+    "plan-out-of-scope never drops a needed issue Out of Scope item without a record",
+    CORPUS_CASE,
+    () => {
+      const text = clause("plan-out-of-scope").texts[0]!;
+      expect(text).toContain("`pulled in`");
+      const pulledIn = text.split(/(?<=\.)\s/).find((s) => s.includes("`pulled in`"));
+      expect(pulledIn).toBeDefined();
+      expect(pulledIn).toMatch(/word for word/);
+      expect(pulledIn).toMatch(/names? (the|what)/);
+      expect(text).toMatch(/`pulled in` row is not `Exempt`/);
+      expect(text).toMatch(/no `docs\/deferrals\.jsonl` row/);
+    },
+  );
+});
+
 describe("the prompts.md untrusted-input doctrine row", () => {
   // `.bkit/core/.bkit/prompts.md` ships to consumers, and its doctrine row is the
   // deliverable the universal-coverage decision names. The catalog sits outside the

@@ -79,7 +79,7 @@ tools:
    - Search those rows and `related-failures.md` for past regressions and known failures in the touched surfaces.
    - A plan task that re-enters a known-broken pattern, or touches a surface with an unacknowledged known failure or without acknowledging its prior fixes → `CRITICAL`.
 9. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.
-10. Mark each `CRITICAL` finding `(plan edit)` when an edit to the plan resolves it, or `(design change)` when only a change to the source design resolves it.
+10. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
 11. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.
 12. Set `Redesign` in **Create** with `Edit` = `true` when at least one `CRITICAL` finding is marked `(design change)`, and `false` otherwise.
 13. Set `Verdict` in **Create** with `Edit`:

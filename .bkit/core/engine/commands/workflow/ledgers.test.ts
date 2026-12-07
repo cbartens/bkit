@@ -2293,6 +2293,22 @@ describe("bkit ledgers triage", () => {
     expect(lines(r)).toHaveLength(1);
   });
 
+  it("triage does not count a pulled in Out of Scope row as a declaration", async () => {
+    const r = triageRepo([deferral({ references: ["701", "Pulled-in guard work"] })]);
+    put(
+      r,
+      PLAN_FILE,
+      PLAN.replace(
+        "| Something else entirely | declared before work | `docs/elsewhere.md` |",
+        "| Pulled-in guard work | pulled in: Success Criteria row 1 | the runbook |",
+      ),
+    );
+    commitAll(r, "pulled in row");
+    const res = await triage(r);
+    expect(res.json.rows[0]).toMatchObject({ bucket: "Lazy" });
+    expect(held(res.json.rows[0])).toContain("own-declaration");
+  });
+
   it("triage marks an unjustified deferral lazy", async () => {
     const r = triageRepo([deferral()]);
     const res = await triage(r);

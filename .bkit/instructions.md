@@ -4142,10 +4142,19 @@ Write each open question, what each option does and the reason for the recommend
 - carriers: prompt `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update`
 
 ```text
-**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (`Out of Scope` aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word, newest text winning: an `Exempt` row, except a `pulled in` row that names what needs it. A `pulled in` row is not `Exempt`: no `docs/deferrals.jsonl` row. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs, with a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
 ```
 
 ```retired
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word: an `Exempt` row, except a `pulled in` row that names what needs it. A `pulled in` row is not `Exempt` and has no `docs/deferrals.jsonl` row. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs and has a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word: an `Exempt` row, except a `pulled in` row naming what needs it. A `pulled in` row is not `Exempt` and has no `docs/deferrals.jsonl` row. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs and has a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word into the plan's `Out of Scope`. An item nothing needs is an `Exempt` row. An item that a `Success Criteria`, `Derived Test Matrix` row or design item needs stays runbook work and is still copied word for word as a `pulled in` row that names what needs it. A `pulled in` row is not `Exempt` and has no `docs/deferrals.jsonl` row. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs and has a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word as an `Exempt` row, except what a `Success Criteria`, `Derived Test Matrix` row or design item needs. A row is `Exempt` ONLY when nothing needs it. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs and has a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word as an `Exempt` row, beside yours, except an item a `Success Criteria`, `Derived Test Matrix` row or design item needs. A row is `Exempt` ONLY when nothing needs it. Required parked work belongs in the runbook. Each `Exempt` row says why and where it belongs, and has a `docs/deferrals.jsonl` row; an audit `LOW` finding left out counts.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word as an `Exempt` row, beside yours, except an item that a `Success Criteria`, `Derived Test Matrix` row or design item needs: that is runbook work. A row is `Exempt` ONLY when nothing needs it; it says why and where it belongs. Required parked work belongs in the runbook. Each `Exempt` row has a `docs/deferrals.jsonl` row, an audit `LOW` finding left out included.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word as an `Exempt` row, beside yours, unless a `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item needs it: that item is runbook work, not an `Exempt` row. A row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item needs it; it says why and where it belongs. Required parked work is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a `docs/deferrals.jsonl` row, an audit `LOW` finding left out included.
+**Out of Scope:** Plan work is in scope by default. Copy each item of the issue's `Out of Scope` section word for word as an `Exempt` row, beside yours. A row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item needs it; it says why and where it belongs. Required parked work is a `Blocking` deferral. Each `Exempt` row has a `docs/deferrals.jsonl` row, an audit `LOW` finding left out included.
+**Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (`Out of Scope` aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 **Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` ONLY when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (non-goals aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 **Out of Scope:** Plan work is in scope by default. An `Out of Scope` row is `Exempt` only when no `Success Criteria`, `Acceptance Scenario`, `Derived Test Matrix` row or design item (non-goals aside) needs it, and it says why and where the item belongs. Required work parked there is a `Blocking` deferral and belongs in the runbook. Each `Exempt` row has a matching `docs/deferrals.jsonl` row; an audit `LOW` finding left out is an `Exempt` row.
 ```
@@ -4382,6 +4391,10 @@ Sort findings: `CRITICAL` / OPTIONAL / OUT OF SCOPE.
 - carriers: prompt `bkit-plan-review-*`, `bkit-plan-scope-check`
 
 ```text
+Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
+```
+
+```retired
 Mark each `CRITICAL` finding `(plan edit)` when an edit to the plan resolves it, or `(design change)` when only a change to the source design resolves it.
 ```
 
@@ -12240,7 +12253,7 @@ Identify gaps, edge cases, untested assumptions and missing error handling. Give
 **If** it is a kind the output's `CRITICAL` section lists → `CRITICAL`.
 **Else** → `OPTIONAL`.
 [improve-over-duplicate] Check that each capability the plan introduces has a `Reuse Inventory` row, per **Reuse Inventory** above. A missing row, an empty `Search performed`, a rejected `NEW` reason, or an untraced `[NEW]` / `EXTEND` row → `CRITICAL`.
-[finish-over-deferrals] Check that each `Out of Scope` entry is `Exempt` per **Out of Scope** above. Required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
+[finish-over-deferrals] Check that each `Out of Scope` entry is `Exempt`, or `pulled in` naming what needs it, per **Out of Scope** above. Other required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
 Check that no task scopes edits inside a `bkit:start` / `bkit:end` block. A task that does → `CRITICAL`, because `bkit upgrade` overwrites that block. The edit belongs below `bkit:end`.
 `CONCERNS` = `CRITICAL` gaps for plan-update to apply, and no `FAIL` condition holds.
 `FAIL` = a `CRITICAL` finding names a `Blocking` out-of-scope deferral that no plan edit recovers.
@@ -15774,7 +15787,7 @@ C) [option] — [trade-off] (optional)
 Recommended: A) [option] — [why]
 Default if unanswered: [the plan assumes A | the plan stops at Gate 1 until you answer]
 **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
-[Each excluded item, marked `Exempt`. **If** none → `None`. Initially set to `PENDING`.]
+[Each excluded item, marked `Exempt`, or `pulled in` when the plan needs it: the `Why` cell reads `pulled in` and names the `Success Criteria` row, `Derived Test Matrix` row or design item that needs it. **If** none → `None`. Initially set to `PENDING`.]
 [The candidates that overlap this plan's surfaces. **If** none → `None`. Initially set to `PENDING`.]
 **New API Route** — an auth guard (e.g., a `requireMember`-style check). **If** the route is auth-adjacent → a rate limit as well.
 **New DB Table/Column** — a deny-by-default row or tenant access policy (e.g., a row-level policy in the database), scoped to the tenant.

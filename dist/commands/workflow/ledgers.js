@@ -2331,10 +2331,15 @@ function existsIn(root, paths) {
 /** True when `a` and `b` name the same path, or one sits inside the other. */
 const within = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 const NORMAL = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
-/** The items the plan's `Out of Scope` rows declare: their excluded item and every backticked token. */
+/**
+ * The items the plan's `Out of Scope` rows declare: their excluded item and every backticked
+ * token. A `pulled in` row (required runbook work) declares nothing.
+ */
 function declaredItems(rows) {
     const out = new Set();
     for (const row of rows ?? []) {
+        if (/\bpulled in\b/i.test(row.cells[1] ?? ""))
+            continue;
         const item = row.cells[0] ?? "";
         if (item !== "")
             out.add(NORMAL(item));

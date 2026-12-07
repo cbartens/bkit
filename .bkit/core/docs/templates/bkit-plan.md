@@ -122,13 +122,14 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Out of Scope
 
-[Each excluded item, marked `Exempt`. **If** none → `None`. Initially set to `PENDING`.]
+[Each excluded item, marked `Exempt`, or `pulled in` when the plan needs it: the `Why` cell reads `pulled in` and names the `Success Criteria` row, `Derived Test Matrix` row or design item that needs it. **If** none → `None`. Initially set to `PENDING`.]
 
 <!-- prettier-ignore -->
-| Excluded item | Why `Exempt` | Where it belongs |
+| Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
 | --- | --- | --- |
 | [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design `Out of Scope` item, a follow-up issue or a future phase] |
 | [e.g., bulk status change] | [e.g., single changes meet the goal, and bulk changes add to it] | [e.g., follow-up #N] |
+| [an issue item the plan needs] | [`pulled in`: the `Success Criteria` row, `Derived Test Matrix` row or design item that needs it] | [the runbook task that does the work] |
 
 ## Suggested Scope Expansion
 
