@@ -697,16 +697,28 @@ export interface AreaMapMigrationReport {
 }
 
 const LEGACY_MAP_PURPOSE_LINE = "A purpose-based view of what the repository does";
+/** Section headings every shipped version of bkit's `docs/components.md` starter carried. */
+const LEGACY_MAP_SECTIONS = ["repository purpose", "component map", "component breakdown"] as const;
 
+/**
+ * True for a bkit responsibility map: first heading `# Components`, plus either bkit's purpose
+ * sentence or all of `LEGACY_MAP_SECTIONS` as `##` headings (projects often rewrite the sentence).
+ */
 function isLegacyAreaMap(text: string): boolean {
   const unwrapped = stripManagedWrapper(text);
   const base = unwrapped.status === "removed" ? unwrapped.content : text;
   const firstHeading = base.split(/\r\n?|\n/).find((l) => /^#{1,6}\s/.test(l));
-  return (
-    firstHeading !== undefined &&
-    /^#\s+Components\s*$/i.test(firstHeading) &&
-    base.includes(LEGACY_MAP_PURPOSE_LINE)
+  if (firstHeading === undefined || !/^#\s+Components\s*$/i.test(firstHeading)) return false;
+  if (base.includes(LEGACY_MAP_PURPOSE_LINE)) return true;
+  const sections = new Set(
+    parseAreaMap(base).sections.map((s) =>
+      s.headingLine
+        .replace(/^##\s+/, "")
+        .trim()
+        .toLowerCase(),
+    ),
   );
+  return LEGACY_MAP_SECTIONS.every((h) => sections.has(h));
 }
 
 const OLD_AREA_MAP_PATH = "docs/components.md";

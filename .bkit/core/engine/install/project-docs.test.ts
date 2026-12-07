@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getPkgRoot } from "../shared/package-roots";
+import { getPkgRoot, getTemplatesRoot } from "../shared/package-roots";
 import { stripManagedWrapper } from "./managed-block";
 import * as projectDocsModule from "./project-docs";
 import {
@@ -1687,5 +1687,156 @@ describe("#1079 — syncAreaMap migration, reconciliation and recovery", () => {
       expect(report.leftAlone).toEqual(["docs/components.md"]);
       expect(fs.readFileSync(path.join(root, ".agents/docs.md"), "utf8")).toBe(indexText);
     });
+  });
+});
+
+describe("syncAreaMap — legacy map recognised by bkit's shipped headings", () => {
+  let root: string;
+  beforeEach(() => {
+    root = makeTempAreaRepo("area-map-shape-");
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A filled bkit map whose project rewrote the purpose sentence but kept bkit's title and sections. */
+  const REWRITTEN_PURPOSE_MAP = [
+    "# Components",
+    "",
+    "> [!CAUTION]",
+    "> **Purpose:** Which product or engineering area owns an outcome, where to file its work, and how the areas serve families together.",
+    "",
+    "## Repository purpose",
+    "",
+    "Helps families plan their week together.",
+    "",
+    "## Constraints",
+    "",
+    "Runs on phones first.",
+    "",
+    "## Primary workflows",
+    "",
+    "Plan, share, remind.",
+    "",
+    "## Delivery and ownership",
+    "",
+    "Not applicable: one app.",
+    "",
+    "## Component map",
+    "",
+    "Planner feeds Reminders.",
+    "",
+    "## Component breakdown",
+    "",
+    "Planner owns the shared calendar.",
+    "",
+    "## Main journeys",
+    "",
+    "### Plan a week",
+    "",
+    "A parent adds events; everyone sees them.",
+    "",
+    "## Shared foundations",
+    "",
+    "Accounts and sync.",
+    "",
+    "## Scope",
+    "",
+    "Families only.",
+    "",
+    "## Related views",
+    "",
+    "See docs/architecture.md.",
+    "",
+  ].join("\n");
+  const PROJECT_COMPONENTS_ROW =
+    "| `docs/components.md` | ○ | ● | ○ | ○ | ○ | Which area owns an outcome. |\n";
+  const BKIT_AREAS_ROW =
+    "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |\n";
+
+  function areaStarter(): string {
+    return fs.readFileSync(path.join(getTemplatesRoot(), "docs", "areas.md"), "utf8");
+  }
+
+  function areaRows(index: string): string[] {
+    return index.split("\n").filter((l) => l.startsWith("| `docs/areas.md` |"));
+  }
+
+  it("migrates a bkit map whose purpose line the project rewrote when docs/areas.md is absent", () => {
+    writeRepoFile(root, "docs/components.md", REWRITTEN_PURPOSE_MAP);
+    writeRepoFile(root, ".agents/docs.md", AREA_INDEX_HEADER + PROJECT_COMPONENTS_ROW);
+    expect(fs.existsSync(path.join(root, "docs/areas.md"))).toBe(false);
+
+    const report = runAreaMigration(root, { dryRun: false });
+
+    expect(report.outcome).toBe("migrated");
+    expect(report.leftAlone).toEqual([]);
+    expect(report.deleted).toEqual(["docs/components.md"]);
+    expect(fs.existsSync(path.join(root, "docs/components.md"))).toBe(false);
+    const areasText = fs.readFileSync(path.join(root, "docs/areas.md"), "utf8");
+    expect(areasText).toContain("Planner owns the shared calendar.");
+    expect(areasText).toContain("# Areas");
+    const index = fs.readFileSync(path.join(root, ".agents/docs.md"), "utf8");
+    expect(index).not.toContain("docs/components.md");
+    expect(areaRows(index)).toEqual([
+      "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | Which area owns an outcome. |",
+    ]);
+  });
+
+  it.each([
+    [
+      "a UI catalogue",
+      "# Components\n\n## Button\n\nA reusable button.\n\n## Modal\n\nA dialog.\n",
+    ],
+    [
+      "a doc with only some of bkit's headings",
+      "# Components\n\n## Repository purpose\n\nA design system.\n\n## Component map\n\nButton, Modal.\n",
+    ],
+  ])("leaves %s titled # Components alone", (_label, text) => {
+    writeRepoFile(root, "docs/components.md", text);
+
+    const report = runAreaMigration(root, { dryRun: false });
+
+    expect(report.leftAlone).toEqual(["docs/components.md"]);
+    expect(report.deleted).toEqual([]);
+    expect(fs.readFileSync(path.join(root, "docs/components.md"), "utf8")).toBe(text);
+  });
+
+  it("treats an edited docs/areas.md beside the legacy map as before", () => {
+    const edited = areaStarter().replace(
+      "[The intended users, problem, result and main limits of the repository.]",
+      "Families plan together.",
+    );
+    expect(edited).not.toBe(areaStarter());
+    const indexText = AREA_INDEX_HEADER + PROJECT_COMPONENTS_ROW + BKIT_AREAS_ROW;
+    writeRepoFile(root, "docs/components.md", REWRITTEN_PURPOSE_MAP);
+    writeRepoFile(root, "docs/areas.md", edited);
+    writeRepoFile(root, ".agents/docs.md", indexText);
+
+    const report = runAreaMigration(root, { dryRun: false });
+
+    expect(report.outcome).toBe("conflict");
+    expect(report.conflicts.length).toBeGreaterThan(0);
+    expect(report.deleted).toEqual([]);
+    expect(fs.readFileSync(path.join(root, "docs/components.md"), "utf8")).toBe(
+      REWRITTEN_PURPOSE_MAP,
+    );
+    expect(fs.readFileSync(path.join(root, "docs/areas.md"), "utf8")).toBe(edited);
+    expect(fs.readFileSync(path.join(root, ".agents/docs.md"), "utf8")).toBe(indexText);
+  });
+
+  it("rerun after migrating a rewritten-purpose map is a no-op", () => {
+    writeRepoFile(root, "docs/components.md", REWRITTEN_PURPOSE_MAP);
+    writeRepoFile(root, ".agents/docs.md", AREA_INDEX_HEADER + PROJECT_COMPONENTS_ROW);
+    expect(runAreaMigration(root, { dryRun: false }).outcome).toBe("migrated");
+    const afterLive = snapshotTree(root);
+
+    const rerun = runAreaMigration(root, { dryRun: false });
+
+    expect(rerun.outcome).toBe("preserved");
+    expect(rerun.written).toEqual([]);
+    expect(rerun.deleted).toEqual([]);
+    expect(rerun.linksUpdated).toEqual([]);
+    expect(snapshotTree(root)).toEqual(afterLive);
   });
 });
