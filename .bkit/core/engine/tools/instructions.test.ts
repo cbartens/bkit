@@ -266,7 +266,6 @@ describe("the rule groups the Rules clauses name exist", () => {
     expect(text).toContain(
       "**Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`",
     );
-    expect(text).toContain("break ties by its `Project Goals`");
     expect(text).toContain("skip its `Orchestrator Rules`");
     expect(clause("rules-leaf").modes.prompt).toBe("if-search");
   });
@@ -325,7 +324,7 @@ describe("the plan-runbook-tasks clause", () => {
   it("plan-runbook-tasks requires packing groups within caps", CORPUS_CASE, () => {
     const entry = clause("plan-runbook-tasks");
     const text = entry.texts[0]!;
-    expect(text).toContain("within the per-group plan caps your Context names");
+    expect(text).toMatch(/^\*\*Runbook tasks:\*\* /);
     expect(text).not.toMatch(/\(default\s+\d+\)/i);
     expect(text).toMatch(/\bpack/i);
     expect(text).toMatch(/fewest groups/i);
@@ -361,10 +360,8 @@ describe("the plan-runbook-tasks clause", () => {
 
 describe("the prompts.md untrusted-input doctrine row", () => {
   // `.bkit/core/.bkit/prompts.md` ships to consumers, and its doctrine row is the
-  // deliverable the universal-coverage decision names — the artifact IS prose, so
-  // the wording is the behaviour (docs/testing.md § Pin the mechanism, the
-  // exception). The catalog sits outside the clause corpus, so without this block
-  // nothing reds if the row silently reverts to the retired scoped policy.
+  // deliverable the universal-coverage decision names. The catalog sits outside the
+  // clause corpus, so without this block nothing reds if the row is deleted.
   const catalog = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/prompts.md"), "utf-8");
   const row = catalog
     .split("\n")
@@ -373,13 +370,6 @@ describe("the prompts.md untrusted-input doctrine row", () => {
   it("the row names the universal policy", () => {
     expect(row, "the doctrine row is missing").toBeDefined();
     expect(row).toContain("every `.bkit/core/prompts/*.md`");
-    expect(row).toContain("no exceptions, no selection step");
-  });
-
-  it("the retired scoped policy is not restated as current", () => {
-    // History ("reversing an earlier scoped rule") may stay; the claims may not.
-    expect(row).not.toContain("Scoped, NOT blanket");
-    expect(row).not.toContain("**Selection rule:**");
   });
 });
 
@@ -1209,13 +1199,12 @@ describe("issue-less workflow clauses", () => {
     );
     const none = clause("workflow-issue-id-parse-none").texts[0];
     expect(none).toContain('`ISSUE_ID=""`');
-    expect(none).toContain("NEVER create a tracker issue");
+    expect(none).toMatch(/^\*\*Issue-less:\*\* /);
     expect(none).not.toContain("STOP");
     const slug = clause("workflow-issue-id-parse-slug").texts[0];
     expect(slug).toContain("**Action needed — Branch name:**");
     expect(slug).toContain("exit 3");
     expect(slug).toContain("rename `BRANCH`");
-    expect(slug).toContain("never the **Failure Path**");
   });
 
   it("Step 1 reads the issue and FID from the prompt file, and resolves FID in the engine", () => {
@@ -1224,7 +1213,6 @@ describe("issue-less workflow clauses", () => {
       "Hold `issue` as `ISSUE_ID`, `ref` as `REF`.",
     );
     expect(clause("workflow-issue-id-missing").texts[0]).toContain("`FID_NAMED`");
-    expect(clause("workflow-fid-resolve").texts[0]).not.toContain("first match wins");
   });
 
   it("changed issue clauses keep their old text in retired", () => {
@@ -1262,7 +1250,6 @@ describe("issue-less workflow clauses", () => {
     );
     expect(warning.modes.workflow).toBe("required");
     expect(warning.except.has("bkit-auto")).toBe(true);
-    expect(clause("workflow-final-first-line").texts[0]).toContain("Line 1 of the final message");
     expect(clause("workflow-skip-no-issue").texts[0]).toContain("**Skip if** `ISSUE_ID` empty");
   });
 
@@ -1900,7 +1887,6 @@ describe("Universal rules carry no workflow sentence", () => {
     const orchestrator = managed.slice(managed.indexOf("### Orchestrator Rules"));
     const autoApply = orchestrator.split("\n").find((l) => l.startsWith("- **Auto-apply:**"));
     expect(autoApply).toBeDefined();
-    expect(autoApply).toContain("follow the route the step names");
   });
 
   it("flags a Universal bullet that says inside a workflow, passes outside, skips Orchestrator bullets", () => {
@@ -1983,8 +1969,6 @@ describe("forbidden-step routes in the code-writing prompts", () => {
     const bullet = md.split("\n").find((l) => l.startsWith("- **Fix code not gates:**"));
     expect(bullet).toBeDefined();
     expect(bullet).toContain("manager");
-    expect(bullet).toContain("every other route is refused");
-    expect(bullet).not.toContain("explicit human confirmation");
     expect(
       universalWorkflowSentences(md).filter((b) => b.includes("**Fix code not gates:**")),
     ).toEqual([]);

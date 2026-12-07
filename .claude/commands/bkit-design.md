@@ -111,7 +111,7 @@ description: "Design Feature — Autonomous design phase"
    ```
    Route:
    - **If** exit 0 and `issueId` non-null → hold `issueId` as `ISSUE_ID`.
-   - **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held → continue; NEVER create a tracker issue.
+   - **Issue-less:** **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held; NEVER create a tracker issue.
    - **If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
    - **Else** → **Failure Path**.
 3. **Skip if** `ISSUE_ID` empty (`STATE`, `LABELS` empty; input artifact built from session prompt alone). Read the issue into `{SESSION_DIR}`:
@@ -492,7 +492,7 @@ description: "Design Feature — Autonomous design phase"
    "{BKIT}" plans parse --artifact=docs/plans/{YYYYMM}/logs/{FID}/design-v3-organised.md
    ```
    Hold `plans` as `PLANS`.
-2. Post the plan list on `{ISSUE_ID}` only. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
+2. **Own issue:** Post the plan list on `{ISSUE_ID}`. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
    ```bash
    "{BKIT}" plans comment --artifact=docs/plans/{YYYYMM}/logs/{FID}/design-v3-organised.md --fid={FID} --month={YYYYMM} --owner-repo={OWNER_REPO}
    ```

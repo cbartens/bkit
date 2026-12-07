@@ -109,7 +109,7 @@ autoCompactWindow: 300000
      - **If** it exits non-zero → **STOP** and report the reason.
      - NEVER hand-write or edit the `bkit:anchor` block or the `bkit:outdated` line the stamp writes under it.
 3. Read every supplied input once at the start, and work from what it says, not from session memory. Do not re-read the template on every loop iteration.
-4. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`.
+4. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **Always assess:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`.
    - Check applicable surface documents: `docs/data-schema.md`, `docs/design.md`, `docs/observability.md`, `docs/deployments.md`, `docs/noise.md` and `docs/setup.md`.
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
    - Mark an irrelevant topic not applicable, with the reason.

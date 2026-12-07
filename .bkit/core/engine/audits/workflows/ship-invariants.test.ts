@@ -32,7 +32,6 @@ describe("deferred sweep — disabled-test evidence", () => {
     expect(scan).toMatch(/each hit[\s\S]*base revision[\s\S]*current source/i);
     expect(scan).toMatch(/same behaviour[\s\S]*inputs[\s\S]*failure condition/i);
     expect(scan).toMatch(/file:line[\s\S]*test name[\s\S]*runner/i);
-    expect(scan).not.toContain("Record every entry under `Blocking Deferrals`");
   });
 
   it("requires scoped owner approval and current-contract evidence for retirement", () => {
@@ -795,7 +794,6 @@ describe("bkit-ship.md — #363: the auto-route marker comes from labels re-read
     expect(reread, "no tracker re-read in Step 10").toBeGreaterThan(-1);
     expect(reread).toBeLessThan(merge);
     expect(step).toMatch(/"\{BKIT\}" prs merge [^\n]*\{LABEL_FLAGS\}/);
-    expect(step).toContain("never carried forward from Step 1's `{LABELS}`");
     // With no issue there is nothing to re-read: no tracker call, `{LABEL_FLAGS}` empty.
     expect(step).toContain("**Skip if** `ISSUE_ID` empty");
   });

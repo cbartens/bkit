@@ -240,7 +240,7 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Say in one sentence what the arrows mean, and use node names from the doc's tables.
   - Keep a chart to about 15 nodes, and split larger ones with `subgraph` or a second chart.
   - Use only `flowchart`, `sequenceDiagram`, `erDiagram` or `stateDiagram-v2`, quote every label, and set no colours, `style` or `classDef`.
-  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/core/.bkit/trackers.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
+  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/templates/tracker/bkit-tracker-guide.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
   - Example: `.bkit/core/.bkit/templates.md` § Project docs — adoption order.
   - Checked by: `.bkit/core/engine/audits/templates/templates-content.test.ts`.
 
@@ -666,7 +666,7 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     Default if unanswered: {what happens}
     ```
   - Number questions from `Q1`, and letter options `A)`, `B)`, `C)` in order, one option per line.
-  - Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
+  - **Plain English:** Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
   - `Default if unanswered:` takes one phrase from this closed set, and joins two with `; `: `the run waits for you`, `taken as A when nobody can be asked`, `the run stops when nobody can be asked`, `the plan assumes A`, `the plan stops at Gate 1 until you answer`, `the design assumes A`, `written as a needs-decision deferral`.
   - A point that never has a recommendation drops the "yes" half of the question and of the reply line.
   - A question no agent can settle (a hard blocker) has `Recommended: none — {why}` in place of a recommendation, and "yes" never answers it.

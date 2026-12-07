@@ -138,7 +138,7 @@ description: "Plan Feature — Autonomous plan generation"
    ```
    Route:
    - **If** exit 0 and `issueId` non-null → hold `issueId` as `ISSUE_ID`.
-   - **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held → continue; NEVER create a tracker issue.
+   - **Issue-less:** **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held; NEVER create a tracker issue.
    - **If** exit 3 → **Action needed — Branch name:** rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue. Then say "continue". Write no status row; end turn → wait for the answer; no status file yet. On "continue" re-run this block; never the **Failure Path**.
    - **Else** → **Failure Path**.
    <!-- bkit:tracker true end -->
@@ -542,9 +542,9 @@ Before generating, ask the engine for this step's invocation id and keep the pri
      ```
      Route — first match wins:
      - **If** exit 0 → the next bullet.
-     - **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names, and commit nothing from this round.
+     - **No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
      - **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
-     - **Else** → tell the user what the command printed, and commit nothing from this round.
+     - **No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
    <!-- bkit:tracker true start -->
    - **Skip if** `ISSUE_ID` empty. Comment — this round's answers:
      ```bash

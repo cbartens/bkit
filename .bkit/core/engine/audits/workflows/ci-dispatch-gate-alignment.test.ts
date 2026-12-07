@@ -368,7 +368,6 @@ describe("bkit-debug.md — Step 11 on dev", () => {
     );
     expect(step11).toMatch(/exit 20 \(the run's record is gone, nothing pushed\)/);
     // A re-trigger commit lands a new sha: the wait and gate follow the dispatch's printed head.
-    expect(step11).toContain("hold the printed `head` as `DEV_SHA`");
     expect(step11).toContain('`--sha="{DEV_SHA}"` re-held from each printed `head`');
   });
 
@@ -393,12 +392,11 @@ describe("bkit-debug.md — Step 11 on dev", () => {
     expect(audit).toBeGreaterThan(-1);
   });
 
-  it("debug Step 11 on dev routes a red run to the Failure Path naming the run", () => {
+  it("debug Step 11 on dev routes a red run to the Failure Path", () => {
     const after = step11.slice(step11.indexOf('"{BKIT}" runs wait --head='));
     const route = after.split("\n").find((l) => l.includes("`conclusion` != `success`"));
     expect(route, "no red-conclusion route after runs wait").toBeDefined();
     expect(route).toContain("**Failure Path**");
-    expect(route).toContain("naming the run");
   });
 
   it("debug Step 11 on dev sends a refused push or a replay conflict to the Failure Path", () => {

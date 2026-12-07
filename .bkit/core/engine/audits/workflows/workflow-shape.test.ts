@@ -388,7 +388,6 @@ describe("gate logs", () => {
       expect(text).toContain(
         "`{FAILURES_FLAG}` = `--failures={TEST_FAILURES}`, empty when `TEST_FAILURES` = null",
       );
-      expect(text).not.toContain("failing test suites");
     },
   );
 });
@@ -459,7 +458,6 @@ describe("Step 1 FID check", () => {
       expect(step1).toContain("Write the session prompt verbatim to `{SESSION_DIR}/prompt.md`");
       expect(step1).toContain('"{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"');
       expect(step1).toContain("Hold `fidNamed` as `FID_NAMED`");
-      expect(step1).not.toContain("Extract from session prompt");
       expect(step1).not.toContain("tr '[:upper:]' '[:lower:]'");
     },
   );
@@ -784,7 +782,6 @@ describe("Failure Path", () => {
     "%s removes only files the run created by mistake, never other agents' changes",
     (name) => {
       const failure = section(workflow(name), /Failure Path/);
-      expect(failure).not.toContain("remove unintended files");
       expect(failure).toContain(
         "on a feature branch remove only the `modified` / `untracked` files this run created by mistake, NEVER other agents' changes;",
       );
@@ -957,10 +954,9 @@ describe("build", () => {
 
   it("a resumed challenge pause rebuilds CHALLENGE_TASKS from `challenge merge`, not the decision file", () => {
     const resumeLine = bulletBlock(build, "Resume");
-    expect(resumeLine).not.toContain("the decision file's task numbers");
     expect(resumeLine).toContain("Step 11 sub-steps 2 and 5");
     expect(resumeLine).toContain("`fixTasks` as `CHALLENGE_TASKS`");
-    expect(resumeLine).toContain("NEVER go on to Step 11 sub-step 6");
+    expect(resumeLine).toMatch(/^ {2}- \*\*Open decision:\*\* /m);
   });
 
   it("the decision row records its route, which `status resume` maps", () => {
@@ -1003,13 +999,12 @@ describe("build", () => {
     const step7 = stepBody(build, /Step 7 — Plan Execute/);
     expect(step7).toContain("Hold `verdict` as `TASKS_VERDICT`");
     expect(step7).toContain("`TASKS_VERDICT` = HANDOVER");
-    expect(step7).toContain("not a failed attempt");
     const prompt = fs.readFileSync(
       path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-tasks.md"),
       "utf-8",
     );
     expect(prompt).toMatch(/^Verdict: PASS \| HANDOVER \| FAIL/m);
-    expect(prompt).toContain("**If** **Create** already exists");
+    expect(prompt).toMatch(/^ {3}- \*\*Rerun:\*\* /m);
     expect(prompt).toContain("`HANDOVER` =");
   });
 
@@ -1027,7 +1022,6 @@ describe("build", () => {
     expect(small.join("\n")).toContain("--report");
     expect(commandLines(step11, "steps finish")).toHaveLength(1);
     expect(commandLines(step11, "challenge merge")).toHaveLength(1);
-    expect(step11).toContain("Change sized (`challenge gate`)");
   });
 
   it("Branch Sync merges docs and finishes as its own step", () => {
@@ -1326,8 +1320,6 @@ describe("build", () => {
 
   it("a failing gate or suite test is never a pause item", () => {
     const pause = section(build, /Decision Pause/);
-    expect(pause).not.toContain("because it is always fixed");
-    expect(pause).not.toContain("because failing suites are always fixed");
     expect(pause).toMatch(/group.gate[^\n]*never an item/i);
     expect(pause).toMatch(/TESTS_LOOP[^\n]*(no items|never an item)/);
     const step4 = pause.slice(
@@ -1384,7 +1376,6 @@ describe("build", () => {
     expect(branch).toContain("`Derived Test Matrix`");
     expect(branch).toContain("meta line");
     expect(branch).toContain("**Fixable:** false");
-    expect(branch).not.toContain("runs as it is");
   });
 
   it("a hard blocker answered Fix now with no direction is asked again", () => {
@@ -1395,7 +1386,7 @@ describe("build", () => {
     expect(missing).toMatch(/hard blocker/);
     expect(missing).toContain("`Fix now`");
     expect(missing).toMatch(/no direction/);
-    expect(missing).toContain("End the turn and wait");
+    expect(missing).toContain("- **Wait:** ");
   });
 
   it("each Fix now item records its Fix task line before the decision row is finished", () => {
@@ -1453,8 +1444,6 @@ describe("build", () => {
     expect(bullet).toBeDefined();
     expect(bullet).toContain("task block");
     expect(bullet).toContain("`Fix now`");
-    expect(bullet).not.toContain("only by reading the decision file");
-    expect(bullet).toContain("NEVER restate, summarise or paraphrase an owner's answer");
     const gate = build.slice(build.indexOf("### 🔒 Gate — Decision Pause"));
     expect(gate.slice(0, gate.indexOf("---"))).toContain("--fix-task");
   });
@@ -1514,11 +1503,9 @@ describe("build", () => {
     });
 
     it("convert reads the whole input file; the newer text wins where it and the plan disagree", () => {
-      expect(convert).not.toContain("NEVER read or use issue text");
       expect(convert).toContain(
         "**Same scope:** Every task traces to the input file or the existing plan. Add no work that they do not ask for, and drop no work that they do ask for.\n",
       );
-      expect(convert).not.toContain("the plan wins");
     });
   });
 
@@ -1760,7 +1747,6 @@ describe("diff per reader", () => {
 
   it.each(["build", "debug", "ship"])("%s hands no agent a raw `git diff`", (name) => {
     const text = workflow(name);
-    expect(text).not.toContain("Large Diff Guard");
     for (const read of text.split("\n").filter((l) => l.trim().startsWith("Read:")))
       expect(read).not.toMatch(/`git diff [^`]*\.\.\.HEAD`/);
   });
@@ -1906,7 +1892,6 @@ describe("plan", () => {
     expect(step6).toContain(`Create: \`${LOG}/plan-v2-reviewed.md\``);
     for (const report of ["plan-review-1.md", "plan-review-2.md", "plan-scope-check.md"])
       expect(step6, report).toContain(`${LOG}/${report}`);
-    expect(step6).toContain("Review critiques present");
 
     const finishes = commandLines(plan, "steps finish");
     const oldScopeStep = new RegExp(`--step=plan-scope-${"check"}(?=[\\s"]|$)`);
@@ -1937,14 +1922,13 @@ describe("plan", () => {
       expect(check, heading).toBeGreaterThan(invoke);
       expect(lines[check], heading).toContain(`--plan=${written}`);
       expect(lines[check], heading).toContain("--existence=refuse");
-      expect(step, heading).toContain("Fix only what");
     }
     // After close the run has landed: a failed check is reported to the owner, never routed to the Failure Path.
     const isClose = (s: string) => /Close Workflow/.test(s.split("\n")[0]!);
     const closeSteps = writers.filter(isClose);
     expect(closeSteps).toHaveLength(1);
     expect(closeSteps[0]).toMatch(/second exit 1 → tell the user/);
-    expect(closeSteps[0]).toContain("commit nothing from this round");
+    expect(closeSteps[0]).toContain("- **No commit:** ");
     for (const step of writers.filter((s) => !isClose(s)))
       expect(step, step.split("\n")[0]).toMatch(/second exit 1 → \*\*Failure Path\*\*/);
     expect(section(plan, /Step 4 — Fetch Context/)).not.toContain("tests plan-check");
@@ -2001,8 +1985,6 @@ describe("plan", () => {
     }
     expect(update).toContain("**If** exit 0 → sub-step 5.");
     expect(close).toContain("**If** exit 0 → the next bullet.");
-    expect(plan).not.toContain("PLAN_CHECK_REPAIRS");
-    expect(plan).not.toContain("PLAN_CHECK_LIMIT");
   });
 });
 
@@ -2085,8 +2067,6 @@ describe("design and plan close", () => {
       expect(calls, name).toHaveLength(1);
       expect(calls[0]).toContain('--hits-file="{OUTBOX}/related-hits.json"');
       expect(calls[0]).toContain("--out=");
-      // Unparseable comments are the engine's to skip, not the workflow's.
-      expect(text).not.toContain("Skipped: comments did not parse.");
     },
   );
 
@@ -2357,7 +2337,6 @@ describe("issue-less runs", () => {
         );
         expect(stop).not.toContain("`ISSUE_ID` empty");
       }
-      expect(block.join("\n")).not.toContain("No issue ID in the session prompt");
     }
   });
 
@@ -2384,7 +2363,6 @@ describe("issue-less runs", () => {
     const text = workflow(name);
     const bullets = text.split("\n").filter((l) => l.startsWith("- **No issue:**"));
     expect(bullets, name).toHaveLength(1);
-    expect(bullets[0]).toContain("Warning: no issue named — running issue-less as {FID}");
     const before = text.slice(0, text.indexOf(bullets[0]!));
     expect(unclosedTrackerMarker(before), `${name}: bullet is not inside a block`).toContain(
       "bkit:tracker true start",
@@ -2438,13 +2416,12 @@ describe("issue-less runs", () => {
       expect(t).toContain("**If** exit 0 and `issueId` non-null → hold `issueId` as `ISSUE_ID`");
       expect(t).toContain('**If** exit 0 and `issueId` null → set `ISSUE_ID=""`');
       expect(t).toContain("→ as exit 0 with `issueId` null");
-      expect(t).toContain("NEVER create a tracker issue");
+      expect(t).toContain("- **Issue-less:** ");
       expect(t.indexOf("fids parse")).toBeLessThan(t.indexOf("no-issue warning"));
       // A branch suffix that is not a slug asks the owner to rename it before anything starts.
       const stop = t.split("\n").find((l) => l.includes("**If** exit 3"));
       expect(stop, name).toContain("**Action needed — Branch name:**");
       expect(stop).toContain("rename `BRANCH` to `feat/{lowercase-slug}`, or name an issue");
-      expect(stop).toContain("never the **Failure Path**");
       // The route ends in a Failure Path for any other exit.
       expect(t).toContain("**Else** → **Failure Path**");
     },
@@ -2522,7 +2499,6 @@ describe("issue-less runs", () => {
         ),
       );
     expect(items.length, name).toBeGreaterThan(0);
-    for (const item of items) expect(item, name).not.toContain("skipped when");
     const resolved = workflow(name)
       .split("\n")
       .filter((l) => l.startsWith("- [ ] Issue resolved"));
@@ -2623,8 +2599,7 @@ describe("issue-less runs", () => {
     expect(step11).toContain('"{BKIT}" plans comment --artifact=');
     expect(step11).not.toMatch(/workstreams (?:parse|comment)/);
     expect(step11).not.toMatch(/issue per workstream/i);
-    expect(step11).toContain("NEVER create a tracker issue");
-    expect(step11).toContain("or set blockers");
+    expect(step11).toMatch(/^2\. \*\*Own issue:\*\* /m);
   });
 
   it("debug Step 1 never probes for a PR on dev or main", () => {
@@ -2648,12 +2623,9 @@ describe("workflow routing", () => {
   it("AGENTS.md sends only a bkit-{command} prompt to router.md", () => {
     const gate = AGENTS_MD.split("\n").find((l) => l.startsWith("- **Workflows:**"));
     expect(gate, "no workflow gate in AGENTS.md").toBeDefined();
-    expect(gate).toContain("**If** the prompt contains `bkit-{command}`");
     expect(gate).toContain("read `.bkit/router.md`");
-    expect(gate).toContain("**Else** → no workflow routing; handle the request as asked.");
     for (const name of ROUTED) expect(gate).toContain(`\`bkit-${name}\``);
     expect(AGENTS_MD).not.toContain("STOP");
-    expect(AGENTS_MD).not.toContain("Workflow not found");
   });
 
   it("router.md hands back a prompt that only mentions a workflow", () => {
@@ -2829,10 +2801,8 @@ describe("fix loops ask only when the last round made no progress", () => {
     expect(questions.length).toBeGreaterThanOrEqual(4);
     for (const q of questions) {
       expect(q, q).toContain("{LOOP_TREND_LINE}");
-      expect(q, q).not.toContain("left no fewer failures");
     }
     expect(loop).toMatch(/taken without asking \([^\n]*\{LOOP_TREND_LINE\}/);
-    expect(loop).not.toContain("left no fewer failures");
   });
 
   it("debug Loop Question at the used-up soak limit states the trend line", () => {
@@ -2848,7 +2818,6 @@ describe("fix loops ask only when the last round made no progress", () => {
     expect(question).toContain("when `ship.merge.maxAttempts` is used up");
     expect(question).not.toContain("diagnosis");
     expect(question).not.toContain("Step 11");
-    expect(question).not.toContain("return to the calling step");
     expect(question).not.toMatch(/`Try again`\s+\*\*and\*\*\s+`LIMIT_NEXT`/);
     expect(question).toContain("counters grant");
   });
@@ -2932,7 +2901,6 @@ describe("build publish ending", () => {
     expect(close[0]).toContain("--ending=held --publish=false --record-step");
     expect(commandLines(held, "locks release")).toHaveLength(1);
     expect(commandLines(held, "issues labels")[0]).toContain("--board=review");
-    expect(held).toContain("built locally, not published");
   });
 
   it("keeps the publish=true close path", () => {
@@ -3015,7 +2983,6 @@ describe("build Decision Pause continue route", () => {
     expect(cont.line).toMatch(/exit 0 → `DECISION_ROUTE` = `continue`/);
     expect(lines.slice(call, call + 8).join("\n")).toMatch(/exit 1 →[^\n]*re-run/);
     // The conditions live in the engine, not in the prose.
-    expect(text).not.toContain("Accept (assumed)`, the loop question");
     expect(text).not.toMatch(/no `Gate: FAIL` header/);
     expect(text).not.toMatch(/holds `Source changed: false` \(read from the file/);
   });
@@ -3050,7 +3017,6 @@ describe("build Decision Pause continue route", () => {
 
   it("both VERIFY_GAPS lists title an item Task {N} for the decision tick", () => {
     const text = pause();
-    expect(text).not.toContain("For the verify list, title each item");
     expect(text).toMatch(
       /For either `VERIFY_GAPS` list:\n\s+- Title each item `Task \{N\}` from its `TASK \{N\}` gap line/,
     );
@@ -3187,12 +3153,8 @@ describe("recorded planned-test instructions", () => {
   it("code agents follow the engine refusal and preserve source changes", () => {
     for (const name of ["bkit-build-plan-tasks", "bkit-build-plan-gaps-remediate"]) {
       const text = prompt(name);
-      expect(text).toContain("refuses changes to recorded tests, including formatting");
-      expect(text).toContain("restore the recorded test and preserve the source changes");
-      expect(text).toContain("whether its owner is done or open");
+      expect(text).toMatch(/^ +- \*\*Refusal:\*\* /m);
       expect(text).not.toContain("Under a `BLOCKED` line");
-      expect(text).not.toContain("keeps the edit");
-      expect(text).not.toContain("keep the edit");
     }
   });
 
@@ -3208,7 +3170,6 @@ describe("recorded planned-test instructions", () => {
     expect(text).not.toContain("`Changed by a code step` section");
     const updated = text.slice(text.indexOf("`Updated tests` section"));
     expect(updated).toContain("test-loosened");
-    expect(updated).toContain("an early return, a reassignment");
     expect(updated).toContain("`Loosened` line");
     expect(updated).toContain("Fixable: false");
   });
@@ -3250,7 +3211,6 @@ describe("build planned-test takeovers", () => {
     const step10 = stepBody(build, /Step 10 — Plan Verify Holistic/);
     expect(step10).not.toContain("§ Pending takeovers");
     const [fixed] = step10.split("\n").filter((l) => l.includes("**If** exit 0 → Step 7"));
-    expect(fixed).toContain("goes straight to Step 10 when no group is open");
     expect(step10).not.toContain("re-run Step 10");
     expect(build).toContain(
       "- **If** `DECISION_ROUTE` = `holistic` → Step 7, which runs a takeover group",
@@ -3310,7 +3270,6 @@ describe("Owner Answers comment posts", () => {
     }
     const route = stepBody(workflow("plan"), /Step 8 — Close Workflow/);
     expect(route).toContain("**If** exit 0 → the next bullet.");
-    expect(route).not.toContain("the commit below");
   });
 });
 

@@ -184,12 +184,4 @@ describe("comments are read by the engine, oldest first", () => {
       );
     }
   });
-
-  it("states the order as a sort, never as a tracker-specific reversal", () => {
-    // A reversal is only correct for the order the call happens to return today;
-    // a sort is correct either way, which is what lets every tracker share it.
-    for (const rel of WORKFLOW_FILES) {
-      expect(read(rel), `${rel} reverts to reversal wording`).not.toContain("reverse to oldest");
-    }
-  });
 });

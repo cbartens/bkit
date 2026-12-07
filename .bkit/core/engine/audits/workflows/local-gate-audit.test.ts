@@ -628,7 +628,6 @@ describe("holistic gate scope", () => {
     const verify = prompt("bkit-build-plan-verify");
     expect(verify).not.toContain("tests changed");
     expect(verify).not.toContain("Test base");
-    expect(verify).not.toContain("each failing test as one gap");
     expect(step10(build())).not.toContain("Test base");
   });
 
@@ -636,8 +635,6 @@ describe("holistic gate scope", () => {
     const body = prompt("bkit-build-plan-gaps-remediate");
     const step = promptStep(body, "Context names a group gate");
     expect(step).toMatch(/Context names a group gate or a holistic gate[^\n]*until it exits 0/);
-    expect(body).toContain("DONE — Holistic gate: exit 0 ({log path})");
-    expect(body).toContain("BLOCKED — Holistic gate: {reason}");
     // In holistic mode each failure in the gate's log is a gap of the round.
     const read = promptStep(body, "Context `Mode` = `Holistic`");
     expect(read).toMatch(/holistic gate log[^\n]*Each failure in [^\n]* is one gap/);

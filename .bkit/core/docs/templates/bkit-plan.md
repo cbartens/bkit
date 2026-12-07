@@ -185,7 +185,7 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Documentation Consultation
 
-[Read the `.agents/docs.md` index when it exists, and consult each applicable topic's recommended document or a valid indexed equivalent. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant. **If** the index or a document is missing, empty or still the starter → work from what the repository shows, and never stop the plan. Mark an irrelevant topic not applicable with the reason. Initially set to `PENDING`.]
+[Read the `.agents/docs.md` index when it exists, and consult each applicable topic's recommended document or a valid indexed equivalent. **Always assess:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant. **If** the index or a document is missing, empty or still the starter → work from what the repository shows, and never stop the plan. Mark an irrelevant topic not applicable with the reason. Initially set to `PENDING`.]
 
 <!-- prettier-ignore -->
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |

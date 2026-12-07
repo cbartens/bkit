@@ -94,7 +94,7 @@ tools:
    - **If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the gaps of the tests it names, and give every other gap the `STANDARD` treatment.
    - All strategies: do not edit, rename, move or delete a planned `TEST FIRST` test, and NEVER touch a `TEST EXCEPTION` field. Only the tests step rewrites a planned test. Other tests in the same file are yours to change: the engine locks each planned test case, not its file, and `steps finish` exit 11 names the planned test you edited.
    - **If** a correct fix requires a planned-test rewrite → report the required rewrite in your log. `steps finish` refuses changes to recorded tests, including formatting.
-   - **If** the engine refuses the fix → follow its `problem`: restore the recorded test and preserve the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
+   - **Refusal:** **If** the engine refuses the fix → follow its `problem`: restore the recorded test, keeping the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
    - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this round. An assumed accept is settled for this build (leave it); an unasked `Fix now` takes the recommendation.
 7. Fix the gaps in `priority` order. For each gap:
    - **If** the gap suggests missing tests → implement them before the fix.

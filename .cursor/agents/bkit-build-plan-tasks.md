@@ -83,7 +83,7 @@ tools:
 **Process:**
 
 1. Prepare **Create**:
-   - **If** **Create** already exists → set its `Verdict` to `PENDING` with `Edit`, and keep every log line.
+   - **Rerun:** **If** **Create** already exists → set its `Verdict` to `PENDING` with `Edit`; keep every log line.
    - **Else** → Write the **Create** output stub, with `PENDING` in every placeholder. Leave the log section empty.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task.
@@ -107,7 +107,7 @@ tools:
      - Other tests in the same file are yours to change, for example to fix a test your code breaks: the engine locks each planned test case, not its file, and `steps finish` exit 11 names the planned test you edited.
      - **If** a planned test is wrong (it asserts what the task's `DONE WHEN` does not ask for, or fakes a value the real code cannot return) → append ``BLOCKED — TASK {N}: test `{file}` `{name}` — {why}`` with Bash `echo >>`, and build the rest of the task.
      - **If** a correct code change requires a planned-test rewrite → report the required rewrite in your log. `steps finish` refuses changes to recorded tests, including formatting.
-     - **If** the engine refuses the change → follow its `problem`: restore the recorded test and preserve the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
+     - **Refusal:** **If** the engine refuses the change → follow its `problem`: restore the recorded test, keeping the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
    - Build the task in this order:
      - Edit or create the source until the task's tests pass.
      - Refactor, keeping the tests green.

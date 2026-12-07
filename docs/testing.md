@@ -361,7 +361,7 @@ Three practical rules:
 - **Derive the list, never hand-write it.** A guard that enumerates lanes goes stale the day a lane is added. Derive the set from the file under test (count the `VERBOSE_CI` declarations, or read the `needs:` array), so a new lane is covered without editing the guard.
 - **Prove it can fail.** Put the bug back and watch the guard red before you trust it. A guard that has never failed is indistinguishable from a guard that cannot.
 
-**The exception, stated so it is not mistaken for the rule.** When the shipped artefact is prose (a rules file an agent reads, a CLI help string, an advisory message), the wording is the behaviour, and asserting on it is correct. The distinction is whether the text is the deliverable or a description of one.
+**Program output is pinned; agent prose is not.** When a program prints or reads the text (a CLI help string, an engine message, a marker, a command), the wording is the behaviour, so assert on it. Text only an agent reads (a rules file, a prompt, a workflow step) is not: a test that guards one of its rules asserts that the rule's labelled bullet or heading exists, never its sentence.
 
 ### Composite actions: two rules that fail silently
 

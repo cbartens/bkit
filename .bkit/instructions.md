@@ -1568,7 +1568,7 @@ Clause section lines:
 - rule: Universal Rules › Testing & Debugging
 
 ```text
-**Test first:** For a behaviour change outside a `/bkit-*` workflow, write or update the test, see it fail (red), then edit the code until it passes (green).
+**Test first:** For a behaviour change outside a `/bkit-*` workflow, write or update the test, see it fail (red), then edit the code until it passes (green). Rewording text only an agent reads is not a behaviour change; changing text a program reads (commands, markers, output) is.
 ```
 
 ### no-downgrades
@@ -3538,6 +3538,10 @@ Read `.agents/docs.md` → load docs for workflow / step / task{{focus?}}; skip 
 - carriers: prompt `bkit-audit-generate`, `bkit-build-plan-convert`, `bkit-plan-generate`; plan-template all
 
 ```text
+**Always assess:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`
+```
+
+```retired
 Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`
 ```
 
@@ -4316,10 +4320,11 @@ Never write `TEST EXCEPTION` of your own; copy each `TEST EXCEPTION` field an in
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`
 
 ```text
-**If** the engine refuses the {{refused}} → follow its `problem`: restore the recorded test and preserve the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
+**Refusal:** **If** the engine refuses the {{refused}} → follow its `problem`: restore the recorded test, keeping the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
 ```
 
 ```retired
+**If** the engine refuses the {{refused}} → follow its `problem`: restore the recorded test and preserve the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
 **If** a correct {{change}} must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the {{refused}} and adds a task that takes the test over and rewrites it. When you are asked again, put that test back as the tests step left it: the `BLOCKED` line does not keep it.
 **If** a correct {{change}} must remove or rewrite lines of a planned test that a done task (`[x]` in the plan) owns → keep the `BLOCKED` line naming the test and why it no longer holds. The engine refuses the {{refused}}, and the build adds a task that takes the test over and asks you to put the test back.
 ```
@@ -6401,10 +6406,11 @@ Hold `issue` as `{ISSUE_ID}`, `ref` as `{REF}`.
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held → continue; NEVER create a tracker issue.
+**Issue-less:** **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held; NEVER create a tracker issue.
 ```
 
 ```retired
+**If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held → continue; NEVER create a tracker issue.
 **If** exit 0 and `issueId` null → set `ISSUE_ID=""` → emit the no-issue warning once `FID` is held → continue; never create a tracker issue.
 **If** exit 0 and `issueId` null → set `ISSUE_ID=""`, emit the no-issue warning once `FID` is held, continue; never create a tracker issue.
 ```
@@ -9261,6 +9267,10 @@ Facts in {{files}} → ONLY save path, section, and one-line hook.
 - carriers: prompt `bkit-build-plan-tasks`, `bkit-build-plan-tests`
 
 ```text
+**Rerun:** **If** **Create** already exists → set its `Verdict` to `PENDING` with `Edit`; keep every log line.
+```
+
+```retired
 **If** **Create** already exists → set its `Verdict` to `PENDING` with `Edit`, and keep every log line.
 ```
 
@@ -10618,7 +10628,7 @@ Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tes
 **If** the loop question is answered `Try again` → step 6. The items then need no decision.
 **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
 Record the wait with the `owner-pause` block above.
-End the turn and wait for the answers.
+**Wait:** End the turn and wait for the answers.
 Apply each decision:
 [recommend-do-not-decide; major-changes] **Accept** by the owner → write the acceptance ONLY on that item's explicit approval from the owner. A "yes" to an `Accept` recommendation counts as approval.
 **If** the item is an `exception-refused` gap **or** an `UNPROVEN` item → write a `- **TEST EXCEPTION:**` field as the last field of the task's block in `docs/plans/{YYYYMM}/{FID}-plan.md`:
@@ -11125,7 +11135,7 @@ Finish — refuses (exit 9) probe files outside the artifact tree:
 **If** `ORGANISE_VERDICT` = PASS **or** CONCERNS → Step 10.
 Final design resolved
 Parse plans:
-[tracker-issue-creation] Post the plan list on `{ISSUE_ID}` only. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
+[tracker-issue-creation] **Own issue:** Post the plan list on `{ISSUE_ID}`. NEVER create a tracker issue, comment on any other issue or set blockers. Comment:
 Plans parsed
 No tracker connected → Step 12.
 ```
@@ -11141,9 +11151,9 @@ Read repo facts, fetching `origin/dev` first:
 Find the parent design, the workstreams this plan covers and the audit reports: a `**Parent design:**` link, else this feature's own design doc; the `**Workstreams:**` line; and every `docs/audits/{YYYYMM}/*.md` path the prompt or the issue description names.
 **If** exit 1 → leave `PARENT_FID` empty.
 Check the plan's groups and task blocks, and that every symbol it names exists:
-**If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names, and commit nothing from this round.
+**No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
 **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
-**Else** → tell the user what the command printed, and commit nothing from this round.
+**No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
 Parent FID extraction attempted
 Audit report paths extracted
 Write the input file — session prompt, issue text, parent design, audit reports:
@@ -11227,7 +11237,7 @@ List the build's assumed Accepts nobody has confirmed, and read the runtime:
 **If** `ASSUMED_COUNT` = 0 → return to Step 2.
 **If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
 For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
-Then `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
+**Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
 End the message with the line `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
 Then record the wait → end turn → wait for answers:
 Record each reply before anything else, then write each answer. `{FILE}` and `{Q}` = the entry's `file` and `q`. "yes" answers no question here:

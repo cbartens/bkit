@@ -1224,14 +1224,11 @@ describe("multi-host Serena and harness ignore templates", () => {
       path.resolve(".bkit/templates/scripts/serena/bkit-serena-mcp.sh"),
       "utf-8",
     );
-    expect(serenaSh).not.toContain("Adapt app roots");
     expect(serenaSh).toMatch(/\bClaude\b/i);
     expect(serenaSh).toMatch(/\bCodex\b/i);
     expect(serenaSh).toMatch(/\bOpenCode\b/i);
     expect(serenaSh).toMatch(/\bAntigravity\b/i);
     expect(serenaSh).toContain("codex.toml");
-    expect(serenaSh).toContain("opencode.json");
-    expect(serenaSh).toContain("antigravity.json");
   });
 });
 
@@ -1446,7 +1443,6 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
     for (const label of ["`area`", "`audit`", "`manage`", "`feature`", "`task`", "`bug`"]) {
       expect(guide).toContain(label);
     }
-    expect(guide).toContain("70 characters");
     expect(guide).toMatch(/assignee/i);
     for (const band of ["Critical", "High", "Medium", "Low"]) {
       expect(guide).toContain(band);
@@ -1501,7 +1497,6 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
     const guide = readTrackerGuide();
     const combined = `${trackersDoc}\n${guide}`;
 
-    expect(normalizeQuotes(combined)).toContain("follow our tracker guide");
     expect(combined).toMatch(/local (?:guide|issue) as written|preserve.*local|reuse.*existing/i);
     expect(combined).toMatch(/zero changes[\s\S]{0,80}zero writes|zero duplicates/i);
     expect(combined).toMatch(/decline adoption/i);
@@ -1560,18 +1555,7 @@ describe("tracker filing guide and authoring diagram exception (#1079)", () => {
     expect(mermaid).toContain("block:parents:3");
     expect(mermaid).toContain("block:delivery:3");
     expect(mermaid).toContain('caption["Milestone"]');
-    expect(mermaid).toContain("Area (parent)");
     expect(mermaid).toContain("Label: area");
-    expect(mermaid).toContain("Audit (parent)");
-    expect(mermaid).toContain("Label: audit");
-    expect(mermaid).toContain("Feature A (parent)");
-    expect(mermaid).toContain("Feature B (parent)");
-    expect(mermaid).toContain("Type/Label: feature");
-    expect(mermaid).toContain("Task A (child)");
-    expect(mermaid).toContain("Task B (child)");
-    expect(mermaid).toContain("Type/Label: task");
-    expect(mermaid).toContain("Bug A (child)");
-    expect(mermaid).toContain("Type/Label: bug");
     for (const cls of ["areaBox", "auditBox", "featureBox", "taskBox", "bugBox"]) {
       expect(mermaid).toContain(`classDef ${cls}`);
     }
@@ -1766,9 +1750,7 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(tasksDesc).toContain("`bkit.workflows.tasks.maxPerGroup`");
     expect(tasksDesc).toContain("(default 5)");
     expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerGroup`");
-    expect(tasksDesc).toContain("(default 25)");
     expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestsPerTask`");
-    expect(tasksDesc).toContain("(default 10)");
     expect(tasksDesc).toContain("`bkit.workflows.tasks.maxTestFilesPerTask`");
     expect(tasksDesc).toContain("(default 3)");
     expect(tasksDesc).toMatch(/0-test/);
@@ -1798,7 +1780,6 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     const featureIntro = formIntroMarkdown(feature);
     expect(feature.type).toBe("Feature");
     expect(feature.labels).toEqual(["feature"]);
-    expect(formTopDescription(feature)).not.toContain("Starts with a design.");
     expect(featureIntro).toContain("/bkit-design");
     expect(featureIntro).toContain("/bkit-build");
     expect(featureIntro).toContain("/bkit-plan");
@@ -1867,7 +1848,6 @@ describe("adopted tracker guide and audit ownership contracts (#1079)", () => {
     expect(shapes).toMatch(/Feature[\s\S]{0,180}Area|Area[\s\S]{0,180}Feature/);
     expect(shapes).toContain("**Audit reports:**");
     expect(shapes).toMatch(/(?:never|NEVER)[^\n]*Closes/);
-    expect(shapes).not.toContain("every issue filed from its runs' `Suggested Issues`, always");
 
     expect(shapes).toContain("next:build");
     expect(shapes).toContain("<= 10");
@@ -1891,7 +1871,6 @@ describe("adopted tracker guide and audit ownership contracts (#1079)", () => {
 
     expect(auditPrompt).toContain("How to organise work in the tracker");
     expect(auditPrompt).toMatch(/(?:without|absent|missing|no|Else)[\s\S]{0,260}sub-issues/i);
-    expect(auditPrompt).toContain("Create audit parent");
 
     expect(shapes).toMatch(/How to organise work in the tracker|local guide|adopted/i);
     expect(shapes).toMatch(/sub-issue/i);
@@ -1950,7 +1929,6 @@ describe("tracker review and issues audit follow the six-role guide (#1079)", ()
     expect(sizeScale).toMatch(/Area[\s\S]{0,200}Feature|Feature[\s\S]{0,200}Area/);
     expect(sizeScale).toMatch(/Audits?[\s\S]{0,120}Management|Management[\s\S]{0,120}Audits?/i);
     expect(sizeScale).toMatch(/(?:empty|no size|unsized|no estimate)/i);
-    expect(sizeScale).not.toContain("Size a standing or umbrella issue for one run");
     expect(utility).toMatch(/(?:only|leaf)[^\n]{0,160}Tasks?[^\n]{0,40}Bugs?/i);
     expect(utility).toMatch(
       /size[^\n]{0,200}(?:Area|Feature)[^\n]{0,200}(?:empty|none|unsized|never)/i,
@@ -1980,7 +1958,7 @@ describe("tracker review and issues audit follow the six-role guide (#1079)", ()
     expect(utility).toContain(
       "NEVER create, close, or reopen issues. NEVER comment on issues. NEVER create labels, milestones, or board fields.",
     );
-    expect(utility).toContain("NEVER remove a parent or blocked-by link.");
+    expect(utility.split("\n").some((line) => line.startsWith("- **Tracker:**"))).toBe(true);
     expect(utility).toMatch(
       /(?:local guide|How to organise work in the tracker)[^\n]{0,400}(?:does not|never|cannot|no)[^\n]{0,120}authori[sz]e[^\n]{0,240}(?:creat|clos)/i,
     );
@@ -2101,7 +2079,6 @@ describe("Linear and Jira filing-to-closure walkthroughs (#1079)", () => {
     expect(section).not.toBe("");
     expect(section).toMatch(/work type/i);
     expect(doc).not.toMatch(/Jira has none, because the issue type/);
-    expect(doc).not.toContain("issue-properties-home");
     expect(doc).toContain("https://linear.app/docs/issue-property)");
   });
 });

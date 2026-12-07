@@ -393,7 +393,6 @@ describe("#1079 — canonical area map references", () => {
       "utf-8",
     );
     expect(docAudit).toContain("docs/areas.md");
-    expect(docAudit).not.toContain("when the project has shared UI components");
 
     expect(isQualifiedAreaRead("Read `docs/areas.md` when present.")).toBe(true);
     expect(isQualifiedAreaRead("Read `docs/areas.md` immediately.")).toBe(false);

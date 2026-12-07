@@ -475,7 +475,7 @@ describe("documentation responsibility inventory", () => {
 
   it("the standalone audit's reading step assesses all four core topics without a phase", () => {
     const [core, surface] = docStep(".bkit/core/prompts/bkit-audit-generate.md").split("\n");
-    expect(core).toContain("Always assess");
+    expect(core).toContain("**Always assess:**");
     expect(pathsIn(core!)).toEqual([
       "docs/architecture.md",
       "docs/technology.md",

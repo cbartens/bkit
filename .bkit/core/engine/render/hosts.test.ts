@@ -1339,7 +1339,6 @@ describe("Workflows / commands orchestrator rule", () => {
     expect(bullet).toMatch(/native/i);
     expect(bullet).toContain("invoke_subagent");
     expect(bullet).toContain("spawn_agent");
-    expect(bullet).toContain("never by a prose request the host may or may not act on");
     expect(bullet).toContain(
       "The orchestrator provides context; the subagent executes and writes directly.",
     );

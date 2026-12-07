@@ -95,7 +95,7 @@ tools:
 
 1. Write the **Create** output stub, with `PENDING` in every placeholder. Take its sections from `docs/templates/bkit-plan.md`.
 2. Read every supplied input once at the start, and work from what it says, not from session memory.
-3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`.
+3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task. **Always assess:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`.
    - Read the recommended path or a valid indexed equivalent (`Equivalent to docs/{topic}.md` in its Scope cell).
    - Mark an irrelevant topic not applicable, with the reason.
    - Record each topic's recommended path, whether it applies, the source used (path and section), coverage, and the gap, alternative evidence and action in the plan's `Documentation Consultation`.
