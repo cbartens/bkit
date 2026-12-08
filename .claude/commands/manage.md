@@ -33,6 +33,7 @@
   - Approve routine local step commits and progress comments (`bkit steps finish --post`).
   - Run read-only checks on environments the repo's credentials and MCP servers reach.
   - Fix lint and formatter failures on local `dev` with the repo's own fix command, and commit the fix.
+  - Unstick a worker stopped by a test's setup or by machine load (§ Unsticking a worker).
   - Move labels and board Status, close finished issues, and file up to 5 follow-up issues under the parent.
   - Push `dev` batched under § Push when every commit in `origin/dev..dev` is in scope.
 - **Owner-only:** Ask the owner first for each of these:
@@ -209,7 +210,7 @@ Follow the parent's order. Within it, blockers go first, then smaller before lar
 - Never run full-command-line process listings (`ps aux`, `pgrep -fl`), because they can leak credentials into transcripts.
 - Edit tests with the edit and write tools, never Python, `sed` or heredocs. Avoid bare `cat > file` stdin waits, and keep test output on disk.
 - NEVER push, open a PR, touch `main` or `dev`, or run a Stop or handover pause that invokes `workflows handover --push` under `publish=false`.
-- NEVER run an owner-only override.
+- NEVER run an owner-only override. A manager-directed fix (§ Unsticking a worker) is not one: record it with `bkit status row --type=manager-directed-fix`, naming the manager, never the owner.
 
 ## Answering workers
 
@@ -218,12 +219,16 @@ Follow the parent's order. Within it, blockers go first, then smaller before lar
 - Answer every pause from the actual diff and the raw gate or test log, not the worker's summary. Read a failing log before authorizing a gate re-run, because the re-run overwrites it.
 - **If** a turn ended before the assignment finished → read why. **If** you hold the missing input → send it to the same worker and confirm it resumed.
 - **If** a relaunched step hits the same block a second time → read its last command and change that command's shape before relaunching again.
+- **Owner-only pause:** On Claude, turn Remote Control on for every worker waiting on an owner-only answer, not only the one he names.
+  - Give the owner the exact text to type in each worker's chat, linked, with one line on why it waits. Keep the owner-command route as a second option where one exists.
+  - Tell each worker that only the owner's own words in its chat answer it, never the manager's.
+  - Once he has answered, confirm his turn in the worker's transcript (a human turn, not a message from another session), turn Remote Control off, and journal both switches.
 - Record answers through the engine only:
   - Taken recommendation → the worker runs `bkit decisions apply --by=headless --file={decision file}`.
   - Resume after a load-only red gate → `--by=rerun`.
   - `--by=owner` on Claude or Codex → one **Open for you** item offering both routes at once, in the decision file's own letters:
     1. At the computer: one owner command that `cd`s into the worktree and runs `bkit decisions apply --by=owner`, with absolute paths.
-    2. Away from it: the worker chat's title and the exact sentence the owner types there. On Claude, turn that worker's Remote Control on only on the owner's yes, check its `decision-answer` row (`by: owner`, the right question and fix task), then turn it off.
+    2. Away from it: the worker chat's title and the exact sentence the owner types there. On Claude, turn that worker's Remote Control on (§ Answering workers, **Owner-only pause**), check its `decision-answer` row (`by: owner`, the right question and fix task), then turn it off.
     - Only the owner types it. **If** the owner picked from a list you offered → translate it to the file's letter first, because the same letter can mean another answer there.
   - `--by=owner` on Antigravity → the owner answers in your chat. Run `bkit decisions apply --by=owner` with the owner's verbatim words, then wake the worker.
 
@@ -235,6 +240,24 @@ Judge every finding against the plan's `Context & Goals`, `Narrative`, `Success 
 - **Out of goal:** Never a task or a send-back. At a challenge pause, answer `Accept`, through **Open for you** when it is not the recommendation. List it with its evidence in the status comment, and file no issue for it.
 - **Round trend:** Journal each challenge round's in-goal finding count. **If** round 2's count is not below round 1's → have the worker stop before it builds round 2's tasks, and ask the owner whether the run still matches the issue's goal.
 - **Fix loops:** **If** a fix loop pauses because `bkit counters progress` reads `stuck` or `worse` → read the failing log, and put the choice in **Open for you**: `Try again` with the cause the last round missed, or stop the issue.
+
+## Unsticking a worker
+
+Use this in place of the Failure Path, or of asking the owner, when a workflow stops at a used-up limit or a locked planned test and the cause lies outside the feature code:
+
+- **Test setup:** The code meets its task, and a test's fixture or wiring is wrong. The fix changes no assertion, no test name and no feature code.
+- **Machine load:** A gate failed only on timeouts while the load was high, and each failing file passes when run alone.
+
+1. Read the failing log and the diff yourself. **If** the cause is neither of the two → **Owner-only**.
+2. Raise the worker to `high` effort (`set_session_effort` on Claude).
+3. Send the worker the fix: the file, the exact change or re-run, and "manager-directed, not the Failure Path".
+4. The worker records the fix with `bkit status row --type=manager-directed-fix` (who directed it, the commit, the files) and commits it with the change.
+5. The worker re-enters the workflow at the check that stopped it. For a load failure, it waits in the lock queue for load below 10.
+6. Once that check has run, set the worker back to `medium`, and journal both switches.
+7. **If** the same check stops again → **Owner-only**.
+
+- NEVER record a manager-directed fix as `owner-directed`.
+- A fix that changes what a test checks, or any feature code, stays **Owner-only**.
 
 ## Loop
 
