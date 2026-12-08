@@ -7971,6 +7971,15 @@ Promote the final {{artifact}} to the canonical bucket (anchor stamped, a supers
 Canonical {{artifact}} promoted and landed (`branches land`)
 ```
 
+### workflow-pr-title-file
+
+- workflow: where-used
+- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+
+```text
+Write the title `feat({FID}): {{title}}` to `{SESSION_DIR}/pr-title.txt` with the file-write tool:
+```
+
 ### audit-no-values
 
 - audit: where-used
@@ -10958,7 +10967,6 @@ Before creating the PR, probe for an open PR that already exists on `{BRANCH}`:
 Scan everything the push publishes for migrations, measured from `origin/dev`:
 **If** exit 1 → `FORCE_BUILD` = false → sub-step 3.
 [commits] Re-read the labels, then close the run once with the block below. The block mirrors the roadmap row to `dev`, closes the run (telemetry, report, artifact links) and commits it. Its commit subject carries ` bkit [auto route]` when the re-read labels hold `bkit:auto`. Retain its outputs before the push so a push retry preserves the original final return. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
-Create the PR. Its body names `docs/plans/{YYYYMM}/{FID}-plan.md` when the plan exists:
 [prs] Call `create_pull_request` with the printed `title`, `base` and `head`, and the content of the printed `bodyFile` as `body`.
 Hold its URL as `PR_URL` and its number as `PR_NUMBER`.
 **If** its base != dev → **Failure Path**.
@@ -11141,7 +11149,6 @@ Set `TRIGGER_PR`:
 [ci] **If** `BRANCH` = `dev` **or** `main` → push to trigger branch (CI fires) → `TRIGGER_PR` = 0.
 **If** `{PR_OPEN}` = 1 → the close push fires `pull_request` → `TRIGGER_PR` = 0.
 **Else** → `TRIGGER_PR` = 1.
-**If** `TRIGGER_PR` = 1 → create or adopt the PR (its body names `docs/plans/{YYYYMM}/{FID}-plan.md` if present). `--existing=reuse` adopts a PR that appeared since sub-step 1:
 **If** exit 80 → `create_pull_request` with the printed `title` / `base` / `head` and the content of the printed `bodyFile` as `body` → hold its number as `PR_NUMBER` and its URL as `PR_URL`.
 [code-commits] **If** `TRIGGER_PR` = 1 → commit and push the CI-triggering head. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 **Run only if** `{PR_OPEN}` = 1 **or** `TRIGGER_PR` = 1 **or** `BRANCH` = `dev` **or** CI is selected.
@@ -11307,7 +11314,6 @@ Create the outbox (`{OUTBOX}` = `{OUTBOX_ROOT}/{FID}`) and run the repo prefligh
 Outbox created
 Find the branch's PR — open first, then merged:
 [prs] **If** exit 0 **and** `PR_BASE` != dev → **Failure Path**.
-**If** exit 1 → open a PR and set `SHIP_OPENED_PR` = true. **If** `docs/plans/{YYYYMM}/{FID}-plan.md` exists → the block names it in the PR body:
 **If** exit 80 → `create_pull_request` with the printed `title`, `base` and `head`, and the content of the printed `bodyFile` as `body`.
 Assert `PR_NUMBER` non-empty and `PR_BASE` = dev. **If** the assertion fails → **Failure Path**.
 **Else** → next sub-step.

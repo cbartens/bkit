@@ -134,12 +134,12 @@ describe("skip-ci subject convention", () => {
 
   describe("(ii) no PR title ever carries a suppression token", () => {
     // Matches `gh pr edit --title "..."` and the title a workflow writes to the
-    // `--title-file` that `bkit prs open` reads ("write the title `...`").
+    // `--title-file` that `bkit prs open` reads ("Write the title `...`").
     const titlesOf = (file: string) => {
       const text = readWorkflow(file);
       return [
         ...[...text.matchAll(/--title(?:=|\s+)"([^"]*)"/g)].map((m) => m[1]),
-        ...[...text.matchAll(/write the title `([^`]*)`/g)].map((m) => m[1]),
+        ...[...text.matchAll(/Write the title `([^`]*)`/g)].map((m) => m[1]),
       ];
     };
 
@@ -165,7 +165,7 @@ describe("skip-ci subject convention", () => {
           '--title-file="{SESSION_DIR}/pr-title.txt"',
         );
         expect(text, `${file}: the title file is written first`).toMatch(
-          /write the title `feat\(\{FID\}\): [^`]+` as one line with the file-write tool to `\{SESSION_DIR\}\/pr-title\.txt`/,
+          /Write the title `feat\(\{FID\}\): [^`]+` to `\{SESSION_DIR\}\/pr-title\.txt` with the file-write tool:/,
         );
       }
     });

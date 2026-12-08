@@ -828,7 +828,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    - **If** `BRANCH` = `dev` **or** `main` → push to trigger branch (CI fires) → `TRIGGER_PR` = 0.
    - **If** `{PR_OPEN}` = 1 → the close push fires `pull_request` → `TRIGGER_PR` = 0.
    - **Else** → `TRIGGER_PR` = 1.
-5. **If** `TRIGGER_PR` = 1 → create or adopt the PR (its body names `docs/plans/{YYYYMM}/{FID}-plan.md` if present). `--existing=reuse` adopts a PR that appeared since sub-step 1. First write the title `feat({FID}): debug-remediated` as one line with the file-write tool to `{SESSION_DIR}/pr-title.txt`:
+5. **If** `TRIGGER_PR` = 1 → create the PR, or adopt one opened meanwhile (`--existing=reuse`). Write the title `feat({FID}): debug-remediated` to `{SESSION_DIR}/pr-title.txt` with the file-write tool:
    ```bash
    "{BKIT}" prs open --fid={FID} --title-file="{SESSION_DIR}/pr-title.txt" --issue="{ISSUE_ID}" --existing=reuse --plan=docs/plans/{YYYYMM}/{FID}-plan.md
    ```

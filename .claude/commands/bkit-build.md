@@ -1394,7 +1394,7 @@ This block closes the run in the worktree only and releases the lock. It pushes 
    - **If** exit 0 → sub-step 4.
    - **Else** → **Failure Path**.
 
-4. Create the PR. Its body names `docs/plans/{YYYYMM}/{FID}-plan.md` when the plan exists. First write the title `feat({FID}): {summary}` as one line with the file-write tool to `{SESSION_DIR}/pr-title.txt`, where `{summary}` is a short summary of the change; the title never goes into a shell command:
+4. Create the PR. Write the title `feat({FID}): {summary}` to `{SESSION_DIR}/pr-title.txt` with the file-write tool:
 
    ```bash
    "{BKIT}" prs open --fid={FID} --title-file="{SESSION_DIR}/pr-title.txt" --issue="{ISSUE_ID}" --plan=docs/plans/{YYYYMM}/{FID}-plan.md

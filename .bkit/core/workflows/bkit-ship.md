@@ -300,7 +300,7 @@ description: "Ship Feature — Autonomous merge and archive"
    Route — first match wins:
    - **If** exit 0 **and** `PR_BASE` != dev → **Failure Path**.
    - **If** exit 0 → sub-step 3.
-   - **If** exit 1 → open a PR and set `SHIP_OPENED_PR` = true. **If** `docs/plans/{YYYYMM}/{FID}-plan.md` exists → the block names it in the PR body. First write the title `feat({FID}): {summary}` as one line with the file-write tool to `{SESSION_DIR}/pr-title.txt`, where `{summary}` is a short summary of the change; the title never goes into a shell command:
+   - **If** exit 1 → open a PR and set `SHIP_OPENED_PR` = true. Write the title `feat({FID}): {summary}` to `{SESSION_DIR}/pr-title.txt` with the file-write tool:
 
      ```bash
      BKIT_PR_CONFLICT_CHECK=false "{BKIT}" branches push --mode=plain --set-upstream --ahead-of=origin/dev >/dev/null || exit $?
