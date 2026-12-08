@@ -67,7 +67,6 @@ Use your host's column. **If** a tool is missing or refused → tell the owner a
 | Message worker | `SendMessage` to `local_…` id | `send_message_to_thread` to chat id | `@issue-{n}` on the board. Fallback: `send_message(Recipient={id}, ...)`. |
 | Return address | Your `local_…` id | Your chat id and host | `@coordinator`, or `$ANTIGRAVITY_CONVERSATION_ID` for subagents. |
 | Wake-up | Bash watcher with `run_in_background: true`, never `nohup … &`, which never wakes you. | Live `wait_threads` on active chats | Reactive wakeup plus one `schedule(DurationSeconds=1500, TimerCondition="never", Prompt=...)` watchdog. Never shell `sleep`. |
-| Raise worker | `set_session_effort`. Read it back with `get_session`. | Not checked yet: use the host's own effort setting for that chat if it has one, else skip the raise. | Not checked yet: `swarm(action="model")` to `gemini-4-neon-high`, then `gemini-4-neon-xhigh`, switches your own chat in place; try it on the worker, and **If** it is refused → skip the raise. |
 | Cleanup | `archive_session`. App hook refusal → resend once. "Live work" → Remote Control off, clear its queue and background tasks, retry. Still refused → list it for the owner. | `set_thread_archived`, then verify. | Leave `waiting`, or `swarm(action="kill", name="issue-{n}")` after landing. |
 | Read quota | `mcp__ccd_session_mgmt__get_usage`: 5-hour, weekly and per-model weekly limits with reset times. | Not checked yet: use the host's own usage view if it has one, else report both figures as unknown. | `swarm(action="models")`: the 5-hour window only. Report the weekly figure as unknown. |
 | Notify owner | `PushNotification`: one line under 200 characters. It reaches the owner's phone only while Remote Control is on for this chat, and skips itself while the owner is active here. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. | None: Antigravity has no push tool. Tell the owner in the opening round that updates stay in this chat and the parent's status comment. |
@@ -258,14 +257,14 @@ One episode is one raise, freehand fix and drop back. Journal each episode with 
 
 1. **If** this issue's episode count in its current workflow has reached **Unsticks per issue** → **Owner-only**: one **Open for you** item with the stop, the failing log's path and the options.
 2. Read the failing log and the diff yourself, and name the cause. **If** the fix needs anything on the **Owner-only** list → **Owner-only**.
-3. Raise the worker to `high` effort with § Host tools, **Raise worker**, and journal the switch. **If** the host cannot raise it → go on at its current setting.
+3. Raise the worker to its host's first raise in `.bkit/prompts.md` § Orchestrators (slash commands), **Raising a stuck workflow orchestrator**, the way that table's last column says, and journal the switch. **If** the host cannot raise it → go on at its current setting.
 4. Send the worker the cause, what to fix, and "manager-directed freehand fix, not the Failure Path". The worker leaves the workflow's steps and fixes what stopped it:
    - A code change comes with a test that fails before the change. Docs and help text need none.
    - It changes no assertion or name of an existing test, and writes no verdict.
 5. The worker records one `bkit status row --type=manager-directed-fix` row with `by: manager`, the reason, the commit, the files, and its effort and model before and after. It commits the row with the change.
 6. The worker re-enters the workflow at the check that stopped it, and that check runs for real. For a load failure, it waits in the lock queue for load below 10.
-7. **If** the same check stops again in this episode → raise the worker to `xhigh` and repeat from step 4. Never switch the worker's model. **If** the check stops again at `xhigh` → **Owner-only**.
-8. Once that check has run, set the worker back to `medium`, and journal the switch.
+7. **If** the same check stops again in this episode → raise the worker to its host's second raise in that table and repeat from step 4. **If** the check stops again at the second raise → **Owner-only**.
+8. Once that check has run, set the worker back to its host's normal setting in that table, and journal the switch.
 
 - At every landing, handoff and report, confirm that no worker is still raised. A run never ends with a worker left raised.
 - NEVER record a manager-directed fix as `owner-directed`.
