@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { useGateRunner } from "../../../../vitest.gate-fixture";
 import { tierTimeouts } from "../../../../vitest.timeout-budget";
 
@@ -27,10 +28,13 @@ vi.mock("../shared/timeouts", async (importOriginal) => {
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
+const mkTmp = (tag: string) =>
+  fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `bkit-land-${tag}-`)));
 const tmp = (tag: string) => {
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `bkit-land-${tag}-`)));
+  const d = mkTmp(tag);
   dirs.push(d);
   return d;
 };
@@ -40,10 +44,40 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: "utf-8",
   }).stdout.trim();
 
+/** The gate fixture appends each gate it runs to the file this variable names. */
+const GATE_RUNS = "BKIT_TEST_GATE_RUNS";
+
+type FixtureOptions = { integration?: boolean; script?: string; missing?: boolean };
+
+/**
+ * One built main checkout and remote per option set, copied for each test: building
+ * them takes a dozen git processes (two inits, a commit, a push), and every test needs
+ * the same pair.
+ */
+const templates = new Map<string, { remote: string; root: string }>();
+afterAll(() => {
+  for (const t of templates.values())
+    for (const d of [t.remote, t.root]) fs.rmSync(d, { recursive: true, force: true });
+  templates.clear();
+});
+
 /** A main checkout on dev pushed to a bare remote. */
-function fixture(options: { integration?: boolean; script?: string; missing?: boolean } = {}) {
+function fixture(options: FixtureOptions = {}) {
+  const key = JSON.stringify(options);
+  const template = templates.get(key) ?? buildTemplate(options);
+  templates.set(key, template);
   const remote = tmp("remote");
   const root = tmp("main");
+  fs.cpSync(template.remote, remote, { recursive: true });
+  fs.cpSync(template.root, root, { recursive: true });
+  git(root, "remote", "set-url", "origin", remote);
+  vi.stubEnv(GATE_RUNS, path.join(root, ".git", "gate-runs"));
+  return { root, remote, dir: path.join(root, ".worktrees", "_land-x") };
+}
+
+function buildTemplate(options: FixtureOptions) {
+  const remote = mkTmp("template-remote");
+  const root = mkTmp("template-main");
   git(remote, "init", "-q", "--bare", "-b", "dev");
   git(root, "init", "-q", "-b", "dev");
   // The engine's own git calls (the replay's cherry-pick) carry no -c identity.
@@ -68,7 +102,7 @@ function fixture(options: { integration?: boolean; script?: string; missing?: bo
     path.join(root, "gate.cjs"),
     `
 const fs = require('node:fs');
-fs.appendFileSync(${JSON.stringify(path.join(root, ".git", "gate-runs"))}, process.argv[2] + '\\n');
+fs.appendFileSync(process.env.${GATE_RUNS}, process.argv[2] + '\\n');
 ${options.script ?? ""}
 `,
   );
@@ -77,7 +111,7 @@ ${options.script ?? ""}
   git(root, "commit", "-qm", "init");
   git(root, "remote", "add", "origin", remote);
   git(root, "push", "-q", "origin", "dev");
-  return { root, remote, dir: path.join(root, ".worktrees", "_land-x") };
+  return { remote, root };
 }
 
 /** Commit `file` = `body` in the throwaway checkout. */
@@ -87,12 +121,29 @@ const commitIn = (dir: string, file: string, body: string) => {
   git(dir, "commit", "-qm", `land ${file}`);
 };
 
-/** Land a foreign commit on the remote's dev, the way a racing session would. */
+/**
+ * Land a foreign commit on the remote's dev, as a racing session's push would: the
+ * remote's dev moves to a new commit on top of it. Written in the bare remote itself,
+ * so no clone and no second push run.
+ */
 const race = (remote: string) => {
-  const c = tmp("race");
-  git(c, "clone", "-q", remote, ".");
-  git(c, "commit", "-q", "--allow-empty", "-m", "foreign");
-  git(c, "push", "-q", "origin", "HEAD:dev");
+  const tip = git(remote, "rev-parse", "refs/heads/dev");
+  const foreign = git(remote, "commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "foreign");
+  git(remote, "update-ref", "refs/heads/dev", foreign, tip);
+};
+
+/** The repo's stable fixture executable; a per-test hook body runs through it. */
+const DISPATCHER = fileURLToPath(new URL("../../../../tests/fixtures/gh/bin/gh", import.meta.url));
+
+/**
+ * Install `body` as the remote's `hook`. The hook is a link to the stable dispatcher
+ * rather than a new executable, whose first start is slow on macOS.
+ */
+const remoteHook = (remote: string, hook: string, body: string) => {
+  const script = path.join(remote, `${hook}.sh`);
+  fs.writeFileSync(script, body);
+  fs.symlinkSync(DISPATCHER, path.join(remote, "hooks", hook));
+  vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", script);
 };
 
 /** A landing log that records every line and removes `lock` once the fetch race is retried. */
@@ -456,11 +507,7 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
 
   it("any other refusal is returned, not retried", async () => {
     const { root, remote, dir } = fixture();
-    fs.writeFileSync(
-      path.join(remote, "hooks", "pre-receive"),
-      '#!/bin/sh\necho "dev is protected" >&2\nexit 1\n',
-      { mode: 0o755 },
-    );
+    remoteHook(remote, "pre-receive", 'echo "dev is protected" >&2\nexit 1\n');
     let builds = 0;
     const seen: string[] = [];
     const res = await pushToDev({
