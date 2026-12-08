@@ -2,7 +2,7 @@
 name: bkit-plan
 description: "Plan Feature — Autonomous plan generation (Codex)"
 ---
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-plan/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-plan/SKILL.md` instead.
 

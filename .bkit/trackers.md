@@ -1,6 +1,6 @@
 # Trackers
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** Reference for the opt-in tracker filing guide (§ Set up the tracker), the inline tracker blocks in `.bkit/core/workflows/bkit-*.md` and `.bkit/core/prompts/bkit-*.md`, shared per-tracker conventions, and the issue shapes workflows read (§ Issue shapes). The installer does not substitute from this file: per-tracker call bodies (`github` / `linear` / `jira`, plus `false` for no tracker) live inline at each workflow call site.

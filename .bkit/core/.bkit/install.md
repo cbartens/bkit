@@ -528,7 +528,7 @@ A bare uninstall removes bkit-managed files and strips bkit-managed blocks, but 
 - your own files in `docs/` and `docs/templates/`;
 - every file you copied from `.bkit/templates/`;
 - any owned whole-file the consumer modified (hash mismatch → preserved);
-- generated artefacts that are not manifest-tracked (`.bkit/advisories.md`, `.bkit/friction.jsonl`, the newest-release cache `.git/bkit-latest-version.json`).
+- generated artefacts that are not manifest-tracked (`.bkit/advisories.md`, `.bkit/friction.jsonl`, the `bkit stats` report `.bkit/stats.md`, the newest-release cache `.git/bkit-latest-version.json`).
 
 Use `--nuke` to force-remove every manifest-listed bkit file regardless of consumer modifications. The generated artefacts are still yours to delete by hand.
 

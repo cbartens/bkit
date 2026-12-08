@@ -1018,6 +1018,7 @@ const PARITY_HOSTS: readonly ParityHost[] = ["claude", "opencode", "codex", "cur
 const HOOK_ONLY_INLINE_ROW_IDS = [
   "key-read",
   "env-upload",
+  "secret-var-upload",
   "ledger-write",
   "live-file-write",
   "analysis-limit",

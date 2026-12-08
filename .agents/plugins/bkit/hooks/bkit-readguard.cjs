@@ -35,7 +35,7 @@
 
 // bkit:start
 
-// bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -111,10 +111,26 @@ function findBacktickEnd(text, from) {
 }
 
 /**
- * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, fdRedirects, heredoc,
- * stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus `open` /
- * `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
- * heredoc bodies and substitutions are honoured. `redirected` is true when the command
+ * The names of the variables `text` expands, in order: `$NAME`, `${NAME}`, `${NAME:-…}` (the
+ * names inside the default too) and `${!NAME}`. An escaped `\$` and a `${#NAME}` length
+ * expand no value.
+ */
+function expandedNames(text) {
+  const names = [];
+  for (const m of String(text).matchAll(/\\[\s\S]|\$\{!?([A-Za-z_]\w*)|\$([A-Za-z_]\w*)/g)) {
+    const name = m[1] || m[2];
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Parse `text` into command items: `{ kind: "cmd", words, dyn, vars, redirects, fdRedirects,
+ * heredoc, stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus
+ * `open` / `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
+ * heredoc bodies and substitutions are honoured. `vars` holds the names of the variables whose
+ * values the command's words, here-string and unquoted heredoc body expand; a single-quoted or
+ * escaped `$NAME` and a redirect target expand none into it. `redirected` is true when the command
  * carries any `<` / `>` operator (fd duplications, closes and dangling operators included),
  * `unterminated` when a quote in it never closes, and `term` is the operator that ended it
  * (`;`, `&`, `&&`, `|`, `||`, `|&`; empty at a newline or the end of the text). `st` and
@@ -137,6 +153,7 @@ function lexShell(text, st = null, depth = 0) {
       kind: "cmd",
       words: [],
       dyn: new Set(),
+      vars: new Set(),
       redirects: [],
       fdRedirects: [],
       heredoc: null,
@@ -150,13 +167,14 @@ function lexShell(text, st = null, depth = 0) {
     };
   }
   function newLexWord() {
-    return { t: "", started: false, dyn: false, quoted: false, digits: true };
+    return { t: "", started: false, dyn: false, quoted: false, digits: true, vars: [] };
   }
   function pushWord() {
     if (!cur.started) return;
     const word = cur;
     cur = newLexWord();
     if (word.dyn) cmd.dyn.add(word.t);
+    if (!pending || pending.op === "<<<") for (const name of word.vars) cmd.vars.add(name);
     if (pending) {
       const r = pending;
       pending = null;
@@ -241,6 +259,7 @@ function lexShell(text, st = null, depth = 0) {
       }
       cur.dyn = true;
       cur.t += text.slice(i, end < 0 ? text.length : end + 1);
+      cur.vars.push(...expandedNames(text.slice(i, end < 0 ? text.length : end + 1)));
       cur.started = true;
       cur.digits = false;
       return end < 0 ? text.length : end;
@@ -253,6 +272,8 @@ function lexShell(text, st = null, depth = 0) {
       return i + 1;
     }
     if (next && /[A-Za-z0-9_@*#?!-]/.test(next)) cur.dyn = true;
+    const name = /^[A-Za-z_]\w*/.exec(text.slice(i + 1, i + 257));
+    if (name) cur.vars.push(name[0]);
     add("$");
     return i;
   }
@@ -298,6 +319,7 @@ function lexShell(text, st = null, depth = 0) {
         lines.push(line);
       }
       h.cmd.heredoc = { body: lines.join("\n"), quoted: h.quoted };
+      if (!h.quoted) for (const name of expandedNames(h.cmd.heredoc.body)) h.cmd.vars.add(name);
     }
     return i;
   }

@@ -2,7 +2,7 @@
 name: bkit-plan
 description: "Plan Feature — Autonomous plan generation (Antigravity)"
 ---
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 # Plan Feature (Workflow 2/5)
 

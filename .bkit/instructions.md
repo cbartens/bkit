@@ -9807,6 +9807,17 @@ Split it into shorter commands, each within three levels of nesting and 256 KiB.
 NEVER send a .env file or its values off the machine.
 ```
 
+### guardrails-secret-var-upload
+
+- hook: Guardrails
+- fires: A `curl` / `wget` call that would send the value of a secret-named variable (`$NAME` or `${NAME}` where NAME ends in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` or `_PAT`) to a host off the network allowlist, or to a host the guard cannot read, as the fix text of a deny; a call only to `localhost`, a `*.localhost` name or `127.x.x.x` is this machine and does not fire it
+- hosts: All five
+- source: `.bkit/core/hooks/guardrails-tiers.js` `classifyShell`
+
+```text
+NEVER send a secret value to a host that is not on the network allowlist. Ask the user to run the step that needs it.
+```
+
 ### guardrails-codex-key-shell-deny
 
 - hook: Guardrails

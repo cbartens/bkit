@@ -6,7 +6,7 @@ Format: `## [version] — YYYY-MM-DD`
 
 ---
 
-## [Unreleased]
+## [6.3.0] — 2026-12-08
 
 ### Added
 
@@ -42,6 +42,8 @@ Format: `## [version] — YYYY-MM-DD`
 
 ### Fixed
 
+- **The shell guard refuses every `curl` or `wget` call that would send a secret value to a host off the network allowlist.** A call that expands a variable whose name ends in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` or `_PAT` (for example `curl -d "$BKIT_GH_TOKEN" https://...`) is now refused every time on all five hosts, instead of running on the second try. The refusal says the secret value would leave the machine. Calls to allowlisted hosts or to this machine (`localhost`, `*.localhost`, `127.x.x.x`), single-quoted or escaped names, and non-secret variables such as `$HOME` keep their tier.
+- **`bkit prs open` reads the PR title from a file, so the title never passes through a shell command.** `--title-file=<path>` replaces `--title`. Build, debug and ship write the title to `{SESSION_DIR}/pr-title.txt` with the file-write tool first, so backticks or `$(...)` in a title are never run. A missing or empty file, or a title of more than one line, is a usage error (exit 2) before any `gh` call, and the trailing newline is trimmed.
 - **`bkit tests run` and `bkit tests base` accept a log, report or output path under a linked folder inside the checkout.** They still refuse a folder where a file belongs, a file used as a folder and the checkout root. See [#1169 — Cut hardening that only stops deliberate bypass](https://github.com/cbartens/bkit/issues/1169).
 - **`bkit tips` and `bkit check` read linked config files and any plugin folder name.** A config file that is a symbolic link, or sits under a linked folder, counts like a regular file, and `.agents/plugins/<name>` folders with a space or a leading dot are listed. See [#1169 — Cut hardening that only stops deliberate bypass](https://github.com/cbartens/bkit/issues/1169).
 - **An agent is told to read the rules again after its context is summarised.** On Claude Code, Codex and OpenCode, the session-start advisory after a compaction says the earlier read of `.agents/rules.md` is gone. See [#947 — After compaction, agents skip re-reading the rules file](https://github.com/cbartens/bkit/issues/947).

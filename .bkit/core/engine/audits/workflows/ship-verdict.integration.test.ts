@@ -291,6 +291,7 @@ describe("deferred landing of a held build (ship, matrix: held → landed)", () 
       PR_NUMBER: String(PR_NUMBER),
       OWNER_REPO: "example/example",
       OUTBOX: path.join(tmpDir, "outbox"),
+      SESSION_DIR: path.join(tmpDir, "session"),
       LABEL_FLAGS: "",
       ...extra,
     };
@@ -311,6 +312,9 @@ describe("deferred landing of a held build (ship, matrix: held → landed)", () 
       'BKIT_PR_CONFLICT_CHECK=false "{BKIT}" branches push --mode=plain --set-upstream',
     );
     const open = extractStepLine(step2, '"{BKIT}" prs open ');
+    // The orchestrator writes the title with its file-write tool before the open.
+    fs.mkdirSync(path.join(tmpDir, "session"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "session", "pr-title.txt"), `feat(${DEFERRED_FID}): ship\n`);
     expect(run(fill(probe)).status, "no PR exists, so the probe exits 1").toBe(1);
     const res = run(`OPEN_EXIT=0\n${fill(push)}\n${fill(open)}`);
     expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);

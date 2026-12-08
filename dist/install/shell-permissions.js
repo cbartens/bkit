@@ -787,6 +787,7 @@ const PARITY_HOSTS = ["claude", "opencode", "codex", "cursor"];
 const HOOK_ONLY_INLINE_ROW_IDS = [
     "key-read",
     "env-upload",
+    "secret-var-upload",
     "ledger-write",
     "live-file-write",
     "analysis-limit",

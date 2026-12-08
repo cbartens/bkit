@@ -15,7 +15,7 @@ tools:
   github_list_issues: true
   github_issue_read: true
 ---
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 **Role:** Senior editor closing failures the codebase has already resolved.
 **Scope:** The input or the session prompt sets the scope.

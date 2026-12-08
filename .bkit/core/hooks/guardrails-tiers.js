@@ -990,6 +990,47 @@ function substitutedIntoFetch(cmds, inner) {
   );
 }
 
+/** A variable name that holds a secret: one ending in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` or `_PAT`, in any case. */
+const SECRET_VAR_NAME = /_(?:TOKEN|KEY|SECRET|PASSWORD|PAT)$/i;
+
+/** The first secret-named variable (`SECRET_VAR_NAME`) whose value one parsed command expands, else null. */
+function secretVarIn(c) {
+  return (c.vars || []).find((name) => SECRET_VAR_NAME.test(name)) || null;
+}
+
+/** A host name that is this machine: `localhost`, a `*.localhost` name or a `127.x.x.x` address. */
+const LOOPBACK_HOST = /^(?:localhost|[a-z0-9.-]+\.localhost|127(?:\.\d{1,3}){3})$/i;
+
+/** Whether a parsed curl / wget call names at least one URL host and every one is loopback (`LOOPBACK_HOST`). */
+function fetchesOnlyLoopback(c) {
+  const hosts = extractUrlHosts([c]);
+  return hosts.length > 0 && hosts.every((h) => LOOPBACK_HOST.test(h));
+}
+
+/**
+ * The secret-named variable whose value a curl / wget call would send to a host off the
+ * network allowlist, or to a host it cannot read, else null: expanded by the call itself (a
+ * word, here-string or heredoc: `curl -H "Authorization: Bearer $GH_TOKEN" ...`), by a
+ * `$(…)` inside it, or by another command of the line when the call sends a request body
+ * (`echo "$GH_TOKEN" | curl -d @- ...`). A call whose every host is on the list, or is this
+ * machine (`fetchesOnlyLoopback`), may carry one. `dirs` locate the allowlist (`hookContext`).
+ */
+function secretVarSentOffList(cmds, dirs) {
+  const fetches = cmds.filter((c) => usesFetch([c]));
+  const offList = fetches.filter((c) => !curlWgetHostAllowed([c], dirs) && !fetchesOnlyLoopback(c));
+  if (offList.length === 0) return null;
+  for (const c of offList) {
+    const name = secretVarIn(c);
+    if (name) return name;
+  }
+  const sends = offList.some(sendsRequestBody);
+  for (const c of cmds) {
+    const name = fetches.includes(c) ? null : secretVarIn(c);
+    if (name && (sends || substitutedIntoFetch(offList, c))) return name;
+  }
+  return null;
+}
+
 /**
  * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
  * `sh -c '…'`, `$(…)`, backticks and `( … )`.
@@ -1286,6 +1327,14 @@ function classifyShell(c, host, ctx) {
       id: "env-upload",
       what: `a command that sends ${envSent}, an env file, off the machine`,
       fix: "NEVER send a .env file or its values off the machine.",
+    });
+  }
+  const secretVar = secretVarSentOffList(cmds, (ctx && ctx.dirs) || []);
+  if (secretVar) {
+    return hardVerdict({
+      id: "secret-var-upload",
+      what: `a curl / wget call that would send the secret value of $${secretVar} off the machine, to a host that is not on the network allowlist`,
+      fix: "NEVER send a secret value to a host that is not on the network allowlist. Ask the user to run the step that needs it.",
     });
   }
   const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };

@@ -35,7 +35,7 @@
 
 // bkit:start
 
-// bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -721,10 +721,26 @@ function findBacktickEnd(text, from) {
 }
 
 /**
- * Parse `text` into command items: `{ kind: "cmd", words, dyn, redirects, fdRedirects, heredoc,
- * stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus `open` /
- * `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
- * heredoc bodies and substitutions are honoured. `redirected` is true when the command
+ * The names of the variables `text` expands, in order: `$NAME`, `${NAME}`, `${NAME:-…}` (the
+ * names inside the default too) and `${!NAME}`. An escaped `\$` and a `${#NAME}` length
+ * expand no value.
+ */
+function expandedNames(text) {
+  const names = [];
+  for (const m of String(text).matchAll(/\\[\s\S]|\$\{!?([A-Za-z_]\w*)|\$([A-Za-z_]\w*)/g)) {
+    const name = m[1] || m[2];
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Parse `text` into command items: `{ kind: "cmd", words, dyn, vars, redirects, fdRedirects,
+ * heredoc, stdinFile, hereString, piped, procSubs, redirected, unterminated, term }` plus
+ * `open` / `close` scope markers around subshells and substitutions. Quotes, escapes, comments,
+ * heredoc bodies and substitutions are honoured. `vars` holds the names of the variables whose
+ * values the command's words, here-string and unquoted heredoc body expand; a single-quoted or
+ * escaped `$NAME` and a redirect target expand none into it. `redirected` is true when the command
  * carries any `<` / `>` operator (fd duplications, closes and dangling operators included),
  * `unterminated` when a quote in it never closes, and `term` is the operator that ended it
  * (`;`, `&`, `&&`, `|`, `||`, `|&`; empty at a newline or the end of the text). `st` and
@@ -747,6 +763,7 @@ function lexShell(text, st = null, depth = 0) {
       kind: "cmd",
       words: [],
       dyn: new Set(),
+      vars: new Set(),
       redirects: [],
       fdRedirects: [],
       heredoc: null,
@@ -760,13 +777,14 @@ function lexShell(text, st = null, depth = 0) {
     };
   }
   function newLexWord() {
-    return { t: "", started: false, dyn: false, quoted: false, digits: true };
+    return { t: "", started: false, dyn: false, quoted: false, digits: true, vars: [] };
   }
   function pushWord() {
     if (!cur.started) return;
     const word = cur;
     cur = newLexWord();
     if (word.dyn) cmd.dyn.add(word.t);
+    if (!pending || pending.op === "<<<") for (const name of word.vars) cmd.vars.add(name);
     if (pending) {
       const r = pending;
       pending = null;
@@ -851,6 +869,7 @@ function lexShell(text, st = null, depth = 0) {
       }
       cur.dyn = true;
       cur.t += text.slice(i, end < 0 ? text.length : end + 1);
+      cur.vars.push(...expandedNames(text.slice(i, end < 0 ? text.length : end + 1)));
       cur.started = true;
       cur.digits = false;
       return end < 0 ? text.length : end;
@@ -863,6 +882,8 @@ function lexShell(text, st = null, depth = 0) {
       return i + 1;
     }
     if (next && /[A-Za-z0-9_@*#?!-]/.test(next)) cur.dyn = true;
+    const name = /^[A-Za-z_]\w*/.exec(text.slice(i + 1, i + 257));
+    if (name) cur.vars.push(name[0]);
     add("$");
     return i;
   }
@@ -908,6 +929,7 @@ function lexShell(text, st = null, depth = 0) {
         lines.push(line);
       }
       h.cmd.heredoc = { body: lines.join("\n"), quoted: h.quoted };
+      if (!h.quoted) for (const name of expandedNames(h.cmd.heredoc.body)) h.cmd.vars.add(name);
     }
     return i;
   }
@@ -1747,9 +1769,9 @@ function commandPlaces(cmds, where = {}) {
  * the words of `eval`, the string of `env -S`, the command of `find -exec`, a heredoc or
  * here-string fed to a shell, the literal text `echo`, `printf` or `cat <<` pipes into a shell
  * or a `<(…)` hands to a shell or `source`, and the substitutions of an unquoted heredoc,
- * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope,
- * sure, link, inShell }`; `fdRedirects` are the targets of numbered `>` / `>>` redirects other
- * than fd 1. `sure` is false when the command may not run in its own scope's shell: after `&&`
+ * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, vars,
+ * scope, sure, link, inShell }`; `fdRedirects` are the targets of numbered `>` / `>>` redirects
+ * other than fd 1, and `vars` names the variables whose values it expands (`lexShell`). `sure` is false when the command may not run in its own scope's shell: after `&&`
  * or `||`, inside an `if`, `while`, `until`, `for`, `select` or `case` or a function body, as a
  * pipeline member, negated by `!`, as a background job, or as the command of `find -exec`.
  * `link` says when it runs: `&&` only after the command before it succeeded (an `&&`, or a
@@ -1822,6 +1844,7 @@ function shellCommands(text, st = newEvidence()) {
       fdRedirects: item.fdRedirects,
       stdinFile: item.stdinFile,
       dyn: [...item.dyn],
+      vars: [...(item.vars || [])],
       scope: [...scope],
       ...runs,
     });
@@ -3709,6 +3732,47 @@ function substitutedIntoFetch(cmds, inner) {
   );
 }
 
+/** A variable name that holds a secret: one ending in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` or `_PAT`, in any case. */
+const SECRET_VAR_NAME = /_(?:TOKEN|KEY|SECRET|PASSWORD|PAT)$/i;
+
+/** The first secret-named variable (`SECRET_VAR_NAME`) whose value one parsed command expands, else null. */
+function secretVarIn(c) {
+  return (c.vars || []).find((name) => SECRET_VAR_NAME.test(name)) || null;
+}
+
+/** A host name that is this machine: `localhost`, a `*.localhost` name or a `127.x.x.x` address. */
+const LOOPBACK_HOST = /^(?:localhost|[a-z0-9.-]+\.localhost|127(?:\.\d{1,3}){3})$/i;
+
+/** Whether a parsed curl / wget call names at least one URL host and every one is loopback (`LOOPBACK_HOST`). */
+function fetchesOnlyLoopback(c) {
+  const hosts = extractUrlHosts([c]);
+  return hosts.length > 0 && hosts.every((h) => LOOPBACK_HOST.test(h));
+}
+
+/**
+ * The secret-named variable whose value a curl / wget call would send to a host off the
+ * network allowlist, or to a host it cannot read, else null: expanded by the call itself (a
+ * word, here-string or heredoc: `curl -H "Authorization: Bearer $GH_TOKEN" ...`), by a
+ * `$(…)` inside it, or by another command of the line when the call sends a request body
+ * (`echo "$GH_TOKEN" | curl -d @- ...`). A call whose every host is on the list, or is this
+ * machine (`fetchesOnlyLoopback`), may carry one. `dirs` locate the allowlist (`hookContext`).
+ */
+function secretVarSentOffList(cmds, dirs) {
+  const fetches = cmds.filter((c) => usesFetch([c]));
+  const offList = fetches.filter((c) => !curlWgetHostAllowed([c], dirs) && !fetchesOnlyLoopback(c));
+  if (offList.length === 0) return null;
+  for (const c of offList) {
+    const name = secretVarIn(c);
+    if (name) return name;
+  }
+  const sends = offList.some(sendsRequestBody);
+  for (const c of cmds) {
+    const name = fetches.includes(c) ? null : secretVarIn(c);
+    if (name && (sends || substitutedIntoFetch(offList, c))) return name;
+  }
+  return null;
+}
+
 /**
  * True when some parsed command (`shellCommands`) INVOKES curl or wget, including inside
  * `sh -c '…'`, `$(…)`, backticks and `( … )`.
@@ -4005,6 +4069,14 @@ function classifyShell(c, host, ctx) {
       id: "env-upload",
       what: `a command that sends ${envSent}, an env file, off the machine`,
       fix: "NEVER send a .env file or its values off the machine.",
+    });
+  }
+  const secretVar = secretVarSentOffList(cmds, (ctx && ctx.dirs) || []);
+  if (secretVar) {
+    return hardVerdict({
+      id: "secret-var-upload",
+      what: `a curl / wget call that would send the secret value of $${secretVar} off the machine, to a host that is not on the network allowlist`,
+      fix: "NEVER send a secret value to a host that is not on the network allowlist. Ask the user to run the step that needs it.",
     });
   }
   const guard = (ctx && ctx.guard) || { mode: "chat", location: "feature" };

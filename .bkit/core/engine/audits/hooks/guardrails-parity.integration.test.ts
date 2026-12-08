@@ -1777,6 +1777,7 @@ const MATRIX_LISTS: Record<
     { list: "fetch", like: "tier" },
     { list: "envReads", like: "tier" },
     { list: "envUploads", like: "tier" },
+    { list: "secretVarUploads", like: "tier" },
   ],
   production: [
     { list: "commands", like: "git push origin HEAD:main" },

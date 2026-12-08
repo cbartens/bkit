@@ -2,7 +2,7 @@
 name: bkit-build
 description: "Build Feature — Autonomous implementation (Codex)"
 ---
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-build/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-build/SKILL.md` instead.
 
@@ -1398,10 +1398,10 @@ This block closes the run in the worktree only and releases the lock. It pushes 
    - **If** exit 0 → sub-step 4.
    - **Else** → **Failure Path**.
 
-4. Create the PR. Its body names `docs/plans/{YYYYMM}/{FID}-plan.md` when the plan exists:
+4. Create the PR. Its body names `docs/plans/{YYYYMM}/{FID}-plan.md` when the plan exists. First write the title `feat({FID}): {summary}` as one line with the file-write tool to `{SESSION_DIR}/pr-title.txt`, where `{summary}` is a short summary of the change; the title never goes into a shell command:
 
    ```bash
-   "{BKIT}" prs open --fid={FID} --title="feat({FID}): {summary}" --issue="{ISSUE_ID}" --plan=docs/plans/{YYYYMM}/{FID}-plan.md
+   "{BKIT}" prs open --fid={FID} --title-file="{SESSION_DIR}/pr-title.txt" --issue="{ISSUE_ID}" --plan=docs/plans/{YYYYMM}/{FID}-plan.md
    ```
 
    Route:

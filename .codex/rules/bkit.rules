@@ -1,4 +1,4 @@
-# <!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 # Written by bkit install and upgrade; a hand edit is reported as drift.
 # Each rule forbids a hard-deny command that Codex's prefix rules can state. The guardrails hook
 # refuses the rest, and covers these too.

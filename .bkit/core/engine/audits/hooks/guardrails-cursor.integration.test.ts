@@ -348,6 +348,7 @@ describe("cursor guardrails.cjs — tiers judge the commands that run, not quote
         fdRedirects: [],
         stdinFile: ".env",
         dyn: [],
+        vars: [],
         scope: [0],
         sure: true,
         link: "",

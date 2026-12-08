@@ -1,6 +1,6 @@
 {
   "name": "@cbartens/bkit",
-  "version": "6.2.0",
+  "version": "6.3.0",
   "private": false,
   "description": "A workflow harness for AI coding agents that follows a senior engineering team's process: agents design, plan, build, debug and ship your features. Battle-tested over 2,000 commits. Works with Claude Code, Codex, Antigravity, Cursor and OpenCode.",
   "keywords": [

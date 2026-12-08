@@ -657,9 +657,9 @@ function commandPlaces(cmds, where = {}) {
  * the words of `eval`, the string of `env -S`, the command of `find -exec`, a heredoc or
  * here-string fed to a shell, the literal text `echo`, `printf` or `cat <<` pipes into a shell
  * or a `<(…)` hands to a shell or `source`, and the substitutions of an unquoted heredoc,
- * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, scope,
- * sure, link, inShell }`; `fdRedirects` are the targets of numbered `>` / `>>` redirects other
- * than fd 1. `sure` is false when the command may not run in its own scope's shell: after `&&`
+ * to depth 3. Each is `{ program, words, prefix, redirects, fdRedirects, stdinFile, dyn, vars,
+ * scope, sure, link, inShell }`; `fdRedirects` are the targets of numbered `>` / `>>` redirects
+ * other than fd 1, and `vars` names the variables whose values it expands (`lexShell`). `sure` is false when the command may not run in its own scope's shell: after `&&`
  * or `||`, inside an `if`, `while`, `until`, `for`, `select` or `case` or a function body, as a
  * pipeline member, negated by `!`, as a background job, or as the command of `find -exec`.
  * `link` says when it runs: `&&` only after the command before it succeeded (an `&&`, or a
@@ -732,6 +732,7 @@ function shellCommands(text, st = newEvidence()) {
       fdRedirects: item.fdRedirects,
       stdinFile: item.stdinFile,
       dyn: [...item.dyn],
+      vars: [...(item.vars || [])],
       scope: [...scope],
       ...runs,
     });

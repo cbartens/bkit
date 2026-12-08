@@ -659,7 +659,7 @@ export const CLASSIC_VERB_HELP: readonly ClassicVerbHelp[] = [
       "(cloud/opencode) + core. Consumer-owned updater configs",
       "(renovate.json5, dependabot.yml, bkit-renovate.yml) are left in place. Consumer-modified",
       "files, your own files under docs/, and generated artefacts",
-      "(.bkit/advisories.md, .bkit/friction.jsonl) are preserved (use",
+      "(.bkit/advisories.md, .bkit/friction.jsonl, .bkit/stats.md) are preserved (use",
       "--nuke to force-remove manifest-listed files). Target with the",
       "same module flags as install (e.g. uninstall --claude); a",
       "targeted uninstall leaves core untouched.",

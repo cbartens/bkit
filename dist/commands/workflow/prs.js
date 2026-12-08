@@ -262,7 +262,7 @@ export function openPrFor(cwd, o, log) {
     const marker = prMarker(tracker, o.fid, o.issue);
     const title = o.title;
     if (title.trim() === "")
-        throw new CommandError(EXIT.USAGE, "--title must be non-empty");
+        throw new CommandError(EXIT.USAGE, "the PR title must be non-empty");
     const token = SKIP_CI_TOKEN.exec(title);
     if (token) {
         log(`refusing: PR title carries the CI-suppressing token ${token[0]} — CI would never run`);
@@ -372,7 +372,24 @@ export function openPrFor(cwd, o, log) {
     }
     return { code: EXIT.OK, out };
 }
+/**
+ * The PR title a `--title-file` holds: its text with surrounding whitespace trimmed. Read
+ * from a file so an agent-written title (backticks, `$(…)`) never passes through a shell.
+ */
+function readTitleFile(file) {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        throw new CommandError(EXIT.USAGE, `--title-file: no file at ${file}`);
+    }
+    const title = fs.readFileSync(file, "utf-8").trim();
+    if (title === "")
+        throw new CommandError(EXIT.USAGE, `--title-file: ${file} holds no title`);
+    if (/[\r\n]/.test(title)) {
+        throw new CommandError(EXIT.USAGE, `--title-file: the title in ${file} must be one line`);
+    }
+    return title;
+}
 function openPr(ctx) {
+    const title = readTitleFile(path.resolve(ctx.cwd, String(ctx.flags.titleFile)));
     const fileFlag = str(ctx.flags.file);
     const workflow = str(ctx.flags.workflow);
     if (fileFlag !== undefined && workflow === undefined) {
@@ -395,7 +412,7 @@ function openPr(ctx) {
     }
     const r = openPrFor(ctx.cwd, {
         fid: String(ctx.flags.fid),
-        title: String(ctx.flags.title),
+        title,
         issue: str(ctx.flags.issue),
         base: str(ctx.flags.base),
         head: str(ctx.flags.head),
@@ -880,11 +897,16 @@ export const prsCommand = {
     summary: "Open and probe pull requests, and audit the close transport.",
     verbs: {
         open: {
-            summary: "Open a PR whose body carries the bkit:issue / bkit:fid marker (exit 80: use MCP).",
+            summary: "Open a PR whose body carries the bkit:issue / bkit:fid marker, titled with the one line its --title-file holds, so the title never passes through a shell command (exit 2: the file is missing, empty or more than one line; exit 80: use MCP).",
             use: "workflow",
             flags: [
                 { name: "fid", type: "string", required: true, help: "feature id" },
-                { name: "title", type: "string", required: true, help: "PR title (no skip-CI token)" },
+                {
+                    name: "title-file",
+                    type: "string",
+                    required: true,
+                    help: "plain-text file holding the one-line PR title (no skip-CI token); surrounding whitespace is trimmed",
+                },
                 {
                     name: "issue",
                     type: "string",
