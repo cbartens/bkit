@@ -291,7 +291,7 @@ The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they di
 | Claude | `claude-opus-5-5` at `medium` | `high` | `xhigh` | The owner decides | `set_session_effort` on the orchestrator's session, read back with `get_session`. An effort change keeps the session's cache. |
 | Codex | `gpt-6.2-astra` at `medium` | `high` | `xhigh` | The owner decides | The chat's own effort setting, where Codex offers one. **If** it offers none → skip the raise. |
 | Antigravity | `gemini-4-neon-medium` | `gemini-4-neon-high` | `gemini-4-neon-xhigh` | The owner decides | `swarm(action="model")` on the orchestrator's chat. Effort is part of the model ID, so each raise re-reads the chat without the cache. **If** it is refused → skip the raise. |
-| Cursor, OpenCode | | | | | No raise: the manager unsticks orchestrators on Claude, Codex and Antigravity only. |
+| Cursor, OpenCode |  |  |  |  | No raise: the manager unsticks orchestrators on Claude, Codex and Antigravity only. |
 
 **Inlining-drift risk.** An orchestrator can inline subagent work when the work looks tractable (review / scope-check). `.agents/rules.md` § Orchestrator Rules (**Subagent work**) and the per-command CAUTION box guard against it.
 
