@@ -100,10 +100,11 @@ function publicationHolder(file) {
 }
 /** A separate best-effort lock for one issue and invocation; age never establishes death. */
 export async function acquirePublicationLock(cwd, options) {
+    const readStart = options.processStart ?? processStart;
     try {
         const end = performance.now() + Math.min(30_000, Math.max(0, options.timeoutMs ?? 30_000));
         const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-        const startTime = processStart(process.pid, end - performance.now());
+        const startTime = readStart(process.pid, end - performance.now());
         if (!common || !startTime || !options.target || !options.invocation)
             return null;
         const digest = createHash("sha256")
@@ -137,7 +138,7 @@ export async function acquirePublicationLock(cwd, options) {
                     return lock;
                 continue;
             }
-            if (processStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
+            if (readStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
                 return null;
             const remaining = end - performance.now();
             if (remaining <= 0)

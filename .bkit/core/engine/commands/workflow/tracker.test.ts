@@ -48,6 +48,9 @@ const tmp = (prefix: string) => {
 // A `gh` stand-in: every call is logged to $FAKE_GH_DIR/calls (args) and its stdin to
 // stdin-<n>; `api <endpoint>` prints resp-<endpoint with / ? = & as _>; `exit` makes
 // every call fail with the code inside and the text of `stderr`; GH_TOKEN is logged.
+// It runs as the BKIT_FAKE_TOOL_SCRIPT body of the stable dispatcher (docs/testing.md
+// § Executable fixtures): the first run of a newly written executable costs seconds under load.
+const GH_DISPATCHER = path.resolve(import.meta.dirname, "../../../../../tests/fixtures/gh/bin/gh");
 const FAKE_GH = `#!/bin/sh
 d="$FAKE_GH_DIR"
 n=$(($(cat "$d/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$d/n"
@@ -78,10 +81,26 @@ const gh = {
   tokens: () => fs.readFileSync(path.join(fake, "tokens"), "utf-8").trim().split("\n"),
 };
 
+// The publication lock's real `ps` check is covered by locks.test.ts. Here the own start is
+// read once with no time limit, so lock acquisition cannot fail on a `ps` that overruns the
+// window cut from a test's short delivery allowance.
+let ownStart: string | null = null;
+function processStart(pid: number): string | null {
+  const read = () => {
+    const res = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8" });
+    return res.status === 0 && res.stdout.trim() !== "" ? res.stdout.trim() : null;
+  };
+  if (pid !== process.pid) return read();
+  ownStart ??= read();
+  return ownStart;
+}
+
 beforeEach(() => {
   fake = tmp("bkit-tracker-gh-");
   fs.mkdirSync(path.join(fake, "bin"));
-  fs.writeFileSync(path.join(fake, "bin", "gh"), FAKE_GH, { mode: 0o755 });
+  fs.symlinkSync(GH_DISPATCHER, path.join(fake, "bin", "gh"));
+  fs.writeFileSync(path.join(fake, "gh-body.sh"), FAKE_GH);
+  vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", path.join(fake, "gh-body.sh"));
   process.env.PATH = `${path.join(fake, "bin")}:${ORIGINAL_PATH ?? ""}`;
   process.env.FAKE_GH_DIR = fake;
   for (const k of SECRETS) {
@@ -173,6 +192,7 @@ function progressFixture() {
     options: {
       file,
       key: runActionKey(file, "build", "build-plan-tasks", 1, 1),
+      processStart,
       log: () => undefined,
     },
   };
@@ -308,6 +328,7 @@ function publicationFixture() {
     key: runActionKey(file, "build", key, 1, 1),
     purpose,
     budgetMs,
+    processStart,
     log: () => undefined,
   });
   const target = trackerTarget(cwd, { fid: "eng-12-progress" });
@@ -750,13 +771,6 @@ describe("bounded nonfatal publication", () => {
     expect(f.state.comments.at(-1)?.body).toBe(f.report("bounded fallback"));
     expect(calls.every((r) => r.signal !== undefined)).toBe(true);
     const toolScript = path.join(fake, "gh-body.sh");
-    fs.writeFileSync(toolScript, FAKE_GH, { mode: 0o644 });
-    fs.unlinkSync(path.join(fake, "bin/gh"));
-    fs.symlinkSync(
-      path.resolve(import.meta.dirname, "../../../../../tests/fixtures/gh/bin/gh"),
-      path.join(fake, "bin/gh"),
-    );
-    vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", toolScript);
     const g = progressFixture();
     const firstOptions = { ...g.options, purpose: "routine", budgetMs: 200 };
     expect(requireOutcomeUrl(await postCommentOnce(g.target, g.body, firstOptions))).toBe(g.url);

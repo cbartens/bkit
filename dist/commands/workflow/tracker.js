@@ -15,7 +15,7 @@ import { resolveRepoSlug } from "../../ledgers/telemetry.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { git, parseJson, runGh } from "../lib.js";
 import { issueIdOf, readIssueTracker } from "./fids.js";
-import { acquirePublicationLock, readRunsLenient, releasePublicationLock } from "./locks.js";
+import { acquirePublicationLock, readRunsLenient, releasePublicationLock, } from "./locks.js";
 /** Conservative full Markdown UTF-16 budget, including markers and part labels. */
 export const JIRA_COMMENT_LIMIT = 32_767;
 /**
@@ -1436,6 +1436,7 @@ export async function postCommentOnce(t, body, o) {
                             target: binding.target,
                             invocation: binding.invocation,
                             timeoutMs: Math.min(30_000, budget.duration / 2),
+                            ...(o.processStart ? { processStart: o.processStart } : {}),
                         });
                         if (!lock) {
                             cached = null;

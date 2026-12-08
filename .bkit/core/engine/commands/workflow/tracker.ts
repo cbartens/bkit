@@ -18,7 +18,12 @@ import { resolveRepoSlug } from "../../ledgers/telemetry.js";
 import { readBkitConfig, type BkitConfig } from "../../shared/settings.js";
 import { git, parseJson, runGh, type FlagSpec, type GhResult, type RunContext } from "../lib.js";
 import { issueIdOf, readIssueTracker } from "./fids.js";
-import { acquirePublicationLock, readRunsLenient, releasePublicationLock } from "./locks.js";
+import {
+  acquirePublicationLock,
+  readRunsLenient,
+  releasePublicationLock,
+  type ProcessStartReader,
+} from "./locks.js";
 
 /** Conservative full Markdown UTF-16 budget, including markers and part labels. */
 export const JIRA_COMMENT_LIMIT = 32_767;
@@ -1392,6 +1397,8 @@ export interface OnceOptions {
   cwd?: string;
   knownUrl?: string | null;
   budgetMs?: number;
+  /** Reads process start identities for the publication lock; defaults to `ps`. */
+  processStart?: ProcessStartReader;
   /** Where the redacted failure detail goes (stderr). */
   log: (line: string) => void;
 }
@@ -1743,6 +1750,7 @@ export async function postCommentOnce(
               target: binding.target,
               invocation: binding.invocation,
               timeoutMs: Math.min(30_000, budget.duration / 2),
+              ...(o.processStart ? { processStart: o.processStart } : {}),
             });
             if (!lock) {
               cached = null;
