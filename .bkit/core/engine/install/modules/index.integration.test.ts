@@ -1254,37 +1254,6 @@ describe("permissions-parity", () => {
     });
   });
 
-  describe("bkit tests jump through a symlinked .codex folder", () => {
-    it("the codex hook holds bkit tests jump once when .codex is a symlinked folder", () => {
-      const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-codex-symlink-"));
-      try {
-        const repo = path.join(base, "repo");
-        const realHooks = path.join(base, "dotfiles", "codex-config", "hooks");
-        fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-        fs.mkdirSync(realHooks, { recursive: true });
-        fs.cpSync(path.join(GENERATED, ".bkit"), path.join(repo, ".bkit"), { recursive: true });
-        fs.copyFileSync(CODEX_GUARDRAILS, path.join(realHooks, "bkit-guardrails.cjs"));
-        fs.symlinkSync(path.join(base, "dotfiles", "codex-config"), path.join(repo, ".codex"));
-        const res = spawnSync("node", [".codex/hooks/bkit-guardrails.cjs"], {
-          cwd: repo,
-          input: JSON.stringify({
-            tool_name: "Bash",
-            tool_input: { command: "bkit tests jump build-1" },
-            session_id: `symlink-codex-${process.pid}`,
-          }),
-          encoding: "utf-8",
-        });
-        const out = res.stdout.trim();
-        expect(out, res.stderr).not.toBe("");
-        const hso = (JSON.parse(out) as { hookSpecificOutput: Record<string, string> })
-          .hookSpecificOutput;
-        expect(hso.permissionDecision).toBe("deny");
-      } finally {
-        fs.rmSync(base, { recursive: true, force: true });
-      }
-    });
-  });
-
   describe("shell reads of secret files — script hosts gate, permission tables do not", () => {
     for (const g of SHELL_SECRET_READS) {
       it(`${g.expect.toUpperCase()} on \`${g.cmd}\` (${g.why}) — cursor/codex/antigravity; claude/opencode Bash rows allow`, () => {

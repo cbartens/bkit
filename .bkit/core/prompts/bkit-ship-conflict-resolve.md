@@ -119,21 +119,7 @@ autoCompactWindow: 300000
     - Confirm that the working tree is clean with `git status --short`.
     - Write the `.rebase-failed` sentinel file:
       ```bash
-      top="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" || exit 1
-      dir="$(dirname "{STATUS}")"
-      case "$dir" in /*) ;; *) dir="$(pwd -P)/$dir" ;; esac
-      case "$dir/" in "$top/"*) rel="${dir%/}/"; rel="${rel#"$top/"}" ;; *) exit 1 ;; esac
-      case "/$rel" in */../*|*/.[gG][iI][tT]/*) exit 1 ;; esac
-      cur="$top"
-      while [ -n "$rel" ]; do
-        seg="${rel%%/*}"; rel="${rel#*/}"
-        case "$seg" in ""|.) continue ;; esac
-        cur="$cur/$seg"
-        [ ! -L "$cur" ] || exit 1
-        [ -d "$cur" ] || mkdir "$cur" || exit 1
-      done
-      f="$(dirname "{STATUS}")/.rebase-failed"
-      [ ! -L "$f" ] && { [ ! -e "$f" ] || [ -f "$f" ]; } && touch "$(dirname "{STATUS}")/.rebase-failed"
+      mkdir -p "$(dirname "{STATUS}")" && touch "$(dirname "{STATUS}")/.rebase-failed"
       ```
     - Append the log entry `ABORTED — clean tree restored`.
 

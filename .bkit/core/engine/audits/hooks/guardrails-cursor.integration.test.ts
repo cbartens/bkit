@@ -665,27 +665,6 @@ function advise(
   };
 }
 
-/**
- * Run one shell call like `advise`, and return the CPU time in ms the hook spent loading and
- * deciding it. Unlike wall time, CPU time does not grow while the hook waits for a free core.
- */
-function adviseCpu(
-  command: string,
-  cwd: string = GENERATED,
-): { permission: string | undefined; cpuMs: number } {
-  const measure =
-    "const s = process.cpuUsage(); require(process.argv[1]); const u = process.cpuUsage(s);" +
-    " process.stderr.write(String((u.user + u.system) / 1000));";
-  const res = spawnSync("node", ["-e", measure, HOOK], {
-    cwd: GENERATED,
-    input: JSON.stringify({ command, cwd, workspace_roots: [GENERATED] }),
-    encoding: "utf-8",
-    timeout: 20_000,
-  });
-  const doc = JSON.parse(res.stdout.trim()) as { permission?: string };
-  return { permission: doc.permission, cpuMs: Number(res.stderr.trim()) };
-}
-
 const NAMED = /edits files through the shell/;
 const UNNAMED = /may edit files through the shell/;
 const UNCERTAIN = /cannot be determined/i;
@@ -1002,13 +981,6 @@ describe("cursor guardrails.cjs — shell edit advice for known writers", () => 
     expect(r.permission).toBe("deny");
     expect(r.text).toContain("edits files through the shell");
     expect(r.text).toContain("src/fetch-edit.ts");
-  });
-
-  it("judges a dense 250 KiB command in linear time", () => {
-    const r = adviseCpu("node -e '" + "a;".repeat(125 * 1024) + "'");
-    expect(r.permission).toBe("allow");
-    expect(r.cpuMs).toBeGreaterThan(0);
-    expect(r.cpuMs).toBeLessThan(1000);
   });
 
   it("guardrails-shell.js is at most 1433 lines", () => {

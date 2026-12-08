@@ -682,18 +682,14 @@ export function worktreeFingerprint(top: string): string {
 }
 
 /**
- * Whether `file` resolves, symlinks included, to a path inside the checkout `top` and not in
- * a worktree nested under it. A file that does not exist yet resolves through its parent.
+ * Whether `file`, named through its folder (a leaf link is not followed), sits inside the
+ * checkout `top` and not in a worktree nested under it. A folder reached through a linked alias
+ * of the checkout matches the same as a plain one.
  */
 function resolvesInside(top: string, file: string): boolean {
   try {
     const realTop = fs.realpathSync(top);
-    let real: string;
-    if (fs.existsSync(file) || fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined) {
-      real = fs.realpathSync(file);
-    } else {
-      real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
-    }
+    const real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
     if (real !== realTop && !real.startsWith(realTop + path.sep)) return false;
     const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
     return owner === null || fs.realpathSync(owner) === realTop;
@@ -716,7 +712,6 @@ function rebuildInvocation(cwd: string, id: string): boolean {
       if (++read > ACTIVE_RUN_SCAN_CAP) return false;
       const statusPath = path.join(top, statusRelPath(month, fid));
       if (!fs.existsSync(statusPath)) continue;
-      // A status file symlinked out of the checkout is not this checkout's book.
       if (!resolvesInside(top, statusPath)) continue;
       for (const line of fs.readFileSync(statusPath, "utf-8").split("\n")) {
         if (!line.includes(id)) continue;

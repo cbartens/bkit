@@ -116,7 +116,6 @@ export function runGateUnderLock(
 export function reportFailures(dir: string): JunitCase[] | null {
   const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!dirStat?.isDirectory()) return null;
-  const realDir = fs.realpathSync(dir);
   const xml = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => {
     if (!f.endsWith(".xml")) return false;
     const relSegments = f.split(path.sep).filter(Boolean);
@@ -129,17 +128,7 @@ export function reportFailures(dir: string): JunitCase[] | null {
       if (!fs.lstatSync(cur, { throwIfNoEntry: false })?.isDirectory()) return false;
     }
     const full = path.join(dir, ...relSegments);
-    if (!fs.lstatSync(full, { throwIfNoEntry: false })?.isFile()) return false;
-    const expected = path.join(realDir, ...relSegments);
-    let realFull: string;
-    try {
-      realFull = fs.realpathSync(full);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return false;
-      throw err;
-    }
-    return realFull === expected;
+    return fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() === true;
   });
   if (xml.length === 0) return null;
   return xml
@@ -273,6 +262,47 @@ export function checkoutRelPath(top: string, fullPath: string): string | null {
   return posixRel.split("/").includes("..") ? null : posixRel;
 }
 
+/**
+ * The reason `targetPath` is not a safe write target for a file or folder of `kind`, or null:
+ * a file as an ancestor folder, a non-regular leaf (or a file where a folder belongs), or
+ * the checkout root.
+ */
+export function publishTargetProblem(
+  top: string,
+  targetPath: string,
+  kind: "file" | "dir",
+): string | null {
+  const abs = path.resolve(targetPath);
+  const parsed = path.parse(abs);
+  const absSegments = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let parentExists = true;
+  let walk = parsed.root;
+  for (const seg of absSegments.slice(0, -1)) {
+    walk = path.join(walk, seg);
+    const lst = fs.lstatSync(walk, { throwIfNoEntry: false });
+    if (lst === undefined) {
+      parentExists = false;
+      break;
+    }
+    if (lst.isDirectory()) continue;
+    if (lst.isSymbolicLink()) {
+      const targetStat = fs.statSync(walk, { throwIfNoEntry: false });
+      if (targetStat?.isDirectory()) continue;
+    }
+    return `refusing to traverse non-directory ancestor at ${targetPath}`;
+  }
+  const leafStat = parentExists ? fs.lstatSync(abs, { throwIfNoEntry: false }) : undefined;
+  if (leafStat !== undefined) {
+    if (kind === "file" ? !leafStat.isFile() : !leafStat.isDirectory()) {
+      return `refusing to overwrite symlink or non-${kind === "file" ? "regular file" : "directory"} at ${targetPath}`;
+    }
+  }
+  if (resolvePreservingLeaf(abs) === resolveSegments(top, false)) {
+    return `refusing to overwrite checkout root at ${targetPath}`;
+  }
+  return null;
+}
+
 export interface InventoryReport {
   rel: string;
   sealedRel: string;
@@ -289,7 +319,6 @@ export const fileHash = (file: string): string =>
 function listContainedXmlFiles(dir: string): { fsRel: string; rel: string }[] {
   const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!dirStat || !dirStat.isDirectory()) return [];
-  const realDir = fs.realpathSync(dir);
   const results: { fsRel: string; rel: string }[] = [];
   const visit = (relSegments: string[]) => {
     const currentDir = path.join(dir, ...relSegments);
@@ -300,28 +329,12 @@ function listContainedXmlFiles(dir: string): { fsRel: string; rel: string }[] {
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st) continue;
       if (st.isDirectory()) {
-        const subRel = path.relative(realDir, fs.realpathSync(full));
-        if (
-          subRel !== "" &&
-          subRel !== ".." &&
-          !subRel.startsWith(`..${path.sep}`) &&
-          !path.isAbsolute(subRel)
-        ) {
-          visit(nextSegments);
-        }
+        visit(nextSegments);
       } else if (st.isFile() && name.endsWith(".xml")) {
-        const fileRel = path.relative(realDir, fs.realpathSync(full));
-        if (
-          fileRel !== "" &&
-          fileRel !== ".." &&
-          !fileRel.startsWith(`..${path.sep}`) &&
-          !path.isAbsolute(fileRel)
-        ) {
-          results.push({
-            fsRel: nextSegments.join(path.sep),
-            rel: nextSegments.join("/"),
-          });
-        }
+        results.push({
+          fsRel: nextSegments.join(path.sep),
+          rel: nextSegments.join("/"),
+        });
       }
     }
   };

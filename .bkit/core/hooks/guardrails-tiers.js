@@ -532,7 +532,7 @@ function tierHits(cmds, location, ctx, places = null) {
     const ops = operands(c.words.slice(1), VALUE_OPTIONS[c.program]);
     // one hit per place the command may run in, so a place at risk makes the command at risk
     for (const dirs of places[i].options) {
-      const at = { dirs, gitEnv: places[i].gitEnv };
+      const at = { dirs };
       const base = gitTarget({}, c, g, at);
       const rule = SHELL_TIER_TABLE.find(
         (r) => (!r.onlyIn || r.onlyIn === location) && tierRuleHits(r, c, g, ops, ctx, base),
@@ -550,12 +550,12 @@ const UNRESOLVABLE_PATH = /[$`~*?]/;
  * The tree a git row acts on: `undefined` for the cwd, `{ dirs }` (resolved in order against
  * the cwd) for the `cd` / `pushd` moves before it (`at`, one option of `commandPlaces`), a `-C` chain, a
  * `--work-tree`, or the path `git worktree remove` names, and `null` when the guard cannot
- * resolve it (an unresolved move, `--git-dir` alone, `GIT_DIR` or `GIT_WORK_TREE` set before
- * or on the command, a variable or a glob).
+ * resolve it (an unresolved move, `--git-dir` alone, `GIT_DIR` or `GIT_WORK_TREE` set on
+ * the command, a variable or a glob).
  */
 function gitTarget(rule, c, g, at) {
   if (!g) return undefined;
-  if (at.dirs === null || at.gitEnv) return null;
+  if (at.dirs === null) return null;
   const tree = g.tree;
   const dirs = [...at.dirs, ...tree.dirs];
   if (tree.workTree !== null) dirs.push(tree.workTree);

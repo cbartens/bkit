@@ -1822,21 +1822,66 @@ describe("bkit status invocation", () => {
     expect(fs.readFileSync(otherFile, "utf-8")).toBe(before);
   });
 
-  it("refuses to issue an invocation through a status file symlinked out of the checkout", async () => {
-    const mine = tmp();
-    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: mine });
-    const other = runRepo();
-    const otherFile = path.join(other, REL);
-    const before = fs.readFileSync(otherFile, "utf-8");
-    fs.mkdirSync(path.dirname(path.join(mine, REL)), { recursive: true });
-    fs.symlinkSync(otherFile, path.join(mine, REL));
+  it("refuses a status file inside a worktree nested under the issuing checkout", async () => {
+    const mine = runRepo();
+    const nested = path.join(mine, "nested");
+    fs.mkdirSync(path.join(nested, path.dirname(REL)), { recursive: true });
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: nested });
+    const nestedFile = path.join(nested, REL);
+    fs.writeFileSync(nestedFile, JSON.stringify(started("build", "2026-11-09T10:00:00Z")) + "\n");
+    const before = fs.readFileSync(nestedFile, "utf-8");
     const r = await run(
-      ["status", "invocation", "--workflow=build", "--step=build-branch-sync", `--file=${REL}`],
+      [
+        "status",
+        "invocation",
+        "--workflow=build",
+        "--step=build-branch-sync",
+        `--file=${nestedFile}`,
+      ],
       mine,
     );
     expect(r.code).not.toBe(0);
-    expect(fs.readFileSync(otherFile, "utf-8")).toBe(before);
-    expect(fs.readFileSync(otherFile, "utf-8")).not.toContain('"invocation"');
+    expect(r.err).toContain("outside this checkout");
+    expect(fs.readFileSync(nestedFile, "utf-8")).toBe(before);
+  });
+
+  it("still accepts a status file named through a linked alias of the checkout", async () => {
+    const root = runRepo();
+    const alias = path.join(tmp(), "alias");
+    fs.symlinkSync(root, alias);
+    const r = await run(
+      [
+        "status",
+        "invocation",
+        "--workflow=build",
+        "--step=build-branch-sync",
+        `--file=${path.join(alias, REL)}`,
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(fs.readFileSync(path.join(root, REL), "utf-8")).toContain(String(r.json.invocation));
+  });
+
+  it("issues an invocation for a status file that is a link inside the checkout, and the invocation resolves", async () => {
+    const root = runRepo();
+    const real = path.join(root, REL);
+    const target = path.join(path.dirname(real), "real-status.jsonl");
+    fs.renameSync(real, target);
+    fs.symlinkSync(target, real);
+    const before = fs.readFileSync(target, "utf-8");
+    const r = await run(
+      ["status", "invocation", "--workflow=build", "--step=build-branch-sync", `--file=${REL}`],
+      root,
+    );
+    expect(r.err).not.toContain("is a symbolic link");
+    expect(r.code).toBe(0);
+    expect(typeof r.json.invocation).toBe("string");
+    expect(r.json.invocation).not.toBe("");
+    const after = fs.readFileSync(target, "utf-8");
+    expect(after.startsWith(before)).toBe(true);
+    expect(after.slice(before.length)).toContain(String(r.json.invocation));
+    expect(fs.existsSync(String(r.json.receipt))).toBe(true);
   });
 
   it("writes no absolute checkout path into the run's committed invocation event", async () => {

@@ -107,7 +107,7 @@ function addWritten(st, c, word, cwd, removes) {
 }
 
 /** Programs that delete or empty the files they name (`rm` whole folders too). */
-const REMOVERS = new Set(["rm", "unlink", "truncate", "shred"]);
+const REMOVERS = new Set(["rm", "unlink", "truncate"]);
 
 /**
  * Record what one writer call writes for the ledger and live-file checks: its `targets`, and

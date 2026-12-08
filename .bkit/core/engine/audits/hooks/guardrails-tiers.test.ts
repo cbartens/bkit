@@ -371,6 +371,23 @@ it("secret tier › a shell read of a .env file is refused once", () => {
   expect(ALLOWED_TIERS).toContain(example.tier);
 });
 
+it("secret tier › a command substitution inside a ${VAR:-...} default is still a secret read", () => {
+  const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
+  const ctx = { cwd: tmp, root: tmp, dirs: [tmp] };
+  const commands = [
+    'TOKEN="${GH_TOKEN:-$(cat .bkit/.env)}"',
+    ': "${OUT:=$(cat .env)}"',
+    'BASE="${BASE:-`cat .env`}"',
+  ];
+  expect(
+    commands.map((command) => ({
+      command,
+      tier: classifyShell(command, "claude", ctx)?.tier,
+      id: classifyShell(command, "claude", ctx)?.id,
+    })),
+  ).toEqual(commands.map((command) => ({ command, tier: "refuse-once", id: "secret-read" })));
+});
+
 it("secret tier › a private-key content read is a hard deny on every host", () => {
   const { classifyShell } = loadParts(TIER_PARTS, ["classifyShell"]) as { classifyShell: Classify };
   const ctx = { cwd: tmp, root: tmp, dirs: [tmp] };
@@ -828,7 +845,6 @@ const PROTECTED_REMOVALS = [
   { command: "rm -rf docs", id: "ledger-write" },
   { command: "rm -rf .bkit", id: "ledger-write" },
   { command: "rm -rf .", id: "ledger-write" },
-  { command: "shred -u docs/knowledge.jsonl", id: "ledger-write" },
   { command: "mv docs/failures.jsonl /tmp/f.jsonl", id: "ledger-write" },
 ];
 
@@ -843,7 +859,7 @@ const PLAIN_REMOVALS = [
   "cp payload.cjs .claude",
 ];
 
-it("edit tiers › rm, unlink, truncate, shred, mv, cp, tee and dd of a ledger or live file are hard denies", () => {
+it("edit tiers › rm, unlink, truncate, mv, cp, tee and dd of a ledger or live file are hard denies", () => {
   const { classifyShell } = loadParts(FETCH_PARTS, ["classifyShell"]) as {
     classifyShell: Classify;
   };
@@ -1210,4 +1226,24 @@ it("scratch › a shell move from tmp/ into an existing repo folder keeps the ed
     checkoutCtx(repo),
   ) as EditVerdict;
   expect(inside?.tier === "edit").toBe(false);
+});
+
+it("shell-lex reads $'...' as one quoted word and does not decode its escapes", () => {
+  const { lexShell } = loadParts(["shell-lex.js"], ["lexShell"]) as {
+    lexShell: (text: string) => { kind: string; words?: string[] }[];
+  };
+  const wordsOf = (text: string) =>
+    lexShell(text)
+      .filter((item) => item.kind === "cmd")
+      .map((item) => item.words);
+  const hex = wordsOf("echo $'\\x67it'");
+  expect(hex).toHaveLength(1);
+  expect(hex[0]).toHaveLength(2);
+  expect(hex[0]?.[1]).not.toBe("git");
+  expect(hex[0]?.[1]).toContain("x67it");
+  const newline = wordsOf("echo $'a\\nb'");
+  expect(newline[0]?.[1]).not.toContain("\n");
+  const escaped = wordsOf("git commit -m $'don\\'t' && git push --force");
+  expect(escaped).toHaveLength(2);
+  expect(escaped[1]).toEqual(["git", "push", "--force"]);
 });

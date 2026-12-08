@@ -650,3 +650,115 @@ describe("diagnostic sameCase null classname contract", () => {
     });
   });
 });
+
+describe("tests base — --out under a linked folder", () => {
+  it("tests base accepts --out under a linked folder and keeps its accident refusals", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-linked-out-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(cwd, "tests", "a.test.ts"), "// test\n");
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" } }),
+    );
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        '  fs.writeFileSync(path.join(process.env.BKIT_TEST_REPORT_DIR, "r.xml"), \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"><failure message="f"/></testcase></testsuite>\');',
+        "  process.exit(1);",
+        "}",
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"/></testsuite>\');',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "init"], { cwd }).status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", head], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${[
+        JSON.stringify({
+          type: "runtime-resolved",
+          workflow: "build",
+          at: "2026-11-09T00:00:00Z",
+          runtime: "LOCAL",
+          runtimeWorktrees: true,
+          baseSha: head,
+        }),
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-09T00:00:01Z" }),
+      ].join("\n")}\n`,
+    );
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+
+    const invoke = async (argv: string[]) => {
+      const stderr: string[] = [];
+      const stdout: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: (t) => stderr.push(t) },
+      });
+      return { code, err: stderr.join("") };
+    };
+
+    const gate = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gate.code).toBe(1);
+
+    const baseArgs = (out: string) => [
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      `--out=${out}`,
+      "--diagnose",
+    ];
+
+    fs.mkdirSync(path.join(cwd, "real-out"), { recursive: true });
+    fs.symlinkSync(path.join(cwd, "real-out"), path.join(cwd, "linked"));
+    const linked = await invoke(baseArgs("linked/diag.json"));
+    expect(linked.err).not.toContain("refusing to traverse symlinked");
+    expect(linked.code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "real-out/diag.json"))).toBe(true);
+
+    // Refusal 1: a link at the leaf of --out.
+    fs.writeFileSync(path.join(root, "victim.json"), "KEEP\n");
+    fs.symlinkSync(path.join(root, "victim.json"), path.join(cwd, "leaf-link.json"));
+    const leaf = await invoke(baseArgs("leaf-link.json"));
+    expect(leaf.code).not.toBe(0);
+    expect(leaf.err).toMatch(/refusing to/);
+    expect(fs.readFileSync(path.join(root, "victim.json"), "utf-8")).toBe("KEEP\n");
+
+    // Refusal 2: an ancestor that is a file.
+    fs.writeFileSync(path.join(cwd, "a-file"), "not a folder\n");
+    const ancestor = await invoke(baseArgs("a-file/diag.json"));
+    expect(ancestor.code).not.toBe(0);
+    expect(ancestor.err).toMatch(/refusing to/);
+
+    // Refusal 3: the checkout root.
+    const atRoot = await invoke(baseArgs(cwd));
+    expect(atRoot.code).not.toBe(0);
+    expect(atRoot.err).toMatch(/refusing to/);
+  });
+});

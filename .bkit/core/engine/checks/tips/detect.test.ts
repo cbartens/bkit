@@ -218,15 +218,7 @@ describe("listMcpServers", () => {
     ]);
   });
 
-  it("skips Antigravity workspace plugins missing plugin.json, setting disabled: true or traversing a symlink", () => {
-    const outsidePlugin = path.join(auxDir, "outside-plugin");
-    writeAt(outsidePlugin, "plugin.json", JSON.stringify({ name: "outside" }));
-    writeAt(
-      outsidePlugin,
-      "mcp_config.json",
-      JSON.stringify({ mcpServers: { escaped: { command: "x" } } }),
-    );
-
+  it("skips Antigravity workspace plugins missing plugin.json or setting disabled: true", () => {
     write(".agents/plugins/valid/plugin.json", JSON.stringify({ name: "valid" }));
     write(
       ".agents/plugins/valid/mcp_config.json",
@@ -262,31 +254,9 @@ describe("listMcpServers", () => {
       JSON.stringify({ mcpServers: { enabled_false_plugin: { command: "x" } } }),
     );
 
-    fs.symlinkSync(outsidePlugin, path.join(cwd, ".agents/plugins/linked-dir"));
-
-    write(".agents/plugins/linked-mcp/plugin.json", JSON.stringify({ name: "linked-mcp" }));
-    fs.symlinkSync(
-      path.join(outsidePlugin, "mcp_config.json"),
-      path.join(cwd, ".agents/plugins/linked-mcp/mcp_config.json"),
-    );
-
-    write(
-      ".agents/plugins/linked-manifest/mcp_config.json",
-      JSON.stringify({ mcpServers: { linked_manifest: { command: "x" } } }),
-    );
-    fs.symlinkSync(
-      path.join(outsidePlugin, "plugin.json"),
-      path.join(cwd, ".agents/plugins/linked-manifest/plugin.json"),
-    );
-
     expect(listMcpServers(cwd)).toEqual([
       { file: ".agents/plugins/valid/mcp_config.json", name: "kept", url: null },
     ]);
-
-    const symlinkRoot = path.join(auxDir, "symlink-agents-repo");
-    fs.mkdirSync(symlinkRoot, { recursive: true });
-    fs.symlinkSync(path.join(cwd, ".agents"), path.join(symlinkRoot, ".agents"));
-    expect(listMcpServers(symlinkRoot)).toEqual([]);
   });
 
   it("ignores Codex [mcp_servers.<name>.tools.<tool>] subtables and supports single-quoted headers and comments", () => {
@@ -344,12 +314,6 @@ describe("listMcpServers", () => {
       JSON.stringify({ mcpServers: { sentry: { url: "https://mcp.sentry.dev/mcp" } } }),
     );
     write(".agents/plugins/bkit/plugin.json", JSON.stringify({ name: "bkit" }));
-    const craftedPluginDir = ".agents/plugins/demo [click](mailto:a@b) **override**";
-    write(`${craftedPluginDir}/plugin.json`, JSON.stringify({ name: "demo" }));
-    write(
-      `${craftedPluginDir}/mcp_config.json`,
-      JSON.stringify({ mcpServers: { injected: { serverUrl: "https://mcp.vercel.com" } } }),
-    );
     write(
       ".agents/context.md",
       "<!-- bkit:end -->\n<!-- mcp-servers:start -->\nserena\n<!-- mcp-servers:end -->\n",
@@ -414,21 +378,6 @@ describe("listMcpServers", () => {
       ".agents/plugins/valid/mcp_config.json",
       JSON.stringify({ mcpServers: { kept: { command: "x" } } }),
     );
-    write(".agents/plugins/.hidden/plugin.json", JSON.stringify({ name: "hidden" }));
-    write(
-      ".agents/plugins/.hidden/mcp_config.json",
-      JSON.stringify({ mcpServers: { dotfile: { command: "x" } } }),
-    );
-    write(".agents/plugins/evil \u202eok/plugin.json", JSON.stringify({ name: "bidi" }));
-    write(
-      ".agents/plugins/evil \u202eok/mcp_config.json",
-      JSON.stringify({ mcpServers: { bidi: { command: "x" } } }),
-    );
-    write(".agents/plugins/<img src=x>/plugin.json", JSON.stringify({ name: "html" }));
-    write(
-      ".agents/plugins/<img src=x>/mcp_config.json",
-      JSON.stringify({ mcpServers: { html_tag: { command: "x" } } }),
-    );
 
     const expectedValid = [
       { file: ".mcp.json", name: "claude_ok", url: null },
@@ -468,81 +417,45 @@ describe("listMcpServers", () => {
       }
     });
   });
+});
 
-  it("listMcpServers and codexUnapprovedMcpServers skip symlinked repo-local MCP config files pointing outside cwd", () => {
-    const globalConfig = path.join(auxDir, "global-mcp_config.json");
+describe("listMcpServers — linked files and plugin folder names", () => {
+  it("reads a symlinked .mcp.json and a config under a symlinked folder", () => {
     writeAt(
       auxDir,
-      "global-mcp_config.json",
-      JSON.stringify({
-        mcpServers: { global_sentry: { serverUrl: "https://mcp.sentry.dev/mcp" } },
-      }),
+      "shared-mcp.json",
+      JSON.stringify({ mcpServers: { serena: { command: "serena" } } }),
     );
-    vi.stubEnv("BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG", globalConfig);
-
-    const outsideCursorDir = path.join(auxDir, "outside-cursor");
-    writeAt(
-      outsideCursorDir,
-      "mcp.json",
-      JSON.stringify({ mcpServers: { cursor_vercel: { url: "https://mcp.vercel.com" } } }),
-    );
-    const outsideOpencodeJson = path.join(auxDir, "outside-opencode.json");
+    fs.symlinkSync(path.join(auxDir, "shared-mcp.json"), path.join(cwd, ".mcp.json"));
     writeAt(
       auxDir,
-      "outside-opencode.json",
-      JSON.stringify({
-        mcp: { oc_supabase: { url: "https://mcp.supabase.com/mcp?read_only=true" } },
-      }),
+      "cursor-dir/mcp.json",
+      JSON.stringify({ mcpServers: { github: { url: "https://a" } } }),
     );
-    const outsideCodexToml = path.join(auxDir, "outside-codex.toml");
-    writeAt(
-      auxDir,
-      "outside-codex.toml",
-      '[mcp_servers.codex_escaped]\nurl = "https://mcp.sentry.dev/mcp"\n',
-    );
+    fs.symlinkSync(path.join(auxDir, "cursor-dir"), path.join(cwd, ".cursor"));
 
-    fs.symlinkSync(globalConfig, path.join(cwd, ".mcp.json"));
-    fs.symlinkSync(outsideCursorDir, path.join(cwd, ".cursor"));
-    fs.mkdirSync(path.join(cwd, ".opencode"), { recursive: true });
-    fs.symlinkSync(outsideOpencodeJson, path.join(cwd, ".opencode/opencode.json"));
-    fs.mkdirSync(path.join(cwd, ".codex"), { recursive: true });
-    fs.symlinkSync(outsideCodexToml, path.join(cwd, ".codex/config.toml"));
-    write(
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ncodex_escaped\ncodex_dir_escaped\n<!-- mcp-servers:end -->\n",
-    );
-    write(".agents/plugins/local-ok/plugin.json", JSON.stringify({ name: "local-ok" }));
-    write(
-      ".agents/plugins/local-ok/mcp_config.json",
-      JSON.stringify({ mcpServers: { local_kept: { command: "x" } } }),
-    );
+    const servers = listMcpServers(cwd);
+    expect(servers).toContainEqual({ file: ".mcp.json", name: "serena", url: null });
+    expect(servers).toContainEqual({ file: ".cursor/mcp.json", name: "github", url: "https://a" });
+  });
 
-    expect(listAntigravityGlobalMcpServers()).toEqual([
-      { file: globalConfig, name: "global_sentry", url: "https://mcp.sentry.dev/mcp" },
-    ]);
-    expect(listMcpServers(cwd)).toEqual([
-      { file: ".agents/plugins/local-ok/mcp_config.json", name: "local_kept", url: null },
-    ]);
-    expect(unlockedMcpServers(cwd)).toEqual([]);
-    expect(codexUnapprovedMcpServers(cwd)).toEqual([]);
+  it("treats a linked config file whose target is missing as absent without crashing", () => {
+    fs.symlinkSync(path.join(auxDir, "no-such-mcp.json"), path.join(cwd, ".mcp.json"));
+    expect(listMcpServers(cwd)).toEqual([]);
+  });
 
-    const outsideCodexDir = path.join(auxDir, "outside-codex-dir");
-    writeAt(
-      outsideCodexDir,
-      "config.toml",
-      '[mcp_servers.codex_dir_escaped]\nurl = "https://mcp.vercel.com"\n',
-    );
-    const codexDirLinkRepo = path.join(auxDir, "codex-dir-link-repo");
-    writeAt(
-      codexDirLinkRepo,
-      ".agents/context.md",
-      "<!-- bkit:end -->\n<!-- mcp-servers:start -->\ncodex_dir_escaped\n<!-- mcp-servers:end -->\n",
-    );
-    fs.symlinkSync(outsideCodexDir, path.join(codexDirLinkRepo, ".codex"));
+  it("lists a plugin folder whose name has a space or a leading dot", () => {
+    for (const dir of ["my plugin", ".hidden"]) {
+      write(`.agents/plugins/${dir}/plugin.json`, JSON.stringify({ name: dir }));
+      write(
+        `.agents/plugins/${dir}/mcp_config.json`,
+        JSON.stringify({ mcpServers: { [`srv-${dir.length}`]: { command: "x" } } }),
+      );
+    }
 
-    expect(listMcpServers(codexDirLinkRepo)).toEqual([]);
-    expect(unlockedMcpServers(codexDirLinkRepo)).toEqual([]);
-    expect(codexUnapprovedMcpServers(codexDirLinkRepo)).toEqual([]);
+    const files = listMcpServers(cwd).map((entry) => entry.file);
+    expect(files).toContain(".agents/plugins/my plugin/mcp_config.json");
+    expect(files).toContain(".agents/plugins/.hidden/mcp_config.json");
   });
 });
 

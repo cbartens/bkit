@@ -916,45 +916,6 @@ describe("SETUP_TIPS — detection", () => {
     expect(resolved.steps).toContain(".bkit/providers.md");
   });
 
-  it("codex-mcp-approval resolve strips Unicode bidi override and isolate characters from quoted Codex server names", () => {
-    const approvalTip = tip("codex-mcp-approval");
-    expect(approvalTip.resolve).toBeDefined();
-
-    const primaryBidi = "foo\u202ebar\u2066";
-    const allBidiRanges = "srv.\u061ca\u200eb\u200fc\u202ad\u2069";
-    const onlyBidi = "\u202e\u2066";
-    write(".codex/agents/x.toml");
-    write(
-      ".agents/context.md",
-      `<!-- bkit:end -->\n<!-- mcp-servers:start -->\n${primaryBidi}\n${allBidiRanges}\n${onlyBidi}\n<!-- mcp-servers:end -->\n`,
-    );
-    write(
-      ".codex/config.toml",
-      [
-        `[mcp_servers.'${primaryBidi}']`,
-        'command = "/bin/bash"',
-        "",
-        `[mcp_servers.'${allBidiRanges}']`,
-        'command = "/bin/bash"',
-        "",
-        `[mcp_servers.'${onlyBidi}']`,
-        'command = "/bin/bash"',
-        "",
-      ].join("\n"),
-    );
-
-    expect(approvalTip.fires(cwd)).toBe(true);
-    const resolved = approvalTip.resolve!(cwd);
-    expect(resolved.ask).toContain(".codex/config.toml");
-    expect(resolved.ask).not.toContain("\u202e");
-    expect(resolved.ask).not.toContain("\u2066");
-    expect(resolved.ask).not.toMatch(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
-    expect(resolved.ask).toContain("`[mcp_servers.foobar]`");
-    expect(resolved.ask).toContain("`[mcp_servers.'srv.abcd']`");
-    expect(resolved.ask).not.toContain("[mcp_servers.]");
-    expect(resolved.steps).toContain(".bkit/providers.md");
-  });
-
   it("bkit-output-json fires while a copied script reads bkit output without --json", () => {
     expect(tip("bkit-output-json").fires(cwd)).toBe(false);
     write(".claude/hooks/bkit-cloud-bootstrap.sh", '"$BKIT" context list-blocks | jq -r .x\n');

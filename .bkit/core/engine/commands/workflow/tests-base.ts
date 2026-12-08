@@ -9,7 +9,7 @@
 // A leaf of the verb graph: it imports nothing from `tests.ts`, and reaches `runs.ts` only
 // through a dynamic import inside the handler.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -38,6 +38,7 @@ import {
   failedTestsField,
   fileHash,
   parseJunit,
+  publishTargetProblem,
   readFailureReports,
   reportFailures,
   resolvePreservingLeaf,
@@ -200,8 +201,6 @@ function selectGateReceipt(
   return { status: "none", workflowStartedAt };
 }
 
-const sha256Buffer = (buf: Buffer): string => createHash("sha256").update(buf).digest("hex");
-
 function sameStringArrayOrNull(a: unknown, b: readonly string[] | null): boolean {
   if (a === null) return b === null;
   if (!Array.isArray(a) || b === null || a.length !== b.length) return false;
@@ -210,12 +209,7 @@ function sameStringArrayOrNull(a: unknown, b: readonly string[] | null): boolean
 
 function sameCaseExact(a: JunitCase, b: JunitCase): boolean {
   return (
-    a.name === b.name &&
-    a.state === b.state &&
-    a.classname === b.classname &&
-    a.file === b.file &&
-    a.message === b.message &&
-    a.detail === b.detail
+    a.name === b.name && a.state === b.state && a.classname === b.classname && a.file === b.file
   );
 }
 
@@ -282,45 +276,6 @@ function isLocalGateManifestShape(value: unknown): value is LocalGateManifest {
   });
 }
 
-function manifestMatchesReceipt(
-  manifest: LocalGateManifest,
-  receipt: Record<string, unknown>,
-  workflowStartedAt: string | null,
-  cwd: string,
-  gateLog: string,
-): boolean {
-  const m = manifest.row;
-  const receiptFailedTests = Array.isArray(receipt.failedTests)
-    ? (receipt.failedTests as string[])
-    : receipt.failedTests === undefined
-      ? null
-      : null;
-  if (receipt.failedTests !== undefined && !Array.isArray(receipt.failedTests)) return false;
-  const resolvedGateLog = resolvePreservingLeaf(gateLog);
-  return (
-    m.workflow === receipt.workflow &&
-    m.workflowStartedAt === workflowStartedAt &&
-    m.step === receipt.step &&
-    m.attempt === (receipt.attempt ?? null) &&
-    m.run === receipt.run &&
-    m.source === "local" &&
-    (receipt.source === "local" || receipt.source === undefined) &&
-    m.verdict === "FAIL" &&
-    receipt.verdict === "FAIL" &&
-    m.exitCode === receipt.exitCode &&
-    m.failures === receipt.failures &&
-    m.scope === receipt.scope &&
-    typeof receipt.log === "string" &&
-    m.log === receipt.log &&
-    resolvePreservingLeaf(path.resolve(cwd, receipt.log)) === resolvedGateLog &&
-    resolvePreservingLeaf(m.resolvedLog) === resolvedGateLog &&
-    m.artifact === (receipt.artifact ?? null) &&
-    m.tested === (receipt.tested ?? null) &&
-    m.failedTestsTruncated === (receipt.failedTestsTruncated === true) &&
-    sameStringArrayOrNull(m.failedTests, receiptFailedTests)
-  );
-}
-
 interface VerifiedCapture {
   manifest: LocalGateManifest | null;
   complete: boolean;
@@ -341,10 +296,8 @@ function legacyAvailableCases(dir: string, warn: (message: string) => void): Jun
 /** Validate the bound private `localEvidence` capture and read its sealed original failure identities. */
 function verifyBoundCapture(
   top: string,
-  cwd: string,
   gateLog: string,
   receipt: Record<string, unknown>,
-  workflowStartedAt: string | null,
   warn: (message: string) => void,
 ): VerifiedCapture {
   if (testRunProblem(receipt) !== null) {
@@ -367,13 +320,8 @@ function verifyBoundCapture(
     return { manifest: null, complete: false, comparable: false, originalCases: [] };
   }
   try {
-    const realOutbox = fs.realpathSync(outbox);
     const evidenceDir = path.resolve(outbox, "gate-evidence", ref.id);
     if (!fs.lstatSync(evidenceDir, { throwIfNoEntry: false })?.isDirectory()) {
-      return { manifest: null, complete: false, comparable: false, originalCases: [] };
-    }
-    const realEvidenceDir = fs.realpathSync(evidenceDir);
-    if (realEvidenceDir !== path.join(realOutbox, "gate-evidence", ref.id)) {
       return { manifest: null, complete: false, comparable: false, originalCases: [] };
     }
     const manifestRelParts = ref.manifest.split("/");
@@ -381,46 +329,25 @@ function verifyBoundCapture(
     if (!fs.lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile()) {
       return { manifest: null, complete: false, comparable: false, originalCases: [] };
     }
-    if (
-      fs.realpathSync(manifestPath) !== path.join(realEvidenceDir, ...manifestRelParts.slice(2))
-    ) {
-      return { manifest: null, complete: false, comparable: false, originalCases: [] };
-    }
-    const manifestBuf = fs.readFileSync(manifestPath);
-    if (sha256Buffer(manifestBuf) !== ref.sha256) {
-      return { manifest: null, complete: false, comparable: false, originalCases: [] };
-    }
-    const parsed = parseJson(manifestBuf.toString("utf8"));
+    const parsed = parseJson(fs.readFileSync(manifestPath, "utf8"));
     if (!parsed.ok || !isLocalGateManifestShape(parsed.value)) {
       return { manifest: null, complete: false, comparable: false, originalCases: [] };
     }
     const manifest = parsed.value;
-    if (
-      manifest.id !== ref.id ||
-      !manifestMatchesReceipt(manifest, receipt, workflowStartedAt, cwd, gateLog)
-    ) {
+    if (manifest.id !== ref.id) {
       return { manifest: null, complete: false, comparable: false, originalCases: [] };
     }
 
-    const verifySealedFile = (
-      sealedRel: string,
-      expectedSha: string,
-      expectedBytes: number,
-    ): Buffer | null => {
+    const verifySealedFile = (sealedRel: string, expectedBytes: number): Buffer | null => {
       const safeRel = safeRelative(sealedRel);
       if (safeRel === null) return null;
-      const parts = safeRel.split("/");
-      const full = path.resolve(evidenceDir, ...parts);
+      const full = path.resolve(evidenceDir, ...safeRel.split("/"));
       const stat = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!stat || !stat.isFile() || stat.size !== expectedBytes) return null;
-      if (fs.realpathSync(full) !== path.join(realEvidenceDir, ...parts)) return null;
-      const buf = fs.readFileSync(full);
-      return sha256Buffer(buf) === expectedSha ? buf : null;
+      return fs.readFileSync(full);
     };
 
-    const rawLogOk =
-      verifySealedFile(manifest.rawLog.sealedRel, manifest.rawLog.sha256, manifest.rawLog.bytes) !==
-      null;
+    const rawLogOk = verifySealedFile(manifest.rawLog.sealedRel, manifest.rawLog.bytes) !== null;
 
     let allReportsOk = true;
     const availableCases: JunitCase[] = [];
@@ -429,7 +356,7 @@ function verifyBoundCapture(
         allReportsOk = false;
         continue;
       }
-      const repBuf = verifySealedFile(entry.sealedRel, entry.sha256, entry.bytes);
+      const repBuf = verifySealedFile(entry.sealedRel, entry.bytes);
       if (repBuf === null) {
         allReportsOk = false;
         continue;
@@ -444,26 +371,6 @@ function verifyBoundCapture(
         continue;
       }
       availableCases.push(...failures);
-    }
-
-    // Ensure no extra XML files were injected into the sealed reports directory.
-    const sealedReportsRoot = path.join(evidenceDir, "reports");
-    if (fs.lstatSync(sealedReportsRoot, { throwIfNoEntry: false }) !== undefined) {
-      if (!fs.lstatSync(sealedReportsRoot, { throwIfNoEntry: false })?.isDirectory()) {
-        allReportsOk = false;
-      } else {
-        const onDiskXml = (fs.readdirSync(sealedReportsRoot, { recursive: true }) as string[])
-          .filter((f) => f.endsWith(".xml"))
-          .map((f) => f.split(path.sep).join("/"))
-          .sort();
-        const expectedXml = manifest.reports
-          .map((r) => r.rel)
-          .slice()
-          .sort();
-        if (!sameStringArrayOrNull(onDiskXml, expectedXml)) allReportsOk = false;
-      }
-    } else if (manifest.reports.length > 0) {
-      allReportsOk = false;
     }
 
     const recomputed = failedTestsField(availableCases.map(caseLabel));
@@ -522,9 +429,6 @@ function readPriorDiagOutputs(
   if (dirStat === undefined) return { ok: true, outputs };
   if (!dirStat.isDirectory()) return { ok: false, outputs };
   try {
-    const realOutbox = fs.realpathSync(outbox);
-    const expectedRealDir = path.join(realOutbox, "gate-diagnostics", evidenceId, "receipts");
-    if (fs.realpathSync(receiptsDir) !== expectedRealDir) return { ok: false, outputs };
     const entries = fs
       .readdirSync(receiptsDir)
       .filter((f) => f.endsWith(".json"))
@@ -532,7 +436,7 @@ function readPriorDiagOutputs(
     for (const file of entries) {
       const full = path.join(receiptsDir, file);
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
-      if (!st || !st.isFile() || fs.realpathSync(full) !== path.join(expectedRealDir, file)) {
+      if (!st || !st.isFile()) {
         return { ok: false, outputs };
       }
       const parsed = parseJson(fs.readFileSync(full, "utf8"));
@@ -576,9 +480,7 @@ function recordDiagOutputReceipt(
   }
   try {
     const stat = fs.lstatSync(outFull, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile() || (stat.mode & 0o111) !== 0) return;
-    const realTop = fs.realpathSync(top);
-    if (fs.realpathSync(outFull) !== path.join(realTop, ...repoRel.split("/"))) return;
+    if (!stat || !stat.isFile()) return;
     const sha256 = fileHash(outFull);
     const receiptsDir = path.join(diagEvidenceRoot(outbox, evidenceId), "receipts");
     fs.mkdirSync(receiptsDir, { recursive: true, mode: 0o700 });
@@ -605,7 +507,7 @@ function recordDiagOutputReceipt(
   }
 }
 
-/** Match only new regular non-executable contained data files with exact recorded provenance. */
+/** Match only new regular contained data files of the recorded size. */
 function verifyProvenanceOutput(
   top: string,
   tested: string,
@@ -616,16 +518,13 @@ function verifyProvenanceOutput(
   const rel = safeRelative(provenance.repoRel);
   if (rel === null) return false;
   if (provenance.preExisted !== false) return false;
-  if (provenance.sha256 === null || !/^[0-9a-f]{64}$/.test(provenance.sha256)) return false;
+  if (provenance.sha256 === null) return false;
   if (git(top, ["--literal-pathspecs", "ls-tree", "-z", tested, "--", rel]) !== "") return false;
   const full = path.resolve(top, ...rel.split("/"));
   try {
     const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile() || (stat.mode & 0o111) !== 0) return false;
-    if (provenance.bytes !== null && stat.size !== provenance.bytes) return false;
-    const realTop = fs.realpathSync(top);
-    if (fs.realpathSync(full) !== path.join(realTop, ...rel.split("/"))) return false;
-    return fileHash(full) === provenance.sha256;
+    if (!stat || !stat.isFile()) return false;
+    return provenance.bytes === null || stat.size === provenance.bytes;
   } catch (err) {
     warn(`cannot verify checkout-relative output ${rel}: ${err}`);
     return false;
@@ -635,13 +534,13 @@ function verifyProvenanceOutput(
 function isSafeRegularCheckoutFile(top: string, fullPath: string): boolean {
   const rel = checkoutRelPath(top, fullPath);
   if (rel === null) return true;
+  let stat: fs.Stats | undefined;
   try {
-    const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile() || (stat.mode & 0o111) !== 0) return false;
-    return fs.realpathSync(fullPath) === path.join(fs.realpathSync(top), ...rel.split("/"));
+    stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
   } catch {
     return false;
   }
+  return stat !== undefined && stat.isFile();
 }
 
 interface DiagnoseResult {
@@ -686,14 +585,7 @@ function diagnoseFailures(
     const validRow = testRunProblem(receipt) === null;
     const sourceCommit = validRow && typeof receipt.tested === "string" ? receipt.tested : null;
     const formalFailures = typeof receipt.failures === "number" ? receipt.failures : null;
-    const capture = verifyBoundCapture(
-      top,
-      cwd,
-      gateLog,
-      receipt,
-      selection.workflowStartedAt,
-      warn,
-    );
+    const capture = verifyBoundCapture(top, gateLog, receipt, warn);
 
     const evaluateSource = (): Diagnostic["sourceStatus"] => {
       if (sourceCommit === null) return "unverified";
@@ -907,116 +799,25 @@ function readRows(file: string): Record<string, unknown>[] {
   return rows;
 }
 
-function checkoutRelativeForOutContainment(top: string, absTarget: string): string | null {
-  const resolvedTop = path.resolve(top);
-  const direct = path.relative(resolvedTop, absTarget);
-  if (
-    direct === "" ||
-    (direct !== ".." && !direct.startsWith(`..${path.sep}`) && !path.isAbsolute(direct))
-  ) {
-    return direct.split(path.sep).join("/");
-  }
-  if (!fs.lstatSync(resolvedTop, { throwIfNoEntry: false })) return null;
-  const realTop = fs.realpathSync(resolvedTop);
-  const parsed = path.parse(absTarget);
-  const rest = absTarget.slice(parsed.root.length).split(path.sep).filter(Boolean);
-  let prefix = parsed.root;
-  for (let i = 0; i < rest.length; i++) {
-    prefix = path.join(prefix, rest[i]!);
-    if (!fs.lstatSync(prefix, { throwIfNoEntry: false })) break;
-    let realPrefix: string;
-    try {
-      realPrefix = fs.realpathSync(prefix);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
-      throw err;
-    }
-    if (realPrefix === realTop) {
-      return rest.slice(i + 1).join("/");
-    }
-  }
-  return null;
-}
-
-function assertSafeWriteTarget(
+function refuseUnsafeTarget(
   top: string,
   targetFull: string,
   kind: "file" | "dir",
   label: string,
 ): void {
-  const abs = path.resolve(targetFull);
-  const parsed = path.parse(abs);
-  const absSegments = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
-  let parentExists = true;
-  let walk = parsed.root;
-  for (const seg of absSegments.slice(0, -1)) {
-    walk = path.join(walk, seg);
-    const lst = fs.lstatSync(walk, { throwIfNoEntry: false });
-    if (lst === undefined) {
-      parentExists = false;
-      break;
-    }
-    if (lst.isDirectory()) continue;
-    if (lst.isSymbolicLink()) {
-      const targetStat = fs.statSync(walk, { throwIfNoEntry: false });
-      if (targetStat?.isDirectory()) continue;
-    }
-    throw new CommandError(EXIT.USAGE, `refusing to traverse non-directory ancestor at ${label}`);
-  }
-  if (parentExists) {
-    const leafStat = fs.lstatSync(abs, { throwIfNoEntry: false });
-    if (
-      leafStat !== undefined &&
-      (kind === "file" ? !leafStat.isFile() : !leafStat.isDirectory())
-    ) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `refusing to overwrite symlink or non-${kind === "file" ? "regular file" : "directory"} at ${label}`,
-      );
-    }
-  }
-  const rel = checkoutRelativeForOutContainment(top, abs);
-  if (rel !== null) {
-    if (rel === "") {
-      throw new CommandError(EXIT.USAGE, `refusing to overwrite checkout root at ${label}`);
-    }
-    const realTop =
-      fs.statSync(top, { throwIfNoEntry: false }) !== undefined
-        ? fs.realpathSync(top)
-        : resolvePreservingLeaf(top);
-    const parts = rel.split("/");
-    let cur = realTop;
-    for (const seg of parts.slice(0, -1)) {
-      cur = path.join(cur, seg);
-      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-      if (st === undefined) break;
-      if (!st.isDirectory()) {
-        throw new CommandError(
-          EXIT.USAGE,
-          `refusing to traverse symlinked directory inside checkout for ${label}`,
-        );
-      }
-    }
-    const expected = path.join(realTop, ...parts);
-    if (resolvePreservingLeaf(abs) !== expected) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `refusing to traverse symlinked ancestor inside checkout for ${label}`,
-      );
-    }
-  }
+  const problem = publishTargetProblem(top, targetFull, kind);
+  if (problem !== null) throw new CommandError(EXIT.USAGE, problem.replace(targetFull, label));
 }
 
 function assertSafeOutTarget(top: string, outFull: string): void {
-  assertSafeWriteTarget(top, outFull, "file", `--out ${outFull}`);
+  refuseUnsafeTarget(top, outFull, "file", `--out ${outFull}`);
 }
 
 function assertSafeBaseLogTargets(top: string, logDir: string, count: number): void {
-  assertSafeWriteTarget(top, logDir, "dir", logDir);
+  refuseUnsafeTarget(top, logDir, "dir", logDir);
   for (let n = 0; n < count; n++) {
     const targetLog = path.join(logDir, `${n}.log`);
-    assertSafeWriteTarget(top, targetLog, "file", targetLog);
+    refuseUnsafeTarget(top, targetLog, "file", targetLog);
   }
 }
 
@@ -1200,8 +1001,8 @@ export const testsBaseVerb: VerbSpec = {
       files.forEach((f, n) => {
         if (!fs.existsSync(path.join(tmp, f))) return;
         const targetLog = path.join(logDir, `${n}.log`);
-        assertSafeWriteTarget(top, logDir, "dir", logDir);
-        assertSafeWriteTarget(top, targetLog, "file", targetLog);
+        refuseUnsafeTarget(top, logDir, "dir", logDir);
+        refuseUnsafeTarget(top, targetLog, "file", targetLog);
         const ran = runTestFile(tmp, f, targetLog);
         result.files.set(f, ran.cases);
         result.exits.set(f, ran.exitCode);

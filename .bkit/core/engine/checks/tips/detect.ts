@@ -21,26 +21,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hasLocalKind(abs: string, kind: "file" | "dir"): boolean {
-  const st = statPath(abs);
-  if (!st.ok || st.stats.isSymbolicLink()) return false;
+  const st = statPath(abs, true);
+  if (!st.ok) return false;
   return kind === "file" ? st.stats.isFile() : st.stats.isDirectory();
-}
-
-/**
- * Absolute path of regular file `rel` under `cwd` when every relative segment under `cwd`
- * is symlink-free (`fs.lstatSync`) and the leaf is a regular file, else `null`.
- */
-function resolveRepoRegularFile(cwd: string, rel: string): string | null {
-  if (!rel || path.isAbsolute(rel)) return null;
-  const parts = rel.split(/[\\/]+/).filter(Boolean);
-  if (parts.length === 0 || parts.some((p) => p === "." || p === "..")) return null;
-  let cur = cwd;
-  for (let i = 0; i < parts.length - 1; i++) {
-    cur = path.join(cur, parts[i]!);
-    if (!hasLocalKind(cur, "dir")) return null;
-  }
-  const leaf = path.join(cur, parts[parts.length - 1]!);
-  return hasLocalKind(leaf, "file") ? leaf : null;
 }
 
 /** Parsed JSON object at absolute `filePath`, or `null` when absent, non-regular, unreadable or not an object. */
@@ -52,19 +35,15 @@ function readJsonObjectAt(filePath: string): Record<string, unknown> | null {
   return isRecord(parsed.value) ? parsed.value : null;
 }
 
-/** Parsed JSON object at symlink-free repo-local `rel`, or `null` when absent, unsafe, unreadable or not an object. */
+/** Parsed JSON object at repo-local `rel`, or `null` when absent, unreadable or not an object. */
 function readJsonObject(cwd: string, rel: string): Record<string, unknown> | null {
-  const abs = resolveRepoRegularFile(cwd, rel);
-  if (abs === null) return null;
-  const parsed = readJsonFile(abs);
-  if (!parsed.ok) return null;
-  return isRecord(parsed.value) ? parsed.value : null;
+  return readJsonObjectAt(path.join(cwd, rel));
 }
 
-/** Text of symlink-free repo-local `rel`, or `""` when absent, unsafe or unreadable. */
+/** Text of repo-local `rel`, or `""` when absent, not a file or unreadable. */
 function readText(cwd: string, rel: string): string {
-  const abs = resolveRepoRegularFile(cwd, rel);
-  if (abs === null) return "";
+  const abs = path.join(cwd, rel);
+  if (!hasLocalKind(abs, "file")) return "";
   const read = readTextFile(abs);
   return read.ok ? read.text : "";
 }
@@ -529,11 +508,7 @@ export function listAntigravityGlobalMcpServers(): McpServerEntry[] {
   return mcpEntriesFromMap(globalPath, readJsonObjectAt(globalPath)?.["mcpServers"]);
 }
 
-function isSafePluginDirName(name: string): boolean {
-  return name.length > 0 && /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name);
-}
-
-/** Active MCP server entries across symlink-checked, enabled `.agents/plugins/<name>/mcp_config.json` files. */
+/** Active MCP server entries across enabled `.agents/plugins/<name>/mcp_config.json` files. */
 function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
   const agentsDir = path.join(cwd, ".agents");
   if (!hasLocalKind(agentsDir, "dir")) return [];
@@ -543,7 +518,6 @@ function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
   if (!dir.ok) return [];
   const out: McpServerEntry[] = [];
   for (const pluginName of [...dir.names].sort()) {
-    if (!isSafePluginDirName(pluginName)) continue;
     const pluginDir = path.join(pluginsDir, pluginName);
     if (!hasLocalKind(pluginDir, "dir")) continue;
     const manifestPath = path.join(pluginDir, "plugin.json");

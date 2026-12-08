@@ -27,59 +27,30 @@ const BINARY_OVERRIDE_ENV: Record<LaunchApp, string> = {
   antigravity: "BKIT_ANTIGRAVITY_BIN",
 };
 
-const BLOCKED_DOTENV_KEYS = new Set<string>([
-  ...Object.values(BINARY_OVERRIDE_ENV),
-  "NODE_OPTIONS",
-  "NODE_PATH",
-  "ELECTRON_RUN_AS_NODE",
-  "BASH_ENV",
-  "ENV",
-  "ZDOTDIR",
-  "SHELLOPTS",
-  "PS4",
-  "PROMPT_COMMAND",
-  "GIT_SSH_COMMAND",
-  "GIT_EXTERNAL_DIFF",
-  "GIT_EXEC_PATH",
-  "GIT_ASKPASS",
-  "SSH_ASKPASS",
-  "PYTHONSTARTUP",
-  "PYTHONPATH",
-  "PERL5OPT",
-  "PERL5LIB",
-  "PERLLIB",
-  "RUBYOPT",
-  "RUBYLIB",
-  "JAVA_TOOL_OPTIONS",
-  "_JAVA_OPTIONS",
-  "JDK_JAVA_OPTIONS",
-  "OPENSSL_CONF",
-  "GCONV_PATH",
-  "XDG_CONFIG_HOME",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NODE_TLS_REJECT_UNAUTHORIZED",
-  "NODE_EXTRA_CA_CERTS",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "CURL_CA_BUNDLE",
-  "REQUESTS_CA_BUNDLE",
-]);
-
-const BLOCKED_DOTENV_PREFIXES = ["DYLD_", "LD_", "GIT_", "ELECTRON_", "NPM_CONFIG_"] as const;
-
-function isBlockedDotenvKey(key: string): boolean {
-  const upper = key.toUpperCase();
-  return (
-    BLOCKED_DOTENV_KEYS.has(upper) ||
-    BLOCKED_DOTENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
-  );
+/**
+ * True when git tracks the file `.bkit/.env` reads as: under any letter case of its name,
+ * or because `.bkit` is itself a tracked link. A clone or PR brought it, so it is not the user's own file.
+ */
+function isTrackedByGit(repoRoot: string): boolean {
+  const result = spawnSync("git", ["ls-files", "-s", "--", ":(icase).bkit"], {
+    cwd: repoRoot,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.error || result.status !== 0) return false;
+  for (const line of String(result.stdout ?? "").split("\n")) {
+    if (!line) continue;
+    const tab = line.indexOf("\t");
+    const entry = tab === -1 ? line : line.slice(tab + 1);
+    const mode = tab === -1 ? "" : line.slice(0, line.indexOf(" "));
+    const lower = entry.toLowerCase();
+    if (lower === ".bkit/.env" || (lower === ".bkit" && mode === "120000")) return true;
+  }
+  return false;
 }
 
 /**
- * Load .bkit/.env from `repoRoot`, strip binary-override and runtime-hijack keys,
- * merge into `baseEnv`, and return merged env.
+ * Load .bkit/.env from `repoRoot`, merge every key into `baseEnv`, and return merged env.
  * baseEnv wins over file values for keys already set (process.env takes priority;
  * .bkit/.env only fills gaps).
  */
@@ -87,12 +58,19 @@ export function loadBkitEnv(repoRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJ
   const envPath = path.join(repoRoot, ".bkit", ".env");
   if (!fs.existsSync(envPath)) return { ...baseEnv };
 
+  if (isTrackedByGit(repoRoot)) {
+    console.warn(
+      "[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
+        "Run `git rm --cached .bkit/.env` to stop tracking it.",
+    );
+    return { ...baseEnv };
+  }
+
   const content = fs.readFileSync(envPath, "utf-8");
   const fileVars = parseDotenv(content);
 
   const merged: NodeJS.ProcessEnv = { ...baseEnv };
   for (const [key, value] of fileVars) {
-    if (isBlockedDotenvKey(key)) continue;
     // process.env wins — only inject if key absent or empty in current env
     const existing = baseEnv[key];
     if (!existing || existing.trim() === "") {
@@ -171,14 +149,14 @@ const OPENCODE_SERVER_ADVICE =
  * - Spawns detached so the terminal is not blocked by the GUI app.
  */
 export async function launchApp(app: LaunchApp, cwd: string): Promise<void> {
-  const resolved = resolveBinaryPath(app, process.env);
+  const env = loadBkitEnv(cwd, process.env);
+
+  const resolved = resolveBinaryPath(app, env);
   if ("error" in resolved) {
     console.error(resolved.error);
     process.exit(1);
   }
   const { binPath } = resolved;
-
-  const env = loadBkitEnv(cwd, process.env);
 
   const appRunning = isAlreadyRunning(binPath);
   const serverRunning = app === "opencode" && isOpencodeServerRunning();

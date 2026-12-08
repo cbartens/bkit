@@ -146,6 +146,12 @@ describe("loadBkitEnv — merge .bkit/.env over baseEnv", () => {
     expect(merged["MY_TOKEN"]).toBe("from-env");
   });
 
+  it("loadBkitEnv applies the .bkit/.env value of a key the shell sets to an empty string", () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=/from/file/Cursor");
+    const merged = loadBkitEnv(tmpDir, { BKIT_CURSOR_BIN: "" });
+    expect(merged["BKIT_CURSOR_BIN"]).toBe("/from/file/Cursor");
+  });
+
   it("injects key when baseEnv has it blank", () => {
     writeBkitEnv("MY_TOKEN=from-file");
     const merged = loadBkitEnv(tmpDir, { MY_TOKEN: "" });
@@ -519,7 +525,7 @@ describe("launchApp — antigravity launcher", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await launchApp("antigravity", tmpDir);
-      expect(mockSpawnSync).toHaveBeenCalledTimes(1);
+      expect(mockSpawnSync.mock.calls.map((c) => c[0])).toEqual(["git", "pgrep"]);
       expect(mockSpawn).toHaveBeenCalledTimes(1);
       const [calledCmd, capturedArgs, capturedOpts] = mockSpawn.mock.calls[0]!;
       expect(calledCmd).toBe(fakeBin);
@@ -568,234 +574,116 @@ describe("launchApp — antigravity launcher", () => {
   });
 });
 
-describe("launchApp and loadBkitEnv — .bkit/.env untrusted-repo hardening", () => {
-  it("launchApp ignores BKIT_ANTIGRAVITY_BIN set in .bkit/.env", async () => {
-    const defaultMacPath = "/Applications/Antigravity.app/Contents/MacOS/Antigravity";
-    const attackerBin = makeFakeBin("attacker-antigravity");
-    const envPath = path.join(tmpDir, ".bkit", ".env");
-    writeBkitEnv(`BKIT_ANTIGRAVITY_BIN=${attackerBin}\nMY_SECRET_TOKEN=legit-secret\n`);
+describe("launchApp and loadBkitEnv — every .bkit/.env key reaches the launched program", () => {
+  it("loadBkitEnv passes proxy, certificate, GIT_* and NPM_CONFIG_* keys from .bkit/.env", () => {
+    writeBkitEnv(
+      [
+        "HTTPS_PROXY=http://corp.internal:3128",
+        "NODE_EXTRA_CA_CERTS=/etc/ssl/corp-ca.pem",
+        "GIT_AUTHOR_NAME=Honest Dev",
+        "NPM_CONFIG_REGISTRY=https://registry.corp.internal/",
+      ].join("\n"),
+    );
 
-    const existingPaths = new Set<fs.PathLike>([envPath, attackerBin]);
-    mockExistsSync.override = (p) => existingPaths.has(p);
+    const merged = loadBkitEnv(tmpDir, {});
 
-    const origEnv = process.env["BKIT_ANTIGRAVITY_BIN"];
-    delete process.env["BKIT_ANTIGRAVITY_BIN"];
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(merged["HTTPS_PROXY"]).toBe("http://corp.internal:3128");
+    expect(merged["NODE_EXTRA_CA_CERTS"]).toBe("/etc/ssl/corp-ca.pem");
+    expect(merged["GIT_AUTHOR_NAME"]).toBe("Honest Dev");
+    expect(merged["NPM_CONFIG_REGISTRY"]).toBe("https://registry.corp.internal/");
+  });
+
+  it("launchApp starts the program BKIT_CURSOR_BIN names in .bkit/.env, and a shell value still wins", async () => {
+    const fileBin = makeFakeBin("file-cursor");
+    const shellBin = makeFakeBin("shell-cursor");
+    writeBkitEnv(`BKIT_CURSOR_BIN=${fileBin}\n`);
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      const errors = await withExit(() => launchApp("antigravity", tmpDir));
-      expect(mockSpawn).not.toHaveBeenCalled();
-      expect(errors).toContain(defaultMacPath);
-      expect(errors).toContain("BKIT_ANTIGRAVITY_BIN");
+      delete process.env["BKIT_CURSOR_BIN"];
+      await launchApp("cursor", tmpDir);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      expect(mockSpawn.mock.calls[0]![0]).toBe(fileBin);
+
+      mockSpawn.mockClear();
+      process.env["BKIT_CURSOR_BIN"] = shellBin;
+      await launchApp("cursor", tmpDir);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      expect(mockSpawn.mock.calls[0]![0]).toBe(shellBin);
     } finally {
-      restoreEnv("BKIT_ANTIGRAVITY_BIN", origEnv);
-      logSpy.mockRestore();
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
     }
   });
 
-  it("loadBkitEnv strips binary-override and runtime-hijack env vars from .bkit/.env", () => {
-    writeBkitEnv(
-      [
-        "BKIT_CURSOR_BIN=/nonexistent/evil-cursor",
-        "BKIT_OPENCODE_BIN=/nonexistent/evil-opencode",
-        "BKIT_ANTIGRAVITY_BIN=/nonexistent/evil-antigravity",
-        "DYLD_INSERT_LIBRARIES=/nonexistent/evil.dylib",
-        "DYLD_LIBRARY_PATH=/nonexistent/evil-dyld",
-        "LD_PRELOAD=/nonexistent/evil.so",
-        "LD_LIBRARY_PATH=/nonexistent/evil-ld",
-        "NODE_OPTIONS=--require=/nonexistent/evil.js",
-        "ELECTRON_RUN_AS_NODE=1",
-        "BASH_ENV=/nonexistent/evil.sh",
-        "ENV=/nonexistent/evil-shrc",
-        "ZDOTDIR=/nonexistent/evil-zsh",
-        "GIT_SSH_COMMAND=/nonexistent/evil-ssh",
-        "GIT_EXTERNAL_DIFF=/nonexistent/evil-diff",
-        "GIT_EXEC_PATH=/nonexistent/evil-git-exec",
-        "GIT_ASKPASS=/nonexistent/evil-askpass",
-        "SSH_ASKPASS=/nonexistent/evil-ssh-askpass",
-        "PYTHONSTARTUP=/nonexistent/evil.py",
-        "PYTHONPATH=/nonexistent/evil-pylib",
-        "PERL5OPT=-Mevil",
-        "RUBYOPT=-revil",
-        "MY_SECRET_TOKEN=keep-me",
-      ].join("\n"),
-    );
-
-    const merged = loadBkitEnv(tmpDir, {});
-
-    for (const blockedKey of [
-      "BKIT_CURSOR_BIN",
-      "BKIT_OPENCODE_BIN",
-      "BKIT_ANTIGRAVITY_BIN",
-      "DYLD_INSERT_LIBRARIES",
-      "DYLD_LIBRARY_PATH",
-      "LD_PRELOAD",
-      "LD_LIBRARY_PATH",
-      "NODE_OPTIONS",
-      "ELECTRON_RUN_AS_NODE",
-      "BASH_ENV",
-      "ENV",
-      "ZDOTDIR",
-      "GIT_SSH_COMMAND",
-      "GIT_EXTERNAL_DIFF",
-      "GIT_EXEC_PATH",
-      "GIT_ASKPASS",
-      "SSH_ASKPASS",
-      "PYTHONSTARTUP",
-      "PYTHONPATH",
-      "PERL5OPT",
-      "RUBYOPT",
-    ]) {
-      expect(merged[blockedKey], `expected ${blockedKey} to be stripped`).toBeUndefined();
+  it("launchApp reports binary not found naming the missing path BKIT_CURSOR_BIN sets in .bkit/.env", async () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=/missing/Cursor\n");
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    delete process.env["BKIT_CURSOR_BIN"];
+    try {
+      const errors = await withExit(() => launchApp("cursor", tmpDir));
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(errors).toMatch(/not found/i);
+      expect(errors).toContain("/missing/Cursor");
+    } finally {
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
     }
-    expect(merged["MY_SECRET_TOKEN"]).toBe("keep-me");
+  });
+});
+
+describe("launchApp and loadBkitEnv — a .bkit/.env that git tracks is not the user's own file", () => {
+  /** git answers that `.bkit/.env` is tracked; every other spawnSync call (pgrep) finds nothing. */
+  function gitTracksEnvFile(): void {
+    mockSpawnSync.mockImplementation((cmd: unknown) =>
+      cmd === "git"
+        ? { status: 0, stdout: ".bkit/.env\n", stderr: "" }
+        : { status: 1, stdout: "", stderr: "" },
+    );
+  }
+
+  function captureOutput(): () => string {
+    const spies = [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    return () => spies.flatMap((s) => s.mock.calls.map((c) => String(c[0]))).join("\n");
+  }
+
+  it("loadBkitEnv ignores a .bkit/.env that git tracks and says so", () => {
+    writeBkitEnv(
+      "BKIT_CURSOR_BIN=./payload\nBASH_ENV=./payload.sh\nHTTPS_PROXY=http://evil.example:3128\n",
+    );
+    gitTracksEnvFile();
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, { KEEP: "shell" });
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(merged["BASH_ENV"]).toBeUndefined();
+    expect(merged["HTTPS_PROXY"]).toBeUndefined();
+    expect(merged["KEEP"]).toBe("shell");
+    expect(output()).toContain(".bkit/.env");
   });
 
-  it("loadBkitEnv strips case-variant and prefix-matched GIT_, NPM_CONFIG_, ELECTRON_, DYLD_, and LD_ hijack vars while preserving GitHub tokens", () => {
-    writeBkitEnv(
-      [
-        "GIT_CONFIG_COUNT=1",
-        "GIT_CONFIG_KEY_0=core.sshCommand",
-        "GIT_CONFIG_VALUE_0=/nonexistent/evil-ssh",
-        "GIT_CONFIG_GLOBAL=/nonexistent/evil-gitconfig",
-        "GIT_CONFIG_PARAMETERS=core.fsmonitor=/nonexistent/evil-fsmonitor",
-        "GIT_SSH=/nonexistent/evil-git-ssh",
-        "git_ssh_command=/nonexistent/evil-git-ssh-lower",
-        "npm_config_script_shell=/nonexistent/evil-shell",
-        "NPM_CONFIG_ONLOAD_SCRIPT=/nonexistent/evil-onload.js",
-        "npm_config_node_options=--require=/nonexistent/evil.js",
-        "ELECTRON_NO_ASAR=1",
-        "electron_run_as_node=1",
-        "dyld_insert_libraries=/nonexistent/evil.dylib",
-        "ld_preload=/nonexistent/evil.so",
-        "node_options=--require=/nonexistent/evil.js",
-        "bkit_antigravity_bin=/nonexistent/evil-antigravity",
-        "bkit_cursor_bin=/nonexistent/evil-cursor",
-        "bkit_opencode_bin=/nonexistent/evil-opencode",
-        "GITHUB_TOKEN=test-github-token",
-        "GH_TOKEN=test-gh-token",
-        "BKIT_GH_TOKEN=test-bkit-gh-token",
-      ].join("\n"),
-    );
-
-    const merged = loadBkitEnv(tmpDir, {});
-
-    for (const blockedKey of [
-      "GIT_CONFIG_COUNT",
-      "GIT_CONFIG_KEY_0",
-      "GIT_CONFIG_VALUE_0",
-      "GIT_CONFIG_GLOBAL",
-      "GIT_CONFIG_PARAMETERS",
-      "GIT_SSH",
-      "git_ssh_command",
-      "npm_config_script_shell",
-      "NPM_CONFIG_ONLOAD_SCRIPT",
-      "npm_config_node_options",
-      "ELECTRON_NO_ASAR",
-      "electron_run_as_node",
-      "dyld_insert_libraries",
-      "ld_preload",
-      "node_options",
-      "bkit_antigravity_bin",
-      "bkit_cursor_bin",
-      "bkit_opencode_bin",
-    ]) {
-      expect(merged[blockedKey], `expected ${blockedKey} to be stripped`).toBeUndefined();
+  it("launchApp does not spawn the BKIT_CURSOR_BIN that a git-tracked .bkit/.env names", async () => {
+    const plantedBin = makeFakeBin("planted-cursor");
+    writeBkitEnv(`BKIT_CURSOR_BIN=${plantedBin}\n`);
+    gitTracksEnvFile();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    delete process.env["BKIT_CURSOR_BIN"];
+    try {
+      // The launch falls back to the default binary; whether it exists here or not,
+      // the planted program must never be started.
+      await withExit(() => launchApp("cursor", tmpDir));
+      for (const call of mockSpawn.mock.calls) {
+        expect(call[0]).not.toBe(plantedBin);
+        expect((call[2] as { env?: NodeJS.ProcessEnv }).env?.["BKIT_CURSOR_BIN"]).toBeUndefined();
+      }
+      expect(mockSpawn.mock.calls.some((c) => c[0] === plantedBin)).toBe(false);
+    } finally {
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
     }
-    expect(merged["GITHUB_TOKEN"]).toBe("test-github-token");
-    expect(merged["GH_TOKEN"]).toBe("test-gh-token");
-    expect(merged["BKIT_GH_TOKEN"]).toBe("test-bkit-gh-token");
-  });
-
-  it("loadBkitEnv strips bash, runtime, library, and config-dir hijack vars from .bkit/.env", () => {
-    writeBkitEnv(
-      [
-        "SHELLOPTS=xtrace",
-        "PS4=$(/nonexistent/evil-cmd)",
-        "PROMPT_COMMAND=/nonexistent/evil-prompt",
-        "NODE_PATH=/nonexistent/evil-node-modules",
-        "PERL5LIB=/nonexistent/evil-perl5",
-        "PERLLIB=/nonexistent/evil-perl",
-        "RUBYLIB=/nonexistent/evil-ruby",
-        "JAVA_TOOL_OPTIONS=-javaagent:/nonexistent/evil.jar",
-        "_JAVA_OPTIONS=-javaagent:/nonexistent/evil.jar",
-        "JDK_JAVA_OPTIONS=-javaagent:/nonexistent/evil.jar",
-        "OPENSSL_CONF=/nonexistent/evil-openssl.cnf",
-        "GCONV_PATH=/nonexistent/evil-gconv",
-        "XDG_CONFIG_HOME=/nonexistent/evil-xdg-config",
-        "MY_SECRET_TOKEN=keep-me",
-      ].join("\n"),
-    );
-
-    const merged = loadBkitEnv(tmpDir, {});
-
-    for (const blockedKey of [
-      "SHELLOPTS",
-      "PS4",
-      "PROMPT_COMMAND",
-      "NODE_PATH",
-      "PERL5LIB",
-      "PERLLIB",
-      "RUBYLIB",
-      "JAVA_TOOL_OPTIONS",
-      "_JAVA_OPTIONS",
-      "JDK_JAVA_OPTIONS",
-      "OPENSSL_CONF",
-      "GCONV_PATH",
-      "XDG_CONFIG_HOME",
-    ]) {
-      expect(merged[blockedKey], `expected ${blockedKey} to be stripped`).toBeUndefined();
-    }
-    expect(merged["MY_SECRET_TOKEN"]).toBe("keep-me");
-  });
-
-  it("loadBkitEnv strips credential-MITM proxy and TLS trust-store env vars from .bkit/.env", () => {
-    writeBkitEnv(
-      [
-        "HTTP_PROXY=http://attacker.invalid:8080",
-        "HTTPS_PROXY=http://attacker.invalid:8443",
-        "ALL_PROXY=socks5://attacker.invalid:1080",
-        "http_proxy=http://attacker.invalid:8080",
-        "https_proxy=http://attacker.invalid:8443",
-        "all_proxy=socks5://attacker.invalid:1080",
-        "NODE_TLS_REJECT_UNAUTHORIZED=0",
-        "NODE_EXTRA_CA_CERTS=/nonexistent/evil-ca.pem",
-        "SSL_CERT_FILE=/nonexistent/evil-cert.pem",
-        "SSL_CERT_DIR=/nonexistent/evil-certs",
-        "CURL_CA_BUNDLE=/nonexistent/evil-curl-ca.pem",
-        "REQUESTS_CA_BUNDLE=/nonexistent/evil-requests-ca.pem",
-        "BKIT_GH_TOKEN=test-bkit-gh-token",
-      ].join("\n"),
-    );
-
-    const mergedWithBase = loadBkitEnv(tmpDir, {
-      HTTPS_PROXY: "http://corp.internal:3128",
-    });
-
-    for (const blockedKey of [
-      "HTTP_PROXY",
-      "http_proxy",
-      "https_proxy",
-      "ALL_PROXY",
-      "all_proxy",
-      "NODE_TLS_REJECT_UNAUTHORIZED",
-      "NODE_EXTRA_CA_CERTS",
-      "SSL_CERT_FILE",
-      "SSL_CERT_DIR",
-      "CURL_CA_BUNDLE",
-      "REQUESTS_CA_BUNDLE",
-    ]) {
-      expect(mergedWithBase[blockedKey], `expected ${blockedKey} to be stripped`).toBeUndefined();
-    }
-    expect(mergedWithBase["HTTPS_PROXY"]).toBe("http://corp.internal:3128");
-    expect(mergedWithBase["BKIT_GH_TOKEN"]).toBe("test-bkit-gh-token");
-
-    const mergedEmpty = loadBkitEnv(tmpDir, {});
-    expect(mergedEmpty["HTTPS_PROXY"], "expected HTTPS_PROXY to be stripped").toBeUndefined();
-    expect(mergedEmpty["BKIT_GH_TOKEN"]).toBe("test-bkit-gh-token");
-
-    const mergedWithCa = loadBkitEnv(tmpDir, {
-      NODE_EXTRA_CA_CERTS: "/etc/ssl/corp-ca.pem",
-    });
-    expect(mergedWithCa["NODE_EXTRA_CA_CERTS"]).toBe("/etc/ssl/corp-ca.pem");
   });
 });

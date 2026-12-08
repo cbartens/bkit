@@ -3555,26 +3555,92 @@ describe("branches sync feature reconciliation", { timeout: GIT_TIMEOUT }, () =>
     expect(fs.existsSync(path.join(localCase.clone, FEATURE_SENTINEL))).toBe(true);
   });
 
-  it("--reconcile-feature refuses to follow a symlink at --sentinel checked out from the remote feature branch on pending conflict", async () => {
-    const { clone, other } = published("feature-sentinel-symlink");
-    const outsideDir = tmp("feature-sentinel-victim");
-    const victim = path.join(outsideDir, "victim.txt");
+  it("--reconcile-feature does not write --sentinel through a leaf link to a file outside the repository that the pending merge checked out", async () => {
+    const { clone, other } = published("feature-sentinel-leaf-link");
+    const outside = tmp("feature-sentinel-leaf-outside");
+    const victim = path.join(outside, "victim.txt");
     fs.writeFileSync(victim, "precious content\n");
     commit(clone, { "src.txt": "laptop\n" }, "feat: laptop edit");
-    write(other, "src.txt", "code v0\ncloud\n");
+    // The remote feature commit conflicts on src.txt and adds the marker path as a link out of the repository.
+    fs.appendFileSync(path.join(other, "src.txt"), "cloud\n");
     fs.mkdirSync(path.dirname(path.join(other, FEATURE_SENTINEL)), { recursive: true });
     fs.symlinkSync(victim, path.join(other, FEATURE_SENTINEL));
-    expect(git(other, "add", "-A").ok).toBe(true);
-    expect(git(other, "commit", "-q", "-m", "feat: cloud work with sentinel symlink").ok).toBe(
-      true,
-    );
+    git(other, "add", "-A");
+    expect(git(other, "commit", "-q", "-m", "feat: cloud work with link").ok).toBe(true);
     expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
 
-    const r = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
-    expect(r.code).not.toBe(0);
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+
+    expect(pending.code, pending.err).toBe(24);
     expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
-    expect(fs.lstatSync(path.join(clone, FEATURE_SENTINEL)).isSymbolicLink()).toBe(true);
-    expect(r.json?.sentinel).toBeFalsy();
+  });
+
+  it("--reconcile-feature does not empty an ignored in-repository file through a leaf link the pending merge checked out at --sentinel", async () => {
+    const { clone, other } = published("feature-sentinel-leaf-link-inside");
+    commit(clone, { "src.txt": "laptop\n", ".gitignore": "local.env\n" }, "feat: laptop edit");
+    fs.writeFileSync(path.join(clone, "local.env"), "precious content\n");
+    // The remote feature commit conflicts on src.txt and adds the marker path as a link to local.env.
+    fs.appendFileSync(path.join(other, "src.txt"), "cloud\n");
+    fs.mkdirSync(path.dirname(path.join(other, FEATURE_SENTINEL)), { recursive: true });
+    fs.symlinkSync(
+      path.relative(path.dirname(FEATURE_SENTINEL), "local.env"),
+      path.join(other, FEATURE_SENTINEL),
+    );
+    git(other, "add", "-A");
+    expect(git(other, "commit", "-q", "-m", "feat: cloud work with inside link").ok).toBe(true);
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(path.join(clone, "local.env"), "utf-8")).toBe("precious content\n");
+  });
+
+  /** A folder mode does not stop root from writing, so the read-only fixture needs a non-root user. */
+  const unlessRoot = async (fn: () => Promise<void>): Promise<void> => {
+    if (process.getuid?.() === 0) return;
+    await fn();
+  };
+
+  it("sync --reconcile-feature reports a failed --sentinel write as sentinelError when unrelated uncommitted work refuses reconciliation", async () => {
+    await unlessRoot(async () => {
+      const { clone } = published("feature-sentinel-error-dirty");
+      const readOnly = path.join(clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      write(clone, "src.txt", "uncommitted work\n");
+      try {
+        const refused = await reconcile(clone, "--sentinel=read-only-logs/.rebase-failed");
+        expect(refused.code, refused.err).toBe(EXIT_REFUSED);
+        expect(typeof refused.json?.sentinelError).toBe("string");
+        expect(String(refused.json?.sentinelError)).not.toBe("");
+        expect(refused.json?.sentinel).toBeNull();
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
+  });
+
+  it("sync --reconcile-feature reports a failed --sentinel write as sentinelError when the feature carries unpublished dev work", async () => {
+    await unlessRoot(async () => {
+      const f = unpublishedDev("feature-sentinel-error-unpublished");
+      expect(git(f.clone, "merge", "--no-edit", "dev").ok).toBe(true);
+      const readOnly = path.join(f.clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      try {
+        const refused = await reconcile(f.clone, "--sentinel=read-only-logs/.rebase-failed");
+        expect(refused.code, refused.err).not.toBe(0);
+        expect(refused.err).toMatch(/unpublished|unpushed/);
+        expect(typeof refused.json?.sentinelError).toBe("string");
+        expect(String(refused.json?.sentinelError)).not.toBe("");
+        expect(refused.json?.sentinel).toBeNull();
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
   });
 });
 
@@ -4136,26 +4202,97 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
     expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
   });
 
-  it("--merge refuses to follow a symlink at --sentinel checked out from the merge target on pending conflict", async () => {
-    const { origin, clone } = feature("merge-sentinel-symlink");
-    const outsideDir = tmp("merge-sentinel-victim");
-    const victim = path.join(outsideDir, "victim.txt");
+  it("sync writes --sentinel under a linked folder inside the repository", async () => {
+    const { origin, clone } = feature("sync-sentinel-linked-folder");
+    fs.mkdirSync(path.join(clone, "real-logs"), { recursive: true });
+    fs.symlinkSync(path.join(clone, "real-logs"), path.join(clone, "linked-logs"));
+    const linkedSentinel = "linked-logs/.rebase-failed";
+
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${linkedSentinel}`]);
+    expect(pending.err).not.toContain("must not traverse a symlink or non-file target");
+    expect(pending.code, pending.err).toBe(24);
+    expect(pending.json).toMatchObject({ outcome: "pending", sentinel: linkedSentinel });
+    expect(fs.existsSync(path.join(clone, "real-logs/.rebase-failed"))).toBe(true);
+  });
+
+  /** A folder mode does not stop root from writing, so the read-only fixture needs a non-root user. */
+  const whenNonRoot = async (fn: () => Promise<void>): Promise<void> => {
+    if (process.getuid?.() === 0) return;
+    await fn();
+  };
+
+  it("sync reports a failed --sentinel write as sentinelError and keeps its exit code", async () => {
+    await whenNonRoot(async () => {
+      const { origin, clone } = feature("sync-sentinel-write-fails");
+      const readOnly = path.join(clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      const roSentinel = "read-only-logs/.rebase-failed";
+
+      commit(clone, { "src.txt": "branch\n" }, "feat: code");
+      landOnDev(origin, { "src.txt": "dev\n" });
+
+      try {
+        const pending = await run(clone, ["sync", "--merge", `--sentinel=${roSentinel}`]);
+        expect(pending.code, pending.err).toBe(24);
+        expect(pending.json).toMatchObject({ outcome: "pending", sentinel: null });
+        expect(typeof pending.json?.sentinelError).toBe("string");
+        expect(String(pending.json?.sentinelError)).not.toBe("");
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
+  });
+
+  it("--merge does not write --sentinel through a leaf link to a file outside the repository that the merge target checked out", async () => {
+    const { origin, clone } = feature("sync-sentinel-leaf-link-merge");
+    const outside = tmp("sentinel-leaf-outside");
+    const victim = path.join(outside, "victim.txt");
     fs.writeFileSync(victim, "precious content\n");
     commit(clone, { "src.txt": "branch\n" }, "feat: code");
-    const devClone = tmp("merge-sentinel-dev");
-    git(devClone, "clone", "-q", "-b", "dev", origin, ".");
-    write(devClone, "src.txt", "code v0\ndev\n");
+
+    // origin/dev conflicts on src.txt and carries a link at the --sentinel path.
+    const devClone = tmp("sentinel-leaf-dev");
+    expect(git(devClone, "clone", "-q", "-b", "dev", origin, ".").ok).toBe(true);
+    fs.appendFileSync(path.join(devClone, "src.txt"), "dev\n");
     fs.mkdirSync(path.dirname(path.join(devClone, SENTINEL)), { recursive: true });
     fs.symlinkSync(victim, path.join(devClone, SENTINEL));
     git(devClone, "add", "-A");
-    git(devClone, "commit", "-q", "-m", "dev change with sentinel symlink");
-    git(devClone, "push", "-q", "origin", "dev");
+    expect(git(devClone, "commit", "-q", "-m", "dev change with link").ok).toBe(true);
+    expect(git(devClone, "push", "-q", "origin", "dev").ok).toBe(true);
 
-    const r = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
-    expect(r.code).not.toBe(0);
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+
+    expect(pending.code, pending.err).toBe(24);
     expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
-    expect(fs.lstatSync(path.join(clone, SENTINEL)).isSymbolicLink()).toBe(true);
-    expect(r.json?.sentinel).toBeFalsy();
+  });
+
+  it("--merge does not empty an ignored in-repository file through a leaf link the merge target checked out at --sentinel", async () => {
+    const { origin, clone } = feature("sync-sentinel-leaf-link-inside-merge");
+    commit(clone, { "src.txt": "branch\n", ".gitignore": "local.env\n" }, "feat: code");
+    fs.writeFileSync(path.join(clone, "local.env"), "precious content\n");
+
+    // origin/dev conflicts on src.txt and carries a link at the --sentinel path to local.env.
+    const devClone = tmp("sentinel-leaf-inside-dev");
+    expect(git(devClone, "clone", "-q", "-b", "dev", origin, ".").ok).toBe(true);
+    fs.appendFileSync(path.join(devClone, "src.txt"), "dev\n");
+    fs.mkdirSync(path.dirname(path.join(devClone, SENTINEL)), { recursive: true });
+    fs.symlinkSync(
+      path.relative(path.dirname(SENTINEL), "local.env"),
+      path.join(devClone, SENTINEL),
+    );
+    git(devClone, "add", "-A");
+    expect(git(devClone, "commit", "-q", "-m", "dev change with inside link").ok).toBe(true);
+    expect(git(devClone, "push", "-q", "origin", "dev").ok).toBe(true);
+
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(path.join(clone, "local.env"), "utf-8")).toBe("precious content\n");
   });
 
   it("sync rejects --sentinel resolving outside the repository root before deleting or writing", async () => {
@@ -4195,23 +4332,16 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
     expect(fs.lstatSync(path.join(clone, "docs/plans/leaf-link")).isSymbolicLink()).toBe(true);
   });
 
-  it("sync rejects --sentinel traversing a regular-file ancestor or symlink loop with usage exit 2", async () => {
+  it("sync rejects --sentinel traversing a regular-file ancestor with usage exit 2", async () => {
     const { clone } = feature("sync-sentinel-enotdir-eloop");
     fs.mkdirSync(path.join(clone, "docs/plans"), { recursive: true });
     fs.symlinkSync(path.join(clone, "src.txt"), path.join(clone, "docs/plans/file-link"));
-    fs.symlinkSync("self-loop", path.join(clone, "docs/plans/self-loop"));
-    fs.symlinkSync("loop-b", path.join(clone, "docs/plans/loop-a"));
-    fs.symlinkSync("loop-a", path.join(clone, "docs/plans/loop-b"));
 
     for (const bad of [
       "src.txt/.rebase-failed",
       "src.txt/nested/.rebase-failed",
       path.join(clone, "src.txt/.rebase-failed"),
       "docs/plans/file-link/.rebase-failed",
-      "docs/plans/self-loop",
-      "docs/plans/self-loop/.rebase-failed",
-      path.join(clone, "docs/plans/self-loop/.rebase-failed"),
-      "docs/plans/loop-a/.rebase-failed",
     ]) {
       const mergeAttempt = await run(clone, ["sync", "--merge", `--sentinel=${bad}`]);
       expect(mergeAttempt.code, `merge sentinel=${bad}`).toBe(2);

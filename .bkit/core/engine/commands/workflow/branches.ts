@@ -2468,21 +2468,6 @@ function recordMerge(statusFile: string, before: string | null, after: string | 
   });
 }
 
-function sentinelSafeParent(realTop: string, sentinelPath: string): boolean {
-  const rel = path.relative(realTop, sentinelPath);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return false;
-  const parts = rel.split(path.sep);
-  let walk = realTop;
-  for (let i = 0; i < parts.length - 1; i++) {
-    if (parts[i]!.toLowerCase() === ".git") return false;
-    walk = path.join(walk, parts[i]!);
-    const st = fs.lstatSync(walk, { throwIfNoEntry: false });
-    if (st === undefined) break;
-    if (st.isSymbolicLink() || !st.isDirectory()) return false;
-  }
-  return true;
-}
-
 function resolveSentinelPath(cwd: string, top: string, raw: string): string {
   if (raw === "" || raw.includes("\0")) {
     throw new CommandError(EXIT.USAGE, "--sentinel needs a file path inside the repository");
@@ -2520,90 +2505,111 @@ function resolveSentinelPath(cwd: string, top: string, raw: string): string {
   if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
   }
-  const parts = rel.split(path.sep);
-  let walk = realTop;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!;
-    if (part.toLowerCase() === ".git") {
-      throw new CommandError(
-        EXIT.USAGE,
-        `--sentinel ${raw} must not traverse a symlink or non-file target`,
-      );
+  // The nearest existing ancestor, with a leaf link followed, must stay inside the repository.
+  let existing = candidate;
+  let real: string | undefined;
+  for (;;) {
+    try {
+      real = fs.realpathSync(existing);
+      break;
+    } catch {
+      let link = false;
+      try {
+        link = fs.lstatSync(existing).isSymbolicLink();
+      } catch {
+        // A missing path or a file used as a folder: keep walking up.
+      }
+      if (link) {
+        throw new CommandError(
+          EXIT.USAGE,
+          `--sentinel ${raw} must not traverse a symlink or non-file target`,
+        );
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      existing = parent;
     }
-    walk = path.join(walk, part);
-    const st = fs.lstatSync(walk, { throwIfNoEntry: false });
-    if (st === undefined) break;
-    const isLeaf = i === parts.length - 1;
-    if (st.isSymbolicLink() || (isLeaf ? !st.isFile() : !st.isDirectory())) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `--sentinel ${raw} must not traverse a symlink or non-file target`,
-      );
-    }
+  }
+  if (real === undefined) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
+  }
+  const realRel = path.relative(realTop, real);
+  if (realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
+  }
+  const existingStat = fs.statSync(real);
+  if (existing === candidate ? !existingStat.isFile() : !existingStat.isDirectory()) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--sentinel ${raw} must not traverse a symlink or non-file target`,
+    );
   }
   return candidate;
 }
 
-function clearSentinel(top: string, sentinelPath: string | undefined): void {
+function clearSentinel(sentinelPath: string | undefined): void {
   if (!sentinelPath) return;
-  const realTop = fs.realpathSync(top);
-  if (!sentinelSafeParent(realTop, sentinelPath)) return;
-  const st = fs.lstatSync(sentinelPath, { throwIfNoEntry: false });
-  if (st === undefined || st.isSymbolicLink() || !st.isFile()) return;
-  fs.unlinkSync(sentinelPath);
+  if (fs.lstatSync(sentinelPath, { throwIfNoEntry: false })?.isFile()) fs.unlinkSync(sentinelPath);
 }
 
-function writeSentinel(top: string, sentinelPath: string | undefined): boolean {
-  if (!sentinelPath) return false;
-  let realTop: string;
-  try {
-    realTop = fs.realpathSync(top);
-  } catch {
-    return false;
-  }
-  if (!sentinelSafeParent(realTop, sentinelPath)) return false;
-  const existing = fs.lstatSync(sentinelPath, { throwIfNoEntry: false });
-  if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
-    return false;
-  }
-  const dir = path.dirname(sentinelPath);
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const realDir = fs.realpathSync(dir);
-    const relDir = path.relative(realTop, realDir);
-    if (
-      relDir.startsWith("..") ||
-      path.isAbsolute(relDir) ||
-      !sentinelSafeParent(realTop, sentinelPath)
-    ) {
-      return false;
-    }
-    const fd = fs.openSync(
-      sentinelPath,
-      fs.constants.O_WRONLY |
-        fs.constants.O_CREAT |
-        fs.constants.O_NOFOLLOW |
-        fs.constants.O_NONBLOCK,
-      0o666,
-    );
+/**
+ * The refusal text when writing `sentinelPath` would land outside `top` (a link or linked
+ * folder a merge or fetch brought in), or null when the write stays inside the repository.
+ */
+function sentinelWriteEscape(top: string, sentinelPath: string): string | null {
+  const realTop = fs.realpathSync(top);
+  let existing = sentinelPath;
+  for (;;) {
     try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1) return false;
-      fs.ftruncateSync(fd, 0);
-    } finally {
-      fs.closeSync(fd);
+      const real = fs.realpathSync(existing);
+      const rel = path.relative(realTop, real);
+      return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
+        ? `${sentinelPath} resolves outside the repository`
+        : null;
+    } catch {
+      if (fs.lstatSync(existing, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        return `${sentinelPath} resolves through a link that does not lead to a file`;
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) return `${sentinelPath} resolves outside the repository`;
+      existing = parent;
     }
-    return true;
-  } catch {
-    return false;
   }
+}
+
+/** The error text of a failed write, or null once the marker file exists. */
+function writeSentinel(top: string, sentinelPath: string): string | null {
+  try {
+    if (fs.lstatSync(sentinelPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      return `${sentinelPath} is a symbolic link`;
+    }
+    const escape = sentinelWriteEscape(top, sentinelPath);
+    if (escape !== null) return escape;
+    fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
+    fs.writeFileSync(sentinelPath, "");
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** Writes the marker when one is wanted; logs one line naming the path and the error on a failed write. */
+function recordSentinel(
+  ctx: RunContext,
+  top: string,
+  sentinelPath: string | undefined,
+): { wrote: boolean; error: string | null } {
+  if (!sentinelPath) return { wrote: false, error: null };
+  const error = writeSentinel(top, sentinelPath);
+  if (error !== null) ctx.log(`could not write the --sentinel file ${sentinelPath}: ${error}`);
+  return { wrote: error === null, error };
 }
 
 function reconcileFeature(
   ctx: RunContext,
   top: string,
   branch: string,
-  observed: { remoteHead: string | null },
+  observed: { remoteHead: string | null; sentinelRecorded: boolean },
   sentinel: string | undefined,
   sentinelPath: string | undefined,
 ): number {
@@ -2645,13 +2651,16 @@ function reconcileFeature(
   ) {
     throw new CommandError(EXIT.USAGE, `--head ${headFlag} does not name a commit`);
   }
-  clearSentinel(top, sentinelPath);
+  clearSentinel(sentinelPath);
   const checkEligible = (candidate: string) => {
     try {
       assertShipEligible(top, candidate);
     } catch (err) {
       if (err instanceof CommandError && err.code === EXIT_SHIP_INELIGIBLE) {
-        writeSentinel(top, sentinelPath);
+        const written = recordSentinel(ctx, top, sentinelPath);
+        if (written.error !== null) {
+          ctx.emit({ branch, sentinel: null, sentinelError: written.error });
+        }
       }
       throw err;
     }
@@ -2713,14 +2722,16 @@ function reconcileFeature(
     if (m.code !== EXIT.OK) {
       const resolvedTarget =
         git(top, ["rev-parse", "--verify", "--quiet", `${target}^{commit}`]) ?? target;
-      const wroteSentinel = writeSentinel(top, sentinelPath);
+      const sentinelWrite = recordSentinel(ctx, top, sentinelPath);
+      observed.sentinelRecorded = true;
       ctx.emit({
         branch,
         head: after,
         remoteHead: observed.remoteHead,
         ...m,
         target: resolvedTarget,
-        sentinel: wroteSentinel ? sentinel! : null,
+        sentinel: sentinelWrite.wrote ? sentinel! : null,
+        ...(sentinelWrite.error === null ? {} : { sentinelError: sentinelWrite.error }),
       });
     }
     return m.code;
@@ -2871,11 +2882,21 @@ function syncVerb(ctx: RunContext): number {
     ctx.log(`git fetch ${REMOTE} ${DEV} failed: ${fetch.stderr}`);
     return EXIT_FETCH_FAILED;
   }
-  const observed = { remoteHead: null as string | null };
+  const observed = { remoteHead: null as string | null, sentinelRecorded: false };
   if (reconcile) {
     const code = reconcileFeature(ctx, top, branch, observed, sentinel, sentinelPath);
     if (code !== EXIT.OK) {
-      if (code === EXIT_REFUSED) writeSentinel(top, sentinelPath);
+      if (code === EXIT_REFUSED && !observed.sentinelRecorded) {
+        const written = recordSentinel(ctx, top, sentinelPath);
+        if (written.error !== null) {
+          ctx.emit({
+            branch,
+            remoteHead: observed.remoteHead,
+            sentinel: null,
+            sentinelError: written.error,
+          });
+        }
+      }
       return code;
     }
   }
@@ -2933,7 +2954,7 @@ function syncVerb(ctx: RunContext): number {
     return m.code;
   }
   if (merge) {
-    clearSentinel(top, sentinelPath);
+    clearSentinel(sentinelPath);
     const fid = str(ctx.flags.fid) || branch.replace(/^feat\//, "");
     const m = mergeDev(
       top,
@@ -2949,7 +2970,8 @@ function syncVerb(ctx: RunContext): number {
       },
       ctx.log,
     );
-    const wroteSentinel = m.code !== EXIT.OK && writeSentinel(top, sentinelPath);
+    const sentinelWrite =
+      m.code !== EXIT.OK ? recordSentinel(ctx, top, sentinelPath) : { wrote: false, error: null };
     const newHead = git(top, ["rev-parse", "HEAD"]) ?? head;
     ctx.emit({
       ...out,
@@ -2963,7 +2985,8 @@ function syncVerb(ctx: RunContext): number {
       carried: m.carried,
       pending: m.pending,
       aborted: m.aborted,
-      sentinel: wroteSentinel ? sentinel! : null,
+      sentinel: sentinelWrite.wrote ? sentinel! : null,
+      ...(sentinelWrite.error === null ? {} : { sentinelError: sentinelWrite.error }),
     });
     const statusFile = str(ctx.flags.file);
     if (m.merged && statusFile !== undefined)
@@ -3827,6 +3850,8 @@ export const branchesCommand: CommandSpec = {
         aborted: "--merge: a refused merge was aborted",
         sentinel:
           "--merge / --reconcile-feature: the sentinel written on pending, refused, or failed-generate outcomes (null otherwise)",
+        sentinelError:
+          "--merge / --reconcile-feature: the error text when the sentinel write failed (absent otherwise)",
       },
       exitCodes: {
         [EXIT_DIFF_FAILED]:

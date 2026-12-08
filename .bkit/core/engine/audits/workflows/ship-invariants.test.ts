@@ -1202,9 +1202,7 @@ describe("ship conflict sentinel coverage", () => {
     expect(bash).toMatch(/(?:\btouch\b|>)\s*"\$\(dirname "\{STATUS\}"\)\/\.rebase-failed"/);
   });
 
-  it("bkit-ship-conflict-resolve Step 11 refuses to follow a symlink at .rebase-failed outside the repository", async () => {
-    const { spawnSync } = await import("node:child_process");
-    const os = await import("node:os");
+  it("bkit-ship-conflict-resolve Step 11 writes the marker with one mkdir -p and touch line", () => {
     const resolver = fs.readFileSync(
       path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-conflict-resolve.md"),
       "utf-8",
@@ -1214,87 +1212,14 @@ describe("ship conflict sentinel coverage", () => {
       /^11\. \*\*If\*\* `Verdict` = `FAIL`:/,
       /^\*\*Output format:\*\*/,
     );
-    const rawBlocks = [...step11.matchAll(/^([ \t]*)```bash\n([\s\S]*?)^[ \t]*```/gm)].map((m) =>
-      m[2]!.replace(new RegExp(`^ {0,${m[1]!.length}}`, "gm"), ""),
-    );
-    expect(rawBlocks.length).toBeGreaterThan(0);
-    const template = rawBlocks.join("\n");
-
-    const repoDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-step11-repo-")));
-    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-step11-out-")));
-    try {
-      expect(spawnSync("git", ["init", "-q", "-b", "feat/1-x"], { cwd: repoDir }).status).toBe(0);
-      const binDir = path.join(repoDir, "node_modules/.bin");
-      fs.mkdirSync(binDir, { recursive: true });
-      const bkitBin = path.join(binDir, "bkit");
-      const tsxBin = path.join(REPO_ROOT, "node_modules/.bin/tsx");
-      const cliEntry = path.join(REPO_ROOT, ".bkit/core/engine/cli.ts");
-      fs.writeFileSync(bkitBin, `#!/bin/sh\nexec "${tsxBin}" "${cliEntry}" "$@"\n`, {
-        mode: 0o755,
-      });
-
-      const execStep11 = (statusPath: string) => {
-        const script = template.replaceAll("{STATUS}", statusPath).replaceAll("{BKIT}", bkitBin);
-        return spawnSync("sh", ["-c", script], {
-          cwd: repoDir,
-          encoding: "utf-8",
-          env: {
-            ...process.env,
-            BKIT: bkitBin,
-            PATH: [binDir, process.env.PATH].filter(Boolean).join(path.delimiter),
-          },
-        });
-      };
-
-      // (a) Valid in-repo {STATUS} creates .rebase-failed inside repoDir.
-      const validStatus = "docs/plans/202612/logs/1-x/status.jsonl";
-      const validSentinel = path.join(repoDir, "docs/plans/202612/logs/1-x/.rebase-failed");
-      const okRes = execStep11(validStatus);
-      expect(okRes.status, okRes.stderr).toBe(0);
-      expect(fs.lstatSync(validSentinel).isFile()).toBe(true);
-      fs.rmSync(path.join(repoDir, "docs"), { recursive: true, force: true });
-
-      // (b) Dangling or live symlink at .rebase-failed pointing outside repoDir must not touch target.
-      const externalMissing = path.join(outsideDir, "dangling-target");
-      const logDir = path.join(repoDir, "docs/plans/202612/logs/1-x");
-      fs.mkdirSync(logDir, { recursive: true });
-      fs.symlinkSync(externalMissing, path.join(logDir, ".rebase-failed"));
-      execStep11(validStatus);
-      expect(fs.existsSync(externalMissing)).toBe(false);
-      expect(fs.lstatSync(path.join(logDir, ".rebase-failed")).isSymbolicLink()).toBe(true);
-
-      const externalExisting = path.join(outsideDir, "existing-target");
-      fs.writeFileSync(externalExisting, "keep\n");
-      const fixedSec = 1_700_000_000;
-      fs.utimesSync(externalExisting, fixedSec, fixedSec);
-      fs.unlinkSync(path.join(logDir, ".rebase-failed"));
-      fs.symlinkSync(externalExisting, path.join(logDir, ".rebase-failed"));
-      execStep11(validStatus);
-      expect(fs.readFileSync(externalExisting, "utf-8")).toBe("keep\n");
-      expect(Math.trunc(fs.statSync(externalExisting).mtimeMs / 1000)).toBe(fixedSec);
-      fs.rmSync(path.join(repoDir, "docs"), { recursive: true, force: true });
-
-      // (c) Symlinked ancestor directory under repoDir pointing outside repoDir must not write outside.
-      const externalAncestor = path.join(outsideDir, "ancestor-dir");
-      fs.mkdirSync(externalAncestor, { recursive: true });
-      fs.mkdirSync(path.join(repoDir, "docs/plans/202612"), { recursive: true });
-      fs.symlinkSync(externalAncestor, path.join(repoDir, "docs/plans/202612/logs"));
-      execStep11(validStatus);
-      expect(fs.existsSync(path.join(externalAncestor, "1-x/.rebase-failed"))).toBe(false);
-      expect(fs.existsSync(path.join(externalAncestor, "1-x"))).toBe(false);
-      fs.rmSync(path.join(repoDir, "docs"), { recursive: true, force: true });
-
-      // (d) Out-of-repo {STATUS} (absolute and relative ..) must not create .rebase-failed outside.
-      const absEscape = path.join(outsideDir, "abs-escape/status.jsonl");
-      execStep11(absEscape);
-      expect(fs.existsSync(path.join(outsideDir, "abs-escape/.rebase-failed"))).toBe(false);
-
-      const relEscape = path.relative(repoDir, path.join(outsideDir, "rel-escape/status.jsonl"));
-      execStep11(relEscape);
-      expect(fs.existsSync(path.join(outsideDir, "rel-escape/.rebase-failed"))).toBe(false);
-    } finally {
-      fs.rmSync(repoDir, { recursive: true, force: true });
-      fs.rmSync(outsideDir, { recursive: true, force: true });
-    }
+    expect(step11).toContain("Write the `.rebase-failed` sentinel file:");
+    const lines = fences(step11)
+      .join("\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    expect(lines).toEqual([
+      'mkdir -p "$(dirname "{STATUS}")" && touch "$(dirname "{STATUS}")/.rebase-failed"',
+    ]);
   });
 });

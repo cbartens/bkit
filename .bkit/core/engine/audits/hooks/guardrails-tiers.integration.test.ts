@@ -628,9 +628,6 @@ const MOVED_INTO_MAIN = [
   "cd {main}; git reset --hard",
   "pushd {main} && git restore .",
   "(cd {main} && git reset --hard)",
-  "export GIT_DIR={main}/.git; git reset --hard",
-  "export GIT_WORK_TREE={main}; git reset --hard",
-  "GIT_DIR={main}/.git; export GIT_DIR; git reset --hard",
   "GIT_DIR={main}/.git git reset --hard",
   "GIT_WORK_TREE={main} git reset --hard",
 ];
@@ -765,25 +762,6 @@ it("lost work › cd - and popd go back to a folder the command moved from", () 
     "pushd {main}; pushd /tmp; popd; git reset --hard",
     "true && cd /tmp; cd -; git reset --hard",
   ].map(fill)) {
-    expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
-      command,
-      verdict: { tier: "deny", table: "hard" },
-    });
-  }
-});
-
-it("lost work › a TMPDIR the command sets decides where mktemp makes its folder", () => {
-  modify(repo);
-  expect(RUNS).toContain(
-    tierAt(worktree, `export TMPDIR=${base}; cd "$(mktemp -d)" && git init -q && git reset --hard`),
-  );
-  for (const command of [
-    `export TMPDIR=${repo}/tmp; cd "$(mktemp -d)" && git reset --hard`,
-    `TMPDIR=${repo}/tmp; cd "$(mktemp -d)" && git reset --hard`,
-    `cd "$(TMPDIR=${repo}/tmp mktemp -d)" && git reset --hard`,
-    `T=$(TMPDIR=${repo}/tmp mktemp -d); cd "$T" && git reset --hard`,
-    'export TMPDIR="$X"; cd "$(mktemp -d)" && git reset --hard',
-  ]) {
     expect({ command, verdict: verdictAt(worktree, command) }).toMatchObject({
       command,
       verdict: { tier: "deny", table: "hard" },
@@ -1176,4 +1154,31 @@ it("context › a worktree named for a Linear, Jira or issue-less FID with a liv
       guardFid: fid,
     });
   }
+});
+
+it("lost work › an exported GIT_DIR is not followed: reset --hard is judged by the clean folder it starts in", () => {
+  modify(repo);
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  for (const command of [
+    "export GIT_DIR={main}/.git; git reset --hard",
+    "export GIT_WORK_TREE={main}; git reset --hard",
+    "GIT_DIR={main}/.git; export GIT_DIR; git reset --hard",
+    "GIT_DIR={main}/.git; git reset --hard",
+    "GIT_WORK_TREE={main}; git reset --hard",
+  ].map(fill)) {
+    expect({ command, tier: tierAt(worktree, command) }).toMatchObject({
+      command,
+      tier: expect.not.stringMatching(/^deny$/),
+    });
+    expect(RUNS).toContain(tierAt(worktree, command));
+  }
+  // the kept forms: a GIT_DIR on the git command's own prefix and a cd still follow
+  expect(verdictAt(worktree, fill("GIT_DIR={main}/.git git reset --hard"))).toMatchObject({
+    tier: "deny",
+    table: "hard",
+  });
+  expect(verdictAt(worktree, fill("cd {main} && git reset --hard"))).toMatchObject({
+    tier: "deny",
+    table: "hard",
+  });
 });

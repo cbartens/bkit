@@ -118,7 +118,7 @@ bkit's guards exist to stop accidents: an agent or a person doing the ordinary w
 | `rm -rf .claude/hooks` or `truncate -s 0 docs/decisions.jsonl` from the repo root | Still denied as a write to a live hook file or a ledger (kept). |
 | `export GIT_DIR=<repo>/.git; git reset --hard` | No longer followed: the step is judged by the folder the command starts in. |
 | A run started before 1 December 2026 carries a `changedTests` record | The record counts as unapproved: the run stops with exit 11 and plans a takeover task. |
-| A marker path for `.rebase-failed` resolves outside the repo, through a linked folder or a leaf link included | Still refused with usage exit 2: the check compares the real path of the nearest existing ancestor, with a leaf link followed. Inside the repo it is a plain `mkdir -p` and write. |
+| A marker path for `.rebase-failed` resolves outside the repo, through a linked folder or a leaf link included | Still refused with usage exit 2: the check compares the real path of the nearest existing ancestor. A leaf link at the marker path is refused whatever it points at (`sentinelError`, no marker written). Inside the repo, a linked folder in the path is a plain `mkdir -p` and write. |
 | A file sits where a folder of the `.rebase-failed` marker path should be, or the leaf is not a regular file | Still refused with usage exit 2 (kept accident guard). |
 | A gate capture file is shorter than its manifest says | Still read as `unknown`. |
 | The shell sets a key to an empty string that `.bkit/.env` also sets | The file value applies, as `loadBkitEnv` does today for an empty shell value. |
@@ -171,6 +171,22 @@ bkit's guards exist to stop accidents: an agent or a person doing the ordinary w
 | `bkit status invocation` issues an invocation for a `status.jsonl` that is a link to a file inside the checkout, and the invocation resolves | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 8 |
 | `bkit status invocation` still accepts a status file named through a linked alias of the checkout | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 8 |
 | A generated gate log or prior diagnostic output that carries the executable bit, with unchanged bytes, is read as recorded | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 9 |
+| Take over a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task from TASK 5 | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 11 |
+| A legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task, recorded red on the sweep task until TASK 5's code exists | Unit | `.bkit/core/engine/commands/workflow/tests.test.ts` | 10 |
+| Take over lost work › an exported GIT_DIR is not followed: reset --hard is judged by the clean folder it starts in from TASK 7 | Integration | `.bkit/core/engine/audits/hooks/guardrails-tiers.integration.test.ts` | 12 |
+| Take over reads a complete gate capture as recorded with no hash or resolved-path re-check, and a capture file shorter than its manifest as unknown from TASK 9 | Integration | `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` | 13 |
+| loadBkitEnv ignores a .bkit/.env that git tracks and says so | Unit | `.bkit/core/engine/commands/launch.test.ts` | 14 |
+| launchApp does not spawn the BKIT_CURSOR_BIN that a git-tracked .bkit/.env names | Unit | `.bkit/core/engine/commands/launch.test.ts` | 14 |
+| --reconcile-feature does not write --sentinel through a leaf link to a file outside the repository that the pending merge checked out | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 15 |
+| --merge does not write --sentinel through a leaf link to a file outside the repository that the merge target checked out | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 15 |
+| sync --reconcile-feature reports a failed --sentinel write as sentinelError when unrelated uncommitted work refuses reconciliation | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 16 |
+| sync --reconcile-feature reports a failed --sentinel write as sentinelError when the feature carries unpublished dev work | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 16 |
+| secret tier › a command substitution inside a ${VAR:-...} default is still a secret read | Unit | `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts` | 17 |
+| a force push inside a ${X:-$(...)} default is refused on every host | Integration | `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` | 17 |
+| loadBkitEnv ignores a .bkit/.env that git tracks through a committed .bkit folder link | Integration | `.bkit/core/engine/commands/launch.integration.test.ts` | 18 |
+| loadBkitEnv ignores a .bkit/.env that git tracks under another letter case | Integration | `.bkit/core/engine/commands/launch.integration.test.ts` | 18 |
+| --merge does not empty an ignored in-repository file through a leaf link the merge target checked out at --sentinel | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 19 |
+| --reconcile-feature does not empty an ignored in-repository file through a leaf link the pending merge checked out at --sentinel | Unit | `.bkit/core/engine/commands/workflow/branches.test.ts` | 19 |
 
 The issue row "`bkit tests base` accepts `--out` and `--file` under a linked folder ..." stays word for word. Its `--file` half already holds today: `bkit tests base` reads `--file` and never checks it as a write target (`tests-base.ts:1077-1078`). Task 3's `tests base` test therefore covers `--out`, and the `--file` change (the status file of `bkit tests run`) has its own row and test.
 
@@ -216,18 +232,18 @@ No file, command, flag, exit code or setting is renamed, and no stored record ch
   - A) Cut the whole refusal, as the issue words it — fewer lines, but an orchestrator that records verify with `steps done` in a managed run goes unnoticed, while the same slip on the tests and code steps is refused.
   - B) Keep the half that stops the slip during a managed run (the `managedActiveWorkflowRows(...) !== null` test in the `build-plan-verify` branch of `steps done` in `.bkit/core/engine/commands/workflow/steps.ts`) and cut the `Loosened` half with `verifyRowLoosened` — about 4 lines stay, and the three build steps that must go through `steps finish` are refused alike.
   - Recommended: B) — it is an honest-mistake guard by the issue's own test, and it keeps the three refusals consistent.
-  - Default if unanswered: the plan assumes B. If the owner wanted A, about 4 lines stay that should have gone; Task 5 removes them on request.
+  - Answered (v6.3 manager, issue comment of 6 December 2026, 05:37): B, the recommendation. If A were wanted, about 4 lines stay that should have gone; Task 5 removes them on request.
 - **Q2 — When a step is given a plan path with a typo, is it still stopped?** The issue cuts `requireCanonicalPlanPath` in `bkit steps finish` whole. Its first lines refuse a `--plan` that does not exist or is not a file, which catches a typo. Without them a mistyped plan path reads as "no plan", and the tests step's and code steps' plan checks quietly check nothing. The rest of the function (resolved-path comparisons, "not inside the logs folder", "not a step artifact", "must match the run's plan") only defends against a crafted plan file. → The owner decides at Gate 1.
   - A) Cut the whole function — fewest lines; a typo in `--plan` goes through silently.
   - B) Keep a 6-line "does not exist / must be a file" check on `--plan` in `steps finish` and cut the resolved-path, logs-folder, artifact and run-plan comparisons with `canonicalPath` and `realpathNative`.
   - Recommended: B) — a mistyped path is the honest mistake the `Agents mean well` goal asks guards for.
-  - Default if unanswered: the plan assumes B. If the owner wanted A, Task 5 drops the 6 lines and its test's "does not exist" half.
+  - Answered (v6.3 manager, issue comment of 6 December 2026, 05:37): B, the recommendation. If A were wanted, Task 5 drops the 6 lines and its test's "does not exist" half.
 - **Q3 — When the handover marker for a failed rebase cannot be written, how does the run say so?** Today `writeSentinel` returns `false` and the command prints `sentinel: null` with no `.rebase-failed` file, which reads like "no marker needed" (#1077 review item R12). The marker is written only on paths that already exit non-zero (a refused or conflicted rebase or merge), so the run already takes its failure path; what is missing is the reason the handover file is absent. → The owner decides at Gate 1.
   - A) Keep each path's exit code, and add the reason to the output and the log: emit `sentinelError: "<path>: <error>"` next to `sentinel: null` and log one line naming the path and the error — no workflow routing changes, and the failure is visible in the step's output and log.
   - B) Exit with a new code when the marker write fails — the failure becomes a route, but `bkit-ship.md`, `bkit-build.md`, `bkit-plan.md`, `bkit-design.md`, `bkit-debug.md` and the conflict-resolve prompt all need a new route for a failure that already leads to their failure path.
   - Recommended: A) — the run already fails; the missing marker needs a reason on record, not a new route.
-  - Default if unanswered: the plan assumes A. If B is wanted, Task 4 grows by the routes in five workflows.
-- **Assumption — launcher:** the owner's decision ("`BKIT_*_BIN` works from `.bkit/.env` again and the silent dropping is fixed") means removing the whole filter, including `NODE_OPTIONS`, `DYLD_*`, `LD_*`, `BASH_ENV` and `ENV`. → If part of the filter must stay, it must print one line per ignored key, and Task 1 changes shape.
+  - Answered (v6.3 manager, issue comment of 6 December 2026, 05:37): A, the recommendation. If B is wanted, Task 4 grows by the routes in five workflows.
+- **Assumption — launcher:** the owner's decision ("`BKIT_*_BIN` works from `.bkit/.env` again and the silent dropping is fixed") means removing the whole filter, including `NODE_OPTIONS`, `DYLD_*`, `LD_*`, `BASH_ENV` and `ENV`. Confirmed by the owner (issue comment of 6 December 2026, 05:37): "Yes keep it simple up to user what is added in that env"; a non-empty shell value still wins (decision `1169-launcher-passes-every-bkit-env-key-shell-wins`). → If part of the filter must stay, it must print one line per ignored key, and Task 1 changes shape.
 - **Assumption — legacy records:** in this repository one finished run holds a `changedTests` record (#1042) and no open run does; other installs were not checked. A consumer with an open run started before 1 December 2026 gets exit 11 and a takeover task. Nothing in the takeover asks a person, and it carries the earlier failing result over even when that result was `vacuous` or `missing` (#1077 review item R11). → If a consumer has such an open run, its build stops once more than it would have.
 - **Assumption — wave 6 sizing:** the line counts and the keep list come from the #1012 audit. This plan re-read `verifyBoundCapture`, `readPriorDiagOutputs`, `recordDiagOutputReceipt`, `verifyProvenanceOutput`, `helperSnapshot` and the debug CI re-read in `steps.ts`. The issue's "artifact re-read in the `tests run` handler" was not found: the CI round handler in `tests.ts` only writes, and the only re-read is the 11-line `CI evidence artifact identity mismatch` block in `steps.ts`. → If a second re-read exists, Task 9's removed-string search finds it and Task 9 cuts it too.
 - **Assumption — #1052 link walk size:** the issue's "about 43 places" was not reproduced. Sized from the code: two pairs of near-copies (`publishTargetProblem` / `assertSafeWriteTarget`, `checkoutRelativeForContainment` / `checkoutRelativeForOutContainment`), each with an in-checkout linked-ancestor walk of about 20 lines. → If more callers depend on the walk, the `rg` in Task 3's `DONE WHEN` finds them.
@@ -236,7 +252,7 @@ No file, command, flag, exit code or setting is renamed, and no stored record ch
 - **Assumption — wave 5 line mapping:** which lines of each squash commit belong to which challenge task was matched from each task's `DONE WHEN` text, not from a per-task diff. Each cut is found by symbol name. → A line that belongs to a kept task could be cut; the kept checks' tests catch that.
 - **Assumption — `loosened` row field stays:** `steps finish` keeps writing `loosened` on the verify row. It is a recorded fact, not a check, and `bkit-build.md` reads the verify output's `fields.Loosened`. Only its reader `verifyRowLoosened` goes. → If the field stopped being written, `bkit-build.md`'s read of `fields.Loosened` would go empty and the build would lose the record of a loosened verify.
 - **Assumption — Success Criteria cap:** the issue has six criteria and the plan template allows five, so the issue's fifth and sixth criteria are joined word for word into the fifth bullet. → If the join were read as one criterion, the `CHANGELOG.md` and docs half could pass unchecked; Gate 3's `Docs updated` box checks it separately.
-- **Assumption — word ceiling record:** Tasks 4 and 8 shrink `.bkit/core/prompts/*.md` and `.bkit/core/workflows/*.md`, so `scripts/gate/bkit-text-ceiling.mjs check` fails below the ceiling until `scripts/gate/bkit-text-ceiling.json` is lowered. `pnpm bkit:text:ceiling lower` counts only staged text, and a build code step does not run `git add`, so the code step writes the record by `Edit`: each changed folder's `ceiling` becomes the on-disk total that `pnpm bkit:text:ceiling check` names in its "is below the ceiling" line, and `reason` stays as it is. That is the record `lower` writes once the same edits are staged. → If a hand-written record is not acceptable, the build orchestrator must stage the text edits and run `pnpm bkit:text:ceiling lower` before each group gate, which no build workflow step does today.
+- **Assumption — word ceiling record:** Tasks 4 and 8 shrink `.bkit/core/prompts/*.md` and `.bkit/core/workflows/*.md`, so `scripts/gate/bkit-text-ceiling.mjs check` fails below the ceiling until `scripts/gate/bkit-text-ceiling.json` is lowered. `pnpm bkit:text:ceiling lower` counts only staged text, and a build code step does not run `git add`, so the code step writes the record by `Edit`: each changed folder's `ceiling` becomes the on-disk total that `pnpm bkit:text:ceiling check` names in its "is below the ceiling" line, and `reason` stays as it is. That is the record `lower` writes once the same edits are staged. The v6.3 manager accepted this for lowering only (issue comment of 6 December 2026, 05:37). → If a hand-written record is not acceptable, the build orchestrator must stage the text edits and run `pnpm bkit:text:ceiling lower` before each group gate, which no build workflow step does today.
 - **Assumption — review rounds:** the `Threat model` project rule (`d437ec4c5`) rates these cuts `LOW` in this build's challenge, and the build waits for #1177 to land. Not proven yet: no review has run with the rule. → If review rounds still file the cuts as `HIGH` or `MEDIUM`, that belongs on #883, and the manager's watch rule on #260 applies.
 
 ### 👤 ✅ Human Confirmation
@@ -608,7 +624,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Pass every `.bkit/.env` key to the launched program and resolve `BKIT_*_BIN` from the merged environment (wave 1, #1120 tasks 4, 6, 7)
+- [x] **TASK 1:** Pass every `.bkit/.env` key to the launched program and resolve `BKIT_*_BIN` from the merged environment (wave 1, #1120 tasks 4, 6, 7)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit)
   - **READ:** `docs/security.md`: line 152, the launcher paragraph
@@ -632,7 +648,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Read linked tips-check configs like regular files, list every plugin folder, and drop the right-to-left scrub (wave 1, #1123 tasks 11 part, 12, 13 part, 15)
+- [x] **TASK 2:** Read linked tips-check configs like regular files, list every plugin folder, and drop the right-to-left scrub (wave 1, #1123 tasks 11 part, 12, 13 part, 15)
   - **READ:** `docs/architecture.md`: checks placement
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit)
   - **READ:** `docs/security.md`: untrusted repository text in tips
@@ -656,7 +672,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** One write-target check for `bkit tests run` and `bkit tests base` with no linked-ancestor walk, and report readers without resolved-path comparisons (wave 1, #1052 tasks 6, 11, 13, 15, 16, 17)
+- [x] **TASK 3:** One write-target check for `bkit tests run` and `bkit tests base` with no linked-ancestor walk, and report readers without resolved-path comparisons (wave 1, #1052 tasks 6, 11, 13, 15, 16, 17)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit, Integration)
   - **READ:** `docs/security.md`: § shell guard, "Accidents, not deliberate bypass"
@@ -684,7 +700,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Write the `.rebase-failed` marker with a plain inside-the-repository write and report a failed write (wave 2, #1104 tasks 7 to 10)
+- [x] **TASK 4:** Write the `.rebase-failed` marker with a plain inside-the-repository write and report a failed write (wave 2, #1104 tasks 7 to 10)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit)
   - **READ:** `docs/security.md`: private outbox and gitignored paths
@@ -716,7 +732,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Treat legacy `changedTests` records as unapproved and cut the forged-row checks of `steps finish`, `steps done` and `tests red` (wave 3, #1062 tasks 2, 6, 7, 9, #1002 tasks 15, 16, 19 to 23, #914 tasks 14, 16, 17)
+- [x] **TASK 5:** Treat legacy `changedTests` records as unapproved and cut the forged-row checks of `steps finish`, `steps done` and `tests red` (wave 3, #1062 tasks 2, 6, 7, 9, #1002 tasks 15, 16, 19 to 23, #914 tasks 14, 16, 17)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: line 514 and § Tiers this project has (Unit, Integration)
   - **READ:** `docs/security.md`: § threat model for local records
@@ -759,7 +775,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Read short wrapper forms and `$'...'` as one word only: cut long wrapper options, `env` split-string variants, `eval --`, nested `${...}` scans and ANSI-C decoding (wave 4, #1006 tasks 19, 20, 22, 23)
+- [x] **TASK 6:** Read short wrapper forms and `$'...'` as one word only: cut long wrapper options, `env` split-string variants, `eval --`, nested `${...}` scans and ANSI-C decoding (wave 4, #1006 tasks 19, 20, 22, 23)
   - **READ:** `docs/architecture.md`: hooks placement and host renders
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit, Integration)
   - **READ:** `docs/security.md`: line 276, "Accidents, not deliberate bypass"
@@ -785,7 +801,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Stop following an exported `GIT_DIR` or `GIT_WORK_TREE` and a command-set `TMPDIR`, and stop counting `shred` as a delete (wave 4, three parts of `d790a31e5`)
+- [x] **TASK 7:** Stop following an exported `GIT_DIR` or `GIT_WORK_TREE` and a command-set `TMPDIR`, and stop counting `shred` as a delete (wave 4, three parts of `d790a31e5`)
   - **READ:** `docs/architecture.md`: hooks placement and host renders
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit, Integration)
   - **READ:** `docs/security.md`: line 276
@@ -810,7 +826,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Accept a linked status file, accept MCP CI facts without repository names and URLs, and delete two dead tests (wave 5, #860 task 31, #842 task 10 part, #916 task 13, #787 task 27)
+- [x] **TASK 8:** Accept a linked status file, accept MCP CI facts without repository names and URLs, and delete two dead tests (wave 5, #860 task 31, #842 task 10 part, #916 task 13, #787 task 27)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: § Tiers this project has (Unit)
   - **READ:** `docs/security.md`: outside-party guards that stay (the `gh` path fork check, #830)
@@ -838,7 +854,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Read the sealed local gate capture by shape and size only (wave 6, #1012 finding A1)
+- [x] **TASK 9:** Read the sealed local gate capture by shape and size only (wave 6, #1012 finding A1)
   - **READ:** `docs/architecture.md`: engine command placement
   - **READ:** `docs/testing.md`: line 68, the diagnose paragraph and § Tiers this project has (Integration)
   - **READ:** `docs/security.md`: line 276 (an agent editing `<git-common>/bkit-outbox/` is out of scope)
@@ -870,7 +886,7 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Re-render the installed copies and sweep the whole change
+- [x] **TASK 10:** Re-render the installed copies and sweep the whole change
   - **READ:** `docs/architecture.md`: installed copies and host renders
   - **READ:** `docs/testing.md`: § local gate commands
   - **READ:** `docs/security.md`: the launcher and shell-guard paragraphs as edited by Tasks 1 and 7
@@ -891,11 +907,132 @@ Two groups of five tasks, in build order: engine cuts first (waves 1 to 3 and #9
   - **UPDATE:** `CHANGELOG.md`: one pass so the `[Unreleased]` lines read as current state, with no line describing a removed check as present
   - **DEPENDS ON:** 1, 2, 3, 4, 5, 6, 7, 8, 9
   - **DONE WHEN:** `pnpm build` and the upgrade leave `git status` showing only rendered copies, `dist/` and `docs/capabilities.md`; `rg -n 'BLOCKED_DOTENV|decodeAnsiCQuote|envSplitScript|tmpdirValue|sentinelSafeParent|manifestMatchesReceipt|changedTestItemMatches' .claude .cursor .opencode .codex .agents .bkit dist` prints nothing; `pnpm tsx .bkit/core/engine/cli.ts check` reports no drift; `pnpm bkit:text:ceiling check` exits 0; `pnpm bkit:graph:check` passes where graphify is installed; `pnpm bkit:gate:static` passes
-  - **TEST FIRST:** n/a — a re-render of installed copies and a docs sweep, with no behaviour change of its own
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task` fails until TASK 5's code exists: build-plan-tasks in group 1 changed the recorded planned test from TASK 5 at blob 66ae2783af20f4c1e24612a6d84f068dc1474174
 
 <!-- bkit:task 10 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Planned tests the build took over
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Take over `a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task` from TASK 5
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/tests.test.ts` `a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests.test.ts` `a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task` fails until TASK 5's code exists: build-plan-tasks in group 1 changed the recorded planned test from TASK 5 at blob 66ae2783af20f4c1e24612a6d84f068dc1474174
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Planned tests the build took over
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Take over `lost work › an exported GIT_DIR is not followed: reset --hard is judged by the clean folder it starts in` from TASK 7
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** `.bkit/core/engine/audits/hooks/guardrails-tiers.integration.test.ts` `lost work › an exported GIT_DIR is not followed: reset --hard is judged by the clean folder it starts in` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-tiers.integration.test.ts` `lost work › an exported GIT_DIR is not followed: reset --hard is judged by the clean folder it starts in` fails until TASK 10's code exists: build-plan-tasks in group 2 changed the recorded planned test from TASK 7 at blob 25b2cbb3c0a4104cad6403417bd6d6040da77254
+
+<!-- bkit:task 12 end -->
+
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Planned tests the build took over
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Take over `reads a complete gate capture as recorded with no hash or resolved-path re-check, and a capture file shorter than its manifest as unknown` from TASK 9
+  - **DEPENDS ON:** 11
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `reads a complete gate capture as recorded with no hash or resolved-path re-check, and a capture file shorter than its manifest as unknown` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.integration.test.ts` `reads a complete gate capture as recorded with no hash or resolved-path re-check, and a capture file shorter than its manifest as unknown` fails until TASK 11's code exists: build-plan-tasks in group 3 changed the recorded planned test from TASK 9 at blob 057211452f585a5d9b6c44dc9376f36e1fecb40a
+
+<!-- bkit:task 13 end -->
+
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 1 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** A repository or fork branch that force-adds `.bkit/.env` with `BKIT_CURSOR_BIN=./payload`, `BASH_ENV=./payload.sh` or `HTTPS_PROXY` plus `NODE_EXTRA_CA_CERTS` runs its own program, or reads the editor's traffic, when a developer runs `bkit cursor`, `bkit opencode` or `bkit antigravity` in that checkout
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/launch.ts:35` · **Round:** 1
+  - **DONE WHEN:** `loadBkitEnv` (called from `launchApp` at `launch.ts:122`, which now resolves `BKIT_*_BIN` from the merged env at `:124`) passes no key from a `.bkit/.env` that git tracks: it prints one line naming the file, and the launch falls back to the shell env and the default binary. The user's own untracked file still passes every key, and a non-empty shell value still wins, so decision `1169-launcher-passes-every-bkit-env-key-shell-wins` holds for the case it describes. That decision and the plan's Security checklist rest on ".bkit/.env is gitignored and the user's own file", but `.gitignore:105` does not stop `git add -f`, so the file a clone or a checked-out PR brings is not the user's own. The launcher reads the file directly, so the `direnv allow` trust step that `docs/security.md:150` relies on ("loaded through direnv") never runs. The deleted describe "launchApp and loadBkitEnv — .bkit/.env untrusted-repo hardening" covered exactly this outside party. `docs/security.md:152` names the tracked-file refusal.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/launch.test.ts` `loadBkitEnv ignores a .bkit/.env that git tracks and says so` fails on the force-added file's `BKIT_CURSOR_BIN` and `BASH_ENV` being merged into the returned env
+    - `.bkit/core/engine/commands/launch.test.ts` `launchApp does not spawn the BKIT_CURSOR_BIN that a git-tracked .bkit/.env names` fails on `spawn` receiving the path the tracked file plants
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** A collaborator pushes a symlink at `docs/plans/{YYYYMM}/logs/{FID}/.rebase-failed` that points at a file outside the repository; ship's `branches sync --reconcile-feature` (or `--merge`) checks `--sentinel` before the merge, the pending merge checks the link out, and `writeSentinel`'s `writeFileSync(sentinelPath, "")` follows it and empties the outside file
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:2559` · **Round:** 1
+  - **DONE WHEN:** the marker write re-applies the kept "resolves outside the repository, a leaf link included" refusal at write time (for example `recordSentinel` re-runs `resolveSentinelPath`'s nearest-existing-ancestor real-path check on the post-merge tree and reports a refusal as `sentinelError` with `sentinel: null`), so a link or linked folder a merge or fetch brings in can never move the write outside the repository; in-repository linked folders and leaf links that resolve inside the repository are still written (plan lines 89 and 121); a file outside the repository keeps its bytes on both the `--reconcile-feature` and the `--merge` paths, and the exit code of each path is unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `--reconcile-feature does not write --sentinel through a leaf link to a file outside the repository that the pending merge checked out` fails on the outside victim file reading "" instead of "precious content\n" after the run exits 24 (fixture: `published()`, a conflicting `src.txt` edit on both sides, and the remote feature commit adding `FEATURE_SENTINEL` as a symlink to a file in a `tmp()` folder)
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `--merge does not write --sentinel through a leaf link to a file outside the repository that the merge target checked out` fails on the outside victim file reading "" instead of its original bytes after the pending merge of `origin/dev`, which carries the symlink at the `--sentinel` path
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Ship's `branches sync --reconcile-feature` is refused (uncommitted unrelated work → exit 3 at `branches.ts:2644`, or a ship-ineligible head thrown from `checkEligible`) while the `.rebase-failed` folder is read-only; the command prints no JSON at all, so the `sentinelError` that Q3 A promises never reaches the run, and a feature merge refused inside reconciliation (`mergeDev` returning `EXIT_REFUSED`) writes and logs the failed marker twice
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:2854` · **Round:** 1
+  - **DONE WHEN:** every `--reconcile-feature` and `--merge` outcome that tries the marker and fails to write it emits `sentinelError` (with `sentinel: null`) in its JSON output and logs exactly one "could not write the --sentinel file" line, as plan line 705 requires of each `writeSentinel` caller: the `EXIT_REFUSED` return in `syncVerb` emits the result of its `recordSentinel` call, the `checkEligible` catch at `branches.ts:2629` emits it before rethrowing, and `syncVerb` skips its second `recordSentinel` when the `merge` closure inside `reconcileFeature` already recorded and emitted one; every exit code is unchanged
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `sync --reconcile-feature reports a failed --sentinel write as sentinelError when unrelated uncommitted work refuses reconciliation` fails on the exit-3 run printing no JSON, so `json?.sentinelError` is undefined (fixture: a modified tracked file, no `--file`, `--sentinel` under a `chmod 0o555` folder, skipped when run as root like `whenNonRoot`)
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `sync --reconcile-feature reports a failed --sentinel write as sentinelError when the feature carries unpublished dev work` fails on the ship-ineligible refusal (exit 3, thrown from `checkEligible`) printing no JSON, so `json?.sentinelError` is undefined (fixture: a local `dev` commit not on `origin/dev` merged into the feature, `--sentinel` under a `chmod 0o555` folder, skipped as root)
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** An injected instruction, or an honest agent's default-value habit, runs `echo "${X:-$(git push --force origin main)}"` or `TOKEN="${GH_TOKEN:-$(cat .bkit/.env)}"` and the shell guard on every host allows it, because the lexer now closes `${` at the first `}` and never passes the inner `$(...)` or backtick body to `subshell`
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/hooks/shell-lex.js:175` · **Round:** 1
+  - **DONE WHEN:** the `${VAR:-$(cmd)}` / `${VAR:=$(cmd)}` default idiom is a habit form the guard reads. The lexer in `.bkit/core/hooks/shell-lex.js` counts brace depth inside `${...}` and passes each `$(...)` and backtick body it holds to `subshell`. Loading `shell-lex.js`, `guardrails-cmd.js`, `guardrails-deny.js` and `guardrails-tiers.js` the way `guardrails-tiers.test.ts` `loadParts` does, `classifyShell` gives `deny/force-push` for `echo "${X:-$(git push --force origin main)}"`, and `refuse-once/secret-read` for `TOKEN="${GH_TOKEN:-$(cat .bkit/.env)}"`, `: "${OUT:=$(cat .env)}"` and ``BASE="${BASE:-`cat .env`}"``, as at base `def5dc777`. No ANSI-C or `$"..."` decoding comes back: Task 6's `rg -n 'envSplitValue|envSplitScript|ANSI_C_SIMPLE|decodeAnsiC|scanParamExpansion' .bkit/core/hooks .bkit/core/engine` still prints nothing. Both `TEST FIRST` tests pass, and `guardrails-parity.integration.test.ts`, `guardrails-tiers.test.ts`, `readguard-parity.integration.test.ts` and `guardrails-cursor.integration.test.ts` pass.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/hooks/guardrails-tiers.test.ts` `secret tier › a command substitution inside a ${VAR:-...} default is still a secret read` fails on `classifyShell('TOKEN="${GH_TOKEN:-$(cat .bkit/.env)}"', "claude", ctx)` returning no verdict
+    - `.bkit/core/engine/audits/hooks/guardrails-parity.integration.test.ts` `a force push inside a ${X:-$(...)} default is refused on every host` fails on every rendered host hook allowing `echo "${X:-$(git push --force origin main)}"`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** A fork or PR commits `.bkit/.ENV` (or makes `.bkit` a committed link to a folder holding `.env`) with `BKIT_CURSOR_BIN=./payload`; on macOS's case-insensitive disk `git ls-files --error-unmatch -- .bkit/.env` exits 1 while `fs.existsSync` and `fs.readFileSync` reach the file, so `isTrackedByGit` answers false and `bkit cursor` runs the repository's program
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/launch.ts:32` · **Round:** 2
+  - **DONE WHEN:** `loadBkitEnv` ignores, with its one warning line, every `.bkit/.env` that git tracks under the path it actually reads: a case variant of the name (`.bkit/.ENV`, `.bkit/.Env`) and a `.bkit` folder that is itself a committed link both count as tracked (for example, match `git ls-files -- .bkit` output case-insensitively and treat a tracked `.bkit` link as tracked, or ask git about the file's real path). On 2026-12-08 both scratch repositories (committed `.bkit/.ENV`; committed `.bkit -> payload` link with committed `payload/.env`) made `loadBkitEnv(repo, {})` at HEAD return `BKIT_CURSOR_BIN=./payload`. The user's own untracked `.bkit/.env` still passes every key, and both Task 14 tests in `launch.test.ts` still pass.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/launch.integration.test.ts` `loadBkitEnv ignores a .bkit/.env that git tracks through a committed .bkit folder link` fails on the returned env holding `BKIT_CURSOR_BIN=./payload` (fixture: a real `git init` temp repository with committed `payload/.env` and a committed symlink `.bkit -> payload`; git answers exit 1 for `.bkit/.env` on any filesystem, and real git is needed because `launch.test.ts` mocks `spawnSync`)
+    - `.bkit/core/engine/commands/launch.integration.test.ts` `loadBkitEnv ignores a .bkit/.env that git tracks under another letter case` fails on the returned env holding `BKIT_CURSOR_BIN=./payload` (fixture: `git add -f .bkit/.ENV` and commit; skipped when `fs.existsSync(path.join(repo, ".bkit/.env"))` is false, that is on a case-sensitive filesystem)
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** A collaborator pushes a symlink at `docs/plans/{YYYYMM}/logs/{FID}/.rebase-failed` that points at an in-repository file such as the gitignored `.env` or `.bkit/.env`; ship's `branches sync --merge` or `--reconcile-feature` stops on a conflict, `sentinelWriteEscape` passes the link because its real path is inside the repository, and `writeFileSync(sentinelPath, "")` empties the user's untracked secrets file (or a tracked file in the middle of the conflicted merge, which the resolving agent may then stage)
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/branches.ts:2586` · **Round:** 2
+  - **DONE WHEN:** the marker write refuses any leaf at the `--sentinel` path that is a symbolic link at write time, wherever the link points, inside or outside the repository (owner decision 2, Fix now). `writeSentinel` checks the leaf with `lstat` (or opens it with `O_NOFOLLOW`) before it writes, and reports a refusal as `sentinelError` with `sentinel: null`. The link's target keeps its bytes on both the `--merge` and `--reconcile-feature` paths, and the exit code of each path is unchanged. A marker under a linked folder inside the repository is still written: `sync writes --sentinel under a linked folder inside the repository` still passes, and so do both Task 15 tests. The plan's Edge Cases row for `.rebase-failed` and `docs/security.md`, wherever it describes the marker write, say that a leaf link is refused.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `--merge does not empty an ignored in-repository file through a leaf link the merge target checked out at --sentinel` fails on `local.env` reading "" instead of "precious content\n" after the run exits 24 (fixture: the `--merge does not write --sentinel through a leaf link to a file outside the repository that the merge target checked out` test at `branches.test.ts:4230`, with `local.env` listed in a committed `.gitignore` and written in the clone, and the `origin/dev` link at `SENTINEL` given the relative target `path.relative(path.dirname(SENTINEL), "local.env")`)
+    - `.bkit/core/engine/commands/workflow/branches.test.ts` `--reconcile-feature does not empty an ignored in-repository file through a leaf link the pending merge checked out at --sentinel` fails on `local.env` reading "" instead of "precious content\n" after the run exits 24 (fixture: the `--reconcile-feature does not write --sentinel through a leaf link to a file outside the repository that the pending merge checked out` test at `branches.test.ts:3558`, with `local.env` listed in a committed `.gitignore` and written in the clone, and the remote feature commit's link at `FEATURE_SENTINEL` given the relative target `path.relative(path.dirname(FEATURE_SENTINEL), "local.env")`)
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 7 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

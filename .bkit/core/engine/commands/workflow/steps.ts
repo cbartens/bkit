@@ -87,15 +87,10 @@ import {
 import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
 import {
   PLAN_TASKS_STEP,
-  RED_PROVEN,
-  RED_STEP,
   isGitObjectSha,
-  lockBaselines,
   managedActiveWorkflowRows,
   planCaps,
-  plannedKeys,
   readTestFirst,
-  redKey,
   resolveGate,
   runPlanPath,
   sameTestName,
@@ -861,13 +856,8 @@ function restoreIndex(snap: IndexSnapshot): string | null {
   return null;
 }
 
-/** The `--field` extras; `changedTests` is written by the planned-test lock alone. */
+/** The `--field` extras. */
 function fieldExtras(specs: string[]): Record<string, unknown> {
-  if (specs.some((x) => x.startsWith("changedTests=")))
-    throw new CommandError(
-      EXIT.USAGE,
-      "--field cannot set changedTests; only the planned-test lock in `steps finish` writes it",
-    );
   return Object.fromEntries(specs.map(extraField));
 }
 
@@ -1509,49 +1499,7 @@ function bodyProblem(
   return undefined;
 }
 
-function verifyRowLoosened(cwd: string, row: Record<string, unknown>): string | undefined {
-  if (typeof row.loosened === "string") return row.loosened.trim();
-  const artifact = Array.isArray(row.artifacts) ? row.artifacts[0] : undefined;
-  if (typeof artifact !== "string" || isUrl(artifact)) return undefined;
-  const abs = path.resolve(cwd, artifact);
-  if (!fs.existsSync(abs)) return undefined;
-  const lines = fs.readFileSync(abs, "utf-8").split(/\r?\n/);
-  const end = lines.indexOf(VERDICT_END);
-  if (end === -1) return undefined;
-  for (const line of lines.slice(0, end)) {
-    const m = /^Loosened:\s*(.*)$/.exec(line.trim());
-    if (m) return m[1]!.trim();
-  }
-  return undefined;
-}
-
-const realpathNative = (target: string): string =>
-  typeof fs.realpathSync.native === "function"
-    ? fs.realpathSync.native(target)
-    : fs.realpathSync(target);
-
-function canonicalPath(target: string): string {
-  const abs = path.resolve(target);
-  if (fs.existsSync(abs)) return realpathNative(abs);
-  const tail: string[] = [];
-  let cur = abs;
-  while (!fs.existsSync(cur)) {
-    const parent = path.dirname(cur);
-    if (parent === cur) return abs;
-    tail.unshift(path.basename(cur));
-    cur = parent;
-  }
-  return path.join(realpathNative(cur), ...tail);
-}
-
-function requireCanonicalPlanPath(opts: {
-  cwd: string;
-  top: string;
-  statusAbs: string;
-  planArg: string;
-  planPath: string;
-  allArtifacts: string[];
-}): void {
+function requirePlanFile(opts: { planArg: string; planPath: string }): void {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(opts.planPath);
@@ -1560,131 +1508,6 @@ function requireCanonicalPlanPath(opts: {
   }
   if (!stat.isFile()) {
     throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must be a file`);
-  }
-  const canonPlan = canonicalPath(opts.planPath);
-  const canonTop = canonicalPath(opts.top);
-  if (canonPlan !== canonTop && !canonPlan.startsWith(`${canonTop}${path.sep}`)) {
-    throw new CommandError(
-      EXIT.USAGE,
-      `--plan (${opts.planArg}) must reside inside the repository`,
-    );
-  }
-  const canonStatus = canonicalPath(opts.statusAbs);
-  const rawLogsDir = canonicalPath(path.dirname(opts.statusAbs));
-  const canonLogsDir = canonicalPath(path.dirname(canonStatus));
-  if (
-    canonPlan === rawLogsDir ||
-    canonPlan.startsWith(`${rawLogsDir}${path.sep}`) ||
-    canonPlan === canonLogsDir ||
-    canonPlan.startsWith(`${canonLogsDir}${path.sep}`)
-  ) {
-    throw new CommandError(
-      EXIT.USAGE,
-      `--plan (${opts.planArg}) cannot point inside the status log directory`,
-    );
-  }
-  if (
-    opts.allArtifacts.some(
-      (a) => !isUrl(a) && canonicalPath(path.resolve(opts.cwd, a)) === canonPlan,
-    )
-  ) {
-    throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) cannot point at a step artifact`);
-  }
-  const expectedPlan = runPlanPath(canonStatus);
-  if (fidOfStatusFile(canonStatus) !== undefined) {
-    if (!fs.existsSync(expectedPlan) || !fs.statSync(expectedPlan).isFile()) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `run plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan}) is missing`,
-      );
-    }
-    if (canonPlan !== canonicalPath(expectedPlan)) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `--plan (${opts.planArg}) must match the run's plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan})`,
-      );
-    }
-  } else if (fs.existsSync(expectedPlan) && canonPlan !== canonicalPath(expectedPlan)) {
-    throw new CommandError(
-      EXIT.USAGE,
-      `--plan (${opts.planArg}) must match the run's plan (${path.relative(opts.cwd, expectedPlan) || expectedPlan})`,
-    );
-  }
-}
-
-function requireUnprovenOrLoosenedPlanTests(opts: {
-  cwd: string;
-  top: string;
-  statusAbs: string;
-  workflow: string;
-  group: number;
-  planPath: string;
-  planText: string | undefined;
-  done: ReadonlySet<number>;
-}): void {
-  const run = managedActiveWorkflowRows(opts.statusAbs, opts.workflow);
-  if (run === null) return;
-  let lastRedIdx = -1;
-  for (let i = run.activeRows.length - 1; i >= 0; i--) {
-    const r = run.activeRows[i]!;
-    if (
-      r.type === "step-done" &&
-      r.step === RED_STEP &&
-      r.group === opts.group &&
-      (r.status === undefined || r.status === "DONE")
-    ) {
-      lastRedIdx = i;
-      break;
-    }
-  }
-  if (lastRedIdx < 0) return;
-  let awaitingVerify = false;
-  let hasLoosenedVerify = false;
-  for (const r of run.activeRows.slice(lastRedIdx + 1)) {
-    if (r.type !== "step-done" || r.uncommitted === true) continue;
-    if (r.status !== undefined && r.status !== "DONE") continue;
-    if (CODE_STEPS.has(String(r.step)) && r.group === opts.group) {
-      awaitingVerify = true;
-      hasLoosenedVerify = false;
-      continue;
-    }
-    if (awaitingVerify && r.step === "build-plan-verify" && r.group === opts.group) {
-      awaitingVerify = false;
-      const loosened = verifyRowLoosened(opts.cwd, r);
-      if (loosened !== undefined && loosened !== "" && loosened.toLowerCase() !== "none") {
-        hasLoosenedVerify = true;
-      }
-    }
-  }
-  if (hasLoosenedVerify) return;
-  const openTests = readTestFirst(opts.planText ?? "", opts.group).flatMap((s) =>
-    s.kind === "test" && !opts.done.has(s.task)
-      ? s.tests.map((t) => ({ task: s.task, test: t.test, name: t.name }))
-      : [],
-  );
-  const baselines = lockBaselines(run.allRows, plannedKeys(opts.planText), {
-    top: opts.top,
-    statusFile: opts.statusAbs,
-    workflow: opts.workflow,
-    planText: opts.planText,
-    planFile: opts.planPath,
-  });
-  const lastRed = run.activeRows[lastRedIdx];
-  const allOpenProven =
-    lastRed?.enforced === false
-      ? openTests.every((t) => {
-          const b = baselines.get(redKey(t.task, t.test, t.name));
-          return b !== undefined && b.state !== "missing";
-        })
-      : openTests.every((t) => {
-          const b = baselines.get(redKey(t.task, t.test, t.name));
-          return b !== undefined && RED_PROVEN.has(b.state);
-        });
-  if (allOpenProven) {
-    throw new CommandError(
-      EXIT.USAGE,
-      `bkit steps finish --step=${PLAN_TESTS_STEP} --group=${opts.group} is refused: group ${opts.group}'s planned tests are already proven red with no subsequent build-plan-verify Loosened restore`,
-    );
   }
 }
 
@@ -1939,22 +1762,6 @@ async function finish(ctx: RunContext): Promise<number> {
           artifacts.includes(String(round.artifact));
         if (!matching)
           throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
-        const text = fs.readFileSync(path.resolve(ctx.cwd, String(round.artifact)), "utf-8");
-        const required = [
-          "Verdict: FAIL",
-          "Source: ci",
-          `Scope: ${round.scope}`,
-          `Repository: ${round.repo}`,
-          `Workflow: ${round.workflowPath} (${round.workflowId})`,
-          `Run: ${round.ciRun}`,
-          `Run attempt: ${round.runAttempt}`,
-          `CI generation: ${round.ciGeneration}`,
-          `Commit: ${round.headSha}`,
-          `URL: ${round.ciUrl}`,
-          "The local gate was not run.",
-        ];
-        if (!required.every((line) => text.split(/\r?\n/).includes(line)))
-          throw new CommandError(EXIT.USAGE, "CI evidence artifact identity mismatch");
         delete extras.clamped;
       } else if (
         (clampLog !== undefined || round !== undefined) &&
@@ -2089,29 +1896,11 @@ async function finish(ctx: RunContext): Promise<number> {
     if (group === undefined)
       throw new CommandError(EXIT.USAGE, `--group is required to finish ${PLAN_TESTS_STEP}`);
     const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-    const statusAbs = path.resolve(ctx.cwd, file);
     const planPath = path.resolve(ctx.cwd, planArg);
-    requireCanonicalPlanPath({
-      cwd: ctx.cwd,
-      top,
-      statusAbs,
-      planArg,
-      planPath,
-      allArtifacts,
-    });
+    requirePlanFile({ planArg, planPath });
     const planText = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf-8") : undefined;
     const planTasks = parsePlanBlocks(planText ?? "").tasks;
     const done = new Set(planTasks.filter((t) => t.done).map((t) => t.task));
-    requireUnprovenOrLoosenedPlanTests({
-      cwd: ctx.cwd,
-      top,
-      statusAbs,
-      workflow,
-      group,
-      planPath,
-      planText,
-      done,
-    });
     if (commit === "auto") {
       const source = sourceTouched(ctx.cwd, {
         plan: planPath,
@@ -2134,7 +1923,7 @@ async function finish(ctx: RunContext): Promise<number> {
       // Only a per-test lock binds here: an earlier group's test held by its whole file's blob
       // (no line carries its name, or the file was missing) cannot tell this group's own new
       // tests in that file from an edit to it.
-      const locked = touchedTests(top, path.resolve(ctx.cwd, file), workflow, planText, planPath)
+      const locked = touchedTests(top, path.resolve(ctx.cwd, file), workflow, planText)
         .filter((c) => !c.wholeFile || inGroup.has(c.task))
         .filter((c) => !mine.some((m) => m.test === c.test && sameTestName(m.name, c.name)));
       const tests = locked.map((c) => ({ test: c.test, name: c.name }));
@@ -2218,19 +2007,8 @@ async function finish(ctx: RunContext): Promise<number> {
     const statusAbs = path.resolve(ctx.cwd, file);
     const planArg = str(f.plan);
     const planFile =
-      planArg === undefined
-        ? runPlanPath(canonicalPath(statusAbs))
-        : path.resolve(ctx.cwd, planArg);
-    if (planArg !== undefined) {
-      requireCanonicalPlanPath({
-        cwd: ctx.cwd,
-        top,
-        statusAbs,
-        planArg,
-        planPath: planFile,
-        allArtifacts,
-      });
-    }
+      planArg === undefined ? runPlanPath(statusAbs) : path.resolve(ctx.cwd, planArg);
+    if (planArg !== undefined) requirePlanFile({ planArg, planPath: planFile });
     const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
     const execution = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
     const completed = execution?.ok ? doneTasks(execution.text) : [];
@@ -2244,7 +2022,7 @@ async function finish(ctx: RunContext): Promise<number> {
     const changingTask =
       planBlocks.tasks.filter((t) => t.group === group && completed.includes(t.task)).at(-1)
         ?.task ?? null;
-    const changed = touchedTests(top, path.resolve(ctx.cwd, file), workflow, plan, planFile);
+    const changed = touchedTests(top, path.resolve(ctx.cwd, file), workflow, plan);
     const locked: Array<(typeof changed)[number]> = [];
     for (const c of changed) {
       const at = locked.findIndex(
@@ -2588,11 +2366,7 @@ export const stepsCommand: CommandSpec = {
 
         const extras = fieldExtras(list(f.field));
         if (workflow === "build" && step === "build-plan-verify") {
-          const loosened = verifyRowLoosened(ctx.cwd, { ...extras, artifacts });
-          if (
-            managedActiveWorkflowRows(path.resolve(ctx.cwd, file), workflow) !== null ||
-            (loosened !== undefined && loosened !== "" && loosened.toLowerCase() !== "none")
-          ) {
+          if (managedActiveWorkflowRows(path.resolve(ctx.cwd, file), workflow) !== null) {
             throw new CommandError(
               EXIT.USAGE,
               "build-plan-verify must be recorded via bkit steps finish, not bkit steps done",

@@ -100,75 +100,6 @@ function matchParen(text, from) {
   return text.length;
 }
 
-const ANSI_C_SIMPLE = {
-  a: "\x07",
-  b: "\b",
-  e: "\x1b",
-  E: "\x1b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  v: "\v",
-  "\\": "\\",
-  "'": "'",
-  '"': '"',
-  "?": "?",
-};
-
-/** Decode one ANSI-C escape starting at `text[j]` (`text[j - 1] === "\\"`). */
-function decodeAnsiCEscape(text, j) {
-  const esc = text[j];
-  if (Object.hasOwn(ANSI_C_SIMPLE, esc)) return { ch: ANSI_C_SIMPLE[esc], end: j, nul: false };
-  if ((esc === "x" || esc === "u" || esc === "U") && /^[0-9A-Fa-f]/.test(text[j + 1] || "")) {
-    const max = esc === "x" ? 2 : esc === "u" ? 4 : 8;
-    const hex = text.slice(j + 1, j + 1 + max).match(/^[0-9A-Fa-f]+/)[0];
-    const code = parseInt(hex, 16);
-    const ch =
-      code === 0
-        ? ""
-        : esc === "x"
-          ? String.fromCharCode(code)
-          : code <= 0x10ffff
-            ? String.fromCodePoint(code)
-            : "\ufffd";
-    return { ch, end: j + hex.length, nul: code === 0 };
-  }
-  if (/[0-7]/.test(esc)) {
-    const oct = text.slice(j, j + 3).match(/^[0-7]+/)[0];
-    const code = parseInt(oct, 8) & 0xff;
-    return {
-      ch: code === 0 ? "" : String.fromCharCode(code),
-      end: j + oct.length - 1,
-      nul: code === 0,
-    };
-  }
-  if (esc === "c" && j + 1 < text.length) {
-    const code = text[j + 1].charCodeAt(0) & 0x1f;
-    return { ch: code === 0 ? "" : String.fromCharCode(code), end: j + 1, nul: code === 0 };
-  }
-  return { ch: "\\" + esc, end: j, nul: false };
-}
-
-/** Parse `$'...'` with opening `'` at `quotePos`: `{ value, end, unterminated }`. */
-function decodeAnsiCQuote(text, quotePos) {
-  let value = "";
-  let nul = false;
-  for (let j = quotePos + 1; j < text.length; j++) {
-    if (text[j] === "'") return { value, end: j, unterminated: false };
-    if (text[j] !== "\\") {
-      if (!nul) value += text[j];
-      continue;
-    }
-    if (j + 1 >= text.length) break;
-    const d = decodeAnsiCEscape(text, j + 1);
-    if (d.nul) nul = true;
-    else if (!nul) value += d.ch;
-    j = d.end;
-  }
-  return { value, end: text.length, unterminated: true };
-}
-
 /** Matching `` ` `` of a backtick substitution starting at `from`, or -1 when unclosed. */
 function findBacktickEnd(text, from) {
   for (let j = from + 1; j < text.length; j++) {
@@ -270,74 +201,7 @@ function lexShell(text, st = null, depth = 0) {
     cur.started = true;
     if (!/\d/.test(ch)) cur.digits = false;
   }
-  function scanParamExpansion(openBrace, outerDouble) {
-    const stack = [outerDouble ? "{d" : "{"];
-    for (let j = openBrace + 1; j < text.length; j++) {
-      if (st && j % 512 === 0 && typeof evidenceExpired === "function" && evidenceExpired(st)) {
-        return text.length;
-      }
-      const top = stack[stack.length - 1];
-      const c = text[j];
-      if (c === "\\") {
-        if (j + 1 >= text.length) break;
-        j++;
-        continue;
-      }
-      if (top === '"') {
-        if (c === '"') stack.pop();
-        else if (c === "$" && text[j + 1] === "(") {
-          const end = matchParen(text, j + 2);
-          if (text[j + 2] !== "(") subshell(text.slice(j + 2, end));
-          if (end >= text.length) break;
-          j = end;
-        } else if (c === "$" && text[j + 1] === "{") {
-          stack.push("{d");
-          j++;
-        } else if (c === "`") {
-          const end = findBacktickEnd(text, j);
-          subshell(text.slice(j + 1, end < 0 ? text.length : end));
-          if (end < 0) break;
-          j = end;
-        }
-        continue;
-      }
-      if (c === "}") {
-        stack.pop();
-        if (stack.length === 0) return j;
-        continue;
-      }
-      if (c === "'" && top === "{") {
-        const end = text.indexOf("'", j + 1);
-        if (end < 0) break;
-        j = end;
-      } else if (c === "$" && text[j + 1] === "'" && top === "{") {
-        const q = decodeAnsiCQuote(text, j + 1);
-        if (q.unterminated) break;
-        j = q.end;
-      } else if (c === "$" && text[j + 1] === '"' && top === "{") {
-        stack.push('"');
-        j++;
-      } else if (c === '"') {
-        stack.push('"');
-      } else if (c === "$" && text[j + 1] === "(") {
-        const end = matchParen(text, j + 2);
-        if (text[j + 2] !== "(") subshell(text.slice(j + 2, end));
-        if (end >= text.length) break;
-        j = end;
-      } else if (c === "$" && text[j + 1] === "{") {
-        stack.push(top);
-        j++;
-      } else if (c === "`") {
-        const end = findBacktickEnd(text, j);
-        subshell(text.slice(j + 1, end < 0 ? text.length : end));
-        if (end < 0) break;
-        j = end;
-      }
-    }
-    cmd.unterminated = true;
-    return text.length;
-  }
-  function expansion(i, inDouble = false) {
+  function expansion(i) {
     // text[i] === "$"; returns the index of the last consumed char.
     const next = text[i + 1];
     if (next === "(") {
@@ -351,12 +215,34 @@ function lexShell(text, st = null, depth = 0) {
       return end;
     }
     if (next === "{") {
-      const end = scanParamExpansion(i + 1, inDouble);
+      // Closes at the matching `}`; each `$(...)` and backtick body inside runs as a command.
+      let end = -1;
+      let braces = 1;
+      for (let j = i + 2; j < text.length; j++) {
+        const c = text[j];
+        if (c === "\\") j++;
+        else if (c === "$" && text[j + 1] === "(" && text[j + 2] !== "(") {
+          const close = matchParen(text, j + 2);
+          subshell(text.slice(j + 2, close));
+          j = close;
+        } else if (c === "`") {
+          const close = findBacktickEnd(text, j);
+          if (close < 0) break;
+          subshell(text.slice(j + 1, close));
+          j = close;
+        } else if (c === "$" && text[j + 1] === "{") {
+          braces++;
+          j++;
+        } else if (c === "}" && --braces === 0) {
+          end = j;
+          break;
+        }
+      }
       cur.dyn = true;
-      cur.t += text.slice(i, end + 1);
+      cur.t += text.slice(i, end < 0 ? text.length : end + 1);
       cur.started = true;
       cur.digits = false;
-      return end;
+      return end < 0 ? text.length : end;
     }
     if (next === "$") {
       // `$$` is the process id: consume both so the second `$` cannot open `$'...'`.
@@ -391,7 +277,7 @@ function lexShell(text, st = null, depth = 0) {
         if (n === "\n") j++;
         else if (/["\\$`]/.test(n)) cur.t += text[++j];
         else cur.t += c;
-      } else if (c === "$") j = expansion(j, true);
+      } else if (c === "$") j = expansion(j);
       else if (c === "`") j = backtick(j);
       else cur.t += c;
     }
@@ -452,17 +338,18 @@ function lexShell(text, st = null, depth = 0) {
     }
     if (ch === "$") {
       if (text[i + 1] === "'") {
-        const q = decodeAnsiCQuote(text, i + 1);
-        cur.t += q.value;
+        let end = i + 2;
+        while (end < text.length && text[end] !== "'") end += text[end] === "\\" ? 2 : 1;
+        if (end >= text.length) cmd.unterminated = true;
+        cur.t += text.slice(i + 2, Math.min(end, text.length));
         cur.started = true;
         cur.quoted = true;
         cur.digits = false;
-        if (q.unterminated) cmd.unterminated = true;
-        i = q.end;
+        i = Math.min(end, text.length);
       } else if (text[i + 1] === '"') {
         i = readDoubleQuote(i + 1);
       } else {
-        i = expansion(i, false);
+        i = expansion(i);
       }
       continue;
     }

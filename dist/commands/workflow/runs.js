@@ -1860,13 +1860,10 @@ async function runGate(ctx) {
                 : `.github/workflows/${workflow}`;
             const validRun = (run) => Number.isSafeInteger(run.id) &&
                 Number(run.id) > 0 &&
-                text(obj(run.repository).full_name).toLowerCase() === repo.toLowerCase() &&
-                text(obj(run.head_repository).full_name).toLowerCase() === repo.toLowerCase() &&
                 (text(run.path) === workflowPath ||
                     (/^[1-9][0-9]*$/.test(workflow) && String(run.workflow_id) === workflow)) &&
                 run.head_sha === (str(f.validated) ?? obj(facts.pr).headRefOid) &&
-                run.head_branch === facts.headRefName &&
-                run.html_url === `https://github.com/${repo}/actions/runs/${run.id}`;
+                run.head_branch === facts.headRefName;
             const invalidEvidence = () => ({
                 ok: false,
                 stdout: "",
@@ -1890,9 +1887,7 @@ async function runGate(ctx) {
                     pages.some((page) => !Array.isArray(obj(page).jobs) ||
                         arr(obj(page).jobs).some((value) => {
                             const job = obj(value);
-                            return (job.run_id !== run.id ||
-                                job.head_sha !== run.head_sha ||
-                                job.run_url !== `https://api.github.com/repos/${repo}/actions/runs/${run.id}`);
+                            return job.run_id !== run.id || job.head_sha !== run.head_sha;
                         })))
                     return invalidEvidence();
                 return reply(ci.jobs);

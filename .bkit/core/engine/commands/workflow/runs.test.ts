@@ -1245,16 +1245,14 @@ describe("bkit runs gate", () => {
     return { run, job, write, gate: () => f.run("--fresh-base", `--facts-file=${facts}`) };
   }
 
-  it("rejects MCP green runs from another repository or workflow at the same head", async () => {
+  it("rejects MCP green runs from another workflow at the same head", async () => {
     const f = scopedMcpCiFixture();
     f.write([f.run], { total_count: 1, jobs: [f.job] });
     const control = await f.gate();
     expect(control.code, control.err).toBe(0);
     expect(control.json.passed).toBe(true);
     for (const run of [
-      { ...f.run, repository: { full_name: "foreign/repo" } },
       { ...f.run, path: ".github/workflows/unrelated.yml" },
-      { ...f.run, repository: undefined },
       { ...f.run, path: undefined, workflow_id: undefined },
     ]) {
       f.write([run], { total_count: 1, jobs: [f.job] });
@@ -1277,14 +1275,56 @@ describe("bkit runs gate", () => {
     expect(control.json).toMatchObject({ passed: true, runId: 1900 });
     for (const job of [
       { ...f.job, run_id: 9999 },
-      { ...f.job, run_url: "https://api.github.com/repos/example/example/actions/runs/9999" },
       { ...f.job, head_sha: "a".repeat(40) },
-      { ...f.job, run_url: "https://api.github.com/repos/foreign/repo/actions/runs/1900" },
       { ...f.job, run_id: undefined },
-      { ...f.job, run_url: undefined },
       { ...f.job, head_sha: undefined },
     ]) {
       f.write([f.run], pages(job));
+      const refused = await f.gate();
+      expect(refused.code, JSON.stringify(job)).not.toBe(0);
+      expect(refused.json).toMatchObject({ passed: false });
+    }
+  });
+
+  it("accepts MCP green-run facts without repository names or URLs and still rejects a run at another head or workflow", async () => {
+    const f = scopedMcpCiFixture();
+    const bareRun = {
+      id: f.run.id,
+      workflow_id: f.run.workflow_id,
+      path: f.run.path,
+      head_sha: f.run.head_sha,
+      head_branch: f.run.head_branch,
+      event: f.run.event,
+      status: f.run.status,
+      conclusion: f.run.conclusion,
+    };
+    const bareJob = {
+      id: f.job.id,
+      name: f.job.name,
+      status: f.job.status,
+      conclusion: f.job.conclusion,
+      run_id: f.job.run_id,
+      head_sha: f.job.head_sha,
+    };
+    f.write([bareRun], { total_count: 1, jobs: [bareJob] });
+    const accepted = await f.gate();
+    expect(accepted.code, accepted.err).toBe(0);
+    expect(accepted.json).toMatchObject({ passed: true, runId: 1900 });
+    for (const run of [
+      { ...bareRun, head_sha: "a".repeat(40) },
+      { ...bareRun, path: ".github/workflows/unrelated.yml" },
+      { ...bareRun, path: undefined, workflow_id: undefined },
+    ]) {
+      f.write([run], { total_count: 1, jobs: [bareJob] });
+      const refused = await f.gate();
+      expect(refused.code, JSON.stringify(run)).not.toBe(0);
+      expect(refused.json).toMatchObject({ passed: false });
+    }
+    for (const job of [
+      { ...bareJob, run_id: 9999 },
+      { ...bareJob, head_sha: "a".repeat(40) },
+    ]) {
+      f.write([bareRun], { total_count: 1, jobs: [job] });
       const refused = await f.gate();
       expect(refused.code, JSON.stringify(job)).not.toBe(0);
       expect(refused.json).toMatchObject({ passed: false });

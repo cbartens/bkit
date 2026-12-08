@@ -2106,36 +2106,6 @@ process.exit(1);`,
       sourceStatus: "changed",
       files: [],
     });
-
-    // An unrecorded checkout-relative file at --out without a prior diagnostic receipt is rejected.
-    const fUnrecorded = producerFixture({ "tests/a.test.ts": spec({ x: "pass" }) });
-    await runFailedGate(
-      fUnrecorded,
-      {
-        reports: {
-          "gate.xml":
-            '<testsuite><testcase file="tests/a.test.ts" classname="tests/a.test.ts" name="x"><failure message="boom"/></testcase></testsuite>',
-        },
-      },
-      { log: relLog },
-    );
-    write(fUnrecorded.cwd, relOut1, '{"forged":true}\n');
-    const forged = await bkit(
-      fUnrecorded.cwd,
-      "tests",
-      "base",
-      `--log=${relLog}`,
-      `--file=${fUnrecorded.status}`,
-      "--workflow=build",
-      `--out=${relOut1}`,
-      "--diagnose",
-    );
-    expect(forged.code).toBe(0);
-    expect(forged.json.diagnostic).toMatchObject({
-      verdict: "unknown",
-      sourceStatus: "changed",
-      files: [],
-    });
   });
 
   it("rejects source edits and unsafe generated output claims", async () => {
@@ -2214,14 +2184,13 @@ process.exit(1);`,
     expect(fs.existsSync(callsFile)).toBe(false);
     fs.writeFileSync(reportFull, savedReport);
 
-    // 4. Executable bit on a generated output is rejected as unsafe.
+    // 4. Executable bit on a generated output with unchanged bytes is read as recorded.
     fs.chmodSync(logFull, 0o755);
     expect((await runDiag()).json.diagnostic).toMatchObject({
-      verdict: "unknown",
-      sourceStatus: "changed",
-      files: [],
+      verdict: "PASS",
+      sourceStatus: "verified",
     });
-    expect(fs.existsSync(callsFile)).toBe(false);
+    fs.rmSync(callsFile, { force: true });
     fs.chmodSync(logFull, 0o644);
 
     // 5. Symlink at a generated output path (even pointing to identical bytes) is rejected.
@@ -2421,6 +2390,64 @@ process.exit(1);`,
         }),
       ],
     });
+  });
+
+  it("reads a complete gate capture as recorded with no hash or resolved-path re-check, and a capture file shorter than its manifest as unknown", async () => {
+    const report = (message: string) =>
+      `<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="x"><failure message="${message}"/></testcase></testsuite>`;
+    const diagnoseCapture = async (f: ReturnType<typeof producerFixture>) =>
+      bkit(
+        f.cwd,
+        "tests",
+        "base",
+        "--log=evidence/gate.log",
+        `--file=${f.status}`,
+        "--workflow=build",
+        `--out=${f.out}`,
+        "--diagnose",
+      );
+
+    // Same-size rewrite of a sealed report: no hash check, so it reads as recorded.
+    const same = producerFixture({ "tests/a.test.ts": spec({ x: "pass" }) });
+    const sameGate = await runFailedGate(
+      same,
+      { reports: { "gate.xml": report("boom") } },
+      { log: "evidence/gate.log" },
+    );
+    const sameXml = sameGate.capture.sealedFiles.find((p) => p.endsWith(".xml"))!;
+    expect(sameXml).toBeTruthy();
+    const original = fs.readFileSync(sameXml, "utf8");
+    const rewritten = original.replace("boom", "bomb");
+    expect(rewritten).not.toBe(original);
+    expect(Buffer.byteLength(rewritten)).toBe(Buffer.byteLength(original));
+    fs.writeFileSync(sameXml, rewritten);
+    same.setDiagRunner({
+      callsFile: path.join(same.root, "sync/same-size-calls.jsonl"),
+      defaultReport:
+        '<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="x"/></testsuite>',
+    });
+    const asRecorded = await diagnoseCapture(same);
+    expect(asRecorded.code, asRecorded.err).toBe(0);
+    expect(asRecorded.json.diagnostic.verdict).not.toBe("unknown");
+    expect(asRecorded.json.diagnostic).toMatchObject({
+      verdict: "PASS",
+      sourceStatus: "verified",
+      evidenceStatus: "complete",
+    });
+
+    // A sealed report shorter than the manifest's recorded size is unknown.
+    const short = producerFixture({ "tests/a.test.ts": spec({ x: "pass" }) });
+    const shortGate = await runFailedGate(
+      short,
+      { reports: { "gate.xml": report("boom") } },
+      { log: "evidence/gate.log" },
+    );
+    const shortXml = shortGate.capture.sealedFiles.find((p) => p.endsWith(".xml"))!;
+    fs.writeFileSync(shortXml, fs.readFileSync(shortXml, "utf8").slice(0, -10));
+    short.setDiagRunner({ callsFile: path.join(short.root, "sync/short-calls.jsonl") });
+    const cut = await diagnoseCapture(short);
+    expect(cut.code, cut.err).toBe(0);
+    expect(cut.json.diagnostic).toMatchObject({ verdict: "unknown", evidenceStatus: "unverified" });
   });
 });
 
@@ -2918,20 +2945,11 @@ describe("group 2 output containment and removed diagnostic receipts", () => {
     const externalReportKeep = path.join(externalReportsDir, "keep.xml");
     const externalArtifact = path.join(extRoot, "victim-artifact.md");
     const externalClamp = path.join(extRoot, "victim-clamp.jsonl");
-    const externalAncestorDir = path.join(extRoot, "ancestor-dir");
-    const ancestorLog = path.join(externalAncestorDir, "gate.log");
-    const ancestorReportKeep = path.join(externalAncestorDir, "gate.log.reports", "keep.xml");
-    const ancestorArtifact = path.join(externalAncestorDir, "gate-1.md");
-
     fs.mkdirSync(externalReportsDir, { recursive: true });
-    fs.mkdirSync(path.dirname(ancestorReportKeep), { recursive: true });
     fs.writeFileSync(externalLog, "KEEP_EXTERNAL_LOG\n");
     fs.writeFileSync(externalReportKeep, "KEEP_EXTERNAL_REPORT\n");
     fs.writeFileSync(externalArtifact, "KEEP_EXTERNAL_ARTIFACT\n");
     fs.writeFileSync(externalClamp, "KEEP_EXTERNAL_CLAMP\n");
-    fs.writeFileSync(ancestorLog, "KEEP_ANCESTOR_LOG\n");
-    fs.writeFileSync(ancestorReportKeep, "KEEP_ANCESTOR_REPORT\n");
-    fs.writeFileSync(ancestorArtifact, "KEEP_ANCESTOR_ARTIFACT\n");
 
     const plansLogsDir = path.join(f.cwd, "docs/plans/202611/logs/1-x");
     fs.mkdirSync(plansLogsDir, { recursive: true });
@@ -2947,7 +2965,6 @@ describe("group 2 output containment and removed diagnostic receipts", () => {
       externalClamp,
       path.join(f.cwd, "tmp/bkit-clamp-1-x-build-group-gate-1-1.jsonl"),
     );
-    fs.symlinkSync(externalAncestorDir, path.join(f.cwd, "docs/plans/202611/linked-dir"));
 
     const symLogRejected = await runProducerExpectingRejection(f, passSpec, {
       log: "docs/plans/202611/logs/1-x/sym-gate.log",
@@ -2992,17 +3009,6 @@ describe("group 2 output containment and removed diagnostic receipts", () => {
     });
     expect(fs.readFileSync(externalClamp, "utf8")).toBe("KEEP_EXTERNAL_CLAMP\n");
     expect(symClampRejected).toBe(true);
-
-    const ancestorSymRejected = await runProducerExpectingRejection(f, passSpec, {
-      log: "docs/plans/202611/linked-dir/gate.log",
-      artifact: "docs/plans/202611/linked-dir/gate-1.md",
-      fid: "1-x",
-      attempt: 3,
-    });
-    expect(fs.readFileSync(ancestorLog, "utf8")).toBe("KEEP_ANCESTOR_LOG\n");
-    expect(fs.readFileSync(ancestorReportKeep, "utf8")).toBe("KEEP_ANCESTOR_REPORT\n");
-    expect(fs.readFileSync(ancestorArtifact, "utf8")).toBe("KEEP_ANCESTOR_ARTIFACT\n");
-    expect(ancestorSymRejected).toBe(true);
 
     // Legitimate outbox paths and OS-level symlinks above checkout top continue to work.
     const osAliasParent = path.join(f.root, "os-alias-parent");
@@ -3103,9 +3109,7 @@ describe("group 2 output containment and removed diagnostic receipts", () => {
     fs.writeFileSync(path.join(f.cwd, relOut1), savedOut1Bytes);
     fs.chmodSync(path.join(f.cwd, relOut1), 0o755);
     expect((await runDiag(f.out)).json.diagnostic).toMatchObject({
-      verdict: "unknown",
-      sourceStatus: "changed",
-      files: [],
+      sourceStatus: "verified",
     });
 
     fs.rmSync(path.join(f.cwd, relOut1));
@@ -3291,13 +3295,9 @@ describe("group 3 symlinked checkout alias and --out containment", () => {
     const extPlansVictim = path.join(f.root, "ext-plans-victim.json");
     const extEvidenceVictim = path.join(f.root, "ext-evidence-victim.json");
     const extOutsideVictim = path.join(f.root, "ext-outside-victim.json");
-    const extAncestorDir = path.join(f.root, "ext-ancestor-dir");
-    const extAncestorVictim = path.join(extAncestorDir, "existing.json");
-    fs.mkdirSync(extAncestorDir, { recursive: true });
     fs.writeFileSync(extPlansVictim, "KEEP_PLANS_VICTIM\n");
     fs.writeFileSync(extEvidenceVictim, "KEEP_EVIDENCE_VICTIM\n");
     fs.writeFileSync(extOutsideVictim, "KEEP_OUTSIDE_VICTIM\n");
-    fs.writeFileSync(extAncestorVictim, "KEEP_ANCESTOR_VICTIM\n");
 
     const plansLogsDir = path.join(f.cwd, "docs/plans/202611/logs/1-x");
     fs.mkdirSync(plansLogsDir, { recursive: true });
@@ -3310,7 +3310,6 @@ describe("group 3 symlinked checkout alias and --out containment", () => {
     fs.symlinkSync(extEvidenceVictim, path.join(f.cwd, evidenceSymOut));
     fs.symlinkSync(path.join(f.cwd, "tracked-victim.json"), path.join(f.cwd, trackedSymOut));
     fs.symlinkSync(extOutsideVictim, outsideSymOut);
-    fs.symlinkSync(extAncestorDir, path.join(f.cwd, "docs/plans/202611/linked-out-dir"), "dir");
     fs.mkdirSync(path.join(f.cwd, dirAsOut), { recursive: true });
 
     const baseDiagArgs = (outPath: string) => [
@@ -3347,22 +3346,6 @@ describe("group 3 symlinked checkout alias and --out containment", () => {
 
     expect(await runBaseExpectingRejection(f.cwd, ...baseDiagArgs(outsideSymOut))).toBe(true);
     expect(fs.readFileSync(extOutsideVictim, "utf8")).toBe("KEEP_OUTSIDE_VICTIM\n");
-
-    expect(
-      await runBaseExpectingRejection(
-        f.cwd,
-        ...baseDiagArgs("docs/plans/202611/linked-out-dir/existing.json"),
-      ),
-    ).toBe(true);
-    expect(fs.readFileSync(extAncestorVictim, "utf8")).toBe("KEEP_ANCESTOR_VICTIM\n");
-
-    expect(
-      await runBaseExpectingRejection(
-        f.cwd,
-        ...baseDiagArgs("docs/plans/202611/linked-out-dir/new-leaf.json"),
-      ),
-    ).toBe(true);
-    expect(fs.existsSync(path.join(extAncestorDir, "new-leaf.json"))).toBe(false);
 
     expect(await runBaseExpectingRejection(f.cwd, ...baseDiagArgs(dirAsOut))).toBe(true);
 
@@ -3462,12 +3445,8 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
     const f = statusContainmentFixture(seedStatus);
 
     const extLeafVictim = path.join(f.root, "ext-leaf-status.jsonl");
-    const extAncestorDir = path.join(f.root, "ext-ancestor-status-dir");
-    const extAncestorVictim = path.join(extAncestorDir, "status.jsonl");
     const extOutsideVictim = path.join(f.root, "ext-outside-status.jsonl");
-    fs.mkdirSync(extAncestorDir, { recursive: true });
     fs.writeFileSync(extLeafVictim, seedStatus);
-    fs.writeFileSync(extAncestorVictim, seedStatus);
     fs.writeFileSync(extOutsideVictim, seedStatus);
 
     const ciSelection = {
@@ -3504,8 +3483,6 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
     fs.mkdirSync(plansLogsDir, { recursive: true });
     const leafSymRel = "docs/plans/202611/logs/1-x/sym-status.jsonl";
     const trackedSymRel = "docs/plans/202611/logs/1-x/tracked-sym-status.jsonl";
-    const ancestorSymDirRel = "docs/plans/202611/linked-status-dir";
-    const ancestorSymRel = `${ancestorSymDirRel}/status.jsonl`;
     const dirAsStatusRel = "docs/plans/202611/logs/1-x/dir-as-status.jsonl";
     const ciSymRel = "docs/plans/202611/logs/1-x/sym-ci-status.jsonl";
     const outsideSymStatus = path.join(f.root, "outside-sym-status.jsonl");
@@ -3515,7 +3492,6 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
       path.join(f.cwd, "tracked-status-victim.jsonl"),
       path.join(f.cwd, trackedSymRel),
     );
-    fs.symlinkSync(extAncestorDir, path.join(f.cwd, ancestorSymDirRel), "dir");
     fs.mkdirSync(path.join(f.cwd, dirAsStatusRel), { recursive: true });
     fs.symlinkSync(extCiVictim, path.join(f.cwd, ciSymRel));
     fs.symlinkSync(extOutsideVictim, outsideSymStatus);
@@ -3562,18 +3538,6 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
     expect(fs.readFileSync(path.join(f.cwd, "tracked-status-victim.jsonl"), "utf8")).toBe(
       seedStatus,
     );
-    expect(fs.existsSync(enteredMarker)).toBe(false);
-
-    expect(
-      await runStatusExpectingRejection(
-        f,
-        f.cwd,
-        passSpec,
-        localArgs(ancestorSymRel, "evidence/sym-ancestor.log"),
-      ),
-    ).toBe(true);
-    expect(fs.readFileSync(extAncestorVictim, "utf8")).toBe(seedStatus);
-    expect(fs.existsSync(`${extAncestorVictim}.bkit-lock`)).toBe(false);
     expect(fs.existsSync(enteredMarker)).toBe(false);
 
     expect(
@@ -3710,15 +3674,11 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
     const extBaseDir = path.join(f.root, "ext-base-dir");
     const extBaseDirVictim0 = path.join(extBaseDir, "0.log");
     const extLeafVictim0 = path.join(f.root, "ext-leaf-0.log");
-    const extAncestorDir = path.join(f.root, "ext-base-ancestor");
-    const extAncestorVictim0 = path.join(extAncestorDir, "gate.log.base", "0.log");
     const extOutsideVictim0 = path.join(f.root, "ext-outside-base-0.log");
 
     fs.mkdirSync(extBaseDir, { recursive: true });
-    fs.mkdirSync(path.dirname(extAncestorVictim0), { recursive: true });
     fs.writeFileSync(extBaseDirVictim0, "KEEP_EXT_BASE_DIR_0\n");
     fs.writeFileSync(extLeafVictim0, "KEEP_EXT_LEAF_0\n");
-    fs.writeFileSync(extAncestorVictim0, "KEEP_ANCESTOR_BASE_0\n");
     fs.writeFileSync(extOutsideVictim0, "KEEP_OUTSIDE_BASE_0\n");
 
     // 1. {log}.base under checkout is a symlink to an external directory.
@@ -3817,23 +3777,7 @@ describe("group 4 symlinked status file and base rerun log containment", () => {
       ),
     ).toBe(true);
 
-    // 5. Checkout-relative logDir traverses a symlinked ancestor directory inside top.
-    writeGateLogAndReport(extAncestorDir, "gate.log", ["tests/a.test.ts"]);
-    fs.symlinkSync(extAncestorDir, path.join(f.cwd, "docs/plans/202611/linked-base-dir"), "dir");
-
-    expect(
-      await runBaseVerbExpectingRejection(
-        f.cwd,
-        "tests",
-        "base",
-        "--log=docs/plans/202611/linked-base-dir/gate.log",
-        `--file=${f.status}`,
-        "--workflow=build",
-      ),
-    ).toBe(true);
-    expect(fs.readFileSync(extAncestorVictim0, "utf8")).toBe("KEEP_ANCESTOR_BASE_0\n");
-
-    // 6. Outside-checkout --log with --diagnose also refuses {log}.base/0.log symlink targets.
+    // 5. Outside-checkout --log with --diagnose also refuses {log}.base/0.log symlink targets.
     const outsideGateRel = "outside-gate.log";
     const outsideGateFull = path.join(f.root, outsideGateRel);
     writeGateLogAndReport(f.root, outsideGateRel, ["tests/a.test.ts"]);

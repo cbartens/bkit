@@ -64,33 +64,18 @@ const VALUE_OPTIONS = {
   tail: ["cn", ["--bytes", "--lines"]],
   scp: ["cFiJloPS", []],
   rsync: ["e", ["--rsh"]],
-  xargs: ["InPLsdEaJ", ["--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file"]],
-  sudo: [
-    "ughpCDRTUrt",
-    [
-      "--user",
-      "--group",
-      "--host",
-      "--prompt",
-      "--chdir",
-      "--chroot",
-      "--close-from",
-      "--other-user",
-      "--role",
-      "--type",
-    ],
-  ],
+  xargs: ["InPLsdEaJ", []],
+  sudo: ["ughpCDRTUrt", []],
   doas: ["uC", []],
-  nice: ["n", ["--adjustment"]],
-  env: ["uCSa", ["--unset", "--chdir", "--split-string", "--argv0"]],
-  timeout: ["ks", ["--kill-after", "--signal"]],
+  nice: ["n", []],
+  env: ["uCSa", []],
+  timeout: ["ks", []],
   exec: ["a", []],
-  stdbuf: ["ioe", ["--input", "--output", "--error"]],
+  stdbuf: ["ioe", []],
   pnpm: ["CF", ["--dir", "--filter", "--workspace-concurrency"]],
   npm: ["C", ["--prefix", "--workspace", "--userconfig"]],
   bun: ["", ["--cwd", "--config"]],
   truncate: ["sr", ["--size", "--reference"]],
-  shred: ["ns", ["--iterations", "--size", "--random-source"]],
 };
 VALUE_OPTIONS.egrep = VALUE_OPTIONS.fgrep = VALUE_OPTIONS.grep;
 
@@ -388,43 +373,6 @@ function stripCommandPrefix(words) {
   return { words: words.slice(i), prefix: words.slice(0, i) };
 }
 
-/** Extract the inline or next-word script of an `env` `-S` / `--split-string` option. */
-function envSplitValue(opt, next) {
-  if (opt === "--split-string") return next || "";
-  if (opt.startsWith("--split-string=")) return opt.slice("--split-string=".length);
-  if (opt.startsWith("--") || opt === "-") return null;
-  const idx = [...opt.slice(1)].findIndex((ch) => VALUE_OPTIONS.env[0].includes(ch));
-  if (idx < 0 || opt[idx + 1] !== "S") return null;
-  return opt.slice(idx + 2) || next || "";
-}
-
-/** The command text `env -S` / `env --split-string` runs from `prefix` and `words`, else null. */
-function envSplitScript(prefix, words) {
-  let i = 0;
-  while (i < prefix.length) {
-    const word = prefix[i];
-    const isAssign = /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
-    const wrapper = isAssign ? "" : word.replace(/^.*\//, "");
-    i += word === "function" ? 2 : 1;
-    if (!CMD_WRAPPERS.has(wrapper)) continue;
-    while (
-      i < prefix.length &&
-      ((prefix[i].startsWith("-") && prefix[i].length > 1) ||
-        (wrapper === "env" && prefix[i] === "-"))
-    ) {
-      const opt = prefix[i++];
-      if (opt === "--") break;
-      if (wrapper === "env") {
-        const script = envSplitValue(opt, prefix[i]);
-        if (script !== null) return [script, ...words].filter(Boolean).join(" ");
-      }
-      if (takesValue(VALUE_OPTIONS[wrapper], opt)) i++;
-    }
-    if (wrapper === "timeout" && i < prefix.length) i++;
-  }
-  return null;
-}
-
 /**
  * Positional operands of `args` (a command's words after its program): non-option words and
  * everything after `--`, skipping the value of each option `spec` (`VALUE_OPTIONS`) names.
@@ -441,7 +389,7 @@ function operands(args, spec) {
 
 /** Programs that set shell variables from their `NAME=value` operands. */
 const ASSIGNING_HEADS = new Set(["export", "declare", "typeset", "readonly", "local"]);
-/** An assignment of the variables that move every later git command to another repository. */
+/** An assignment of the variables that move a git command to another repository. */
 const GIT_PLACE_ASSIGN = /^GIT_(?:DIR|WORK_TREE)=/;
 
 /** The programs that move the shell to another directory. */
@@ -477,38 +425,20 @@ function makesFreshFolder(c) {
   return opts.test(args) && /(?:^|\s)(?:-[a-z]*d|--directory)/.test(args);
 }
 
-/**
- * The temp folder `mktemp` makes folders in, for a `TMPDIR` the command set (`tmpdir`: a
- * literal value, null when it set one the guard cannot read, `undefined` when it set none):
- * null when that value is unknown or not an absolute path.
- */
-function tempFolder(tmpdir) {
-  if (tmpdir === null) return null;
-  const dir = tmpdir === undefined ? process.env.TMPDIR : tmpdir;
+/** The temp folder `mktemp` makes folders in (`$TMPDIR`, else `/tmp`): null when `$TMPDIR` is not absolute. */
+function tempFolder() {
+  const dir = process.env.TMPDIR;
   if (!dir) return "/tmp";
   return path.isAbsolute(dir) ? path.resolve(dir) : null;
 }
 
 /**
- * The `TMPDIR` value an assignment word `w` of `c` sets: the literal value, else null (a
- * variable, a substitution or an append).
+ * The fresh folder (`FRESH_FOLDER` in the temp folder) a `mktemp -d` command `c` makes; null
+ * when `c` is not one or its temp folder is unknown.
  */
-function tmpdirValue(w, c) {
-  const value = w.slice(w.indexOf("=") + 1);
-  if (!w.startsWith("TMPDIR=") || c.dyn.includes(w)) return null;
-  return UNRESOLVED_DIR.test(value) ? null : value;
-}
-
-/**
- * The fresh folder (`FRESH_FOLDER` in the temp folder) a `mktemp -d` command `c` makes, with
- * `tmpdir` the `TMPDIR` the command set before it (`tempFolder`) and any `TMPDIR` on `c`'s
- * own prefix; null when `c` is not one or its temp folder is unknown.
- */
-function freshFolder(c, tmpdir) {
+function freshFolder(c) {
   if (!makesFreshFolder(c)) return null;
-  let dir = tmpdir;
-  for (const w of c.prefix) if (/^TMPDIR\+?=/.test(w)) dir = tmpdirValue(w, c);
-  const top = tempFolder(dir);
+  const top = tempFolder();
   return top && path.join(top, FRESH_FOLDER);
 }
 
@@ -516,15 +446,14 @@ function freshFolder(c, tmpdir) {
  * The directories `dirs` (resolved in order against the call's directory) become after `c`
  * (the `i`th of `cmds`) moves to `arg`, or null when the guard cannot resolve them, as
  * `{ dirs, missing, near }`. `cd "$(git rev-parse --show-toplevel)"` from the call's own
- * directory is `where.top`; `cd "$(mktemp -d)"` (`freshFolder`, with the `TMPDIR` the command
- * set, `state.tmpdir`), or a `cd "$T"` while `T` holds one (`state.fresh`, `[name, folder]`
+ * directory is `where.top`; `cd "$(mktemp -d)"` (`freshFolder`), or a `cd "$T"` while `T` holds one (`state.fresh`, `[name, folder]`
  * pairs), is that fresh folder; `~` and `~/x` are in `$HOME`. An absolute target starts the
  * directories again. `missing` is true when the target does not exist now and no earlier
  * literal `mkdir` (`state.made`) makes it; `near` is then its nearest existing parent folder,
  * as a one-entry `dirs`.
  */
 function movedTo(dirs, arg, c, i, cmds, where, state = {}) {
-  const { fresh = [], made = new Map(), tmpdir } = state;
+  const { fresh = [], made = new Map() } = state;
   let out = null;
   const sub = /^\u0000((?:\/[^\u0000]*)?)$/.exec(arg || "");
   const inner = sub && soleSubstitution(cmds[i - 1], c, cmds[i - 2]);
@@ -538,7 +467,7 @@ function movedTo(dirs, arg, c, i, cmds, where, state = {}) {
   ) {
     out = dirs && dirs.length === 0 && where.top ? [where.top + sub[1]] : null;
   } else if (inner && makesFreshFolder(inner)) {
-    const folder = freshFolder(inner, tmpdir);
+    const folder = freshFolder(inner);
     out = folder && !UNRESOLVED_DIR.test(sub[1]) ? [folder + sub[1]] : null;
   } else if (held) {
     out = held[1] && !UNRESOLVED_DIR.test(named[3]) ? [held[1] + named[3]] : null;
@@ -622,16 +551,14 @@ function madeFolders(c, options, cwd, made) {
 }
 
 /**
- * Where each of `cmds` (from `shellCommands`) runs, in order, as `{ options, gitEnv, made }`;
+ * Where each of `cmds` (from `shellCommands`) runs, in order, as `{ options, made }`;
  * `made(p)` says whether a literal `mkdir` before it makes the absolute folder `p`. Each
  * option is the directories the literal `cd`, `pushd` and `popd` moves before it went to,
  * resolved in order against the call's directory `where.cwd` (empty when none ran), or null
  * when one of them cannot be resolved (a variable, a bare `cd`, `popd` with operands); a later
  * absolute `cd` resolves again. `cd -` goes back to the place before the last move, and a bare
  * `popd` to the place before the `pushd` it matches; with no earlier move in the command, or
- * after a move or `pushd` that may not have taken effect, that place is unresolved. A
- * `TMPDIR` a bare assignment or `ASSIGNING_HEADS` sets decides where a later `mktemp -d`
- * makes its folder (`freshFolder`). A command linked by `&&` (or a `then` / `do` body) runs only
+ * after a move or `pushd` that may not have taken effect, that place is unresolved. A command linked by `&&` (or a `then` / `do` body) runs only
  * where the command before it succeeded, so after a move it runs only at the target. Any other
  * command after a move that may not take effect sees the place before the move as an option
  * beside its target: a move that is not `sure` (after `&&` or `||`, conditional, in a loop,
@@ -639,9 +566,7 @@ function madeFolders(c, options, cwd, made) {
  * does not move. A target that does not exist fails the move, so the place stays, with the
  * target's nearest existing parent folder as a second option; a target an earlier literal
  * `mkdir` makes resolves, and when another earlier command could have created it
- * (`MAKES_NO_DIR`), the move is unresolved. `gitEnv` is true once a bare assignment or an
- * `export` set `GIT_DIR` or `GIT_WORK_TREE`. A move and an assignment hold within their own
- * subshell scope.
+ * (`MAKES_NO_DIR`), the move is unresolved. A move holds within its own subshell scope.
  */
 function commandPlaces(cmds, where = {}) {
   const places = new Map();
@@ -650,7 +575,7 @@ function commandPlaces(cmds, where = {}) {
   let others = false;
   const unchained = { chain: null, chainPrev: null, chainStack: null };
   return cmds.map((c, i) => {
-    let at = { options: [[]], gitEnv: false, prev: null, stack: [], fresh: [], ...unchained };
+    let at = { options: [[]], prev: null, stack: [], fresh: [], ...unchained };
     for (const id of c.scope) {
       if (places.has(id)) at = places.get(id);
       else places.set(id, (at = { ...at, ...unchained }));
@@ -673,11 +598,7 @@ function commandPlaces(cmds, where = {}) {
           return { dirs: null, options: top, missing: false };
         }
         const arg = c.program === "popd" ? undefined : ops[0];
-        const m = movedTo(dirs, arg, c, i, cmds, where, {
-          fresh: at.fresh,
-          made,
-          tmpdir: at.tmpdir,
-        });
+        const m = movedTo(dirs, arg, c, i, cmds, where, { fresh: at.fresh, made });
         if (!m.missing) return { ...m, options: [m.dirs] };
         return { ...m, options: others ? [null] : [dirs, m.near] };
       });
@@ -714,32 +635,19 @@ function commandPlaces(cmds, where = {}) {
       for (const w of c.prefix) {
         const name = (/^([A-Za-z_]\w*)\+?=/.exec(w) || [])[1];
         if (!name) continue;
-        if (name === "TMPDIR") next = { ...next, tmpdir: tmpdirValue(w, c) };
         const subs = c.prefix.filter((p) => p.includes("\u0000")).length;
         const inner =
           w === `${name}=\u0000` && subs === 1 && soleSubstitution(cmds[i - 1], c, cmds[i - 2]);
         const rest = next.fresh.filter(([n]) => n !== name);
-        const fresh = makesFreshFolder(inner) ? [[name, freshFolder(inner, next.tmpdir)]] : [];
+        const fresh = makesFreshFolder(inner) ? [[name, freshFolder(inner)]] : [];
         next = { ...next, fresh: [...rest, ...fresh] };
       }
     } else if (VARIABLE_SETTERS.has(c.program)) {
       const named = new Set(args.map((w) => /^[^=+]*/.exec(w)[0]));
       next = { ...next, fresh: next.fresh.filter(([n]) => !named.has(n)) };
-      const assigning = ASSIGNING_HEADS.has(c.program);
-      for (const w of args) {
-        if (!/^TMPDIR(?:\+?=|$)/.test(w)) continue;
-        if (c.program === "unset") next = { ...next, tmpdir: "" };
-        else if (!assigning) next = { ...next, tmpdir: null };
-        else if (w !== "TMPDIR") next = { ...next, tmpdir: tmpdirValue(w, c) };
-      }
     }
-    const assigned =
-      c.program === ""
-        ? c.prefix.some((w) => GIT_PLACE_ASSIGN.test(w))
-        : ASSIGNING_HEADS.has(c.program) && c.words.some((w) => GIT_PLACE_ASSIGN.test(w));
-    if (assigned) next = { ...next, gitEnv: true };
     places.set(own, next);
-    return { options: base, gitEnv: at.gitEnv, made: (p) => made.has(p) && made.get(p) < i };
+    return { options: base, made: (p) => made.has(p) && made.get(p) < i };
   });
 }
 
@@ -831,12 +739,17 @@ function shellCommands(text, st = newEvidence()) {
       for (const body of heredocSubstitutions(item.heredoc.body)) collect(body, depth + 1, scope);
     }
     const scripts = [];
-    const envScript = envSplitScript(prefix, words);
-    if (envScript) scripts.push(envScript.replace(/\u0000/g, ""));
-    if (program === "eval") {
-      const evalArgs = words[1] === "--" ? words.slice(2) : words.slice(1);
-      scripts.push(evalArgs.join(" ").replace(/\u0000/g, ""));
-    }
+    const split = prefix.findIndex(
+      (w, i) => w === "-S" && prefix.slice(0, i).some((p) => p.replace(/^.*\//, "") === "env"),
+    );
+    if (split >= 0) scripts.push([prefix[split + 1], ...words].join(" ").replace(/\u0000/g, ""));
+    if (program === "eval")
+      scripts.push(
+        words
+          .slice(1)
+          .join(" ")
+          .replace(/\u0000/g, ""),
+      );
     if (program === "find") {
       for (let i = 1; i < words.length; i++) {
         if (!/^-(exec|execdir|ok|okdir)$/.test(words[i])) continue;
