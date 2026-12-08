@@ -40,8 +40,8 @@ Migrations and integration tests exercise queries, but neither checks that privi
 - Platform backup / restore docs.
 - Platform serverless connection guidance.
 - DB routine-maintenance docs, edition = hosted major (e.g., PostgreSQL Routine Database Maintenance Tasks).
-- Safe-migration rule set (e.g., Squawk); record version.
-- The project's `docs/setup.md` (local database setup and reset) and `docs/data-schema.md` (documented schema), when present; a missing or starter-only document is a warning, not a stop.
+- Safe-migration rule set (e.g., Squawk); record the version.
+- The project's `docs/setup.md` (local database setup and reset) and `docs/data-schema.md` (documented schema), when present.
 
 ### Scope
 
@@ -77,7 +77,7 @@ Migrations and integration tests exercise queries, but neither checks that privi
 - [ ] **Platform Settings:** **If** the platform is managed → Steps 4, 17 — network, MFA, owners, backups and point-in-time recovery (e.g., dashboard, management API). Fallback: none. Mark those items `Not Checked`.
 - [ ] **Inspection CLI:** **If** the platform has one → Steps 14-16 — the inspection CLI (e.g., `supabase inspect db`). Fallback: read the engine's statistics views (e.g., `pg_stat_*`).
 - [ ] **Migration Linter:** **If** the migrations are SQL → Step 10 — a safe-migration linter (e.g., Squawk). Fallback: apply its rules by reading.
-- [ ] **Restore Target:** **If** the DB is hosted → Step 17 — the permission and tier to create a throwaway project. Fallback: none. A missing restore target is a finding.
+- [ ] **Restore Target:** **If** the DB is hosted → Step 17 — the permission and tier to create a throwaway project. Fallback: none. No restore target is a finding.
 
 ### 🔒 Gate 1: Prerequisites Check
 
@@ -147,9 +147,9 @@ Migrations and integration tests exercise queries, but neither checks that privi
 Within a severity, list security and data findings first.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

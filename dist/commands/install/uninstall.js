@@ -9,7 +9,8 @@
 //      devDeps are the consumer's — the bkit:gate:* names included — and are left alone.
 //   2b. docs/ (full/core uninstall): the owned `docs/templates/bkit-*.md` deleted. The ten
 //      project documents (`docs/architecture.md` …) and their `Project Documents` index rows
-//      belong to the project and stay.
+//      belong to the project and stay. The seeded `docs/areas.md` goes only while it still
+//      equals the shipped starter, and its bkit-written index row goes with it.
 //   3. .agents/ mirror files (bkit-prefix .md files in .claude/ .cursor/)
 //
 // Flags:
@@ -27,10 +28,12 @@ import { stripManagedBlock, detectMarkerStyle } from "../../install/managed-bloc
 import { readTemplate } from "../../render/parts.js";
 import { getInstallManifest, ISSUE_TRACKERS, } from "../../install/manifest.js";
 import { OPENCODE_PROVIDERS } from "../../shared/egress.js";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
 import { parseJson } from "../../shared/json.js";
 import { hashFile, isConsumerModified, mergeCanonicalHashes, readBkitVersion, writeBkitVersion, } from "../../install/version-file.js";
-import { getBkitDocsRoot, getPkgRoot, findTemplateSource, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
+import { getBkitDocsRoot, isBkitOwnRepo, findTemplateSource, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
 import { PAYLOAD_LINKS } from "../../install/payload-links.js";
+import { CANONICAL_AREA_MAP_PATH, PROJECT_INDEX_PATH, isPristineAreaMap, removeAreaIndexRow, } from "../../install/project-docs.js";
 import { removeOpencodeProviderBlock, renderOpencodeAgentsCommands, renderOpencodeJson, } from "../../install/modules/opencode.js";
 import { applyModelOverrides, buildOpencodeModelLookup, parseEffortMap, } from "../../render/models.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
@@ -415,6 +418,29 @@ export function buildDecisionTable(modules, ctx) {
             });
         }
     }
+    // `docs/areas.md` is the area map install seeds from the shipped starter. A copy still
+    // byte-equal to that starter holds nothing of the consumer's and goes; an edited map, or
+    // one migrated from a legacy `docs/components.md`, is project content and stays, even
+    // under --force and --nuke. Full/core uninstall only.
+    const areaMapAbs = path.join(ctx.cwd, CANONICAL_AREA_MAP_PATH);
+    if (moduleList.includes("core") &&
+        !seen.has(CANONICAL_AREA_MAP_PATH) &&
+        fs.lstatSync(areaMapAbs, { throwIfNoEntry: false }) !== undefined) {
+        seen.add(CANONICAL_AREA_MAP_PATH);
+        table.push(isPristineAreaMap(ctx.cwd)
+            ? {
+                file: CANONICAL_AREA_MAP_PATH,
+                decision: "delete",
+                reason: "area map still equals the starter install wrote — removed",
+                format: "byte-equal-text",
+            }
+            : {
+                file: CANONICAL_AREA_MAP_PATH,
+                decision: "preserve",
+                reason: "area map differs from the starter install wrote — project content, preserve",
+                format: "byte-equal-text",
+            });
+    }
     return table;
 }
 // ---------------------------------------------------------------------------
@@ -482,6 +508,9 @@ export async function runUninstall(modules, ctx) {
     const claudeAllowDerived = readBkitVersion(path.join(ctx.cwd, ".bkit", "version"))?.claudeAllowDerived ?? [];
     const table = buildDecisionTable(moduleList, ctx);
     result.decisions = table;
+    // The `docs/areas.md` index row bkit registered goes with the map: when this run deletes
+    // the map, or the consumer already did. A kept map keeps its row.
+    const areaMapStays = table.some((r) => r.file === CANONICAL_AREA_MAP_PATH && r.decision !== "delete");
     if (ctx.dryRun) {
         console.log(`${ctx.logPrefix} [dry-run] Decision table:`);
         console.log(formatDecisionTable(table));
@@ -543,7 +572,10 @@ export async function runUninstall(modules, ctx) {
                             // opencode.json ships `@@OPENCODE_*@@` sentinel KEYS; stripOpencodeJsonScope
                             // renders them for every tracker and provider bkit can have written.
                             const isOpencodeJson = templateRaw.includes("@@OPENCODE_TRACKER_MCP@@");
-                            const templateParsed = parseJson(templateRaw);
+                            const renderedTemplateRaw = summary.file === path.join(".claude", "settings.json")
+                                ? renderClaudeSettingsJson(templateRaw)
+                                : templateRaw;
+                            const templateParsed = parseJson(renderedTemplateRaw);
                             if (!templateParsed.ok)
                                 throw new Error(`${templatePath} is not valid JSON`);
                             const templateDoc = templateParsed.value;
@@ -612,7 +644,10 @@ export async function runUninstall(modules, ctx) {
                             // markered-text: strip bkit marker block, preserve consumer content
                             const content = fs.readFileSync(absPath, "utf-8");
                             const style = detectMarkerStyle(content) ?? "html-comment";
-                            const stripped = stripManagedBlock(content, style);
+                            const blockStripped = stripManagedBlock(content, style);
+                            const stripped = summary.file === PROJECT_INDEX_PATH && !areaMapStays
+                                ? removeAreaIndexRow(blockStripped)
+                                : blockStripped;
                             // A bkit-seeded markdown file (AGENTS.md, CLAUDE.md) keeps its `# Title` H1
                             // OUTSIDE the bkit block. A markdown file reduced to a lone ATX heading (its only
                             // non-blank line) is a husk and is deleted. Scoped to .md/.mdc (shell/gitignore
@@ -787,7 +822,7 @@ export async function runUninstall(modules, ctx) {
     // elsewhere in the repo stay.
     if (moduleList.includes("core")) {
         const templatesDir = path.join(ctx.cwd, TEMPLATE_COPIES_DIR);
-        if (path.resolve(ctx.cwd) !== getPkgRoot() && fs.existsSync(templatesDir)) {
+        if (!isBkitOwnRepo(ctx.cwd) && fs.existsSync(templatesDir)) {
             result.deleted.push(TEMPLATE_COPIES_DIR);
             if (!ctx.dryRun) {
                 fs.rmSync(templatesDir, { recursive: true, force: true });
@@ -799,7 +834,7 @@ export async function runUninstall(modules, ctx) {
     // bkit-created symlinks into the package and go with it. Symlinks ONLY — a real
     // directory or file at that path is consumer content (install's no-clobber guard)
     // and stays. Never in dogfood, where `.bkit/core` is bkit's own source.
-    if (moduleList.includes("core") && path.resolve(ctx.cwd) !== getPkgRoot()) {
+    if (moduleList.includes("core") && !isBkitOwnRepo(ctx.cwd)) {
         for (const { relPath } of PAYLOAD_LINKS) {
             const linkAbs = path.join(ctx.cwd, relPath);
             let st = null;

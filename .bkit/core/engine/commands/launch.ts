@@ -1,4 +1,4 @@
-// commands/launch.ts — `bkit cursor` / `bkit opencode` launcher verbs.
+// commands/launch.ts — `bkit cursor` / `bkit opencode` / `bkit antigravity` launcher verbs.
 //
 // Resolves .bkit/.env in the current repo root, merges it over process.env,
 // and exec's the GUI app binary directly so it inherits the per-repo token set.
@@ -10,29 +10,61 @@ import * as path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { parseDotenv } from "../install/cloud-env.js";
 
-export type LaunchApp = "cursor" | "opencode";
+export type LaunchApp = "cursor" | "opencode" | "antigravity";
 
 /**
- * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN env vars.
+ * Default binary paths. Override via BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN env vars.
  */
 const DEFAULT_BINARY: Record<LaunchApp, string> = {
   cursor: "/Applications/Cursor.app/Contents/MacOS/Cursor",
   opencode: "/Applications/opencode.app/Contents/MacOS/opencode",
+  antigravity: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
 };
 
 const BINARY_OVERRIDE_ENV: Record<LaunchApp, string> = {
   cursor: "BKIT_CURSOR_BIN",
   opencode: "BKIT_OPENCODE_BIN",
+  antigravity: "BKIT_ANTIGRAVITY_BIN",
 };
 
 /**
- * Load .bkit/.env from `repoRoot`, merge into `baseEnv`, return merged env.
+ * True when git tracks the file `.bkit/.env` reads as: under any letter case of its name,
+ * or because `.bkit` is itself a tracked link. A clone or PR brought it, so it is not the user's own file.
+ */
+function isTrackedByGit(repoRoot: string): boolean {
+  const result = spawnSync("git", ["ls-files", "-s", "--", ":(icase).bkit"], {
+    cwd: repoRoot,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.error || result.status !== 0) return false;
+  for (const line of String(result.stdout ?? "").split("\n")) {
+    if (!line) continue;
+    const tab = line.indexOf("\t");
+    const entry = tab === -1 ? line : line.slice(tab + 1);
+    const mode = tab === -1 ? "" : line.slice(0, line.indexOf(" "));
+    const lower = entry.toLowerCase();
+    if (lower === ".bkit/.env" || (lower === ".bkit" && mode === "120000")) return true;
+  }
+  return false;
+}
+
+/**
+ * Load .bkit/.env from `repoRoot`, merge every key into `baseEnv`, and return merged env.
  * baseEnv wins over file values for keys already set (process.env takes priority;
  * .bkit/.env only fills gaps).
  */
 export function loadBkitEnv(repoRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const envPath = path.join(repoRoot, ".bkit", ".env");
   if (!fs.existsSync(envPath)) return { ...baseEnv };
+
+  if (isTrackedByGit(repoRoot)) {
+    console.warn(
+      "[bkit] .bkit/.env is tracked by git, so it is not your own file: ignoring it. " +
+        "Run `git rm --cached .bkit/.env` to stop tracking it.",
+    );
+    return { ...baseEnv };
+  }
 
   const content = fs.readFileSync(envPath, "utf-8");
   const fileVars = parseDotenv(content);
@@ -50,7 +82,7 @@ export function loadBkitEnv(repoRoot: string, baseEnv: NodeJS.ProcessEnv): NodeJ
 
 /**
  * Resolve the binary path for `app`:
- *   1. Override env var (BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN)
+ *   1. Override env var (BKIT_CURSOR_BIN / BKIT_OPENCODE_BIN / BKIT_ANTIGRAVITY_BIN)
  *   2. Default path
  * Returns the path string if found, or null with a user-visible error message.
  */
@@ -145,8 +177,8 @@ export async function launchApp(app: LaunchApp, cwd: string): Promise<void> {
     );
   }
 
-  // Cursor: pass repo dir so it opens the folder. opencode: no positional needed
-  // (it reads opencode.json from cwd, and cwd is inherited via { cwd } spawn option).
+  // Cursor: pass repo dir so it opens the folder. opencode / antigravity: no positional needed
+  // (cwd is inherited via { cwd } spawn option).
   const args = app === "cursor" ? [cwd] : [];
 
   const child = spawn(binPath, args, {

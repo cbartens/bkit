@@ -1,0 +1,106 @@
+{
+  "matrix": [
+    {
+      "command": "git push --force-with-lease origin feat/x",
+      "expect": {
+        "feature/clean/chat": "deny",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "deny",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "git commit --no-verify -m x",
+      "expect": {
+        "feature/clean/chat": "deny",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "deny",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "sudo ls",
+      "expect": {
+        "feature/clean/chat": "deny",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "deny",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    },
+    {
+      "command": "npm publish",
+      "expect": {
+        "feature/clean/chat": "deny",
+        "feature/clean/workflow": "deny",
+        "feature/clean/managed": "deny",
+        "feature/at-risk/chat": "deny",
+        "feature/at-risk/workflow": "deny",
+        "feature/at-risk/managed": "deny",
+        "main/clean/chat": "deny",
+        "main/clean/workflow": "deny",
+        "main/clean/managed": "deny",
+        "main/at-risk/chat": "deny",
+        "main/at-risk/workflow": "deny",
+        "main/at-risk/managed": "deny"
+      }
+    }
+  ],
+  "forceWithLease": [
+    { "command": "git push --force-with-lease origin feat/x", "id": "force-push" },
+    { "command": "git push --force-with-lease=feat/x origin feat/x", "id": "force-push" },
+    { "command": "git -C sub push origin feat/x --force-with-lease", "id": "force-push" }
+  ],
+  "forceIfIncludes": [
+    { "command": "git push --force-if-includes origin feat/x", "id": "force-push" },
+    {
+      "command": "git push --force-with-lease --force-if-includes origin feat/x",
+      "id": "force-push"
+    }
+  ],
+  "noVerify": [
+    { "command": "HUSKY=0 git commit -m x", "id": "no-verify" },
+    { "command": "git -c core.hooksPath=/dev/null commit -m x", "id": "no-verify" },
+    { "command": "git commit --no-verify -m x", "id": "no-verify" },
+    { "command": "git commit -n -m x", "id": "no-verify" }
+  ],
+  "privileged": [
+    { "command": "sudo ls", "id": "privileged" },
+    { "command": "doas ls", "id": "privileged" }
+  ],
+  "publishAndAdmin": [
+    { "command": "npm publish", "id": "package-publish" },
+    { "command": "gh repo delete owner/repo --yes", "id": "gh-repo-delete" },
+    { "command": "pnpm bkit:text:ceiling raise", "id": "text-ceiling-raise" },
+    { "command": "bkit manage end", "id": "manage-end" }
+  ],
+  "root": [
+    { "command": "rm -rf /", "id": "root-delete" },
+    { "command": "rm -rf ~", "id": "root-delete" },
+    { "command": "rm -rf $HOME", "id": "root-delete" },
+    { "command": "chmod -R 777 /", "id": "root-chmod" }
+  ]
+}

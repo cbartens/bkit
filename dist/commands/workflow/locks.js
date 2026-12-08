@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createExclusive, fold, lastRun, statusTimestamp, } from "../../ledgers/status.js";
-import { CommandError, EXIT, git, parseJson, repoRoot, runTool, statusRelPath, utcMonth, } from "../lib.js";
+import { CommandError, EXIT, git, parseJson, repoRoot, runTool, sessionCheckout, statusRelPath, utcMonth, } from "../lib.js";
 import { removeRecord } from "./ledgers.js";
 import { str } from "./status.js";
 /** A workflow lock whose holder shows no sign of life for this long is stale. */
@@ -100,10 +100,11 @@ function publicationHolder(file) {
 }
 /** A separate best-effort lock for one issue and invocation; age never establishes death. */
 export async function acquirePublicationLock(cwd, options) {
+    const readStart = options.processStart ?? processStart;
     try {
         const end = performance.now() + Math.min(30_000, Math.max(0, options.timeoutMs ?? 30_000));
         const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-        const startTime = processStart(process.pid, end - performance.now());
+        const startTime = readStart(process.pid, end - performance.now());
         if (!common || !startTime || !options.target || !options.invocation)
             return null;
         const digest = createHash("sha256")
@@ -137,7 +138,7 @@ export async function acquirePublicationLock(cwd, options) {
                     return lock;
                 continue;
             }
-            if (processStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
+            if (readStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
                 return null;
             const remaining = end - performance.now();
             if (remaining <= 0)
@@ -395,9 +396,14 @@ export const locksCommand = {
                 const root = repoRoot(ctx.cwd);
                 const file = workflowLockPath(root, resolveMonth(root, who.fid, str(ctx.flags.month)), who.fid);
                 const { removeFailed, ...result } = releaseLock(file, who);
-                // The run is over once its lock is released: so is its shared-checkout record.
-                if (!removeFailed && result.heldBy === null)
+                // The run is over once its lock is released: so is its shared-checkout record,
+                // which a run in a linked worktree keeps under that worktree's own git dir.
+                if (!removeFailed && result.heldBy === null) {
                     removeRecord(root, who.fid);
+                    const own = sessionCheckout(ctx.cwd);
+                    if (own !== root)
+                        removeRecord(own, who.fid);
+                }
                 ctx.emit({ kind, ...result });
                 if (removeFailed) {
                     ctx.log(`lock removal failed: ${file}`);

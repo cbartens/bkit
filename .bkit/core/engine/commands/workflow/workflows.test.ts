@@ -12,8 +12,10 @@ import { substituteWorkflow } from "../../render/trackers";
 import { runCommand } from "../lib";
 import { tipsText } from "../tips";
 import { newRecord, writeRecord } from "./ledgers";
+import { branchesCommand } from "./branches";
 import { EXIT_LOCK_BUSY, locksCommand } from "./locks";
 import { chatFingerprint } from "./run-facts";
+import { sessionPublication } from "./tracker";
 import { workflowsCommand } from "./workflows";
 
 useGateRunner();
@@ -122,11 +124,15 @@ const outsideCopy = {
 async function run(cwd: string, argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCommand([...argv, "--json"], [workflowsCommand, locksCommand], {
-    classicVerbs: new Set(),
-    cwd,
-    io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
-  });
+  const code = await runCommand(
+    [...argv, "--json"],
+    [workflowsCommand, locksCommand, branchesCommand],
+    {
+      classicVerbs: new Set(),
+      cwd,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    },
+  );
   return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
 }
 
@@ -262,6 +268,7 @@ describe("bkit workflows start", () => {
         workflow: "build",
         at: r.json.row.at,
         parentSha: git(cwd, "rev-parse", "HEAD"),
+        decisionLayout: "rows",
         limits: {
           "build.verify": { ask: true, max: 2 },
           "build.holistic": { ask: true, max: 2 },
@@ -376,8 +383,25 @@ describe("bkit workflows start", () => {
     it("writes none outside Claude Code", async () => {
       const cwd = repo();
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       await run(cwd, wf("start", "build"));
       expect(sessions(cwd)).toEqual([]);
+    });
+
+    it("writes an antigravity session row when ANTIGRAVITY_CONVERSATION_ID is set", async () => {
+      const cwd = repo();
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", A);
+      const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toEqual([
+        expect.objectContaining({
+          workflow: "build",
+          platform: "antigravity",
+          session: chatFingerprint("antigravity", A),
+        }),
+      ]);
+      expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(A);
     });
   });
 
@@ -571,6 +595,8 @@ describe("bkit workflows start — resume facts", () => {
       gate: null,
       sourceChanged: null,
       status: "OPEN",
+      questions: 1,
+      counted: false,
       plan: `docs/plans/${M}/${FID}-plan.md`,
     });
   });
@@ -867,6 +893,49 @@ describe("bkit workflows fail", () => {
     expect(fs.existsSync(path.join(wt, REL, ".rebase-failed"))).toBe(false);
   });
 
+  it("reports handoverNeeded and clears .rebase-failed after branches sync --merge leaves a pending conflict", async () => {
+    const cwd = repo();
+    const remote = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-remote-")),
+    );
+    dirs.push(remote);
+    git(remote, "init", "-q", "--bare");
+    git(cwd, "remote", "set-url", "origin", remote);
+    git(cwd, "push", "-q", "origin", "dev");
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    write(wt, "a.txt", "feature\n");
+    git(wt, "add", "a.txt");
+    git(wt, "commit", "-qm", "feat: edit a.txt");
+    write(cwd, "a.txt", "dev\n");
+    git(cwd, "add", "a.txt");
+    git(cwd, "commit", "-qm", "chore: dev edit a.txt");
+    git(cwd, "push", "-q", "origin", "dev");
+    const sentinel = `${REL}/.rebase-failed`;
+    const sync = await run(wt, [
+      "branches",
+      "sync",
+      "--merge",
+      `--fid=${FID}`,
+      `--sentinel=${sentinel}`,
+    ]);
+    expect(sync.code).toBe(24);
+    expect(sync.json).toMatchObject({
+      outcome: "pending",
+      pending: ["a.txt"],
+    });
+    const r = await run(wt, wf("fail", "ship", `--month=${M}`, "--token=t"));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      rebaseAborted: true,
+      sentinels: [{ name: ".rebase-failed", path: path.join(wt, sentinel) }],
+      handoverNeeded: true,
+    });
+    expect(sync.json.sentinel).toBe(sentinel);
+    expect(fs.existsSync(path.join(wt, sentinel))).toBe(false);
+    expect(git(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe("");
+  });
+
   it("clears ship's .deferred-blocked in the worktree being shipped", async () => {
     const cwd = repo();
     const wt = path.join(cwd, ".worktrees", FID);
@@ -940,9 +1009,661 @@ describe("bkit workflows fail", () => {
     expect(r.json.trackerState).toBe(state);
   });
 
+  it("rewrites the error and stderr files with configured secret values redacted and stderr cut to 20 lines", async () => {
+    const cwd = repo();
+    const secret = "ghp_fakeSecretValue1234567890";
+    const before = process.env["BKIT_GH_TOKEN"];
+    process.env["BKIT_GH_TOKEN"] = secret;
+    try {
+      const stderr = Array.from({ length: 30 }, (_, i) => `line ${i + 1} token=${secret}`);
+      write(cwd, `${REL}/build-error.md`, `tests failed with ${secret}\n`);
+      write(cwd, `${REL}/build-stderr.md`, `${stderr.join("\n")}\n`);
+      const r = await run(
+        cwd,
+        wf(
+          "fail",
+          "build",
+          "--step-number=14",
+          "--step-title=Run Tests",
+          `--error-file=${REL}/build-error.md`,
+          `--stderr-file=${REL}/build-stderr.md`,
+        ),
+      );
+      expect(r.code).toBe(0);
+      const errorText = fs.readFileSync(path.join(cwd, `${REL}/build-error.md`), "utf8");
+      const stderrText = fs.readFileSync(path.join(cwd, `${REL}/build-stderr.md`), "utf8");
+      expect(errorText).not.toContain(secret);
+      expect(errorText).toContain("<BKIT_GH_TOKEN>");
+      expect(stderrText).not.toContain(secret);
+      expect(stderrText).toContain("<BKIT_GH_TOKEN>");
+      expect(stderrText.split("\n").filter((l) => l !== "")).toHaveLength(20);
+      expect(stderrText).toContain("line 30 ");
+      expect(stderrText).not.toContain("line 10 ");
+    } finally {
+      restoreEnvironment("BKIT_GH_TOKEN", before);
+    }
+  });
+
+  it("redacts credentials beyond the tracker keys from the error and stderr files", async () => {
+    const cwd = repo();
+    const token = "svc_fakeTokenValue9876543210";
+    const password = "fakePassw0rdValue";
+    const before = process.env["BKIT_TEST_SERVICE_TOKEN"];
+    process.env["BKIT_TEST_SERVICE_TOKEN"] = token;
+    try {
+      const body = `migration failed: ${token} at postgres://app:${password}@db/app\n`;
+      write(cwd, `${REL}/build-error.md`, body);
+      write(cwd, `${REL}/build-stderr.md`, body);
+      const r = await run(
+        cwd,
+        wf(
+          "fail",
+          "build",
+          "--step-number=14",
+          "--step-title=Run Tests",
+          `--error-file=${REL}/build-error.md`,
+          `--stderr-file=${REL}/build-stderr.md`,
+        ),
+      );
+      expect(r.code).toBe(0);
+      for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+        const text = fs.readFileSync(path.join(cwd, f), "utf8");
+        expect(text, f).not.toContain(token);
+        expect(text, f).not.toContain(password);
+        expect(text, f).toContain("<BKIT_TEST_SERVICE_TOKEN>");
+        expect(text, f).toContain("<redacted>");
+      }
+    } finally {
+      restoreEnvironment("BKIT_TEST_SERVICE_TOKEN", before);
+    }
+  });
+
+  it("redacts token-shaped values that no environment variable holds from the error and stderr files", async () => {
+    const cwd = repo();
+    const bearer = ["fakeBearer", "Value", "0123456789abcdef"].join("");
+    const pemBody = ["MIIFakeKeyBody", "LineOne0123456789", "LineTwoABCDEFGHIJ"].join("");
+    const ghp = ["ghp", "_", "fakeGithubTokenValue", "1234567890"].join("");
+    const body = [
+      `curl failed: Authorization: Bearer ${bearer}`,
+      "-----BEGIN RSA PRIVATE KEY-----",
+      pemBody,
+      "-----END RSA PRIVATE KEY-----",
+      `read from .env: ${ghp}`,
+      "",
+    ].join("\n");
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      expect(text, f).not.toContain(bearer);
+      expect(text, f).not.toContain(pemBody);
+      expect(text, f).not.toContain(ghp);
+      expect(text, f).toContain("<redacted>");
+    }
+  });
+
+  it("redacts refresh_token and id_token values and the ghu_, ghr_, sk_live_, rk_live_, ASIA, AIza and npm_ prefixes", async () => {
+    const cwd = repo();
+    const fake = (prefix: string) => [prefix, "fakeTokenValue", "0123456789AB"].join("");
+    const values = [
+      ["refreshFake", "TokenValue", "0123"].join(""),
+      ["idFake", "TokenValue", "4567"].join(""),
+      fake("ghu_"),
+      fake("ghr_"),
+      fake("sk_live_"),
+      fake("rk_live_"),
+      ["ASIA", "FAKEKEYID0123456"].join(""),
+      ["AIza", "FakeGoogleKey0123456789abcdefghij-_"].join(""),
+      ["npm_", "FakeNpmToken0123456789abcdefghijklm"].join("") + "n",
+    ];
+    const body = [
+      `oauth failed: refresh_token=${values[0]}&id_token=${values[1]}`,
+      ...values.slice(2).map((v) => `read: ${v}`),
+      "",
+    ].join("\n");
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      for (const v of values) expect(text, `${f} ${v.slice(0, 8)}`).not.toContain(v);
+      expect(text, f).toContain("refresh_token=<redacted>");
+      expect(text, f).toContain("id_token=<redacted>");
+    }
+  });
+
+  it("redacts JSON-quoted access_token, refresh_token and id_token values and keeps their keys", async () => {
+    const cwd = repo();
+    const values = [
+      ["ya29.fakeAccess", "Value0123"].join(""),
+      ["1//0gFakeRefresh", "Value4567"].join(""),
+      ["eyJfakeId", "Value89AB"].join(""),
+    ];
+    const body = `oauth: {"access_token":"${values[0]}", "refresh_token" : "${values[1]}","id_token":"${values[2]}"}\n`;
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      for (const v of values) expect(text, f).not.toContain(v);
+      expect(text, f).toContain('"access_token":"<redacted>"');
+      expect(text, f).toContain('"id_token":"<redacted>"');
+    }
+  });
+
+  it("keeps npm_ environment names and ASIA- or AKIA-led words that are not token-shaped", async () => {
+    const cwd = repo();
+    const body = [
+      "TypeError: process.env.npm_package_version is undefined",
+      "npm_config_registry=https://registry.npmjs.org/ npm_lifecycle_event=test",
+      "region ASIA_PACIFIC_REGION and AKIA_STYLE_NAME",
+      "",
+    ].join("\n");
+    write(cwd, `${REL}/build-error.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8")).toBe(body);
+  });
+
+  it("scrubs the log folder of a linked worktree that sits outside the main checkout", async () => {
+    const cwd = repo();
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-wt-")));
+    try {
+      const wt = path.join(outside, "wt");
+      git(cwd, "worktree", "add", "-q", "-b", `feat/${FID}`, wt);
+      const secret = ["refreshFake", "Worktree", "0123"].join("");
+      write(wt, `${REL}/build-error.md`, `oauth failed: refresh_token=${secret}\n`);
+      const r = await run(
+        wt,
+        wf(
+          "fail",
+          "build",
+          `--month=${M}`,
+          "--step-number=14",
+          "--step-title=Run Tests",
+          `--error-file=${path.join(wt, REL, "build-error.md")}`,
+        ),
+      );
+      expect(r.err).not.toContain("log folder");
+      expect(r.code).toBe(0);
+      const text = fs.readFileSync(path.join(wt, REL, "build-error.md"), "utf8");
+      expect(text).not.toContain(secret);
+      expect(text).toContain("refresh_token=<redacted>");
+    } finally {
+      git(cwd, "worktree", "remove", "--force", path.join(outside, "wt"));
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("redacts a private-key body whose BEGIN or END line is missing from the error and stderr files", async () => {
+    const cwd = repo();
+    const tail = ["MIIFakeTailBody", "LineOne0123456789+/"].join("");
+    const tailTwo = ["FakeTailBody", "LineTwoABCDEFGHIJ=="].join("");
+    const head = ["MIIFakeHeadBody", "LineOne0123456789"].join("");
+    const body = [
+      "stderr tail starts mid-key:",
+      tail,
+      tailTwo,
+      "-----END RSA PRIVATE KEY-----",
+      "then a key that never ends:",
+      "-----BEGIN PRIVATE KEY-----",
+      head,
+      "",
+    ].join("\n");
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      expect(text, f).not.toContain(tail);
+      expect(text, f).not.toContain(tailTwo);
+      expect(text, f).not.toContain(head);
+      expect(text, f).toContain("stderr tail starts mid-key:");
+      expect(text, f).toContain("then a key that never ends:");
+    }
+  });
+
+  it("skips an error or stderr file outside the run's log folder, names it in refusedFiles, and still records the failure", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-outside-"));
+    try {
+      const abs = path.join(outside, "notes.md");
+      const secret = ["fakeOutside", "Value", "1234"].join("");
+      const original = `kept as is: token=${secret}\n${"x\n".repeat(30)}`;
+      fs.writeFileSync(abs, original);
+      for (const bad of ["package.json", abs]) {
+        const cwd = repo();
+        const pkg = `${JSON.stringify({ name: "x", note: secret }, null, 2)}\n${"\n".repeat(25)}`;
+        write(cwd, "package.json", pkg);
+        const valid = `tests failed: token=${["fakeInside", "Value", "5678"].join("")}\n`;
+        write(cwd, `${REL}/build-error.md`, valid);
+        const started = await run(cwd, wf("start", "build"));
+        const r = await run(
+          cwd,
+          wf(
+            "fail",
+            "build",
+            `--month=${M}`,
+            `--token=${started.json.lock.token}`,
+            "--step-number=14",
+            "--step-title=Run Tests",
+            `--error-file=${REL}/build-error.md`,
+            `--stderr-file=${bad}`,
+          ),
+        );
+        expect(r.code, bad).toBe(0);
+        expect(r.json.refusedFiles, bad).toEqual([bad]);
+        expect(rows(statusOf(cwd)).at(-1), bad).toMatchObject({ type: "workflow-failed" });
+        expect(r.json.lock, bad).toMatchObject({ released: true });
+        expect(fs.existsSync(path.join(cwd, REL, ".lock")), bad).toBe(false);
+        expect(String(r.json.comment), bad).not.toContain(secret);
+        expect(fs.readFileSync(path.join(cwd, "package.json"), "utf8"), bad).toBe(pkg);
+        expect(fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8"), bad).toContain(
+          "token=<redacted>",
+        );
+      }
+      expect(fs.readFileSync(abs, "utf8")).toBe(original);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("skips an error or stderr file that is a symbolic link to a file outside the log folder and leaves that file unchanged", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-outside-"));
+    try {
+      const target = path.join(outside, "notes.md");
+      const secret = ["fakeOutside", "Value", "1234"].join("");
+      const original = `kept as is: token=${secret}\n${"x\n".repeat(30)}`;
+      fs.writeFileSync(target, original);
+      for (const [flag, name, other, otherName] of [
+        ["--error-file", "build-error.md", "--stderr-file", "build-stderr.md"],
+        ["--stderr-file", "build-stderr.md", "--error-file", "build-error.md"],
+      ]) {
+        const cwd = repo();
+        write(cwd, `${REL}/${otherName}`, "tests failed\n");
+        const link = path.join(cwd, REL, name);
+        fs.symlinkSync(target, link);
+        const started = await run(cwd, wf("start", "build"));
+        const r = await run(
+          cwd,
+          wf(
+            "fail",
+            "build",
+            `--month=${M}`,
+            `--token=${started.json.lock.token}`,
+            "--step-number=14",
+            "--step-title=Run Tests",
+            `${flag}=${REL}/${name}`,
+            `${other}=${REL}/${otherName}`,
+          ),
+        );
+        expect(r.code, flag).toBe(0);
+        expect(r.json.refusedFiles, flag).toEqual([`${REL}/${name}`]);
+        expect(rows(statusOf(cwd)).at(-1), flag).toMatchObject({ type: "workflow-failed" });
+        expect(fs.existsSync(path.join(cwd, REL, ".lock")), flag).toBe(false);
+        expect(String(r.json.comment), flag).not.toContain(secret);
+        expect(fs.readFileSync(target, "utf8"), flag).toBe(original);
+        expect(fs.lstatSync(link).isSymbolicLink(), flag).toBe(true);
+        expect(fs.readFileSync(path.join(cwd, REL, otherName), "utf8"), flag).toBe(
+          "tests failed\n",
+        );
+      }
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("skips a log-folder file other than {workflow}-error.md and {workflow}-stderr.md, such as status.jsonl", async () => {
+    const cwd = repo();
+    const started = await run(cwd, wf("start", "build"));
+    const secret = ["fakeNotes", "Value", "1357"].join("");
+    const notes = `token=${secret}\n`;
+    write(cwd, `${REL}/notes.md`, notes);
+    fs.appendFileSync(
+      statusOf(cwd),
+      jsonl(Array.from({ length: 25 }, (_, n) => ({ type: "padding", n }))),
+    );
+    const before = fs.readFileSync(statusOf(cwd), "utf8");
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/notes.md`,
+        `--stderr-file=${REL}/status.jsonl`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    expect(r.json.refusedFiles).toEqual([`${REL}/notes.md`, `${REL}/status.jsonl`]);
+    expect(fs.readFileSync(path.join(cwd, REL, "notes.md"), "utf8")).toBe(notes);
+    expect(fs.readFileSync(statusOf(cwd), "utf8").startsWith(before)).toBe(true);
+    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
+    expect(String(r.json.comment)).not.toContain(secret);
+  });
+
+  it("skips an error file it cannot rewrite, quotes none of it, and still records the failure", async () => {
+    const cwd = repo();
+    const started = await run(cwd, wf("start", "build"));
+    const secret = ["fakeReadOnly", "Value", "2468"].join("");
+    write(cwd, `${REL}/build-error.md`, `tests failed: token=${secret}\n`);
+    fs.chmodSync(path.join(cwd, REL, "build-error.md"), 0o444);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
+    expect(String(r.json.comment)).not.toContain(secret);
+    // Scrubbing leaves "tests failed" in place, so its absence shows the file was never quoted.
+    expect(String(r.json.comment)).not.toContain("tests failed");
+    expect(String(r.json.comment)).toMatch(
+      /^Error: \(error file skipped: cannot be opened for writing \(EACCES\)\)$/m,
+    );
+    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
+    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
+  });
+
+  /** Runs `workflows fail` for a started build with `flags`, and asserts the failure is recorded and the lock released. */
+  async function failRecorded(cwd: string, ...flags: string[]) {
+    const started = await run(cwd, wf("start", "build"));
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--step-number=14",
+        "--step-title=Run Tests",
+        ...flags,
+      ),
+    );
+    expect(r.code).toBe(0);
+    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-failed" });
+    expect(fs.existsSync(path.join(cwd, REL, ".lock"))).toBe(false);
+    return r;
+  }
+
+  it("keeps the --error text and says on the Error line that the error file was skipped, and why", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
+    const r = await failRecorded(cwd, "--error=gate red", `--error-file=${REL}/build-error.md`);
+    expect(String(r.json.comment)).toMatch(
+      /^Error: gate red \(error file skipped: does not resolve to a file \(ENOENT\)\)$/m,
+    );
+  });
+
+  it("skips a stderr file in the log folder that is a hard link to a file outside it, and leaves that file unchanged", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-fail-hardlink-"));
+    try {
+      const target = path.join(outside, "notes.md");
+      const original = `kept as is, line 0\n${Array.from({ length: 40 }, (_, i) => `kept as is, line ${i + 1}\n`).join("")}`;
+      fs.writeFileSync(target, original);
+      const cwd = repo();
+      fs.mkdirSync(path.join(cwd, REL), { recursive: true });
+      fs.linkSync(target, path.join(cwd, REL, "build-stderr.md"));
+      const r = await failRecorded(cwd, `--stderr-file=${REL}/build-stderr.md`);
+      expect(r.json.refusedFiles).toEqual([`${REL}/build-stderr.md`]);
+      expect(String(r.json.comment)).not.toContain("kept as is");
+      expect(fs.readFileSync(target, "utf8")).toBe(original);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("skips an error file in the log folder that is a directory", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, REL, "build-error.md"), { recursive: true });
+    const r = await failRecorded(cwd, `--error-file=${REL}/build-error.md`);
+    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
+  });
+
+  it("skips a stderr file in the log folder that is a FIFO, without waiting on it", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
+    const fifo = path.join(cwd, REL, "build-stderr.md");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const r = await failRecorded(cwd, `--stderr-file=${REL}/build-stderr.md`);
+    expect(r.json.refusedFiles).toEqual([`${REL}/build-stderr.md`]);
+  });
+
+  it.each<[string, (cwd: string) => void]>([
+    ["a missing error file", () => undefined],
+    [
+      "an error file that is a dangling symbolic link",
+      (cwd) => fs.symlinkSync(path.join(cwd, "gone.md"), path.join(cwd, REL, "build-error.md")),
+    ],
+  ])("skips %s, still prints the comment and names it in refusedFiles", async (_name, place) => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, REL), { recursive: true });
+    place(cwd);
+    write(cwd, `${REL}/build-stderr.md`, "tests failed\n");
+    const r = await failRecorded(
+      cwd,
+      `--error-file=${REL}/build-error.md`,
+      `--stderr-file=${REL}/build-stderr.md`,
+    );
+    expect(r.json.refusedFiles).toEqual([`${REL}/build-error.md`]);
+    expect(String(r.json.comment)).toContain("tests failed");
+  });
+
+  it("scrubs an AWS key ID followed by more letters, digits or an underscore", async () => {
+    const cwd = repo();
+    const keys = [
+      "AKIAIOSFODNN7EXAMPLE_backup",
+      "AKIAIOSFODNN7EXAMPLE2X9",
+      "ASIAIOSFODNN7EXAMPLEZZ",
+      "KEY_AKIAIOSFODNN7EXAMPLE",
+      "backup_ASIAIOSFODNN7EXAMPLE",
+    ];
+    write(cwd, `${REL}/build-error.md`, `${keys.map((k) => `aws key ${k}`).join("\n")}\n`);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, REL, "build-error.md"), "utf8");
+    expect(text).not.toContain("IOSFODNN7EXAMPLE");
+    expect(text.match(/<redacted>/g)).toHaveLength(5);
+  });
+
+  it("redacts the values of credential env vars named KEY, PASS or WEBHOOK from the error and stderr files", async () => {
+    const cwd = repo();
+    const values: Record<string, string> = {
+      BKIT_TEST_SERVICE_ROLE_KEY: ["fakeServiceRole", "Value", "98765"].join(""),
+      BKIT_TEST_SMTP_PASS: ["fakeSmtp", "Pass", "Value4321"].join(""),
+      BKIT_TEST_ALERT_WEBHOOK_URL: `https://hooks.example.test/services/${["T0FAKE", "B0FAKE", "xyz123"].join("/")}`,
+    };
+    const before = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+    for (const [k, v] of Object.entries(values)) process.env[k] = v;
+    try {
+      const body = `${Object.values(values)
+        .map((v) => `failed with ${v}`)
+        .join("\n")}\n`;
+      write(cwd, `${REL}/build-error.md`, body);
+      write(cwd, `${REL}/build-stderr.md`, body);
+      const r = await run(
+        cwd,
+        wf(
+          "fail",
+          "build",
+          "--step-number=14",
+          "--step-title=Run Tests",
+          `--error-file=${REL}/build-error.md`,
+          `--stderr-file=${REL}/build-stderr.md`,
+        ),
+      );
+      expect(r.code).toBe(0);
+      for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+        const text = fs.readFileSync(path.join(cwd, f), "utf8");
+        for (const [k, v] of Object.entries(values)) {
+          expect(text, `${f} ${k}`).not.toContain(v);
+          expect(text, `${f} ${k}`).toContain(`<${k}>`);
+        }
+      }
+    } finally {
+      for (const [k, v] of Object.entries(before)) restoreEnvironment(k, v);
+    }
+  });
+
+  it("redacts the password of a URL with an empty user name from the error and stderr files", async () => {
+    const cwd = repo();
+    const password = ["fakeRedis", "Passw0rd", "Value"].join("");
+    const body = `connect failed: redis://:${password}@cache:6379/0\n`;
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      expect(text, f).not.toContain(password);
+      expect(text, f).toContain("redis://:<redacted>@cache:6379/0");
+    }
+  });
+
+  it("redacts a Bearer value in a quoted or JSON Authorization header from the error and stderr files", async () => {
+    const cwd = repo();
+    const dump = ["eyJfakeRuntime", "MintedJwt", "Value.abc123"].join("");
+    const jsonDump = ["eyJfakeJson", "BearerJwt", "Value.def456"].join("");
+    const body = [
+      `AxiosError: Request failed { headers: { Authorization: 'Bearer ${dump}' } }`,
+      `{"Authorization":"Bearer ${jsonDump}"}`,
+      "",
+    ].join("\n");
+    write(cwd, `${REL}/build-error.md`, body);
+    write(cwd, `${REL}/build-stderr.md`, body);
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--error-file=${REL}/build-error.md`,
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    for (const f of [`${REL}/build-error.md`, `${REL}/build-stderr.md`]) {
+      const text = fs.readFileSync(path.join(cwd, f), "utf8");
+      expect(text, f).not.toContain(dump);
+      expect(text, f).not.toContain(jsonDump);
+      expect(text, f).toContain("<redacted>");
+    }
+  });
+
+  it("writes the stderr file with the checkout path made relative and the home directory as ~", async () => {
+    const cwd = repo();
+    const home = os.homedir();
+    write(
+      cwd,
+      `${REL}/build-stderr.md`,
+      [`Error at ${cwd}/src/a.ts:10`, `    at load (${home}/.cache/tool/index.js:3)`, ""].join(
+        "\n",
+      ),
+    );
+    const r = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--step-number=14",
+        "--step-title=Run Tests",
+        `--stderr-file=${REL}/build-stderr.md`,
+      ),
+    );
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, `${REL}/build-stderr.md`), "utf8");
+    expect(text).not.toContain(cwd);
+    expect(text).not.toContain(home);
+    expect(text).toContain("src/a.ts:10");
+    expect(text).toContain("~/.cache/tool/index.js:3");
+  });
+
   it("prints the failure comment from --error-file, naming a lock it could not remove", async () => {
     const cwd = repo();
-    write(cwd, "tmp/error.md", "tests failed: 3\n\n");
+    write(cwd, `${REL}/build-error.md`, "tests failed: 3\n\n");
     const r = await run(
       cwd,
       wf(
@@ -951,7 +1672,7 @@ describe("bkit workflows fail", () => {
         "--step-number=14",
         "--step-title=Run Tests",
         "--sub-step=2",
-        "--error-file=tmp/error.md",
+        `--error-file=${REL}/build-error.md`,
       ),
     );
     expect(r.json.comment).toContain("### Workflow Failure");
@@ -962,7 +1683,7 @@ describe("bkit workflows fail", () => {
 
   it("bkit workflows fail --next-step adds a Next step line to the failure comment and prints nextStep", async () => {
     const cwd = repo();
-    write(cwd, "tmp/error.md", "CI is red\n\n");
+    write(cwd, `${REL}/ship-error.md`, "CI is red\n\n");
     const r = await run(
       cwd,
       wf(
@@ -970,7 +1691,7 @@ describe("bkit workflows fail", () => {
         "ship",
         "--step-number=10",
         "--step-title=Merge Gate + Merge PR",
-        "--error-file=tmp/error.md",
+        `--error-file=${REL}/ship-error.md`,
         "--next-step=/bkit-debug 911-ship-failed-merge",
       ),
     );
@@ -1048,7 +1769,7 @@ describe("bkit workflows fail", () => {
 
   it("bkit workflows fail treats an empty --next-step as absent", async () => {
     const cwd = repo();
-    write(cwd, "tmp/error.md", "CI is red\n\n");
+    write(cwd, `${REL}/ship-error.md`, "CI is red\n\n");
     const r = await run(
       cwd,
       wf(
@@ -1056,7 +1777,7 @@ describe("bkit workflows fail", () => {
         "ship",
         "--step-number=10",
         "--step-title=Merge Gate + Merge PR",
-        "--error-file=tmp/error.md",
+        `--error-file=${REL}/ship-error.md`,
         "--next-step=",
       ),
     );
@@ -1113,9 +1834,10 @@ describe("bkit workflows close", () => {
   const writtenOutcome = (cwd: string) => statsOf(cwd).find((x) => x.kind === "outcome");
   const NO_LINES = { added: 0, deleted: 0, files: 0 };
 
-  // A close reads the running Claude Code session's transcripts: tests run inside one.
+  // A close reads the running Claude Code or Antigravity session's transcripts: tests may run inside one.
   beforeEach(() => {
     vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
   });
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -1162,6 +1884,7 @@ describe("bkit workflows close", () => {
     it("counts subagents of an earlier chat the run's session rows name", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       const cwd = closable();
       fs.appendFileSync(
         statusOf(cwd),
@@ -1185,9 +1908,57 @@ describe("bkit workflows close", () => {
     it("records no context block, and still closes, outside a Claude Code session", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
       const cwd = closable();
       expect((await run(cwd, wf("close", "build"))).code).toBe(0);
       expect(writtenOutcome(cwd)).not.toHaveProperty("context");
+    });
+
+    it("records orchestrator context peak from the closing Antigravity 2.0 session", async () => {
+      const appDataDir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
+      );
+      dirs.push(appDataDir);
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
+      const cwd = repo();
+      const started = await run(cwd, wf("start", "build"));
+      expect(started.code).toBe(0);
+      const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(logDir, "transcript.jsonl"),
+        jsonl([
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: started.json.row.at,
+            input_tokens: 100,
+            cache_read_tokens: 25,
+            output_tokens: 10,
+          },
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: started.json.row.at,
+            input_tokens: 200,
+            cache_read_tokens: 50,
+            output_tokens: 15,
+          },
+        ]),
+      );
+      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
+      const outcome = writtenOutcome(cwd);
+      expect(outcome?.context).toEqual({
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 250, runs: 1 } },
+      });
+      expect(validate(outcome)).toEqual({ ok: true });
+      expect(rows(statusOf(cwd)).filter((x) => x.type === "session")).toEqual([
+        expect.objectContaining({
+          workflow: "build",
+          platform: "antigravity",
+          session: chatFingerprint("antigravity", SID),
+        }),
+      ]);
     });
   });
 
@@ -1774,6 +2545,107 @@ const startedThenFailed = (workflow: string, start: number) =>
     { type: "workflow-failed", workflow, at: new Date(start + 500).toISOString() },
   ]);
 
+/** What a `ghStub` does beyond its default: an open PR throughout, `pr create` and `pr merge` succeeding. */
+type GhOptions = {
+  /** `pr list` answers `[]` until `pr create` has run. */
+  openAfterCreate?: boolean;
+  /** `pr create` exits 1. */
+  createFails?: boolean;
+  /** `pr merge` exits 1, so the PR stays open. */
+  mergeFails?: boolean;
+};
+
+/** A gh on PATH that records its calls and answers one open PR on `head`, merging on request. */
+function ghStub(head: string, base: "dev" | "none" = "dev", options: GhOptions = {}) {
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gh-")));
+  dirs.push(bin);
+  const baseField = base === "dev" ? ',"baseRefName":"dev"' : "";
+  const open = `[{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN"${baseField},"headRefName":"${head}"}]`;
+  fs.writeFileSync(
+    path.join(bin, "gh"),
+    [
+      "#!/bin/sh",
+      `echo "$*" >> "${bin}/calls"`,
+      'case "$1 $2" in',
+      options.createFails
+        ? '  "pr create") exit 1 ;;'
+        : `  "pr create") : > "${bin}/created"; exit 0 ;;`,
+      options.openAfterCreate
+        ? `  "pr list") if [ -f "${bin}/created" ]; then echo '${open}'; else echo '[]'; fi ;;`
+        : `  "pr list") echo '${open}' ;;`,
+      `  "pr view") if [ -f "${bin}/merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else echo '{"number":9,"state":"OPEN"${baseField}}'; fi ;;`,
+      options.mergeFails
+        ? '  "pr merge") echo "merge blocked" >&2; exit 1 ;;'
+        : `  "pr merge") : > "${bin}/merged"; exit 0 ;;`,
+      "esac",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const calls = () =>
+    fs.existsSync(path.join(bin, "calls"))
+      ? fs.readFileSync(path.join(bin, "calls"), "utf-8").trim().split("\n")
+      : [];
+  return { bin, calls };
+}
+
+/**
+ * A branch an earlier attempt left on the bare `remote`: one commit on `branch` from the remote's
+ * `dev` carrying `files`, pushed from a scratch clone. Returns the tip.
+ */
+function leftBranch(
+  remote: string,
+  branch: string,
+  files: Record<string, string>,
+  links: Record<string, string> = {},
+) {
+  const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-left-")));
+  dirs.push(clone);
+  git(clone, "clone", "-q", remote, ".");
+  git(clone, "config", "user.email", "t@t");
+  git(clone, "config", "user.name", "t");
+  git(clone, "checkout", "-q", "-b", branch, "origin/dev");
+  for (const [rel, body] of Object.entries(files)) write(clone, rel, body);
+  for (const [rel, target] of Object.entries(links)) {
+    fs.mkdirSync(path.dirname(path.join(clone, rel)), { recursive: true });
+    fs.symlinkSync(target, path.join(clone, rel));
+  }
+  git(clone, "add", "-A");
+  git(clone, "commit", "-qm", "chore: an earlier attempt's record [skip ci]");
+  git(clone, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  return git(clone, "rev-parse", "HEAD");
+}
+
+/** A pre-receive hook that refuses only pushes to dev. */
+const DEV_ONLY_HOOK =
+  '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/dev ] && { echo "dev is protected" >&2; exit 1; }; done\nexit 0\n';
+
+async function withGhOnPath<T>(bin: string, fn: () => Promise<T>): Promise<T> {
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${saved ?? ""}`;
+  try {
+    return await fn();
+  } finally {
+    process.env.PATH = saved;
+  }
+}
+
+/** A gh on PATH running `body` (a `case "$1 $2"` arm list); records its calls in `{bin}/calls`. */
+function rawGh(body: string[]) {
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gh-")));
+  dirs.push(bin);
+  fs.writeFileSync(
+    path.join(bin, "gh"),
+    ["#!/bin/sh", `echo "$*" >> "${bin}/calls"`, 'case "$1 $2" in', ...body, "esac", ""].join("\n"),
+    { mode: 0o755 },
+  );
+  const calls = () =>
+    fs.existsSync(path.join(bin, "calls"))
+      ? fs.readFileSync(path.join(bin, "calls"), "utf-8").trim().split("\n")
+      : [];
+  return { bin, calls };
+}
+
 describe("bkit workflows handover", () => {
   function withRemote() {
     const cwd = repo();
@@ -1936,7 +2808,7 @@ describe("bkit workflows handover", () => {
     expect(r.json.handover).toBe(`${REL}/ship-handover.md`);
   });
 
-  it("--flush refused by dev keeps the record in the book and exits 10", async () => {
+  it("--flush refused by dev with the PR path failing keeps the record and exits 10", async () => {
     const { remote, wt } = withDevRemote();
     const hook = path.join(remote, "hooks", "pre-receive");
     fs.writeFileSync(hook, "#!/bin/sh\necho protected >&2\nexit 1\n", { mode: 0o755 });
@@ -1948,6 +2820,670 @@ describe("bkit workflows handover", () => {
     expect(r.err).toContain(`ship FAILED record kept in ${wt}`);
     expect(git(remote, "rev-parse", "dev")).toBe(before);
     expect(fs.existsSync(path.join(wt, REL, "status.jsonl"))).toBe(true);
+    expect(r.err).toContain("dev refused the push");
+    expect(r.err).toMatch(/branch push failed/);
+  });
+
+  /** A remote whose hook refuses only dev, so a ship-failed branch push goes through. */
+  function devOnlyRefused() {
+    const s = withDevRemote();
+    fs.writeFileSync(
+      path.join(s.remote, "hooks", "pre-receive"),
+      '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/dev ] && { echo "dev is protected" >&2; exit 1; }; done\nexit 0\n',
+      { mode: 0o755 },
+    );
+    write(s.wt, `${REL}/status.jsonl`, jsonl([{ type: "workflow-failed", workflow: "ship" }]));
+    return s;
+  }
+
+  it("--flush refused by dev publishes the FAILED record through a PR", async () => {
+    const { remote, wt } = devOnlyRefused();
+    const before = git(remote, "rev-parse", "dev");
+    const gh = ghStub(`ship-failed/${FID}`);
+    const r = await withGhOnPath(gh.bin, () =>
+      run(wt, wf("handover", "ship", `--month=${M}`, "--flush")),
+    );
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ pushed: true, ref: `ship-failed/${FID}` });
+    expect(git(remote, "rev-parse", "dev")).toBe(before);
+    expect(git(remote, "log", "-1", "--format=%s", `ship-failed/${FID}`)).toBe(
+      "chore(12-export-csv): ship FAILED bkit [skip ci]",
+    );
+    expect(git(remote, "show", `ship-failed/${FID}:${REL}/status.jsonl`)).toContain(
+      "workflow-failed",
+    );
+    expect(gh.calls().some((c) => c.startsWith("pr merge"))).toBe(true);
+  });
+
+  it("--flush refused by dev links the handover comment at dev once the PR merged", async () => {
+    const { wt } = devOnlyRefused();
+    write(wt, `${REL}/ship-handover.md`, "# Handover\n");
+    const gh = ghStub(`ship-failed/${FID}`);
+    const r = await withGhOnPath(gh.bin, () =>
+      run(wt, wf("handover", "ship", `--month=${M}`, "--flush", "--owner-repo=o/r")),
+    );
+    expect(r.json).toMatchObject({ pushed: true, ref: `ship-failed/${FID}` });
+    expect(r.json.comment).toContain("/blob/dev/");
+    expect(r.json.comment).not.toContain("/blob/ship-failed/");
+  });
+
+  it("closePr titles the PR by the record it carries", async () => {
+    const { wt } = devOnlyRefused();
+    const gh = ghStub(`ship-failed/${FID}`);
+    await withGhOnPath(gh.bin, () => run(wt, wf("handover", "ship", `--month=${M}`, "--flush")));
+    const create = gh.calls().filter((c) => c.startsWith("pr create"));
+    expect(create).toHaveLength(1);
+    expect(create[0]).toContain("--title chore(12-export-csv): ship FAILED");
+    expect(create[0]).toContain(`--head ship-failed/${FID}`);
+    expect(create[0]).not.toContain("ship DONE");
+  });
+
+  /** A remote whose dev refuses pushes, after `prepare` ran against it while dev still took them. */
+  function refusedAfter(prepare: (remote: string) => void) {
+    const s = withDevRemote();
+    prepare(s.remote);
+    fs.writeFileSync(path.join(s.remote, "hooks", "pre-receive"), DEV_ONLY_HOOK, { mode: 0o755 });
+    return s;
+  }
+  const flush = (wt: string, ...extra: string[]) =>
+    run(wt, wf("handover", "ship", `--month=${M}`, "--flush", ...extra));
+  const branchRows = (remote: string, branch: string) =>
+    git(remote, "show", `${branch}:${REL}/status.jsonl`)
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const isAncestor = (remote: string, a: string, b: string) =>
+    spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: remote }).status === 0;
+  const earlier = {
+    [`${REL}/status.jsonl`]: jsonl([
+      { type: "workflow-failed", workflow: "ship", note: "earlier" },
+    ]),
+    [`${REL}/ship-earlier.md`]: "# Earlier record\n",
+  };
+
+  it("--flush refused by dev twice for one FID publishes the second record through a PR", async () => {
+    const { remote, wt } = devOnlyRefused();
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true, mergeFails: true });
+    const first = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(first.code).toBe(0);
+    const firstTip = git(remote, "rev-parse", `ship-failed/${FID}`);
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-failed", workflow: "ship", note: "second" }]),
+    );
+    const second = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({ pushed: true, ref: `ship-failed/${FID}` });
+    const tip = git(remote, "rev-parse", `ship-failed/${FID}`);
+    expect(tip).not.toBe(firstTip);
+    expect(isAncestor(remote, firstTip, tip)).toBe(true);
+    // The first record's row (no note) and the second's both sit on the branch.
+    expect(branchRows(remote, `ship-failed/${FID}`).map((r) => r.note)).toEqual(
+      expect.arrayContaining([undefined, "second"]),
+    );
+    expect(gh.calls().filter((c) => c.startsWith("pr create"))).toHaveLength(1);
+  });
+
+  it("--flush refused by dev with ship-failed left on origin and no PR opens one PR on that branch", async () => {
+    const { remote, wt } = refusedAfter((rm) => leftBranch(rm, `ship-failed/${FID}`, earlier));
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-failed", workflow: "ship", note: "new" }]),
+    );
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code, r.err).toBe(0);
+    const create = gh.calls().filter((c) => c.startsWith("pr create"));
+    expect(create).toHaveLength(1);
+    expect(create[0]).toContain(`--head ship-failed/${FID}`);
+    expect(git(remote, "show", `ship-failed/${FID}:${REL}/ship-earlier.md`)).toBe(
+      "# Earlier record",
+    );
+    const notes = branchRows(remote, `ship-failed/${FID}`).map((x) => x.note);
+    expect(notes).toEqual(expect.arrayContaining(["earlier", "new"]));
+  });
+
+  it("--flush refused by dev with a squash-merged ship-failed tip left on origin lands the new record", async () => {
+    const { remote, wt } = refusedAfter((rm) => {
+      leftBranch(rm, `ship-failed/${FID}`, earlier);
+      // The same change reaches dev as a separate commit, as a squash merge leaves it.
+      const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-sq-")));
+      dirs.push(clone);
+      git(clone, "clone", "-q", rm, ".");
+      git(clone, "config", "user.email", "t@t");
+      git(clone, "config", "user.name", "t");
+      git(clone, "checkout", "-q", "dev");
+      for (const [rel, body] of Object.entries(earlier)) write(clone, rel, body);
+      git(clone, "add", "-A");
+      git(clone, "commit", "-qm", "chore: squash of the earlier record");
+      git(clone, "push", "-q", "origin", "dev");
+    });
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-failed", workflow: "ship", note: "new" }]),
+    );
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code, r.err).toBe(0);
+    const diff = git(remote, "diff", "dev", `ship-failed/${FID}`, "--name-only").split("\n");
+    expect(diff).toContain(`${REL}/status.jsonl`);
+    expect(diff).not.toContain(`${REL}/ship-earlier.md`);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that changes code", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, { ...earlier, "src/app.ts": "export {};\n" });
+    });
+    write(
+      wt,
+      `${REL}/status.jsonl`,
+      jsonl([{ type: "workflow-failed", workflow: "ship", note: "new" }]),
+    );
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain("src/app.ts");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev with gh pr create failing names the pushed ship-failed branch", async () => {
+    const { remote, wt } = devOnlyRefused();
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { createFails: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(git(remote, "rev-parse", "--verify", `ship-failed/${FID}`)).toMatch(/^[0-9a-f]{40}$/);
+    expect(r.err).toContain(`pr create failed for ship-failed/${FID}`);
+  });
+
+  it("--flush refused by dev links the handover comment at the pushed commit when the PR did not merge", async () => {
+    const { remote, wt } = devOnlyRefused();
+    write(wt, `${REL}/ship-handover.md`, "# Handover\n");
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { mergeFails: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt, "--owner-repo=o/r"));
+    expect(r.json).toMatchObject({ pushed: true, ref: `ship-failed/${FID}` });
+    const tip = git(remote, "rev-parse", `ship-failed/${FID}`);
+    expect(r.json.comment).toContain(`/blob/${tip}/`);
+    expect(r.json.comment).not.toContain("/blob/ship-failed/");
+  });
+
+  it("--flush refused by dev keeps the unmerged handover link readable after the branch is deleted", async () => {
+    const { remote, wt } = devOnlyRefused();
+    write(wt, `${REL}/ship-handover.md`, "# Handover\n");
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { mergeFails: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt, "--owner-repo=o/r"));
+    const sha = /\/blob\/([0-9a-f]{40})\//.exec(String(r.json.comment))?.[1];
+    expect(sha).toBeDefined();
+    git(remote, "update-ref", "-d", `refs/heads/ship-failed/${FID}`);
+    const read = spawnSync("git", ["cat-file", "-e", `${sha}:${REL}/ship-handover.md`], {
+      cwd: remote,
+    });
+    expect(read.status).toBe(0);
+  });
+
+  const newRecordRow = () => jsonl([{ type: "workflow-failed", workflow: "ship", note: "new" }]);
+
+  it("--flush refused by dev does not merge a leftover tip that adds a symlinked ledger", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-out-")));
+    dirs.push(outside);
+    const planted = path.join(outside, "planted");
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, earlier, { [`${REL}/evil.jsonl`]: planted });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain("evil.jsonl");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+    expect(fs.existsSync(planted)).toBe(false);
+  });
+
+  it("--flush refused by dev with a fork PR on the ship-failed branch name opens its own PR", async () => {
+    const { wt } = refusedAfter((rm) => leftBranch(rm, `ship-failed/${FID}`, earlier));
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const head = `ship-failed/${FID}`;
+    const pr = (n: number, cross: boolean) =>
+      `{"number":${n},"url":"https://github.com/o/r/pull/${n}","state":"OPEN","baseRefName":"dev","headRefName":"${head}","headRefOid":"${"0".repeat(40)}","isCrossRepository":${cross}}`;
+    const gh = rawGh([
+      `  "pr create") : > "$0.created"; exit 0 ;;`,
+      `  "pr list") if [ -f "$0.created" ]; then echo '[${pr(7, true)},${pr(9, false)}]'; else echo '[${pr(7, true)}]'; fi ;;`,
+      `  "pr view") if [ -f "$0.merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else echo '${pr(9, false)}'; fi ;;`,
+      `  "pr merge") : > "$0.merged"; exit 0 ;;`,
+    ]);
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code, r.err).toBe(0);
+    const create = gh.calls().filter((c) => c.startsWith("pr create"));
+    expect(create).toHaveLength(1);
+    expect(create[0]).toContain(`--head ${head}`);
+    expect(gh.calls().some((c) => c.startsWith("pr merge 7"))).toBe(false);
+  });
+
+  it("--flush refused by dev onto a leftover ship-failed branch keeps the skip token on the pushed head", async () => {
+    const { remote, wt } = refusedAfter((rm) => leftBranch(rm, `ship-failed/${FID}`, earlier));
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { mergeFails: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code, r.err).toBe(0);
+    expect(git(remote, "log", "-1", "--format=%s", `ship-failed/${FID}`)).toBe(
+      "chore(12-export-csv): ship FAILED bkit [skip ci]",
+    );
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that adds a skill", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, {
+        ...earlier,
+        ".claude/skills/probe/SKILL.md": "# probe\n",
+      });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain(".claude/skills/probe/SKILL.md");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that writes .bkit/issues.jsonl", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, {
+        ...earlier,
+        ".bkit/issues.jsonl": jsonl([{ type: "SHIPPED", fid: FID, note: "planted" }]),
+      });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(".bkit/issues.jsonl");
+    // The branch stays at the leftover tip: the new record is not merged onto it.
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+    expect(git(remote, "show", `dev:.bkit/issues.jsonl`)).not.toContain("planted");
+  });
+
+  it("--flush refused by dev runs the landing gate on a merged leftover tip", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      // dev declares the min gate: it fails when the run's log folder holds a poison.md.
+      const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gate-")));
+      dirs.push(clone);
+      git(clone, "clone", "-q", rm, ".");
+      git(clone, "config", "user.email", "t@t");
+      git(clone, "config", "user.name", "t");
+      git(clone, "checkout", "-q", "dev");
+      write(
+        clone,
+        "package.json",
+        JSON.stringify({ name: "t", scripts: { "bkit:gate:min": `test ! -e ${REL}/poison.md` } }),
+      );
+      git(clone, "add", "-A");
+      git(clone, "commit", "-qm", "chore: declare the min gate");
+      git(clone, "push", "-q", "origin", "dev");
+      tip = leftBranch(rm, `ship-failed/${FID}`, { ...earlier, [`${REL}/poison.md`]: "poison\n" });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain("bkit:gate:min");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+    expect(gh.calls().some((c) => c.startsWith("pr create"))).toBe(false);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that adds files below a deeper logs folder", async () => {
+    let tip = "";
+    const deeper = `docs/plans/x/y/logs/${FID}`;
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, {
+        ...earlier,
+        [`${deeper}/.prettierrc.mjs`]: "export default {};\n",
+        [`${deeper}/a.md`]: "# a\n",
+      });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain(`${deeper}/.prettierrc.mjs`);
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that adds a non-log file to the run's log folder", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = leftBranch(rm, `ship-failed/${FID}`, {
+        ...earlier,
+        [`${REL}/.prettierrc.mjs`]: "export default {};\n",
+        [`${REL}/sub/x.test.ts`]: "export {};\n",
+      });
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain(`${REL}/.prettierrc.mjs`);
+    expect(r.err).toContain(`${REL}/sub/x.test.ts`);
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that deletes ledger rows", async () => {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-del-")));
+      dirs.push(clone);
+      git(clone, "clone", "-q", rm, ".");
+      git(clone, "config", "user.email", "t@t");
+      git(clone, "config", "user.name", "t");
+      git(clone, "checkout", "-q", "dev");
+      write(clone, "docs/decisions.jsonl", jsonl([{ id: "r1" }, { id: "r2" }]));
+      write(clone, "docs/knowledge.jsonl", jsonl([{ id: "k1" }]));
+      git(clone, "add", "-A");
+      git(clone, "commit", "-qm", "chore: seed ledgers");
+      // The hook is not installed yet, so dev still takes this push.
+      git(clone, "push", "-q", "origin", "dev");
+      git(clone, "checkout", "-q", "-b", `ship-failed/${FID}`);
+      write(clone, "docs/decisions.jsonl", jsonl([{ id: "r2" }]));
+      git(clone, "rm", "-q", "docs/knowledge.jsonl");
+      git(clone, "add", "-A");
+      git(clone, "commit", "-qm", "chore: an earlier attempt's record [skip ci]");
+      git(clone, "push", "-q", "origin", `HEAD:refs/heads/ship-failed/${FID}`);
+      tip = git(clone, "rev-parse", "HEAD");
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain("docs/decisions.jsonl");
+    expect(r.err).toContain("docs/knowledge.jsonl");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  /**
+   * Seed dev with `seed`, then leave `branch` on origin with `files` written
+   * straight into the index, so names that differ only in letter case stay
+   * apart on a case-insensitive file system. Returns the branch tip.
+   */
+  function indexBranch(
+    remote: string,
+    branch: string,
+    seed: Record<string, string>,
+    files: Record<string, string>,
+  ): string {
+    const clone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-idx-")));
+    dirs.push(clone);
+    git(clone, "clone", "-q", remote, ".");
+    // Names reach the index in the normal form given, never precomposed.
+    git(clone, "config", "core.precomposeunicode", "false");
+    git(clone, "checkout", "-q", "dev");
+    if (Object.keys(seed).length > 0) {
+      for (const [rel, body] of Object.entries(seed)) write(clone, rel, body);
+      git(clone, "add", "-A");
+      git(clone, "commit", "-qm", "chore: seed dev");
+      git(clone, "push", "-q", "origin", "dev");
+    }
+    git(clone, "checkout", "-q", "-b", branch);
+    for (const [rel, body] of Object.entries(files)) {
+      const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], {
+        cwd: clone,
+        input: body,
+        encoding: "utf-8",
+      }).stdout.trim();
+      git(clone, "update-index", "--add", "--cacheinfo", `100644,${blob},${rel}`);
+    }
+    git(clone, "commit", "-qm", "chore: an earlier attempt's record [skip ci]");
+    git(clone, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    return git(clone, "rev-parse", "HEAD");
+  }
+
+  /**
+   * Flush a new record onto a leftover tip `prepare` leaves, with `local` written
+   * into the run's tree first; returns the run and the tip.
+   */
+  async function flushOnto(
+    prepare: (remote: string) => string,
+    local: Record<string, string> = {},
+  ) {
+    let tip = "";
+    const { remote, wt } = refusedAfter((rm) => {
+      tip = prepare(rm);
+    });
+    write(wt, `${REL}/status.jsonl`, newRecordRow());
+    for (const [rel, body] of Object.entries(local)) write(wt, rel, body);
+    const gh = ghStub(`ship-failed/${FID}`, "dev", { openAfterCreate: true });
+    const r = await withGhOnPath(gh.bin, () => flush(wt));
+    return { r, tip, remote, gh };
+  }
+
+  it("--flush refused by dev does not merge a leftover tip that turns a ledger binary", async () => {
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        { "docs/decisions.jsonl": jsonl([{ id: "r1" }, { id: "r2" }]) },
+        { "docs/decisions.jsonl": `${JSON.stringify({ id: "forged" })}\n\0\n` },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(`ship-failed/${FID}`);
+    expect(r.err).toContain("binary");
+    expect(r.err).toContain(JSON.stringify("docs/decisions.jsonl"));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that deletes a row from a ledger whose name git quotes", async () => {
+    const quoted = 'docs/q"x.jsonl';
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        { [quoted]: jsonl([{ id: "r1" }, { id: "r2" }]) },
+        { [quoted]: jsonl([{ id: "r2" }]) },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain("deletes files or ledger rows");
+    expect(r.err).toContain(JSON.stringify(quoted));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that writes .bkit/issues.jsonl in other letter case", async () => {
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        {},
+        { ".bkit/ISSUES.jsonl": jsonl([{ type: "SHIPPED", fid: FID, note: "planted" }]) },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(JSON.stringify(".bkit/ISSUES.jsonl"));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip whose path differs from dev's only in letter case", async () => {
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        { "docs/decisions.jsonl": jsonl([{ id: "r1" }]) },
+        { "docs/Decisions.jsonl": jsonl([{ id: "r1" }]) },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain("letter case");
+    expect(r.err).toContain(JSON.stringify("docs/Decisions.jsonl"));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that writes another feature's log folder", async () => {
+    const other = `docs/plans/${M}/logs/99-other/status.jsonl`;
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        {},
+        { ...earlier, [other]: jsonl([{ type: "workflow-failed", workflow: "ship" }]) },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(JSON.stringify(other));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev merges a leftover tip without a shared-ledger row the local checkout does not hold", async () => {
+    const start = Date.now() - 60_000;
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        {},
+        {
+          [`${REL}/status.jsonl`]: startedThenFailed("ship", start),
+          "docs/knowledge.jsonl": jsonl([
+            { key: "forged", workflow: "build", ts: start + 1, summary: "planted" },
+          ]),
+        },
+      ),
+    );
+    const head = `ship-failed/${FID}`;
+    expect(isAncestor(remote, tip, head), r.err).toBe(true);
+    expect(git(remote, "ls-tree", "--name-only", head, "docs/")).not.toContain("knowledge.jsonl");
+    expect(git(remote, "show", `${head}:${REL}/status.jsonl`)).toContain("workflow-started");
+  });
+
+  it("--flush refused by dev merges a leftover tip without the rows its forged start row vouches for", async () => {
+    const forged = (key: string) => ({
+      schema: 3,
+      ts: Date.parse("2099-01-01T00:00:00Z"),
+      kind: "gotcha",
+      key,
+      by: { workflow: "ship", step: "ship-merge" },
+      references: [FID],
+      summary: "planted",
+    });
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        {},
+        {
+          [`${REL}/status.jsonl`]: jsonl([
+            { type: "workflow-started", workflow: "ship", at: "2000-01-01T00:00:00Z" },
+          ]),
+          "docs/knowledge.jsonl": jsonl([forged("k-forged")]),
+          "docs/decisions.jsonl": jsonl([forged("d-forged")]),
+        },
+      ),
+    );
+    const head = `ship-failed/${FID}`;
+    expect(isAncestor(remote, tip, head), r.err).toBe(true);
+    expect(git(remote, "show", `${head}:docs/knowledge.jsonl`)).not.toContain("forged");
+    expect(git(remote, "show", `${head}:docs/decisions.jsonl`)).not.toContain("forged");
+    expect(git(remote, "show", `${head}:${REL}/status.jsonl`)).toContain("2000-01-01");
+  });
+
+  it("--flush refused by dev merges a leftover tip without the blank line it adds to a shared ledger", async () => {
+    const r0 = jsonl([{ key: "r0" }]);
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        { "docs/decisions.jsonl": r0 },
+        { ...earlier, "docs/decisions.jsonl": `${r0}\n` },
+      ),
+    );
+    const head = `ship-failed/${FID}`;
+    expect(isAncestor(remote, tip, head), r.err).toBe(true);
+    const landed = spawnSync("git", ["show", `${head}:docs/decisions.jsonl`], {
+      cwd: remote,
+      encoding: "utf-8",
+    }).stdout;
+    expect(landed).toBe(r0);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip whose path differs from dev's only in Unicode normal form", async () => {
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        { "docs/cafe\u0301.jsonl": jsonl([{ key: "r1" }]) },
+        { "docs/caf\u00e9.jsonl": jsonl([{ key: "r1" }]) },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain("letter case");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev does not merge a leftover tip that adds two paths differing only in letter case", async () => {
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(
+        rm,
+        `ship-failed/${FID}`,
+        {},
+        { [`${REL}/a.md`]: "# a\n", [`${REL}/A.md`]: "# A\n" },
+      ),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain("letter case");
+    expect(r.err).toContain(JSON.stringify(`${REL}/A.md`));
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev merges a leftover tip whose shared-ledger rows the local ledger also holds", async () => {
+    const start = Date.now() - 60_000;
+    const own = jsonl([{ key: "own", workflow: "ship", ts: start + 1, references: [FID] }]);
+    const { r, remote } = await flushOnto(
+      (rm) =>
+        indexBranch(
+          rm,
+          `ship-failed/${FID}`,
+          {},
+          {
+            [`${REL}/status.jsonl`]: startedThenFailed("ship", start),
+            "docs/decisions.jsonl": own,
+          },
+        ),
+      { "docs/decisions.jsonl": own },
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(git(remote, "show", `ship-failed/${FID}:docs/decisions.jsonl`)).toContain('"own"');
+  });
+
+  it("--flush refused by dev does not merge a leftover tip with a log name outside the safe characters", async () => {
+    const bad = `${REL}/a\u001bb.md`;
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(rm, `ship-failed/${FID}`, {}, { ...earlier, [bad]: "# a\n" }),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(JSON.stringify(bad));
+    expect(r.err).not.toContain("\u001b");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
+  });
+
+  it("--flush refused by dev names a leftover tip's paths escaped", async () => {
+    const bad = "src/x\u001b.ts";
+    const { r, tip, remote } = await flushOnto((rm) =>
+      indexBranch(rm, `ship-failed/${FID}`, {}, { ...earlier, [bad]: "export {};\n" }),
+    );
+    expect(r.code).toBe(10);
+    expect(r.err).toContain(JSON.stringify(bad));
+    expect(r.err).not.toContain("\u001b");
+    expect(git(remote, "rev-parse", `ship-failed/${FID}`)).toBe(tip);
   });
 
   describe("route and message: every exit the handover reaches ends the run as a stop", () => {
@@ -2526,39 +4062,9 @@ describe("bkit workflows close --flush (ship)", () => {
         '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/dev ] && { echo "dev is protected" >&2; exit 1; }; done\nexit 0\n',
         { mode: 0o755 },
       );
-      const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-workflows-gh-")));
-      dirs.push(bin);
-      const baseField = base === "dev" ? ',"baseRefName":"dev"' : "";
-      fs.writeFileSync(
-        path.join(bin, "gh"),
-        [
-          "#!/bin/sh",
-          `echo "$*" >> "${bin}/calls"`,
-          'case "$1 $2" in',
-          '  "pr create") exit 0 ;;',
-          `  "pr list") echo '[{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN"${baseField},"headRefName":"ship-close/${FID}"}]' ;;`,
-          `  "pr view") if [ -f "${bin}/merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else echo '{"number":9,"state":"OPEN"${baseField}}'; fi ;;`,
-          `  "pr merge") : > "${bin}/merged"; exit 0 ;;`,
-          "esac",
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-      const calls = () =>
-        fs.existsSync(path.join(bin, "calls"))
-          ? fs.readFileSync(path.join(bin, "calls"), "utf-8").trim().split("\n")
-          : [];
-      return { ...s, bin, calls };
+      return { ...s, ...ghStub(`ship-close/${FID}`, base) };
     }
-    const withGh = async <T>(bin: string, fn: () => Promise<T>) => {
-      const saved = process.env.PATH;
-      process.env.PATH = `${bin}${path.delimiter}${saved ?? ""}`;
-      try {
-        return await fn();
-      } finally {
-        process.env.PATH = saved;
-      }
-    };
+    const withGh = withGhOnPath;
 
     it("closePr with base dev still merges", async () => {
       const { wt, close, bin, calls } = refusedDev("dev");
@@ -2566,6 +4072,54 @@ describe("bkit workflows close --flush (ship)", () => {
       expect(r.code).toBe(0);
       expect(r.json.landed).toEqual({ ref: `ship-close/${FID}`, via: "close-pr" });
       expect(calls().some((c) => c.startsWith("pr merge"))).toBe(true);
+      expect(calls().find((c) => c.startsWith("pr create"))).toContain(
+        `--title docs(${FID}): ship DONE`,
+      );
+    });
+
+    it("a second refused close for one FID reuses the open ship-close PR", async () => {
+      const { remote, wt, close, bin, calls } = refusedDev("dev");
+      leftBranch(remote, `ship-close/${FID}`, {
+        [`${REL}/ship-earlier.md`]: "# Earlier close\n",
+      });
+      const r = await withGh(bin, () => run(wt, close));
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.landed).toMatchObject({ ref: `ship-close/${FID}` });
+      expect(calls().filter((c) => c.startsWith("pr create"))).toEqual([]);
+      const tip = git(remote, "rev-parse", `ship-close/${FID}`);
+      expect(calls().find((c) => c.startsWith("pr merge"))).toContain(`--match-head-commit ${tip}`);
+      expect(git(remote, "show", `ship-close/${FID}:${REL}/ship-earlier.md`)).toBe(
+        "# Earlier close",
+      );
+    });
+
+    it("a second refused close waits for the reused PR head to reach the pushed tip before merging", async () => {
+      const s = shipping(true);
+      fs.writeFileSync(path.join(s.remote, "hooks", "pre-receive"), DEV_ONLY_HOOK, {
+        mode: 0o755,
+      });
+      const branch = `ship-close/${FID}`;
+      const leftover = leftBranch(s.remote, branch, {
+        [`${REL}/ship-earlier.md`]: "# Earlier close\n",
+      });
+      // The first two reads (the reuse probe, then the merge's own re-read) still see the
+      // leftover tip, as GitHub does until it has moved the PR's head; later reads see the push.
+      const open = `{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","baseRefName":"dev","headRefName":"${branch}","headRefOid":"'"$oid"'","isCrossRepository":false}`;
+      const read = [
+        `n=$(cat "$0.reads" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$0.reads"`,
+        `if [ $n -le 2 ]; then oid=${leftover}; else oid=$(git --git-dir="${s.remote}" rev-parse refs/heads/${branch}); : > "$0.seen"; fi`,
+      ].join("; ");
+      const gh = rawGh([
+        `  "pr list") ${read}; echo '[${open}]' ;;`,
+        `  "pr view") if [ -f "$0.merged" ]; then echo '{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}'; else ${read}; echo '${open}'; fi ;;`,
+        `  "pr merge") pushed=$(git --git-dir="${s.remote}" rev-parse refs/heads/${branch}); case "$*" in *"--match-head-commit $pushed"*) if [ -f "$0.seen" ]; then : > "$0.merged"; exit 0; fi ;; esac; echo "Head branch was modified" >&2; exit 1 ;;`,
+      ]);
+      const r = await withGhOnPath(gh.bin, () => run(s.wt, s.close));
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.landed).toEqual({ ref: branch, via: "close-pr" });
+      const pushed = git(s.remote, "rev-parse", branch);
+      expect(pushed).not.toBe(leftover);
+      expect(gh.calls().filter((c) => c.includes(`--match-head-commit ${pushed}`))).toHaveLength(1);
     });
 
     it("closePr refuses when the PR base is unknown", async () => {
@@ -3610,6 +5164,76 @@ describe("bkit workflows summary", () => {
     expect(md).toContain("ship-failure-remediate");
   });
 
+  it("counts an assumed item in an engine file once", async () => {
+    const decisionRel = `${SREL}/build-decision-1-1.md`;
+    const orchestrator = [
+      "Question: CHALLENGE",
+      "From: challenge",
+      "",
+      "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the caller already caps it",
+      "Default if unanswered: the run waits for you",
+      "",
+    ].join("\n");
+    const answer = (workflow: string, at: string, extra: object) => ({
+      type: "decision-answer",
+      workflow,
+      at,
+      file: decisionRel,
+      q: 1,
+      ...extra,
+    });
+    const countsRow = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2020-01-01T00:04:30Z",
+      file: decisionRel,
+    };
+    const assumedRow = answer("build", "2020-01-01T00:05:00Z", {
+      answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-10-28)",
+      by: "headless",
+      assumed: true,
+    });
+    const shipRow = answer("ship", "2020-01-01T00:11:00Z", {
+      answer: "Accept — confirmed at ship",
+      by: "owner",
+    });
+
+    // A ship summary: the assumed item is read once, from its row, with no -engine.md file.
+    const shipTree = tree(
+      [countsRow, assumedRow, done("ship-merge-pr", "2020-01-01T00:10:00Z", { workflow: "ship" })],
+      undefined,
+      "ship",
+    );
+    write(shipTree, decisionRel, orchestrator);
+    const r = await summarize(shipTree, "ship");
+    expect(r.code).toBe(0);
+    expect(r.json.reasons).toContain("shipped with 1 assumed item(s) the owner did not confirm");
+    expect(fs.existsSync(path.join(shipTree, `${SREL}/build-decision-1-1-engine.md`))).toBe(false);
+
+    // A build summary: a ship answer row for the same question is not a build answer, so the
+    // item stays assumed and is counted once as accepted without the owner.
+    const buildTree = tree(
+      [
+        done("build-plan-verify", "2020-01-01T00:04:00Z", { verdict: "PASS", failures: 0 }),
+        countsRow,
+        done("build-decision", "2020-01-01T00:06:00Z", { artifacts: [decisionRel] }),
+        assumedRow,
+        shipRow,
+      ],
+      planOf(task(1, true)),
+    );
+    write(buildTree, decisionRel, orchestrator);
+    const b = await summarize(buildTree);
+    expect(b.code).toBe(0);
+    expect(b.json.reasons).toContain(
+      "1 item(s) accepted without the owner (assumed; ship asks to confirm)",
+    );
+    expect(b.json.reasons).not.toContain("1 item(s) accepted at the Decision Pause");
+  });
+
   it("summary is FAIL when a plan task is not done", async () => {
     const cwd = tree(
       [done("build-plan-verify", "2020-01-01T00:10:00Z", { verdict: "PASS", failures: 0 })],
@@ -3835,11 +5459,133 @@ describe("bkit workflows summary", () => {
     expect(md).toContain("## Open Questions\n\n- Which store? Recommended: A.\n");
   });
 
+  it("ship reads the auto-decision rows of earlier runs in the status file", async () => {
+    const cwd = tree([]);
+    const choice = (workflow: string, at: string, point: string, extra: object = {}) => ({
+      type: "decision-answer",
+      workflow,
+      at,
+      point,
+      question: `the ${point} question`,
+      chose: `the ${point} choice`,
+      reason: "the recommendation",
+      why: "ask:false",
+      runtime: "LOCAL",
+      assumed: false,
+      ...extra,
+    });
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "design", at: "2020-01-01T00:00:00Z" },
+        choice("design", "2020-01-01T00:01:00Z", "design.grill", {
+          artifact: `${SREL}/design-grill-1.md`,
+          assumed: true,
+        }),
+        { type: "workflow-started", workflow: "build", at: "2020-01-02T00:00:00Z" },
+        choice("build", "2020-01-02T00:01:00Z", "build.verify", {
+          file: `${SREL}/build-decision-1-1.md`,
+          q: 1,
+          answer: "Fix now — recommended; applied without asking (LOCAL)",
+          by: "headless",
+        }),
+        { type: "workflow-started", workflow: "debug", at: "2020-01-03T00:00:00Z" },
+        choice("debug", "2020-01-03T00:01:00Z", "debug.fix"),
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("design.grill");
+    expect(section).toContain("build.verify");
+    expect(section).toContain("debug.fix");
+  });
+
+  it("ship rolls up choice rows written after a resumed ship run started", async () => {
+    const cwd = tree([]);
+    write(
+      cwd,
+      `${SREL}/status.jsonl`,
+      jsonl([
+        { type: "workflow-started", workflow: "ship", at: "2020-01-04T00:00:00Z" },
+        { type: "workflow-started", workflow: "debug", at: "2020-01-05T00:00:00Z" },
+        {
+          type: "decision-answer",
+          workflow: "debug",
+          at: "2020-01-05T00:01:00Z",
+          point: "debug.fix",
+          question: "the debug.fix question",
+          chose: "the debug.fix choice",
+          reason: "the recommendation",
+          why: "ask:false",
+          runtime: "LOCAL",
+          assumed: false,
+        },
+      ]),
+    );
+    const r = await summarize(cwd, "ship");
+    expect(r.code).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, SREL, "ship-summary.md"), "utf-8");
+    const section = md.split("## Decisions Taken Without You\n")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("debug.fix");
+  });
+
   it("refuses a status file with no run of the workflow, and a missing one", async () => {
     const cwd = tree([]);
     expect((await summarize(cwd, "ship")).code).toBe(16);
     fs.rmSync(path.join(cwd, SREL, "status.jsonl"));
     expect((await summarize(cwd)).code).toBe(3);
     expect((await summarize(cwd, "release")).code).toBe(2);
+  });
+});
+
+describe("bkit workflows start — the run's progress link", () => {
+  const sessionWith = (cwd: string, name: string, id?: string) => {
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const dir = path.join(common, "bkit-outbox", "sessions", name);
+    fs.mkdirSync(dir, { recursive: true });
+    if (id !== undefined) fs.writeFileSync(path.join(dir, "progress-id"), id);
+    return dir;
+  };
+
+  it("start with --session-dir writes the session's link as progress on the workflow-started row", async () => {
+    const cwd = repo();
+    const dir = sessionWith(cwd, "20261024T010203Z-0a1b2c3d", "feedfacecafe0001");
+    const r = await run(cwd, wf("start", "plan", `--session-dir=${dir}`));
+    expect(r.code, r.err).toBe(0);
+    const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
+    expect(started).toHaveLength(1);
+    expect(started[0]?.progress).toBe(sessionPublication(cwd, dir, "plan")?.invocation);
+    expect(started[0]?.progress).toEqual(expect.any(String));
+  });
+
+  it("a resumed start with another session keeps the run's first link", async () => {
+    const cwd = repo();
+    const first = sessionWith(cwd, "20261024T010203Z-0a1b2c3d", "feedfacecafe0001");
+    const second = sessionWith(cwd, "20261024T010204Z-0a1b2c3e", "feedfacecafe0002");
+    await run(cwd, wf("start", "plan", `--session-dir=${first}`));
+    const r = await run(cwd, wf("start", "plan", `--session-dir=${second}`));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({ resumed: true });
+    const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
+    expect(started).toHaveLength(1);
+    expect(started[0]?.progress).toBe(sessionPublication(cwd, first, "plan")?.invocation);
+    expect(started[0]?.progress).not.toBe(sessionPublication(cwd, second, "plan")?.invocation);
+  });
+
+  it("start with a session folder that holds no progress id writes the row without progress and records association friction", async () => {
+    const cwd = repo();
+    const dir = sessionWith(cwd, "20261024T010203Z-0a1b2c3d");
+    const r = await run(cwd, wf("start", "plan", `--session-dir=${dir}`));
+    expect(r.code, r.err).toBe(0);
+    const started = rows(statusOf(cwd)).filter((row) => row.type === "workflow-started");
+    expect(started).toHaveLength(1);
+    expect(started[0]).not.toHaveProperty("progress");
+    expect(r.err).toContain("invocation association unavailable");
+    const friction = fs.readFileSync(path.join(cwd, ".bkit/friction.jsonl"), "utf-8");
+    expect(friction).toContain("comment-association");
   });
 });

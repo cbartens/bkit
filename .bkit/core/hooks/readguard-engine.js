@@ -9,43 +9,6 @@ const LINE_COUNT_MAX_BYTES = 4 * 1024 * 1024;
 // Stored end of an open-ended range (`cat`, `sed -n 'A,$p'`) on an uncounted file.
 const OPEN_END = Number.MAX_SAFE_INTEGER;
 
-// Outside quotes, any of these makes a command more than one plain read (pipe, list,
-// redirect, substitution, glob, escape); such a command is not tracked.
-const SHELL_COMPLEX_CHARS = new Set([..."|;&<>`$(){}*?[]\\\n"]);
-
-/**
- * Words of a single plain shell command, quotes removed; null when the command
- * carries anything ReadGuard does not model (see SHELL_COMPLEX_CHARS, `$` or a
- * backtick inside double quotes, unbalanced quotes).
- */
-function shellWords(cmd) {
-  const words = [];
-  let word = null;
-  let quote = null;
-  for (const ch of String(cmd).trim()) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      else if (quote === '"' && (ch === "$" || ch === "`" || ch === "\\")) return null;
-      else word += ch;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      word = word ?? "";
-    } else if (ch === " " || ch === "\t") {
-      if (word !== null) words.push(word);
-      word = null;
-    } else if (SHELL_COMPLEX_CHARS.has(ch)) {
-      return null;
-    } else {
-      word = (word ?? "") + ch;
-    }
-  }
-  if (quote) return null;
-  if (word !== null) words.push(word);
-  return words;
-}
-
 /** `head` / `tail` line count: `-n N`, `-nN`, `-N`, `--lines=N`; tail also `+N`. */
 function lineCountArg(args) {
   const rest = [];
@@ -72,11 +35,26 @@ function lineCountArg(args) {
 /**
  * File reads a shell command performs, as `[{ file, start, end }]` or
  * `[{ file, tail }]`: `cat FILE…`, `sed -n 'A,Bp' FILE…`, `head` / `tail` with a
- * line count. Anything else (pipes, globs, other programs, other flags) → [].
+ * line count. Anything else (pipes, multi-command lists, a trailing `;` / `&` / `|` /
+ * `&&` / `||`, subshells, any redirect, heredocs, an unclosed quote, dynamic words, other
+ * programs, other flags) → [].
  */
 function shellReadTargets(cmd, cwd) {
-  const words = shellWords(cmd);
-  if (!words || words.length < 2) return [];
+  const items = lexShell(String(cmd));
+  if (items.length !== 1 || items[0].kind !== "cmd") return [];
+  const item = items[0];
+  if (
+    item.piped ||
+    item.term !== "" ||
+    item.redirected ||
+    item.unterminated ||
+    item.procSubs.length > 0 ||
+    item.dyn.size > 0
+  ) {
+    return [];
+  }
+  const words = item.words;
+  if (words.length < 2) return [];
   const prog = words[0].replace(/^.*\//, "");
   const args = words.slice(1);
   const at = (f) => path.resolve(cwd, f);
@@ -105,13 +83,23 @@ function shellReadTargets(cmd, cwd) {
 }
 
 /** A read tool's target: 1-based `start` plus `limit` lines, or an explicit `end`. */
-function toolReadTarget(file, cwd, start, limit, end) {
+function toolReadTarget(
+  file,
+  cwd,
+  start,
+  limit,
+  end,
+  defaultLimit = READ_TOOL_DEFAULT_LIMIT,
+  maxLimit = undefined,
+) {
   if (typeof file !== "string" || !file) return [];
   const s = Number.isInteger(start) && start > 0 ? start : 1;
-  const e =
+  const rawEnd =
     Number.isInteger(end) && end >= s
       ? end
-      : s + (Number.isInteger(limit) && limit > 0 ? limit : READ_TOOL_DEFAULT_LIMIT) - 1;
+      : s + (Number.isInteger(limit) && limit > 0 ? limit : defaultLimit) - 1;
+  const e =
+    Number.isInteger(maxLimit) && maxLimit > 0 ? Math.min(rawEnd, s + maxLimit - 1) : rawEnd;
   return [{ file: path.resolve(cwd, file), start: s, end: e }];
 }
 

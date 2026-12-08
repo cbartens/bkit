@@ -51,8 +51,17 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
+
+// {{BKIT_PART guardrails-advice.js}}
 
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
 
 // {{BKIT_PART gateguard-edit-payload.js}}
 
@@ -92,6 +101,7 @@ try {
         ),
       },
       session_id: cursorPayload.session_id || cursorPayload.conversation_id,
+      cwd: Array.isArray(cursorPayload.workspace_roots) ? cursorPayload.workspace_roots[0] : undefined,
     });
     if (result) {
       emit(

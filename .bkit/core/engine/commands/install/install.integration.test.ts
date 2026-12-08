@@ -406,10 +406,18 @@ describe("#507 — full install writes core/ and shared/, never a template or a 
     expect(missing, "payload files the install did not write").toEqual([]);
 
     const templates = relFiles(getTemplatesRoot()).filter((rel) => !rel.startsWith("context"));
-    const writtenTemplates = templates.filter((rel) =>
-      fs.existsSync(path.join(tmpDir, remapTemplateDest(rel))),
-    );
+    const writtenTemplates = templates
+      .filter((rel) => rel !== "docs/areas.md")
+      .filter((rel) => fs.existsSync(path.join(tmpDir, remapTemplateDest(rel))));
     expect(writtenTemplates, "templates written into the repo").toEqual([]);
+    const installedStarter = path.join(tmpDir, ".bkit", "templates", "docs", "areas.md");
+    expect(fs.existsSync(installedStarter), "starter map under .bkit/templates").toBe(true);
+    const canonicalMap = fs.readFileSync(path.join(tmpDir, "docs", "areas.md"), "utf-8");
+    expect(canonicalMap, "docs/areas.md is the starter map, not a migrated map").toBe(
+      fs.readFileSync(path.join(getTemplatesRoot(), "docs", "areas.md"), "utf-8"),
+    );
+    expect(canonicalMap).toBe(fs.readFileSync(installedStarter, "utf-8"));
+    expect(canonicalMap).toMatch(/Starter document/);
     for (const rel of templates) {
       expect(fs.existsSync(path.join(tmpDir, ".bkit", "templates", rel)), rel).toBe(true);
     }
@@ -1387,8 +1395,8 @@ describe("Scenario — Codex + Antigravity install side by side without conflict
         /configured to deny, not verified on a real Codex host|denied \(verified on codex-cli/,
       );
       expect(out).toMatch(/private-key/i);
-      // `.env` stays advisory, with the direnv corrective action.
-      expect(out).toMatch(/\.env[^\n]*advisory|advisory[^\n]*\.env/i);
+      // `.env` is refused once, with the direnv corrective action.
+      expect(out).toMatch(/\.env[^\n]*refused once/i);
       expect(out).toContain("direnv");
     },
     localLimit(180_000),
@@ -1760,5 +1768,124 @@ describe("#864 — project document starters and their index", () => {
     expect(third.status, combinedOutput(third)).toBe(0);
     expect(fs.readFileSync(indexPath, "utf-8")).toBe(unreadable);
     expect(combinedOutput(third)).toContain(".agents/docs.md");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #1079 — the built package carries the tracker guide, the canonical area map
+// and the three renamed form starters, and keeps the project's own choices
+// ---------------------------------------------------------------------------
+
+describe("#1079 — built package footprint for the guide, area map and form starters", () => {
+  const builtCli = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../../../../dist/cli.js",
+  );
+  const FORMS = ["bkit-bug.yml", "bkit-feature.yml", "bkit-task.yml"];
+
+  function run(...args: string[]) {
+    return spawnSync(process.execPath, [builtCli, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 120_000,
+    });
+  }
+
+  function seedConsumer(): void {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+  }
+
+  const read = (rel: string): string => fs.readFileSync(path.join(tmpDir, rel), "utf-8");
+  const exists = (rel: string): boolean => fs.existsSync(path.join(tmpDir, rel));
+
+  it("built package installs the guide canonical map and three renamed form starters", () => {
+    expect(fs.existsSync(builtCli), `${builtCli} missing; run pnpm build`).toBe(true);
+    seedConsumer();
+    const r = run("install", "--claude", "--cursor");
+    expect(r.status, combinedOutput(r)).toBe(0);
+
+    expect(read(".bkit/trackers.md")).toContain("How to organise work in the tracker");
+    expect(read(".bkit/templates/tracker/bkit-tracker-guide.md")).toContain(
+      "## Issue hierarchy at a glance",
+    );
+    expect(exists("docs/areas.md")).toBe(true);
+    expect(exists("docs/components.md")).toBe(false);
+    expect(exists(".bkit/templates/docs/areas.md")).toBe(true);
+    expect(exists(".bkit/templates/docs/components.md")).toBe(false);
+
+    const formDir = path.join(tmpDir, ".bkit", "templates", ".github", "ISSUE_TEMPLATE");
+    expect(fs.readdirSync(formDir).sort()).toEqual(FORMS);
+    for (const form of FORMS) {
+      expect(fs.readFileSync(path.join(formDir, form), "utf-8"), form).toMatch(/^name:/m);
+    }
+
+    const check = run("check");
+    expect(check.status, combinedOutput(check)).toBe(0);
+  });
+
+  it("built package upgrade preserves customised maps and form copies", () => {
+    expect(fs.existsSync(builtCli), `${builtCli} missing; run pnpm build`).toBe(true);
+    seedConsumer();
+    expect(run("install", "--claude", "--cursor").status).toBe(0);
+
+    // A project that still keeps its map under the retired name, plus its own form copy.
+    const customMap =
+      "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\nOur own responsibility map, written by the team.\n";
+    fs.rmSync(path.join(tmpDir, "docs", "areas.md"), { force: true });
+    fs.writeFileSync(path.join(tmpDir, "docs", "components.md"), customMap, "utf-8");
+    const customForm = "name: Our own feature form\ndescription: kept by the team\nbody: []\n";
+    fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml"),
+      customForm,
+      "utf-8",
+    );
+
+    const up = run("upgrade");
+    expect(up.status, combinedOutput(up)).toBe(0);
+
+    expect(read("docs/areas.md")).toContain("Our own responsibility map, written by the team.");
+    expect(read(".github/ISSUE_TEMPLATE/bkit-feature.yml")).toBe(customForm);
+    const formDir = path.join(tmpDir, ".bkit", "templates", ".github", "ISSUE_TEMPLATE");
+    expect(fs.readdirSync(formDir).sort()).toEqual(FORMS);
+  });
+
+  it("built package reinstall preserves host tracker and guide choices", () => {
+    expect(fs.existsSync(builtCli), `${builtCli} missing; run pnpm build`).toBe(true);
+    seedConsumer();
+    expect(run("install", "--claude", "--tracker=linear").status).toBe(0);
+
+    const rulesPath = path.join(tmpDir, ".agents", "rules.md");
+    const pointer =
+      "\n- **Tracker guide:** Follow the local `How to organise work in the tracker` issue.\n";
+    fs.appendFileSync(rulesPath, pointer, "utf-8");
+    const areas = "# Areas\n\nOur chosen areas stay as written.\n";
+    fs.writeFileSync(path.join(tmpDir, "docs", "areas.md"), areas, "utf-8");
+    const rowsBefore = read(".agents/docs.md")
+      .split("\n")
+      .filter((line) => line.startsWith("| `docs/areas.md` |")).length;
+
+    const again = run("install", "--claude");
+    expect(again.status, combinedOutput(again)).toBe(0);
+
+    const pkg = JSON.parse(read("package.json")) as { bkit: { tracker: { default?: string } } };
+    expect(pkg.bkit.tracker.default).toBe("linear");
+    expect(read(".agents/rules.md").split(pointer).length - 1).toBe(1);
+    expect(read("docs/areas.md")).toBe(areas);
+    expect(exists("docs/components.md")).toBe(false);
+    const rowsAfter = read(".agents/docs.md")
+      .split("\n")
+      .filter((line) => line.startsWith("| `docs/areas.md` |")).length;
+    expect(rowsAfter).toBe(Math.max(rowsBefore, 1));
+    expect(rowsAfter).toBeLessThanOrEqual(1);
+
+    const check = run("check");
+    expect(check.status, combinedOutput(check)).toBe(0);
   });
 });

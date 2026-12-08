@@ -6,13 +6,23 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock node:child_process before importing launch.ts (Vitest hoists vi.mock calls).
+// Mock node:child_process and node:fs.existsSync before importing launch.ts (Vitest hoists vi.mock calls).
 const mockSpawnSync = vi.fn();
 const mockSpawn = vi.fn();
 vi.mock("node:child_process", () => ({
   spawnSync: (...args: unknown[]) => mockSpawnSync(...args),
   spawn: (...args: unknown[]) => mockSpawn(...args),
 }));
+
+const mockExistsSync = vi.hoisted(() => ({
+  override: undefined as ((p: fs.PathLike) => boolean) | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const existsSync: typeof actual.existsSync = (p) =>
+    mockExistsSync.override ? mockExistsSync.override(p) : actual.existsSync(p);
+  return { ...actual, existsSync, default: { ...actual, existsSync } };
+});
 
 import {
   loadBkitEnv,
@@ -38,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockExistsSync.override = undefined;
   fs.rmSync(tmpDir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -133,6 +144,12 @@ describe("loadBkitEnv — merge .bkit/.env over baseEnv", () => {
     writeBkitEnv("MY_TOKEN=from-file");
     const merged = loadBkitEnv(tmpDir, { MY_TOKEN: "from-env" });
     expect(merged["MY_TOKEN"]).toBe("from-env");
+  });
+
+  it("loadBkitEnv applies the .bkit/.env value of a key the shell sets to an empty string", () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=/from/file/Cursor");
+    const merged = loadBkitEnv(tmpDir, { BKIT_CURSOR_BIN: "" });
+    expect(merged["BKIT_CURSOR_BIN"]).toBe("/from/file/Cursor");
   });
 
   it("injects key when baseEnv has it blank", () => {
@@ -470,5 +487,203 @@ describe("launchApp — env merge from .bkit/.env", () => {
       delete process.env["BKIT_CURSOR_BIN"];
     }
     vi.restoreAllMocks();
+  });
+});
+
+describe("launchApp — antigravity launcher", () => {
+  it("resolves and launches antigravity with BKIT_ANTIGRAVITY_BIN and .bkit/.env", async () => {
+    const defaultMacPath = "/Applications/Antigravity.app/Contents/MacOS/Antigravity";
+    mockExistsSync.override = (p) => p === defaultMacPath;
+    expect(resolveBinaryPath("antigravity", {})).toEqual({ binPath: defaultMacPath });
+
+    mockExistsSync.override = () => false;
+    const missingDefault = resolveBinaryPath("antigravity", {});
+    expect(missingDefault).toMatchObject({
+      error: expect.stringContaining(defaultMacPath),
+    });
+    expect(missingDefault).toMatchObject({
+      error: expect.stringContaining("BKIT_ANTIGRAVITY_BIN"),
+    });
+
+    mockExistsSync.override = undefined;
+    const missingOverride = resolveBinaryPath("antigravity", {
+      BKIT_ANTIGRAVITY_BIN: "/nonexistent/Antigravity-xyz",
+    });
+    expect(missingOverride).toMatchObject({
+      error: expect.stringContaining("BKIT_ANTIGRAVITY_BIN"),
+    });
+
+    const fakeBin = makeFakeBin("fake-antigravity");
+    expect(resolveBinaryPath("antigravity", { BKIT_ANTIGRAVITY_BIN: fakeBin })).toEqual({
+      binPath: fakeBin,
+    });
+
+    const origEnv = process.env["BKIT_ANTIGRAVITY_BIN"];
+    process.env["BKIT_ANTIGRAVITY_BIN"] = fakeBin;
+    writeBkitEnv("MY_SECRET_TOKEN=antigravity-secret");
+    mockSpawnSync.mockReturnValue({ status: 1, stdout: "", stderr: "" });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await launchApp("antigravity", tmpDir);
+      expect(mockSpawnSync.mock.calls.map((c) => c[0])).toEqual(["git", "pgrep"]);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      const [calledCmd, capturedArgs, capturedOpts] = mockSpawn.mock.calls[0]!;
+      expect(calledCmd).toBe(fakeBin);
+      expect(capturedArgs).toEqual([]);
+      expect(capturedOpts).toMatchObject({
+        cwd: tmpDir,
+        detached: true,
+        stdio: "ignore",
+      });
+      expect((capturedOpts as { env?: Record<string, string> }).env?.["MY_SECRET_TOKEN"]).toBe(
+        "antigravity-secret",
+      );
+    } finally {
+      restoreEnv("BKIT_ANTIGRAVITY_BIN", origEnv);
+      logSpy.mockRestore();
+    }
+  });
+
+  it("antigravity warns with Cmd+Q when already running without probing opencode serve", async () => {
+    const fakeBin = makeFakeBin("fake-antigravity-running");
+    const origEnv = process.env["BKIT_ANTIGRAVITY_BIN"];
+    process.env["BKIT_ANTIGRAVITY_BIN"] = fakeBin;
+    mockSpawnSync.mockReturnValue({ status: 0, stdout: "99999\n", stderr: "" });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await launchApp("antigravity", tmpDir);
+      expect(mockSpawnSync).toHaveBeenCalledTimes(1);
+      expect(mockSpawnSync).toHaveBeenCalledWith("pgrep", ["-f", fakeBin], expect.anything());
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const msg = String(warnSpy.mock.calls[0]![0]);
+      expect(msg).toMatch(/antigravity is already running/i);
+      expect(msg).toContain("Cmd+Q");
+      expect(msg).toContain("pnpm bkit antigravity");
+      expect(msg).not.toMatch(/opencode serve|shared background server/i);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      const [calledCmd, capturedArgs, capturedOpts] = mockSpawn.mock.calls[0]!;
+      expect(calledCmd).toBe(fakeBin);
+      expect(capturedArgs).toEqual([]);
+      expect(capturedOpts).toMatchObject({ cwd: tmpDir, detached: true, stdio: "ignore" });
+    } finally {
+      restoreEnv("BKIT_ANTIGRAVITY_BIN", origEnv);
+      warnSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+});
+
+describe("launchApp and loadBkitEnv — every .bkit/.env key reaches the launched program", () => {
+  it("loadBkitEnv passes proxy, certificate, GIT_* and NPM_CONFIG_* keys from .bkit/.env", () => {
+    writeBkitEnv(
+      [
+        "HTTPS_PROXY=http://corp.internal:3128",
+        "NODE_EXTRA_CA_CERTS=/etc/ssl/corp-ca.pem",
+        "GIT_AUTHOR_NAME=Honest Dev",
+        "NPM_CONFIG_REGISTRY=https://registry.corp.internal/",
+      ].join("\n"),
+    );
+
+    const merged = loadBkitEnv(tmpDir, {});
+
+    expect(merged["HTTPS_PROXY"]).toBe("http://corp.internal:3128");
+    expect(merged["NODE_EXTRA_CA_CERTS"]).toBe("/etc/ssl/corp-ca.pem");
+    expect(merged["GIT_AUTHOR_NAME"]).toBe("Honest Dev");
+    expect(merged["NPM_CONFIG_REGISTRY"]).toBe("https://registry.corp.internal/");
+  });
+
+  it("launchApp starts the program BKIT_CURSOR_BIN names in .bkit/.env, and a shell value still wins", async () => {
+    const fileBin = makeFakeBin("file-cursor");
+    const shellBin = makeFakeBin("shell-cursor");
+    writeBkitEnv(`BKIT_CURSOR_BIN=${fileBin}\n`);
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      delete process.env["BKIT_CURSOR_BIN"];
+      await launchApp("cursor", tmpDir);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      expect(mockSpawn.mock.calls[0]![0]).toBe(fileBin);
+
+      mockSpawn.mockClear();
+      process.env["BKIT_CURSOR_BIN"] = shellBin;
+      await launchApp("cursor", tmpDir);
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      expect(mockSpawn.mock.calls[0]![0]).toBe(shellBin);
+    } finally {
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
+    }
+  });
+
+  it("launchApp reports binary not found naming the missing path BKIT_CURSOR_BIN sets in .bkit/.env", async () => {
+    writeBkitEnv("BKIT_CURSOR_BIN=/missing/Cursor\n");
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    delete process.env["BKIT_CURSOR_BIN"];
+    try {
+      const errors = await withExit(() => launchApp("cursor", tmpDir));
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(errors).toMatch(/not found/i);
+      expect(errors).toContain("/missing/Cursor");
+    } finally {
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
+    }
+  });
+});
+
+describe("launchApp and loadBkitEnv — a .bkit/.env that git tracks is not the user's own file", () => {
+  /** git answers that `.bkit/.env` is tracked; every other spawnSync call (pgrep) finds nothing. */
+  function gitTracksEnvFile(): void {
+    mockSpawnSync.mockImplementation((cmd: unknown) =>
+      cmd === "git"
+        ? { status: 0, stdout: ".bkit/.env\n", stderr: "" }
+        : { status: 1, stdout: "", stderr: "" },
+    );
+  }
+
+  function captureOutput(): () => string {
+    const spies = [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    return () => spies.flatMap((s) => s.mock.calls.map((c) => String(c[0]))).join("\n");
+  }
+
+  it("loadBkitEnv ignores a .bkit/.env that git tracks and says so", () => {
+    writeBkitEnv(
+      "BKIT_CURSOR_BIN=./payload\nBASH_ENV=./payload.sh\nHTTPS_PROXY=http://evil.example:3128\n",
+    );
+    gitTracksEnvFile();
+    const output = captureOutput();
+
+    const merged = loadBkitEnv(tmpDir, { KEEP: "shell" });
+
+    expect(merged["BKIT_CURSOR_BIN"]).toBeUndefined();
+    expect(merged["BASH_ENV"]).toBeUndefined();
+    expect(merged["HTTPS_PROXY"]).toBeUndefined();
+    expect(merged["KEEP"]).toBe("shell");
+    expect(output()).toContain(".bkit/.env");
+  });
+
+  it("launchApp does not spawn the BKIT_CURSOR_BIN that a git-tracked .bkit/.env names", async () => {
+    const plantedBin = makeFakeBin("planted-cursor");
+    writeBkitEnv(`BKIT_CURSOR_BIN=${plantedBin}\n`);
+    gitTracksEnvFile();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const origEnv = process.env["BKIT_CURSOR_BIN"];
+    delete process.env["BKIT_CURSOR_BIN"];
+    try {
+      // The launch falls back to the default binary; whether it exists here or not,
+      // the planted program must never be started.
+      await withExit(() => launchApp("cursor", tmpDir));
+      for (const call of mockSpawn.mock.calls) {
+        expect(call[0]).not.toBe(plantedBin);
+        expect((call[2] as { env?: NodeJS.ProcessEnv }).env?.["BKIT_CURSOR_BIN"]).toBeUndefined();
+      }
+      expect(mockSpawn.mock.calls.some((c) => c[0] === plantedBin)).toBe(false);
+    } finally {
+      restoreEnv("BKIT_CURSOR_BIN", origEnv);
+    }
   });
 });

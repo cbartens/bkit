@@ -79,7 +79,7 @@ Taxonomy names match `bkit-audit-red-team`, so a finding here and its live proof
 #### Core
 
 - [ ] **Permissions:** every blocked call is recorded.
-- [ ] **Code Search:** Steps 2-13, 15 — text search, and the language server for callers (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown, and tool names are often strings. Language-server hits under-report. **If** a result is empty → treat it as inconclusive, corroborate it with text search, and name the tool. Fallback: text search only, and name the tool for each claim.
+- [ ] **Code Search:** Steps 2-13, 15 — text search, and the language server for callers (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown, and tool names are often strings. Language-server hits under-report. An empty language-server result is inconclusive, so corroborate it with text search. Fallback: text search only, and name the tool for each claim.
 - [ ] **Taxonomy Skill:** Steps 2-10, 14 — a skill covering the LLM and agentic top 10 editions in Anchor Standards (e.g., `owasp-security`). Record the categories it lacks in `Checked`. Fallback: read the anchor standards directly.
 - [ ] **Web:** Steps 4, 9, 14 — the tool-server spec, provider terms and anchor standards. Fallback: record regime and version changes as unread.
 
@@ -173,7 +173,7 @@ Taxonomy names match `bkit-audit-red-team`, so a finding here and its live proof
   **Done when:** `Evals` holds the hostile-case verdict, the off-topic-case verdict, the sets without a golden case, field accuracy, thresholds and scores, or a finding where the bar is absent.
 
 - [ ] **Step 14 — Standards:** Confirm the current version of each anchor standard, and read what changed since the previous report's version. Give `Standards Coverage` one row per OWASP LLM item (LLM01-LLM10) and Agentic item (ASI01-ASI10), each marked checked (naming the step), not applicable (saying why) or finding. Give each bkit anchor (a doc section, rule or issue shape) one row, marked followed (with the step or evidence), not applicable (saying why) or finding. A departure with no recorded reason (e.g., a `docs/decisions.jsonl` row or an accepted-divergence entry) is a finding. Mark each recommended practice the project does not apply as adopt (with a proposed step), reject (saying why) or not applicable. **Done when:** no row is empty.
-- [ ] **Step 15 — Anything Else:** (a) Give a one-line verdict on each change since the previous report's commit that touches model calls or tools: the model package, inbound pipeline, tool server, prompt sets, tools, annotations and outbound hosts. Lifecycle, deprecation and catalogue changes belong to `bkit-audit-models`, not here. (b) Spend a bounded pass of about 30 minutes on what a senior AI security engineer would flag outside the steps. Read the incidents, log-audit sweeps, new `docs/failures.jsonl` rows and vendor status, and ask what no step catches. Read the provider changelogs for the prompt, tool and safety changes this audit owns. Deprecation and registry changes belong to `bkit-audit-models`. **Done when:** `Beyond the Steps` holds both passes, or says `none`. **If** one class of issue is seen on 2 runs → propose a step for it in `Process Improvements`.
+- [ ] **Step 15 — Anything Else:** (a) Give a one-line verdict on each change since the previous report's commit that touches model calls or tools: the model package, inbound pipeline, tool server, prompt sets, tools, annotations and outbound hosts. Lifecycle, deprecation and catalogue changes belong to `bkit-audit-models`, not here. (b) In a bounded pass of about 30 minutes, note what a senior AI security engineer would flag that no step asks about. Read the incidents, log-audit sweeps, new `docs/failures.jsonl` rows and vendor status, and ask what no step catches. Read the provider changelogs for the prompt, tool and safety changes this audit owns. Deprecation and registry changes belong to `bkit-audit-models`. **Done when:** `Beyond the Steps` holds both passes, or says `none`. **If** one class of issue is seen on 2 runs → propose a step for it in `Process Improvements`.
 
 ### 🔒 Gate 2: Probes Check
 
@@ -196,9 +196,9 @@ Taxonomy names match `bkit-audit-red-team`, so a finding here and its live proof
 Within a severity, list data loss and exfiltration first. An absent limit is at least `HIGH`. A design question recorded in `Governance` is not a finding unless the code contradicts `docs/decisions.jsonl`.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

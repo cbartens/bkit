@@ -126,6 +126,9 @@ const CORE_MANIFEST: ManifestEntry[] = [
   // Append-only ledger union-merge rules live in a managed block; consumers may add
   // their own attributes outside the block, so this is markered-text (not whole-file).
   { path: ".gitattributes", format: "markered-text", module: "core" },
+  // Token placeholders for every host's MCP servers and agent tooling. Owned (writeTier1):
+  // consumer edits are overwritten. Real values go in `.bkit/.env`.
+  { path: ".bkit/.env.example", format: "byte-equal-text", module: "core" },
   { path: ".bkit/version", format: "byte-equal-text", module: "core" },
   // Curl/wget host allowlist read at runtime by every host's bkit-guardrails.cjs (Claude,
   // Cursor, Codex, Antigravity). No template backs it — `writeNetworkAllowlist`
@@ -195,8 +198,6 @@ const CLAUDE_MANIFEST: ManifestEntry[] = [
   // bkit owns only its tracker entry under `mcpServers` (reconcileMcpJson); every other
   // key is the consumer's.
   { path: ".mcp.json", format: "json", module: "claude" },
-  // Owned (writeTier1): consumer edits are overwritten. Real values go in `.bkit/.env`.
-  { path: ".bkit/.env.example", format: "byte-equal-text", module: "claude" },
   // Mirrors from .agents/ — managed dynamically, not listed individually here (the set
   // depends on the bkit-prefix prompt/workflow files at install time). The uninstall
   // logic handles these via the BKIT_PREFIX filter.
@@ -479,14 +480,17 @@ export const CODEX_MANIFEST: ManifestEntry[] = [
   },
   // bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor hook (same decision
   // engine). Registered on matcher `Bash`, Codex's shell tool name. Codex parses but
-  // does not implement `permissionDecision: "ask"`, so the deny tier blocks for real
-  // and the ask tier is emitted as advisory `additionalContext` — the documented
-  // divergence asserted in install/modules/index.integration.test.ts.
+  // does not implement `permissionDecision: "ask"`, so the deny tier (the production tier
+  // included) blocks for real and the advisory tiers are emitted as `additionalContext` —
+  // the documented divergence asserted in install/modules/index.integration.test.ts.
   {
     path: ".codex/hooks/bkit-guardrails.cjs",
     format: "markered-text",
     module: "codex",
   },
+  // bkit.rules — the hard-deny table as Codex prefix rules (`buildCodexRules`), written whole
+  // like `.cursor/cli.json`; Codex loads it once the project `.codex/` layer is trusted.
+  { path: ".codex/rules/bkit.rules", format: "byte-equal-text", module: "codex", generated: true },
   // bkit-rules.cjs — Tier-2 markered-text. Delivers the rules-read advisory once per
   // session as `additionalContext` on the first tool call (Codex has no session-start
   // event). Registered on two single-value matchers, `apply_patch` and `Bash`.
@@ -507,34 +511,36 @@ export const ANTIGRAVITY_MANIFEST: ManifestEntry[] = [
   // plugin.json — the required plugin manifest. Tier-2 json (deep-contained): bkit owns
   // the schema/name/description keys (the schema is `additionalProperties: false`).
   { path: ".agents/plugins/bkit/plugin.json", format: "json", module: "antigravity" },
-  // hooks.json — Tier-2 json (deep-contained): bkit owns the PreToolUse GateGuard and
-  // guardrails entries, consumers may add their own event groups alongside them.
+  // hooks.json — Tier-2 json (deep-contained): bkit owns the SessionStart rules entry and
+  // the PreToolUse GateGuard, guardrails, and ReadGuard entries; consumers may add their
+  // own event groups alongside them.
   { path: ".agents/plugins/bkit/hooks.json", format: "json", module: "antigravity" },
   // bkit-gateguard.cjs — Tier-2 markered-text, twin of the Claude/Codex hook (same
-  // stdin/stdout contract); differs in the tool names (`write_to_file` /
-  // `replace_file_content`) and the payload path field.
+  // stdin/stdout contract); registered on PreToolUse IDE + App 2.0 matcher
+  // `write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file`.
   {
     path: ".agents/plugins/bkit/hooks/bkit-gateguard.cjs",
     format: "markered-text",
     module: "antigravity",
   },
   // bkit-readguard.cjs — Tier-2 markered-text, twin of the Claude hook. Registered on
-  // matcher `view_file|run_command`.
+  // PreToolUse IDE + App 2.0 matcher `view_file|read_file|run_command`.
   {
     path: ".agents/plugins/bkit/hooks/bkit-readguard.cjs",
     format: "markered-text",
     module: "antigravity",
   },
   // bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor/Codex hook. Registered
-  // on matcher `view_file|run_command`, Antigravity's file-read and shell tool names.
+  // on PreToolUse IDE + App 2.0 matcher `view_file|read_file|run_command`, Antigravity's
+  // file-read and shell tool names.
   {
     path: ".agents/plugins/bkit/hooks/bkit-guardrails.cjs",
     format: "markered-text",
     module: "antigravity",
   },
-  // bkit-rules.cjs — Tier-2 markered-text. Delivers the rules-read advisory once per
-  // session by denying the first tool call with the advisory as the reason (Antigravity's
-  // only channel to the model); the identical retry is allowed.
+  // bkit-rules.cjs — Tier-2 markered-text. Registered on SessionStart: injects the
+  // rules-read advisory once per conversation via `injectSteps`, with a PreToolUse
+  // deny-once fallback if registered on PreToolUse.
   {
     path: ".agents/plugins/bkit/hooks/bkit-rules.cjs",
     format: "markered-text",

@@ -108,16 +108,77 @@ describe("applyCodexSkill", () => {
   it("adds the name Codex requires and keeps the description", () => {
     const out = applyCodexSkill(wf, "bkit-design", "github");
     expect(out).toMatch(/^---\nname: bkit-design\n/);
-    expect(out).toContain('description: "Design Feature — Autonomous design phase"');
+    expect(out).toContain('description: "Design Feature — Autonomous design phase (Codex)"');
   });
 
-  it("keeps the workflow body verbatim — the steps ARE the skill", () => {
+  it("keeps a workflow body with no subagent calls verbatim", () => {
     expect(applyCodexSkill(wf, "bkit-design", "github")).toContain("# Design\n\nSteps.");
+    expect(applyCodexSkill(wf, "bkit-design", "github")).not.toContain("**Subagent spawns:**");
   });
 
   it("supplies frontmatter when the workflow has none", () => {
     const out = applyCodexSkill("# Bare\n", "bkit-x", "github");
     expect(out).toMatch(/^---\nname: bkit-x\ndescription: .+\n---\n/);
+  });
+
+  it("rewrites `Agent` tool calls to `spawn_agent` with fork_turns none and adds protocol rule", () => {
+    const input = [
+      "---",
+      'description: "Build Feature"',
+      "---",
+      "",
+      "**Protocol:** Work through this file exactly as written.",
+      "",
+      "- **Rules file:** Read `.agents/rules.md` → follow all rules.",
+      "- **Order:** Execute steps sequentially unless stated otherwise.",
+      "- **No improv:** Skip no step.",
+      "- **Bounded correction:** Keep identical.",
+      "",
+      "2. Launch these subagents in parallel using `Agent` tool:",
+      "   - **Subagent:** Invoke `@bkit-build-challenge-1` using `Agent` tool:",
+      "- [ ] Subagent invoked (`@bkit-build-challenge-1`, no inline work)",
+      "",
+    ].join("\n");
+    const out = applyCodexSkill(input, "bkit-build", "github");
+    expect(out).not.toContain("`Agent` tool");
+    expect(out).toContain(
+      '2. Launch these subagents in parallel using `spawn_agent` tool (`fork_turns: "none"`):',
+    );
+    expect(out).toContain(
+      '   - **Subagent:** Invoke `@bkit-build-challenge-1` using `spawn_agent` tool (`fork_turns: "none"`):',
+    );
+    expect(out).toContain(
+      '- **Subagent spawns:** Pass `fork_turns: "none"` on every `spawn_agent` call',
+    );
+    expect(out).toContain("`followup_task`");
+    expect(out.indexOf("**Subagent spawns:**")).toBeLessThan(
+      out.indexOf("**Bounded correction:**"),
+    );
+    expect(out).toContain("- [ ] Subagent invoked (`@bkit-build-challenge-1`, no inline work)");
+  });
+
+  it("rewrites every shipped phase workflow that spawns helpers", () => {
+    const src = path.join(REPO_ROOT, ".bkit/core/workflows");
+    const phaseFiles = fs
+      .readdirSync(src)
+      .filter((f) => /^bkit-(?!auto\.md$).+\.md$/.test(f))
+      .sort();
+    expect(phaseFiles).toHaveLength(5);
+    for (const f of phaseFiles) {
+      const name = f.replace(/\.md$/, "");
+      const raw = fs.readFileSync(path.join(src, f), "utf-8");
+      const out = applyCodexSkill(raw, name, "github");
+      expect(out, name).not.toContain("`Agent` tool");
+      expect(out, name).toContain('`spawn_agent` tool (`fork_turns: "none"`)');
+      expect(out, name).toContain("**Subagent spawns:**");
+    }
+  });
+
+  it("leaves bkit-auto free of spawn_agent and Subagent spawns", () => {
+    const raw = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf-8");
+    const out = applyCodexSkill(raw, "bkit-auto", "github");
+    expect(out).not.toContain("spawn_agent");
+    expect(out).not.toContain("**Subagent spawns:**");
   });
 });
 
@@ -800,7 +861,7 @@ describe("applyAntigravityPrompt", () => {
     expect(result).not.toContain("maxTurns:");
   });
 
-  it("maps effort through the Antigravity column — xhigh and max ceiling at max", () => {
+  it("maps effort through the Antigravity column — xhigh and max ceiling at xhigh", () => {
     const eff = (e: string) =>
       applyAntigravityPrompt(
         `---\nname: build-plan\ndescription: d\neffort: ${e}\n---\nBody.\n`,
@@ -810,8 +871,8 @@ describe("applyAntigravityPrompt", () => {
     expect(eff("low")).toBe("low");
     expect(eff("medium")).toBe("medium");
     expect(eff("high")).toBe("high");
-    expect(eff("xhigh")).toBe("max");
-    expect(eff("max")).toBe("max");
+    expect(eff("xhigh")).toBe("xhigh");
+    expect(eff("max")).toBe("xhigh");
   });
 
   it("exits non-zero when the Google model lookup is missing", () => {
@@ -831,24 +892,201 @@ describe("applyAntigravityPrompt", () => {
 });
 
 describe("applyAntigravityToolRewrites", () => {
-  it("respells `Agent` / `Skill` tools to `view_file`", () => {
+  it("respells `Agent` to `invoke_subagent` (self/inherit) and `Skill` to reading the plugin skill", () => {
     const out = applyAntigravityToolRewrites("Use the `Agent` tool, then the `Skill` tool.\n");
-    expect(out).toBe("Use the `view_file` tool, then the `view_file` tool.\n");
+    expect(out).toBe(
+      'Use the `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`), then the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`).\n',
+    );
   });
 
-  it("resolves **Subagent:** @name to the prompt file loaded with view_file", () => {
+  it("resolves **Subagent:** @name to the plugin prompt file invoked via invoke_subagent", () => {
     const out = applyAntigravityToolRewrites(
       "1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n",
     );
     expect(out).toContain(
-      "**Subagent:** Invoke `view_file` `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `view_file` tool:",
+      '**Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):',
     );
     expect(out).not.toContain("`@bkit-build-plan-tasks`");
+    expect(out).not.toContain("`view_file`");
   });
 
-  it("leaves @name in body prose untouched", () => {
-    const input = "See @build-plan for details.\n";
+  it("injects Subagent spawns and Shell cwd protocol bullets into workflows that spawn subagents", () => {
+    const input =
+      "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n";
+    const out = applyAntigravityToolRewrites(input);
+    expect(out).toContain("- **Subagent spawns:**");
+    expect(out).toContain('`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`');
+    expect(out).toContain(
+      '`swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`)',
+    );
+    expect(out).toContain('NEVER pass `Model: "pro"` to `invoke_subagent`');
+    expect(out).toContain("`send_message`");
+    expect(out).toContain("- **Shell cwd:**");
+    expect(out).toContain('cd "{WORKTREE_PATH}" && ...');
+    // Idempotent when run twice.
+    expect(applyAntigravityToolRewrites(out)).toBe(out);
+  });
+
+  it("rewrites the persistent-cwd Worktrees clause to match Antigravity fresh-shell run_command", () => {
+    const input =
+      "- **Worktrees:** `cd` into `{WORKTREE_PATH}`. cwd persists across subsequent Bash calls. **If** steps ever find `pwd` != `{WORKTREE_PATH}` → **Failure Path**.\n";
+    const out = applyAntigravityToolRewrites(input);
+    expect(out).not.toContain("cwd persists across subsequent Bash calls");
+    expect(out).toContain("`run_command` runs each command in a fresh shell (no persistent `cd`)");
+    expect(out).toContain('cd "{WORKTREE_PATH}" && ...');
+  });
+
+  it("leaves @name in body prose untouched and does not inject subagent protocol when no Agent tool exists", () => {
+    const input = "- **No improv:** Skip no step.\nSee @build-plan for details.\n";
     expect(applyAntigravityToolRewrites(input)).toBe(input);
+  });
+
+  it("documents swarm 24-char name cap and reactive wait in ANTIGRAVITY_SUBAGENT_PROTOCOL", () => {
+    const input =
+      "- **No improv:** Skip no step.\n- **Narrate:** Emit lines.\n\n1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n";
+    const out = applyAntigravityToolRewrites(input);
+    const spawnsLine = out
+      .split("\n")
+      .filter((line) => line.startsWith("- **Subagent spawns:**"))
+      .join("\n");
+    expect(spawnsLine).toMatch(/24/);
+    expect(spawnsLine).toMatch(/lowercase/i);
+    expect(spawnsLine).toContain("bkit-<phase>-");
+    expect(spawnsLine).toContain("swarm_wait");
+    expect(spawnsLine).toMatch(/board/i);
+    expect(spawnsLine).toContain('action: "kill"');
+    expect(applyAntigravityToolRewrites(out)).toBe(out);
+  });
+
+  it("rewrites subagent worktree cd, standalone ship cd, retry @bkit-* refs, and bkit-auto in-session execution", () => {
+    const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
+    const files = fs
+      .readdirSync(workflowsDir)
+      .filter((f) => /^bkit-.*\.md$/.test(f))
+      .sort();
+    expect(files).toHaveLength(6);
+
+    const rendered = new Map<string, string>();
+    for (const f of files) {
+      const raw = fs.readFileSync(path.join(workflowsDir, f), "utf-8");
+      const out = applyAntigravityToolRewrites(
+        substituteWorkflow(raw, DEFAULT_ISSUE_TRACKER).output,
+      );
+      expect(out, f).not.toContain("Switch into the working directory with");
+      expect(out, f).not.toContain('cd "{WORKTREE_PATH}" || exit 1');
+      expect(out, f).not.toMatch(/\binvoke `@bkit-[a-z0-9-]+`/);
+      expect(applyAntigravityToolRewrites(out), f).toBe(out);
+      rendered.set(f, out);
+    }
+
+    const buildOut = rendered.get("bkit-build.md")!;
+    expect(buildOut).toMatch(/Your working directory is [`"]?\{WORKTREE_PATH\}[`"]?/);
+    expect(buildOut).toContain('cd "{WORKTREE_PATH}" &&');
+    expect(buildOut).toContain(".agents/plugins/bkit/agents/bkit-build-plan-tests.md");
+    expect(buildOut).toContain(".agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md");
+    expect(buildOut).toContain("send_message");
+    expect(buildOut).toContain("- [ ] Subagent invoked (`@bkit-build-plan-tasks`, no inline work)");
+
+    const designOut = rendered.get("bkit-design.md")!;
+    expect(designOut).toMatch(/Your working directory is [`"]?\{REPO_ROOT\}[`"]?/);
+    expect(designOut).toContain('cd "{REPO_ROOT}" &&');
+    expect(designOut).toContain("`run_command`");
+
+    const planOut = rendered.get("bkit-plan.md")!;
+    expect(planOut).toContain(".agents/plugins/bkit/agents/bkit-plan-generate.md");
+    expect(planOut).toContain(".agents/plugins/bkit/agents/bkit-plan-update.md");
+    expect(planOut).toContain("- [ ] Subagent invoked (`@bkit-plan-generate`, no inline work)");
+
+    const shipOut = rendered.get("bkit-ship.md")!;
+    expect(shipOut).toContain(
+      '   cd "{WORKTREE_PATH}" && "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"',
+    );
+    expect(shipOut).toContain("- [ ] Subagent invoked (`@bkit-ship-update-docs`, no inline work)");
+
+    const customRetry = applyAntigravityToolRewrites(
+      '   - **If** exit 1 → invoke `@bkit-plan-update` again with Context "Fix".\n',
+      "custom/agents",
+    );
+    expect(customRetry).toContain("custom/agents/bkit-plan-update.md");
+    expect(customRetry).toContain("send_message");
+
+    const autoOut = rendered.get("bkit-auto.md")!;
+    expect(autoOut).toContain("`read_file`");
+    expect(autoOut).toContain("`view_file`");
+    expect(autoOut).toContain(".agents/plugins/bkit/skills/<name>/SKILL.md");
+    expect(autoOut).not.toContain("then exit");
+    expect(autoOut).not.toContain("Orchestrator exits and the dispatched skill owns the session");
+    expect(autoOut).toMatch(/in[- ]session/i);
+  });
+
+  it("rewrites bkit-debug Step 2 stateful cd and prefixes worktree cd on workflows start", () => {
+    const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
+    const rawDebug = fs.readFileSync(path.join(workflowsDir, "bkit-debug.md"), "utf-8");
+    const debugOut = applyAntigravityToolRewrites(
+      substituteWorkflow(rawDebug, DEFAULT_ISSUE_TRACKER).output,
+    );
+
+    const step2Parts = debugOut.split("## 🤖 Step 2 — Worktree Setup\n");
+    expect(step2Parts).toHaveLength(2);
+    const step2 = step2Parts[1].split("\n## 🤖 Step 3 — Run Tests")[0];
+
+    expect(debugOut).not.toContain("verify with `pwd`");
+    expect(debugOut).not.toContain("verify with pwd");
+    const exit0Route = step2.split("Route:\n")[1].split("\n   - **If** exit 3 →")[0];
+    expect(exit0Route).not.toContain('→ `cd "{WORKTREE_PATH}"` →');
+    expect(exit0Route).toMatch(/run_command/);
+    expect(exit0Route).toContain('cd "{WORKTREE_PATH}" &&');
+    expect(exit0Route).toContain("sub-step 2");
+
+    expect(step2).not.toMatch(/^[ \t]*mkdir -p "\{OUTBOX\}" \|\| exit 1$/m);
+    expect(step2).toContain(
+      '   cd "{WORKTREE_PATH}" && mkdir -p "{OUTBOX}" || exit 1\n   "{BKIT}" workflows start --workflow=debug',
+    );
+    expect(applyAntigravityToolRewrites(debugOut)).toBe(debugOut);
+
+    for (const wf of ["bkit-build.md", "bkit-design.md", "bkit-plan.md"]) {
+      const raw = fs.readFileSync(path.join(workflowsDir, wf), "utf-8");
+      const out = applyAntigravityToolRewrites(
+        substituteWorkflow(raw, DEFAULT_ISSUE_TRACKER).output,
+      );
+      expect(out, wf).toMatch(
+        /cd "\{WORKTREE_PATH\}" && mkdir -p "\{OUTBOX\}" \|\| exit [12]\n[ \t]*"\{BKIT\}" workflows start/,
+      );
+      expect(out, wf).not.toContain('cd "{WORKTREE_PATH}" && cd "{WORKTREE_PATH}" &&');
+      expect(applyAntigravityToolRewrites(out), wf).toBe(out);
+    }
+  });
+
+  it("prefixes worktree cd onto bkit-ship workflows start block", () => {
+    const workflowsDir = path.join(REPO_ROOT, ".bkit/core/workflows");
+    const rawShip = fs.readFileSync(path.join(workflowsDir, "bkit-ship.md"), "utf-8");
+    const substitutedShip = substituteWorkflow(rawShip, DEFAULT_ISSUE_TRACKER).output;
+    const shipOut = applyAntigravityToolRewrites(substitutedShip);
+
+    const step1Parts = shipOut.split("## 🤖 Step 1 — Start Workflow\n");
+    expect(step1Parts).toHaveLength(2);
+    const step1 = step1Parts[1].split("\n### 🔒 Gate 1 — Start Workflow")[0];
+
+    expect(step1).toContain(
+      '   cd "{WORKTREE_PATH}" && "{BKIT}" status path --workflow=ship --fid="{FID}" --month="{YYYYMM}"',
+    );
+    expect(shipOut).not.toMatch(/^[ \t]*"\{BKIT\}" workflows start --workflow=ship/m);
+    expect(step1).toContain(
+      [
+        '   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1',
+        '   "{BKIT}" steps done --workflow=ship --step=ship-start-workflow --file="{STATUS}" --commit=none >/dev/null || exit 1',
+        '   "{BKIT}" runtime row --workflow=ship --file="{STATUS}" >/dev/null || exit 1',
+        '   "{BKIT}" runtime assert --workflow=ship --file="{STATUS}" >/dev/null',
+      ].join("\n"),
+    );
+    expect(shipOut).not.toContain('cd "{WORKTREE_PATH}" && cd "{WORKTREE_PATH}" &&');
+    expect(applyAntigravityToolRewrites(shipOut)).toBe(shipOut);
+
+    const skillOut = applyAntigravitySkill(substitutedShip, "bkit-ship");
+    expect(skillOut).not.toMatch(/^[ \t]*"\{BKIT\}" workflows start --workflow=ship/m);
+    expect(skillOut).toContain(
+      '   cd "{WORKTREE_PATH}" && "{BKIT}" workflows start --workflow=ship --fid="{FID}" --month="{YYYYMM}" --file="{STATUS}" --branch="{SHIP_BRANCH}" --session-dir="{SESSION_DIR}" --lock-held --token="{LOCK_TOKEN}" || exit 1',
+    );
   });
 });
 
@@ -859,9 +1097,9 @@ describe("applyAntigravitySkill", () => {
   it("adds name, keeps the description and rewrites invocations in the body", () => {
     const out = applyAntigravitySkill(wf, "bkit-build");
     expect(out).toMatch(/^---\nname: bkit-build\n/);
-    expect(out).toContain('description: "Build Feature — Autonomous implementation"');
+    expect(out).toContain('description: "Build Feature — Autonomous implementation (Antigravity)"');
     expect(out).toContain(
-      "**Subagent:** `view_file` `.agents/plugins/bkit/agents/bkit-build-challenge-1.md`",
+      '**Subagent:** `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` via `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`)',
     );
   });
 
@@ -958,6 +1196,9 @@ describe("autoCompactWindow — Claude-only per-agent compaction window", () => 
 describe("clampOpencodeVariant — the variant a model actually exposes on its gateway", () => {
   it("clamps max down to the model's top rung", () => {
     expect(clampOpencodeVariant("openrouter", "google/gemini-4-argon", "max")).toBe("high");
+    expect(clampOpencodeVariant("openrouter", "google/gemini-4-carbon", "max")).toBe("high");
+    expect(clampOpencodeVariant("openrouter", "google/gemini-4-neon", "max")).toBe("xhigh");
+    expect(clampOpencodeVariant("opencode-zen", "gemini-4-hydrogen", "max")).toBe("xhigh");
     expect(clampOpencodeVariant("openrouter", "z-ai/glm-5.3-flash", "max")).toBe("max");
     expect(clampOpencodeVariant("openrouter", "xiaomi/mimo-v2.6-pro-ultraspeed", "max")).toBeNull();
   });
@@ -1037,20 +1278,83 @@ describe("applyOpencodeAgent — the clamp follows the gateway", () => {
 });
 
 describe("applyAntigravityPrompt — effort beyond the model's ceiling", () => {
-  it("clamps max to high on gemini-4-argon and leaves other models alone", () => {
+  it("clamps each Gemini model to its top effort rung and leaves unlisted models alone", () => {
     const map = new Map([
       ["medium", "medium"],
       ["high", "high"],
+      ["xhigh", "xhigh"],
       ["max", "max"],
     ]);
     const effortMap = new Map([["Antigravity", map]]);
     const lookup = new Map([
-      ["a", "gemini-4-argon"],
-      ["b", "some-other-model"],
+      ["argon", "gemini-4-argon"],
+      ["carbon", "gemini-4-carbon"],
+      ["neon", "gemini-4-neon"],
+      ["hydrogen", "gemini-4-hydrogen"],
+      ["other", "some-other-model"],
     ]);
-    const prompt = (name: string) =>
-      `---\nname: ${name}\ndescription: x\neffort: max\ntools: Read\n---\n\nBody.\n`;
-    expect(applyAntigravityPrompt(prompt("a"), lookup, effortMap)).toContain("effort: high\n");
-    expect(applyAntigravityPrompt(prompt("b"), lookup, effortMap)).toContain("effort: max\n");
+    const prompt = (name: string, eff: string) =>
+      `---\nname: ${name}\ndescription: x\neffort: ${eff}\ntools: Read\n---\n\nBody.\n`;
+    expect(applyAntigravityPrompt(prompt("argon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("carbon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("carbon", "max"), lookup, effortMap)).toContain(
+      "effort: high\n",
+    );
+    expect(applyAntigravityPrompt(prompt("neon", "xhigh"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("neon", "max"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("hydrogen", "max"), lookup, effortMap)).toContain(
+      "effort: xhigh\n",
+    );
+    expect(applyAntigravityPrompt(prompt("other", "max"), lookup, effortMap)).toContain(
+      "effort: max\n",
+    );
+  });
+});
+
+describe("Workflows / commands orchestrator rule", () => {
+  it("keeps Workflows / commands rule host-neutral across rules template and instructions store", () => {
+    const rulesTemplate = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"),
+      "utf-8",
+    );
+    const bullet = rulesTemplate
+      .split("\n")
+      .filter((line) => line.startsWith("- **Workflows / commands:**"))
+      .join("\n");
+    expect(bullet.length).toBeGreaterThan(0);
+
+    const oldClaudeOnly =
+      "**Workflows / commands:** Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`, never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.";
+    expect(bullet).not.toContain(
+      "Invoke subagents with the `Agent` tool and `@name`, and skills with the `skill` tool and `/name`",
+    );
+    expect(bullet).toMatch(/native/i);
+    expect(bullet).toContain("invoke_subagent");
+    expect(bullet).toContain("spawn_agent");
+    expect(bullet).toContain(
+      "The orchestrator provides context; the subagent executes and writes directly.",
+    );
+
+    const store = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
+    const afterHeading = store.split("### workflows-commands\n");
+    expect(afterHeading.length).toBeGreaterThan(1);
+    const section = afterHeading[1].split("\n### ")[0];
+    const textParts = section.split("```text\n");
+    expect(textParts.length).toBeGreaterThan(1);
+    const storeText = textParts[1].split("\n```")[0];
+    const retiredParts = section.split("```retired\n");
+    expect(retiredParts.length).toBeGreaterThan(1);
+    const retiredText = retiredParts[1].split("\n```")[0];
+
+    expect(storeText).toBe(bullet.replace(/^- /, ""));
+    expect(retiredText).toContain(oldClaudeOnly);
   });
 });

@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCommand } from "../lib";
-import { repoCommand, resolveBkitBinary, splitSlug } from "./repo";
+import { newSessionDir, repoCommand, resolveBkitBinary, splitSlug } from "./repo";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -233,6 +233,25 @@ describe("bkit repo info — the per-run session folder", () => {
       expect(fs.statSync(r.json.sessionDir).isDirectory()).toBe(true);
     }
     expect(a.json.sessionDir).not.toBe(b.json.sessionDir);
+  });
+
+  it("writes a random progress id into each new session folder", async () => {
+    const a = await run([]);
+    const b = await run([]);
+    const ids = [a, b].map((r) => {
+      const file = path.join(r.json.sessionDir, "progress-id");
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      return fs.readFileSync(file, "utf8").trim();
+    });
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{16,}$/);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it("newSessionDir creates the session folder with mode 0700", () => {
+    const outbox = path.join(cwd, ".git", "bkit-outbox");
+    const dir = newSessionDir(outbox);
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(path.join(dir, "progress-id")).mode & 0o777).toBe(0o600);
   });
 
   it("prunes session folders older than 7 days and keeps newer ones and foreign names", async () => {

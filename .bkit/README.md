@@ -1,6 +1,6 @@
 # bkit — Agent Workflow System
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** What bkit does, the environment and tracker setup, the upgrade paste, the ongoing CLI and the friction-sharing paste. First-time install and the full auth setup are in `.bkit/install.md`. Workflow internals are in `.bkit/workflows.md`, and subagent metadata (effort, model, tools, `maxTurns`) is in `.bkit/prompts.md`.
@@ -55,15 +55,15 @@ Plans are sized by `bkit.workflows.tasks` in `package.json`. Each group holds up
 | Debug | `/bkit-debug` | 11 | Remediation commit on feature branch | No |
 | Ship | `/bkit-ship` | 12 | Squash-merged PR, issue `In Review` + `bkit:merged` (plans stay canonical at `docs/plans/{YYYYMM}/`) | Yes |
 
-**Where an issue starts.** The issue body and its comments are every workflow's first input. Issue shapes and the lines a machine reads are in `.bkit/trackers.md` § Issue shapes, and example forms are in `.bkit/templates.md` § Issue forms.
+**Where an issue starts.** The issue body and its comments are every workflow's first input. Issue shapes and machine-read lines are in `.bkit/trackers.md` § Issue shapes, the opt-in filing guide is in `.bkit/trackers.md` § Set up the tracker, and the shipped `Feature`, `Task` and `Bug` forms are in `.bkit/templates.md` § Issue forms.
 
 <!-- prettier-ignore -->
 | Issue | Start with |
 | --- | --- |
-| Idea — how it should work still open | `/bkit-design` |
-| Change — what to build and "done" known | `/bkit-plan`, or `/bkit-build` with no plan. With no plan, `/bkit-build` first writes `{FID}-plan.md` from the issue, then checks that each `TEST FIRST` is red. An existing plan wins over the issue. |
-| Bug — a test or CI run already fails | `/bkit-debug`, on the branch the fix lands on |
-| Bug — nothing fails yet | `/bkit-debug [repro]` (writes a failing test first, then fixes) |
+| Idea (`bkit-feature.yml` when open-ended exploration or a multi-PR split remains) | `/bkit-design` |
+| Change (`bkit-task.yml`, or a settled Feature using change headings, after settling 1-3 bounded questions upfront) | `/bkit-build` (default for settled single-PR work, including the `<= 10`-task tie-breaker; converts the issue into `{FID}-plan.md` when no plan exists, then proves each `TEST FIRST` test fails before code), or `/bkit-plan` when a planning trigger applies (multi-step workflow handoffs, schema/API migrations, `> 10` tasks or explicit pre-build review). An existing plan wins over the issue. |
+| Bug (`bkit-bug.yml`, a test or CI run already fails) | `/bkit-debug`, on the branch the fix lands on |
+| Bug (`bkit-bug.yml`, nothing fails yet) | `/bkit-debug [repro]` (writes a failing test first, then fixes) |
 
 Per-step detail, verdict routing, retry / timeout constants, label flips, the status.jsonl shape and the comment lifecycle are in `.bkit/workflows.md`.
 
@@ -112,7 +112,7 @@ bkit is a devDependency. Add this alias once to run `bkit <verb>`:
 alias bkit='pnpm bkit'
 ```
 
-`bkit doctor` emits `bkit-not-on-path` when the alias is missing. Run `bkit cursor` / `bkit opencode` (the GUI launchers) from the repo root in an external terminal, not inside the running app.
+`bkit doctor` emits `bkit-not-on-path` when the alias is missing. Run `bkit cursor` / `bkit opencode` / `bkit antigravity` (the GUI launchers) from the repo root in an external terminal, not inside the running app.
 
 ### Environment variables
 
@@ -170,6 +170,12 @@ The workflow context sets `GITHUB_ISSUE_ID` (GitHub) and `LINEAR_ISSUE_ID` (Line
 
 bkit uses one custom label (`Auto`), plus families of integration labels. The setup depends on the configured tracker.
 
+To organise roles, areas, milestones, audits and filing forms in a connected tracker (optional; zero writes happen before your approval; on GitHub only an owner- or collaborator-authored guide issue is reused), paste the adoption prompt from `.bkit/trackers.md` § Set up the tracker:
+
+```text
+Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project's "How to organise work in the tracker" issue and follow it.
+```
+
 #### Bkit custom label (`Auto`)
 
 - **`Auto`** — marks issues approved for agent work. The preflight refuses an issue that lacks it or is in a terminal state (`Done` / `Cancelled` / closed). Add it before any cloud / automation session.
@@ -188,7 +194,7 @@ Three **parent labels** (`branch`, `model`, `repo`) take sub-labels that set the
 | Parent | Example sub-labels in this workspace | What it controls |
 | --- | --- | --- |
 | `branch` | `dev` | git branch the agent works on |
-| `model` | `cursor-grok-4.5-high`, `composer-2.5` (defaults); API Opus etc. via `prompts.md` § Model Overrides paste block | Cursor model the orchestrator runs on |
+| `model` | `cursor-grok-4.5-high` (default); API Opus etc. via `prompts.md` § Model Overrides paste block | Cursor model the orchestrator runs on |
 | `repo` | `<owner>/<consumer-repo>` | repo the agent operates in |
 
 Per-agent model assignments are in `.bkit/prompts.md` § Models. Cursor reads each subagent's frontmatter `model:` directly. Linear `model:*` sub-labels set the orchestrator session's model only. Keep them in sync with `.bkit/providers.md` § Cursor model catalog.
@@ -262,8 +268,8 @@ bkit owns some files outright, owns one part of others, and ships the rest as te
 | Kind | Semantics | Files |
 | --- | --- | --- |
 | **Tier 1 — Fully managed** | Idempotent rewrite of whole file on every install. A consumer edit is overwritten. Uninstall deletes the file while it still matches the hash bkit recorded. | `.bkit/*.md` (except `prompts.md`, Tier 2), `.bkit/.env.example`, `.bkit/allowlist.json`, `.cursor/cli.json` |
-| **Tier 2 — Managed-block** | bkit owns content between `bkit:start`/`bkit:end` markers. Consumer owns everything outside. File absent → write whole file. File present without markers → append block at EOF, unless the markdown file already holds an older unmarked copy of the block (its `# ` title plus 10+ long lines verbatim) → warn + skip. A full uninstall strips the block and deletes a file left with nothing else; `docs/templates/bkit-*.md` are bkit's whole and are deleted. | `docs/*.md`, `docs/templates/bkit-*.md`, `.gitignore`, `.agents/rules.md`, `.agents/context.md`, `.agents/docs.md`, `.agents/skills.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/hooks/bkit-preflight.sh`, `.cursor/hooks/bkit-preflight.sh`, `.claude/hooks/bkit-gateguard.cjs`, `.cursor/hooks/bkit-gateguard.cjs`, `.opencode/plugin/bkit-gateguard.js`, `.claude/hooks/bkit-guardrails.cjs`, `.cursor/hooks/bkit-guardrails.cjs`, `.codex/hooks/bkit-gateguard.cjs`, `.codex/hooks/bkit-guardrails.cjs`, `.agents/plugins/bkit/hooks/bkit-guardrails.cjs`, `.opencode/plugin/bkit-guardrails.js` |
-| **Shared JSON** | bkit owns the keys its template sets; every other key is yours. `.mcp.json` / `.cursor/mcp.json`: bkit owns exactly one entry, `mcpServers.<tracker>`, and resets it to the template on every install and upgrade. | `.claude/settings.json`, `.cursor/hooks.json`, `.opencode/opencode.json`, `.mcp.json`, `.cursor/mcp.json` |
+| **Tier 2 — Managed-block** | bkit owns content between `bkit:start`/`bkit:end` markers. Consumer owns everything outside. File absent → write whole file. File present without markers → append block at EOF, unless the markdown file already holds an older unmarked copy of the block (its `# ` title plus 10+ long lines verbatim) → warn + skip. A full uninstall strips the block and deletes a file left with nothing else; `docs/templates/bkit-*.md` are bkit's whole and are deleted. | `docs/*.md`, `docs/templates/bkit-*.md`, `.gitignore`, `.agents/rules.md`, `.agents/context.md`, `.agents/docs.md`, `.agents/skills.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/hooks/bkit-preflight.sh`, `.cursor/hooks/bkit-preflight.sh`, `.claude/hooks/bkit-{gateguard,readguard,guardrails}.cjs`, `.cursor/hooks/bkit-{gateguard,readguard,guardrails}.cjs`, `.codex/hooks/bkit-{gateguard,readguard,guardrails,rules}.cjs`, `.agents/plugins/bkit/hooks/bkit-{gateguard,readguard,guardrails,rules}.cjs`, `.opencode/plugin/bkit-{gateguard,readguard,guardrails,rules}.js` |
+| **Shared JSON** | bkit owns the keys its template sets; every other key is yours. `.mcp.json` / `.cursor/mcp.json`: bkit owns exactly one entry, `mcpServers.<tracker>`, and resets it to the template on every install and upgrade. | `.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.agents/plugins/bkit/{plugin,hooks}.json`, `.opencode/opencode.json`, `.mcp.json`, `.cursor/mcp.json` |
 | **Seeded package.json scripts** | Every install and upgrade adds a missing name with bkit's default; a name already present is never touched, whatever its value. `bkit check` reports a missing name. Uninstall leaves them. | `scripts.bkit:gate:format` / `bkit:gate:static` / `bkit:gate:static-unit` / `bkit:gate:install-static-unit-build` / `bkit:deps:outdated` / `bkit:deps:audit` |
 | **Seeded bkit settings** | Every install and upgrade writes every `bkit` setting, so each one is visible where you look for it. A missing key gets its default; a choice not made yet (tracker, cloud agents, board, OpenCode provider) gets `""` or `[]`, which reads the same as absent. A key already present is never touched, whatever its value; nested blocks get their missing keys. `bkit check` reports a missing key. | every key under `bkit`: `SEEDED_BKIT_DEFAULTS` in `.bkit/core/engine/install/modules/core.ts` |
 | **Templates** | Never written into your repo. Install and upgrade copy them, raw, into `.bkit/templates/`; you copy what you want and own it. Catalog: `.bkit/templates.md`. | `.github/workflows/bkit-ci.yml`, `.github/workflows/bkit-cloud.yml`, `.husky/*`, `.vale.ini`, `.vale/styles/Bkit/*`, `lintstagedrc.example.json`, `slop-scan.config.json`, `.oxlintrc.json`, `prettierignore.example`, `.envrc`, `.cursor/{settings.json,environment.json,Dockerfile}`, dependency-updater examples, `.github/workflows/bkit-trivy.yml`, the per-provider context-fetch blocks (`context/bkit-*.md`), `scripts/slop/bkit-slop-type-suppression.mjs`. Also the tool `package.json` scripts (`typecheck`, `lint`, `format:check`, `bkit:lint:prose`, `lint:slop`, `bkit:slop:delta`, `prepare`) and devDeps (prettier, slop-scan, lint-staged, husky): `.bkit/templates.md` lists them, install never adds them. |
@@ -278,7 +284,7 @@ Block updates keep the comment prefixes (`# `, `// `) before the markers.
 
 **Managed-version marker.** Every non-JSON file bkit writes carries `bkit:managed vX.Y.Z` in its comment syntax, as the first line inside the `bkit:start` block or near the top of a whole file: `<!-- … -->` (markdown), `# <!-- … -->` (shell, `.gitignore`, `.gitattributes`, `.env.example`, TOML), `// …` (JS). The full MIT text and copyright notice travel at `.bkit/LICENSE.md`. Install and upgrade restamp the marker. `bkit check` reports `bkit-managed-stale` for a marker that differs from the installed version: a blocker on `main` / `dev`, and an advisory on feature branches. Templates carry no marker and no block.
 
-**Hook scripts.** Install generates each host's `bkit-preflight.sh`, `gateguard`, `readguard`, `guardrails` and `rules` hook from its template plus the code the hosts share (`.bkit/core/hooks/`, `.bkit/providers.md` § Hooks). bkit's block in the `bkit-gateguard` / `bkit-readguard` / `bkit-rules` / `bkit-guardrails` hooks and plugins is a pure engine: it advises, and the guardrails block also returns a refusal for the shell deny tier for the driver to act on. It reads no stdin, writes no stdout and makes no top-level call, so it cannot collide with a consumer's own emitter. Delivery differs by host. Claude / Codex / Cursor inject the checklist before the edit. OpenCode appends it to the tool result in `execute.after` (`BKIT_GATEGUARD=deny` is the only pre-edit block). The rules-read advisory rides the two `bkit-preflight.sh` hooks at session start and the `bkit-rules` hook at the first tool call. See `.bkit/providers.md` § Hooks. A consumer file with no markers gets the block appended. Wire its exported function into your driver.
+**Hook scripts.** Install generates each host's `bkit-preflight.sh`, `gateguard`, `readguard`, `guardrails` and `rules` hook from its template plus the code the hosts share (`.bkit/core/hooks/`, `.bkit/providers.md` § Hooks). bkit's block in the `bkit-gateguard` / `bkit-readguard` / `bkit-rules` / `bkit-guardrails` hooks and plugins is a pure engine: it advises, and the guardrails block also returns a refusal for the shell deny tier for the driver to act on. It reads no stdin, writes no stdout and makes no top-level call, so it cannot collide with a consumer's own emitter. Delivery differs by host. Claude / Codex / Cursor inject the checklist before the edit; Antigravity denies the first edit once with the checklist as `reason` and allows the retry; OpenCode appends it to the tool result in `execute.after` (`BKIT_GATEGUARD=deny` is the only pre-edit block). The rules-read advisory rides the two `bkit-preflight.sh` hooks and Antigravity's `bkit-rules.cjs` at session start, and the Codex / OpenCode `bkit-rules` hooks at the first tool call. See `.bkit/providers.md` § Hooks. A consumer file with no markers gets the block appended. Wire its exported function into your driver.
 
 ### What install writes
 
@@ -294,9 +300,10 @@ Block updates keep the comment prefixes (`# `, `// `) before the markers.
 | `docs/{architecture,technology,security,data-schema,testing,deployments,observability,design,noise,setup}.md` | project | starters in `.bkit/templates/docs/` | Never written by install or upgrade. Copy a starter into `docs/` and add its row to `Project Documents` in `.agents/docs.md`; install and upgrade register present documents, and remove the ownership wrapper from a copy an older release installed. |
 | `docs/templates/bkit-*.md` | core | `.bkit/core/docs/templates/` | Tier 2 html-comment |
 | `.gitattributes` | core | `.bkit/shared/.gitattributes` | Tier 2 html-comment (`merge=union` for the append-only ledgers) |
+| `.bkit/.env.example` | core | `.bkit/shared/.bkit/.env.example` | Tier 1 (fully managed). Token placeholders for every host. Real values go in `.bkit/.env`. |
 | `.bkit/templates/**` | — | the whole `.bkit/templates/` root | Raw copies, refreshed on every install and upgrade; never hashed. Upgrade prints the changed paths. |
 | `.bkit/{core,shared}` | core | symlink into `node_modules/@cbartens/bkit/.bkit/{core,shared}` | View link, not a copy — browse the payload in-repo; always the installed version. Gitignored (dangles on a fresh clone / CI; install recreates). A real directory is never clobbered; `bkit uninstall` removes the link. |
-| `.bkit/{authoring,cloud,comparison,install,jsonl,LICENSE,pipeline,providers,prompts,router,trackers,workflows,README}.md` | core | `.bkit/core/.bkit/` | Tier 1 (canonical-overwrite); `prompts.md` Tier 2 html-comment. The reference docs agents read at runtime (`router.md`: the workflow router `AGENTS.md` sends `bkit-{command}` prompts to), plus `LICENSE.md`: the MIT text and copyright notice that travel with every file bkit writes. |
+| `.bkit/{authoring,cli,cloud,comparison,install,jsonl,LICENSE,pipeline,providers,prompts,router,templates,trackers,workflows,README}.md` | core | `.bkit/core/.bkit/` | Tier 1 (canonical-overwrite); `prompts.md` Tier 2 html-comment. The reference docs agents read at runtime (`router.md`: the workflow router `AGENTS.md` sends `bkit-{command}` prompts to), plus `LICENSE.md`: the MIT text and copyright notice that travel with every file bkit writes. |
 | `.claude/commands/bkit-*.md` | claude | `.bkit/core/workflows/` (byte-identical) | Host pass — always overwrite |
 | `.claude/agents/bkit-*.md` | claude | `.bkit/core/prompts/` (byte-identical) | Host pass — always overwrite |
 | `.claude/settings.json` | claude | `.bkit/shared/.claude/settings.json` | Tier 2 JSON deep-containment. Permission allow/deny/ask + SessionStart / PreToolUse hook wiring. |
@@ -305,7 +312,6 @@ Block updates keep the comment prefixes (`# `, `// `) before the markers.
 | `.claude/hooks/bkit-readguard.cjs` | claude | `.bkit/core/.claude/hooks/` | Tier 2 slash-comment. Repeat-read advisory. |
 | `.claude/hooks/bkit-guardrails.cjs` | claude | `.bkit/core/.claude/hooks/` | Tier 2 slash-comment. Refuses the shell deny tier; advises on curl / wget hosts and shell edits. |
 | `.mcp.json` | claude | `.bkit/shared/.mcp.json` | Shared JSON: bkit owns `mcpServers.<tracker>` only; absent file → the tracker-filtered render |
-| `.bkit/.env.example` | claude | `.bkit/shared/.bkit/.env.example` | Tier 1 (fully managed). Real values go in `.bkit/.env`. |
 | `.cursor/commands/bkit-*.md` | cursor | `.bkit/core/workflows/` (T1+T2 transforms) | Host pass — always overwrite |
 | `.cursor/agents/bkit-*.md` | cursor | `.bkit/core/prompts/` (T3 transforms) | Host pass — always overwrite |
 | `package.json#scripts.bkit:gate:format` / `bkit:gate:min` / `bkit:gate:static` / `bkit:gate:static-unit` / `bkit:gate:install-static-unit-build` | core | hardcoded defaults | Seeded (add-if-missing; install and upgrade). What hooks, workflows and prompts run; the name states which tiers. The tool scripts the defaults chain (`typecheck`, `lint`, `format:check`, `bkit:lint:prose`, `bkit:slop:delta`) and their devDeps are templates: `.bkit/templates.md`. |
@@ -325,6 +331,16 @@ Block updates keep the comment prefixes (`# `, `// `) before the markers.
 | `.opencode/plugin/bkit-gateguard.js` | OpenCode | `.bkit/core/.opencode/plugin/` | Tier 2 slash-comment |
 | `.opencode/plugin/bkit-guardrails.js` | OpenCode | `.bkit/core/.opencode/plugin/` | Tier 2 slash-comment. Refuses the shell deny tier. |
 | `.opencode/plugin/bkit-readguard.js` | OpenCode | `.bkit/core/.opencode/plugin/` | Tier 2 slash-comment. Repeat-read advisory. |
+| `.opencode/plugin/bkit-rules.js` | OpenCode | `.bkit/core/.opencode/plugin/` | Tier 2 slash-comment. First-tool-call rules-read advisory. |
+| `GEMINI.md` | antigravity | `.bkit/shared/GEMINI.md` | Tier 2 html-comment |
+| `.agents/plugins/bkit/plugin.json` | antigravity | `.bkit/shared/.agents/plugins/bkit/plugin.json` | Tier 2 JSON deep-containment. Antigravity workspace plugin manifest. |
+| `.agents/plugins/bkit/hooks.json` | antigravity | `.bkit/shared/.agents/plugins/bkit/hooks.json` | Tier 2 JSON deep-containment. SessionStart rules + PreToolUse GateGuard, guardrails and ReadGuard hook wiring. |
+| `.agents/plugins/bkit/skills/bkit-*/SKILL.md` | antigravity | `.bkit/core/workflows/` (Antigravity transforms) | Host pass — always overwrite |
+| `.agents/plugins/bkit/agents/bkit-*.md` | antigravity | `.bkit/core/prompts/` (Antigravity transforms) | Host pass — always overwrite |
+| `.agents/plugins/bkit/hooks/bkit-gateguard.cjs` | antigravity | `.bkit/core/.agents/plugins/bkit/hooks/` | Tier 2 slash-comment |
+| `.agents/plugins/bkit/hooks/bkit-guardrails.cjs` | antigravity | `.bkit/core/.agents/plugins/bkit/hooks/` | Tier 2 slash-comment. Destructive-op, secret-read, curl / wget host and shell-edit gates. |
+| `.agents/plugins/bkit/hooks/bkit-readguard.cjs` | antigravity | `.bkit/core/.agents/plugins/bkit/hooks/` | Tier 2 slash-comment. Repeat-read advisory. |
+| `.agents/plugins/bkit/hooks/bkit-rules.cjs` | antigravity | `.bkit/core/.agents/plugins/bkit/hooks/` | Tier 2 slash-comment. SessionStart rules-read advisory (with PreToolUse fallback). |
 | `.claude/hooks/bkit-cloud-bootstrap.sh` | — | `.bkit/templates/.claude/hooks/` | Copy-and-own template: no module writes it; adopt it from `.bkit/templates/` (the SessionStart entry runs it only when present). |
 
 The cloud workflow and the Cursor Background Agent files are templates the `--auto` setup advisory points at.
@@ -380,7 +396,7 @@ Claude reads the issue, its comments and the plan files through the tracker MCP.
 
 **Manual batch of held builds:** merge the held `feat/{FID}` branches into one branch off `dev` yourself, push it and open one PR. You own the push, the PR, the CI gate, the sweep and the docs sync. One head commit means post-merge auto-debug sees only the last FID. Never batch migrations.
 
-**Requirements:** `BKIT_GH_TOKEN` and an active Claude session (subscription or `BKIT_ANTHROPIC_API_KEY`). `BKIT_LINEAR_API_KEY` as well when `bkit.tracker.default = "linear"`, and `BKIT_JIRA_API_KEY` when it is `"jira"`. A session that carries an issue id (`GITHUB_ISSUE_ID`) is guarded: it stops when the issue lost `bkit:auto` or is finished, on GitHub, Linear and Jira. A session with no issue id is unguarded. The session model is the orchestrator pin in `.bkit/prompts.md` § Orchestrators (`Claude` column). Set it with `/model` before you invoke a command. This file does not repeat the pin.
+**Requirements:** `BKIT_GH_TOKEN` and an active Claude session (subscription or `BKIT_ANTHROPIC_API_KEY`). `BKIT_LINEAR_API_KEY` as well when `bkit.tracker.default = "linear"`, and `BKIT_JIRA_API_KEY` when it is `"jira"`. A session that carries an issue id (`GITHUB_ISSUE_ID`) is guarded: it stops when the issue lost `bkit:auto` or is finished, on GitHub, Linear and Jira. A session with no issue id is unguarded. The session model is the orchestrator pin in `.bkit/prompts.md` § Orchestrators (`Anthropic` column). Set it with `/model` before you invoke a command. This file does not repeat the pin.
 
 ### From Cursor (interactive — local)
 

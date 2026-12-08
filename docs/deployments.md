@@ -8,98 +8,92 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - Pre-push runs the project's gate set locally (see "Pre-push checklist" below).
 > - Never use `--no-verify`.
+>
+> **bkit practice:** The marked sections describe the CI scaffold available to adopting projects. Project slots describe the bkit package itself. Keep the practice headings stable for their callers.
+>
+> **Not here:** See `docs/architecture.md` for hosting and `docs/security.md` for credential ownership.
+>
+> **Update when:** A release trigger, protected branch, environment, credential route or rollback procedure changes.
+
+## Environments
+
+> **Project slot**
+
+<!-- prettier-ignore -->
+| Environment | Branch or version | Address | What puts code there |
+| --- | --- | --- | --- |
+| Producer checkout | Maintainer's checked-out branch | Local worktree | Git checkout and local build. |
+| GitHub Actions | PR head, push to `dev` or `main`, manual dispatch, or release tag | [Workflow runs](https://github.com/cbartens/bkit/actions) | The corresponding workflow checks out the selected commit. Scheduled maintenance has its own triggers. |
+| Cloud agent workspace | The authorized feature or integration branch | Workspace supplied by the configured host | Cloud dispatch and the host's bootstrap. |
+| npm registry | Version tag on a commit reachable from `main` | [Published package](https://www.npmjs.com/package/@cbartens/bkit) | The release workflow publishes the version in the manifest. |
+| Consumer checkout | Version selected by the project's dependency and lockfile | Local project directory | The project installs the package and runs the bkit installer or upgrader. |
+
+## Release path
+
+> **Project slot**
+
+```mermaid
+flowchart LR
+    Local["Producer checkout"] --> Feature["Feature branch"]
+    Cloud["Cloud agent workspace"] --> Feature
+    Feature --> CI["GitHub Actions: checks"]
+    CI --> Dev["Integration: dev"]
+    Dev --> PR["Release PR and required check"]
+    PR --> Main["main"]
+    Main --> Tag["Version tag on a main commit"]
+    Tag --> Release["GitHub Actions: verify dist and release notes"]
+    Release --> NPM["npm registry"]
+    NPM --> GH["GitHub Release and stable major tag"]
+    NPM --> Consumer["Consumer checkout"]
+```
+
+## Secrets and env config
+
+> **Project slot**
+
+The credential inventory, readers and rotation procedures are in [Security](security.md#secrets). The routes below describe the configuration this checkout actually uses.
+
+<!-- prettier-ignore -->
+| Environment | Route | Verification |
+| --- | --- | --- |
+| Producer and consumer checkouts | direnv reads the local tooling keys from the gitignored `.bkit/.env`. Local `gh` can use its own login. Optional importer and external-store credentials come from the operator's environment. | See [Setup](setup.md#environment-variables) for presence checks. Diagnostic output must omit values. |
+| Cloud agent workspace | The owner provisions the selected host's dashboard from the generated private cloud setup file. Session identifiers are injected at run time. | Inspect the host-specific checklist and run `bkit doctor`. |
+| GitHub Actions | The checked-in sync config maps `BKIT_GH_TOKEN` to the same name and the local Anthropic key to `ANTHROPIC_API_KEY`. The cloud router reads the prefixed tracker and provider names listed in Security. GitHub injects its job token. A Claude job can use federation variables and job OIDC. | Review the config against the workflow and preview `node scripts/secrets/bkit-secrets.mjs sync --dry-run`. An unlisted, unprotected name is a deletion candidate. Resolve the unmapped names before applying a sync. |
+| npm registry | GitHub issues a short-lived OIDC identity to `release.yml`. npm verifies its trusted-publisher binding. | Verify the published package's provenance as described in [Security](security.md#verify-a-published-version). |
+
+## Branch protection
+
+> **Project slot**
+
+<!-- prettier-ignore -->
+| Branch | Required checks | Other rules |
+| --- | --- | --- |
+| `main` | `bkit-tests-check`, on an up-to-date branch | A pull request and linear history are required. Protection applies to administrators. The deletion ruleset also applies. |
+| `dev` | No required status check in the effective branch rules | A repository ruleset forbids deletion. Feature integration follows the project's review and CI procedures. |
 
 ## Production rollback runbook
 
-> Use this runbook when a bad release is live. Move production back to the last good deployment, then fix forward through `dev`. Production moves first, and `main` keeps its history. The steps work on any host. The commands use Vercel as the example.
+> **Project slot**
 
-### Preconditions
+The released artifact is an npm package. Moving a distribution tag affects subsequent resolution. Consumers with an installed or locked version need a dependency change.
 
-- You know the last good deployment id. It is the deployment production served before the bad release, which `bkit-tests-deploy` logs as the deployment it replaced. Without that log, use the host's deployment for a commit that is green on `main` (`gh run list --branch main --status success --limit 5`).
-- `gh auth status` is green.
-
-### Playbook
-
-1. **Move production back** to the last good deployment. Do not rebuild, and make no git change. Move every production host the release moved (the site, and webhook or background-job aliases), never the website alone. With `bkit-tests-deploy` adopted, run the switch from a `workflow_dispatch` rollback workflow in the deploy job's `concurrency:` group (`cancel-in-progress: false`), so a release and a rollback never switch production at once. For example, on Vercel:
-   ```bash
-   vercel ls --meta githubCommitSha=<green-sha>
-   vercel promote <prior-deployment-url>
-   ```
-2. **Mark the bad deployment** when `bkit-tests-deploy` is adopted. `bkit-tests-deploy` refuses the deployment id in repo variable `ROLLED_BACK_DEPLOYMENT_ID` (§ Promote before the lanes), so a "Re-run all jobs" of the bad run cannot promote it again.
-   ```bash
-   gh variable set ROLLED_BACK_DEPLOYMENT_ID --body <bad-deployment-id>
-   ```
-3. **Verify** the rollback with § Post-rollback verification.
-4. **Fix forward through `dev`.** Revert the bad change on a `revert-*` branch off `dev`, or ship the fix. Open a PR into `dev`, then release `dev` → `main` as usual. Hold every other release PR into `main` until it carries the fix, because a release cut from `main`'s tip ships the bad commit again. The release descends from the commit production serves, so `bkit-tests-deploy` promotes it. Never rewind or re-seed the database. Ship a corrective migration instead (§ Applying migrations at deploy time). The rolled-back build must work on the newer schema, so expand first and contract later.
-5. **Reset `main` — last resort.** Do this only when `main` holds commits that a `dev` release cannot undo (for example, a squash that landed on `main` without going through `dev`), and only after step 1. If you reset first, `bkit-tests-deploy` refuses every release until production moves, including the run the reset starts, because production's commit is no longer an ancestor of `main`. The reset is a push to `main`. With `bkit-tests-deploy`, it starts a release run that builds and promotes a fresh deployment of `<green-sha>`. You need `jq`, a local repo on `main` and a clean tree.
-   ```bash
-   # save protection verbatim (GET and PUT shapes differ; raw GET avoids hand-mapping)
-   gh api repos/{OWNER}/{REPO}/branches/main/protection > /tmp/main-protection.json
-   # disable protection so the force-reset is accepted
-   gh api -X DELETE repos/{OWNER}/{REPO}/branches/main/protection
-   # force-reset the ref
-   gh api -X PATCH repos/{OWNER}/{REPO}/git/refs/heads/main -f sha=<green-sha> -F force=true
-   # restore: inspect the saved JSON and PUT the equivalent shape (`required-status-checks` → `required_status_checks`, contexts list, etc.)
-   gh api -X PUT repos/{OWNER}/{REPO}/branches/main/protection --input /tmp/main-protection.json
-   ```
-
-### Revert, not reset
-
-- A reset rewrites the history that every clone, open PR and release record points at, and it runs with branch protection off. A revert keeps `main` equal to what was released.
-- `git revert` on a cross-branch squash (for example, `feat/*` landed on `main`, not `dev`) can delete files that `main` code still references. The tree then fails CI despite its "clean" history. That squash is the step-5 case. Production merges MUST come from `dev` (single-feature squash scope).
-- On `revert-*` branches, pre-push drops only the unit and integration lanes (`bkit:gate:static` in place of the push gate). The static lane and the bkit drift gate still run, so a revert PR can be pushed while the source state is briefly inconsistent.
-
-### Post-rollback verification
-
-- Every production host reports the last good deployment id. Read it back from the host API, or from the `curl -sI https://{prod-alias}` headers.
-- Run the production smoke suite to confirm the rolled-back app behaves as expected.
-- With `bkit-tests-deploy` adopted, `gh variable get ROLLED_BACK_DEPLOYMENT_ID` prints the bad deployment id.
-- After a step-5 reset, `gh api repos/{OWNER}/{REPO}/git/refs/heads/main --jq .object.sha` equals the green SHA.
+1. Identify the affected version, the last good version and their provenance. Inspect `npm view @cbartens/bkit dist-tags --json` and the matching GitHub Releases. If compromise is suspected, use the security incident runbook below.
+2. The owner withdraws the affected version using the **Withdraw the bad version** step in § Security incident runbook. Deprecation warns installers. Repoint `latest` and the sliding Git tag only if they identify the bad version. Preserve the immutable version tag.
+3. For affected checkouts, restore the known-good dependency and lockfile. Review the installed files and any already-applied file migrations against version control before running the pinned CLI. Preserve project-owned sections and records.
+4. Verify the npm tags and deprecation notice, GitHub Release status and package provenance. Install the good version in a fresh checkout and run `pnpm bkit check`. Publish the fix as a new version through the normal release path.
 
 ## Dev rollback runbook
 
-> Use this runbook to unwind a bad commit on `dev` to the prior known-good SHA when the rolled-out range included applied migrations. A code-only rollback leaves the dev DB ahead of the code, so schema-aware tests (schema introspection, access-policy integration) fail on an otherwise clean tree. The steps work with any database. The commands use Supabase as the example.
+> **Project slot**
 
-### Preconditions
-
-- You have a known-good SHA on `dev`. Confirm the target SHA is green with `gh run list --branch dev --status success --limit 5`.
-- The local repo is on `dev`, with a clean tree, and `gh auth status` is green.
-- `bkit-tests-migration` is adopted, because it owns the remote apply (§ Applying migrations at deploy time).
-- The dev DB admin connection string is in your local env (for example, on Supabase: the service-role `SUPABASE_DB_URL`).
-
-### Playbook
-
-1. **Revert the bad range locally.** NEVER `git reset` or force-push `dev` (`.agents/rules.md` § Git, CI & Merges). Push ONLY at step 3, after the dev DB reset in step 2, because CI on the push must meet the reset DB. **If** the range holds a merge commit → revert it with `-m 1`.
-   ```bash
-   git revert --no-edit <green-sha>..HEAD
-   git diff --stat <green-sha> HEAD   # empty = tree matches known-good
-   ```
-2. **Reset the dev DB.** Drop every schema your migrations create (`CASCADE`), then truncate the migration ledger. Name only your own app-managed schemas. For example, on Supabase (`public` is shown; add each schema your migrations create):
-   ```bash
-   psql "$SUPABASE_DB_URL" -c 'DROP SCHEMA IF EXISTS public CASCADE;'
-   psql "$SUPABASE_DB_URL" -c 'TRUNCATE supabase_migrations.schema_migrations;'
-   ```
-3. **Push the revert.** The push run's `bkit-tests-migration` re-applies every migration on the reverted tree, because an empty ledger makes every migration new. NEVER apply by hand. **If** `dev` is protected → push the revert on a `revert-*` branch and merge its PR. The apply then runs on the merge push to `dev`.
-   ```bash
-   git push origin dev
-   ```
-4. **Re-seed fixtures.** **If** the dev DB is seeded:
-   - Once `bkit-tests-migration` is green, re-seed with your seed command (for example, `pnpm db:seed`).
-   - Then re-run the lanes that read seed data: `gh run rerun <run-id> --failed`.
-
-### Why code-only rollback is not enough
-
-- A revert removes the range's migration files from the tree, but their migrations stay applied, because the DB has no "unapply" for code-driven migrations.
-- Schema-introspection tests (columns, access policies such as RLS, table presence) then see structure the code no longer declares, and fail on drift.
-- An apply after the ledger truncate re-applies only the reverted tree's migrations, so the DB lines up with the code.
-
-### Post-rollback verification
-
-- `git diff --stat <green-sha> origin/dev` must print nothing.
-- The migration ledger must match the reverted tree's migration files. For example, on Supabase, compare `psql "$SUPABASE_DB_URL" -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version;'` with `ls supabase/migrations/`.
-- Re-run the schema-aware test suite (e.g. `pnpm test:integration`) to confirm DB and code agree.
+1. Identify the first bad commit on `dev` using its Actions run and the last passing run. Save the failing test or other evidence.
+2. Prepare a revert or corrective commit on a branch from current `dev`. Include the engine source and matching `dist/` when either changes. Restore affected managed sources and regenerate their mirrors together.
+3. Run the reproducing check, the relevant gates and `pnpm bkit:check:dist`. Integrate through the normal review path and verify the `dev` push run at the landed commit.
+4. Check whether a version containing the change was published. If so, use § Production rollback runbook too. A dev revert updates the source tree. Installed packages and consumer-owned files require their own recovery.
 
 ## Commit-message force tags
+
+> **bkit practice**
 
 bkit's `bkit-ci.yml` recognises the tags below. They are case-sensitive and use the literal `[...]` form. A tag may appear anywhere in its source string. Tags compose: several on the same commit or PR title each fire independently.
 
@@ -107,8 +101,8 @@ bkit's `bkit-ci.yml` recognises the tags below. They are case-sensitive and use 
 
 - **Direct push to `dev` or `main`** (no PR): put the tag in the commit message (`github.event.head_commit.message`).
 - **Feature branch with an open PR** (open, synchronize or edit): put the tag in the PR title (`github.event.pull_request.title`). The commit message is not read, because the workflow fires on `pull_request`, not `push`.
-- **Both surfaces** are checked by `contains()` in the env block, and a marker in either one wins for its event. Pick the right one: `[verbose ci]` in a feature-branch commit message has no effect, because only the PR title is read.
-- **`workflow_dispatch`**: neither field is filled, so every marker is inert. The planner sets `MSG=""` for events other than `push` and `pull_request`, and silently drops `[force full]`, `[force build]` and `[verbose ci]`. Steer a dispatch with inputs, never a marker. Inputs are mandatory when the dispatch default is expensive, for example when a dispatch forces the metered native build lanes past their reuse gate and spends build quota on every run. Gate the lookup behind an input that defaults to `false`.
+- **Both surfaces** are checked by `contains()` in the env block, and a marker in either one wins for its event. Pick the right one: `[verbose ci]` in a feature-branch commit message has no effect, because only the PR title is read. On a manual run the "Read Verbose Marker (Manual Run)" step reads the head commit for `[verbose ci]`.
+- **`workflow_dispatch`**: neither field is filled, so the template reads the head commit (`git log -1 --pretty=%B "$GITHUB_SHA"`) and every marker acts on a manual run, and keeps acting on every manual run until a new commit lands. `[verbose ci]` is read by the "Read Verbose Marker (Manual Run)" step of the static and unit jobs. `NODE_OPTIONS` stays off on a manual run, because `$GITHUB_ENV` cannot set it. Steer a dispatch with inputs when the marker would have to change on a commit that already exists. Inputs are mandatory when the dispatch default is expensive, for example when a dispatch forces the metered native build lanes past their reuse gate and spends build quota on every run. Gate the lookup behind an input that defaults to `false`.
 
 <!-- prettier-ignore -->
 | Tag | Effect | Scope |
@@ -134,14 +128,20 @@ A direct push to `dev` (no merged PR ancestry) auto-busts the task-runner cache 
 
 ## Autonomous phase-close prerequisites
 
+> **bkit practice**
+
 The design and plan Close Workflow lands docs on `dev` in one of two ways. Every runtime first builds the close commit off `origin/dev` and pushes it straight to `dev`. When that push goes through, no repo setting is required, and no PR is created. When GitHub refuses it (branch protection or a ruleset on `dev`), the close opens a PR and squash-merges it, which adds two repo prerequisites. Neither is pre-flighted, because no admin-scope token is required. Instead, a missing prerequisite shows itself when the close's own merge fails loudly.
 
 - **Branch protection on `dev` permits the autonomous merge**, because no human review is required. The PR-path merge does not wait for checks: its merge subject carries `bkit [skip ci]`, so a docs-only close dispatches no run to wait for. A rule requiring status checks to pass will block it.
 - **"Automatically delete head branches" is enabled** (repo Settings → General). The PR-path close deliberately does not pass `--delete-branch`, because `gh` would also delete the local branch. That fails when the branch is checked out in a worktree, and returns non-zero after a successful merge. Head-branch cleanup relies on the repo setting instead.
 
+A refused ship FAILED flush (`bkit workflows handover --flush`) opens and merges a `ship-failed/{FID}` PR under the same two prerequisites; a `ship-failed/{FID}` branch already on origin is merged into the new record, and its open PR is reused.
+
 Confirm both before running phase closes from a cloud agent session.
 
 ## Run-level decision matrix
+
+> **bkit practice**
 
 bkit ships a mostly flat, wide scaffold. `bkit-tests-scope` always runs. It reads the markers once, computes `run_level`, the optional `run_migration` and `tenant_target`, and emits the `bkit-test-plan` JSON. It fans out to every lane (`bkit-tests-static` / `-unit` / `-build-web` / `-build-ios` / `-build-android` / `-integration` / `-e2e-web` / `-e2e-ios` / `-e2e-android` / `-live-web` / `-migration` / `-reset` / `-cleanup`), and `bkit-tests-check` joins them. `bkit-tests-deploy` runs on a push to the default branch only, promotes the release before the E2E / `@live` lanes run, and is not required. Static/unit/integration/build wait only on the planner.
 
@@ -166,6 +166,8 @@ Device lanes follow `plan.run_native_*`, not `run_level`. The same rule holds on
 
 ## One run per branch or pull request
 
+> **bkit practice**
+
 ```yaml
 group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
 cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -173,7 +175,7 @@ cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 A newer run cancels the older one on every event except the default branch, which queues. That run promotes the deployment, so cancelling it mid-promote could strand production across two releases (§ Promote before the lanes). A pull request keys on its number, and a push or dispatch keys on the ref, so a PR and a `dev` push still overlap. A `workflow_run` observer sees the latest run on that ref only.
 
-A push diffs against the head of the last successful CI run on that branch, not `github.event.before`. Fall back to `github.event.before` only when there is no such run, or when that run's head is no longer an ancestor. A `workflow_dispatch` has no base commit, so short-circuit the affected step to fully affected. `HEAD~1` is only for the delta gates on a dispatch. Markers are inert on a dispatch, so steer it with inputs (§ Commit-message force tags). The planner parses markers once, and every lane reads `plan.markers_present`. The only re-read of the commit or PR text is the workflow-level task-runner cache bust (for example, `TURBO_FORCE`). Validate the plan JSON with `has()` / `!= null`, because jq `//` treats `false` as absent and drops a real `run_live: false`.
+A push diffs against the head of the last successful CI run on that branch, not `github.event.before`. Fall back to `github.event.before` only when there is no such run, or when that run's head is no longer an ancestor. A `workflow_dispatch` has no base commit, so short-circuit the affected step to fully affected. `HEAD~1` is only for the delta gates on a dispatch. Markers act on a dispatch through the head commit, and inputs steer it without a new commit (§ Commit-message force tags). The planner parses markers once, and every lane reads `plan.markers_present`. The only re-read of the commit or PR text is the workflow-level task-runner cache bust (for example, `TURBO_FORCE`). Validate the plan JSON with `has()` / `!= null`, because jq `//` treats `false` as absent and drops a real `run_live: false`.
 
 Migration-immutability and slop-delta run on every event against that same base. The starter's copies of those steps are still `pull_request`-only, and that `if:` is the shape from before the planner existed. Point them at the planner base once `bkit-tests-scope` exists. Pre-push on a `dev` push resolves the same base (`bkit-resolve-push-base.mjs --local`, `.bkit/templates.md` § Git hooks) and exports it as `SLOP_BASE_REF`. A repo-owned migration-immutability pre-push check reads that variable too.
 
@@ -267,6 +269,8 @@ This is optional. A same-repo promotion PR into the default branch (head `dev`, 
 
 ## Workflow-file limits GitHub does not enforce visibly
 
+> **bkit practice**
+
 **The 21,000-character expression cap.** GitHub compiles every block scalar containing a `${{ … }}` expression as one expression and refuses to compile the workflow past 21,000 characters:
 
 ```
@@ -281,6 +285,8 @@ The cap is undocumented and invisible to the toolchain, because the file stays v
 
 ## Post-merge dev CI auto-routing
 
+> **bkit practice**
+
 `bkit-cloud.yml`'s `workflow_run` trigger fires when CI completes on `feat/**` and `dev`, never on `main`. The per-branch success / failure matrix lives in `.bkit/cloud.md` § Branch-aware routing. The post-merge surfaces add the following on top of it:
 
 - **Trigger scope.** Dispatch jobs gate on `workflow_run.head_repository` being this repo, so a fork PR's CI completion never boots one. On `dev`, the same gate excludes `conclusion == 'success'` outright, so a green post-merge run costs zero runner minutes. The merge already happened, so that run only confirms the regression check passed.
@@ -294,6 +300,8 @@ The cap is undocumented and invisible to the toolchain, because the file stays v
 **Consumer-repo acceptance note:** the full happy-path loop (squash-merge → post-merge CI → `workflow_run` → `/bkit-debug` dispatch → fix PR → re-merge) can only be exercised on consumer repos that have `bkit-cloud.yml` installed and its dispatch secrets wired (see the cloud-agent auth surfaces in `docs/security.md`). A consumer without `bkit-cloud.yml` installed, or without CI running on `push: branches: [dev]`, never emits the `workflow_run` event this trigger depends on. The feature then becomes a silent no-op, not a failure.
 
 ## Ship gate + bookkeeping
+
+> **bkit practice**
 
 `/bkit-ship` first reconciles the feature branch with `origin/{branch}` (`bkit branches sync --reconcile-feature`): it fast-forwards a behind branch, merges a diverged one (never a rebase or force-push) and plain-pushes unpublished code with a CI-running head. Setup and every reconciled candidate refuse inherited unpublished `dev` commits, naming them. It is then keyed on `bkit branches sync --head=<PR head>`, which reports whether `origin/dev` is an ancestor of the PR head (`basePath`). A merged PR is reused only when the branch holds no work past its recorded head; otherwise ship opens a new PR.
 
@@ -346,9 +354,11 @@ Ship's docs sync, summaries, `SHIPPED` roadmap row and skill removals ride the P
 
 - Ship pushes it to `dev`.
 - **If** `dev` moved → ship rebuilds the commit and pushes again.
-- **If** the push is refused → ship opens a `ship-close/{FID}` PR.
+- **If** the push is refused → ship opens a `ship-close/{FID}` PR, or reuses the open one; a `ship-close/{FID}` branch already on origin is merged into the new record first.
 
 ## Smoke trigger plumbing
+
+> **bkit practice**
 
 Smoke runs after the deploy, in its own workflow, off the merge gate (what it actually probes is in `testing.md` § Smoke). When `bkit-tests-deploy` promotes inside CI, that probe is `bkit-health.yml` (`.bkit/templates.md` § Health check): one workflow, not a second smoke file. Pick the trigger by where the deploy happens, not by habit:
 
@@ -359,6 +369,8 @@ Smoke runs after the deploy, in its own workflow, off the merge gate (what it ac
 - Do not key smoke to `workflow_run` for an externally deployed app, because it then probes the old build.
 
 ## Applying migrations at deploy time
+
+> **bkit practice**
 
 The deploy-time apply and the test-time replay gate are different guarantees. Keep both, preferably in the same always-on lane (`bkit-tests-migration`):
 
@@ -375,7 +387,15 @@ The deploy-time apply and the test-time replay gate are different guarantees. Ke
 - Do not assume the deploy-time apply also validates a clean from-scratch install or the seed, because it does neither.
 - Do not put the remote push inside e2e while live is not gated on e2e.
 
+### This project
+
+> **Project slot**
+
+The release workflow publishes a package. It applies no production database migrations. The installer and upgrader run file migrations when the adopting project invokes them. See [Data schema](data-schema.md) and the [file migration register](migrations.md).
+
 ## Build-vs-migration race
+
+> **bkit practice**
 
 When your host auto-deploys on push (Vercel / Netlify Git integration) while CI applies migrations as a separate, unordered step, the deploy's build and the migration race. A build-time DB read that lands before the migration creates its object makes the first deploy that ships it fail with a hard error. Build-time reads come from any statically rendered or build-generated route. Examples in Next.js: `sitemap.ts` / `robots.ts`, `generateStaticParams` / `generateMetadata`, an OG-image route, a static (non-dynamic) page's server read, or marking a DB route `force-static` / ISR. The missing-object error signatures in Postgres, for example, are `42P01` (relation), `42703` (column), `42704` (type) and `3F000` (schema).
 
@@ -389,6 +409,8 @@ When your host auto-deploys on push (Vercel / Netlify Git integration) while CI 
 The race stays hidden until the first build-time DB read lands, so flag it in review when one is added. `bkit-tests-migration` proves that migrations replay from empty, and on push it owns the remote apply. It still does nothing for the order of build and deploy on the host, because this race is separate from that gate. Serialise migrate → deploy at the host.
 
 ## Promote before the lanes (`bkit-tests-deploy`)
+
+> **bkit practice**
 
 With `bkit-tests-deploy` adopted, the host does not auto-build the default branch. `bkit-tests-build-web` creates this SHA's deployment, polls it until it is ready, and publishes `deployment_url` + `deployment_id`. The production alias still serves the previous release. `bkit-tests-deploy` `needs: [bkit-tests-migration, bkit-tests-build-web]`, runs on a push to the default branch only, and is not a required check. It promotes the exact `deployment_id` the build lane published, without looking the deployment up again by SHA. A `409` counts as success only when the body says this id is already current production. On `main` it runs before the E2E / `@live` lanes. Each of those lanes `needs:` it and starts by proving, by deployment id, that production serves this run's build. A re-run after a rollback therefore refuses, instead of testing the old build and going green. A red deploy job means the release did not happen, and production still serves the previous deployment.
 
@@ -410,12 +432,16 @@ The capstone `needs:` `bkit-tests-deploy`, so on a default-branch push a skipped
 
 ## Disable GitHub Code Quality billing
 
+> **bkit practice**
+
 GitHub Code Quality (coverage-on-PR plus the `Code Quality: CodeQL` runs) bills per active committer, plus Actions minutes, plus AI credits. It is opt-out: a repo with default setup enabled is billed silently until it is turned off.
 
 - **If** your repo has Code Quality default setup enabled → either disable it in repo → **Settings → Code security → Code Quality** (turn off default setup), or accept the per-committer charge.
 - **The bkit coverage stub replaces the coverage-on-PR value only.** `bkit-stub:coverage` gives a free, in-Actions coverage comment with no third-party service (the shipped stub targets Vitest; `testing.md` § Coverage on PRs). It does not replace CodeQL security scanning. If you rely on that scanning, keep it or re-enable it separately, because it is a distinct product and a distinct decision.
 
 ## GitHub Actions pinning
+
+> **bkit practice**
 
 **Pin every third-party dependency to an immutable digest, and pair each pin with an updater.** A floating ref (a `@v{N}` tag, a `ubuntu:26.04` image, an unversioned `curl … | bash`) is mutable, because a compromised maintainer can re-point it, on their next push, to malicious code that runs with your runner token. It is one exposure class across three surfaces:
 
@@ -466,10 +492,10 @@ Use one, because both open PRs for the same packages. Record your choice in `bki
 <!-- prettier-ignore -->
 | Setting | Effect |
 | --- | --- |
+| `dependencyDashboardApproval: true` | Holds every routine update (and `lockFileMaintenance`) behind a checkbox on the Dependency Dashboard issue — no branch, PR or CI run before approval. Security PRs (`osvVulnerabilityAlerts: true`) bypass approval via Renovate's `vulnerabilityAlerts` default. |
+| `automerge: false` | Every approved PR merges manually after review and required checks. |
 | `rebaseWhen: "never"` | Renovate never rebases or updates an open PR by itself, so each update runs CI once. A PR that conflicts with `dev` waits until you tick its rebase checkbox. Otherwise each merge makes the other `pnpm-lock.yaml` PRs conflict, rebase and re-run the full CI. The Dependabot example sets `rebase-strategy: disabled` for the same reason. |
-| `schedule` | Every hour of Monday (UTC). A scheduled GitHub run can start hours after its cron time, so a window of a few hours misses the daily wake. |
-| `lockFileMaintenance.schedule` | Every hour of the first day of the month (UTC), for the same reason. |
-| Majors rule `dependencyDashboardApproval: true` | No branch, PR or CI run until you tick the update on the Dependency Dashboard issue. |
+| `schedule` / `lockFileMaintenance.schedule` | `["at any time"]`, so an approved dashboard checkbox opens on the next daily wake (or manual workflow dispatch) instead of waiting for a weekly or monthly window, and overrides any older default-branch schedule under `useBaseBranchConfig: "merge"`. |
 | `ignorePaths` | Replaces the `:ignoreModulesAndTests` default, so the example repeats its entries (`node_modules`, `bower_components`, `vendor`, `examples`, `__tests__`, `test`, `tests`, `__fixtures__`) and adds `docs/plans/**` plus the bkit-owned trees. |
 | Non-major group `matchDepTypes` | `devDependencies` and `packageManager`: a pnpm bump joins the group instead of opening alone. |
 | `customManagers` | One regex manager for pins that sit in no package file (below). |
@@ -483,9 +509,9 @@ Use one, because both open PRs for the same packages. Record your choice in `bki
 
 **Renovate, Mend.** Install the App at https://github.com/apps/renovate only after `renovate.json5` is on the default branch. No `gh api` equivalent. Within a few minutes the App opens an onboarding PR; merge it.
 
-**Renovate, self-hosted.** Copy the workflow example; it pins `renovate-version` to an exact Renovate release. A `# renovate:` annotation on that line reads GitHub releases (dated, so `minimumReleaseAge` holds) and the example disables the native lookup of the same line, which uses ghcr.io image tags that carry no publish date and would hold every update as pending. Suspend the Mend App for this repo (Settings → Applications → Renovate → Configure → remove this repo) or both open `renovate/*` PRs. The cron wakes the bot daily; `renovate.json5` `schedule` still gates normal PRs. Do not narrow the cron to weekly, because `osvVulnerabilityAlerts` PRs need the daily wake.
+**Renovate, self-hosted.** Copy the workflow example; it pins `renovate-version` to an exact Renovate release. A `# renovate:` annotation on that line reads GitHub releases (dated, so `minimumReleaseAge` holds) and the example disables the native lookup of the same line, which uses ghcr.io image tags that carry no publish date and would hold every update as pending. Suspend the Mend App for this repo (Settings → Applications → Renovate → Configure → remove this repo) or both open `renovate/*` PRs. The cron wakes the bot daily to refresh the Dependency Dashboard, open `osvVulnerabilityAlerts` PRs, and create PRs for ticked dashboard checkboxes. Do not narrow the cron to weekly, because `osvVulnerabilityAlerts` PRs and dashboard ticks need the daily wake (or a manual `workflow_dispatch`).
 
-Platform auth is a repo secret `BKIT_GH_TOKEN`, never `GITHUB_TOKEN`, because PRs opened with `GITHUB_TOKEN` do not trigger CI, so required checks and automerge never fire.
+Platform auth is a repo secret `BKIT_GH_TOKEN`, never `GITHUB_TOKEN`, because PRs opened with `GITHUB_TOKEN` do not trigger CI, so required checks never run.
 
 - **If** this repo is the only owner scope bkit touches → use a fine-grained PAT.
 - **If** the same token must cover more than one owner → use a classic PAT, because fine-grained PATs cannot span organizations.
@@ -517,7 +543,7 @@ Fine-grained permissions for this repo:
 | Dependency graph | Enabled |
 | Dependabot alerts | Enabled |
 | Dependabot security updates | Enabled |
-| Dependabot version updates | Enabled (this file drives them) |
+| Dependabot version updates | Enabled (`open-pull-requests-limit: 0` holds routine version PRs off by default; raise the limit to opt in) |
 
 When Renovate is the updater, leave alerts on and turn security updates and version updates off so Dependabot does not open competing PRs.
 
@@ -535,6 +561,8 @@ Renovate's `osvVulnerabilityAlerts: true` opens CVE-driven PRs against `dev` imm
 5. **If** a CVE has no impact on your usage pattern (for example, a dev-server-only vuln in a build tool that you never run as a server) → dismiss it in the GitHub UI with the "Vulnerable code is not actually used" reason and a one-line justification. Do not dismiss an alert without documenting why.
 
 ## Project
+
+> **Project slot**
 
 ### Pre-push checklist
 
@@ -555,12 +583,14 @@ The full pre-push gate checks the same static, unit and integration tiers as CI.
 
 **direnv load (pre-push, before every gate):** when the repo has an `.envrc`, `direnv` is on `PATH` and `CI` is unset, the logged inner run goes through `direnv exec .`, so the gate sees `.envrc`'s variables whatever shell pushed. An untrusted `.envrc` → blocked before `bkit check`, with the `direnv allow .` fix. Every path then unsets the bkit tooling keys (`docs/security.md` § `.bkit/.env` scope). Contract: `.bkit/templates.md` § Git hooks — Husky.
 
+**Audit check on `main` (pre-push, with the CI-suppressor guard):** the audit allowance covers `dev` only. A push to `main` whose last commit carries a skip-CI token also runs `bkit ci min-push --target=main`, which diffs the pushed commit against its merge-base with `origin/main`. It refuses a `docs/audits/**` file or an audit template's project-section change, names the file, and gives the trigger-commit fix. When `origin/main` does not resolve, the push is not proven a min push and is blocked.
+
 **Delete-only push (pre-push, first):** every stdin ref carries an all-zero local SHA (`git push origin --delete <branch>`) → exit 0, no gates. Any ref with a non-zero local SHA, empty stdin, or stdin a terminal (hook run by hand) → all gates run.
 
 **CI-suppressor HEAD guard (pre-push, before gates):** it applies on a branch other than `dev` / `main` whose HEAD carries a skip-CI token (`[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]`), which `bkit ci skip-token` reports with exit 0. The hook then probes `gh pr list --head <branch> --state open`. First match wins:
 
 - **If** a PR is open **and** `bkit ci bookkeeping-push --from=<remote head>` exits 0 → allowed. `<remote head>` is the SHA git hands the hook on stdin. Exit 0 means every file changed since that head is on ship's `--scope=pr` allow-list (§ No CI run for ship's own docs commit), so the PR's checks at the remote head still cover the code.
-- **If** a PR is open → blocked, because the PR's checks would stay green without testing the pushed code. This covers any other file, a rewritten head and no remote head. Add a clean trigger commit and push again.
+- **If** a PR is open → blocked, because the PR's checks would stay green without testing the pushed code. This covers any other file, a rewritten head and no remote head. Add a clean trigger commit and push it with `bkit branches push`.
 - **If** no PR is open → allowed. Workflows push `[skip ci]` heads for mid-loop status and the abort handover.
 - **If** `gh` is unavailable → warn and allow. This is the manual-push backstop, and the workflows' CI-Dispatch Gate covers the close push.
 - **If** the lookup returned a full page (1000 open PRs share the head branch name, none from this repo) → blocked, because an open PR cannot be ruled out.
@@ -586,8 +616,11 @@ Gate fails locally → fix + re-stage; do not `--no-verify` or amend over failed
 
 Source-repo only. Any `.bkit/core/engine/**/*.ts` change MUST include `pnpm build && git add dist/` in same commit.
 
-- Hooks run `typecheck` + the unit and integration tiers, not `pnpm build`. Source-repo pre-push runs `pnpm bkit:check:dist` (blocks stale `dist/`) but does not commit freshened `dist/`; run `pnpm build && git add dist/` manually.
-- CI `bkit-tests-static` "Assert Dist Freshness" (`pnpm bkit:check:dist` → `rm -rf dist && tsc && git diff --exit-code dist/`) — `.github/workflows/bkit-ci.yml` only.
+- `pnpm bkit:check:dist` runs `node scripts/gate/bkit-check-dist.mjs`. It compiles the staged tree (the index), or with `--ref=<commit>` that commit's tree, in a scratch folder under `tmp/`, compares each output's mode and content with the `dist/` of the same tree, and fails when they differ or when the compile writes no file under `dist/`. It leaves the working tree's `dist/` alone.
+- A build code step's `bkit steps finish` runs the repo's `bkit:generate` (which starts with `pnpm build`) before the commit, so the pre-commit `pnpm bkit:check:dist` finds `dist/` current; a hand `pnpm build && git add dist/` is for every other commit.
+- Hooks run `typecheck` + the unit and integration tiers, not `pnpm build`, and never commit a freshened `dist/`; run `pnpm build && git add dist/` by hand.
+- Source-repo pre-commit runs `pnpm bkit:check:dist` when the commit adds, changes, deletes or renames a non-test `.bkit/core/engine/**/*.ts` file. Source-repo pre-push runs it on every push except a min push, with `--ref` of the commit pushed to `dev`, else of the checked-out branch's pushed commit; with neither it reads the index.
+- CI `bkit-tests-static` "Assert Dist Freshness" runs `pnpm bkit:check:dist` — `.github/workflows/bkit-ci.yml` only.
 - Consumer template `.bkit/templates/.github/workflows/bkit-ci.yml` omits freshness (tarball install, no recompile). Do not add there.
 
 ### `.husky/pre-push` bkit check gate
@@ -747,7 +780,7 @@ Breaking changes ship as `v2.0.0` and the workflow auto-creates a separate `v2` 
 Owner runs every step by hand; agents propose, never execute. Triggers: compromised or wrongly published npm version, provenance check fails (`docs/security.md` § Verify a published version), leaked token or key, private vulnerability report confirmed. Run only the steps that apply, in this order.
 
 1. **Stop publishing.** npmjs.com → `@cbartens/bkit` → Settings → Trusted publishing → remove the `release.yml` publisher. Check Publishing access is still "Require two-factor authentication and disallow tokens"; `npm owner ls @cbartens/bkit` lists the owner only; `npm token list` → `npm token revoke <id>` for every token.
-2. **Revoke leaked credentials.** `BKIT_GH_TOKEN` → revoke at github.com/settings/tokens → re-mint per `docs/security.md` § Credential surfaces → update `.bkit/.env` + `gh secret set BKIT_GH_TOKEN` together. Any other key in `.bkit/.env` → revoke at its provider, re-mint, update `.bkit/.env`. Revoke first: rewriting git history does not un-publish a pushed secret.
+2. **Revoke leaked credentials.** Revoke the affected credential at its issuer. Follow `docs/security.md` § Credential surfaces to replace it, then reconcile each enabled destination through § Secrets and env config.
 3. **Withdraw the bad version.**
    - `npm deprecate @cbartens/bkit@<bad> "<reason>; upgrade to <fixed or last-good>"`.
    - `latest` points at it → `npm dist-tag add @cbartens/bkit@<last-good> latest`.
@@ -758,3 +791,9 @@ Owner runs every step by hand; agents propose, never execute. Triggers: compromi
 5. **Supersede.** Re-add the trusted publisher (npmjs.com → Trusted publishing → GitHub Actions, `cbartens/bkit`, workflow `release.yml`) → merge the fix to `main` → tag → release per § GitHub Release → verify the new version per `docs/security.md` § Verify a published version.
 6. **Tell consumers.** Publish the advisory (request a CVE in the draft). GitHub reviews it into the Advisory Database → `pnpm audit` / `npm audit` and Dependabot / Renovate alerts flag affected versions in consumer repos.
 7. **Record.** Append a `docs/failures.jsonl` row with `bkit ledgers append` after the advisory is public: key, root cause, references (advisory URL, fixed version).
+
+## Open questions
+
+> **Project slot**
+
+Which cloud credentials should the maintainer add to the sync configuration or explicitly protect there? The current mappings and workflow readers differ as described in § Secrets and env config.

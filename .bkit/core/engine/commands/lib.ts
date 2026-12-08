@@ -24,7 +24,7 @@ import {
   rebasePaused,
   shouldRecordFriction,
 } from "../ledgers/journal.js";
-import { fold, isInvocationEvent, type StatusEvent } from "../ledgers/status.js";
+import { fold, isInvocationEvent, privateDir, type StatusEvent } from "../ledgers/status.js";
 import { gitEnv, resolveGitSha } from "../ledgers/telemetry.js";
 import { parseJson } from "../shared/json.js";
 import { renderText } from "../shared/text.js";
@@ -36,7 +36,7 @@ import { renderText } from "../shared/text.js";
 /** Codes every command shares. A command's own codes sit in 3-79. */
 export const EXIT = {
   OK: 0,
-  /** The answer is "no": gate failed, max attempts exceeded, lock held. */
+  /** The answer is "no": gate failed, max attempts exceeded. */
   NO: 1,
   /** Usage error or missing dependency. */
   USAGE: 2,
@@ -50,7 +50,7 @@ export const EXIT = {
 
 export const SHARED_EXIT_CODES: Readonly<Record<number, string>> = {
   [EXIT.OK]: "ok",
-  [EXIT.NO]: "the answer is no (gate failed, max attempts exceeded, lock held)",
+  [EXIT.NO]: "the answer is no (gate failed, max attempts exceeded)",
   [EXIT.USAGE]: "usage error or missing dependency",
   [EXIT.USE_MCP]: "do this through MCP instead (gh unavailable in this runtime)",
   [EXIT.AGENT_WAIT]: "hand the wait back to the agent's turn loop",
@@ -100,7 +100,7 @@ export class CorrectionExhausted extends CommandError {
   }
 }
 
-/** The structured `--json` error for the declared classes; every other error prints none. */
+/** Declared error metadata for text and JSON output; every other error prints none. */
 function structuredError(err: CommandError): Record<string, unknown> | null {
   if (err instanceof CorrectionExhausted) {
     return {
@@ -553,6 +553,12 @@ export function resolveActiveRun(opts: {
   month?: string;
   workflow?: string;
 }): ActiveRun | undefined {
+  if (
+    (opts.fid !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(opts.fid)) ||
+    (opts.month !== undefined && !/^[0-9]{6}$/.test(opts.month))
+  ) {
+    return undefined;
+  }
   // A `--file` that is a run's `status.jsonl` names that run; any other file (a plan or
   // design doc) says nothing about the run and falls through to `--fid` and the scan.
   if (opts.file !== undefined && path.basename(opts.file) === "status.jsonl") {
@@ -664,8 +670,8 @@ export function invocationDir(cwd: string): string | null {
 export function writeInvocation(cwd: string, inv: Invocation): string {
   const dir = invocationDir(cwd);
   if (dir === null) throw new CommandError(EXIT.USAGE, `not inside a git repository: ${cwd}`);
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${inv.id}.json`);
+  privateDir(file);
   fs.writeFileSync(file, `${JSON.stringify(inv)}\n`, { mode: 0o600, flag: "wx" });
   return file;
 }
@@ -676,18 +682,14 @@ export function worktreeFingerprint(top: string): string {
 }
 
 /**
- * Whether `file` resolves, symlinks included, to a path inside the checkout `top` and not in
- * a worktree nested under it. A file that does not exist yet resolves through its parent.
+ * Whether `file`, named through its folder (a leaf link is not followed), sits inside the
+ * checkout `top` and not in a worktree nested under it. A folder reached through a linked alias
+ * of the checkout matches the same as a plain one.
  */
 function resolvesInside(top: string, file: string): boolean {
   try {
     const realTop = fs.realpathSync(top);
-    let real: string;
-    if (fs.existsSync(file) || fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined) {
-      real = fs.realpathSync(file);
-    } else {
-      real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
-    }
+    const real = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
     if (real !== realTop && !real.startsWith(realTop + path.sep)) return false;
     const owner = git(path.dirname(real), ["rev-parse", "--show-toplevel"]);
     return owner === null || fs.realpathSync(owner) === realTop;
@@ -710,7 +712,6 @@ function rebuildInvocation(cwd: string, id: string): boolean {
       if (++read > ACTIVE_RUN_SCAN_CAP) return false;
       const statusPath = path.join(top, statusRelPath(month, fid));
       if (!fs.existsSync(statusPath)) continue;
-      // A status file symlinked out of the checkout is not this checkout's book.
       if (!resolvesInside(top, statusPath)) continue;
       for (const line of fs.readFileSync(statusPath, "utf-8").split("\n")) {
         if (!line.includes(id)) continue;
@@ -758,7 +759,7 @@ function rebuildInvocation(cwd: string, id: string): boolean {
 }
 
 /**
- * Resolve `--invocation` against the outbox and refuse (exit 2) a forged, unissued,
+ * Resolve `--invocation` against the outbox and refuse (exit 2) a malformed, unissued,
  * other-checkout or stale id, and any asserted `--workflow`, `--step`, `--agent` or
  * `--file` that disagrees with it. A run-scoped id is stale once a newer run of its
  * workflow has started.
@@ -985,8 +986,11 @@ export async function runCommand(
   } catch (err) {
     if (!(err instanceof CommandError)) throw err;
     io.stderr(`${tag} ${err.message}\n`);
-    const structured = ctx.json ? structuredError(err) : null;
-    if (structured !== null) io.stdout(`${JSON.stringify({ error: structured })}\n`);
+    const structured = structuredError(err);
+    if (structured !== null) {
+      const output = { error: structured };
+      io.stdout(ctx.json ? `${JSON.stringify(output)}\n` : renderText(output));
+    }
     outcome = err.code;
     return err.code;
   } finally {
@@ -1160,6 +1164,26 @@ export function repoRoot(cwd: string): string {
   return root;
 }
 
+/** True when `cwd` sits in a linked worktree: its git dir differs from the shared one. A main checkout and a submodule's checkout are not linked. */
+export function inLinkedWorktree(cwd: string): boolean {
+  const own = git(cwd, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"]);
+  const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!own || !common) return false;
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  return real(own) !== real(common);
+}
+
+/** The top of the checkout `cwd` sits in, else the main checkout. */
+export function sessionCheckout(cwd: string): string {
+  return git(cwd, ["rev-parse", "--show-toplevel"]) ?? repoRoot(cwd);
+}
+
 /** `<git common dir>/bkit-outbox`: per-run scratch files, never committed; null outside a git repo. */
 export function outboxRoot(cwd: string): string | null {
   const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
@@ -1194,7 +1218,8 @@ export interface StatusLocation {
  * Where a workflow's `status.jsonl` lives. One rule per workflow kind:
  *
  * - design / plan / build / debug: the feature worktree's copy when it exists
- *   (`.worktrees/{fid}`), else the main checkout's.
+ *   (`.worktrees/{fid}`), else the session's own linked worktree when it holds the
+ *   run's log directory, else the main checkout's.
  * - ship: the current worktree's top — the tree ship works in (the feature
  *   worktree, or the adopted checkout), so asked from inside it.
  */
@@ -1207,12 +1232,20 @@ export function statusLocation(opts: {
   const root = repoRoot(opts.cwd);
   const rel = statusRelPath(opts.month, opts.fid);
   if (opts.workflow === "ship") {
-    const bookRoot = git(opts.cwd, ["rev-parse", "--show-toplevel"]) ?? root;
+    const bookRoot = sessionCheckout(opts.cwd);
     return { bookRoot, path: path.join(bookRoot, rel) };
   }
   const worktree = path.join(root, ".worktrees", opts.fid);
-  const bookRoot = fs.existsSync(path.join(worktree, rel)) ? worktree : root;
-  return { bookRoot, path: path.join(bookRoot, rel) };
+  if (fs.existsSync(path.join(worktree, rel))) {
+    return { bookRoot: worktree, path: path.join(worktree, rel) };
+  }
+  if (inLinkedWorktree(opts.cwd)) {
+    const own = sessionCheckout(opts.cwd);
+    if (fs.existsSync(path.dirname(path.join(own, rel)))) {
+      return { bookRoot: own, path: path.join(own, rel) };
+    }
+  }
+  return { bookRoot: root, path: path.join(root, rel) };
 }
 
 /** The tokens GitHub Actions honours to skip every workflow run for a commit. */

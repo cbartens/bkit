@@ -51,6 +51,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as crypto from "node:crypto";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 // opencode edit-like tool names, lowercase in opencode's plugin API.
 // The terminal tool (`shell` in v2, `bash` before v2) is NOT in this list.
@@ -60,7 +64,15 @@ const EDIT_TOOLS = new Set(["write", "edit", "patch", "apply_patch"]);
 // remembered in process and the retry passes.
 const GATEGUARD_PROCESS_PERSISTS = true;
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
 
 // Pure: takes the tool name, the already-extracted file path, and the session id
 // (plus an optional new-file override for patch `*** Add File:` targets);
@@ -133,13 +145,24 @@ function gateGuardTargets(tool, input) {
   return typeof file === "string" ? [{ file, isNew: undefined }] : [];
 }
 
-/** True only for this plugin's deny-mode throw, so fail-open swallows nothing else. */
+/** True only for this plugin's deny-mode throw and its edit-tier refusals, so fail-open swallows nothing else. */
 function isDenyThrow(err) {
   return (
-    process.env.BKIT_GATEGUARD === "deny" &&
     err instanceof Error &&
-    err.message.includes("[bkit GateGuard]")
+    (err.bkitEditTier === true ||
+      (process.env.BKIT_GATEGUARD === "deny" && err.message.includes("[bkit GateGuard]")))
   );
+}
+
+/** Throws the edit-tier refusal for the first target that has one (a live file, a ledger, a workflow file or a path outside the repository). */
+function refuseEditTier(targets, sessionID) {
+  for (const { file } of targets) {
+    const gate = editTierGate(file, sessionID, undefined, undefined, "opencode");
+    if (!gate) continue;
+    const refusal = new Error(gate.reason);
+    refusal.bkitEditTier = true;
+    throw refusal;
+  }
 }
 
 // opencode's advisory rides execute.after, by which point a `write` has already created
@@ -208,6 +231,7 @@ async function bkitGateGuardBeforeV1(hookInput, output) {
     if (!EDIT_TOOLS.has(tool)) return;
     const targets = gateGuardTargets(tool, output?.args);
     snapshotNewFile(callID, tool, targets[0]?.file);
+    refuseEditTier(targets, sessionID);
     denyFirstTouch(tool, targets, sessionID);
   } catch (err) {
     if (isDenyThrow(err)) throw err;
@@ -242,6 +266,7 @@ async function bkitGateGuardBeforeV2(event) {
     if (!EDIT_TOOLS.has(tool)) return;
     const targets = gateGuardTargets(tool, event?.input);
     snapshotNewFile(event?.id, tool, targets[0]?.file);
+    refuseEditTier(targets, event?.sessionID);
     denyFirstTouch(tool, targets, event?.sessionID);
   } catch (err) {
     if (isDenyThrow(err)) throw err;

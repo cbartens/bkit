@@ -29,6 +29,7 @@ import {
   parseJson,
   repoRoot,
   runTool,
+  sessionCheckout,
   statusRelPath,
   utcMonth,
   type CommandSpec,
@@ -129,6 +130,9 @@ export interface PublicationLock {
   owner: { host: string; pid: number; startTime: string };
 }
 
+/** Reads a process's OS start identity within `timeoutMs`; null when it cannot be read. */
+export type ProcessStartReader = (pid: number, timeoutMs: number) => string | null;
+
 /** The OS start identity distinguishes a live reused PID from a recorded owner. */
 function processStart(pid: number, timeoutMs = 1000): string | null {
   const result = runTool("ps", ["-p", String(pid), "-o", "lstart="], process.cwd(), {
@@ -158,12 +162,19 @@ function publicationHolder(file: string): PublicationLock | null {
 /** A separate best-effort lock for one issue and invocation; age never establishes death. */
 export async function acquirePublicationLock(
   cwd: string,
-  options: { target: string; invocation: string; timeoutMs?: number },
+  options: {
+    target: string;
+    invocation: string;
+    timeoutMs?: number;
+    /** Reads start identities; defaults to `ps`. */
+    processStart?: ProcessStartReader;
+  },
 ): Promise<PublicationLock | null> {
+  const readStart = options.processStart ?? processStart;
   try {
     const end = performance.now() + Math.min(30_000, Math.max(0, options.timeoutMs ?? 30_000));
     const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    const startTime = processStart(process.pid, end - performance.now());
+    const startTime = readStart(process.pid, end - performance.now());
     if (!common || !startTime || !options.target || !options.invocation) return null;
     const digest = createHash("sha256")
       .update(`${options.target}\0${options.invocation}`)
@@ -191,7 +202,7 @@ export async function acquirePublicationLock(
         if (tryCreate(file, JSON.stringify(lock))) return lock;
         continue;
       }
-      if (processStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
+      if (readStart(holder.owner.pid, end - performance.now()) !== holder.owner.startTime)
         return null;
       const remaining = end - performance.now();
       if (remaining <= 0) return null;
@@ -529,8 +540,13 @@ export const locksCommand: CommandSpec = {
           who.fid,
         );
         const { removeFailed, ...result } = releaseLock(file, who);
-        // The run is over once its lock is released: so is its shared-checkout record.
-        if (!removeFailed && result.heldBy === null) removeRecord(root, who.fid);
+        // The run is over once its lock is released: so is its shared-checkout record,
+        // which a run in a linked worktree keeps under that worktree's own git dir.
+        if (!removeFailed && result.heldBy === null) {
+          removeRecord(root, who.fid);
+          const own = sessionCheckout(ctx.cwd);
+          if (own !== root) removeRecord(own, who.fid);
+        }
         ctx.emit({ kind, ...result });
         if (removeFailed) {
           ctx.log(`lock removal failed: ${file}`);

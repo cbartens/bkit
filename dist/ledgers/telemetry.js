@@ -131,6 +131,14 @@ export const VALID_SEVERITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
  * sync with the payload interfaces below.
  */
 export const SEVERITY_KINDS = new Set(["friction", "deferral", "failure"]);
+/** The status a row of `kind` has when it gives none: OPEN, ACTIVE, or undefined. */
+export function defaultStatus(kind) {
+    if (SEVERITY_KINDS.has(kind))
+        return "OPEN";
+    if (kind === "decision" || kind === "knowledge")
+        return "ACTIVE";
+    return undefined;
+}
 export const TRIAGE_STATUSES = new Set(["OPEN", "TRIAGED", "CLOSED"]);
 /** The `ACTIVE` / `SUPERSEDED` lifecycle shared by `decision` and `knowledge`. */
 export const DECISION_STATUSES = new Set(["ACTIVE", "SUPERSEDED"]);
@@ -159,6 +167,7 @@ export const DEFERRAL_REASONS = new Set([
     "needs-decision",
     "own-cycle",
     "low-severity",
+    "out-of-goal",
     "unjustified",
 ]);
 /**
@@ -183,6 +192,7 @@ export const UNJUSTIFIED_REASON = "unjustified";
  */
 export const DEFERRAL_WRITERS = new Set([
     "bkit-design-generate",
+    "bkit-design-update",
     "bkit-plan-generate",
     "bkit-plan-update",
     "bkit-debug-abort-handover",
@@ -231,7 +241,8 @@ export const KIND_WRITERS = {
         // All ONLY after explicit human approval.
         orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
     },
-    // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`). Ship:
+    // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`) and each
+    // out-of-goal finding (`out-of-goal`). Ship:
     // `bkit decisions pending --defer` writes each assumed accept nobody confirmed (`needs-decision`).
     // Utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
     deferral: { subagents: DEFERRAL_WRITERS, orchestrators: new Set(["build", "ship", "utility"]) },
@@ -339,6 +350,23 @@ export function identity(event) {
             // keyed kinds: identity = kind + key
             return `${event.kind} ${event.repo} ${event.key ?? event.ts}`;
     }
+}
+export const COMPOSITE_KEY_KINDS = new Set([
+    "compliance",
+    "counter",
+    "outcome",
+]);
+/**
+ * Resolve the lookup `key` of a normalized row: on composite-key kinds (`compliance`,
+ * `counter`, `outcome`), `null`, empty or whitespace-only `key` values are treated as
+ * absent and fall back to {@link identity}.
+ */
+export function resolvedRowKey(event) {
+    const kind = typeof event.kind === "string" ? event.kind : "";
+    if (COMPOSITE_KEY_KINDS.has(kind)) {
+        return typeof event.key === "string" && event.key.trim() !== "" ? event.key : identity(event);
+    }
+    return event.key ?? identity(event);
 }
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 /** `o` without its undefined fields, so an absent value stays absent. */
@@ -506,12 +534,13 @@ function oldChat(r) {
                 turns: n === 1 ? numOr(a["turns"], null) : null,
                 contextPeak: p,
             })),
-            usage: {
+            usage: defined({
                 turns: numOr(a["turns"]),
                 tokens: oldTokens(a),
                 context: { peak: numOr(a["ctxPeakMax"], Math.max(0, ...peaks)) },
                 compactions: numOr(a["compactions"]),
-            },
+                compactionRulesRereads: a["compactionRulesRereads"],
+            }),
             mix: oldMix(a["mix"]),
         });
     }
@@ -582,12 +611,14 @@ function oldChat(r) {
                     : oldTokens(tokens),
                 context: { start: numOr(tokens["ctxStart"]), peak: numOr(tokens["ctxPeak"]) },
                 compactions: numOr(r["compactions"]),
+                ...defined({ compactionRulesRereads: r["compactionRulesRereads"] }),
             },
             main: defined({
                 turns: numOr(m["turns"]),
                 tokens: oldTokens(m),
                 context: { peak: numOr(m["ctxPeak"]) },
                 compactions: numOr(m["compactions"]),
+                compactionRulesRereads: m["compactionRulesRereads"],
                 mix: oldMix(m["mix"]),
             }),
             byModel,
@@ -827,6 +858,15 @@ export function totalsProblem(row) {
                 ...byAgent.map((a) => field(a, "usage", "compactions")),
             ])));
         }
+        if (isObj(total) &&
+            (total["compactionRulesRereads"] !== undefined ||
+                field(usage, "main", "compactionRulesRereads") !== undefined ||
+                byAgent.some((a) => field(a, "usage", "compactionRulesRereads") !== undefined))) {
+            checks.push(() => eq("usage.total.compactionRulesRereads", total["compactionRulesRereads"], sumOf([
+                field(usage, "main", "compactionRulesRereads"),
+                ...byAgent.map((a) => field(a, "usage", "compactionRulesRereads")),
+            ])));
+        }
         const peak = field(total, "context", "peak");
         if (typeof peak === "number") {
             const peaks = [
@@ -872,6 +912,28 @@ export function totalsProblem(row) {
 // ---------------------------------------------------------------------------
 // Validate — reject malformed + unknown kind before write
 // ---------------------------------------------------------------------------
+function isNonNegInt(v) {
+    return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+export function compactionBoundsProblem(label, obj) {
+    const comp = obj["compactions"];
+    const rereads = obj["compactionRulesRereads"];
+    if (comp !== undefined && !isNonNegInt(comp)) {
+        return `${label}.compactions must be a non-negative integer`;
+    }
+    if (rereads === undefined)
+        return undefined;
+    if (!isNonNegInt(rereads)) {
+        return `${label}.compactionRulesRereads must be a non-negative integer`;
+    }
+    if (comp === undefined) {
+        return `${label}.compactionRulesRereads requires ${label}.compactions`;
+    }
+    if (rereads > comp) {
+        return `${label}.compactionRulesRereads (${rereads}) cannot exceed ${label}.compactions (${comp})`;
+    }
+    return undefined;
+}
 export function validate(event) {
     if (!event || typeof event !== "object") {
         return { ok: false, reason: "event must be an object" };
@@ -1132,7 +1194,13 @@ export function validate(event) {
                     };
                 }
             }
+            const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
+            if (ctxCompProblem !== undefined)
+                return { ok: false, reason: ctxCompProblem };
         }
+        const outcomeCompProblem = compactionBoundsProblem("outcome", e);
+        if (outcomeCompProblem !== undefined)
+            return { ok: false, reason: outcomeCompProblem };
         const cov = field(e["ship"], "coverage");
         if (cov !== undefined) {
             if (!isObj(cov))
@@ -1167,6 +1235,55 @@ export function validate(event) {
                 ok: false,
                 reason: "chat row needs run.parentShas and issue.all arrays (the join keys)",
             };
+        }
+        const chatUsage = e["usage"];
+        if (isObj(chatUsage)) {
+            for (const part of ["total", "main"]) {
+                const block = chatUsage[part];
+                if (isObj(block)) {
+                    const prob = compactionBoundsProblem(`usage.${part}`, block);
+                    if (prob !== undefined)
+                        return { ok: false, reason: prob };
+                }
+            }
+            const byRun = chatUsage["byRun"];
+            if (byRun !== undefined && byRun !== null) {
+                if (!Array.isArray(byRun) && !isObj(byRun)) {
+                    return { ok: false, reason: "usage.byRun must be an object, array, or null" };
+                }
+                const entries = Array.isArray(byRun)
+                    ? byRun.map((block, i) => [`usage.byRun[${i}]`, block])
+                    : Object.entries(byRun).map(([k, entry]) => [`usage.byRun.${k}`, entry]);
+                for (const [label, entry] of entries) {
+                    if (!isObj(entry))
+                        return { ok: false, reason: `${label} must be an object` };
+                    const prob = compactionBoundsProblem(label, entry);
+                    if (prob !== undefined)
+                        return { ok: false, reason: prob };
+                    for (const sub of ["main", "agents"]) {
+                        const subBlock = entry[sub];
+                        if (subBlock === undefined)
+                            continue;
+                        if (!isObj(subBlock)) {
+                            return { ok: false, reason: `${label}.${sub} must be an object` };
+                        }
+                        const subProb = compactionBoundsProblem(`${label}.${sub}`, subBlock);
+                        if (subProb !== undefined)
+                            return { ok: false, reason: subProb };
+                    }
+                }
+            }
+        }
+        const chatByAgent = field(e, "agents", "byAgent");
+        if (isObj(chatByAgent)) {
+            for (const [name, a] of Object.entries(chatByAgent)) {
+                const agentUsage = field(a, "usage");
+                if (isObj(agentUsage)) {
+                    const prob = compactionBoundsProblem(`agents.byAgent.${name}.usage`, agentUsage);
+                    if (prob !== undefined)
+                        return { ok: false, reason: prob };
+                }
+            }
         }
     }
     if (kind === "run") {
@@ -1209,6 +1326,18 @@ export function validate(event) {
         if (!e["description"] || typeof e["description"] !== "string") {
             return { ok: false, reason: "feature row missing required payload field: description" };
         }
+    }
+    // summary — required on write across all 11 kinds: single-line non-empty string with no
+    // character cap; `parse`, `normalize`, `fold` and `queryLedger` stay tolerant of older rows.
+    const summary = e["summary"];
+    if (summary === undefined || summary === null || typeof summary !== "string") {
+        return { ok: false, reason: `${kind} row missing required string field: summary` };
+    }
+    if (summary.trim() === "") {
+        return { ok: false, reason: `${kind} summary must be a non-empty string` };
+    }
+    if (/[\r\n]/.test(summary)) {
+        return { ok: false, reason: `${kind} summary must be a single line` };
     }
     const totals = totalsProblem(e);
     if (totals !== undefined)
@@ -1277,8 +1406,6 @@ export function fold(events) {
     }
     return state;
 }
-/** Statuses of the keyed lifecycle kinds: a row with no `status` is ACTIVE. */
-const DEFAULT_ACTIVE_KINDS = new Set(["decision", "knowledge"]);
 /**
  * The canonical ledger read: parse every line (reporting each unreadable one with its line
  * number), fold with {@link fold}, and only then apply `filter` to the winners, so an older
@@ -1313,11 +1440,11 @@ export function queryLedger(raw, filter = {}) {
     const rows = winners
         .map(([, e]) => e)
         .filter((e) => {
-        if (filter.key !== undefined && e.key !== filter.key)
+        if (filter.key !== undefined && resolvedRowKey(e) !== filter.key)
             return false;
         if (filter.status === undefined)
             return true;
-        const status = e.status ?? (DEFAULT_ACTIVE_KINDS.has(String(e.kind)) ? "ACTIVE" : undefined);
+        const status = e.status ?? defaultStatus(String(e.kind));
         return status === filter.status;
     });
     return { rows, diagnostics, lines, readRows: events.length };

@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-plan-generate fills this template. The plan lives at `docs/plans/{YYYYMM}/{FID}-plan.md`, the canonical month bucket, where `{YYYYMM}` is the month the first workflow run for `{FID}` created it, set once. Logs sit at `docs/plans/{YYYYMM}/logs/{FID}/`, and may be deleted. The canonical copy is stamped with a `bkit:anchor` block that records the base commit (`baseSha`), its ref (`baseRef`) and the design it targets (`designPath`, `designBaseSha`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -15,7 +15,7 @@
 
 **Related Issues:**
 
-- [One `#N — title (state)` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
+- [One `#N — title (state) — URL` line per related issue. **If** none → `None`. Initially set to `PENDING`.]
 
 ---
 
@@ -122,13 +122,14 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Out of Scope
 
-[Each excluded item, marked `Exempt`. **If** none → `None`. Initially set to `PENDING`.]
+[Each excluded item, marked `Exempt`, or `pulled in` when the plan needs it: the `Why` cell reads `pulled in` and names the `Success Criteria` row, `Derived Test Matrix` row or design item that needs it. **If** none → `None`. Initially set to `PENDING`.]
 
 <!-- prettier-ignore -->
-| Excluded item | Why `Exempt` | Where it belongs |
+| Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
 | --- | --- | --- |
-| [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design non-goal, a follow-up issue or a future phase] |
+| [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design `Out of Scope` item, a follow-up issue or a future phase] |
 | [e.g., bulk status change] | [e.g., single changes meet the goal, and bulk changes add to it] | [e.g., follow-up #N] |
+| [an issue item the plan needs] | [`pulled in`: the `Success Criteria` row, `Derived Test Matrix` row or design item that needs it] | [the runbook task that does the work] |
 
 ## Suggested Scope Expansion
 
@@ -159,9 +160,9 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 - [ ] **Package Management:** the packages are declared, and the manifest and lockfile are in sync.
 - [ ] **Dependency Versions:** outdated dependencies and the toolchain and stack CLI versions are checked.
 - [ ] **Existing-Solution Search (reuse over duplicate):** the in-repo, dependency and ecosystem searches are recorded in `Reuse Inventory`.
-- [ ] **User Context:** access to the files is confirmed, and missing user information is requested.
+- [ ] **User Context:** access to the files is confirmed, and missing user information is listed in `Open Questions & Assumptions`.
 - [ ] **Project Context:** the relevant `docs/knowledge.jsonl` and `docs/decisions.jsonl` rows are read.
-- [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` are assessed through the `.agents/docs.md` index (a missing or starter-only document is a warning, not a stop), and the plan's strategy matches `docs/testing.md`. Record each source in `Documentation Consultation`.
+- [ ] **Project Documents:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md` are assessed through the `.agents/docs.md` index (a missing or starter-only document never stops the plan), and the plan's strategy matches `docs/testing.md`. Record each source in `Documentation Consultation`.
 - [ ] **Prerequisite Plans:** [the plans to finish first. **If** none → `None`.]
 
 ### Conditional
@@ -185,7 +186,7 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Documentation Consultation
 
-[Read the `.agents/docs.md` index when it exists, and consult each applicable topic's recommended document or a valid indexed equivalent. Always assess `docs/architecture.md`, `docs/technology.md`, `docs/security.md` and `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant. A missing index, a missing or empty document, or a starter-only document is a warning: continue from repository evidence, and never stop the plan. Mark an irrelevant topic not applicable with the reason. Initially set to `PENDING`.]
+[Read the `.agents/docs.md` index when it exists, and consult each applicable topic's recommended document or a valid indexed equivalent. **Always assess:** `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md`. Consult `docs/data-schema.md` for database changes, `docs/design.md` for UI, `docs/observability.md` for logging, `docs/deployments.md` for release or CI behaviour, and `docs/noise.md` or `docs/setup.md` when relevant. **If** the index or a document is missing, empty or still the starter → work from what the repository shows, and never stop the plan. Mark an irrelevant topic not applicable with the reason. Initially set to `PENDING`.]
 
 <!-- prettier-ignore -->
 | Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
@@ -193,10 +194,6 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 | [architecture] | `docs/architecture.md` | [yes / no — reason] | [the path and section actually read, or `none`] | [covered / partial / none] | [the gap, the alternative evidence, the action. **If** none → `None`.] |
 
 Carry each required read and each doc update into the runbook task that needs it (`READ:` and `UPDATE:` lines).
-
-## Documentation Warnings
-
-[One JSON object per line in a fenced `jsonl` block, with the fields `topic`, `gap`, `recommendedPath`, `alternativeEvidence` and `action`, all non-empty (`"None available"` when no alternative evidence exists). Example line: `{"topic": "security", "gap": "starter-only", "recommendedPath": "docs/security.md", "alternativeEvidence": "The CI configuration defines token permissions.", "action": "Populate the security document with the project's credential and permission boundaries."}`. **If** every applicable topic is covered → write `None`. A warning never blocks the plan. Initially set to `PENDING`.]
 
 ## Data Schema Integration
 
@@ -345,14 +342,14 @@ Carry each required read and each doc update into the runbook task that needs it
 - [ ] **Extensions landed:** every `EXTEND` landed in the artifact its row names.
 - [ ] **No gate weakened:** no gate was weakened.
 - [ ] **Red before code:** the tests step recorded every planned test of the group red, or as an `updated` existing test, before its code step ran. A later task that names an earlier task's test takes it over: the build reports the takeover and does not refuse it.
-- [ ] **Tests unchanged:** every planned test case matches the lines its red row recorded, or a code step's `BLOCKED` line names the change for the owner.
+- [ ] **Tests unchanged:** every planned test case matches the lines its red row recorded.
 - [ ] **Unproven tests:** each planned test with no proven red is cleared only by a human-committed `TEST EXCEPTION` field.
 - [ ] **Gate 2 — Verified:** every box above is checked.
 
 **Mandatory Tasks (Testing & Documentation):**
 
 - [ ] **Verify test coverage against Derived Test Matrix:** each row's test is in one task's `DONE WHEN`.
-- [ ] **Sweep existing tests:** broken tests are fixed, and the full suite passes.
+- [ ] **Sweep existing tests:** broken tests are fixed, so the group gate can pass.
 - [ ] **Sweep new tests:** every test a task's `DONE WHEN` names exists and passes.
 - [ ] **Verify observability:** errors are logged and traced as `docs/observability.md` describes.
 - [ ] **Update documentation:** the affected docs are rewritten to match.

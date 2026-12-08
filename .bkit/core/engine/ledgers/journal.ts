@@ -128,7 +128,7 @@ export function frictionKey(noun: string, verb: string, step: string): string {
 const KEY_LIMIT = 60;
 
 /** `bkit.version` from `<bookRoot>/.bkit/version`; "unknown" when unreadable. */
-function pinnedVersion(bookRoot: string): string {
+export function pinnedVersion(bookRoot: string): string {
   const file = path.join(bookRoot, ".bkit", "version");
   if (!fs.existsSync(file)) return "unknown";
   const hit = /"pinnedVersion"\s*:\s*"([^"]+)"/.exec(fs.readFileSync(file, "utf-8"));
@@ -221,16 +221,21 @@ export function appendJournalRow(file: string, row: EngineCallRow): JournalResul
 }
 
 /**
- * Append a friction row to `<bookRoot>/.bkit/friction.jsonl` with `recurrenceCount` 1.
- * A recurrence appends the same-`key` fold winner again with a later `ts`, its
- * `recurrenceCount` raised by one and `lastConfirmed` = that `ts`. No line is
- * ever rewritten, so a row another writer appends meanwhile is kept.
+ * Append a friction row to `<bookRoot>/.bkit/friction.jsonl` with `recurrenceCount` set to
+ * `options.amount` (an integer >= 1, default 1). A recurrence appends the same-`key` fold
+ * winner again with a later `ts`, its `recurrenceCount` raised by `amount` and
+ * `lastConfirmed` = that `ts`. No line is ever rewritten, so a row another writer appends
+ * meanwhile is kept.
  */
 export function appendFrictionRow(
   bookRoot: string,
   row: Record<string, unknown>,
-  options: { checkpoint?: AppendCheckpoint } = {},
+  options: { checkpoint?: AppendCheckpoint; amount?: number } = {},
 ): JournalResult {
+  const amount = options.amount ?? 1;
+  if (!Number.isInteger(amount) || amount < 1) {
+    return { ok: false, error: "amount must be an integer >= 1" };
+  }
   const checked = validate(row);
   if (!checked.ok) return { ok: false, error: checked.reason ?? "invalid friction row" };
   const who = writerProblem(row);
@@ -243,7 +248,10 @@ export function appendFrictionRow(
       file,
       (text) => {
         const prior = latestSameKey(text, row["key"]);
-        const next = prior === undefined ? { ...row, recurrenceCount: 1 } : recurrence(prior, row);
+        const next =
+          prior === undefined
+            ? { ...row, recurrenceCount: amount }
+            : recurrence(prior, row, amount);
         return `${JSON.stringify(next)}\n`;
       },
       { checkpoint: options.checkpoint },
@@ -255,7 +263,7 @@ export function appendFrictionRow(
 }
 
 /**
- * The row recording one more occurrence of `prior`: its fields with a `ts` later
+ * The row recording `amount` more occurrences of `prior`: its fields with a `ts` later
  * than its own, the raised count and `lastConfirmed`. A `CLOSED` prior reopens with
  * `row`'s `status`, so a fixed failure that comes back reaches triage again. Falls
  * back to `row`'s fields when `prior`'s no longer validate.
@@ -263,15 +271,22 @@ export function appendFrictionRow(
 function recurrence(
   prior: Record<string, unknown>,
   row: Record<string, unknown>,
+  amount: number,
 ): Record<string, unknown> {
   const count = typeof prior["recurrenceCount"] === "number" ? prior["recurrenceCount"] : 1;
   const ts =
     typeof prior["ts"] === "number" && (row["ts"] as number) <= prior["ts"]
       ? mintTs(prior["ts"])
       : row["ts"];
-  const raised = { recurrenceCount: count + 1, lastConfirmed: ts };
+  const raised = { recurrenceCount: count + amount, lastConfirmed: ts };
   const reopened = prior["status"] === "CLOSED" ? { status: row["status"] } : {};
-  const carried = { ...prior, ts, ...raised, ...reopened };
+  const backfilledSummary =
+    typeof prior["summary"] === "string" &&
+    prior["summary"].trim() !== "" &&
+    !/[\r\n]/.test(prior["summary"])
+      ? {}
+      : { summary: row["summary"] };
+  const carried = { ...prior, ts, ...raised, ...reopened, ...backfilledSummary };
   return validate(carried).ok ? carried : { ...row, ts, ...raised };
 }
 

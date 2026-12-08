@@ -11,13 +11,13 @@ import {
   CHALLENGE_SMALL,
   challengeCommand,
   challengeGate,
+  findingGoal,
   mergeFindings,
   parseFindings,
-  renderFindingsLog,
-  structuredFindings,
 } from "./challenge";
+import type { Finding } from "./challenge";
 import { derivedTestMatrix, parsePlanBlocks } from "./plan-blocks";
-import { checkPlanText, readTestFirst } from "./tests";
+import { checkPlanText, planCaps, readTestFirst } from "./tests";
 
 const MONTH = "202610";
 const FID = "682-challenge-fold";
@@ -41,12 +41,18 @@ const write = (rel: string, body: string) => {
   fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
   fs.writeFileSync(path.join(cwd, rel), body);
 };
+/** Starts the log folder's `status.jsonl` with run 1's start row from before the engine marked it, so its old decision files read as written. */
+const preMarkerRun = () =>
+  write(
+    `${LOG}/status.jsonl`,
+    `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`,
+  );
 const read = (rel: string) => fs.readFileSync(path.join(cwd, rel), "utf-8");
 
 const planTask = (n: number) =>
   [
     `<!-- bkit:task ${n} start -->`,
-    `- [ ] **TASK ${n}:** Step ${n}.`,
+    `- [x] **TASK ${n}:** Step ${n}.`,
     `  - **DONE WHEN:** step ${n} done.`,
     "  - **TEST FIRST:**",
     `    - \`src/s${n}.test.ts\` \`step ${n}\` fails on step ${n} missing.`,
@@ -94,13 +100,15 @@ interface F {
   title?: string;
   /** TEST FIRST entries; default one test guarding `loc`. */
   tests?: string[];
+  /** The `**Goal:**` mark as the reviewer wrote it; absent writes no mark. Any string, so a test can write one outside the closed set. */
+  goal?: string;
 }
 /** One finding as the reviewers write it: a task block under `## Findings Log`. */
 const finding = (f: F, n = 1) =>
   [
     `<!-- bkit:task ${n} start -->`,
     `- [ ] **TASK ${n}:** ${f.title ?? `Fix ${f.loc}`}`,
-    `  **Severity:** ${f.sev} · **Class:** mechanical · **Fixable:** ${f.fixable === false ? "false" : "true"} · **Location:** \`${f.loc}\``,
+    `  **Severity:** ${f.sev} · **Class:** mechanical · **Fixable:** ${f.fixable === false ? "false" : "true"} · **Location:** \`${f.loc}\`${f.goal === undefined ? "" : ` · **Goal:** ${f.goal}`}`,
     `  - **DONE WHEN:** the bug at ${f.loc} is gone`,
     "  - **TEST FIRST:**",
     ...(f.tests ?? [`\`src/a.test.ts\` \`guards ${f.loc}\` fails on the bug at ${f.loc}`]).map(
@@ -199,6 +207,7 @@ describe("bkit challenge merge", () => {
 
   it("drops an accepted finding", async () => {
     write(PLAN, plan(2));
+    preMarkerRun();
     write(
       `${LOG}/build-decision-1-1.md`,
       [
@@ -258,7 +267,7 @@ describe("bkit challenge merge", () => {
       [3, [6]],
     ]);
     expect(blocks.groups[1]!.title).toBe("Challenge round 1 findings");
-    expect(checkPlanText(read(PLAN)).problems).toEqual([]);
+    expect(checkPlanText(read(PLAN), planCaps(cwd)).problems).toEqual([]);
   });
 
   it("appends findings as TASK GROUP headings", async () => {
@@ -293,7 +302,42 @@ describe("bkit challenge merge", () => {
     expect(r.json.fixTasks).toBe("3,4");
     const merged = read(PLAN);
     expect(derivedTestMatrix(merged)?.rows.map((row) => row.tasks)).toEqual([[1], [2], [3], [4]]);
-    expect(checkPlanText(merged).problems).toEqual([]);
+    expect(checkPlanText(merged, planCaps(cwd)).problems).toEqual([]);
+  });
+
+  it("challenge merge reads a test name holding escaped backticks whole for its matrix row", async () => {
+    write(
+      PLAN,
+      [
+        plan(2),
+        "",
+        "## Derived Test Matrix",
+        "",
+        "<!-- prettier-ignore -->",
+        "| Test description | Type | Target file | Task |",
+        "| --- | --- | --- | --- |",
+        "| case 1 | Unit | `src/a.test.ts` | 1 |",
+        "",
+      ].join("\n"),
+    );
+    write(
+      R1,
+      report({
+        sev: "HIGH",
+        loc: "src/a.ts:10",
+        tests: ["`src/a.test.ts` `ASK on \\`git push\\` — hosts` fails on the bug"],
+      }),
+    );
+    expect((await merge(...args([R1]))).code).toBe(0);
+    const merged = read(PLAN);
+    expect(derivedTestMatrix(merged)?.rows.at(-1)?.cells.slice(0, 2)).toEqual([
+      "ASK on `git push` — hosts",
+      "Unit",
+    ]);
+    expect(readTestFirst(merged).at(-1)).toMatchObject({
+      task: 3,
+      tests: [{ test: "src/a.test.ts", name: "ASK on `git push` — hosts" }],
+    });
   });
 
   it("challenge merge refuses a matrix row a pipe in the test name would break", async () => {
@@ -519,6 +563,7 @@ describe("bkit challenge merge", () => {
 
   it("drops a finding at an accepted extensionless path", async () => {
     write(PLAN, plan(2));
+    preMarkerRun();
     write(
       `${LOG}/build-decision-1-1.md`,
       [
@@ -536,6 +581,7 @@ describe("bkit challenge merge", () => {
   });
 
   it("acceptedLocations counts a lettered Decision: A) Accept line", () => {
+    preMarkerRun();
     write(
       `${LOG}/build-decision-1-1.md`,
       [
@@ -566,6 +612,7 @@ describe("bkit challenge merge", () => {
   });
 
   it("acceptedLocations reads a lettered decision in a per-line file as Accept", () => {
+    preMarkerRun();
     const opts = [
       "A) Accept — the item is recorded as accepted",
       "B) Fix now — a fix task is added to the plan",
@@ -602,6 +649,53 @@ describe("bkit challenge merge", () => {
     ]);
   });
 
+  it.each([
+    ["a decision-counts row", { type: "decision-counts" }],
+    [
+      "only an owner answer row on another question",
+      { type: "decision-answer", q: 2, answer: "Stop", by: "owner" },
+    ],
+    [
+      "no decision row, in a run whose start row the engine marked",
+      { type: "workflow-started", decisionLayout: "rows" },
+    ],
+  ])(
+    "keeps a finding whose Accept the agent wrote into a pause file named by %s",
+    async (_name, row) => {
+      write(PLAN, plan(2));
+      const decision = `${LOG}/build-decision-1-1.md`;
+      const item = (n: number, loc: string) => [
+        `**Q${n} — Null deref in \`${loc}\`:** the handler reads a missing field.`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Stop — the run stops and hands over; the next run resumes here",
+        "Recommended: none — only the owner knows",
+        "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+      ];
+      write(
+        decision,
+        [
+          "Status: DECIDED",
+          "Question: CHALLENGE",
+          "From: challenge",
+          "",
+          ...item(1, "src/a.ts:10"),
+          "Decision: Accept — fine",
+          "",
+          ...item(2, "src/b.ts:4"),
+          "",
+        ].join("\n"),
+      );
+      write(
+        `${LOG}/status.jsonl`,
+        `${JSON.stringify({ workflow: "build", at: "2026-10-01T00:00:00Z", file: decision, ...row })}\n`,
+      );
+      expect([...acceptedLocations(path.join(cwd, LOG), cwd)]).toEqual([]);
+      write(R1, report({ sev: "HIGH", loc: "src/a.ts:10" }));
+      const r = await merge(...args([R1]));
+      expect(r.json).toMatchObject({ appended: 1, dropped: 0 });
+    },
+  );
+
   it("deferred counts the rows written", async () => {
     write(PLAN, plan(2));
     write(R1, report({ sev: "LOW", loc: "src/c.ts:1" }));
@@ -636,7 +730,7 @@ describe("bkit challenge merge", () => {
       [6, [15, 16, 17]],
       [7, [18]],
     ]);
-    expect(checkPlanText(read(PLAN)).problems).toEqual([]);
+    expect(checkPlanText(read(PLAN), planCaps(cwd)).problems).toEqual([]);
   });
 
   it("challenge merge splits groups at the configured maxPerGroup", async () => {
@@ -673,7 +767,7 @@ describe("bkit challenge merge", () => {
     expect(read(PLAN)).toBe(before);
   });
 
-  it("routes more findings than one round may add to pause and writes nothing", async () => {
+  it("routes more findings than one round may add to pause and writes only the deferral rows", async () => {
     write(PLAN, plan(11));
     // One finding is already a task in the plan: it is not one the pause must choose from.
     write(R2, report({ sev: "HIGH", loc: "src/a.ts:1" }));
@@ -695,12 +789,271 @@ describe("bkit challenge merge", () => {
       route: "pause",
       fixTasks: "",
       appended: 0,
-      deferred: 0,
+      deferred: 1,
       overflow: 13,
       plan: PLAN,
     });
     expect(read(PLAN)).toBe(before);
+    expect(deferrals()).toHaveLength(1);
+    expect(deferrals()[0]).toMatchObject({
+      reason: "low-severity",
+      severity: "LOW",
+      source: "src/c.ts:1",
+    });
+  });
+
+  it("an out-of-goal MEDIUM finding becomes an out-of-goal deferral row, not a task", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10", goal: "out", title: "Odd retry path" }));
+    const before = read(PLAN);
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "none", fixTasks: "", appended: 0, outOfGoal: 1 });
+    expect(read(PLAN)).toBe(before);
+    const rows = deferrals();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "deferral",
+      key: `${FID}-challenge-out-of-goal-src-a-ts-10`,
+      reason: "out-of-goal",
+      severity: "MEDIUM",
+      source: "src/a.ts:10",
+      summary: "Odd retry path",
+      remediation: "the bug at src/a.ts:10 is gone",
+      by: { workflow: "build", step: "build-challenge" },
+    });
+    const description = String(rows[0]!.description);
+    expect(description).toContain("src/a.ts:10");
+    expect(description).toContain("Odd retry path");
+    expect(description).toContain("the bug at src/a.ts:10 is gone");
+    expect(description).toContain("src/a.test.ts");
+  });
+
+  it("a MEDIUM unnamed-attacker finding is deferred and a HIGH one becomes a task", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report(
+        { sev: "MEDIUM", loc: "src/a.ts:10", goal: "unnamed-attacker" },
+        { sev: "HIGH", loc: "src/b.ts:4", goal: "unnamed-attacker" },
+      ),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", fixTasks: "3", appended: 1, outOfGoal: 1 });
+    expect(severities(read(PLAN))).toEqual(["HIGH"]);
+    expect(read(PLAN)).toContain("src/b.ts:4");
+    expect(read(PLAN)).not.toContain("src/a.ts:10");
+    const rows = deferrals();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      reason: "out-of-goal",
+      severity: "MEDIUM",
+      source: "src/a.ts:10",
+    });
+  });
+
+  it("a goal token quoted in backticks in a finding's TEST FIRST text does not refuse the report", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report({
+        sev: "MEDIUM",
+        loc: "src/a.ts:10",
+        goal: "in",
+        tests: [
+          "`src/a.test.ts` `guards the mark` fails when the merge reads `**Goal:** out` from this text",
+        ],
+      }),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ appended: 1 });
+    expect(severities(read(PLAN))).toContain("MEDIUM");
+  });
+
+  it("a goal token in a finding's TASK title does not refuse the report", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report({
+        sev: "MEDIUM",
+        loc: "src/a.ts:10",
+        goal: "in",
+        title: "merge reads **Goal:** out from quoted diff text",
+      }),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ appended: 1 });
+    expect(deferrals().filter((row) => row.reason === "out-of-goal")).toHaveLength(0);
+  });
+
+  it("a goal token in a finding's TASK title does not refuse the report when a blank line follows the start marker", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report({
+        sev: "MEDIUM",
+        loc: "src/a.ts:10",
+        goal: "in",
+        title: "merge reads **Goal:** out from quoted diff text",
+      }).replace("<!-- bkit:task 1 start -->\n", "<!-- bkit:task 1 start -->\n\n"),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ appended: 1 });
+    expect(severities(read(PLAN))).toContain("MEDIUM");
+    expect(deferrals().filter((row) => row.reason === "out-of-goal")).toHaveLength(0);
+  });
+
+  it("a goal token in a finding's TEST FIRST prose does not override the meta line's mark", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report({
+        sev: "MEDIUM",
+        loc: "src/a.ts:10",
+        goal: "in",
+        tests: [
+          "`src/a.test.ts` `guards the mark` fails when **Goal:** out is read from this text",
+        ],
+      }),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ appended: 1 });
+    expect(deferrals().filter((row) => row.reason === "out-of-goal")).toHaveLength(0);
+  });
+
+  it("a re-run with the same reports writes no second out-of-goal row", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10", goal: "out" }));
+    const first = await merge(...args([R1]));
+    expect(first.json).toMatchObject({ outOfGoal: 1 });
+    const second = await merge(...args([R1]));
+    expect(second.code).toBe(0);
+    expect(second.json).toMatchObject({ outOfGoal: 0, appended: 0, route: "none" });
+    const rows = deferrals().filter((row) => row.reason === "out-of-goal");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.key).toBe(`${FID}-challenge-out-of-goal-src-a-ts-10`);
+  });
+
+  it("a report with no Goal marks merges every finding as in goal and prints unmarked", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report(
+        { sev: "HIGH", loc: "src/a.ts:10" },
+        { sev: "MEDIUM", loc: "src/b.ts:4" },
+        { sev: "HIGH", loc: "src/c.ts:7", goal: "in" },
+      ),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      appended: 3,
+      fixTasks: "3,4,5",
+      outOfGoal: 0,
+      unmarked: 2,
+    });
     expect(deferrals()).toEqual([]);
+  });
+
+  it("more in-goal findings than one merge adds write the deferral rows and print the in-goal overflowLocations", async () => {
+    write(PLAN, plan(11));
+    const inGoal = Array.from({ length: 13 }, (_, k) => `src/a.ts:${k + 1}`);
+    write(
+      R1,
+      report(
+        ...inGoal.map((loc) => ({ sev: "HIGH" as const, loc })),
+        { sev: "MEDIUM", loc: "src/b.ts:2", goal: "out" },
+        { sev: "LOW", loc: "src/c.ts:1" },
+      ),
+    );
+    const before = read(PLAN);
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "pause",
+      fixTasks: "",
+      appended: 0,
+      overflow: 13,
+      outOfGoal: 1,
+    });
+    // The locations print as a list or as one comma-joined value; either names only the in-goal findings.
+    const locations = [r.json.overflowLocations]
+      .flat()
+      .flatMap((value: unknown) => String(value).split(","))
+      .sort();
+    expect(locations).toEqual([...inGoal].sort());
+    expect(read(PLAN)).toBe(before);
+    expect(
+      deferrals()
+        .map((row) => [row.reason, row.source])
+        .sort(),
+    ).toEqual([
+      ["low-severity", "src/c.ts:1"],
+      ["out-of-goal", "src/b.ts:2"],
+    ]);
+  });
+
+  it("a round whose findings are all out of goal routes none", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report(
+        { sev: "MEDIUM", loc: "src/a.ts:10", goal: "out" },
+        { sev: "MEDIUM", loc: "src/b.ts:4", goal: "unnamed-attacker" },
+      ),
+    );
+    const before = read(PLAN);
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "none", fixTasks: "", appended: 0, outOfGoal: 2 });
+    expect(read(PLAN)).toBe(before);
+    expect(deferrals().map((row) => row.reason)).toEqual(["out-of-goal", "out-of-goal"]);
+  });
+
+  it("a LOW finding marked out or unnamed-attacker becomes a low-severity row", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      report(
+        { sev: "LOW", loc: "src/c.ts:1", goal: "out" },
+        { sev: "LOW", loc: "src/d.ts:2", goal: "unnamed-attacker" },
+      ),
+    );
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "none", appended: 0, deferred: 2, outOfGoal: 0 });
+    const rows = deferrals();
+    expect(rows.map((row) => [row.reason, row.severity, row.source])).toEqual([
+      ["low-severity", "LOW", "src/c.ts:1"],
+      ["low-severity", "LOW", "src/d.ts:2"],
+    ]);
+    for (const row of rows) expect(String(row.key)).toContain("-challenge-low-");
+  });
+
+  it("an out-of-goal finding at an open task's location reports the task again and writes no deferral row", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10" }));
+    const first = await merge(...args([R1], 1));
+    expect(first.json).toMatchObject({ route: "fix", fixTasks: "3", appended: 1 });
+    // Task 3 stays open; round 2 reports the same location and severity, marked out of goal.
+    write(R2, report({ sev: "MEDIUM", loc: "src/a.ts:10", goal: "out" }));
+    const second = await merge(...args([R2], 2));
+    expect(second.code).toBe(0);
+    expect(second.json).toMatchObject({
+      route: "fix",
+      fixTasks: "3",
+      reopened: "3",
+      appended: 0,
+      outOfGoal: 0,
+    });
+    expect(deferrals()).toEqual([]);
+    expect(parsePlanBlocks(read(PLAN)).tasks.map((t) => t.task)).toEqual([1, 2, 3]);
   });
 
   it("LOW finding becomes a deferral row", async () => {
@@ -772,78 +1125,320 @@ describe("bkit challenge merge", () => {
     expect(deferrals()).toHaveLength(1);
     expect(fs.existsSync(path.join(cwd, "sub", "docs"))).toBe(false);
   });
+
+  it("appends fresh round-2 findings without exit 23 when round-1 challenge group is still open", async () => {
+    write(
+      PLAN,
+      [
+        plan(2),
+        "",
+        "## Derived Test Matrix",
+        "",
+        "<!-- prettier-ignore -->",
+        "| Test description | Type | Target file | Task |",
+        "| --- | --- | --- | --- |",
+        "| case 1 | Unit | `src/s1.test.ts` | 1 |",
+        "| case 2 | Unit | `src/s2.test.ts` | 2 |",
+        "",
+      ].join("\n"),
+    );
+    write(R1, report({ sev: "HIGH", loc: "src/a.ts:10" }));
+    const r1 = await merge(...args([R1], 1));
+    expect(r1.code).toBe(0);
+    expect(r1.json).toMatchObject({ route: "fix", fixTasks: "3", appended: 1, round: 1 });
+
+    // Round-1 challenge group (GROUP 2, TASK 3) remains open when round 2 reports a fresh finding.
+    write(R2, report({ sev: "HIGH", loc: "src/b.ts:20" }));
+    const r2 = await merge(...args([R2], 2));
+    expect(r2.code).toBe(0);
+    expect(r2.json).toMatchObject({ route: "fix", fixTasks: "4", appended: 1, round: 2 });
+    const merged = read(PLAN);
+    expect(merged).toContain("### TASK GROUP 2: Challenge round 1 findings");
+    expect(merged).toContain("### TASK GROUP 3: Challenge round 2 findings");
+    expect(checkPlanText(merged, planCaps(cwd)).problems).toEqual([]);
+    expect(checkPlanText(merged.replaceAll("- [x]", "- [ ]"), planCaps(cwd)).problems).toEqual([]);
+  });
 });
 
-describe("structured challenge findings", () => {
-  const input = [
-    {
-      severity: "HIGH",
-      cls: "architectural",
-      fixable: false,
-      location: "src/a.ts:10",
-      title: "Parser drops the last line",
-      doneWhen: "the parser keeps the last line",
-      tests: ["`src/a.test.ts` `keeps the last line` fails on a dropped final line."],
-    },
-    {
-      severity: "MEDIUM",
-      fixable: true,
-      location: `${"/"}src/b.ts:3`,
-      title: "Retry never backs off",
-      doneWhen: "retries back off",
-      tests: [],
-    },
-  ];
+describe("challenge finding goal mark", () => {
+  const found = (over: Partial<Finding> = {}): Finding => ({
+    severity: "MEDIUM",
+    fixable: true,
+    location: "src/a.ts:10",
+    title: "Null deref",
+    doneWhen: "guarded",
+    tests: [],
+    ...over,
+  });
 
-  it("reuses structured challenge findings without losing semantic inputs", () => {
-    const found = structuredFindings(
-      input.map((f) => ({ ...f, location: f.location.replace(/^\//, `${cwd}/`) })),
-      cwd,
+  it("parseFindings reads each finding's Goal mark", () => {
+    const text = report(
+      { sev: "MEDIUM", loc: "src/a.ts:1", goal: "in" },
+      { sev: "MEDIUM", loc: "src/b.ts:2", goal: "out" },
+      { sev: "HIGH", loc: "src/c.ts:3", goal: "unnamed-attacker" },
+      { sev: "HIGH", loc: "src/d.ts:4" },
     );
-    // Severity, class, fixable, evidence entries and location normalisation all survive.
-    expect(found).toEqual([
-      { ...input[0], location: "src/a.ts:10" },
-      {
-        severity: "MEDIUM",
-        fixable: true,
-        location: "src/b.ts:3",
-        title: input[1]!.title,
-        doneWhen: "retries back off",
-        tests: [],
-      },
+    const parsed = parseFindings(text, R1, cwd);
+    expect(parsed.map((f) => f.goal)).toEqual(["in", "out", "unnamed-attacker", undefined]);
+    expect(parsed[3]).not.toHaveProperty("goal");
+    expect(parsed.map((f) => f.location)).toEqual([
+      "src/a.ts:1",
+      "src/b.ts:2",
+      "src/c.ts:3",
+      "src/d.ts:4",
     ]);
+  });
 
-    // The structured path and the report parser agree on the same findings.
-    const text = `Verdict: FAIL\nFailures: 2\n\n<!-- verdict:end -->\n\n# Build Challenge\n\n${renderFindingsLog(found)}\n`;
-    expect(parseFindings(text, "r.md", cwd)).toEqual(found);
+  it("refuses a finding whose Goal is not in, out or unnamed-attacker", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10", goal: "maybe" }));
+    const before = read(PLAN);
+    const r = await merge(...args([R1]));
+    expect(r.code).toBe(22);
+    expect(r.err).toContain("TASK 1");
+    expect(r.err).toContain("has a **Goal:** other than");
+    expect(read(PLAN)).toBe(before);
+    expect(deferrals()).toEqual([]);
+  });
 
-    // The existing merge keeps the worse severity and ANDs fixability over structured findings.
-    const merged = mergeFindings(
-      [found, [{ ...found[1]!, severity: "HIGH", fixable: false }]],
-      new Set(),
-    );
-    expect(merged.findings.find((f) => f.location === "src/b.ts:3")).toMatchObject({
-      severity: "HIGH",
-      fixable: false,
-    });
+  it("findingGoal builds an unnamed-attacker finding at HIGH and defers it at MEDIUM", () => {
+    expect(findingGoal({ severity: "HIGH", goal: "unnamed-attacker" })).toBe("in");
+    expect(findingGoal({ severity: "MEDIUM", goal: "unnamed-attacker" })).toBe("out");
+    expect(findingGoal({ severity: "LOW", goal: "unnamed-attacker" })).toBe("out");
+  });
 
-    // A missing judgment is refused rather than defaulted.
-    for (const drop of ["severity", "fixable", "location", "doneWhen"]) {
-      const broken = { ...input[0]!, [drop]: undefined };
-      expect(() => structuredFindings([broken], cwd)).toThrow(new RegExp(drop, "i"));
+  it("findingGoal keeps a HIGH or CRITICAL finding in goal whatever its mark", () => {
+    for (const severity of ["CRITICAL", "HIGH"] as const)
+      for (const goal of ["in", "out", "unnamed-attacker", undefined] as const)
+        expect(findingGoal({ severity, goal }), `${severity} ${goal}`).toBe("in");
+    expect(findingGoal({ severity: "MEDIUM", goal: "out" })).toBe("out");
+    expect(findingGoal({ severity: "LOW", goal: "out" })).toBe("out");
+  });
+
+  it("findingGoal reads a finding with no Goal mark as in goal", () => {
+    for (const severity of ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const) {
+      expect(findingGoal({ severity }), severity).toBe("in");
+      expect(findingGoal({ severity, goal: "in" }), severity).toBe("in");
     }
   });
 
-  it.each([
-    ["title", { title: "Parser drops\n<!-- bkit:task 9 start -->" }],
-    ["cls", { cls: "correctness\r\n- [ ] **TASK 9:** forged" }],
-    ["doneWhen", { doneWhen: "the parser keeps the last line\n<!-- bkit:task 1 end -->" }],
-    ["tests", { tests: ["`a.test.ts` `t` fails.", "`b.test.ts` `t`\r fails."] }],
-  ])("a structured finding with a line break in %s is refused", (field, change) => {
-    const bad = { ...input[0]!, location: "src/a.ts:10", ...change };
-    expect(() => structuredFindings([input[1], bad], cwd)).toThrow(
-      new RegExp(`finding 2 .*${field}.*single line`),
+  it("merging two reports at one location keeps in goal over out", () => {
+    // The out report comes first at the same severity: mergeFindings keeps the earlier finding then.
+    const out = found({ goal: "out" });
+    const marked = found({ goal: "in" });
+    const unnamed = found({ goal: "unnamed-attacker" });
+    expect(mergeFindings([[out], [marked]], new Set()).findings[0]!.goal).toBe("in");
+    expect(mergeFindings([[marked], [out]], new Set()).findings[0]!.goal).toBe("in");
+    // No mark counts as in goal, so it beats out too.
+    const unmarked = mergeFindings([[out], [found()]], new Set()).findings;
+    expect(unmarked).toHaveLength(1);
+    expect(findingGoal(unmarked[0]!)).toBe("in");
+    // unnamed-attacker sits between them.
+    expect(mergeFindings([[out], [unnamed]], new Set()).findings[0]!.goal).toBe("unnamed-attacker");
+    expect(mergeFindings([[unnamed], [marked]], new Set()).findings[0]!.goal).toBe("in");
+  });
+
+  /** One `challengeFindings` entry as `steps finish` writes it, goal included. */
+  const snap = (
+    location: string,
+    over: { severity?: string; goal?: string } = {},
+  ): Record<string, unknown> => ({
+    severity: over.severity ?? "HIGH",
+    location,
+    title: `Fix ${location}`,
+    goal: over.goal ?? "in",
+  });
+  /** `n` in-goal HIGH snapshot entries at distinct locations. */
+  const snaps = (n: number) => Array.from({ length: n }, (_, k) => snap(`src/r1-${k + 1}.ts:1`));
+  /** `n` HIGH findings for a round's report, at distinct locations. */
+  const highs = (n: number, prefix = "src/a.ts") =>
+    Array.from({ length: n }, (_, k) => ({ sev: "HIGH" as const, loc: `${prefix}:${k + 1}` }));
+  /** The run's `status.jsonl`: its start row, an owner allowance when asked, then one `build-challenge` `step-done` row per round. */
+  const trendStatus = (
+    rounds: Array<{ round: number; findings?: unknown; artifacts?: string[] }>,
+    allowance = false,
+  ) => {
+    const rows: Record<string, unknown>[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      ...(allowance
+        ? [
+            {
+              type: "allowance-granted",
+              workflow: "build",
+              at: "2026-10-01T00:00:30Z",
+              point: "build.challenge",
+              value: 2,
+            },
+          ]
+        : []),
+      ...rounds.map((r, i) => ({
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: `2026-10-01T01:0${i}:00Z`,
+        attempt: 1,
+        round: r.round,
+        verdict: "CONCERNS",
+        failures: 0,
+        ...(r.artifacts === undefined ? {} : { artifacts: r.artifacts }),
+        ...(r.findings === undefined ? {} : { challengeFindings: r.findings }),
+      })),
+    ];
+    write(`${LOG}/status.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  };
+
+  it("round 2 with as many in-goal findings as round 1 routes pause with trend stuck", async () => {
+    write(PLAN, plan(2));
+    // The LOW and out-of-goal entries are not counted: round 1 held two in-goal findings.
+    trendStatus([
+      {
+        round: 1,
+        findings: [
+          ...snaps(2),
+          snap("src/low.ts:1", { severity: "LOW" }),
+          snap("src/out.ts:1", { severity: "MEDIUM", goal: "out" }),
+        ],
+      },
+    ]);
+    write(R1, report(...highs(2)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "pause", trend: "stuck", inGoalCounts: "2->2" });
+    expect(r.json.fixTasks).not.toBe("");
+  });
+
+  it("round 2 with more in-goal findings than round 1 routes pause with trend worse", async () => {
+    write(PLAN, plan(2));
+    trendStatus([{ round: 1, findings: snaps(1) }]);
+    write(R1, report(...highs(3)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "pause", trend: "worse", inGoalCounts: "1->3" });
+  });
+
+  it("round 2 with fewer in-goal findings than round 1 routes fix with trend closing", async () => {
+    write(PLAN, plan(2));
+    trendStatus([{ round: 1, findings: snaps(3) }]);
+    write(R1, report(...highs(1)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", trend: "closing", inGoalCounts: "3->1" });
+  });
+
+  it("a round re-run by Step 11 counts the latest round-1 row as the baseline", async () => {
+    write(PLAN, plan(2));
+    trendStatus([
+      { round: 1, findings: snaps(1) },
+      { round: 1, findings: snaps(3) },
+    ]);
+    write(R1, report(...highs(1)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", trend: "closing", inGoalCounts: "3->1" });
+  });
+
+  it("no round-1 snapshot prints trend unknown and routes as before", async () => {
+    write(PLAN, plan(2));
+    // The run started, but no build-challenge row recorded a snapshot.
+    trendStatus([]);
+    write(R1, report(...highs(2)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", trend: "unknown" });
+    // A row whose snapshot is not an array reads the same.
+    trendStatus([{ round: 1, findings: null }]);
+    const again = await merge(...args([R1], 2));
+    expect(again.json).toMatchObject({ trend: "unknown" });
+  });
+
+  it("the trend drops accepted locations from both rounds' counts", async () => {
+    write(PLAN, plan(2));
+    trendStatus([{ round: 1, findings: [...snaps(2), snap("src/acc.ts:5")] }]);
+    write(
+      `${LOG}/build-decision-1-1.md`,
+      [
+        "Status: DECIDED",
+        "Question: CHALLENGE",
+        "",
+        "**Q1 — Wrong target in `src/acc.ts:5`:** known limit.",
+        "Decision: Accept — yes",
+        "",
+      ].join("\n"),
     );
+    // Round 2 reports the accepted location again plus two others: counting the accepted entry
+    // in round 1 would read 3->2 (closing); dropped from both it reads 2->2.
+    write(R1, report(...highs(2), { sev: "HIGH", loc: "src/acc.ts:5" }));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      dropped: 1,
+      route: "pause",
+      trend: "stuck",
+      inGoalCounts: "2->2",
+    });
+  });
+
+  it("round 1 prints trend first-round and never pauses on it", async () => {
+    write(PLAN, plan(2));
+    write(R1, report(...highs(3)));
+    const r = await merge(...args([R1], 1));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", trend: "first-round" });
+  });
+
+  it("round 3 compares its in-goal count with the first recorded round", async () => {
+    write(PLAN, plan(2));
+    trendStatus(
+      [
+        { round: 1, findings: snaps(3) },
+        { round: 2, findings: snaps(1) },
+      ],
+      true,
+    );
+    write(R1, report(...highs(2)));
+    const r = await merge(...args([R1], 3));
+    expect(r.code).toBe(0);
+    // Against round 2 (1->2) this would read worse; against round 1 it is 3->2.
+    expect(r.json).toMatchObject({ route: "fix", trend: "closing", inGoalCounts: "3->2" });
+  });
+
+  it("re-running the round-2 merge on the same reports prints the same route and trend", async () => {
+    write(PLAN, plan(2));
+    trendStatus([{ round: 1, findings: snaps(2) }]);
+    write(R1, report(...highs(2)));
+    const first = await merge(...args([R1], 2));
+    expect(first.json).toMatchObject({ route: "pause", trend: "stuck", inGoalCounts: "2->2" });
+    const second = await merge(...args([R1], 2));
+    expect(second.code).toBe(0);
+    expect(second.json).toMatchObject({ route: "pause", trend: "stuck", inGoalCounts: "2->2" });
+    expect(second.json.appended).toBe(0);
+  });
+
+  it("round 2 with a reviewer round 1 did not run reads trend unknown", async () => {
+    write(PLAN, plan(2));
+    // Round 1 ran only the security reviewer; round 2 runs both, so the counts are not comparable.
+    trendStatus([{ round: 1, findings: snaps(1), artifacts: [R2] }]);
+    write(R1, report({ sev: "HIGH", loc: "src/x.ts:1" }));
+    write(R2, report({ sev: "HIGH", loc: "src/y.ts:1" }));
+    const r = await merge(...args([R1, R2], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ route: "fix", trend: "unknown" });
+    expect(r.json.route).not.toBe("pause");
+  });
+
+  it("a round-2 overflow merge prints trend and inGoalCounts", async () => {
+    write(PLAN, plan(11));
+    trendStatus([{ round: 1, findings: snaps(15) }]);
+    write(R1, report(...highs(13)));
+    const r = await merge(...args([R1], 2));
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "pause",
+      overflow: 13,
+      appended: 0,
+      trend: "closing",
+      inGoalCounts: "15->13",
+    });
   });
 });
 

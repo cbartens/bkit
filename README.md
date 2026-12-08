@@ -19,13 +19,13 @@
 
 **Short README** · [Explore bkit in detail →](DETAILS.md)
 
-[What's included](DETAILS.md#whats-inside) · [How it works](DETAILS.md#how-it-works) · [Models](DETAILS.md#models) · [Reviews and checks](DETAILS.md#why-its-different) · [Agents and CI](DETAILS.md#agents-and-ci) · [Engine](DETAILS.md#engine) · [Project knowledge](DETAILS.md#knowledge) · [Audits](DETAILS.md#audits) · [Templates and code map](DETAILS.md#templates) · [Other capabilities](DETAILS.md#what-else-you-get) · [Token costs](DETAILS.md#token-costs) · [Measurements](DETAILS.md#measurements) · [FAQ](DETAILS.md#faq) · [Documentation](DETAILS.md#documentation) · [Quick start](DETAILS.md#quick-start) · [Credits](DETAILS.md#credits) · [Licence](DETAILS.md#license)
+[What's included](DETAILS.md#whats-inside) · [How it works](DETAILS.md#how-it-works) · [Models](DETAILS.md#models) · [Why it's different](DETAILS.md#why-its-different) · [Agents and CI](DETAILS.md#agents-and-ci) · [Engine](DETAILS.md#engine) · [Project knowledge](DETAILS.md#knowledge) · [Audits](DETAILS.md#audits) · [Templates and code map](DETAILS.md#templates) · [Other capabilities](DETAILS.md#what-else-you-get) · [You stay in control](DETAILS.md#you-stay-in-control) · [Token costs](DETAILS.md#token-costs) · [Measurements](DETAILS.md#measurements) · [FAQ](DETAILS.md#faq) · [Documentation](DETAILS.md#documentation) · [Quick start](DETAILS.md#quick-start) · [Credits](DETAILS.md#credits) · [License](DETAILS.md#license)
 
 ---
 
 **A repeatable process for shipping software with AI coding agents.**
 
-Describe a feature in an issue. bkit brings agents together to design, plan, build, review and ship it—with your approval at key stages. Independent reviewers challenge the work, automated checks verify completion, and project files carry decisions and lessons into the next feature.
+A workflow harness for AI coding agents that follows a senior engineering team's process: agents design, plan, build, debug and ship your features. Battle-tested over 2,000 commits.
 
 Works with **Claude, Codex, Antigravity, Cursor and OpenCode**. Uses **GitHub, Linear or Jira** for issues, with code and pull requests on **GitHub**. Free and open source.
 

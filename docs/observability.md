@@ -8,6 +8,75 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - NEVER log PII. Scrub sensitive fields at the source.
 > - Observability never blocks business logic.
+>
+> **Not here:** See `docs/noise.md` for signal downgrades and `.agents/context.md` for the configured sources of failure evidence.
+>
+> **Update when:** A signal, destination, correlation key or alert changes.
+
+## Signal pipeline
+
+```mermaid
+flowchart LR
+    CLI["bkit CLI"] --> Terminal["Terminal or agent"]
+    CLI --> Status["Feature status log"]
+    CLI --> Ledgers["Stats and friction ledgers"]
+    CLI --> Tracker["Configured issue tracker"]
+    Status --> Summary["Workflow summary"]
+    Ledgers --> Report["Project stats or private harvest report"]
+    CI["GitHub Actions"] --> Logs["Job log, summary and test artifacts"]
+    Logs --> Debug["Debug evidence files"]
+    Tracker --> Owner["Owner or reviewer"]
+    Terminal --> Owner
+    Summary --> Owner
+    Report --> Owner
+    Debug --> Owner
+    Logs --> Owner
+```
+
+## Signals
+
+<!-- prettier-ignore -->
+| Signal | Producer | Where to read it |
+| --- | --- | --- |
+| Command result and exit code | CLI dispatcher | Standard output carries the result. Standard error carries diagnostics. |
+| Workflow steps, engine calls, corrections and CI handoff | Workflow commands | The feature's `status.jsonl` and close summary. |
+| Compliance, counters, outcomes and completeness | Grader and workflow close | `.bkit/stats.jsonl` and the project stats report. |
+| Tool failures and tracker reporting failures | Command journal and tracker adapter | `.bkit/friction.jsonl` and the bounded diagnostics described below. |
+| Guard retries | `bkit guard retries` over the guard hooks' retry log | `.bkit/friction.jsonl` rows keyed `guard-retry-{rule}`, `recurrenceCount` = retries counted. The commands stay in the private outbox. |
+| Status-hole sweep | Completeness check | The CI step log contains the sweep summary. |
+| Cloud router verdict | Cloud workflow's context job | Actions annotation and job summary. |
+| Promotion lag | CI scope check on a push to dev | Actions warning and summary naming the stale files. |
+| Trivy finding | `.github/workflows/bkit-trivy.yml` | Filesystem scan job log. |
+| Dependency advisory | Dependency audit in the static lane | CI job log and the repository's dated acceptance file. |
+| Test result | Test runner and CI capstone | JUnit reports and job conclusions. See `docs/testing.md`. |
+
+## Correlation
+
+Helper observations correlate the exact gate name, checkout, invocation, process start and queue ticket. The private snapshot records charged elapsed time, continuously verified waiting time and remaining budget. A final report ends monitoring. Uncertain observations continue charging time.
+
+Failed-file diagnostics (`bkit tests base --diagnose`) separate authoritative formal gate outcomes from later rerun observations. Candidate selection collects every formal `test-run` row matching the status journal, workflow, active-run boundary and normalized `--log`; competing candidates return `verdict: "unknown"`, `formalFailures: null` and empty `originalCases` and `files` without running a test file or choosing the newest row. An unambiguous local row correlates through `localEvidence` (`id`, `manifest`, `sha256`) to `<git common dir>/bkit-outbox/gate-evidence/{id}/manifest.json`, which binds the row fields, `tested` snapshot, sealed raw log and complete JUnit inventory captured from invocation-private execution paths before compatibility views were published. Capture failures emit bounded `[bkit-tests]` stderr lines while preserving the formal verdict and count. Missing, truncated or legacy captures preserve the selected `formalFailures` denominator and report `evidenceStatus: "unverified"` and `verdict: "unknown"`. Source verification compares the checkout against `tested`, exempting newly created regular command outputs (`--log`, inventoried reports, `--artifact` including paths under `docs/plans/`, clamp log) and recorded prior diagnostic `--out` receipts (`bkit-outbox/gate-diagnostics/{id}/receipts/*.json`) whose recorded `bytes` match, and re-verifies source and capture after file runs. Each executed comparison writes `gate-diagnostics/{id}/runs/diag-*/` with the command, per-file logs, parsed cases, exit codes and wrapper lock outcomes. Its `cause` remains `unknown`; assertion text containing timeout wording supplies no terminal-process or machine-load evidence, and diagnostic `PASS` never clears the formal `FAIL`.
+
+A feature ID selects the log directory in `docs/plans/`. Within that directory, workflow and run number distinguish attempts. The CI evidence receipt records the GitHub repository, run ID, run attempt and head commit. Match all four before attributing a CI failure to a local run.
+
+## Error tracking
+
+bkit has no hosted error collector. The command reports its failure to the caller. A workflow keeps evidence in its feature log and can record a confirmed bug in `docs/failures.jsonl`. GitHub Actions keeps the failing job's output.
+
+## Alerts
+
+<!-- prettier-ignore -->
+| Signal | Trigger | Who sees it |
+| --- | --- | --- |
+| Status-hole sweep | The expected sweep summary is missing. Reported holes themselves are advisory. | CI reviewer. |
+| Cloud router verdict | The issue or configuration is unreadable. | Maintainer in the Actions summary. |
+| Promotion lag | A dev push differs from the default branch on workflow or Renovate files used from the default branch. | Maintainer in the Actions summary. |
+| Trivy finding | At least one unsuppressed HIGH or CRITICAL finding. | Maintainer on the failed scan. |
+| Dependency advisory | A HIGH or CRITICAL finding has no current acceptance, the registry entry is invalid, expired or stale, or the audit cannot produce a usable report. | Maintainer on the static lane. |
+| Test result | A required lane fails or a planned test tier has no qualifying evidence. | PR author and reviewer at the required check. |
+
+## Where to look
+
+Start at the failing command's stderr locally or the failed job in Actions. For a workflow, match the head commit and run to its status log, then open the step artifact or CI evidence receipt. For trends across runs, read the project stats report. The harvest section describes the additional private maintainer data.
 
 ## Context Fetch
 
@@ -17,7 +86,7 @@ The workflow commits every captured payload inside an untrusted fence (`===== BE
 
 ## Scope
 
-No server-side telemetry pipeline, log drains, or tracing. Observability limited to CLI stdout / stderr — `bkit install` / `bkit check` in consumer environments, and the `bkit <noun> <verb>` workflow commands during agent runs.
+bkit runs in a checkout or a CI job. Its durable signals are files, tracker updates and CI records. It operates no server-side log drain or distributed tracing service.
 
 ## Tracker reporting diagnostics
 
@@ -29,18 +98,11 @@ Write friction in the active worktree's ledger. A failed friction write emits on
 
 ## Bookkeeping effects and receipts
 
-A `bkit` command that fails before any write prints a structured error with `effects: none`, `correctable` and, for ledger appends, a `scope`; an uncertain write prints `effects: uncertain`. An append success prints a `receipt` (`operation`, `replayed`, per-row `key` and `ts`); a corrected retry adds `correction` (`scope`, `used`, `limit`, `verified`). Status rows `correction-rejected`, `correction-candidate`, `correction-succeeded` and `ci-handoff` record the recovery path in the run's status log; a runless (standalone) invocation keeps its correction events in `<outbox>/invocation-context/<id>.corrections.jsonl` next to the receipt, and its two-retry budget is per invocation. None of them stores a secret, a row body or a token. A ledger operation's intent (the prepared row bytes) and receipt live in `<git common dir>/bkit-outbox/ledger-operations/<root hash>.jsonl` (0600 file, 0700 directories), never in a committed or unioned path, so no row body reaches committed content through the operation store.
+A `bkit` command that fails before any write prints a structured error with `effects: none`, `correctable` and, for ledger appends, a `scope`; an uncertain write prints `effects: uncertain`. An append success prints a `receipt` (`operation`, `replayed`, per-row `key` and `ts`); a corrected retry adds `correction` (`scope`, `used`, `limit`, `verified`). Status rows `correction-rejected`, `correction-candidate`, `correction-succeeded` and `ci-handoff` record the recovery path in the run's status log; a runless (standalone) invocation keeps its correction events in `<outbox>/invocation-context/<id>.corrections.jsonl` next to the receipt (the `invocation-context/` folder is `0700`, the `<id>.corrections.jsonl` file `0600` whether created or found), and its two-retry budget is per invocation. None of them stores a secret, a row body or a token. A ledger operation's intent (the prepared row bytes) and receipt live in `<git common dir>/bkit-outbox/ledger-operations/<root hash>.jsonl` (0600 file, 0700 directories), never in a committed or unioned path, so no row body reaches committed content through the operation store.
 
 ## Log Format
 
-All bkit CLI output uses bracketed context prefixes:
-
-```
-console.error("[bkit-install] {Message}", {payload})
-console.error("[bkit-modules] {Message}", {payload})
-console.error("[bkit-comply] {Message}", {payload})
-console.error("[bkit-telemetry] {Message}", {payload})
-```
+`.bkit/core/engine/shared/log-prefix.ts` supplies the install-side prefix. The noun/verb dispatcher in `.bkit/core/engine/commands/lib.ts` uses `logTag(noun)` and separate stdout and stderr writers. A diagnostic identifies the subsystem and the event. Keep credentials, personal identifiers and raw provider payloads out of diagnostics. Private harvest inputs and tracker attribution have separate handling in `docs/security.md` § PII.
 
 `[{Context}]` brackets are load-bearing, because consumer CI log-drain / grep alerting depends on this pattern. NEVER drop the brackets.
 
@@ -161,7 +223,7 @@ With `--fresh-base`, ancestry is checked before the override or bookkeeping carr
 
 `bkit prs merge --ship-retry` distinguishes a moved head (exit 9, return to validation) from a new conflict (exit 10, return to integration). Other merge refusals remain terminal (exit 7). A successful head-pinned merge still has a residual race with a later base update because the merge API does not pin the base SHA.
 
-Cleanup reports preservation explicitly. `local {branch} changed after its cleanup proof — preserved` means the expected-tip delete refused; `carries work origin/dev does not — preserved` means landed-work evidence failed. `cleanup evidence unavailable — preserved` names an unreadable local or remote ref. `remote origin/{branch} not deleted — preserved` means origin refused the lease-guarded delete at the proved landed tip. Cleanup proves the index and working tree separately before removing either, and these diagnostics are independent of GitHub's repository-level automatic branch deletion setting.
+Cleanup reports preservation explicitly. `local {branch} changed after its cleanup proof — preserved` means the expected-tip delete refused; `carries work origin/dev does not — preserved` means landed-work evidence failed: no `origin/dev` commit since the merge base holds the branch's version of a named file, so a later `dev` commit on the same file does not make a landed branch unlanded. `cleanup evidence unavailable — preserved` names an unreadable local or remote ref. `remote origin/{branch} not deleted — preserved` means origin refused the lease-guarded delete at the proved landed tip. Cleanup proves the index and working tree separately before removing either, and these diagnostics are independent of GitHub's repository-level automatic branch deletion setting.
 
 The same prefix carries the CI waits (`bkit runs wait`: one `attempt N: …` line per poll) and the CI-Dispatch Gate (`bkit runs dispatch`: `re-trigger commit or push failed — no verdict; route to the Failure Path`, `landed commit … inherited a CI-suppression token in its body`).
 
@@ -204,17 +266,17 @@ Post-install findings via `formatChecklist(ctx.advisories)` (`.bkit/core/engine/
 
 - Blockers (Phase 1) → `stderr`, exit 1 before writes.
 - Advisories (Phase 1 + Phase 3) → numbered checklist after install.
-- `bkit check` (dry-run) → Phase 1 + Phase 3 advisories (read-only); exit 1 on Tier-1 / Tier-2 drift. No writes.
+- `bkit check` reports Phase 1 and Phase 3 findings. It leaves installed files alone, writes the checklist to `.bkit/advisories.md` and exits 1 on Tier-1 or Tier-2 drift.
 
 ## Project documentation advisories
 
-`detectProjectDocs` (`checks/after/tools.ts`) runs in Phase 3 and returns advisories only; none blocks install, upgrade, check or doctor. A document an indexed row covers at another path (same basename, or a Scope cell `Equivalent to docs/{topic}.md`) counts for its topic. `docs/components.md` is checked beside the ten topics, at that path only, for the `project-docs-missing` and `project-docs-unpopulated` findings. The detector never reads a symbolic link or a path outside the repository.
+`detectProjectDocs` (`checks/after/tools.ts`) runs in Phase 3 and returns advisories only; none blocks install, upgrade, check or doctor. A document an indexed row covers at another path (same basename, or a Scope cell `Equivalent to docs/{topic}.md`) counts for its topic. `docs/areas.md` is checked beside the ten topics, at that path only, for the `project-docs-missing` and `project-docs-unpopulated` findings. The detector never reads a symbolic link or a path outside the repository.
 
 <!-- prettier-ignore -->
 | Finding id | Raised when |
 | --- | --- |
 | `project-docs-index-missing` | `.agents/docs.md` is absent |
-| `project-docs-missing` | A recommended topic has no document and no indexed equivalent, or `docs/components.md` is absent |
+| `project-docs-missing` | A recommended topic has no document and no indexed equivalent, or `docs/areas.md` is absent |
 | `project-docs-unpopulated` | A covering document is empty, still a current or legacy starter, still opens with the starter's introduction (`> Starter document.`), or is only headings |
 | `project-docs-unindexed` | A populated candidate exists but the index does not list it, or lists another document for the same topic |
 | `project-docs-cleanup` | A project document keeps a bkit ownership wrapper (`bkit:start` / `bkit:end` lines or the `bkit:managed` notice) that could not be removed safely |
@@ -266,13 +328,14 @@ Every phase workflow header (`bkit-{design,plan,build,debug,ship}.md`) carries a
 pnpm harvest --dry-run   # what the scan would append; skips the ledger step, writes nothing
 pnpm harvest             # ledgers, scan, run check, harvest/stats.md
 pnpm harvest report      # rewrite harvest/stats.md only
+pnpm harvest --rescan    # after a change to how the scan counts: re-read every chat still on disk
 ```
 
 <!-- prettier-ignore -->
 | `platform` | Reads (read-only) | Gaps |
 | --- | --- | --- |
 | `claude-code` | `~/.claude/projects/` | deleted after `cleanupPeriodDays` (30 by default): run more often |
-| `codex` | `$CODEX_HOME/sessions/`, `archived_sessions/` (`~/.codex`) | — |
+| `codex` | `$CODEX_HOME/sessions/`, `archived_sessions/` (`~/.codex`): `rollout-*.jsonl` and zstd-compressed `rollout-*.jsonl.zst` | — |
 | `opencode` | `~/.local/share/opencode/opencode.db` | a fork counts only its messages after the fork |
 | `cursor` | `globalStorage/state.vscdb`, `~/.cursor/chats/*/*/store.db`, `~/.cursor/projects/*/agent-transcripts/` | no token counts (`tokensRecorded: false`); archived chats → transcript only: no model, tool results or times |
 | `antigravity` | `~/.gemini/antigravity{,-ide,-cli}/conversations/*.db` | older encrypted `*.pb` chats not read |
@@ -282,8 +345,22 @@ pnpm harvest report      # rewrite harvest/stats.md only
 - Fingerprints: `repo` / issues = `fp:` + 12 hex of sha256(`owner/repo` / `owner/repo#N`). No paths, branch names or prompt text; `harvest/stats.md` reverses them from local repos.
 - Links (report only): exact = `run.parentShas` matched to `run.parentSha` of `outcome` / `counter` / `compliance` rows (printed by `bkit workflows close`); outcome rows count once, the newest per (repo, `by.workflow`, `run.parentSha`); time = same repo and workflow, `ts` inside the chat; issue = shared issue fingerprint.
 - bkit version: the repo's `.bkit/version` history at chat start → an expanded command's managed marker → a link.
+- A chat that started a workflow → `bkit.via` holds `command`, `bkit.workflows` the workflow. A start is any of these, anywhere in a prompt:
+
+  <!-- prettier-ignore -->
+  | Host | Start | Example |
+  | --- | --- | --- |
+  | Claude Code | slash command block | `<command-name>/bkit-build</command-name>` with optional `<command-args>` |
+  | Claude Code | `Skill` tool call | skill `bkit-build` or `bkit:bkit-build`, args `#1043 publish=false` |
+  | Codex | skill link | `[$bkit-build](…/SKILL.md) #1301` |
+  | Any | typed command after a space or `(`, followed by a reference or ending its line | `/bkit-debug #826 — fix it`, `$bkit-plan 650`, `/bkit-debug <PR URL>` |
+  - The issue is the first of: a leading `#N` or `N`, a later `#N`, an issue URL, a `type/N-slug` branch. A PR or CI run link names none: the start counts, with no issue.
+  - Not a start: a name inside backticks, a path (`commands/bkit-ship.md`), prose ("the /bkit-ship workflow"), an agent name (`bkit-build-plan-tasks`).
+
+- `--rescan` reads every chat again and appends a row only when it comes out different. A chat the host has already deleted keeps its last row.
 - Workflow named only in the host's summary → `issue.source: "summary"`: issue kept, not a workflow run.
-- Tokens by type, never dollars: `input` (fresh), `cacheWrite`, `cacheRead`; `read` = sum. `usage` per model, main chat and total; per agent type under `agents.byAgent`. Claude logs subagent `output` ~12x low → `outputEst` (chars / 4). Per agent: peak context and context at the 10th call per instance, compactions, tool mix (`read`, `edit`, `grep`, `shellRead`, `shellList`, `tests`, `serena`), plan-file reads (whole file vs a line range). Fields say `context`; `schema: 2` rows' `ctx` / `ctxPeak` are renamed on read.
+- Codex's guardian (the reviewer that checks the agent's actions) runs as subagents named `codex-guardian`: their tokens count, but the workflow-or-workbench split leaves them out.
+- Tokens by type, never dollars: `input` (fresh), `cacheWrite`, `cacheRead`; `read` = sum. `usage` per model, main chat and total; per agent type under `agents.byAgent`. Claude logs subagent `output` ~12x low → `outputEst` (chars / 4). Per agent: peak context and context at the 10th call per instance, compactions and post-compaction `.agents/rules.md` re-reads (`compactionRulesRereads`, at most one read per compaction before the next compaction, summed into `usage.total.compactionRulesRereads`), tool mix (`read`, `edit`, `grep`, `shellRead`, `shellList`, `tests`, `serena`), plan-file reads (whole file vs a line range). `bkit stats` also aggregates `compactions` and `compactionRulesRereads` when recorded on `outcome` rows. Fields say `context`; `schema: 2` rows' `ctx` / `ctxPeak` are renamed on read.
 - Per run: a chat's tokens split by run (`usage.byRun`, main chat vs subagents). A chat belongs to a run when the run's `session` status rows name it, or same repo, issue and overlapping time; each model call goes to the run whose first-to-last status row window holds it. The run row sums them (`usage`); `null` when a chat lacks call times (Antigravity, Cursor).
 - Row shape: `.bkit/jsonl.md` § Generic Fields, § Shared Blocks, § Per-Kind Fields — every total computed from its parts at write and checked; a row that fails is not written (`[bkit-telemetry] … not written: <reason>` on stderr).
 - `run` rows: one per run in `docs/plans/<YYYYMM>/logs/<FID>/status.jsonl`, main checkout and `.worktrees/*` (largest copy wins); new row when the log grows, its counted chats change or it settles. Fields → `.bkit/jsonl.md` § Per-Kind Fields.
@@ -298,3 +375,7 @@ pnpm harvest report      # rewrite harvest/stats.md only
 - Host databases: opened `immutable` or via the host's WAL; WAL without `-shm` → temp copy; nothing written beside them. Node 22.5+ (`node:sqlite`), else those hosts read empty.
 - Growth: ~2 KB a `chat` row; ~450 chats + ~30 runs a month, plus a row per scan for each changing open row and one on settling → `MAX_ROWS_BEFORE_ROLLUP` (5000) in 6 to 9 months.
 - Tests: `pnpm test:harvest` (script), vitest `scripts/harvest/*.test.ts` (ledger step).
+
+## Open questions
+
+None recorded.

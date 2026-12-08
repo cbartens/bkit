@@ -19,17 +19,22 @@ import { readBkitVersion } from "../../install/version-file.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import {
   APPEND_LEDGERS,
+  COMPOSITE_KEY_KINDS,
   SCHEMA,
   UNJUSTIFIED_REASON,
   gitEnv,
+  normalize,
   parse,
   queryLedger,
+  resolvedRowKey,
   mintTs,
   resolveRepoSlug,
+  defaultStatus,
   validate,
   withLineage,
   writerProblem,
   type AppendLedger,
+  type TelemetryEvent,
 } from "../../ledgers/telemetry.js";
 import { COMPACT_LEDGERS, compactLedgers, type CompactLedger } from "../../ledgers/compact.js";
 import {
@@ -39,6 +44,7 @@ import {
   appendHeld,
   appendLine,
   correctionScope,
+  ledgerEffect,
   ledgerIntent,
   ledgerOperation,
   ledgerOperationsFile,
@@ -68,11 +74,20 @@ import {
   type RunContext,
 } from "../lib.js";
 import { CORRECTION_LIMIT, spendCorrection, type CorrectionSpend } from "./counters.js";
+import {
+  auditLedgerRows,
+  auditTotals,
+  checkPriorKeys,
+  ledgerKeys,
+  parseAuditReport,
+} from "./audit-report.js";
+import { FID_PATTERNS } from "./fids.js";
 import { readStatusRows, str } from "./status.js";
 import {
   NO_MARKERS_REASON,
   outOfScope,
   parsePlanBlocks,
+  rawSpans,
   reuseInventory,
   type OutOfScopeRow,
 } from "./plan-blocks.js";
@@ -85,6 +100,8 @@ export const EXIT_STAGE = 4;
 export const EXIT_COMMIT = 5;
 /** The bookkeeping pathspec matched nothing; refusing to reach `git commit`. */
 export const EXIT_EMPTY = 6;
+/** findings: the audit report's Findings table is missing or malformed. */
+export const EXIT_BAD_REPORT = 6;
 /** only-bookkeeping: a non-bookkeeping path changed, or from is not an ancestor of to. */
 export const EXIT_NOT_BOOKKEEPING = 7;
 /** append: a row was refused (supplied `ts`, wrong kind, invalid, unlisted writer). */
@@ -184,7 +201,8 @@ export function gitRaw(
   return { status, stdout: res.stdout ?? "", stderr: (res.stderr ?? "").trim() };
 }
 
-const nulList = (out: string) => out.split("\0").filter((p) => p !== "");
+/** The entries of a NUL-delimited (`-z`) git listing. */
+export const nulList = (out: string) => out.split("\0").filter((p) => p !== "");
 
 function requireRepo(root: string): void {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
@@ -218,6 +236,33 @@ const required = (ctx: RunContext, name: string): string => {
   return v;
 };
 
+/**
+ * The shape check every bookkeeping path is built from: a six-digit month and a lowercase slug
+ * FID, so neither can widen a pathspec or climb out of the log folder. `commitBookkeeping` and
+ * `checkOnlyBookkeeping` run it themselves, so every caller is covered; `month` = `*` is the
+ * one exemption, explicitly enabled by `ci bookkeeping-push`. `FID_PATTERNS` is read at call time only, because `fids.ts`
+ * imports this module through `locks.ts`.
+ */
+export const checkMonthFid = (month: string, fid: string, anyMonth = false): void => {
+  if (!(anyMonth && month === "*") && !/^[0-9]{6}$/.test(month)) {
+    throw new CommandError(EXIT.USAGE, `--month must be six digits (YYYYMM), got '${month}'`);
+  }
+  if (!FID_PATTERNS.none.test(fid)) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--fid must be a lowercase slug (letters, digits, hyphens), got '${fid}'`,
+    );
+  }
+};
+
+/** `--month` and `--fid` after `checkMonthFid`. */
+export const monthAndFid = (ctx: RunContext): { month: string; fid: string } => {
+  const month = required(ctx, "month");
+  const fid = required(ctx, "fid");
+  checkMonthFid(month, fid);
+  return { month, fid };
+};
+
 const rootOf = (ctx: RunContext) => path.resolve(ctx.cwd, str(ctx.flags.root) ?? ".");
 
 const ROOT_FLAG: FlagSpec = {
@@ -229,9 +274,14 @@ const MONTH_FLAG: FlagSpec = {
   name: "month",
   type: "string",
   required: true,
-  help: "YYYYMM bucket of the feature's logs",
+  help: "YYYYMM bucket of the feature's logs (six digits)",
 };
-const FID_FLAG: FlagSpec = { name: "fid", type: "string", required: true, help: "feature id" };
+const FID_FLAG: FlagSpec = {
+  name: "fid",
+  type: "string",
+  required: true,
+  help: "feature id (lowercase slug)",
+};
 
 /** Tracked files with uncommitted changes (`git status --porcelain` minus untracked). */
 function dirtyTracked(root: string): string[] {
@@ -864,7 +914,7 @@ export const ledgersCommand: CommandSpec = {
         {
           name: "path",
           type: "string",
-          help: "commit this one path alone, relative to --root (commit modes only; no --scope)",
+          help: "commit this one literal file, relative to --root (commit modes only; no --scope; directories refused)",
         },
         {
           name: "squash-of",
@@ -1001,10 +1051,19 @@ export const ledgersCommand: CommandSpec = {
           name: "ledger",
           type: "string",
           required: true,
-          help: Object.keys(APPEND_LEDGERS).join(" | "),
+          help: [...Object.keys(APPEND_LEDGERS), "issues"].join(" | "),
         },
-        { name: "key", type: "string", help: "only the winner with this key" },
+        {
+          name: "key",
+          type: "string",
+          help: "only the winner with this key (or composite identity on stats rows)",
+        },
         { name: "status", type: "string", help: "only winners whose status is this (e.g. ACTIVE)" },
+        {
+          name: "brief",
+          type: "boolean",
+          help: "print each row as its key, status and summary only, on any ledger; a row with no summary lists the start of its description or a synthesized stats summary; read one whole row with --key",
+        },
         {
           name: "limit",
           type: "string",
@@ -1019,7 +1078,7 @@ export const ledgersCommand: CommandSpec = {
       output: {
         ledger: "the ledger read",
         file: "its path, relative to --root",
-        rows: "this page of fold winners, oldest ts first (equal ts by identity)",
+        rows: "this page of fold winners, oldest ts first (equal ts by identity); with --brief each row holds only the key, status and summary it carries, the summary being the first 200 characters of the description where the row has none",
         nextCursor: "pass as --cursor for the next page, or null on the last page",
         snapshot: "digest of the bytes read; every page of one scan shares it",
         total: "winners that pass the filter, across all pages",
@@ -1075,6 +1134,35 @@ export const ledgersCommand: CommandSpec = {
       },
       run: (ctx) => check(ctx),
     },
+    findings: {
+      summary:
+        "Print an audit report's finding IDs, severity totals and `failure` ledger rows, read from its Findings table.",
+      use: "workflow",
+      flags: [
+        { name: "report", type: "string", required: true, help: "the audit report file" },
+        {
+          name: "slug",
+          type: "string",
+          help: "the audit template slug (default: the report's file name without a timestamp)",
+        },
+        {
+          name: "root",
+          type: "string",
+          help: "checkout whose failures ledger to read (default: cwd)",
+        },
+      ],
+      output: {
+        ids: "the report's finding IDs, in table order",
+        totals: "findings per severity: CRITICAL, HIGH, MEDIUM, LOW",
+        ledgerRows:
+          "one failure ledger payload per finding, ready for `bkit ledgers append`; a finding keeps its prior key, else gets a unique `audit-<slug>-` key; a finding on another writer's row keeps that row's fields, with the audit's note in `description` and the more severe `severity`",
+      },
+      exitCodes: {
+        [EXIT_BAD_REPORT]:
+          "the report's Findings table is missing or malformed: a row with no ID, an empty or unknown Severity, an empty Title, an empty Key or a Key that names no open row of the failures ledger",
+      },
+      run: (ctx) => findings(ctx),
+    },
     compact: {
       summary:
         "Rewrite keyed ledgers to their fold winners, stamping each winner's firstTs + updates.",
@@ -1111,7 +1199,7 @@ export interface BookkeepingCommit {
   stageTrackedUpdates?: boolean;
   squashOf?: string;
   onlyIfDirtyTracked?: boolean;
-  /** Commit this one path alone (commit modes only). */
+  /** Commit this one literal file (commit modes only). */
   path?: string;
 }
 
@@ -1123,14 +1211,78 @@ export interface BookkeepingResult {
   tracked: string[];
 }
 
-/** Commit one named path alone: `git add` it, then `git commit -- <path>`. */
+/** Commit one literal file, preserving every other index entry. */
 function commitOnePath(o: BookkeepingCommit, log: (m: string) => void): BookkeepingResult {
   const { root, mode, message } = o;
   const rel = o.path!;
   const abs = path.resolve(root, rel);
   const inside = path.relative(root, abs);
-  if (inside === "" || inside.startsWith("..") || path.isAbsolute(inside)) {
+  if (
+    inside === "" ||
+    inside === ".." ||
+    inside.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(inside)
+  ) {
     throw new CommandError(EXIT_EMPTY, `--path is outside the checkout: ${rel}`);
+  }
+  const tracked = gitRaw(root, ["--literal-pathspecs", "ls-files", "-z", "--", inside]);
+  const hasHead = gitRaw(root, ["rev-parse", "-q", "--verify", "HEAD"]).status === 0;
+  const headEntry = hasHead
+    ? gitRaw(root, ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", inside])
+    : undefined;
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err && typeof err.code === "string"
+        ? err.code
+        : undefined;
+    if (code !== "ENOENT") {
+      throw new CommandError(
+        EXIT_STAGE,
+        `--path cannot be inspected${code ? ` (${code})` : ""}: ${inside}`,
+      );
+    }
+  }
+  const posixInside = path.sep === "/" ? inside : inside.split(path.sep).join("/");
+  if (
+    tracked.status !== 0 ||
+    tracked.stdout.split("\0").some((name) => name !== "" && name !== posixInside) ||
+    (headEntry !== undefined &&
+      (headEntry.status !== 0 || headEntry.stdout.startsWith("040000 tree "))) ||
+    (stat !== undefined && !stat.isFile() && !stat.isSymbolicLink()) ||
+    (stat === undefined && tracked.stdout !== `${posixInside}\0`)
+  ) {
+    throw new CommandError(EXIT_STAGE, `--path must name one file: ${inside}`);
+  }
+  const top = gitRaw(root, ["rev-parse", "--show-toplevel"]);
+  const prefixRes = gitRaw(root, ["rev-parse", "--show-prefix"]);
+  const topRoot = top.stdout.replace(/\r?\n$/, "");
+  const prefix = prefixRes.stdout.replace(/\r?\n$/, "");
+  if (top.status !== 0 || topRoot === "" || prefixRes.status !== 0) {
+    throw new CommandError(EXIT_STAGE, `--path requires a git worktree: ${inside}`);
+  }
+  const normalizedPrefix = prefix === "" || prefix.endsWith("/") ? prefix : `${prefix}/`;
+  const repoInside = `${normalizedPrefix}${posixInside}`;
+  for (
+    let parent = path.posix.dirname(repoInside);
+    parent !== "." && parent !== "/";
+    parent = path.posix.dirname(parent)
+  ) {
+    const indexedParent = gitRaw(topRoot, ["--literal-pathspecs", "ls-files", "-z", "--", parent]);
+    const headParent = hasHead
+      ? gitRaw(topRoot, ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", parent])
+      : undefined;
+    if (
+      indexedParent.status !== 0 ||
+      indexedParent.stdout.split("\0").includes(parent) ||
+      (headParent !== undefined &&
+        (headParent.status !== 0 ||
+          (headParent.stdout !== "" && !headParent.stdout.startsWith("040000 tree "))))
+    ) {
+      throw new CommandError(EXIT_STAGE, `--path replaces a tracked file ancestor: ${parent}`);
+    }
   }
   const done = (outcome: BookkeepingResult["outcome"], sha: string | null): BookkeepingResult => ({
     outcome,
@@ -1142,16 +1294,17 @@ function commitOnePath(o: BookkeepingCommit, log: (m: string) => void): Bookkeep
   if (isIgnoredPath(root, inside)) {
     throw new CommandError(EXIT_STAGE, `--path is gitignored, refusing to stage it: ${inside}`);
   }
-  const add = gitRaw(root, ["add", "--", inside]);
+  const add = gitRaw(root, ["--literal-pathspecs", "add", "--", inside]);
   if (add.status !== 0) throw new CommandError(EXIT_STAGE, `'git add' failed: ${add.stderr}`);
   if (
     mode === "commit" &&
-    gitRaw(root, ["diff", "--cached", "--quiet", "--", inside]).status === 0
+    gitRaw(root, ["--literal-pathspecs", "diff", "--cached", "--quiet", "--", inside]).status === 0
   ) {
     log(`nothing to commit at ${inside}`);
     return done("nothing-to-commit", null);
   }
   const made = gitRaw(root, [
+    "--literal-pathspecs",
     "commit",
     ...(mode === "commit-allow-empty" ? ["--allow-empty"] : []),
     "-m",
@@ -1179,6 +1332,7 @@ export function commitBookkeeping(
   log: (m: string) => void,
 ): BookkeepingResult {
   const { root, month, fid, scope, mode, message, squashOf } = o;
+  checkMonthFid(month, fid);
   if (o.path !== undefined) {
     if (mode === "stage" || !MODES.includes(mode)) {
       throw new CommandError(EXIT.USAGE, "--path needs --mode=commit or commit-allow-empty");
@@ -1269,6 +1423,7 @@ export function commitBookkeeping(
     "--exclude-standard",
     "--",
     ...specs,
+    ":(exclude,glob)**/*.bkit-lock",
   ]);
   if (listed.status !== 0) {
     throw new CommandError(
@@ -1277,13 +1432,23 @@ export function commitBookkeeping(
     );
   }
   let paths = nulList(listed.stdout);
+  const removed = gitRaw(root, ["ls-files", "-z", "--deleted", "--", ...specs]);
+  if (removed.status !== 0) {
+    throw new CommandError(
+      EXIT_ROOT,
+      `'git ls-files --deleted' failed while building the pathspec: ${removed.stderr}`,
+    );
+  }
+  const removedLocks = nulList(removed.stdout).filter((p) => p.endsWith(".bkit-lock"));
   let ledgerRows: OwnSet["ledgers"] = [];
   if (rec !== null) {
     // Throws EXIT_FOREIGN_PATH when a recorded path in the allow-list changed.
     ledgerRows = ownSet(root, rec, paths).ledgers;
     const recorded = new Set(rec.paths.map((p) => p.path));
     paths = paths.filter((p) => !recorded.has(p));
+    removedLocks.splice(0, removedLocks.length, ...removedLocks.filter((p) => !recorded.has(p)));
   }
+  for (const p of removedLocks) if (!paths.includes(p)) paths.push(p);
   let squashPaths: string[] = [];
   if (squashOf !== undefined) {
     const diff = gitRaw(root, ["diff", "--name-only", "-z", "--no-renames", `HEAD...${squashOf}`]);
@@ -1648,7 +1813,8 @@ function correctionBook(
   const dir = invocationDir(cwd);
   if (dir === null) return null;
   const file = path.join(dir, `${invocation.id}.corrections.jsonl`);
-  fs.appendFileSync(file, "");
+  fs.appendFileSync(file, "", { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
   return { file, ...key };
 }
 
@@ -1792,6 +1958,8 @@ export function appendLedgerRows(
       const row: Record<string, unknown> = {};
       for (const k of TOP_ORDER) if (filled[k] !== undefined) row[k] = filled[k];
       for (const [k, v] of Object.entries(filled)) if (!(k in row)) row[k] = v;
+      if (row["status"] === undefined && defaultStatus(String(row["kind"])) === "OPEN")
+        row["status"] = "OPEN";
       const v = validate(row);
       if (!v.ok) throw reject(v.reason ?? "invalid", i + 1);
       const who = writerProblem(row);
@@ -1828,12 +1996,19 @@ export function appendLedgerRows(
             `operation ${operation} was already used for a different request; nothing written`,
           );
         if (known.state === "replay") {
-          const d = (known.row as { detail?: { offset: number; bytes: number; block: string } })
-            .detail;
+          const d = ledgerEffect(ops, operation);
           if (d === undefined)
             throw new CommandError(
               EXIT_STAGE,
               `operation ${operation} has a receipt without its effect`,
+            );
+          const held = fs.existsSync(abs) ? fs.readFileSync(abs) : Buffer.alloc(0);
+          const wanted = Buffer.from(d.block);
+          // A rebase can put upstream rows ahead of the block, so the block counts as held anywhere.
+          if (held.indexOf(wanted) === -1)
+            throw new CommandError(
+              EXIT_STAGE,
+              `operation ${operation} was recorded earlier, but ${file} no longer holds its rows; do not retry it under a new operation id`,
             );
           return result(d, d.block, true);
         }
@@ -1848,7 +2023,7 @@ export function appendLedgerRows(
             operation,
             hash,
             ref: `${file}@${landed.offset}+${landed.bytes}`,
-            detail: { offset: landed.offset, bytes: landed.bytes, block: landed.block },
+            detail: { offset: landed.offset, bytes: landed.bytes },
           });
         if (intent !== undefined) {
           const have = fs.existsSync(abs) ? fs.readFileSync(abs) : Buffer.alloc(0);
@@ -1862,6 +2037,12 @@ export function appendLedgerRows(
             } finally {
               fs.closeSync(fd);
             }
+            receipt(intent);
+            options.checkpoint?.("receipted");
+            return result(intent, intent.block, true);
+          }
+          // A rebase can move the landed block behind upstream rows; the whole block anywhere counts as landed.
+          if (have.indexOf(want) !== -1) {
             receipt(intent);
             options.checkpoint?.("receipted");
             return result(intent, intent.block, true);
@@ -2089,21 +2270,132 @@ function decodeCursor(text: string): { s: string; f: string; o: number } | null 
   const parsed = parseJson(Buffer.from(text, "base64url").toString("utf-8"));
   if (!parsed.ok || parsed.value === null || typeof parsed.value !== "object") return null;
   const v = parsed.value as Record<string, unknown>;
-  return typeof v["s"] === "string" && typeof v["f"] === "string" && Number.isInteger(v["o"])
+  return typeof v["s"] === "string" &&
+    typeof v["f"] === "string" &&
+    Number.isInteger(v["o"]) &&
+    (v["o"] as number) >= 0
     ? { s: v["s"], f: v["f"], o: v["o"] as number }
     : null;
+}
+
+/** How much of a description stands in for a missing summary in the `--brief` listing. */
+const BRIEF_DESCRIPTION_CHARS = 200;
+
+const filled = (value: unknown): boolean =>
+  value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
+
+const plainObj = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** Coerce a scalar field to a trimmed single-line string, treating null, blank and non-primitives as absent. */
+function cleanScalar(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const collapsed = value
+      .split(/[\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" ");
+    return collapsed === "" ? undefined : collapsed;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : undefined;
+  }
+  if (typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return undefined;
+}
+
+/** Ledgers readable through `bkit ledgers query`: all append ledgers plus `.bkit/issues.jsonl`. */
+const QUERY_LEDGERS: Record<string, { file: string }> = {
+  ...APPEND_LEDGERS,
+  issues: { file: COMPACT_LEDGERS.issues },
+};
+
+/** Synthesize a single-line fallback summary for an older stats row without `summary` or `description`. */
+function statsFallbackSummary(norm: Record<string, unknown>): string | undefined {
+  const rec = plainObj(norm);
+  const kind = cleanScalar(rec["kind"]);
+  const wf = cleanScalar(plainObj(rec["by"])["workflow"]) ?? "workflow";
+  if (kind === "compliance") {
+    const rule = plainObj(rec["rule"]);
+    const ruleId = cleanScalar(rule["id"]) ?? "rule";
+    const verdict = cleanScalar(rule["verdict"]) ?? "unknown";
+    return `Compliance rule ${ruleId} recorded verdict ${verdict} for ${wf}.`;
+  }
+  if (kind === "counter") {
+    const c = plainObj(rec["counter"]);
+    const name = cleanScalar(c["name"]) ?? "counter";
+    const val = cleanScalar(c["value"]) ?? "?";
+    return `Workflow ${wf} close recorded counter ${name}=${val}.`;
+  }
+  if (kind === "outcome") {
+    const ending = cleanScalar(rec["ending"]) ?? "done";
+    const parentSha = cleanScalar(plainObj(rec["run"])["parentSha"]);
+    const sha = parentSha !== undefined ? ` at ${parentSha}` : "";
+    return `Workflow ${wf} close ended ${ending}${sha}.`;
+  }
+  if (kind === "chat") {
+    const session = plainObj(rec["session"]);
+    const platform = cleanScalar(session["platform"]) ?? "agent";
+    const scan = plainObj(rec["scan"]);
+    const state = scan["settled"] === false ? "open" : "settled";
+    const key = cleanScalar(rec["key"]);
+    const keyPart = key !== undefined ? ` ${key}` : "";
+    return `${platform.charAt(0).toUpperCase() + platform.slice(1)} chat${keyPart} (${state}).`;
+  }
+  if (kind === "run") {
+    const r = plainObj(rec["run"]);
+    const n = cleanScalar(r["n"]);
+    const ordinal = n !== undefined ? ` #${n}` : "";
+    const fidVal = cleanScalar(r["fid"]);
+    const fid = fidVal !== undefined ? ` for ${fidVal}` : "";
+    const ending = cleanScalar(rec["ending"]) ?? "done";
+    return `Workflow ${wf} run${ordinal}${fid} ended ${ending}.`;
+  }
+  return undefined;
+}
+
+/** The `--brief` listing of one row: the three fields a reader needs to pick the rows to read whole.
+ * A row with no summary lists the start of its description (or a fallback summary on older stats rows). */
+function briefRow(row: unknown): Record<string, unknown> {
+  const stored = plainObj(row);
+  const norm = normalize(stored);
+  const brief: Record<string, unknown> = {};
+  const kind = typeof norm["kind"] === "string" ? norm["kind"] : "";
+  if (COMPOSITE_KEY_KINDS.has(kind)) {
+    brief.key = resolvedRowKey(norm as TelemetryEvent);
+  } else if (stored["key"] !== undefined) {
+    brief.key = stored["key"];
+  }
+  if (stored["status"] !== undefined) brief.status = stored["status"];
+  if (filled(stored.summary)) {
+    brief.summary = stored.summary;
+  } else if (typeof stored.description === "string" && filled(stored.description)) {
+    const text = [...stored.description.trim()];
+    brief.summary =
+      text.length > BRIEF_DESCRIPTION_CHARS
+        ? `${text.slice(0, BRIEF_DESCRIPTION_CHARS).join("")}…`
+        : text.join("");
+  } else {
+    const fallback = statsFallbackSummary(norm);
+    if (fallback !== undefined) brief.summary = fallback;
+  }
+  return brief;
 }
 
 function query(ctx: RunContext): number {
   const root = rootOf(ctx);
   const ledger = String(ctx.flags.ledger);
-  if (!Object.hasOwn(APPEND_LEDGERS, ledger)) {
+  if (!Object.hasOwn(QUERY_LEDGERS, ledger)) {
     throw new CommandError(
       EXIT.USAGE,
-      `--ledger must be one of ${Object.keys(APPEND_LEDGERS).join(", ")} (got '${ledger}')`,
+      `--ledger must be one of ${Object.keys(QUERY_LEDGERS).join(", ")} (got '${ledger}')`,
     );
   }
-  const { file } = APPEND_LEDGERS[ledger as AppendLedger];
+  const { file } = QUERY_LEDGERS[ledger]!;
   const filter = { key: str(ctx.flags.key), status: str(ctx.flags.status) };
   const limit = wholeNumber(ctx.flags.limit, "limit", QUERY_PAGE, 1);
   const filterId = JSON.stringify([filter.key ?? null, filter.status ?? null]);
@@ -2124,7 +2416,8 @@ function query(ctx: RunContext): number {
     );
   const result = queryLedger(raw, filter);
   const offset = cursor?.o ?? 0;
-  const page = result.rows.slice(offset, offset + limit);
+  const whole = result.rows.slice(offset, offset + limit);
+  const page = ctx.flags.brief === true ? whole.map(briefRow) : whole;
   const next = offset + limit < result.rows.length ? offset + limit : null;
   const status = missing
     ? "missing"
@@ -2163,7 +2456,7 @@ export interface PlanRowsResult {
 }
 
 /**
- * Read the plan's `**Ledger rows:**` line — backticked keys, or `None` — and
+ * Read the plan's `**Ledger rows:**` line — keys with or without backticks, or `None` — and
  * return the keys no `decision` / `deferral` row carries. Throws EXIT_ROWS_MISSING
  * when the line is absent or still a placeholder.
  */
@@ -2179,13 +2472,14 @@ export function checkPlanRows(root: string, plan: string): PlanRowsResult {
 export interface PlanRowsRead extends PlanRowsResult {
   /** 1-based line of the `**Ledger rows:**` line; 0 when the plan has none. */
   line: number;
-  /** Why the line names no keys to check: absent, or still a placeholder. */
+  /** Why the line names no keys to check: absent, a placeholder, or not a list of keys. */
   unreadable?: string;
 }
 
 /**
  * Read `text`'s `**Ledger rows:**` line and the keys no `decision` / `deferral`
- * row under `root` carries. An absent or placeholder line is `unreadable`.
+ * row under `root` carries. An absent line, a placeholder (`PENDING`, empty, the
+ * template's bracketed text) or a line that names no key is `unreadable`.
  */
 export function readPlanRows(root: string, text: string): PlanRowsRead {
   const match = LEDGER_ROWS_LINE.exec(text);
@@ -2194,9 +2488,10 @@ export function readPlanRows(root: string, text: string): PlanRowsRead {
     return { line: 0, keys: [], missing: [], unreadable: "no **Ledger rows:** line" };
   }
   const at = text.slice(0, match.index).split("\n").length;
-  const keys = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+  const bare = line.replace(/[."\s]/g, "");
+  if (bare === "None") return { line: at, keys: [], missing: [] };
+  const keys = bare === "PENDING" || /^\[.*\]$/.test(line) ? [] : planRowKeys(line);
   if (keys.length === 0) {
-    if (line.replace(/[."\s]/g, "") === "None") return { line: at, keys: [], missing: [] };
     return {
       line: at,
       keys: [],
@@ -2214,6 +2509,29 @@ export function readPlanRows(root: string, text: string): PlanRowsRead {
     }
   }
   return { line: at, keys, missing: keys.filter((k) => !onDisk.has(k)) };
+}
+
+/**
+ * The keys of a `**Ledger rows:**` value, a comma-separated list: each backticked
+ * key of an entry with backticks, else the entry itself less a trailing full stop.
+ * An entry with backticks but no backticked key, or with no backticks and whitespace,
+ * means no keys.
+ */
+function planRowKeys(line: string): string[] {
+  const keys: string[] = [];
+  for (const raw of line.split(",")) {
+    const entry = raw.trim().replace(/\.$/, "");
+    if (entry.includes("`")) {
+      const ticked = rawSpans(entry);
+      if (ticked.length === 0) return [];
+      keys.push(...ticked);
+    } else if (/\s/.test(entry)) {
+      return [];
+    } else if (entry !== "") {
+      keys.push(entry);
+    }
+  }
+  return keys;
 }
 
 function check(ctx: RunContext): number {
@@ -2322,8 +2640,9 @@ export type BookkeepingCheck =
  */
 export function checkOnlyBookkeeping(
   root: string,
-  o: { month: string; fid: string; from: string; to: string },
+  o: { month: string; fid: string; from: string; to: string; allowAnyMonth?: boolean },
 ): BookkeepingCheck {
+  checkMonthFid(o.month, o.fid, o.allowAnyMonth === true);
   for (const ref of [o.from, o.to]) {
     if (gitRaw(root, ["cat-file", "-e", `${ref}^{commit}`]).status !== 0) {
       return { kind: "unknown-commit", ref };
@@ -2375,8 +2694,7 @@ export function changedOutside(
 }
 
 function onlyBookkeeping(ctx: RunContext): number {
-  const month = required(ctx, "month");
-  const fid = required(ctx, "fid");
+  const { month, fid } = monthAndFid(ctx);
   const from = required(ctx, "from");
   const to = required(ctx, "to");
   const root = rootOf(ctx);
@@ -2547,14 +2865,18 @@ const within = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.s
 
 const NORMAL = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-/** The items the plan's `Out of Scope` rows declare: their excluded item and every backticked token. */
+/**
+ * The items the plan's `Out of Scope` rows declare: their excluded item and every backticked
+ * token. A `pulled in` row (required runbook work) declares nothing.
+ */
 function declaredItems(rows: OutOfScopeRow[] | null): Set<string> {
   const out = new Set<string>();
   for (const row of rows ?? []) {
+    if (/\bpulled in\b/i.test(row.cells[1] ?? "")) continue;
     const item = row.cells[0] ?? "";
     if (item !== "") out.add(NORMAL(item));
     for (const cell of row.cells)
-      for (const m of cell.matchAll(/`([^`]+)`/g)) if (m[1]!.trim() !== "") out.add(NORMAL(m[1]!));
+      for (const s of rawSpans(cell)) if (s.trim() !== "") out.add(NORMAL(s));
   }
   return out;
 }
@@ -2594,9 +2916,18 @@ export function unjustifiedRow(
     if (k === "schema" || k === "ts" || k === "bkit" || k === "by" || k === "description") continue;
     out[k] = v;
   }
+  const priorSummary =
+    typeof row["summary"] === "string" &&
+    row["summary"].trim() !== "" &&
+    !/[\r\n]/.test(row["summary"])
+      ? row["summary"]
+      : undefined;
+  const keyLabel = typeof row["key"] === "string" && row["key"] !== "" ? row["key"] : "deferral";
   out["kind"] = "deferral";
   out["reason"] = UNJUSTIFIED_REASON;
   out["status"] = "TRIAGED";
+  out["summary"] =
+    priorSummary ?? `Deferral ${keyLabel} adjudicated unjustified during triage for ${fid}.`;
   out["description"] =
     `Adjudicated unjustified by bkit ledgers triage for ${fid}: every deferral test holds (${held.join(", ")}).`;
   // The ship orchestrator's sweep step is the writer, so the row clears the kind's writer check.
@@ -2657,6 +2988,17 @@ export function triageDeferrals(root: string, fid: string, planPath: string): Tr
       out.push({ key, bucket: "Exempt", tests: [], written: false });
       continue;
     }
+    if (
+      row["reason"] === "out-of-goal" &&
+      typeof row["key"] === "string" &&
+      [fid, issue].some(
+        (id) =>
+          id !== "" && String(row["key"]).startsWith(`${id}-challenge-out-of-goal-`.toLowerCase()),
+      )
+    ) {
+      out.push({ key, bucket: "Exempt", tests: [], written: false });
+      continue;
+    }
     const paths = namedPaths(row);
     const verdicts: Record<DeferralTest, boolean> = {
       // Test 1 reads "not a new architecture": an `own-cycle` row declares itself plan-sized.
@@ -2679,6 +3021,28 @@ export function triageDeferrals(root: string, fid: string, planPath: string): Tr
   }
   if (write.length > 0) appendLedgerRows(root, "deferrals", write);
   return { fid, plan: planPath, rows: out, total: out.length, written: write.length };
+}
+
+function findings(ctx: RunContext): number {
+  const file = path.resolve(ctx.cwd, required(ctx, "report"));
+  if (!fs.existsSync(file))
+    throw new CommandError(EXIT.USAGE, `--report ${required(ctx, "report")} does not exist`);
+  const slug = str(ctx.flags.slug) ?? path.basename(file, ".md").replace(/-\d{8}T\d{6}Z$/, "");
+  const held = ledgerKeys(rootOf(ctx));
+  let report;
+  try {
+    report = parseAuditReport(fs.readFileSync(file, "utf-8"), slug);
+    checkPriorKeys(report, held);
+  } catch (e) {
+    if (e instanceof CommandError) throw new CommandError(EXIT_BAD_REPORT, e.message);
+    throw e;
+  }
+  ctx.emit({
+    ids: report.findings.map((f) => f.id),
+    totals: auditTotals(report.findings),
+    ledgerRows: auditLedgerRows(report, held),
+  });
+  return EXIT.OK;
 }
 
 function triage(ctx: RunContext): number {

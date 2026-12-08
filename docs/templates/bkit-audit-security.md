@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -14,7 +14,7 @@
 > - NEVER copy a secret, token, key or personal-data value into the report. Name the file and line, or the account and role, instead.
 > - NEVER change a secret, workflow, platform setting or remote row.
 > - Make each header read and each DNS read one read-only request.
-> - NEVER send an exploit payload, a write or a request at production. Hostile proof against a running deployment goes to `bkit-audit-red-team`.
+> - NEVER send an exploit payload or a write at production. The only request there is the one read-only GET per origin in Step 7. Hostile proof against a running deployment goes to `bkit-audit-red-team`.
 
 ## Universal Instructions
 
@@ -78,7 +78,7 @@ Fixes land on the call sites a sweep already knew about, and the doc records the
 
 - [ ] **Permissions:** every blocked call is recorded.
 - [ ] **Text Search:** Steps 2, 5-14, 17, 19 — literals, env names, routes and workflows (e.g., `git grep`, ripgrep). Fallback: there is none, so name the gap. A literal searched as a regex that matches nothing reads as clean, so name the tool and whether the pattern was literal.
-- [ ] **Call Graph:** Steps 5, 9 — who calls a guard (e.g., language server `find_referencing_symbols`, `tsserver`). Fallback: text search only. An empty result is inconclusive, not proof of absence.
+- [ ] **Call Graph:** Steps 5, 9 — who calls a guard (e.g., language server `find_referencing_symbols`, `tsserver`). Fallback: text search only.
 - [ ] **Live Read:** Steps 7, 11, 22 — one read-only GET per web origin, DNS for mail auth, and a `security.txt` fetch. Fallback: read the committed config only, and mark served headers, DNS and `security.txt` `Not Checked`.
 - [ ] **Git History:** Steps 14, 17 — full history, for secrets and new dependencies. Fallback: use the current tree only, and mark history `Not Checked`.
 - [ ] **Web:** Steps 8, 17, 23 — auth-provider docs, framework advisories and the anchor standards. Fallback: record the versions as unread.
@@ -86,7 +86,7 @@ Fixes land on the call sites a sweep already knew about, and the doc records the
 #### Conditional
 
 - [ ] **Hosted Auth:** **If** a managed auth provider is used → Step 8 — password, OTP, redirect and MFA settings, plus the provider's auth lints (e.g., dashboard, management API). Fallback: read the config file only, and mark live settings `Not Checked`.
-- [ ] **Platform Access:** **If** third-party consoles reach production → Step 15 — members, roles, 2FA and token last use. Fallback: there is none, so mark these items `Not Checked`.
+- [ ] **Platform Access:** **If** third-party consoles reach production → Step 15 — members, roles, 2FA and token last use. Fallback: none. Mark these items `Not Checked`.
 - [ ] **Catalogue Read:** **If** there is a hosted database or file storage → Step 9 — a read-only policy listing (e.g., platform MCP `execute_sql` `SELECT`). Fallback: read the migrations and policy files, and treat live policies as hypotheses.
 - [ ] **Package Audit:** **If** a package-manager audit command exists → Step 17 — the dependency audit (e.g., `pnpm audit`, `npm audit`, `cargo audit`, `pip-audit`, or Trivy with `trivy fs --include-dev-deps` on every lockfile). Fallback: read the advisory pages for direct dependencies.
 - [ ] **Workflow Scanners:** **If** there are CI workflows → Step 18 — workflow scans (e.g., OpenSSF Scorecard, zizmor). Fallback: read each workflow against the Step 17 checks and the Step 18 disposition list (credential persistence, artifact / cache steps, cache poisoning, template injection, excessive permissions), and record each one per workflow in `Repository`.
@@ -253,9 +253,9 @@ Fixes land on the call sites a sweep already knew about, and the doc records the
 Within a severity, list cross-tenant and secrets findings first. Each `Expected` gives the destination and a safer fix.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

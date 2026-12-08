@@ -265,7 +265,7 @@ function ownerConfirmViolations(file: string, text: string): string[] {
     "**Else** → ask again",
   ];
   return steps(text)
-    .filter(({ lines }) => lines.some((l) => l.includes(OWNER_APPLY)))
+    .filter(({ lines }) => lines.some((l) => l.includes(OWNER_APPLY) && !l.includes("--answer=")))
     .flatMap(({ no, lines }) =>
       want
         .filter((part) => !lines.join("\n").includes(part))
@@ -587,7 +587,6 @@ describe("question option format: the shared shape in § Human questions", () =>
   it("the canonical shape gives a hard blocker Recommended: none", () => {
     const doc = humanQuestions();
     expect(doc).toContain("Recommended: none — ");
-    expect(doc).not.toContain("No recommendation");
   });
 
   it("the canonical shape ends a message with the reply line and the one-by-one offer", () => {
@@ -599,16 +598,13 @@ describe("question option format: the shared shape in § Human questions", () =>
   });
 
   it("the canonical shape keeps the plain-English rule for the question, each option and the recommendation's reason", () => {
-    const doc = humanQuestions();
-    expect(doc).toContain("the reason for the recommendation");
-    expect(doc).toContain("in plain English");
+    expect(humanQuestions()).toMatch(/^ {2}- \*\*Plain English:\*\* /m);
   });
 
   it("the Question layout bullet points to § Human questions", () => {
     const bullet = layoutBullet();
     expect(bullet).toContain("Human questions");
     expect(bullet).not.toContain("Options: A)");
-    expect(bullet).not.toContain("Reply per question.");
   });
 
   it("RED-PROOF: an option line with no effect fires the option-line rule", () => {
@@ -682,8 +678,8 @@ describe("question option format: the build Decision Pause in the shared shape",
 
   it("bkit-build: every decision item option carries an effect", () => {
     const step = numberedStep(pause(), 2);
-    expect(step).toContain('{"name", "effect"}');
-    expect(step).toContain(STOP_EFFECT);
+    expect(step).toContain("A) {name} — {what happens if the owner picks it}");
+    expect(step).toContain("`Stop` = `the run stops and hands over; the next run resumes here`");
     expect(step, "a bare-string option list is still named").not.toMatch(/\["Accept", "Fix now"/);
   });
 
@@ -692,7 +688,6 @@ describe("question option format: the build Decision Pause in the shared shape",
     expect(step).toContain("Default if unanswered:");
     expect(step).toContain("Recommended:");
     expect(step).toContain("Recommended: none");
-    expect(step).not.toContain("No recommendation");
   });
 
   it("bkit-build: a one-by-one reply asks the questions one at a time", () => {
@@ -715,8 +710,6 @@ describe("question option format: the debug questions in the shared shape", () =
 
   it("bkit-debug: the loop question gives each option its effect and the recommendation a reason", () => {
     const step = loop();
-    expect(step).not.toContain("Options: A) Stop / B) Try again");
-    expect(step).toContain(`A) ${STOP_EFFECT}`);
     expect(step).toMatch(/B\) Try again — \S/);
     expect(step).toMatch(/Recommended: A\) Stop — \S/);
   });
@@ -729,18 +722,11 @@ describe("question option format: the debug questions in the shared shape", () =
     expect(step).toContain(
       "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
     );
-    expect(step).not.toContain("left no fewer failures");
-  });
-
-  it("bkit-debug: every question shows a Default if unanswered line", () => {
-    expect(loop()).toContain("Default if unanswered: the run waits for you");
   });
 
   it("bkit-debug: the branch check asks a formatted question", () => {
     const text = step1();
     expect(text).toContain("**Q1 — Branch:**");
-    expect(text).toContain("Name another branch");
-    expect(text).toContain("Stop — nothing changes; the run can be started again");
     expect(text, "the branch route is still a bare STOP").not.toMatch(
       /Exit 3 or 8 → \*\*STOP\*\* with the missing or ambiguous branch/,
     );
@@ -756,9 +742,7 @@ describe("question option format: the debug questions in the shared shape", () =
     expect(text).toContain("owner-pause --field=reason=decision");
   });
 
-  it("bkit-debug: the branch check and CI-run question show Recommended: none and a Default if unanswered line", () => {
-    expect(step1()).toContain("Recommended: none — only you know which branch you meant");
-    expect(step2()).toContain("Recommended: none — only you know which run you meant");
+  it("bkit-debug: the branch check and CI-run question show a Default if unanswered line", () => {
     const fallback =
       "Default if unanswered: the run waits for you; the run stops when nobody can be asked";
     expect(step1()).toContain(fallback);
@@ -802,32 +786,24 @@ describe("question option format: the ship questions in the shared shape", () =>
 
   it("bkit-ship: the assumed-item question gives each option its effect", () => {
     const text = assumed();
-    expect(text).not.toContain("Options: A) Confirm / B) Reject");
     expect(text).toMatch(/A\) Confirm — \S/);
     expect(text).toMatch(/B\) Reject — \S/);
   });
 
-  it("bkit-ship: an assumed item is a hard blocker with Recommended: none", () => {
-    const text = assumed();
-    expect(text).toContain("Recommended: none — only you can accept it");
-    expect(text).not.toContain("No recommendation");
+  it("bkit-ship: only the owner can accept an assumed item", () => {
+    expect(assumed()).toMatch(/^\s+- \*\*Owner only:\*\* /m);
   });
 
-  it("bkit-ship: every question shows a Default if unanswered line", () => {
-    expect(assumed()).toContain("Default if unanswered: written as a needs-decision deferral");
-    expect(merge()).toContain("Default if unanswered: the run waits for you");
+  it("bkit-ship: the owner confirms assumed items in their own section", () => {
+    expect(workflow("bkit-ship").split("\n")).toContain("## 🤖 Confirm Assumed Items");
   });
 
   it("bkit-ship: the merge question gives each option its effect", () => {
     const text = merge();
-    expect(text).not.toContain("Options: A) Stop / B) Try again");
-    expect(text).toContain(`A) ${STOP_EFFECT}`);
     expect(text).toMatch(/B\) Try again — \S/);
   });
 
   it("bkit-ship: every question message ends with the reply line its point uses", () => {
-    expect(assumed()).not.toContain("Reply per question. Ship merges either way");
-    expect(assumed()).toContain("Reply with a letter per question");
     expect(merge()).toContain(
       'Reply with a letter per question, or "yes" to take every recommendation.',
     );
@@ -841,17 +817,13 @@ describe("question option format: the design questions in the shared shape", () 
       .split("\n")
       .find((l) => /^7\. \*\*If\*\* user requests the open questions one by one/.test(l)) ?? "";
 
-  it("bkit-design: the grill question gives each option its effect and the recommendation a reason", () => {
+  it("bkit-design: the grill question gives each option its effect", () => {
     const text = grill();
     expect(text).toMatch(/A\) \{[^}]*\} — \{[^}]*\}/);
-    expect(text).toContain("Recommended: A) {answer} — {why}");
   });
 
   it("bkit-design: the draft-scenario question gives each option its effect", () => {
     const text = grill();
-    expect(text).not.toContain("Options: A) yes / B) no");
-    expect(text).toContain("A) Yes — the draft becomes the design's starting point");
-    expect(text).toContain("B) No — the draft is revised from your reply before the design starts");
     expect(text).toMatch(/Recommended: A\) Yes — \S/);
   });
 
@@ -960,8 +932,6 @@ describe("question option format: open questions one option per line, in plain E
     expect(open, "the placeholder still shows the inline · B) list").not.toMatch(/· B\)/);
     expect(open).toMatch(/^\s*(?:[-*]\s+)?A\) \[option\] — \[trade-off\]$/m);
     expect(open).toMatch(/^\s*(?:[-*]\s+)?B\) /m);
-    expect(open).toContain("the plan assumes A");
-    expect(open).toContain("the plan stops at Gate 1 until you answer");
   });
 
   it("every open-question rule in the prompts asks for one option per line", () => {

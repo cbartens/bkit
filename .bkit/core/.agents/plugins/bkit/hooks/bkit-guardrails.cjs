@@ -5,22 +5,23 @@
 // Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`:
 // bkit generates the same shell detection and deny / ask tiers into all three, and the same
 // read tiers into this hook and Cursor's, at install (bkit's `core/hooks/`). Wired from
-// `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command` — Antigravity's
-// canonical tool names for file reads and shell execution.
+// `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command` —
+// Antigravity's IDE/CLI and App 2.0 tool names for file reads and shell execution.
 //
 // WHAT DIFFERS FROM THE CODEX TWIN — Antigravity's hook contract, live-verified on the agy
 // CLI (bkit's `core/hooks/antigravity-hook.js`):
 //
 //   1. ENVELOPE. stdin is `{ conversationId, toolCall: { name, args }, workspacePaths }`;
 //      the command is `args.CommandLine`.
-//   2. OUTPUT. stdout is `{ decision, reason }`. deny → `deny` (private-key reads too);
-//      ask → Antigravity's own `ask` (it prompts the human; `.env` reads too); the advisory
-//      tiers (fetch host, shell-as-edit) deny the call once with the advisory as the
-//      reason, because only a deny's reason reaches the model — the agent's retry goes
-//      through.
+//   2. OUTPUT. stdout is `{ decision, reason }`. deny → `deny` (private-key reads too, and
+//      the production tier, which `classifyShell` returns to Antigravity as a deny);
+//      refuse-once commands, `.env` reads through the read tool and the shell-as-edit
+//      advisory deny the call once with the advisory as the reason, because only a deny's
+//      reason reaches the model — the agent's retry goes through and a refuse-once retry is
+//      logged.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|run_command`. See
-// .bkit/providers.md § Permissions / auto-approve.
+// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher `view_file|read_file|run_command`.
+// See .bkit/providers.md § Permissions / auto-approve.
 //
 // CONTRACT — do not regress:
 //   - FAIL OPEN: one top-level catch emits a bare allow on any error.
@@ -42,7 +43,13 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART shell-lex.js}}
+
+// {{BKIT_PART guardrails-cmd.js}}
 
 // {{BKIT_PART guardrails-shell.js}}
 
@@ -54,6 +61,14 @@ const crypto = require("node:crypto");
 
 // {{BKIT_PART antigravity-hook.js}}
 
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
+if (typeof lexShell !== "function") {
+  throw new Error("bkit: unrendered hook template");
+}
+
 /**
  * Antigravity reports shell execution as `run_command`; the aliases match a
  * consumer-registered matcher or an isolated `run_command` session.
@@ -61,30 +76,27 @@ const crypto = require("node:crypto");
 const SHELL_TOOL_NAMES = new Set(["run_command", "RunCommand", "Bash", "bash", "shell"]);
 
 /**
- * Antigravity reads a file with `view_file` (path `AbsolutePath`); `Read` matches a
- * consumer-registered matcher.
+ * Antigravity reads a file with `view_file` (`AbsolutePath`, IDE/CLI) or `read_file`
+ * (`Path`, App 2.0); `Read` matches a consumer-registered matcher.
  */
-const READ_TOOL_NAMES = new Set(["view_file", "Read"]);
+const READ_TOOL_NAMES = new Set(["view_file", "read_file", "Read"]);
 
-/** A read's decision: deny private-key material, ask on an env / secrets file, else null. */
-function decideRead(filePath) {
+/** A read's decision: deny private-key material every time, an env / secrets file once, else null. */
+function decideRead(filePath, p) {
   const v = classifyRead(filePath);
   if (!v) return null;
-  if (v.tier === "deny") {
-    return {
-      decision: "deny",
-      reason: `Blocked by bkit Antigravity guardrails: reading private-key material is denied.\nNEVER read ${v.path}.\nAsk the user to supply what you need without putting the key in this conversation.`,
-    };
-  }
-  return {
-    decision: "ask",
-    reason: `bkit Antigravity guardrails: reading ${v.path} may expose secrets. Prefer direnv or documented non-secret examples.`,
-  };
+  const read = readVerdict(v, "antigravity", {
+    hookCtx: hookContext(p),
+    session: p.session_id,
+    agent: p.agent_id,
+  });
+  if (!read.allow) return { decision: "deny", reason: read.reason };
+  return { decision: "allow" };
 }
 
 /**
  * Entry point — pure. Takes the parsed hook payload, returns Antigravity's
- * `{ decision: "allow"|"ask"|"deny", reason? }`, or `null` when bkit has no opinion
+ * `{ decision: "allow"|"deny", reason? }`, or `null` when bkit has no opinion
  * (the caller decides what a no-opinion result means).
  */
 function bkitGuardrails(payload) {
@@ -92,16 +104,17 @@ function bkitGuardrails(payload) {
   if (!p || typeof p !== "object") return null;
   const tool = p.tool_name;
   const input = p.tool_input || {};
-  if (READ_TOOL_NAMES.has(tool)) return decideRead(input.AbsolutePath ?? input.file_path);
+  if (READ_TOOL_NAMES.has(tool))
+    return decideRead(input.AbsolutePath ?? input.Path ?? input.file_path, p);
   if (!SHELL_TOOL_NAMES.has(tool)) return null;
   const raw = shellCommandText(input.CommandLine ?? input.command);
   if (typeof raw !== "string") return null;
 
   const cmd = raw.trim();
-  const ctx = hookContext(p);
+  const ctx = withGuardContext(hookContext(p));
   const tier = classifyShell(cmd, "antigravity", ctx);
   if (!tier) return null;
-  const hold = tier.tier !== "deny" && tier.tier !== "ask" && tier.tier !== "secret";
+  const hold = tier.tier !== "deny";
   const advice = composeAdvice(tier, "antigravity", ADVICE_BUDGETS.antigravity, {
     command: cmd,
     ctx,
@@ -110,13 +123,30 @@ function bkitGuardrails(payload) {
     // The retry text the hold-once delivery appends counts against the budget.
     reserve: hold ? adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.antigravity.unit) : 0,
   });
-  if (!hold) return { decision: tier.tier === "deny" ? "deny" : "ask", reason: advice.text };
-  const sent = adviseOnceDelivery(
-    "guardrails",
-    p.session_id,
-    agCallSignature(tool, input),
-    advice.text,
-  );
+  if (!hold) return { decision: "deny", reason: advice.text };
+  const signature = agCallSignature(tool, input);
+  if (tier.tier === "refuse-once") {
+    const held = holdOrRetry(
+      "guardrails",
+      p.session_id,
+      signature,
+      advice.text,
+      {
+        host: "antigravity",
+        session: p.session_id,
+        agent: p.agent_id,
+        cwd: ctx.cwd,
+        fid: ctx.guard.fid,
+        rule: tier.id,
+        command: cmd,
+      },
+      ctx.guard,
+    );
+    if (held.allow) return { decision: "allow" };
+    acknowledgeSelected(advice.selected);
+    return { decision: "deny", reason: held.reason };
+  }
+  const sent = adviseOnceDelivery("guardrails", p.session_id, signature, advice.text);
   if (sent.delivered) acknowledgeSelected(advice.selected);
   return sent.decision;
 }

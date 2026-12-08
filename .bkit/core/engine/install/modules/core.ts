@@ -20,11 +20,13 @@ import {
 } from "../managed-block.js";
 import type { TokenMap } from "../placeholders.js";
 import {
+  formatTrackerAdoptionOffer,
   listFilesRecursive,
   warnMissingLintStagedConfig,
   syncTemplateCopies,
 } from "../template-copies.js";
 import { PAYLOAD_LINK_RELPATHS, syncPayloadLinks } from "../payload-links.js";
+import { syncAreaMap } from "../project-docs.js";
 import { writeNetworkAllowlist } from "../network-allowlist.js";
 import { migrateContextCiWorkflow } from "../context-ci-workflow.js";
 import { migrateTemplateNotes } from "../template-notes.js";
@@ -165,11 +167,15 @@ interface CoreTemplateFile {
 /** The markered-text `.agents/*.md` blocks core owns. */
 const CORE_AGENT_FILES = ["context.md", "docs.md", "rules.md", "skills.md"] as const;
 
-// The two shared-root files core writes: stored in `shared/`, owned by the core
-// manifest, written as html-comment managed blocks.
-const CORE_SHARED_FILES: ReadonlyArray<readonly [rel: string, dst: string]> = [
-  ["gitignore", ".gitignore"],
-  [".gitattributes", ".gitattributes"],
+// The shared-root files core writes: stored in `shared/` and owned by the core manifest.
+// `.bkit/.env.example` is whole-file owned (consumer edits are overwritten; real values
+// go in `.bkit/.env`); the rest are html-comment managed blocks.
+const CORE_SHARED_FILES: ReadonlyArray<
+  readonly [rel: string, dst: string, scope: CoreTemplateFile["scope"]]
+> = [
+  ["gitignore", ".gitignore", "block"],
+  [".gitattributes", ".gitattributes", "block"],
+  [path.join(".bkit", ".env.example"), path.join(".bkit", ".env.example"), "whole"],
 ];
 
 // ---------------------------------------------------------------------------
@@ -219,14 +225,14 @@ export function listCoreTemplateFiles(root: string = getCoreRoot()): CoreTemplat
 
 /**
  * The shared payload files core writes, sourced from `root` (defaults to the
- * resolved shared root): the two shared-root files the core manifest owns. The ten project
+ * resolved shared root): the shared-root files the core manifest owns. The ten project
  * documents are copy-and-own starters under `templates/docs/`, never written here.
  */
 export function listSharedTemplateFiles(root: string = getSharedRoot()): CoreTemplateFile[] {
   const out: CoreTemplateFile[] = [];
-  for (const [rel, dst] of CORE_SHARED_FILES) {
+  for (const [rel, dst, scope] of CORE_SHARED_FILES) {
     const src = path.join(root, rel);
-    if (fs.existsSync(src)) out.push({ src, dst, scope: "block", marker: "html-comment" });
+    if (fs.existsSync(src)) out.push({ src, dst, scope, marker: "html-comment" });
   }
   return out;
 }
@@ -294,6 +300,16 @@ export function bkitDocTokens(tokens: TokenMap): TokenMap {
   };
 }
 
+/**
+ * How a canonical doc is written: `merge` for a markered-text manifest entry (the owner's
+ * text below `bkit:end` survives), `overwrite` for every other doc. The one definition
+ * `runBkitDocs` writes by and `listRenderedOutputs` lists by.
+ */
+export function bkitDocWriteMode(name: string): "merge" | "overwrite" {
+  const entry = getInstallManifest().find((e) => e.path === path.join(".bkit", name));
+  return entry?.format === "markered-text" ? "merge" : "overwrite";
+}
+
 // Mirror the package's canonical `.bkit/*.md` docs into the consumer's `.bkit/`.
 // Tier 1 (force-overwrite + ws-tracked for dry-run/install parity). Each source carries
 // the `{{BKIT_MANAGED_MARKER}}` token. Skipped in dogfood: the consumer destination
@@ -310,7 +326,6 @@ export function runBkitDocs(
   // Per-doc write strategy from the manifest: markered-text docs (e.g. prompts.md,
   // which carries the consumer-owned `## Model Overrides` section below `bkit:end`)
   // are block-merged so consumer content survives; the rest are force-overwritten.
-  const formatByPath = new Map(getInstallManifest().map((e) => [e.path, e.format]));
   for (const name of BKIT_CANONICAL_DOCS) {
     const srcPath = path.join(docsRoot, name);
     // A doc missing from a partial/corrupt package is skipped (writeTier1 throws on a
@@ -318,7 +333,7 @@ export function runBkitDocs(
     if (!fs.existsSync(srcPath)) continue;
     const dstPath = path.join(".bkit", name);
     const prevLen = ws.writes.length;
-    if (formatByPath.get(path.join(".bkit", name)) === "markered-text") {
+    if (bkitDocWriteMode(name) === "merge") {
       writeTier2(srcPath, dstPath, docTokens, "html-comment", dryRun, ws);
     } else {
       writeTier1(srcPath, dstPath, docTokens, dryRun, ws);
@@ -1948,7 +1963,7 @@ export function detectGateAdvisories(cwd: string): PreflightFinding[] {
       id: changedId,
       severity: "advisory",
       detect: `package.json does not declare \`${BKIT_GATE_CHANGED_SCRIPT}\`, so \`/bkit-build\` and \`/bkit-debug\` agents run a whole gate (\`bkit:gate:static\` or \`bkit:gate:static-unit\`) after every change instead of checking only what changed.`,
-      action: `Add \`${BKIT_GATE_CHANGED_SCRIPT}\` to package.json. \`bkit tests changed\` calls it with the changed files as its arguments (repo-relative paths: uncommitted, untracked and committed since the step began; deleted files left out) and never with none. It runs the tests that import those files, the tests that name their paths, and the static checks (lint, format, typecheck) on those files, exiting 0 when clean. Vitest + ESLint example, with \`scripts/gate-changed.sh\` holding \`vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@" && prettier --check --ignore-unknown "$@"\`:\n\n    "${BKIT_GATE_CHANGED_SCRIPT}": "sh scripts/gate-changed.sh"\n\n\`vitest related\` finds only importers; also run the tests that read a changed file by its path (a text search of the test files for each path). The orchestrator's group gate, pre-push and CI still run the whole gates. To keep the whole gate on every change, add \`${changedId}\` to \`bkit.advisories.ignore\` in package.json.\n\n${GATE_CONTENTS_NOTE}`,
+      action: `Add \`${BKIT_GATE_CHANGED_SCRIPT}\` to package.json. \`bkit tests changed\` calls it with the changed files as its arguments (repo-relative paths: uncommitted, untracked and committed since the step began; deleted files left out) and never with none. It runs the tests that import those files, the tests that name their paths, and the static checks (lint, format, typecheck) on those files, exiting 0 when clean. Vitest + ESLint example, with \`scripts/gate-changed.sh\` holding \`vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@" && prettier --check --ignore-unknown "$@"\`:\n\n    "${BKIT_GATE_CHANGED_SCRIPT}": "sh scripts/gate-changed.sh"\n\n\`vitest related\` finds only importers; also run the tests that read a changed file by its path (a text search of the test files for each path). For a copy-and-own reference with commented monorepo, multi-runner batching, runner-config widening and scoped integration examples, see \`.bkit/templates/scripts/ci/bkit-gate-changed.mjs\`. The orchestrator's group gate, pre-push and CI still run the whole gates. To keep the whole gate on every change, add \`${changedId}\` to \`bkit.advisories.ignore\` in package.json.\n\n${GATE_CONTENTS_NOTE}`,
     });
   }
   return findings;
@@ -2016,6 +2031,9 @@ export function runCoreModule(ctx: ModuleContext): void {
   // consumer's `.bkit/` so they are readable in-repo. Force-overwrite (Tier 1).
   console.log(`${logPrefix} ${tag}Running bkit docs pass`);
   runBkitDocs(dryRun, ctx.tokens, ws, logPrefix);
+  if (!dryRun && ctx.issueTracker !== "none") {
+    console.log(formatTrackerAdoptionOffer(logPrefix));
+  }
 
   // 3b2. Template copies — the whole templates root into the consumer's
   // `.bkit/templates/` (never applied to the repo; no-op in dogfood).
@@ -2027,6 +2045,9 @@ export function runCoreModule(ctx: ModuleContext): void {
     }
   }
   warnMissingLintStagedConfig(cwd, logPrefix);
+  if (!dryRun) {
+    syncAreaMap(cwd, { dryRun: false });
+  }
 
   // 3b3. Payload view links — `.bkit/core` + `.bkit/shared` symlinks into the
   // installed package (browse-only, gitignored; no-op in dogfood). A real
@@ -2079,7 +2100,7 @@ export function runCoreModule(ctx: ModuleContext): void {
 
     // Build new canonicalHashes entries from ws.writes (files written in this run).
     // ws.writes is fully populated by the time postDispatch runs.
-    // Exclude .bkit/version itself and .agents/ internal files (not consumer-facing).
+    // Exclude .bkit/version itself; mergeCanonicalHashes drops `.agents/` entries.
     const newCanonicalEntries: Record<string, string> = {};
     for (const entry of ws.writes) {
       // Brand-migrated copy-and-own files carry no hash.
@@ -2087,7 +2108,6 @@ export function runCoreModule(ctx: ModuleContext): void {
       const absPath = path.isAbsolute(entry.path) ? entry.path : path.resolve(cwd, entry.path);
       const relPath = path.relative(cwd, absPath);
       if (relPath === path.join(".bkit", "version")) continue;
-      if (relPath.startsWith(".agents" + path.sep)) continue;
       // Template copies carry no hash.
       if (relPath.startsWith(TEMPLATE_COPIES_DIR + path.sep)) continue;
       // Payload view links carry no hash either — a symlink's bytes are the package's.
@@ -2095,6 +2115,27 @@ export function runCoreModule(ctx: ModuleContext): void {
       if (!fs.existsSync(absPath)) continue;
       const hash = hashFile(absPath);
       if (hash) newCanonicalEntries[relPath] = hash;
+    }
+
+    const wroteEntries = Object.keys(newCanonicalEntries).length;
+
+    // Every force-rendered output is re-hashed from disk, written this run or not. An
+    // existing entry that differs from the file is stale: record the file's hash and
+    // write `.bkit/version`, which `bkit check` counts as drift.
+    const staleRendered: string[] = [];
+    let missingRendered = 0;
+    for (const rel of ctx.renderedOutputs ?? []) {
+      const hash = hashFile(path.resolve(cwd, rel));
+      if (!hash) continue;
+      const recorded = existingCanonical[rel];
+      if (recorded !== undefined && recorded !== hash) staleRendered.push(rel);
+      if (recorded === undefined) missingRendered++;
+      newCanonicalEntries[rel] = hash;
+    }
+    if (staleRendered.length > 0) {
+      console.log(
+        `${logPrefix} ${tag}stale .bkit/version entries re-recorded: ${staleRendered.join(", ")}`,
+      );
     }
 
     // Merge: existing hashes preserved, new writes overwrite (hashes stay current),
@@ -2108,7 +2149,10 @@ export function runCoreModule(ctx: ModuleContext): void {
     // Decide whether a write is needed: version mismatch, first install, new canonical
     // entries, a pruned stale entry, or a changed claudeAllowDerived record.
     const versionChanged = !existingVersion || existingVersion.pinnedVersion !== pkgVersion;
-    const hasNewEntries = Object.keys(newCanonicalEntries).length > 0;
+    // A missing rendered entry is added by a real run; a dry run (`bkit check`) leaves it
+    // alone so a missing entry is not drift.
+    const hasNewEntries =
+      wroteEntries > 0 || staleRendered.length > 0 || (!dryRun && missingRendered > 0);
     const claudeAllowDerived = ctx.claudeAllowRecorded ?? existingVersion?.claudeAllowDerived ?? [];
     const derivedChanged =
       JSON.stringify(claudeAllowDerived) !==

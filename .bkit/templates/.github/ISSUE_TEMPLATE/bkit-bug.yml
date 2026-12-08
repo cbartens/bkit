@@ -3,11 +3,16 @@
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
 name: Bug
 description: Something that worked, or should work, does not.
+type: Bug
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
+        Filing guide: [How to organise work in the tracker](<guide URL>).
+
+        If someone must act before work can proceed, name each person and what they need to do. Follow the guide’s “Human assignees” section at handoff.
+
         Next step:
         - **If** a test or CI run already fails → run `/bkit-debug #<issue number>` on the branch the fix should land on. Debug commits to the branch it runs on.
         - **If** nothing fails yet → run `/bkit-debug #<issue number> [repro]`. It writes a test that fails the way this report describes, then fixes the code until the test passes. **If** no test fails → it stops and says so.

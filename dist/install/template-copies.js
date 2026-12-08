@@ -2,7 +2,7 @@
 // refreshes them, and the dotfile remap they share with the install/upgrade walk.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { NPM_STRIP_REMAP, getPkgRoot, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../shared/package-roots.js";
+import { NPM_STRIP_REMAP, isBkitOwnRepo, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../shared/package-roots.js";
 import { hasLintStagedConfig } from "../checks/tips/detect.js";
 import { readDependencyNames, readPackageJson } from "../shared/package-json.js";
 import { adoptedProjectDocPath, inspectRepoFile, PROJECT_DOC_TOPICS, } from "./project-docs.js";
@@ -38,7 +38,7 @@ export function remapTemplateDest(rel) {
 // flags a stale copy. No-op in dogfood: there the folder IS the package's template source.
 export function syncTemplateCopies(cwd, opts) {
     const changes = { changed: [], added: [], removed: [] };
-    if (path.resolve(cwd) === getPkgRoot())
+    if (isBkitOwnRepo(cwd))
         return changes;
     const srcRoot = getTemplatesRoot();
     const dstRoot = path.join(cwd, TEMPLATE_COPIES_DIR);
@@ -89,6 +89,12 @@ function pruneEmptyDirs(root) {
 }
 /** One-line pointer to the template docs, shared by the install and upgrade messages. */
 export const TEMPLATES_POINTER = "Templates (adopt, do not skip): read .bkit/templates.md; bkit never applies templates, so adopt each copy in .bkit/templates/ unless adoption would break existing functionality — state which you did not adopt and why. (If your own gates scan the repo, ignore .bkit/templates/.)";
+/** Exact opt-in prompt offered when installing or upgrading with a connected tracker. */
+export const TRACKER_ADOPTION_PROMPT = 'Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
+/** Console offer line pointing connected installations and upgrades to the opt-in tracker guide. */
+export function formatTrackerAdoptionOffer(logPrefix) {
+    return `${logPrefix} Optional tracker guide (.bkit/trackers.md § Set up the tracker): ${TRACKER_ADOPTION_PROMPT}`;
+}
 /**
  * Changed templates whose ADOPTED copy also backs a gate: the consequence of leaving it
  * stale, keyed by template rel path. The upgrade line names it so the consequence reaches
@@ -98,13 +104,18 @@ export const TEMPLATES_POINTER = "Templates (adopt, do not skip): read .bkit/tem
 export const TEMPLATE_CHANGE_CONSEQUENCES = {
     "slop-scan.config.json": "your adopted copy's guardrails exemptions are now stale; your slop gate may go red",
 };
+/** Superseded template starters mapped to their renamed replacements (`/`-separated). */
+const RENAMED_TEMPLATE_STARTERS = {
+    ".github/ISSUE_TEMPLATE/bkit-idea.yml": ".github/ISSUE_TEMPLATE/bkit-feature.yml",
+    ".github/ISSUE_TEMPLATE/bkit-change.yml": ".github/ISSUE_TEMPLATE/bkit-task.yml",
+};
 /** Where the project keeps its copy of a changed `docs/{topic}.md` starter, or null. */
 function adoptedDocCopy(rel, cwd) {
     const match = /^docs\/([^/]+)\.md$/.exec(rel);
     if (match === null)
         return null;
     const topic = match[1];
-    if (topic === "components")
+    if (topic === "areas")
         return inspectRepoFile(cwd, rel) === "regular" ? rel : null;
     return PROJECT_DOC_TOPICS.includes(topic)
         ? adoptedProjectDocPath(cwd, topic)
@@ -125,6 +136,22 @@ function formatChangedLine(rel, cwd) {
     return parts.length === 0 ? line : `${line} \u2014 ${parts.join("; ")}`;
 }
 /**
+ * `  removed: <dest>`, plus the renamed starter and where to migrate the project's copy when a
+ * starter moved to a new filename.
+ */
+function formatRemovedLine(rel, cwd) {
+    const line = `  removed: ${path.join(TEMPLATE_COPIES_DIR, rel)}`;
+    const posixRel = rel.split(path.sep).join("/");
+    const successor = RENAMED_TEMPLATE_STARTERS[posixRel];
+    if (successor === undefined)
+        return line;
+    const successorCopy = path.join(TEMPLATE_COPIES_DIR, ...successor.split("/"));
+    const localNote = inspectRepoFile(cwd, rel) === "regular"
+        ? `adopt it by migrating your copy at ${posixRel} to ${successor}`
+        : `adopt it by migrating any local ${posixRel} copy to ${successor}`;
+    return `${line} \u2014 superseded by ${successorCopy}; ${localNote}`;
+}
+/**
  * The upgrade report for a template sync: one line per changed, added or removed
  * template, then where to read about adopting them. Empty when nothing changed.
  */
@@ -132,7 +159,7 @@ export function formatTemplateChanges(changes, cwd) {
     const lines = [
         ...changes.changed.map((rel) => formatChangedLine(rel, cwd)),
         ...changes.added.map((p) => `  added:   ${path.join(TEMPLATE_COPIES_DIR, p)}`),
-        ...changes.removed.map((p) => `  removed: ${path.join(TEMPLATE_COPIES_DIR, p)}`),
+        ...changes.removed.map((rel) => formatRemovedLine(rel, cwd)),
     ];
     if (lines.length === 0)
         return "";
@@ -158,7 +185,7 @@ function formatGateRunsBareLintStaged(cwd) {
 // fix after the calling command's `logPrefix`. Prints in a dry run too; writes nothing. Returns
 // true when it printed. No-op in dogfood.
 export function warnMissingLintStagedConfig(cwd, logPrefix) {
-    if (path.resolve(cwd) === getPkgRoot())
+    if (isBkitOwnRepo(cwd))
         return false;
     if (!formatGateRunsBareLintStaged(cwd))
         return false;

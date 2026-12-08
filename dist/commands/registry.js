@@ -14,6 +14,7 @@ import { countersCommand } from "./workflow/counters.js";
 import { decisionsCommand } from "./workflow/decisions.js";
 import { diskCommand } from "./workflow/disk.js";
 import { fidsCommand } from "./workflow/fids.js";
+import { guardCommand } from "./workflow/guard.js";
 import { issuesCommand } from "./workflow/issues.js";
 import { ledgersCommand } from "./workflow/ledgers.js";
 import { locksCommand } from "./workflow/locks.js";
@@ -52,6 +53,7 @@ export const COMMANDS = [
     runsCommand,
     ledgersCommand,
     contextCommand,
+    guardCommand,
     roadmapCommand,
     plansCommand,
     completenessCommand,

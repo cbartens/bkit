@@ -416,6 +416,53 @@ describe("readguard behaviour parity — shell reads", () => {
       });
     }
   }
+
+  it("tracks a plain shell read whose path escapes spaces with backslashes", async () => {
+    for (const host of HOSTS) {
+      counter += 1;
+      const file = path.join(WORK, `spaced file ${counter}.ts`);
+      fs.writeFileSync(
+        file,
+        Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n") + "\n",
+      );
+      const escaped = file.replace(/ /g, "\\ ");
+      const session = newSession();
+      expect(await run(host, { session, shell: `cat ${escaped}` })).toBe("");
+      const note = await run(host, { session, shell: `sed -n '5,15p' ${escaped}` });
+      expect(note).toContain("[bkit ReadGuard]");
+      expect(note).toContain("lines 5-15");
+
+      const pipedSession = newSession();
+      expect(await run(host, { session: pipedSession, shell: `cat ${escaped} | head -n 5` })).toBe(
+        "",
+      );
+      expect(await run(host, { session: pipedSession, shell: `cat ${escaped} | head -n 5` })).toBe(
+        "",
+      );
+    }
+  });
+
+  it("ignores unbalanced quotes, closed-stdout redirects, and backgrounded or trailing-pipe shell reads", async () => {
+    for (const host of HOSTS) {
+      for (const nonRead of [
+        (f: string) => `cat '${f}`,
+        (f: string) => `cat ${f} >&-`,
+        (f: string) => `cat ${f} &`,
+        (f: string) => `cat ${f} |`,
+      ]) {
+        const session = newSession();
+        const file = newFile();
+        expect(
+          await run(host, { session, shell: nonRead(file) }),
+          `${host}: ${nonRead(file)}`,
+        ).toBe("");
+        expect(
+          await run(host, { session, read: { file, start: 1, end: 20 } }),
+          `${host} follow-up read after: ${nonRead(file)}`,
+        ).toBe("");
+      }
+    }
+  });
 });
 
 describe("readguard behaviour parity — compaction", () => {
@@ -513,14 +560,17 @@ describe("readguard parity — documented deviations", () => {
     const codex = JSON.parse(shared(".codex/hooks.json")).hooks;
     expect(JSON.stringify(codex.PreCompact)).toContain("bkit-readguard.cjs");
     const antigravity = JSON.parse(shared(".agents/plugins/bkit/hooks.json")).hooks;
-    expect(Object.keys(antigravity)).toEqual(["PreToolUse"]);
-    expect(JSON.stringify(antigravity.PreToolUse)).toContain('"matcher":"view_file|run_command"');
+    expect(Object.keys(antigravity).sort()).toEqual(["PreToolUse", "SessionStart"]);
+    expect(JSON.stringify(antigravity.PreToolUse)).toContain(
+      '"matcher":"view_file|read_file|run_command"',
+    );
+    expect(JSON.stringify(antigravity.SessionStart)).toContain("bkit-rules.cjs");
     expect(JSON.parse(shared(".opencode/opencode.json")).plugin).toContain(
       "./plugin/bkit-readguard.js",
     );
   });
 
-  it("Antigravity denies a repeat read once with the note; the identical retry passes", () => {
+  it("Antigravity denies a repeat read once with the note (view_file and read_file); the identical retry passes", () => {
     const session = newSession();
     const file = newFile();
     const read: Call = { session, read: { file, start: 1, end: 10 } };
@@ -530,6 +580,21 @@ describe("readguard parity — documented deviations", () => {
     expect(repeat.reason).toContain("lines 1-10");
     expect(repeat.reason).toContain("Repeat the same call to proceed.");
     expect(spawnHook(ANTIGRAVITY_HOOK, antigravityPayload(read))).toEqual({ decision: "allow" });
+
+    // App 2.0 `read_file` with `Path`, `StartLine`, `EndLine` tracks the same repeat-read range.
+    const app2Session = newSession();
+    const app2File = newFile();
+    const app2Payload = {
+      conversationId: app2Session,
+      toolCall: { name: "read_file", args: { Path: app2File, StartLine: 1, EndLine: 10 } },
+      workspacePaths: [WORK],
+    };
+    expect(spawnHook(ANTIGRAVITY_HOOK, app2Payload)).toEqual({ decision: "allow" });
+    const app2Repeat = spawnHook(ANTIGRAVITY_HOOK, app2Payload);
+    expect(app2Repeat.decision).toBe("deny");
+    expect(app2Repeat.reason).toContain("lines 1-10");
+    expect(app2Repeat.reason).toContain("Repeat the same call to proceed.");
+    expect(spawnHook(ANTIGRAVITY_HOOK, app2Payload)).toEqual({ decision: "allow" });
   });
 
   it("OpenCode reads the whole file when neither offset nor limit is given", async () => {
@@ -557,6 +622,248 @@ describe("readguard parity — documented deviations", () => {
     const ag = spawnSync("node", [ANTIGRAVITY_HOOK], { input: "{not json", encoding: "utf-8" });
     expect(ag.status).toBe(0);
     expect(JSON.parse(ag.stdout)).toEqual({ decision: "allow" });
+  });
+
+  it("read_file uses 800-line default cap so lines 801-1600 are not flagged as repeat", () => {
+    const session = newSession();
+    const largeFile = newFile(2500);
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: { name: "read_file", args: { Path: largeFile } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: { name: "read_file", args: { Path: largeFile, StartLine: 801, EndLine: 1600 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    const repeatFirstPage = spawnHook(ANTIGRAVITY_HOOK, {
+      conversationId: session,
+      toolCall: { name: "read_file", args: { Path: largeFile } },
+      workspacePaths: [WORK],
+    });
+    expect(repeatFirstPage.decision).toBe("deny");
+    expect(repeatFirstPage.reason).toContain("lines 1-800");
+
+    // Genuine repeat reads of small files without StartLine/EndLine still trigger ReadGuard.
+    const smallSession = newSession();
+    const smallFile = newFile(100);
+    const smallPayload = {
+      conversationId: smallSession,
+      toolCall: { name: "read_file", args: { Path: smallFile } },
+      workspacePaths: [WORK],
+    };
+    expect(spawnHook(ANTIGRAVITY_HOOK, smallPayload)).toEqual({ decision: "allow" });
+    const smallRepeat = spawnHook(ANTIGRAVITY_HOOK, smallPayload);
+    expect(smallRepeat.decision).toBe("deny");
+    expect(smallRepeat.reason).toContain("lines 1-100");
+
+    // view_file and Read retain the 2000-line default cap.
+    const viewSession = newSession();
+    const viewFile = newFile(2500);
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: viewSession,
+        toolCall: { name: "view_file", args: { AbsolutePath: viewFile } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    const viewWithin2000 = spawnHook(ANTIGRAVITY_HOOK, {
+      conversationId: viewSession,
+      toolCall: {
+        name: "view_file",
+        args: { AbsolutePath: viewFile, StartLine: 801, EndLine: 1600 },
+      },
+      workspacePaths: [WORK],
+    });
+    expect(viewWithin2000.decision).toBe("deny");
+    expect(viewWithin2000.reason).toContain("lines 801-1600");
+
+    const claudeSession = newSession();
+    const claudeFile = newFile(2500);
+    expect(
+      claudeShaped(
+        spawnHook(CLAUDE_HOOK, {
+          tool_name: "Read",
+          tool_input: { file_path: claudeFile },
+          session_id: claudeSession,
+          cwd: WORK,
+          hook_event_name: "PreToolUse",
+        }),
+      ),
+    ).toBe("");
+    expect(
+      claudeShaped(
+        spawnHook(CLAUDE_HOOK, {
+          tool_name: "Read",
+          tool_input: { file_path: claudeFile, offset: 801, limit: 800 },
+          session_id: claudeSession,
+          cwd: WORK,
+          hook_event_name: "PreToolUse",
+        }),
+      ),
+    ).toContain("lines 801-1600");
+  });
+
+  it("read_file with ByteOffset > 0 is not flagged as a repeat read", () => {
+    counter += 1;
+    const wideFile = path.join(WORK, `wide-${counter}.ts`);
+    fs.writeFileSync(
+      wideFile,
+      Array.from({ length: 200 }, (_, i) => `line ${i + 1}: ${"x".repeat(300)}`).join("\n") + "\n",
+    );
+    expect(fs.statSync(wideFile).size).toBeGreaterThan(46080);
+
+    const session = newSession();
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: { name: "read_file", args: { Path: wideFile, StartLine: 1, EndLine: 200 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+
+    // Byte-offset continuation on the same >46,080-byte slice passes without warning.
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: {
+          name: "read_file",
+          args: { Path: wideFile, StartLine: 1, EndLine: 200, ByteOffset: 46080 },
+        },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+
+    // A positive ByteOffset call returns null without recording the range in a fresh session.
+    const freshSession = newSession();
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: freshSession,
+        toolCall: {
+          name: "read_file",
+          args: { Path: wideFile, StartLine: 1, EndLine: 200, ByteOffset: 46080 },
+        },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: freshSession,
+        toolCall: { name: "read_file", args: { Path: wideFile, StartLine: 1, EndLine: 200 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+
+    // ByteOffset: 0 is not a continuation and still triggers the repeat-read advisory.
+    const zeroOffsetRepeat = spawnHook(ANTIGRAVITY_HOOK, {
+      conversationId: session,
+      toolCall: {
+        name: "read_file",
+        args: { Path: wideFile, StartLine: 1, EndLine: 200, ByteOffset: 0 },
+      },
+      workspacePaths: [WORK],
+    });
+    expect(zeroOffsetRepeat.decision).toBe("deny");
+    expect(zeroOffsetRepeat.reason).toContain("lines 1-200");
+  });
+
+  it("read_file clamps explicit EndLine to 800 lines so lines 801-1600 are not flagged as repeat", () => {
+    const session = newSession();
+    const largeFile = newFile(2500);
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: { name: "read_file", args: { Path: largeFile, StartLine: 1, EndLine: 1600 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: session,
+        toolCall: { name: "read_file", args: { Path: largeFile, StartLine: 801, EndLine: 1600 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+
+    const repeatClampedFirstPage = spawnHook(ANTIGRAVITY_HOOK, {
+      conversationId: session,
+      toolCall: { name: "read_file", args: { Path: largeFile, StartLine: 1, EndLine: 800 } },
+      workspacePaths: [WORK],
+    });
+    expect(repeatClampedFirstPage.decision).toBe("deny");
+    expect(repeatClampedFirstPage.reason).toContain("lines 1-800");
+
+    // Non-1 StartLine with wide EndLine also clamps to StartLine + 799.
+    const offsetSession = newSession();
+    const offsetFile = newFile(2500);
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: offsetSession,
+        toolCall: { name: "read_file", args: { Path: offsetFile, StartLine: 201, EndLine: 1500 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: offsetSession,
+        toolCall: { name: "read_file", args: { Path: offsetFile, StartLine: 1001, EndLine: 1500 } },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+
+    // view_file and Read keep their uncapped explicit range behavior.
+    const viewSession = newSession();
+    const viewFile = newFile(2500);
+    expect(
+      spawnHook(ANTIGRAVITY_HOOK, {
+        conversationId: viewSession,
+        toolCall: {
+          name: "view_file",
+          args: { AbsolutePath: viewFile, StartLine: 1, EndLine: 1600 },
+        },
+        workspacePaths: [WORK],
+      }),
+    ).toEqual({ decision: "allow" });
+    const viewWithinExplicit = spawnHook(ANTIGRAVITY_HOOK, {
+      conversationId: viewSession,
+      toolCall: {
+        name: "view_file",
+        args: { AbsolutePath: viewFile, StartLine: 801, EndLine: 1600 },
+      },
+      workspacePaths: [WORK],
+    });
+    expect(viewWithinExplicit.decision).toBe("deny");
+    expect(viewWithinExplicit.reason).toContain("lines 801-1600");
+
+    const claudeSession = newSession();
+    const claudeFile = newFile(2500);
+    expect(
+      claudeShaped(
+        spawnHook(CLAUDE_HOOK, {
+          tool_name: "Read",
+          tool_input: { file_path: claudeFile, offset: 1, limit: 2200 },
+          session_id: claudeSession,
+          cwd: WORK,
+          hook_event_name: "PreToolUse",
+        }),
+      ),
+    ).toBe("");
+    expect(
+      claudeShaped(
+        spawnHook(CLAUDE_HOOK, {
+          tool_name: "Read",
+          tool_input: { file_path: claudeFile, offset: 2001, limit: 200 },
+          session_id: claudeSession,
+          cwd: WORK,
+          hook_event_name: "PreToolUse",
+        }),
+      ),
+    ).toContain("lines 2001-2200");
   });
 });
 
@@ -607,6 +914,19 @@ describe("readguard structural parity", () => {
     for (const part of ["readguard-payload.js", "antigravity-hook.js"]) {
       const text = fs.readFileSync(path.resolve(".bkit/core/hooks", part), "utf-8");
       expect(b).toContain(text.trim());
+    }
+  });
+
+  it("readguard-engine uses lexShell and defines no separate shellWords tokenizer", () => {
+    const engine = fs.readFileSync(path.resolve(".bkit/core/hooks/readguard-engine.js"), "utf-8");
+    expect(engine).toContain("lexShell(");
+    expect(engine).not.toContain("shellWords");
+    expect(engine).not.toContain("SHELL_COMPLEX_CHARS");
+    const shellLexPath = path.resolve(".bkit/core/hooks/shell-lex.js");
+    expect(fs.existsSync(shellLexPath)).toBe(true);
+    const shellLex = fs.readFileSync(shellLexPath, "utf-8");
+    for (const host of HOSTS) {
+      expect(block(files[host])).toContain(shellLex.trim());
     }
   });
 });

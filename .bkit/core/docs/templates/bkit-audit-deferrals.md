@@ -68,7 +68,7 @@ Give each verified row one verdict.
 - **UNJUSTIFIED:** all four tests hold. `Expected` = a row with the same `key`, `reason: "unjustified"`, the failed test named in `description`, and `status: "TRIAGED"`. Later rows carry `reason` word for word. The work goes back in scope through a plan.
 - **OTHER:** it fits no other verdict. Say what it is, why, and where it goes. **If** the same `OTHER` shows up on 2 runs → propose a new verdict in `Process Improvements`.
 
-**Close evidence:** DONE is the verdict most likely to be wrong, and a plausible commit message is not evidence. Give each DONE or SUPERSEDED a positive reason: a commit, a deleted file or a new owner module. An empty query does not prove absence.
+**Close evidence:** DONE is the verdict most likely to be wrong, and a plausible commit message is not evidence. Give each DONE or SUPERSEDED a positive reason: a commit, a deleted file or a new owner module.
 
 Set UNJUSTIFIED when all four tests hold (`.bkit/jsonl.md` § Deferral Reason):
 
@@ -137,7 +137,7 @@ When you repair a missing or illegal `reason`, use one of the first four enum va
 | --- | --- | --- |
 | `ts` | Not numeric Unix milliseconds: a string, seconds, or missing. The fold order is then undefined | The same row with a fresh `ts` |
 | `status` | Outside `OPEN` / `TRIAGED` / `CLOSED` (`RESOLVED`, `BLOCKED`, `SUPERSEDED`, free text) | `TRIAGED` where the row records analysis, otherwise `OPEN`, with the old word kept in `description`. `CLOSED` comes only from a verdict |
-| `reason` | Missing, or outside `scope-declared` / `hard-blocked` / `needs-decision` / `own-cycle` / `low-severity` / `unjustified` | One of the first four values that the row's text supports, with the old text kept in `description`. Never `unjustified`, and `low-severity` only on a `LOW` row |
+| `reason` | Missing, or outside `scope-declared` / `hard-blocked` / `needs-decision` / `own-cycle` / `low-severity` / `out-of-goal` / `unjustified` | One of the first four values that the row's text supports, with the old text kept in `description`. Never `unjustified`, `low-severity` only on a `LOW` row, and `out-of-goal` only from `build-challenge` |
 
 **If** a winning row has a future `ts` → name its `key` in a finding for the owner, and propose no correction row. **Done when:** `Defects` holds the count of each defect and each `Expected` row, or `none`.
 
@@ -151,7 +151,7 @@ When you repair a missing or illegal `reason`, use one of the first four enum va
 | "The guard is missing at N sites" | Text search for the literal signature. Counting sites is a pattern question |
 | Migrations, workflows, SQL, docs, or other ledgers | Text search. A language server reads one language |
 
-Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. An empty result is inconclusive, not proof of absence. **Done when:** every row verified this pass has its evidence and the tool on its finding. Unverified rows stay counted in `Trend`, and are not passed.
+Pace the reference queries. Re-run an empty or surprisingly low result before giving a close verdict, because a partial answer looks the same as a real one. **Done when:** every row verified this pass has its evidence and the tool on its finding. Unverified rows stay counted in `Trend`, and are not passed.
 
 - [ ] **Step 6 — Reasons:** `reason` records why the row was deferred, and each value implies a check. Re-test the enum value that Step 4 assigned in the same way. UNJUSTIFIED replaces a value only when Step 9's four tests hold.
 
@@ -162,6 +162,7 @@ Pace the reference queries. Re-run an empty or surprisingly low result before gi
 | `needs-decision` | Was the decision made since? Search `docs/decisions.jsonl` |
 | `own-cycle` | Does a plan or an issue for it exist? |
 | `low-severity` | Is it still `LOW`? The four tests never make it `unjustified` |
+| `out-of-goal` | Is the finding still outside the plan's goal, and does the row come from `build-challenge`? The four tests never make it `unjustified` |
 | `scope-declared` | Does the cited doc section exist, and does it predate the row? |
 
 A lifted blocker is the highest-yield finding, so flag it on the verdict. Apply the KEEP trigger rule. **Done when:** every verified row's reason and every KEEP trigger has a result on its finding.
@@ -214,9 +215,9 @@ A lifted blocker is the highest-yield finding, so flag it on the verdict. Apply 
 Within a severity, list the oldest `firstTs` first, using `ts` where `firstTs` is absent. A finding keeps its severity when it becomes a ledger row or an issue. A row's severity is its ledger `severity`, or the one its verdict assigned.
 
 <!-- prettier-ignore -->
-| ID | Severity | Verdict | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Verdict | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

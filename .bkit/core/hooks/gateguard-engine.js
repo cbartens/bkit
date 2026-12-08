@@ -243,6 +243,8 @@ function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
+  if (isScratchPath(filePath, cwd)) return null;
+
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
 
@@ -294,20 +296,7 @@ function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
   return { mode, context: prepared.context };
 }
 
-// Conservative per-host output budgets for delivered advice (reviewed under decision
-// `787-conservative-host-advisory-budgets`; complete-block visibility is unverified).
-const ADVICE_BUDGETS = {
-  claude: { limit: 8000, unit: "chars" },
-  codex: { limit: 2000, unit: "bytes" },
-  cursor: { limit: 2000, unit: "bytes" },
-  antigravity: { limit: 2000, unit: "bytes" },
-  opencode: { limit: 8000, unit: "chars" },
-};
 const ADVICE_NOTICE_RESERVE = 512;
-
-function adviceSize(text, unit) {
-  return unit === "bytes" ? Buffer.byteLength(text, "utf-8") : text.length;
-}
 
 // Selects prepared advice blocks inside `budget`: only whole blocks, in order, with
 // `ADVICE_NOTICE_RESERVE` units kept for the omitted-target notice. Pure: acknowledges
@@ -370,11 +359,11 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 }
 
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
-// relative to the evidence root (`ctx.root`, else `ctx.cwd`); they normalize to the same
+// relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
 // edit is advisory only and never a new-file reuse check: the file may not exist yet.
-function shellTargetBlocks(targets, ctx, sessionId, agentId) {
-  const base = (ctx && (ctx.root || ctx.cwd)) || process.cwd();
+function shellTargetBlocks(targets, root, sessionId, agentId) {
+  const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
@@ -389,66 +378,141 @@ function shellTargetBlocks(targets, ctx, sessionId, agentId) {
   return blocks;
 }
 
-// The name each host's guardrails advice carries in its deny line.
-const ADVICE_HOST_LABELS = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-  opencode: "OpenCode",
-};
-// The most characters of a command the advice echoes back.
-const ADVICE_COMMAND_CHARS = 300;
+// Edit tiers. Every pattern is anchored to the repo-root-relative path, never a basename or a
+// substring, so bkit's own sources (`.bkit/core/**`), shipped settings (`.bkit/shared/**`) and
+// template copies (`.bkit/templates/**`) are never live files.
+const EDIT_LIVE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+];
+// Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
+const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;
+const EDIT_ONCE_PATTERN = /^\.github\/workflows\/.+/;
 
-// `command` cut to `ADVICE_COMMAND_CHARS` whole characters, marked when cut.
-function adviceCommand(command) {
-  const chars = Array.from(String(command || ""));
-  if (chars.length <= ADVICE_COMMAND_CHARS) return chars.join("");
-  return `${chars.slice(0, ADVICE_COMMAND_CHARS).join("")} [cut]`;
+// The nearest directory at or above `dir` that holds a `.git` entry (a folder, or a file in a
+// worktree), or null.
+function editRepoRoot(dir) {
+  let at = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
 }
 
-// The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its ask and secret
-// tiers ran without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
-// `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
-// host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
-// blocks in the text, which the caller acknowledges (`acknowledgeSelected`) once its route
-// has delivered them.
-function composeAdvice(v, host, budget, call = {}) {
-  const label = ADVICE_HOST_LABELS[host] || host;
-  const shown = adviceCommand(call.command);
-  const noPrompt =
-    host === "codex"
-      ? "\nIt runs without confirmation, because Codex cannot prompt for one. Tell the user that you ran it."
-      : "";
-  switch (v.tier) {
-    case "deny":
-      return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
-    case "ask":
-      return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). It is on the PROHIBITED list in every bkit workflow.${noPrompt}\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
-        selected: [],
-      };
-    case "secret":
-      return {
-        text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
-        selected: [],
-      };
-    default:
-      break;
+// `abs` with its symlinks resolved as far as it exists, so a temp dir spelled two ways compares equal.
+function editRealPath(abs) {
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    // the file does not exist yet: resolve its folder instead
+    const dir = path.dirname(abs);
+    return dir === abs ? abs : path.join(editRealPath(dir), path.basename(abs));
   }
-  const fetchNote =
-    v.tier === "fetch"
-      ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
-      : "";
-  const notice = v.edits ? shellEditAdvisory(v.edits) : "";
-  const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
-  const blocks = v.edits
-    ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
-    : [];
-  if (blocks.length === 0) return { text: fixed, selected: [] };
-  const sep = "\n\n";
-  const fixedCost = adviceSize(fixed, budget.unit) + sep.length + (call.reserve || 0);
-  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
-  return { text: `${fixed}${sep}${context}`, selected };
+}
+
+// `filePath` resolved against `cwd` (empty means `process.cwd()`) and made relative to the
+// repository above it: `{ abs, rel }` with real paths, or null when the path is unusable or no
+// repository is found. `rel` starts with `..` or is absolute for a path outside the repository.
+function editRepoRelative(filePath, cwd) {
+  if (!filePath || typeof filePath !== "string") return null;
+  const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const root = editRepoRoot(base);
+  if (!root) return null;
+  const abs = editRealPath(path.resolve(base, filePath));
+  const rel = path.relative(editRealPath(root), abs).replace(/\\/g, "/");
+  return { abs, rel };
+}
+
+function editRelOutside(rel) {
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+// True for a scratch path: the repo-root `tmp/` folder of the repository above `cwd` or a path
+// under it, or a path in a system temp folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under
+// one, each compared as a real path. False when no repository is found.
+function isScratchPath(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return false;
+  if (!editRelOutside(found.rel)) return found.rel === "tmp" || found.rel.startsWith("tmp/");
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some((dir) => {
+    const inTemp = path.relative(editRealPath(dir), found.abs).replace(/\\/g, "/");
+    return !editRelOutside(inTemp);
+  });
+}
+
+// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
+// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
+// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
+// outside the repository. No repository above `cwd` means no tier.
+function editTier(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return null;
+  const { abs, rel } = found;
+  if (rel === "") return null;
+  if (editRelOutside(rel)) {
+    return { tier: "refuse-once", rel: abs };
+  }
+  if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
+    return { tier: "hard", rel };
+  }
+  return EDIT_ONCE_PATTERN.test(rel) ? { tier: "refuse-once", rel } : null;
+}
+
+function editTierAdvice(tier, rel) {
+  if (tier === "hard") {
+    return (
+      `[bkit GateGuard] \`${rel}\` is a live hook, permission or ledger file, so an edit tool call never changes it.\n` +
+      `- Change a hook or permission file through its source in bkit and \`bkit upgrade\`.\n` +
+      `- Add ledger rows with \`bkit ledgers append\`.\n` +
+      `Repeating the call does not run it.`
+    );
+  }
+  return `[bkit GateGuard] \`${rel}\` is a CI workflow file or lies outside the repository, so this first edit call is refused.\nCheck the change is intended before you repeat it.`;
+}
+
+// The edit-tier decision for one edit: null to go on to the checklist, or `{ reason }` to refuse.
+// A hard tier refuses every call. A refuse-once tier refuses the first call under its own
+// `gateguard-edit` hold and logs the identical retry; the retry is spent for the session, so
+// the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
+// and `guardContext` from the guard parts in scope.
+function editTierGate(filePath, sessionId, agentId, cwd, host) {
+  const found = editTier(filePath, cwd);
+  if (!found) return null;
+  const text = editTierAdvice(found.tier, found.rel);
+  if (found.tier === "hard") return { reason: text };
+  if (process.env.BKIT_GATEGUARD === "off") return null;
+  const sid = dedupKey(sessionId, agentId);
+  const key = normalizeIdentity(filePath, cwd);
+  const spent = `edit-tier:${key}`;
+  if (alreadyWarned(sid, spent)) return null;
+  const guard = guardContext({ cwd: cwd || process.cwd() });
+  const held = holdOrRetry(
+    "gateguard-edit",
+    sid,
+    JSON.stringify(["edit-tier", key]),
+    text,
+    {
+      host,
+      session: sessionId,
+      agent: agentId,
+      cwd: cwd || process.cwd(),
+      fid: guard.fid,
+      rule: "edit-tier",
+      command: `edit ${found.rel}`,
+    },
+    guard,
+  );
+  if (!held.allow) return { reason: held.reason };
+  try {
+    markWarned(sid, spent);
+  } catch {
+    // the state file cannot be written: remember the spent hold in this process
+    warnedInProcess.add(inProcessKey(sid, spent));
+  }
+  return null;
 }

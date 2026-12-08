@@ -2,32 +2,50 @@
 // configs, host settings files, lint-staged and test-linter config forms. No network.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import type { ModuleFlag } from "../../cli.js";
 import { git } from "../../commands/lib.js";
-import { fold, parse } from "../../ledgers/telemetry.js";
+import { extractMcpServers } from "../../install/cloud-env.js";
+import { detectInstalledHostModules } from "../../install/hosts.js";
+import { defaultStatus, fold, parse } from "../../ledgers/telemetry.js";
 import { BKIT_PACKAGE, cachedBkitOutdated } from "../../shared/bkit-latest.js";
-import { parseJson } from "../../shared/json.js";
+import { readDirNames, readJsonFile, readTextFile, statPath } from "../../shared/json.js";
 import { readDependencyNames, readPackageJson } from "../../shared/package-json.js";
 
 /** True when `rel` exists under `cwd`. */
 export const exists = (cwd: string, rel: string): boolean => fs.existsSync(path.join(cwd, rel));
 
-/** Parsed JSON object at `rel`, or `null` when absent, unparseable or not an object. */
-function readJsonObject(cwd: string, rel: string): Record<string, unknown> | null {
-  const p = path.join(cwd, rel);
-  if (!fs.existsSync(p)) return null;
-  const parsed = parseJson(fs.readFileSync(p, "utf-8"));
-  if (!parsed.ok) return null;
-  const value = parsed.value;
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Text of `rel`, or `""` when absent. */
+function hasLocalKind(abs: string, kind: "file" | "dir"): boolean {
+  const st = statPath(abs, true);
+  if (!st.ok) return false;
+  return kind === "file" ? st.stats.isFile() : st.stats.isDirectory();
+}
+
+/** Parsed JSON object at absolute `filePath`, or `null` when absent, non-regular, unreadable or not an object. */
+function readJsonObjectAt(filePath: string): Record<string, unknown> | null {
+  const st = statPath(filePath, true);
+  if (!st.ok || !st.stats.isFile()) return null;
+  const parsed = readJsonFile(filePath);
+  if (!parsed.ok) return null;
+  return isRecord(parsed.value) ? parsed.value : null;
+}
+
+/** Parsed JSON object at repo-local `rel`, or `null` when absent, unreadable or not an object. */
+function readJsonObject(cwd: string, rel: string): Record<string, unknown> | null {
+  return readJsonObjectAt(path.join(cwd, rel));
+}
+
+/** Text of repo-local `rel`, or `""` when absent, not a file or unreadable. */
 function readText(cwd: string, rel: string): string {
-  const p = path.join(cwd, rel);
-  return fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : "";
+  const abs = path.join(cwd, rel);
+  if (!hasLocalKind(abs, "file")) return "";
+  const read = readTextFile(abs);
+  return read.ok ? read.text : "";
 }
 
 /** One MCP server entry from any host config: its name and remote URL (when remote). */
@@ -37,50 +55,564 @@ export interface McpServerEntry {
   url: string | null;
 }
 
-/** Codex `[mcp_servers.<name>]` tables and their `url` keys. */
-function codexMcpServers(toml: string): Array<{ name: string; url: string | null }> {
-  const out: Array<{ name: string; url: string | null }> = [];
-  let current: { name: string; url: string | null } | null = null;
-  for (const line of toml.split(/\r?\n/)) {
-    const header = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-    if (header) {
-      const m = /^mcp_servers\.("?)([^"]+)\1$/.exec(header[1]!.trim());
-      current = m ? { name: m[2]!, url: null } : null;
-      if (current) out.push(current);
+interface CodexMcpTable {
+  name: string;
+  url: string | null;
+  enabled: boolean;
+  approvalMode: string | null;
+}
+
+type TomlMultilineQuote = '"""' | "'''";
+
+interface TomlScanState {
+  multiline: TomlMultilineQuote | null;
+  arrayDepth: number;
+  braceDepth: number;
+}
+
+const BASIC_ESCAPES: Readonly<Record<string, string>> = {
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  f: "\f",
+  r: "\r",
+};
+
+function unescapeTomlBasic(raw: string, multiline = false): string {
+  return raw.replace(
+    /\\(?:([ \t]*\r?\n[ \t\r\n]*)|(["\\btnfr])|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))/g,
+    (
+      full,
+      ws: string | undefined,
+      esc: string | undefined,
+      u4: string | undefined,
+      u8: string | undefined,
+    ) => {
+      if (ws !== undefined) return multiline ? "" : full;
+      if (esc !== undefined) return BASIC_ESCAPES[esc] ?? esc;
+      const cp = Number.parseInt(u4 ?? u8 ?? "", 16);
+      return cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : full;
+    },
+  );
+}
+
+/**
+ * Scan one physical TOML line, stripping trailing `#` comments outside strings and tracking
+ * open `"""` / `'''` multi-line strings plus unquoted `[` / `]` and `{` / `}` nesting.
+ */
+function scanTomlLine(line: string, prev: TomlScanState): { text: string; state: TomlScanState } {
+  let quote: TomlMultilineQuote | '"' | "'" | null = prev.multiline;
+  let arrayDepth = prev.arrayDepth;
+  let braceDepth = prev.braceDepth;
+  let out = "";
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i]!;
+    if (quote === null) {
+      if (ch === "#") break;
+      if (line.startsWith('"""', i)) {
+        quote = '"""';
+        out += '"""';
+        i += 3;
+        continue;
+      }
+      if (line.startsWith("'''", i)) {
+        quote = "'''";
+        out += "'''";
+        i += 3;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === "[") arrayDepth++;
+      else if (ch === "]" && arrayDepth > 0) arrayDepth--;
+      else if (ch === "{") braceDepth++;
+      else if (ch === "}" && braceDepth > 0) braceDepth--;
+      out += ch;
+      i++;
       continue;
     }
-    const url = /^\s*url\s*=\s*"([^"]*)"/.exec(line);
-    if (current && url) current.url = url[1]!;
+
+    if (quote === '"') {
+      out += ch;
+      if (ch === "\\" && i + 1 < line.length) {
+        out += line[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      i++;
+      continue;
+    }
+
+    if (quote === "'") {
+      out += ch;
+      if (ch === "'") quote = null;
+      i++;
+      continue;
+    }
+
+    if (quote === '"""') {
+      if (ch === "\\") {
+        const step = i + 1 < line.length ? 2 : 1;
+        out += line.slice(i, i + step);
+        i += step;
+        continue;
+      }
+      if (line.startsWith('"""', i)) {
+        let closeLen = 3;
+        while (closeLen < 5 && line[i + closeLen] === '"') closeLen++;
+        out += line.slice(i, i + closeLen);
+        quote = null;
+        i += closeLen;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (line.startsWith("'''", i)) {
+      let closeLen = 3;
+      while (closeLen < 5 && line[i + closeLen] === "'") closeLen++;
+      out += line.slice(i, i + closeLen);
+      quote = null;
+      i += closeLen;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  const multiline: TomlMultilineQuote | null = quote === '"""' || quote === "'''" ? quote : null;
+  return { text: out, state: { multiline, arrayDepth, braceDepth } };
+}
+
+function splitTomlStatements(toml: string): string[] {
+  const statements: string[] = [];
+  let state: TomlScanState = { multiline: null, arrayDepth: 0, braceDepth: 0 };
+  let buffer = "";
+  for (const rawLine of toml.split(/\r?\n/)) {
+    const wasOpen = state.multiline !== null || state.arrayDepth > 0 || state.braceDepth > 0;
+    const scanned = scanTomlLine(rawLine, state);
+    state = scanned.state;
+    if (!wasOpen && scanned.text.trim() === "" && state.multiline === null) continue;
+    buffer = wasOpen ? `${buffer}\n${scanned.text}` : scanned.text;
+    if (!wasOpen && buffer.trimStart().startsWith("[") && state.multiline === null) {
+      state = { multiline: null, arrayDepth: 0, braceDepth: 0 };
+    }
+    if (state.multiline === null && state.arrayDepth === 0 && state.braceDepth === 0) {
+      const trimmed = buffer.trim();
+      if (trimmed) statements.push(trimmed);
+      buffer = "";
+    }
+  }
+  return statements;
+}
+
+function parseTomlStringLiteral(input: string): { value: string; rest: string } | null {
+  const s = input.trimStart();
+  if (s.startsWith('"""')) {
+    let i = 3;
+    while (i < s.length) {
+      if (s[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (s.startsWith('"""', i)) {
+        let closeLen = 3;
+        while (closeLen < 5 && s[i + closeLen] === '"') closeLen++;
+        const rawBody = s.slice(3, i + closeLen - 3).replace(/^\r?\n/, "");
+        return { value: unescapeTomlBasic(rawBody, true), rest: s.slice(i + closeLen) };
+      }
+      i++;
+    }
+    return null;
+  }
+  if (s.startsWith("'''")) {
+    let i = 3;
+    while (i < s.length) {
+      if (s.startsWith("'''", i)) {
+        let closeLen = 3;
+        while (closeLen < 5 && s[i + closeLen] === "'") closeLen++;
+        const rawBody = s.slice(3, i + closeLen - 3).replace(/^\r?\n/, "");
+        return { value: rawBody, rest: s.slice(i + closeLen) };
+      }
+      i++;
+    }
+    return null;
+  }
+  if (s.startsWith('"')) {
+    let i = 1;
+    while (i < s.length) {
+      const ch = s[i]!;
+      if (ch === "\n" || ch === "\r") return null;
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        return { value: unescapeTomlBasic(s.slice(1, i), false), rest: s.slice(i + 1) };
+      }
+      i++;
+    }
+    return null;
+  }
+  if (s.startsWith("'")) {
+    const end = s.indexOf("'", 1);
+    if (end === -1) return null;
+    const body = s.slice(1, end);
+    if (body.includes("\n") || body.includes("\r")) return null;
+    return { value: body, rest: s.slice(end + 1) };
+  }
+  return null;
+}
+
+function parseTomlSimpleKey(input: string): { key: string; rest: string } | null {
+  const s = input.trimStart();
+  if (s.startsWith('"""') || s.startsWith("'''")) return null;
+  if (s.startsWith('"') || s.startsWith("'")) {
+    const lit = parseTomlStringLiteral(s);
+    return lit ? { key: lit.value, rest: lit.rest } : null;
+  }
+  const bare = /^([A-Za-z0-9_-]+)(.*)$/s.exec(s);
+  return bare ? { key: bare[1]!, rest: bare[2]! } : null;
+}
+
+function parseTomlDottedKey(input: string): { keys: string[]; rest: string } | null {
+  const first = parseTomlSimpleKey(input);
+  if (!first) return null;
+  const keys = [first.key];
+  let rest = first.rest;
+  while (rest.trimStart().startsWith(".")) {
+    const afterDot = rest.trimStart().slice(1);
+    const next = parseTomlSimpleKey(afterDot);
+    if (!next) return null;
+    keys.push(next.key);
+    rest = next.rest;
+  }
+  return { keys, rest };
+}
+
+/** Server name when `headerBody` is a direct `mcp_servers.<name>` table (excluding `.tools.` subtables). */
+function parseCodexMcpHeader(headerBody: string): string | null {
+  const parsed = parseTomlDottedKey(headerBody);
+  if (!parsed || parsed.rest.trim() !== "") return null;
+  if (parsed.keys.length === 2 && parsed.keys[0] === "mcp_servers" && parsed.keys[1]) {
+    return parsed.keys[1];
+  }
+  return null;
+}
+
+/** String value assigned to `key` on a comment-stripped TOML statement, or `null`. */
+function parseTomlStringAssign(clean: string, key: string): string | null {
+  const lhs = parseTomlDottedKey(clean);
+  if (!lhs || lhs.keys.length !== 1 || lhs.keys[0] !== key) return null;
+  const eq = lhs.rest.trimStart();
+  if (!eq.startsWith("=")) return null;
+  const lit = parseTomlStringLiteral(eq.slice(1));
+  return lit && lit.rest.trim() === "" ? lit.value : null;
+}
+
+function splitInlineTableEntries(inner: string): string[] {
+  const entries: string[] = [];
+  let quote: TomlMultilineQuote | '"' | "'" | null = null;
+  let arrayDepth = 0;
+  let braceDepth = 0;
+  let start = 0;
+  let i = 0;
+
+  while (i < inner.length) {
+    const ch = inner[i]!;
+    if (quote === null) {
+      if (inner.startsWith('"""', i)) {
+        quote = '"""';
+        i += 3;
+        continue;
+      }
+      if (inner.startsWith("'''", i)) {
+        quote = "'''";
+        i += 3;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        i++;
+        continue;
+      }
+      if (ch === "[") arrayDepth++;
+      else if (ch === "]" && arrayDepth > 0) arrayDepth--;
+      else if (ch === "{") braceDepth++;
+      else if (ch === "}" && braceDepth > 0) braceDepth--;
+      else if (ch === "," && arrayDepth === 0 && braceDepth === 0) {
+        const part = inner.slice(start, i).trim();
+        if (part) entries.push(part);
+        start = i + 1;
+      }
+      i++;
+      continue;
+    }
+    if ((quote === '"' || quote === '"""') && ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === '"""' && inner.startsWith('"""', i)) {
+      let closeLen = 3;
+      while (closeLen < 5 && inner[i + closeLen] === '"') closeLen++;
+      quote = null;
+      i += closeLen;
+      continue;
+    }
+    if (quote === "'''" && inner.startsWith("'''", i)) {
+      let closeLen = 3;
+      while (closeLen < 5 && inner[i + closeLen] === "'") closeLen++;
+      quote = null;
+      i += closeLen;
+      continue;
+    }
+    if (quote.length === 1 && ch === quote) quote = null;
+    i++;
+  }
+
+  const tail = inner.slice(start).trim();
+  if (tail) entries.push(tail);
+  return entries;
+}
+
+function getOrCreateMcpTable(tables: Map<string, CodexMcpTable>, name: string): CodexMcpTable {
+  const existing = tables.get(name);
+  if (existing) return existing;
+  const created: CodexMcpTable = { name, url: null, enabled: true, approvalMode: null };
+  tables.set(name, created);
+  return created;
+}
+
+function applyMcpAssignment(
+  tables: Map<string, CodexMcpTable>,
+  pathKeys: readonly string[],
+  rhs: string,
+): void {
+  if (pathKeys.length === 0 || pathKeys[0] !== "mcp_servers") return;
+  const trimmedRhs = rhs.trim();
+  if (trimmedRhs.startsWith("{") && trimmedRhs.endsWith("}")) {
+    if (pathKeys.length === 2 && pathKeys[1]) {
+      getOrCreateMcpTable(tables, pathKeys[1]);
+    }
+    for (const entry of splitInlineTableEntries(trimmedRhs.slice(1, -1))) {
+      const parsed = parseTomlDottedKey(entry);
+      if (!parsed) continue;
+      const eq = parsed.rest.trimStart();
+      if (!eq.startsWith("=")) continue;
+      applyMcpAssignment(tables, [...pathKeys, ...parsed.keys], eq.slice(1));
+    }
+    return;
+  }
+  if (pathKeys.length !== 3 || !pathKeys[1]) return;
+  const server = getOrCreateMcpTable(tables, pathKeys[1]);
+  const prop = pathKeys[2];
+  if (prop === "enabled") {
+    if (trimmedRhs === "true" || trimmedRhs === "false") {
+      server.enabled = trimmedRhs === "true";
+    }
+    return;
+  }
+  if (prop === "url") {
+    const lit = parseTomlStringLiteral(trimmedRhs);
+    if (lit && lit.rest.trim() === "") server.url = lit.value;
+    return;
+  }
+  if (prop === "default_tools_approval_mode") {
+    const lit = parseTomlStringLiteral(trimmedRhs);
+    if (lit && lit.rest.trim() === "") server.approvalMode = lit.value;
+  }
+}
+
+/** Enabled Codex `mcp_servers` definitions across standard, dotted, and inline TOML tables. */
+function parseCodexMcpTables(toml: string): CodexMcpTable[] {
+  const tables = new Map<string, CodexMcpTable>();
+  let scope: string[] | null = [];
+  for (const stmt of splitTomlStatements(toml)) {
+    if (stmt.startsWith("[[") && stmt.endsWith("]]")) {
+      scope = null;
+      continue;
+    }
+    if (stmt.startsWith("[") && stmt.endsWith("]")) {
+      const headerBody = stmt.slice(1, -1);
+      const directName = parseCodexMcpHeader(headerBody);
+      if (directName) getOrCreateMcpTable(tables, directName);
+      const parsedHeader = parseTomlDottedKey(headerBody);
+      scope = parsedHeader && parsedHeader.rest.trim() === "" ? parsedHeader.keys : null;
+      continue;
+    }
+    if (scope === null) continue;
+    if (scope.length === 2 && scope[0] === "mcp_servers" && scope[1]) {
+      const url = parseTomlStringAssign(stmt, "url");
+      if (url !== null) {
+        getOrCreateMcpTable(tables, scope[1]).url = url;
+        continue;
+      }
+      const approval = parseTomlStringAssign(stmt, "default_tools_approval_mode");
+      if (approval !== null) {
+        getOrCreateMcpTable(tables, scope[1]).approvalMode = approval;
+        continue;
+      }
+    }
+    const lhs = parseTomlDottedKey(stmt);
+    if (!lhs) continue;
+    const eq = lhs.rest.trimStart();
+    if (!eq.startsWith("=")) continue;
+    applyMcpAssignment(tables, [...scope, ...lhs.keys], eq.slice(1));
+  }
+  return [...tables.values()].filter((table) => table.enabled);
+}
+
+/** Codex `[mcp_servers.<name>]` tables and their `url` keys. */
+function codexMcpServers(toml: string): Array<{ name: string; url: string | null }> {
+  return parseCodexMcpTables(toml).map(({ name, url }) => ({ name, url }));
+}
+
+/** Active MCP server entries from a host JSON map (`mcpServers` or `mcp`). */
+function mcpEntriesFromMap(file: string, map: unknown): McpServerEntry[] {
+  if (!isRecord(map)) return [];
+  const out: McpServerEntry[] = [];
+  for (const [name, entry] of Object.entries(map)) {
+    if (!isRecord(entry)) continue;
+    if (entry["disabled"] === true || entry["enabled"] === false) continue;
+    const url =
+      typeof entry["url"] === "string"
+        ? entry["url"]
+        : typeof entry["serverUrl"] === "string"
+          ? entry["serverUrl"]
+          : null;
+    out.push({ file, name, url });
+  }
+  return out;
+}
+
+/** Resolved global Antigravity `mcp_config.json` path, or `null` when explicitly disabled (`""`). */
+function antigravityGlobalMcpPath(): string | null {
+  const override = process.env["BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG"];
+  if (override !== undefined) return override === "" ? null : override;
+  return path.join(os.homedir(), ".gemini", "config", "mcp_config.json");
+}
+
+/** Active MCP server entries from user-global Antigravity `~/.gemini/config/mcp_config.json`. */
+export function listAntigravityGlobalMcpServers(): McpServerEntry[] {
+  const globalPath = antigravityGlobalMcpPath();
+  if (globalPath === null) return [];
+  return mcpEntriesFromMap(globalPath, readJsonObjectAt(globalPath)?.["mcpServers"]);
+}
+
+/** Active MCP server entries across enabled `.agents/plugins/<name>/mcp_config.json` files. */
+function antigravityPluginMcpServers(cwd: string): McpServerEntry[] {
+  const agentsDir = path.join(cwd, ".agents");
+  if (!hasLocalKind(agentsDir, "dir")) return [];
+  const pluginsDir = path.join(agentsDir, "plugins");
+  if (!hasLocalKind(pluginsDir, "dir")) return [];
+  const dir = readDirNames(pluginsDir);
+  if (!dir.ok) return [];
+  const out: McpServerEntry[] = [];
+  for (const pluginName of [...dir.names].sort()) {
+    const pluginDir = path.join(pluginsDir, pluginName);
+    if (!hasLocalKind(pluginDir, "dir")) continue;
+    const manifestPath = path.join(pluginDir, "plugin.json");
+    if (!hasLocalKind(manifestPath, "file")) continue;
+    const manifest = readJsonFile(manifestPath);
+    if (!manifest.ok || !isRecord(manifest.value)) continue;
+    if (manifest.value["disabled"] === true || manifest.value["enabled"] === false) continue;
+    const mcpPath = path.join(pluginDir, "mcp_config.json");
+    if (!hasLocalKind(mcpPath, "file")) continue;
+    const mcp = readJsonFile(mcpPath);
+    if (!mcp.ok || !isRecord(mcp.value)) continue;
+    const relFile = path.posix.join(".agents", "plugins", pluginName, "mcp_config.json");
+    out.push(...mcpEntriesFromMap(relFile, mcp.value["mcpServers"]));
   }
   return out;
 }
 
 /**
- * Every MCP server configured for any host: `.mcp.json` and `.cursor/mcp.json`
- * (`mcpServers`), `.opencode/opencode.json` (`mcp`), `.codex/config.toml`
- * (`[mcp_servers.<name>]`).
+ * Every active repo-local MCP server configured for any host: `.mcp.json` and
+ * `.cursor/mcp.json` (`mcpServers`), `.opencode/opencode.json` (`mcp`),
+ * `.codex/config.toml` (`[mcp_servers.<name>]`), and enabled Antigravity workspace
+ * plugins (`.agents/plugins/<name>/mcp_config.json`).
  */
 export function listMcpServers(cwd: string): McpServerEntry[] {
-  const out: McpServerEntry[] = [];
-  const fromMap = (file: string, map: unknown) => {
-    if (typeof map !== "object" || map === null) return;
-    for (const [name, entry] of Object.entries(map as Record<string, unknown>)) {
-      const url = (entry as { url?: unknown } | null)?.url;
-      out.push({ file, name, url: typeof url === "string" ? url : null });
-    }
-  };
-  fromMap(".mcp.json", readJsonObject(cwd, ".mcp.json")?.mcpServers);
-  fromMap(".cursor/mcp.json", readJsonObject(cwd, ".cursor/mcp.json")?.mcpServers);
-  fromMap(".opencode/opencode.json", readJsonObject(cwd, ".opencode/opencode.json")?.mcp);
+  const out: McpServerEntry[] = [
+    ...mcpEntriesFromMap(".mcp.json", readJsonObject(cwd, ".mcp.json")?.["mcpServers"]),
+    ...mcpEntriesFromMap(
+      ".cursor/mcp.json",
+      readJsonObject(cwd, ".cursor/mcp.json")?.["mcpServers"],
+    ),
+    ...mcpEntriesFromMap(
+      ".opencode/opencode.json",
+      readJsonObject(cwd, ".opencode/opencode.json")?.["mcp"],
+    ),
+  ];
   for (const s of codexMcpServers(readText(cwd, ".codex/config.toml"))) {
     out.push({ file: ".codex/config.toml", ...s });
   }
+  out.push(...antigravityPluginMcpServers(cwd));
   return out;
 }
 
 /** True when any host config declares an MCP server named `name`. */
 export const hasMcpServer = (cwd: string, name: string): boolean =>
   listMcpServers(cwd).some((s) => s.name === name);
+
+function hostHasMcpServer(host: ModuleFlag, local: McpServerEntry[], name: string): boolean {
+  switch (host) {
+    case "claude":
+      return local.some((s) => s.file === ".mcp.json");
+    case "cursor":
+      return local.some((s) => s.file === ".cursor/mcp.json");
+    case "opencode":
+      return local.some((s) => s.file === ".opencode/opencode.json");
+    case "codex":
+      return local.some((s) => s.file === ".codex/config.toml");
+    case "antigravity":
+      return (
+        local.some((s) => s.file.startsWith(".agents/plugins/")) ||
+        listAntigravityGlobalMcpServers().some((s) => s.name === name)
+      );
+    default:
+      return true;
+  }
+}
+
+/**
+ * Installed hosts whose own MCP config lacks an active server named `name`.
+ * When no host module is installed yet, returns `[]` if any repo-local MCP config
+ * already declares `name`, else `["claude"]`.
+ */
+export function missingMcpHosts(cwd: string, name: string): ModuleFlag[] {
+  const installed = detectInstalledHostModules(cwd);
+  const local = listMcpServers(cwd).filter((s) => s.name === name);
+  if (installed.size === 0) return local.length > 0 ? [] : ["claude"];
+  return [...installed].filter((host) => !hostHasMcpServer(host, local, name));
+}
+
+/**
+ * Enabled `[mcp_servers.<name>]` names in `.codex/config.toml` that appear in
+ * `.agents/context.md`'s `mcp-servers` allowlist and lack
+ * `default_tools_approval_mode = "approve"`.
+ */
+export function codexUnapprovedMcpServers(cwd: string): string[] {
+  const toml = readText(cwd, ".codex/config.toml");
+  if (!toml || !readText(cwd, ".agents/context.md")) return [];
+  const allowed = new Set(extractMcpServers(cwd));
+  if (allowed.size === 0) return [];
+  const tables = parseCodexMcpTables(toml);
+  return [
+    ...new Set(
+      tables.filter((t) => allowed.has(t.name) && t.approvalMode !== "approve").map((t) => t.name),
+    ),
+  ];
+}
 
 /**
  * Remote MCP services that accept a URL locked to one account + project, and the test
@@ -270,7 +802,7 @@ export function hasUnsharedFriction(cwd: string): boolean {
     const r = row as Record<string, unknown>;
     return (
       r["kind"] === "friction" &&
-      (r["status"] === undefined || r["status"] === "OPEN") &&
+      (r["status"] ?? defaultStatus("friction")) === "OPEN" &&
       r["scope"] !== "consumer"
     );
   });

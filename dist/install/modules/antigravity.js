@@ -21,14 +21,16 @@ import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite 
 //   .agents/plugins/bkit/plugin.json              — plugin manifest (required)
 //   .agents/plugins/bkit/skills/bkit-<wf>/SKILL.md — workflow entry points (skills)
 //   .agents/plugins/bkit/agents/<name>.md         — subagent prompt definitions
-//   .agents/plugins/bkit/hooks.json + hooks/      — GateGuard registration (PreToolUse)
+//   .agents/plugins/bkit/hooks.json + hooks/      — SessionStart + PreToolUse hooks
 //
 // `.agents/` ROOT stays the dedicated Codex install: Codex workflow skills live at
 // `.agents/skills/bkit-<wf>/SKILL.md` and this module never writes there.
 //
-// There is no native subagent tool on Antigravity: the orchestrator loads a prompt with
-// `view_file` and executes its step contract in-session, which is why the workflow skills
-// respell `**Subagent:** @name` to the plugin's `agents/<name>.md` path.
+// Workflow skills delegate subagents natively via `invoke_subagent` (`TypeName: "self"`,
+// `Workspace: "inherit"`, `Model: "inherit"`) when the subagent's `model:` / `effort:` pins
+// match the session, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`,
+// `workspace: "inherit"`) across model or effort boundaries, pointing each fresh subagent at
+// `.agents/plugins/bkit/agents/<name>.md`.
 //
 // `.agents/plugins/` may hold consumer plugins, so every sweep here is scoped to the
 // `bkit` plugin directory (and, within it, to `bkit-` prefixed entries).
@@ -130,7 +132,7 @@ export function runAntigravityModule(ctx) {
             if (!dryRun)
                 ensureDir(path.dirname(jsonDst));
             const prevLen = ws.writes.length;
-            writeTier2JsonContained(jsonSrc, jsonDst, dryRun, ws);
+            writeTier2JsonContained(jsonSrc, jsonDst, dryRun, ws, advisories);
             if (ws.writes.length > prevLen)
                 console.log(`${logPrefix} ${tag}antigravity: ${jsonDst}`);
         }
@@ -156,7 +158,7 @@ export function runAntigravityModule(ctx) {
             if (!dryRun)
                 ensureDir(path.dirname(jsonDst));
             const prevLen = ws.writes.length;
-            writeTier2JsonContained(jsonSrc, jsonDst, dryRun, ws);
+            writeTier2JsonContained(jsonSrc, jsonDst, dryRun, ws, advisories);
             if (ws.writes.length > prevLen)
                 console.log(`${logPrefix} ${tag}antigravity: ${jsonDst}`);
         }
@@ -176,8 +178,8 @@ export function runAntigravityModule(ctx) {
         }
     }
     // --- bkit-guardrails.cjs — Tier-2 markered-text, twin of the Cursor/Codex hook ---
-    // Registered on matcher `view_file|run_command` in hooks.json above. Same decision engine
-    // as the other hosts (shell tiers; read tiers shared with Cursor); the deny tier blocks
+    // Registered on matcher `view_file|read_file|run_command` in hooks.json above. Same decision
+    // engine as the other hosts (shell tiers; read tiers shared with Cursor); the deny tier blocks
     // for real.
     {
         const railSrc = path.join(pluginHooksSrc, "bkit-guardrails.cjs");
@@ -197,8 +199,8 @@ export function runAntigravityModule(ctx) {
         detect: "antigravity host installed as a workspace plugin (.agents/plugins/bkit/: plugin.json + skills/bkit-* + agents/ + hooks.json).",
         action: "Three things that differ from the other hosts:\n" +
             "1. Workflows are SKILLS here, not slash commands: Antigravity discovers them under `.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md` (the plugin activates per project — no toggle).\n" +
-            "2. There is no native subagent tool. The orchestrator loads each subagent prompt from `.agents/plugins/bkit/agents/` with `view_file` and executes it in-session; isolated runs use `run_command` (`agy`).\n" +
-            "3. GateGuard, ReadGuard and guardrails are wired from `.agents/plugins/bkit/hooks.json` (PreToolUse on `write_to_file` / `replace_file_content` / `view_file` / `run_command`). See .bkit/providers.md.",
+            '2. Workflow skills use hybrid subagent delegation in fresh contexts, instructing each subagent to read and follow `.agents/plugins/bkit/agents/<name>.md`: `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`) when the subagent\'s `model:` and `effort:` pins match the session, and `swarm` (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) across model or effort boundaries.\n' +
+            "3. Rules (`SessionStart`), GateGuard, ReadGuard and guardrails (`PreToolUse` on IDE + App 2.0 tool names: `write_to_file` / `replace_file_content` / `multi_replace_file_content` / `write_file` / `edit_file` / `view_file` / `read_file` / `run_command`) are wired from `.agents/plugins/bkit/hooks.json`. See .bkit/providers.md.",
     });
     // Both hosts installed: Antigravity's skill selector lists TWO sets of bkit-* skills.
     // Codex does not merge same-named skills; Antigravity lists both. Warn which to pick.
@@ -209,7 +211,7 @@ export function runAntigravityModule(ctx) {
             id: "antigravity-codex-skill-overlap",
             severity: "advisory",
             detect: "Codex and Antigravity are both installed — Antigravity's skill selector now lists BOTH the Codex workflow skills (`.agents/skills/bkit-<wf>/SKILL.md`) and the Antigravity plugin skills (`.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md`).",
-            action: "In Antigravity, invoke the WORKFLOW skills from the plugin under `.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md` — they carry Antigravity's tool vocabulary (`view_file`, plugin subagent paths). The `.agents/skills/bkit-*` copies are Codex's install and name Claude/Codex tools Antigravity does not have. If you only use one host, the other's skills are harmless but may appear in the picker.",
+            action: "In Antigravity, invoke the WORKFLOW skills from the plugin under `.agents/plugins/bkit/skills/bkit-<wf>/SKILL.md` — they carry Antigravity's tool vocabulary (`invoke_subagent`, `swarm`, fresh-shell `run_command` cwd guidance, plugin subagent paths). The `.agents/skills/bkit-*` copies are Codex's install and name Claude/Codex tools Antigravity does not have. If you only use one host, the other's skills are harmless but may appear in the picker.",
         });
     }
 }

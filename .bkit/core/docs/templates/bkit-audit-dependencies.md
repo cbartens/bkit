@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER push, merge, label, close or comment on a PR.
+> - NEVER push, and NEVER merge, label, close or comment on a PR on the git host. The Step 8 merges are local, in the throwaway worktree.
 > - NEVER commit onto the integration branch.
 > - Treat the throwaway worktree as evidence only, and remove it before the report finishes.
 > - Never resolve a lockfile conflict as text, or with `-X ours` / `-X theirs`.
@@ -34,12 +34,12 @@ Every dependency PR rewrites the lockfile. Left unbatched, the PRs go stale agai
 - Dependency-bot best-practice and security presets (e.g., Renovate `config:best-practices`, and the presets it extends: `security:minimumReleaseAgeNpm`, `helpers:pinGitHubActionDigests`, `docker:pinDigests`, `abandonments:recommended`, `:configMigration`). Record the bot version.
 - Package-manager supply-chain settings (e.g., pnpm `minimumReleaseAge`, `trustPolicy: no-downgrade`, `blockExoticSubdeps`, `allowBuilds`, `strictDepBuilds`). Read the package manager's defaults from the release notes of the pinned major, not the latest docs.
 - Registry provenance and trusted publishing (e.g., npm provenance).
-- OpenSSF Scorecard; record version.
+- OpenSSF Scorecard; record the version.
 - OpenSSF Concise Guide for Evaluating Open Source Software; record revision date.
 - Vulnerability scanner and advisory database (e.g., Trivy, OSV-Scanner, GitHub Advisory Database).
 - Lockfile-integrity linter (e.g., lockfile-lint). Unreadable format → apply checks by hand.
 - Runtime end-of-life catalogue (e.g., endoflife.date); record the date read.
-- SPDX License List; record version.
+- SPDX License List; record the version.
 - Install-script supply-chain attacks (e.g., Shai-Hulud, September 2025, and Shai-Hulud 2.0, November 2025).
 - bkit block of `docs/deployments.md` (bkit version from `.bkit/version`): § Dependency updaters; § Manual CVE handling (when an alert fires)
 
@@ -188,7 +188,7 @@ The batch verdict goes in `Summary`, not on each PR. The CI result of the landin
 - [ ] **Step 8 — Batch:** Make a detached worktree off the audited commit (`bkit:anchor` `baseSha`), not the remote integration ref.
   - **If** the local branch is ahead → the landing push carries those commits, so the batch builds on them.
   - Do not create a new branch.
-  - Merge each IN BATCH PR (`git merge --no-edit`), and NEVER push.
+  - Merge the head of each IN BATCH PR into the worktree (`git merge --no-edit`), and NEVER push.
   - **If** the lockfile conflicts:
     - Never resolve it as text.
     - Take the integration copy and regenerate it (`git checkout <integration> -- <lockfile>`, then `git merge --continue`, in the worktree only).
@@ -254,7 +254,7 @@ The batch verdict goes in `Summary`, not on each PR. The CI result of the landin
 
   **Done when:** `Plan` holds the table, the commands, both costs, and the watch.
 
-- [ ] **Step 12 — Excluded:** The report lists only. It does not label, comment or close. Class C and blocked PRs stay open. The report supplies the comment text (what broke and the fix) and the labels (deferred, plus the major label on a major). Comments start with the marker in `Project Instructions`, so the next step finds the marker and edits the existing comment. A PR the batch carries is closed after the landing, with a pointer to the batch. A breaking major or migration is DECISION and goes in `Recommendations`. **If** it is real work → name the issue to open. DECISION evidence is more than the bare PR: the migration guide, the breaking changes checked against the codebase with hit counts, codemods, the peer-dependency matrix, and the rollback path. **Done when:** `Excluded` has a row per out-of-batch PR: verdict · labels · comment text or DECISION evidence.
+- [ ] **Step 12 — Excluded:** The report lists only. This run does not label, comment or close. Class C and blocked PRs stay open. The report supplies the comment text (what broke and the fix) and the labels (deferred, plus the major label on a major). Comments start with the marker in `Project Instructions`, so the next step finds the marker and edits the existing comment. A PR the batch carries is closed after the landing, with a pointer to the batch. A breaking major or migration is DECISION and goes in `Recommendations`. **If** it is real work → name the issue to open. DECISION evidence is more than the bare PR: the migration guide, the breaking changes checked against the codebase with hit counts, codemods, the peer-dependency matrix, and the rollback path. **Done when:** `Excluded` has a row per out-of-batch PR: verdict · labels · comment text or DECISION evidence.
 - [ ] **Step 13 — Unseen:** Check the surfaces the bot cannot see.
   - (a) New advisories against the committed baseline. The delta script reports advisories not in the baseline, and stale baseline entries.
     - **If** the batch fixes one → remove its baseline entry in the same commit.
@@ -318,9 +318,9 @@ The batch verdict goes in `Summary`, not on each PR. The CI result of the landin
 Within a severity, list shipped exposure first.
 
 <!-- prettier-ignore -->
-| ID | Severity | Verdict | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Verdict | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

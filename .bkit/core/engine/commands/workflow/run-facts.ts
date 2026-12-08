@@ -310,18 +310,47 @@ export function claudeTranscripts(env: NodeJS.ProcessEnv, home: string): ClaudeT
   };
 }
 
+/** Where Antigravity 2.0 keeps the transcripts of the conversations that ran a workflow. */
+export interface AntigravityTranscripts {
+  /** The running conversation's id; undefined outside Antigravity 2.0. */
+  conversationId: string | undefined;
+  /** Antigravity 2.0's app data dir: `ANTIGRAVITY_APP_DATA_DIR`, else `~/.gemini/antigravity`. */
+  appDataDir: string;
+}
+
+/**
+ * Antigravity 2.0 sets `ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_APP_DATA_DIR` in the
+ * environment of shell commands its session runs, so `bkit workflows close` can locate
+ * `<appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
+ */
+export function antigravityTranscripts(
+  env: NodeJS.ProcessEnv,
+  home: string,
+): AntigravityTranscripts {
+  return {
+    conversationId: env.ANTIGRAVITY_CONVERSATION_ID,
+    appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || path.join(home, ".gemini", "antigravity"),
+  };
+}
+
 const SESSION_ID = /^[0-9A-Za-z][0-9A-Za-z_-]*$/;
 
 /**
  * The chat a host runs this command in, or undefined when the host names none. Claude Code
- * only: it sets `CLAUDE_CODE_SESSION_ID`; nothing in this repo confirms a variable naming the
- * chat on Codex, opencode, Cursor or Antigravity.
+ * sets `CLAUDE_CODE_SESSION_ID` and Antigravity 2.0 sets `ANTIGRAVITY_CONVERSATION_ID`; nothing
+ * in this repo confirms a variable naming the chat on Codex, opencode or Cursor.
  */
 export function hostChat(
   env: NodeJS.ProcessEnv,
-): { platform: "claude-code"; id: string } | undefined {
-  const id = env.CLAUDE_CODE_SESSION_ID;
-  return id !== undefined && SESSION_ID.test(id) ? { platform: "claude-code", id } : undefined;
+): { platform: "claude-code" | "antigravity"; id: string } | undefined {
+  const claudeId = env.CLAUDE_CODE_SESSION_ID;
+  if (claudeId !== undefined && claudeId !== "") {
+    return SESSION_ID.test(claudeId) ? { platform: "claude-code", id: claudeId } : undefined;
+  }
+  const agyId = env.ANTIGRAVITY_CONVERSATION_ID;
+  return agyId !== undefined && SESSION_ID.test(agyId)
+    ? { platform: "antigravity", id: agyId }
+    : undefined;
 }
 
 /**
@@ -348,6 +377,7 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "correction-rejected",
   "correction-candidate",
   "correction-succeeded",
+  "decision-answer",
 ]);
 
 /** The `session` fingerprints on the run's status rows, in row order, each once. */
@@ -385,35 +415,34 @@ function subagentCalls(file: string): Array<[number, number]> | null {
   return calls;
 }
 
-/**
- * The run's subagents' context peaks per agent type, from every Claude Code chat that ran
- * it: the chat running the close, and each chat whose fingerprint `chats` holds (the run's
- * `session` rows). Transcripts: `<claudeDir>/projects/<project>/<session>/subagents/agent-*.jsonl`,
- * each with its `agent-*.meta.json` naming the agent type (`unknown` without one). Each model
- * call goes by its own timestamp: a subagent counts in `runs` when one of its calls falls in
- * [startMs, endMs], and `peak` is the largest of those calls. Context of one model call =
- * input + cache write + cache read tokens, the same sum the harvest's `contextPeak` takes.
- * Undefined when no chat is known, no transcript is found or no subagent called the model
- * in the run. Never throws: a folder or transcript that cannot be read counts as absent.
- *
- * Claude Code only. The other hosts bkit renders for record nothing here:
- * - Cursor keeps no token counts in its local chats (the harvest reads them and finds none).
- * - Codex (`~/.codex/sessions/.../rollout-*.jsonl`, `token_count` events) and opencode
- *   (`~/.local/share/opencode/opencode.db`) keep token counts, but nothing in this repo
- *   confirms an environment variable naming the running session, so a close cannot tell its
- *   own run's transcripts from another chat's.
- * - Antigravity keeps protobuf in SQLite whose token fields nothing in this repo documents.
- */
-export function agentContextBlock(
+/** One Antigravity 2.0 conversation transcript's model calls: `[ms, context]` each, or null when unreadable. */
+function plannerCalls(file: string): Array<[number, number]> | null {
+  const read = readTextFile(file);
+  if (!read.ok) return null;
+  const calls: Array<[number, number]> = [];
+  for (const line of read.text.split("\n")) {
+    const parsed = line.trim() === "" ? null : parseJson(line);
+    if (parsed === null || !parsed.ok) continue;
+    const d = parsed.value as Record<string, unknown> | null;
+    if (d === null || typeof d !== "object") continue;
+    if (d.type !== "PLANNER_RESPONSE") continue;
+    const at = msOf(d.created_at);
+    if (!Number.isFinite(at)) continue;
+    const n = (k: string) => (typeof d[k] === "number" ? (d[k] as number) : 0);
+    calls.push([at, n("input_tokens") + n("cache_read_tokens")]);
+  }
+  return calls;
+}
+
+function claudeContextBlock(
   startMs: number,
   endMs: number,
-  src: ClaudeTranscripts,
-  chats: readonly string[] = [],
+  claudeDir: string | undefined,
+  sid: string | null,
+  wanted: ReadonlySet<string>,
 ): ContextBlock | undefined {
-  const sid = src.sessionId !== undefined && SESSION_ID.test(src.sessionId) ? src.sessionId : null;
-  const wanted = new Set(chats);
-  if (sid === null && wanted.size === 0) return undefined;
-  const projects = path.join(src.claudeDir, "projects");
+  if (!claudeDir) return undefined;
+  const projects = path.join(claudeDir, "projects");
   const top = readDirNames(projects);
   if (!top.ok) return undefined;
   const files: string[] = [];
@@ -442,6 +471,85 @@ export function agentContextBlock(
     a.peak = Math.max(a.peak, ...inRun.map(([, c]) => c));
   }
   return Object.keys(byAgent).length === 0 ? undefined : { host: "claude-code", byAgent };
+}
+
+function antigravityContextBlock(
+  startMs: number,
+  endMs: number,
+  appDataDir: string | undefined,
+  cid: string | null,
+  wanted: ReadonlySet<string>,
+): ContextBlock | undefined {
+  if (!appDataDir) return undefined;
+  const brain = path.join(appDataDir, "brain");
+  const names = readDirNames(brain);
+  if (!names.ok) return undefined;
+  let peak = 0;
+  let runs = 0;
+  for (const name of names.names.sort()) {
+    if (!SESSION_ID.test(name)) continue;
+    if (name !== cid && !wanted.has(chatFingerprint("antigravity", name))) continue;
+    const file = path.join(brain, name, ".system_generated", "logs", "transcript.jsonl");
+    const inRun = (plannerCalls(file) ?? []).filter(([at]) => at >= startMs && at <= endMs);
+    if (inRun.length === 0) continue;
+    runs++;
+    for (const [, c] of inRun) if (c > peak) peak = c;
+  }
+  return runs === 0
+    ? undefined
+    : { host: "antigravity", byAgent: { orchestrator: { peak, runs } } };
+}
+
+/**
+ * The run's context peaks per agent type, from Claude Code or Antigravity 2.0 transcripts:
+ * - Claude Code: `<claudeDir>/projects/<project>/<session>/subagents/agent-*.jsonl`, each with
+ *   `agent-*.meta.json` naming the agent type (`unknown` without one); context = `input_tokens +
+ *   cache_creation_input_tokens + cache_read_input_tokens`.
+ * - Antigravity 2.0: `<appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`,
+ *   reading `PLANNER_RESPONSE` entries under `byAgent.orchestrator`; context = `input_tokens +
+ *   cache_read_tokens`.
+ * Each model call goes by its own timestamp in [startMs, endMs], across the chat running the
+ * close and each chat whose fingerprint `chats` holds (the run's `session` rows). Undefined when
+ * no chat is known, no transcript is found or no model call fell in the run. Never throws: a
+ * folder or transcript that cannot be read counts as absent.
+ *
+ * The other hosts bkit renders for record nothing here:
+ * - Cursor keeps no token counts in its local chats (the harvest reads them and finds none).
+ * - Codex (`~/.codex/sessions/.../rollout-*.jsonl`, `token_count` events) and opencode
+ *   (`~/.local/share/opencode/opencode.db`) keep token counts, but nothing in this repo
+ *   confirms an environment variable naming the running session, so a close cannot tell its
+ *   own run's transcripts from another chat's.
+ */
+export function agentContextBlock(
+  startMs: number,
+  endMs: number,
+  src: Partial<ClaudeTranscripts> & Partial<AntigravityTranscripts>,
+  chats: readonly string[] = [],
+): ContextBlock | undefined {
+  const wanted = new Set(chats);
+  if (src.sessionId !== undefined && src.sessionId !== "") {
+    if (!SESSION_ID.test(src.sessionId)) return undefined;
+    return (
+      claudeContextBlock(startMs, endMs, src.claudeDir, src.sessionId, wanted) ??
+      (wanted.size > 0
+        ? antigravityContextBlock(startMs, endMs, src.appDataDir, null, wanted)
+        : undefined)
+    );
+  }
+  if (src.conversationId !== undefined && src.conversationId !== "") {
+    if (!SESSION_ID.test(src.conversationId)) return undefined;
+    return (
+      antigravityContextBlock(startMs, endMs, src.appDataDir, src.conversationId, wanted) ??
+      (wanted.size > 0
+        ? claudeContextBlock(startMs, endMs, src.claudeDir, null, wanted)
+        : undefined)
+    );
+  }
+  if (wanted.size === 0) return undefined;
+  return (
+    claudeContextBlock(startMs, endMs, src.claudeDir, null, wanted) ??
+    antigravityContextBlock(startMs, endMs, src.appDataDir, null, wanted)
+  );
 }
 
 /**
@@ -485,10 +593,24 @@ export function restateOutcome(
   const { schema: _s, ts: _t, bkit: _b, ...draft } = outcome;
   const entry = ciEntry(dispatch);
   const ci = [...(draft.ci ?? []), entry];
+  const ending = entry.status === "unresolved" ? "close-failed" : "done";
+  const ciStatus =
+    (entry.status ?? "unknown")
+      .split(/[\r\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" ") || "unknown";
+  const cleanReason = entry.reason
+    ? entry.reason
+        .split(/[\r\n]+/)
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const reasonSuffix = cleanReason ? ` (${cleanReason})` : "";
+  const summary = `Workflow ${workflow} close restated as ${ending} after CI dispatch ${ciStatus}${reasonSuffix} at ${sha}.`;
   try {
-    appendLedgerRows(tree, "stats", [
-      { ...draft, ending: entry.status === "unresolved" ? "close-failed" : "done", ci },
-    ]);
+    appendLedgerRows(tree, "stats", [{ ...draft, summary, ending, ci }]);
     return true;
   } catch (err) {
     // Telemetry never gates a dispatch: report the refused append and carry on.

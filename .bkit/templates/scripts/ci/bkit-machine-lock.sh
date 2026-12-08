@@ -37,7 +37,7 @@
 # for its command, so a nested wrapper never writes the file.
 # The run name defaults to LOCAL_STACK_LOCK_WHO, npm_lifecycle_event, then run.
 #   bash scripts/ci/bkit-machine-lock.sh slots    # prints "slots=N workers=N" for this run, exit 0
-#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]
+#   bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]
 #     prints one "<who> — <checkout>" line per waiting run and held place, in queue order, exit 0
 #   bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]
 #     moves that run to the front: exit 0 printing its line, 1 none matches, 3 several match
@@ -210,6 +210,8 @@ _local_stack_lock_helper() {
     use File::Glob qw(bsd_glob);
     use POSIX qw(strftime);
     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+    use JSON::PP qw(encode_json);
+    use Encode qw(decode_utf8);
     my ($file, $owner, $who, $checkout, $fifo, $wait_s, $mode, $label, $slots, $name) = @ARGV;
     # The caller is the parent of this process. When it exits, this process goes to init (or a
     # subreaper) at once, while `kill 0` would still find it until whoever started it reaps it.
@@ -270,6 +272,23 @@ _local_stack_lock_helper() {
       chomp $first;
       return $first;
     };
+    my $started = sub {
+      my $pid = shift;
+      return undef unless $pid =~ /^[1-9]\d*$/;
+      local $ENV{LC_ALL} = "C";
+      my $child = open(my $ps, "-|");
+      return undef unless defined $child;
+      if ($child == 0) {
+        open(STDERR, ">", "/dev/null") or exit 1;
+        exec("ps", "-p", $pid, "-o", "lstart=");
+        exit 1;
+      }
+      my $value = <$ps>;
+      my $ok = close $ps;
+      return undef unless $ok && defined $value;
+      $value =~ s/^\s+|\s+$//g;
+      return length($value) ? $value : undef;
+    };
     my $scan = sub {
       my (@live, @markers, %known);
       @order = ();
@@ -327,8 +346,50 @@ _local_stack_lock_helper() {
     # queue prints the line of each live ticket and held place in queue order. jump writes a
     # <ms>.jump marker naming the one line of run $who (and checkout $checkout, when given): exit 0
     # printing that line, 1 when none matches, 3 when several do (printing them).
-    if ($mode eq "queue" || $mode eq "jump") {
+    if ($mode eq "queue" || $mode eq "queue-json" || $mode eq "jump") {
       $scan->();
+      if ($mode eq "queue-json") {
+        my @entries;
+        for my $entry (@order) {
+          next unless defined $entry->[4];
+          my ($run, $root) = split / — /, $entry->[4], 2;
+          next unless defined $root;
+          my $birth = $entry->[6] ? undef : $started->($entry->[2]);
+          my $identity = defined $birth ? {
+            pid => 0 + $entry->[2], started => $birth,
+            ticket => sprintf("%d.%06d-%d", @$entry[0, 1, 2]),
+          } : undef;
+          push @entries, { who => decode_utf8($run), checkout => decode_utf8($root),
+            state => $entry->[6] ? "held" : defined $identity ? "waiting" : "unknown",
+            identity => $identity };
+        }
+        my @holders;
+        my @files = ("$file.holder");
+        push @files, grep { /^\Q$stem\E\.\d+\.lock\.holder$/ } bsd_glob("$stem.*.lock.holder") if $name eq "tests";
+        for my $held (@files) {
+          my $lock_file = $held; $lock_file =~ s/\.holder$//;
+          open(my $active, "<", $lock_file) or next;
+          if (flock($active, LOCK_EX | LOCK_NB)) { close $active; next }
+          my $line = $first_line->($held);
+          next unless defined $line;
+          my ($run, $root, $pid) = $line =~ /^(.*?) — (.*) \(pid (\d+), since [^)]*\)$/;
+          next unless defined $pid;
+          my $holder = { who => decode_utf8($run), checkout => decode_utf8($root),
+            state => "unknown", identity => undef };
+          push @holders, $holder;
+          my $birth = $started->($pid);
+          next unless defined $birth;
+          open(my $note, "<", "$held.identity") or next;
+          my $recorded_note = <$note>;
+          my $recorded = <$note>; close $note;
+          next unless defined $recorded_note && $recorded_note eq "$line\n";
+          next unless defined $recorded && $recorded eq "started=$birth\n";
+          $holder->{state} = "running";
+          $holder->{identity} = { pid => 0 + $pid, started => $birth };
+        }
+        print encode_json({ entries => \@entries, holders => \@holders }), "\n";
+        exit 0;
+      }
       my (@lines, %seen);
       for my $e (@order) { push @lines, $e->[4] if defined $e->[4] && !$seen{$e->[4]}++ }
       if ($mode eq "queue") { print "$_\n" for @lines; exit 0 }
@@ -436,9 +497,19 @@ _local_stack_lock_helper() {
     my $stopping = 0;
     $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { $stopping = 1 };
     my $held_since = time;
-    if (open(my $h, ">", "$held_file.holder")) {
-      print $h "$who — $checkout (pid $owner, since " . strftime("%H:%M:%S", localtime) . ")\n";
-      close $h;
+    my $birth = $started->($owner);
+    my $note_text = "$who — $checkout (pid $owner, since " . strftime("%H:%M:%S", localtime) . ")\n";
+    my $identity_file = "$held_file.holder.identity";
+    my $identity_tmp = "$identity_file.$$";
+    unlink $identity_file;
+    if (defined $birth && open(my $identity, ">", $identity_tmp)) {
+      print $identity $note_text, "started=$birth\n";
+      if (!close($identity) || !rename($identity_tmp, $identity_file)) { unlink $identity_tmp }
+    }
+    my $holder_tmp = "$held_file.holder.$$";
+    if (open(my $h, ">", $holder_tmp)) {
+      print $h $note_text;
+      if (!close($h) || !rename($holder_tmp, "$held_file.holder")) { unlink $holder_tmp }
     }
     print $out "ok\n";
     close $out;
@@ -464,6 +535,7 @@ _local_stack_lock_helper() {
       } else { print STDERR "[machine-lock] could not lock $history for held-time history: $!\n" }
     }
     unlink "$held_file.holder";
+    unlink $identity_file;
   ' "$@"
 }
 
@@ -602,7 +674,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   _lsl_run_usage() {
     echo 'usage: bash scripts/ci/bkit-machine-lock.sh run ["<who>"] [--lock <name>] -- <command> [args…]' >&2
     echo '       bash scripts/ci/bkit-machine-lock.sh slots' >&2
-    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>]' >&2
+    echo '       bash scripts/ci/bkit-machine-lock.sh queue [--lock <name>] [--json]' >&2
     echo '       bash scripts/ci/bkit-machine-lock.sh jump [--lock <name>] <who> [<checkout>]' >&2
     exit 2
   }
@@ -618,6 +690,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         shift 2
       fi
       if [ "$_lsl_sub" = queue ]; then
+        if [ "${1:-}" = --json ]; then _lsl_sub=queue-json; shift; fi
         [ "$#" -eq 0 ] || _lsl_run_usage
       else
         [ -n "${1:-}" ] && [ "$#" -le 2 ] || _lsl_run_usage

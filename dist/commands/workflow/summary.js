@@ -4,7 +4,7 @@
 // disk and passes `read` for the log files.
 import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
-import { decisionHeader, parseDecisionItems } from "./open-decision.js";
+import { decisionFileHeader, decisionItems, gateRerun, pauseStatus, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
@@ -61,8 +61,8 @@ export function refOf(fid, tracker = "any") {
 }
 /**
  * Review updates cover their review's findings. The same group's verification, or a
- * whole-plan verification, covers failed execution; a passing test run covers a failed
- * test-failure fix. None covers a remediation agent's separate warnings or flakes.
+ * whole-plan verification, covers failed execution; a passing test run clears a failed
+ * test fix and turns a failed build diagnose into a concern; a failed debug diagnose or soak step has no entry and is never cleared. None covers a remediation agent's separate warnings or flakes.
  */
 const RESOLVED_BY = {
     "plan/plan-review": ["plan-apply-review"],
@@ -70,11 +70,18 @@ const RESOLVED_BY = {
     "build/build-plan-tasks": ["build-plan-verify", "build-plan-verify-holistic"],
     "build/build-plan-gaps-remediate": ["build-plan-verify", "build-plan-verify-holistic"],
     "build/build-plan-gaps-remediate-holistic": ["build-plan-verify-holistic"],
+    "build/build-failure-diagnose": ["build-run-tests"],
     "build/build-failure-remediate": ["build-run-tests"],
     "debug/debug-failure-remediate": ["debug-run-tests"],
 };
-/** Test-fix steps whose resolving run must have run the scope of the run the fix followed. */
-const SAME_SCOPE = new Set(["build/build-failure-remediate", "debug/debug-failure-remediate"]);
+/** The build diagnose step: a later passing run leaves a concern, not a cleared finding. */
+const DIAGNOSE = new Set(["build/build-failure-diagnose"]);
+/** Test-fix and build diagnose steps whose resolving run must have run the scope of the run they followed. */
+const SAME_SCOPE = new Set([
+    "build/build-failure-diagnose",
+    "build/build-failure-remediate",
+    "debug/debug-failure-remediate",
+]);
 /** Steps that check the whole run, so they answer a failure in any task group. */
 const WHOLE_RUN = new Set(["build-plan-verify-holistic", "build-run-tests"]);
 /**
@@ -86,6 +93,17 @@ const RESOLVED_BY_RUN = {
     "build/build-plan-verify": ["build-plan-verify-holistic"],
     "build/build-group-gate": ["build-run-tests"],
     "build/build-holistic-gate": ["build-run-tests"],
+};
+/**
+ * Fix rounds that their own gate's passing re-run answers after a no-code pause.
+ */
+const RESOLVED_BY_RERUN = {
+    "build/build-plan-gaps-remediate": { gate: "build-group-gate", from: "verify", grouped: true },
+    "build/build-plan-gaps-remediate-holistic": {
+        gate: "build-holistic-gate",
+        from: "holistic",
+        grouped: false,
+    },
 };
 const RUN_TESTS = new Set(["build-run-tests", "debug-run-tests"]);
 const SEVERITY = /\*\*Severity:\*\*\s*(CRITICAL|HIGH|MEDIUM|LOW)\b/;
@@ -244,6 +262,86 @@ function stepGroups(rows) {
     return [...groups.values()];
 }
 const lastOf = (g) => g.rows.at(-1);
+/**
+ * The decision file of the pause the gate re-run closed after the fix round at `index` of task
+ * group `sub`, when the gate's last run, after that re-run, passed; undefined otherwise. The
+ * pause's `Source changed` must read `false`; a missing value refuses, as `skipProblem` does,
+ * because the re-run skips the verify that would check changed source.
+ */
+function gateRerunPause(rows, groups, index, sub, rule, read) {
+    if (rule.grouped !== (sub !== undefined))
+        return undefined;
+    const gate = groups.find((x) => x.key === (sub === undefined ? rule.gate : `${rule.gate}#${sub}`));
+    if (gate === undefined)
+        return undefined;
+    const last = lastOf(gate);
+    if (last.row.verdict !== "PASS" || (last.row.failures !== undefined && last.row.failures !== 0))
+        return undefined;
+    const pause = rows.find((r, i) => {
+        if (i <= index || i >= last.index)
+            return false;
+        if (r.type !== "decision-answer" || r.by !== "rerun" || r.q !== 1)
+            return false;
+        if (typeof r.file !== "string" || read(r.file) === null)
+            return false;
+        const header = decisionFileHeader(read, r.file);
+        return (header.From === rule.from &&
+            (sub === undefined || header.Group === String(sub)) &&
+            header["Source changed"] === "false");
+    });
+    if (pause !== undefined)
+        return String(pause.file);
+    // An in-session retry records the answer first, then the decision, then the gate.
+    const attempt = rows[index].attempt;
+    const red = gate.rows.filter((g) => g.index < index).at(-1)?.row;
+    if (typeof attempt !== "number" || red?.verdict !== "FAIL" || red.attempt !== attempt)
+        return undefined;
+    const after = rows.slice(index + 1, last.index + 1);
+    const decision = after.findIndex((r) => r.type === "step-done");
+    const record = after[decision];
+    if (record?.step !== "build-decision" || record.route !== "retry")
+        return undefined;
+    // Pending takeovers may record their tests between the decision and the gate.
+    const direct = after
+        .slice(decision + 1)
+        .find((r) => r.type === "step-done" && r.step !== "build-plan-tests" && r.step !== RED_STEP);
+    if (direct?.step !== rule.gate ||
+        taskGroupOf(direct) !== sub ||
+        direct.attempt !== attempt ||
+        direct.verdict !== "PASS" ||
+        (direct.failures !== undefined && direct.failures !== 0))
+        return undefined;
+    for (const file of artifactsOf(record)) {
+        const text = read(file);
+        if (text === null)
+            continue;
+        const events = after
+            .slice(0, decision)
+            .filter((r) => r.file === file && r.workflow === "build");
+        const answer = events.filter((r) => r.type === "decision-answer" && r.q === 1).at(-1);
+        if ((answer?.by !== "owner" && answer?.by !== "headless") ||
+            typeof answer.answer !== "string" ||
+            answer.answer.split(" — ")[0] !== "Try again")
+            continue;
+        const counted = events.filter((r) => r.type === "decision-counts").at(-1);
+        if (counted === undefined || events.indexOf(counted) >= events.indexOf(answer))
+            continue;
+        // Use the pause as counts saw it. Answers recorded since then can settle other items.
+        const status = events
+            .slice(0, events.indexOf(counted) + 1)
+            .map((r) => JSON.stringify(r))
+            .join("\n");
+        const atCounts = (rel) => (rel === file ? text : status);
+        const header = decisionFileHeader(atCounts, file);
+        const rerun = gateRerun({ gate: header.Gate ?? null, status: pauseStatus(atCounts, file), from: header.From ?? "" }, atCounts, file);
+        if (rerun.rerunFrom === rule.from &&
+            header.Group === (sub === undefined ? undefined : String(sub)) &&
+            header[rule.grouped ? "Verify attempt" : "Holistic attempt"] === String(attempt) &&
+            header["Source changed"] === "false")
+            return file;
+    }
+    return undefined;
+}
 const PAUSE_RULES = {
     verify: {
         loop: "Verify",
@@ -298,6 +396,67 @@ function exceptionEntries(lines, fieldLines) {
     }
     return out;
 }
+/** The choice rows a workflow wrote for a choice it took without the owner, a repeated row once. */
+function choiceRowsOf(rows) {
+    const seen = new Set();
+    return rows.filter((r) => {
+        if (r.type !== "decision-answer" || typeof r.point !== "string")
+            return false;
+        if (typeof r.question !== "string" || typeof r.chose !== "string")
+            return false;
+        const key = JSON.stringify([
+            r.workflow,
+            r.point,
+            r.artifact ?? r.file,
+            r.q,
+            r.question,
+            r.chose,
+        ]);
+        if (seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    });
+}
+/** The state a rolled-up build row's item reached at ship, from the decision file's folded rows. */
+function stateAtShip(row, read) {
+    const file = str(row.file) ?? str(row.artifact) ?? "";
+    if (read(file) === null)
+        return `state unknown (${file} not found)`;
+    const item = decisionItems(read, file).find((i) => i.n === row.q);
+    if (item === undefined)
+        return `state unknown (Q${String(row.q)} not found in ${file})`;
+    if (item.rejected)
+        return item.deferred
+            ? "Rejected by you at ship, written as a needs-decision deferral."
+            : "Rejected by you at ship.";
+    if (item.decision === null)
+        return `state unknown (no answer settles Q${String(row.q)} in ${file})`;
+    if (!item.assumed && item.by === "owner")
+        return "Confirmed by you at ship.";
+    if (!item.assumed)
+        return `state unknown (Q${String(row.q)} in ${file} has no owner answer)`;
+    return item.deferred
+        ? "Not confirmed at ship, written as a needs-decision deferral."
+        : "Not confirmed at ship.";
+}
+/** One line of `## Decisions Taken Without You` for a choice row. */
+function choiceLine(row, workflow, read) {
+    const point = String(row.point);
+    const artifact = str(row.artifact) ?? str(row.file);
+    const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
+    const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+    const question = String(row.question);
+    const numbered = typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;
+    const head = `- ${point} ${numbered}:`;
+    if (point === "design.grill")
+        return `${head} the design assumes ${String(row.chose)} ${who}.${row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""}${tail}`;
+    const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
+    const base = `${head} taken as ${String(row.chose)}${reason} ${who}.`;
+    if (row.assumed !== true || !point.startsWith("build."))
+        return `${base}${tail}`;
+    return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
+}
 export function buildSummary(input) {
     const { workflow } = input;
     const groups = stepGroups(input.rows);
@@ -334,17 +493,16 @@ export function buildSummary(input) {
             if (row.type !== "step-done" || row.step !== "build-decision")
                 return;
             for (const rel of artifactsOf(row)) {
-                const text = read(rel);
-                if (text === null)
+                if (read(rel) === null)
                     continue;
-                const header = decisionHeader(text);
+                const header = decisionFileHeader(read, rel);
                 const rule = PAUSE_RULES[header.From ?? ""];
                 if (rule === undefined)
                     continue;
                 const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : undefined;
                 if (rule.grouped && group === undefined)
                     continue;
-                const items = parseDecisionItems(text);
+                const items = decisionItems(read, rel, "build");
                 const gaps = items.filter((i) => i.title !== rule.loop);
                 const loop = items.filter((i) => i.title === rule.loop);
                 if (gaps.length === 0)
@@ -464,35 +622,55 @@ export function buildSummary(input) {
         }
         if (answer !== undefined && !spike && answer.row.verdict === "CONCERNS")
             reassessed.push(`${g.label} ${String(row.verdict)}, remaining findings assessed by ${String(answer.row.step)}`);
+        else if (answer !== undefined && !spike && DIAGNOSE.has(`${workflow}/${g.step}`))
+            concerns.push(`${g.label} FAIL, tests passed since (${String(answer.row.step)})`);
         else if (answer !== undefined && !spike)
             resolved.set(g.key, String(answer.row.step));
-        else if (row.verdict === "FAIL")
-            fails.push(`${g.label} FAIL`);
+        else if (row.verdict === "FAIL") {
+            const rule = RESOLVED_BY_RERUN[`${workflow}/${g.step}`];
+            const pause = rule === undefined ? undefined : gateRerunPause(input.rows, groups, index, sub, rule, read);
+            if (rule !== undefined && pause !== undefined)
+                resolved.set(g.key, `${rule.gate} on the gate re-run (\`${pause}\`)`);
+            else
+                fails.push(`${g.label} FAIL`);
+        }
         else
             concerns.push(`${g.label} CONCERNS`);
     }
+    const ownChoices = choiceRowsOf(input.rows);
     // The Decision Pause: accepted items in this run's decision files.
     const decided = groups
         .filter((g) => g.step === "build-decision")
         .flatMap((g) => g.rows.flatMap(({ row }) => artifactsOf(row)));
-    const acceptItems = decided.flatMap((rel) => parseDecisionItems(read(rel) ?? "")
+    const acceptItems = decided.flatMap((rel) => decisionItems(read, rel, "build")
         .filter((i) => /^Accept\b/.test(i.decision ?? ""))
-        .map((i) => ({ assumed: i.assumed, line: `${rel}: Decision: ${i.decision}` })));
+        .map((i) => ({
+        assumed: i.assumed,
+        line: `${rel}: Decision: ${i.decision}`,
+        rel,
+        n: i.n,
+        title: i.title,
+        decision: i.decision ?? "",
+    })));
     // `Accept (assumed)`: taken without the owner (`ask: false` or headless); ship asks to confirm.
-    const assumed = acceptItems.filter((a) => a.assumed).map((a) => a.line);
+    const assumedItems = acceptItems.filter((a) => a.assumed);
+    const assumed = assumedItems.map((a) => a.line);
     const accepted = acceptItems.filter((a) => !a.assumed).map((a) => a.line);
     if (accepted.length > 0)
         concerns.push(`${accepted.length} item(s) accepted at the Decision Pause`);
     if (assumed.length > 0)
         concerns.push(`${assumed.length} item(s) accepted without the owner (assumed; ship asks to confirm)`);
     // Ship: assumed Accepts the owner rejected or never confirmed; ship merged anyway.
-    const unconfirmed = workflow === "ship"
-        ? input.decisionFiles.flatMap((rel) => parseDecisionItems(read(rel) ?? "")
+    const unconfirmedItems = workflow === "ship"
+        ? input.decisionFiles.flatMap((rel) => decisionItems(read, rel)
             .filter((i) => i.assumed)
-            .map((i) => `\`${rel}\` Q${i.n} — ${i.title}${i.rejected ? " (rejected)" : ""}`))
+            .map((i) => ({ rel, item: i })))
         : [];
-    if (unconfirmed.length > 0)
-        concerns.push(`shipped with ${unconfirmed.length} assumed item(s) the owner did not confirm`);
+    if (unconfirmedItems.length > 0)
+        concerns.push(`shipped with ${unconfirmedItems.length} assumed item(s) the owner did not confirm`);
+    const grillAssumed = ownChoices.filter((r) => r.point === "design.grill" && r.assumed === true);
+    if (workflow === "design" && grillAssumed.length > 0)
+        concerns.push(`${grillAssumed.length} grill answer(s) assumed without the owner`);
     if (input.deferralsAdded > 0)
         concerns.push(`${input.deferralsAdded} deferral(s) from this run remain open`);
     const verdict = fails.length > 0 ? "FAIL" : concerns.length > 0 ? "CONCERNS" : "PASS";
@@ -528,6 +706,23 @@ export function buildSummary(input) {
         out.push("", input.plans.length === 0
             ? "Plan tasks: no plan file."
             : `Plan tasks: ${tasks.filter((t) => t.done).length} of ${tasks.length} ticked in ${input.plans.map((p) => `\`${p.path}\``).join(", ")}.`, "", input.publish === false ? "Publish: held" : "Publish: pr", ...(input.publish === false ? ["", "Docs: not synced (ship syncs on landing)"] : []));
+    const choices = choiceRowsOf([
+        ...(workflow === "ship" ? (input.featureRows ?? []) : []),
+        ...ownChoices,
+    ]);
+    const covered = new Set(choices
+        .filter((r) => typeof r.file === "string")
+        .map((r) => `${String(r.file)}\0${String(r.q)}`));
+    const legacy = [
+        ...assumedItems
+            .filter((a) => !covered.has(`${a.rel}\0${a.n}`))
+            .map((a) => `- build Q${a.n} ${a.title}: taken as ${a.decision}. Needs your confirmation: ship asks. (\`${a.rel}\`)`),
+        ...unconfirmedItems
+            .filter((u) => !covered.has(`${u.rel}\0${u.item.n}`))
+            .map((u) => `- build Q${u.item.n} ${u.item.title}: ${u.item.decision ?? "assumed"}. ${u.item.rejected ? "Rejected by you at ship" : "Not confirmed at ship"}; each is a needs-decision deferral. (\`${u.rel}\`)`),
+    ];
+    const taken = [...choices.map((r) => choiceLine(r, workflow, read)), ...legacy];
+    out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
     out.push("", "## Steps", "", "| Step | Verdict | Failures | Attempts | Artifact |", "| --- | --- | --- | --- | --- |");
     for (const g of groups) {
         const { row } = lastOf(g);
@@ -564,8 +759,11 @@ export function buildSummary(input) {
             out.push("None");
         for (const t of appended)
             out.push(`- Task ${t.task} — ${SEVERITY.exec(t.text)[1]} — ${t.done ? "ticked" : "not ticked"} (\`${t.path}\`)`);
-        for (const r of low)
-            out.push(`- LOW, ${r.status === "CLOSED" ? "closed" : "deferred"}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`);
+        for (const r of low) {
+            const state = r.status === "CLOSED" ? "closed" : "deferred";
+            const label = r.reason === "out-of-goal" ? `Out of goal, ${String(r.severity ?? "?")}` : "LOW";
+            out.push(`- ${label}, ${state}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`);
+        }
     }
     if (workflow === "build" || workflow === "debug") {
         const runs = groups.filter((g) => RUN_TESTS.has(g.step)).flatMap((g) => g.rows);
@@ -607,8 +805,6 @@ export function buildSummary(input) {
         const pr = input.pr;
         out.push("", "## Pull Request", "", `PR #${pr.number}: +${pr.additions} / -${pr.deletions} lines across ${pr.changedFiles} files.`);
     }
-    if (unconfirmed.length > 0)
-        out.push("", "## Ship Completed with Assumed Items", "", "Accepted without the owner and not confirmed; each is a `needs-decision` deferral.", "", ...unconfirmed.map((u) => `- ${u}`));
     // Documentation warnings: advisory only, never part of the verdict.
     const docWarnings = documentationWarnings(input.rows, read);
     if (docWarnings.length > 0) {
@@ -640,9 +836,11 @@ export function buildSummary(input) {
         }
     }
     items.push(...accepted.map((a) => `- Accepted: ${a}`));
-    items.push(...assumed.map((a) => `- Assumed, not confirmed: ${a}`));
     for (const rel of workflow === "build" ? input.decisionFiles : []) {
-        if (!/^Decision:/m.test(read(rel) ?? ""))
+        // A pause file the resume reads as never written asked nothing.
+        if (unwrittenPause(read, rel))
+            continue;
+        if (decisionItems(read, rel, "build").every((i) => i.decision === null))
             items.push(`- \`${rel}\`: no decision recorded`);
     }
     for (const p of input.plans) {

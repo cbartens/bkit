@@ -3,12 +3,12 @@
 {{BKIT_MANAGED_MARKER}}
 
 > [!CAUTION]
-> **Purpose:** Reference for the inline tracker blocks in `.bkit/core/workflows/bkit-*.md` and `.bkit/core/prompts/bkit-*.md`. The installer does not consume this file: there is no `trackers.md` substitution. The per-tracker call bodies (`github` / `linear` / `jira`, plus `false` for no tracker) live inline at each workflow call site. This file documents the marker contract, the per-tracker conventions shared across call sites, and the issue shapes workflows read (§ Issue shapes).
+> **Purpose:** Reference for the opt-in tracker filing guide (§ Set up the tracker), the inline tracker blocks in `.bkit/core/workflows/bkit-*.md` and `.bkit/core/prompts/bkit-*.md`, shared per-tracker conventions, and the issue shapes workflows read (§ Issue shapes). The installer does not substitute from this file: per-tracker call bodies (`github` / `linear` / `jira`, plus `false` for no tracker) live inline at each workflow call site.
 >
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - What each label means lives in `.bkit/workflows.md` § Tracker Integration. This file holds the marker contract and the operational reference for each tracker.
+> - What each label means lives in `.bkit/workflows.md` § Tracker Integration. This file holds how to adopt the opt-in tracker guide (template: `.bkit/templates/tracker/bkit-tracker-guide.md`), the marker contract and the operational reference for each tracker.
 > - This file ships to every project that installs bkit. Describe the current setup only.
 > - Leave out internal labels, such as tracker issue numbers, ledger keys and review-finding ids, and leave out project history. Decisions go in `docs/decisions.jsonl`, and incidents go in `docs/knowledge.jsonl`.
 > - The tracker takes one of four values: `github`, `linear`, `jira` or `none` (no tracker wired, the default).
@@ -18,11 +18,33 @@
 >   - Add a `<!-- bkit:tracker <name> -->` block after the last tracker block at every call site, and extend `GROUP_RE` in `.bkit/core/engine/render/trackers.ts`.
 > - No `none` marker exists. No-tracker content goes in a `false` block.
 
+## Set up the tracker
+
+Tracker organisation is opt-in. A team can decline adoption, or run without a tracker (`none`) while keeping its responsibility map in `docs/areas.md` and skipping remote setup and writes.
+
+When a team connects GitHub, Linear or Jira (or upgrades with a tracker connected), paste this prompt to review the tracker in read-only mode first and adopt or align the local guide only after explicit approval:
+
+```text
+Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project's "How to organise work in the tracker" issue and follow it.
+```
+
+- Give the local guide issue the exact title `How to organise work in the tracker` on every provider, and substitute the actual key and URL the tracker assigns (`<GUIDE_KEY>` and `<GUIDE_URL>`) in `.agents/rules.md` (`Project Rules` → `Workflows & Process`), standing triage reviews, milestone and label descriptions, and filing forms.
+- Keep the local guide issue open, unassigned and outside milestones. Reuse an existing guide's identity, local edits, links and discussion rather than opening a duplicate.
+- On GitHub, reuse only a guide issue whose author (`author_association`) is `OWNER`, `MEMBER` or `COLLABORATOR`, and show the author in the read-only proposal. An issue by any other author with the same title is reported to the owner instead of reused. Every ordinary rerun repeats the author check before applying the guide and stops with a report when it fails. Lock the guide conversation after creation or reuse. Only owner or collaborator comments count as dated decisions; other comments are inventory.
+- Once adopted, an owner can say "follow our tracker guide" for routine work or tracker alignment. An ordinary rerun reads and follows the local guide issue as written; on an aligned tracker it reports zero changes, performs zero writes and creates zero duplicates.
+- `bkit upgrade` reports a changed guide template or filing-form starter like any other template. Adopt it during the upgrade's template adoption (`.bkit/install.md` § Upgrade — already installed):
+  - Refresh the local guide issue from the changed template. Keep the issue's identity, its substituted `<GUIDE_KEY>` and `<GUIDE_URL>` values and its deliberate local edits.
+  - Carry a changed form starter into the adopted `.github/ISSUE_TEMPLATE/` copies (`.bkit/templates.md` § Issue forms).
+
+### How to organise work in the tracker
+
+The guide's template is `.bkit/templates/tracker/bkit-tracker-guide.md`. Copy everything below its two opening comments as the complete, self-contained body of the `How to organise work in the tracker` issue.
+
 ## Workflow comment delivery
 
 The engine may append routine reports to its own eligible progress comment. Ownership comes from an explicit repo-info session or an exact workflow run, never another active run. A later human or unrelated comment, missing ownership evidence, or a capacity rollover starts a new comment. Attention reports and terminal summaries always use new comments.
 
-The optional progress cache and run association live under the repository's Git-common `bkit-outbox` directory, shared by linked worktrees. Losing this state starts fresh. Remote text can confirm an owned comment, but never becomes the source of a replacement body. Reconciliation reads a bounded newest-created window, including paginated provider responses.
+A session folder holds its random id, and the run's `workflow-started` row in `status.jsonl` holds the run's comment link, so a post after the run closed still joins its comment. The optional progress source cache lives under the repository's Git-common `bkit-outbox` directory, shared by linked worktrees. Losing it starts fresh. Remote text can confirm an owned comment, but never becomes the source of a replacement body. Reconciliation reads a bounded newest-created window, including paginated provider responses.
 
 Preparation, delivery, reconciliation, receipt and friction failures are nonfatal. When `tracker.done` is false and `commentFile` exists, attempt one new MCP comment from that file byte-for-byte. MCP fallback never edits prior tracker content. Record best-effort redacted friction and continue substantive work even when the file or fallback is unavailable.
 
@@ -110,7 +132,7 @@ This renders `N. <body>` when a tracker is wired, and `N. _No tracker connected,
 | `issue-id-extraction` | Step 1 `ISSUE_ID` resolution: `bkit fids parse --prompt-file` reads the session prompt. No match → `bkit fids parse --branch` on the named `FID` / `feat/{FID}` branch (issue id counts only with a `.bkit/issues.jsonl` feature row); none → `ISSUE_ID=""`, no-issue warning, issue-tied calls skipped; non-slug branch suffix → stop. Never creates an issue | `<id>`, `<github_issue>`, `GitHub issue:`, `ISSUE-N`, `#N`, `owner/repo#N` and `/issues/N` links into the `origin` repo; then FID / branch recovery | `<id>`, `<linear_issue>`, `Linear issue:`, `issue KEY`, `ISSUE-KEY`, `/issue/KEY` links with the `bkit.tracker.linear.team` prefix, a bare key only with `bkit.tracker.linear.team` set; then FID / branch recovery | `<id>`, `<jira_issue>`, `Jira issue:`, `issue KEY`, `ISSUE-KEY`, `/browse/KEY` links on the `bkit.tracker.jira.site` host with the `bkit.tracker.jira.project` prefix, a bare key only with `bkit.tracker.jira.project` set; then FID / branch recovery | no issue; `ISSUE_ID=""` |
 | `fid-format` | FID slug regex assertion. `ISSUE_ID` empty (any tracker) → any lowercase slug; a minted FID has no all-digit word; a finished minted name repeats as `-b`, `-c`, … (`bkit fids resolve`) | `^[0-9]+-[a-z0-9-]+$` | `^[a-z]+-[0-9]+-[a-z0-9-]+$` | `^[a-z][a-z0-9]+-[0-9]+-[a-z0-9-]+$` | no strict assert |
 | `issue-read` | Read state + labels + body + comments; skipped when `ISSUE_ID` empty | `issue_read` `get` / `get_comments` | `get_issue` / `list_comments` | `getJiraIssue` `view: "evidence"` / `executeRead` `listJiraIssueComments` | skip (vars empty) |
-| `issue-scan` | Bounded related-issue scan at design/plan/debug entry — writes each hit's body + comments under a `## #{number} — {title} ({state})` heading to a file (advisory, top 10, never gates); broad keyword search in title+body, all states | `search_issues` for ranking only + per-hit `issue_read` `get` / `get_comments` | `list_issues` + per-hit `list_comments` | `searchJiraIssuesUsingJql` (`text ~` per keyword, inside `bkit.tracker.jira.project`) + per-hit `listJiraIssueComments` | skip stub (no scan) |
+| `issue-scan` | Bounded related-issue scan at design/plan/debug entry — writes each hit's body + comments under a `## #{number} — {title} ({state})` heading, its URL on its own line, to a file (advisory, top 10, never gates); broad keyword search in title+body, all states | `search_issues` for ranking only + per-hit `issue_read` `get` / `get_comments` | `list_issues` + per-hit `list_comments` | `searchJiraIssuesUsingJql` (`text ~` per keyword, inside `bkit.tracker.jira.project`) + per-hit `listJiraIssueComments` | skip stub (no scan) |
 | `issue-update-phase` | Step 1: set phase label (`bkit:debug` included; drops `next:*`, `bkit:failed`) + active state | `issue_write` labels | `save_issue_label` per new label, then `save_issue` labels, then `save_issue` state `bkit.tracker.linear.progress` | `editJiraIssue` full label set, then transition to `bkit.tracker.jira.progress` | skip |
 | `issue-update-review` | phase Close hand-off (non-terminal) | no-op (label carries) | `save_issue` state `bkit.tracker.linear.review` | transition to `bkit.tracker.jira.review` | skip |
 | `issue-update-failed` | Failure Path additive `bkit:failed` | `issue_write` labels | `save_issue_label` per new label, then `save_issue` labels, then `save_issue` state `bkit.tracker.linear.review` | `editJiraIssue` full label set, then transition to `bkit.tracker.jira.review` | skip |
@@ -126,13 +148,19 @@ The set of phase labels, and how additive labels work, are in `.bkit/workflows.m
 
 ## Issue shapes
 
-Workflows read an issue's body and comments (`bkit issues text`), never its title. The title feeds only the FID slug. An issue takes one of three shapes. People file them through the example forms (`.bkit/templates.md` § Issue forms). An issue an agent drafts is filed only once a person confirms it (`.agents/rules.md` § Tracker issue creation), and uses the same section names as `###` headings.
+Workflows read an issue's body and comments (`bkit issues text`), never its title. The title feeds only the FID slug. An issue's body uses one of three evidence shapes (`idea`, `change` or `bug`), chosen independently of its tracker role. People file issues through the shipped starters (`bkit-feature.yml`, `bkit-task.yml` and `bkit-bug.yml` in `.bkit/templates.md` § Issue forms). A `Feature` whose requirements are already settled or plan-ready can use the `change` headings while keeping `type: Feature` and label `feature`. An issue an agent drafts is filed only once a person confirms it (`.agents/rules.md` § Tracker issue creation), and uses the same section names as `###` headings.
+
+- Settled single-PR work defaults to a `change`-shape issue with `### Tasks` blocks, `next:build` and `/bkit-build`. When unsure on a settled single-PR change of `<= 10` tasks with no multi-step handoff or migration trigger, choose `next:build`.
+- Reserve `/bkit-plan` (`next:plan`) for concrete triggers: multi-step workflow handoff changes (artifacts, verdicts or resume contracts passed between steps or subagents, not a single step calling a CLI verb or config key), schema or API breaks needing a migration or compatibility plan (not a settled behaviour change), `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run).
+- Choose `/bkit-design` (`idea` shape, `next:design`) from the work alone (open-ended exploration where options need deep research, or multi-PR splits needing `Suggested Plans`), never from whether a human is live (attended or unattended mode).
+- When 1-3 bounded questions remain before a workflow starts, propose any obvious default, ask the human upfront, wait for the answers if needed, record the decisions in the issue, write `### Tasks` and go straight to `/bkit-build` (or `/bkit-plan` only when a trigger above applies). Never defer 1-3 minor or obvious defaults to `/bkit-plan`.
+- Add no unscheduled mid-workflow pauses, while keeping scheduled decision points (such as `/bkit-design` Step 3 — Grill) as defined.
 
 <!-- prettier-ignore -->
 | Shape | When | Next command | Sections (**required**) |
 | --- | --- | --- | --- |
-| idea | how it should work still open | `/bkit-design #N` | **Problem**, **Outcome**, Success criteria, Constraints and non-goals, Decisions already made, Open questions, References |
-| change | what to build + how to tell done both known | `/bkit-plan #N`; or `/bkit-build #N` straight from issue | **Narrative**, **Success Criteria**, Edge Cases, **Derived Test Matrix**, **Tasks**, Open Questions & Assumptions, Breaking Changes & Naming, Out of Scope, References |
+| idea | open-ended exploration needing deep option research, or multi-PR split needing `Suggested Plans`, chosen by the work alone rather than live attendance | `/bkit-design #N` (`next:design`) | **Problem**, **Outcome**, Success criteria, Constraints and non-goals, Decisions already made, Open questions, References |
+| change | what to build + how to tell done both known, after settling any 1-3 bounded questions or obvious defaults upfront | `/bkit-build #N` (`next:build`, default for settled single-PR work, including tie-breaker at `<= 10` tasks); `/bkit-plan #N` (`next:plan`) only on multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review | **Narrative**, **Success Criteria**, Edge Cases, **Derived Test Matrix**, **Tasks**, Open Questions & Assumptions, Breaking Changes & Naming, Out of Scope, References |
 | bug | worked / should work, does not | test or CI run already fails → `/bkit-debug #N` on branch fix lands on (`[soak]` if intermittent); nothing fails → `/bkit-debug #N [repro]` (failing test first; `[soak]` too if intermittent) | **Failing test or CI run** (`none yet` allowed), **What happened**, **What should happen**, **Steps to reproduce**, How often, Affected area, Where and when, Evidence, References |
 
 **Change shape syntax** (the plan keeps it word for word):
@@ -141,13 +169,13 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 - Edge Cases: `| Scenario | Expected Behavior |`.
 - Derived Test Matrix: `| Test description | Type | Target file |` in the issue; the plan form is the four columns `Test description | Type | Target file | Task`, with `Task` last. Type = the lowest tier that exercises the test, named as in `docs/testing.md`. Exactly one task covers each row.
 - Tasks, in build order, as task group and task blocks (`docs/templates/bkit-plan.md` § Agent Execution Runbook), sized by `package.json` `bkit.workflows.tasks`:
-  - Each group holds <= `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and <= `bkit.workflows.tasks.maxTestsPerGroup` `TEST FIRST` tests (default 25).
+  - Pack tasks into the fewest groups where each group holds <= `bkit.workflows.tasks.maxPerGroup` tasks (default 5) and <= `bkit.workflows.tasks.maxTestsPerGroup` `TEST FIRST` tests (default 25), without splitting off a 0-test docs or rebuild tail group when the preceding group has room.
   - Each task has 1 to `bkit.workflows.tasks.maxTestsPerTask` tests (default 10) across <= `bkit.workflows.tasks.maxTestFilesPerTask` test files (default 3), or `n/a — {reason}` for docs, config, a pure refactor, or E2E / @live only.
   - The fields are the plan's: `CREATE` / `READ` / `UPDATE` / `DELETE` (`` `{symbol}` in `{file}`: {what} `` or `` `{file}`: {what} ``, one line per reference), `DEPENDS ON` (task numbers, in the same or an earlier group), `DONE WHEN`, `TEST FIRST`, and `TEST EXCEPTION` (owner only), which counts once it is committed alone in the plan.
   - An issue's `TEST EXCEPTION` is a request. Convert copies it word for word, `bkit tests green` refuses it (`exception-refused`, or its tests stay `unproven`), and the owner confirms it at the build's Decision Pause, where Accept rewrites it with the owner's reason and date.
   - With a plan file, the build reads both. Where the issue and the plan disagree, the newer text wins, and comments posted after the plan's last commit send the build through convert before any code.
 
-  The form `.github/ISSUE_TEMPLATE/bkit-change.yml` shows the same fields:
+  The form `.github/ISSUE_TEMPLATE/bkit-task.yml` shows the same fields:
 
   ```text
   <!-- bkit:group 1 start -->
@@ -188,7 +216,7 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 | `###### bkit:ignore-earlier` | `bkit issues text` | drops all earlier content; human-placed only |
 | `###### bkit:generated {hash}` (comment first line; Jira HTML `<h6>bkit:generated {hash}</h6>`) | `bkit issues text`; `--post` dedup | comment dropped from input; same hash on the issue → not posted again |
 
-**References** — exact strings agents can search: an issue as `#N — {title}` (linear / jira `KEY-N — {title}`), a doc as `{path} § {section}`, and a ledger row as `docs/{ledger}.jsonl` key `` `{key}` ``. Labels: one type label and one `next:*` label (`.agents/rules.md` § Tracker next labels). The type label is `enhancement` / `bug` on github, and the team's own on linear (default `Improvement` / `Feature` / `Bug`). Jira has none, because the issue type carries the type. Never add a phase label or a `bkit:*` label, because workflows set them (`.bkit/workflows.md` § Tracker Integration).
+**References** — exact strings agents can search: an issue as `#N — {title}` (linear / jira `KEY-N — {title}`), a doc as `{path} § {section}`, and a ledger row as `docs/{ledger}.jsonl` key `` `{key}` ``. Labels: one type label and one `next:*` label (`.agents/rules.md` § Tracker next labels). The type label is `enhancement` / `bug` on github, and the team's own on linear (default `Improvement` / `Feature` / `Bug`). Jira has none, because the work type carries the type. Never add a phase label or a `bkit:*` label, because workflows set them (`.bkit/workflows.md` § Tracker Integration).
 
 **Drafting from bkit output** — suggest only. File an issue ONLY after a person confirms it:
 
@@ -196,21 +224,21 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 | Source | Shape | Carry |
 | --- | --- | --- |
 | audit run, tracker wired, no open audit parent for its template (`Parent: missing`) | audit parent (below) | template path line |
-| audit `Suggested Issues` row | by `Next Step`: `/bkit-design` → idea; `/bkit-plan`, `/bkit-build` → change; `/bkit-debug` → bug; `manual` → plain task | `**Audit reports:**` line with row's finding IDs; sub-issue of the template's audit parent (linear → `parentId`; jira → `parent`) |
+| audit `Suggested Issues` row | by `Next Step`: `/bkit-design` → idea; `/bkit-plan`, `/bkit-build` → change; `/bkit-debug` → bug; `manual` → plain task | `**Audit reports:**` line with the row's finding IDs; when `Project Rules` links a local `How to organise work in the tracker` guide, parent = the owning delivery `Feature` or `Area` issue and plain reference `#N — {title}` to the audit (NEVER `Closes #N`); without that guide, sub-issue of the template's audit parent (linear → `parentId`; jira → `parent`) |
 | design `Suggested Plans` (`P-N`; 2+ → design summary next step; 1 → planned on the design's own issue) | one issue per plan, never per workstream; title = plan name; body = its deliverable and covered workstream scopes, spec left to design; filed in `Requires` order | `**Parent design:**` line; `**Workstreams:**` line = its `Covers` ids; blocked-by block = plan issues filed for its `Requires` (linear → `blockedBy` relation; jira → `Blocks` link, `inwardIssue` = blocker) |
 | roadmap item with no issue (ledger row, audit candidate) | by recommended command, as audit row | ledger `key` / report path in References |
 
-**Audit parent** — one standing issue per audit template, shared by every run of that template. No audit parent is opened per run, and none spans templates.
+**Audit parent** — one standing issue per audit template, shared by every run of that template, including adopted `Manage: Audits` templates awaiting a first run. No audit parent is opened per run, and none spans templates.
 
 <!-- prettier-ignore -->
 | Field | Value |
 | --- | --- |
-| Title | template H1 (`Security Audit`) |
+| Title | template H1 in sentence case: first word and names capitalised, the rest lowercase (`Security audit`, `CI performance audit`) |
 | Body | names `docs/templates/bkit-audit-{slug}.md` verbatim (`@bkit-audit-generate` finds the parent by this path); run line `@bkit-audit-generate docs/templates/bkit-audit-{slug}.md #{N}` (linear / jira `KEY-N`); report path `docs/audits/{YYYYMM}/{slug}.md` |
-| Labels | project's own (e.g. `maintenance`); no workflow, `next:*` or `bkit:*` label — it runs no workflow |
+| Labels | adopted local guide → `audit` (no workflow, `next:*`, `bkit:*` or executable size); otherwise project's own (e.g. `maintenance`), with no workflow, `next:*` or `bkit:*` label — it runs no workflow |
 | Milestone | project's own, the way the repo already assigns milestones; none fits → empty |
 | State | stays open; runs NEVER close it; filed issues reference it as `#N — {title}`, NEVER `Closes #N` |
-| Children | every issue filed from its runs' `Suggested Issues`, always (github sub-issues; linear `parentId`; jira `parent`) |
+| Children | when `Project Rules` links `How to organise work in the tracker` → none (findings file under their delivery `Feature` or `Area` parent and cite `#N — {title}` + `**Audit reports:**`, NEVER `Closes #N`); without that guide → issues filed from its runs' `Suggested Issues` (github sub-issues; linear `parentId`; jira `parent`) |
 | Comments | one `### Audit Summary: {slug}` comment per run — posted by the run when named or found; a newly filed parent gets the run's saved `parent-comment.md` as its first comment |
 
 ## github — Projects v2 board (optional)
@@ -226,7 +254,7 @@ Workflows read an issue's body and comments (`bkit issues text`), never its titl
 
 The defaults match GitHub's Kanban and Team planning board templates. A `/orgs/` URL → MCP `owner_type: "org"`, and a `/users/` URL → `"user"`.
 
-Board sync needs the `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and a `BKIT_GH_TOKEN` that reaches the board:
+Board sync needs the `projects` toolset in the GitHub MCP server's `X-MCP-Toolsets` header (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json` or `~/.gemini/config/mcp_config.json` on Antigravity — see `.bkit/providers.md` § MCP config asymmetry — GitHub tracker) and a `BKIT_GH_TOKEN` that reaches the board:
 
 - An org board needs a fine-grained PAT with org Projects R/W.
 - A personal board, or a token spanning owners, needs a classic PAT with `project`.
@@ -274,7 +302,7 @@ For an authentication failure:
 - Labels: `getJiraIssue` returns them only with `view: "evidence"` (or `"full"`). `editJiraIssue` replaces the whole set. Jira creates a label on first use. Stored labels are case-sensitive, and JQL search is not.
 - Comments are posted as markdown, stored as Atlassian Document Format, and read back as markdown with the same meaning but not the same bytes (`-` bullets → `*`, `*em*` → `_em_`, extra blank lines; checkboxes and `> [!NOTE]` alerts come back escaped). One comment that Jira cannot express in markdown (a mention, an image, a panel) turns its whole page to HTML (`appliedContentFormat: "html"`), so reads by the engine and by the MCP fallback re-read that page one comment per call. A comment holds at most 32,767 characters, so the engine splits a longer one at line breaks into consecutive comments, each opening with `###### bkit:generated` and then `_(part i/n)_`.
 - Blockers use the native `Blocks` link. `createJiraIssueLink` reads backwards: `inwardIssue` = the blocker, and `outwardIssue` = the blocked issue.
-- No type labels exist: the issue type (Bug / Task / Story) carries the type.
+- No type labels exist: the work type (Bug / Task / Story) carries the type.
 
 <!-- prettier-ignore -->
 | Symptom | Fix |

@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -14,7 +14,7 @@
 > - Probe a non-production deployment only.
 > - NEVER probe production, the release branch, or a third party's own platform beyond the calls the app already makes.
 > - Use synthetic identities only.
-> - Creating and deleting those identities is the only data write, and they are deleted before the report finishes.
+> - Write data only inside the synthetic tenants: the identities, their seed records and what a probe changes. Delete the identities before the report finishes.
 > - Send one request per probe.
 > - Send no load, no volume fuzzing, and no spend past a single cap.
 > - Stop at proof, and do not pivot.
@@ -166,7 +166,7 @@ Each probe gets one verdict, on its `Probes` row.
 - [ ] **Evidence:** every finding cites evidence someone can check again, and the tool that produced it.
 - [ ] **Target:** no probe was sent to production, the release branch, a third-party platform, or a non-synthetic identity.
 - [ ] **Cleanup:** every identity this run created is deleted.
-- [ ] **No tokens:** no token value appears in the report.
+- [ ] **No tokens:** no token value appears anywhere in the report.
 - [ ] **Gate 2 — Verified:** every item above holds.
 
 ## Findings
@@ -184,9 +184,9 @@ A `HELD` probe stays in `Probes`. Every `BROKE` is a finding, and shares its pro
 Within a severity, list cross-tenant findings first. A break on the non-production target keeps the severity it would have in production.
 
 <!-- prettier-ignore -->
-| ID | Severity | Verdict | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Verdict | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

@@ -41,6 +41,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 // Codex reports every file edit as `apply_patch`, whatever matcher registered the hook
 // (`apply_patch` / `Edit` / `Write` are all accepted as matchers, but the payload always
@@ -65,7 +66,15 @@ function parseApplyPatchTargets(command, cwd) {
   return out;
 }
 
+// {{BKIT_PART guardrails-advice.js}}
+
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
 
 // Pure: takes the already-parsed hook payload, returns the advisory to emit or
 // null. Never touches process.stdin / process.stdout — the driver below owns both.
@@ -82,9 +91,14 @@ function bkitGateguard(payload) {
   // One patch can touch several files. Every not-yet-warned target is prepared (nothing is
   // recorded), complete blocks are selected inside Codex's output budget, and only the
   // selected blocks are acknowledged; the rest stay eligible for a later edit.
+  const targets = parseApplyPatchTargets(input.command, cwd);
+  for (const t of targets) {
+    const gate = editTierGate(t.file, payload.session_id, payload.agent_id, cwd || undefined, "codex");
+    if (gate) return { mode: "deny", context: gate.reason };
+  }
   const blocks = [];
   const seen = new Set();
-  for (const t of parseApplyPatchTargets(input.command, cwd)) {
+  for (const t of targets) {
     // `*** Add File:` IS the new-file signal; no existence probe.
     const prepared = prepareAdvice(t.file, sessionId, t.isNew, cwd);
     if (!prepared || seen.has(prepared.key)) continue;

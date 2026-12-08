@@ -19,6 +19,7 @@ import { getSharedRoot } from "../shared/package-roots.js";
 import { applyTokens } from "./placeholders.js";
 import { BKIT_EGRESS_SOURCES, MULTI_TENANT_APEXES } from "../shared/egress.js";
 import { sha256 } from "./version-file.js";
+import { buildCursorShellDeny } from "./shell-permissions.js";
 // Consumer-relative paths of the generated docs. Shared so the upgrade template walk
 // (commands/install/install.ts) can exclude them — they are generated OUTPUT files, never
 // templates to reconcile. One per cloud host (Claude Code on the web / Cursor
@@ -554,14 +555,15 @@ export function resolveClaudeDerivedAllows(cwd) {
 export const CURSOR_CLI_PERMISSIONS_RELPATH = path.join(".cursor", "cli.json");
 /**
  * Write `.cursor/cli.json` — the project-level Cursor CLI / cloud-agent permissions —
- * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry. bkit-owned and
- * regenerated whole, like `.bkit/allowlist.json`: hand edits do not survive, the
- * `mcp-servers` block is the source. Call only when the cursor module is installed.
+ * with one `Mcp(<server>:*)` allow per {@link extractMcpServers} entry and the `Shell(...)`
+ * deny list from {@link buildCursorShellDeny}. bkit-owned and regenerated whole, like
+ * `.bkit/allowlist.json`: hand edits do not survive, the `mcp-servers` block and the
+ * hard-deny table are the sources. Call only when the cursor module is installed.
  */
 export function writeCursorCliPermissionsArtifact(cwd, dryRun) {
     const allow = extractMcpServers(cwd).map((s) => `Mcp(${s}:*)`);
     const rel = CURSOR_CLI_PERMISSIONS_RELPATH;
-    const doc = { permissions: { allow, deny: [] } };
+    const doc = { permissions: { allow, deny: buildCursorShellDeny() } };
     return { path: rel, wrote: writeGeneratedJson(cwd, rel, doc, dryRun) };
 }
 /**

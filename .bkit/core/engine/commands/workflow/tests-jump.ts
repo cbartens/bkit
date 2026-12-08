@@ -10,14 +10,27 @@
 import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 
-import { CommandError, EXIT, type VerbSpec } from "../lib.js";
+import { CommandError, EXIT, type FlagSpec, type FlagValue, type VerbSpec } from "../lib.js";
 import { getTemplatesRoot } from "../../shared/package-roots.js";
 
 /** Exit code: the lock script could not read the queue or write the jump marker. */
 export const EXIT_JUMP_FAILED = 3;
 
+export const HELPER_WHO_FLAG: FlagSpec = {
+  name: "who",
+  type: "string",
+  help: "unique helper gate name for progress observation (default: the command's run name)",
+};
+
+export function helperGateWho(value: FlagValue, fallback: string): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !value.trim() || /[\r\n\0]/.test(value) || value.includes(" — "))
+    throw new CommandError(EXIT.USAGE, "--who must name one helper on a single line");
+  return value;
+}
+
 /** Run a queue subcommand of the template's lock script on the tests lock. */
-function lockScript(args: string[]): { status: number; stdout: string; stderr: string } {
+export function lockScript(args: string[]): { status: number; stdout: string; stderr: string } {
   const script = path.join(getTemplatesRoot(), "scripts", "ci", "bkit-machine-lock.sh");
   const res = spawnSync("bash", [script, args[0]!, "--lock", "tests", ...args.slice(1)], {
     encoding: "utf-8",

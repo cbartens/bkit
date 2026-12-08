@@ -16,26 +16,31 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { parseJson } from "../../shared/json.js";
+import type { TaskCaps } from "../../shared/settings.js";
 import { CommandError, EXIT, type CommandSpec, git, runGit } from "../lib.js";
 import { EXIT_DIFF_FAILED, fetchRemoteRef } from "./branches.js";
-import { decisionHeader, parseDecisionItems } from "./open-decision.js";
+import { decisionFileHeader, decisionItems } from "./open-decision.js";
 const DIFF_BASE = "origin/dev";
 import {
+  codeSpan,
   derivedTestMatrix,
   NO_MARKERS_REASON,
   parsePlanBlocks,
   type PlanGroup,
   type PlanRef,
   type PlanTaskBlock,
+  TAKEOVER_GROUP_TITLE,
   testTier,
 } from "./plan-blocks.js";
 import { positiveInt, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
 import {
+  checkPlanText,
   doneTasks,
   readTestFirst,
   redEntries,
   redKey,
+  planCaps,
   sameTestName,
   TAKEOVER_STEP,
 } from "./tests.js";
@@ -157,10 +162,9 @@ export function gapsShortfall(text: string): string | null {
 /**
  * The first header fact that stops `--decision` from ticking, or null: `From` is `verify` or
  * `holistic`, no `Gate: FAIL` header, and a verify file's `Group` is `group`. Headers count
- * only in the header block (`decisionHeader`).
+ * only in the header block, merged with the `decision-counts` row (`decisionFileHeader`).
  */
-function decisionProblem(text: string, group: number | undefined): string | null {
-  const header = decisionHeader(text);
+function decisionProblem(header: Record<string, string>, group: number | undefined): string | null {
   const from = header.From;
   if (from === undefined) return "no From header";
   if (from !== "verify" && from !== "holistic") return `From is "${from}", not verify or holistic`;
@@ -239,51 +243,65 @@ function takeoverRows(statusPath: string): TakeoverRow[] {
 }
 
 /**
- * The group of takeover tasks whose tests half has not run: the plan's tasks a
- * `build-takeover` row names, grouped, the latest group holding a planned test with no
- * `tests red` entry. Null when every takeover group's tests are recorded.
+ * All takeover groups whose tests half has not run: the plan's tasks a `build-takeover`
+ * row names, in ascending group order, holding at least one planned test with no
+ * `tests red` entry.
+ */
+function pendingTakeoverGroups(
+  text: string,
+  statusPath: string,
+): Array<{ group: number; tasks: number[] }> {
+  const named = new Set(takeoverRows(statusPath).map((r) => r.task));
+  const tasks = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
+  const openTasks = new Set(tasks.map((t) => t.task));
+  const groups = [...new Set(tasks.map((t) => t.group))].sort((a, b) => a - b);
+  const reds = redEntries(statusPath, "build");
+  const out: Array<{ group: number; tasks: number[] }> = [];
+  for (const group of groups) {
+    const open = readTestFirst(text, group).some(
+      (s) =>
+        openTasks.has(s.task) &&
+        s.kind === "test" &&
+        s.tests.some((t) => !reds.has(redKey(s.task, t.test, t.name))),
+    );
+    if (open) out.push({ group, tasks: tasks.filter((t) => t.group === group).map((t) => t.task) });
+  }
+  return out;
+}
+
+/**
+ * The earliest takeover group whose tests half has not run, or null when every takeover
+ * group's tests are recorded.
  */
 function pendingTakeovers(
   text: string,
   statusPath: string,
 ): { group: number; tasks: number[] } | null {
-  const named = new Set(takeoverRows(statusPath).map((r) => r.task));
-  const tasks = parsePlanBlocks(text).tasks.filter((t) => named.has(t.task));
-  const groups = [...new Set(tasks.map((t) => t.group))].sort((a, b) => b - a);
-  for (const group of groups) {
-    const reds = redEntries(statusPath, "build", group);
-    const open = readTestFirst(text, group).some(
-      (s) =>
-        named.has(s.task) &&
-        s.kind === "test" &&
-        s.tests.some((t) => !reds.has(redKey(s.task, t.test, t.name))),
-    );
-    if (open) return { group, tasks: tasks.filter((t) => t.group === group).map((t) => t.task) };
-  }
-  return null;
+  return pendingTakeoverGroups(text, statusPath)[0] ?? null;
 }
 
 /** A plan line's text: one line, no backticks or pipes, so it never breaks a field or a table cell. */
 const planWords = (s: string) => s.replace(/\s+/g, " ").replace(/[`|]/g, "'").trim();
 
+/** Task-heading pattern written for engine-allocated pure takeover tasks. */
+const PURE_TAKEOVER_TITLE = /^Take over .+ from TASK \d+$/;
+
 /** The lines of one pure takeover task block. */
-function takeoverTask(
-  n: number,
-  t: { test: string; name: string; from: number; reason: string },
-  dependsOn: number | undefined,
-): string[] {
-  const until =
-    dependsOn === undefined
-      ? "the change that contradicts it exists"
-      : `TASK ${dependsOn}'s code exists`;
+function takeoverTask(n: number, entries: readonly TakeoverEntry[]): string[] {
+  const first = entries[0]!;
+  const dependencies = [...new Set(entries.flatMap((e) => (e.task === null ? [] : [e.task])))];
   return [
     `<!-- bkit:task ${n} start -->`,
     "",
-    `- [ ] **TASK ${n}:** Take over \`${t.name}\` from TASK ${t.from}`,
-    ...(dependsOn === undefined ? [] : [`  - **DEPENDS ON:** ${dependsOn}`]),
-    `  - **DONE WHEN:** \`${t.test}\` \`${t.name}\` passes`,
+    `- [ ] **TASK ${n}:** Take over ${codeSpan(first.name)} from TASK ${first.from}`,
+    ...(dependencies.length === 0 ? [] : [`  - **DEPENDS ON:** ${dependencies.join(", ")}`]),
+    `  - **DONE WHEN:** ${entries.map((e) => `${codeSpan(e.test)} ${codeSpan(e.name)} passes`).join(", ")}`,
     "  - **TEST FIRST:**",
-    `    - \`${t.test}\` \`${t.name}\` fails until ${until}: ${planWords(t.reason)}`,
+    ...entries.map((e) => {
+      const until =
+        e.task === null ? "the change that contradicts it exists" : `TASK ${e.task}'s code exists`;
+      return `    - ${codeSpan(e.test)} ${codeSpan(e.name)} fails until ${until}: ${planWords(e.reason)}`;
+    }),
     "",
     `<!-- bkit:task ${n} end -->`,
   ];
@@ -300,7 +318,7 @@ function withTakeoverTask(
   n: number,
   group: number,
   into: boolean,
-  row: { name: string; test: string; from: number },
+  rows: readonly TakeoverEntry[],
 ): string {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(/\r?\n/);
@@ -310,7 +328,10 @@ function withTakeoverTask(
     lines.splice(
       at,
       0,
-      `| Take over ${planWords(row.name)} from TASK ${row.from} | ${testTier(row.test)} | \`${row.test}\` | ${n} |`,
+      ...rows.map(
+        (row) =>
+          `| Take over ${planWords(row.name)} from TASK ${row.from} | ${testTier(row.test)} | \`${row.test}\` | ${n} |`,
+      ),
     );
   }
   const endMarker = (g: number) =>
@@ -326,7 +347,7 @@ function withTakeoverTask(
     "",
     `<!-- bkit:group ${group} start -->`,
     "",
-    `### TASK GROUP ${group}: Planned tests the build took over`,
+    `### TASK GROUP ${group}: ${TAKEOVER_GROUP_TITLE}`,
     "",
     ...task,
     "",
@@ -343,18 +364,20 @@ export interface TakeoverEntry {
   from: number;
   /** The task whose change contradicts the test; null for a `Gap N` line. */
   task: number | null;
-  /** Why the earlier test no longer holds: the BLOCKED line's reason. */
+  /** The recorded-test change and code-step context that require the rewrite. */
   reason: string;
 }
 
+/** Upper bound on backtracking steps inside `pack` so infeasible batches fail closed promptly. */
+const MAX_PACK_STEPS = 50_000;
+
+const codePointOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * Adds one pure takeover task per entry to the plan at `planFile`, plus its Derived Test
- * Matrix row and its `build-takeover` row in `statusPath`. Safe to repeat: an open takeover
- * task whose `TEST FIRST` already names the entry's file and name is reused, and only a
- * missing row is written, so a second run or a run stopped between the two writes leaves one
- * task and one row. The task goes into the plan's last group while that group is a takeover
- * group whose tests half has not run, else into a new last group. Returns the takeover task
- * number per entry, in entry order.
+ * Allocates a refusal batch in one group before writing its plan and takeover rows.
+ * An open later owner is reused until its test has a red record. New tasks share a
+ * pending last group when the whole batch fits, or start a new group. Large batches
+ * pack tests within the task caps. Returns the task number per entry in input order.
  */
 export function addTakeoverTasks(
   cwd: string,
@@ -362,48 +385,233 @@ export function addTakeoverTasks(
   statusPath: string,
   entries: readonly TakeoverEntry[],
   log: (m: string) => void,
+  capsOverride?: TaskCaps,
 ): number[] {
-  const out: number[] = [];
-  for (const e of entries) {
-    const test = path.posix.normalize(e.test);
-    const text = fs.readFileSync(planFile, "utf-8");
-    const plan = parsePlanBlocks(text);
+  if (entries.length === 0) return [];
+  const original = fs.readFileSync(planFile, "utf-8");
+  const plan = parsePlanBlocks(original);
+  const caps = capsOverride ?? planCaps(cwd);
+  const reds = redEntries(statusPath, "build");
+  const rows = takeoverRows(statusPath);
+  const named = new Set(rows.map((r) => r.task));
+  const takeoverGroups = new Set(
+    plan.groups
+      .filter((g) => g.title === TAKEOVER_GROUP_TITLE || g.tasks.some((t) => named.has(t.task)))
+      .map((g) => g.group),
+  );
+  const isPureTakeoverTask = (t: PlanTaskBlock) =>
+    takeoverGroups.has(t.group) && (named.has(t.task) || PURE_TAKEOVER_TITLE.test(t.title));
+  const taskOrder = new Map(plan.tasks.map((t, index) => [t.task, index]));
+  const isLaterTask = (a: number, b: number): boolean => {
+    const ai = taskOrder.get(a);
+    const bi = taskOrder.get(b);
+    return ai !== undefined && bi !== undefined ? ai > bi : a > b;
+  };
+  interface IndexedTakeover {
+    index: number;
+    entry: TakeoverEntry;
+  }
+  const unique: TakeoverEntry[] = [];
+  const entryToUnique: number[] = [];
+  for (const raw of entries) {
+    const e = { ...raw, test: path.posix.normalize(raw.test) };
+    const at = unique.findIndex((u) => u.test === e.test && sameTestName(u.name, e.name));
+    if (at < 0) {
+      entryToUnique.push(unique.length);
+      unique.push(e);
+    } else {
+      entryToUnique.push(at);
+      if (
+        isLaterTask(e.from, unique[at]!.from) ||
+        (!isLaterTask(unique[at]!.from, e.from) &&
+          (!unique[at]!.name.includes(" > ") || e.name.includes(" > ")))
+      )
+        unique[at] = e;
+    }
+  }
+  const allocated = new Map<number, number>();
+  const destinations = new Set<number>();
+  const missing: IndexedTakeover[] = [];
+  for (const [index, e] of unique.entries()) {
     const open = plan.tasks.find(
       (t) =>
         !t.done &&
-        t.title.startsWith("Take over ") &&
+        isPureTakeoverTask(t) &&
+        isLaterTask(t.task, e.from) &&
         (t.testFirst?.tests ?? []).some(
-          (x) => path.posix.normalize(x.test) === test && sameTestName(x.name, e.name),
+          (x) =>
+            path.posix.normalize(x.test) === e.test &&
+            sameTestName(x.name, e.name) &&
+            !reds.has(redKey(t.task, x.test, x.name)),
         ),
     );
-    let n: number;
-    if (open !== undefined) {
-      n = open.task;
-      log(`TASK ${n} already takes over "${e.name}" in ${test}`);
-    } else {
-      n = Math.max(...plan.tasks.map((t) => t.task)) + 1;
-      const lastGroup = Math.max(...plan.groups.map((g) => g.group));
-      const pending = pendingTakeovers(text, statusPath);
-      const into = pending !== null && pending.group === lastGroup;
-      const group = into ? lastGroup : lastGroup + 1;
-      const dependsOn =
-        e.task !== null && plan.tasks.some((t) => t.task === e.task) ? e.task : undefined;
-      fs.writeFileSync(
-        planFile,
-        withTakeoverTask(
-          text,
-          takeoverTask(n, { test, name: e.name, from: e.from, reason: e.reason }, dependsOn),
-          n,
-          group,
-          into,
-          { name: e.name, test, from: e.from },
-        ),
-      );
-      log(
-        `added TASK ${n} in group ${group}: takes over "${e.name}" in ${test} from TASK ${e.from}`,
-      );
+    if (open === undefined) missing.push({ index, entry: e });
+    else {
+      allocated.set(index, open.task);
+      destinations.add(open.group);
     }
-    if (!takeoverRows(statusPath).some((r) => r.task === n))
+  }
+  const conflict = (detail: string): never => {
+    throw new CommandError(EXIT.NO, `takeover allocation conflict: ${detail} (nothing written)`);
+  };
+  if (destinations.size > 1) conflict("the open later owners are in different groups");
+  const lastGroup = Math.max(...plan.groups.map((g) => g.group));
+  const lastGroupPending = pendingTakeoverGroups(original, statusPath).some(
+    (g) => g.group === lastGroup,
+  );
+  const existingGroup = [...destinations][0];
+  let group = existingGroup ?? (lastGroupPending ? lastGroup : lastGroup + 1);
+  const taskByNumber = new Map(plan.tasks.map((t) => [t.task, t]));
+  const groupOrder = new Map(plan.groups.map((g, index) => [g.group, index]));
+  const precedesOwner = (targetGroup: number): boolean => {
+    const targetIndex = groupOrder.get(targetGroup);
+    return missing.some(({ entry }) => {
+      const owner = taskByNumber.get(entry.from);
+      if (owner === undefined) return false;
+      if (owner.group > targetGroup) return true;
+      const ownerGroupIndex = groupOrder.get(owner.group);
+      return (
+        targetIndex !== undefined && ownerGroupIndex !== undefined && ownerGroupIndex > targetIndex
+      );
+    });
+  };
+  if (precedesOwner(group))
+    conflict("a new takeover task would precede its from owner in plan order");
+  const groupSize = (n: number) => {
+    const tasks = plan.tasks.filter((t) => t.group === n);
+    return {
+      tasks: tasks.length,
+      tests: tasks.reduce((sum, t) => sum + (t.testFirst?.tests.length ?? 0), 0),
+    };
+  };
+  const pack = (slots: number): IndexedTakeover[][] | null => {
+    if (missing.length === 0) return [];
+    if (slots <= 0) return null;
+    if (missing.length <= slots) return missing.map((item) => [item]);
+    const bins: IndexedTakeover[][] = [];
+    const byFile = [...missing].sort((a, b) => codePointOrder(a.entry.test, b.entry.test));
+    for (const item of byFile) {
+      const bin = bins.find(
+        (items) =>
+          items.length < caps.maxTestsPerTask &&
+          (items.some((x) => x.entry.test === item.entry.test) ||
+            new Set(items.map((x) => x.entry.test)).size < caps.maxTestFilesPerTask),
+      );
+      if (bin !== undefined) bin.push(item);
+      else bins.push([item]);
+    }
+    if (bins.length <= slots) return bins;
+    const countsByFile = new Map<string, number>();
+    for (const item of byFile) {
+      countsByFile.set(item.entry.test, (countsByFile.get(item.entry.test) ?? 0) + 1);
+    }
+    let minFileSlots = 0;
+    for (const count of countsByFile.values()) {
+      minFileSlots += Math.ceil(count / caps.maxTestsPerTask);
+    }
+    if (
+      missing.length > slots * caps.maxTestsPerTask ||
+      minFileSlots > slots * caps.maxTestFilesPerTask
+    )
+      return null;
+    bins.length = 0;
+    const failed = new Set<string>();
+    const shape = (items: IndexedTakeover[], currentFile: string): string => {
+      const files = new Set<string>();
+      for (const item of items) files.add(item.entry.test);
+      return `${items.length}:${files.size}:${files.has(currentFile) ? 1 : 0}`;
+    };
+    let steps = 0;
+    let exhausted = false;
+    const place = (index: number): boolean => {
+      if (index === byFile.length) return true;
+      if (exhausted || ++steps > MAX_PACK_STEPS) {
+        exhausted = true;
+        return false;
+      }
+      const candidate = byFile[index]!;
+      const currentFile = candidate.entry.test;
+      const binShapes = bins.map((bin) => shape(bin, currentFile));
+      const state = `${index}|${[...binShapes].sort(codePointOrder).join(",")}`;
+      if (failed.has(state)) return false;
+      const tried = new Set<string>();
+      for (let i = 0; i < bins.length; i += 1) {
+        const bin = bins[i]!;
+        const key = binShapes[i]!;
+        if (tried.has(key) || bin.length === caps.maxTestsPerTask) continue;
+        if (!key.endsWith(":1") && Number(key.split(":")[1]) === caps.maxTestFilesPerTask) continue;
+        tried.add(key);
+        bin.push(candidate);
+        if (place(index + 1)) return true;
+        bin.pop();
+        if (exhausted) return false;
+      }
+      if (bins.length < slots) {
+        bins.push([candidate]);
+        if (place(index + 1)) return true;
+        bins.pop();
+        if (exhausted) return false;
+      }
+      failed.add(state);
+      return false;
+    };
+    return place(0) ? bins : null;
+  };
+  let size = groupSize(group);
+  let batches =
+    size.tests + missing.length > caps.maxTestsPerGroup
+      ? null
+      : pack(caps.maxPerGroup - size.tasks);
+  if (batches === null) {
+    if (existingGroup !== undefined)
+      conflict("the open later owners' group cannot hold the whole refusal");
+    group = lastGroup + 1;
+    size = groupSize(group);
+    batches =
+      size.tests + missing.length > caps.maxTestsPerGroup
+        ? null
+        : pack(caps.maxPerGroup - size.tasks);
+  }
+  if (batches === null) conflict("the refusal exceeds the configured group or task caps");
+  let text = original;
+  let nextTask = Math.max(...plan.tasks.map((t) => t.task));
+  for (const batch of batches ?? []) {
+    const n = ++nextTask;
+    const safe = batch.map(({ entry: e }) => ({
+      ...e,
+      task:
+        e.task !== null && plan.tasks.some((t) => t.task === e.task && t.group <= group)
+          ? e.task
+          : null,
+    }));
+    text = withTakeoverTask(
+      text,
+      takeoverTask(n, safe),
+      n,
+      group,
+      parsePlanBlocks(text).groups.some((g) => g.group === group),
+      safe,
+    );
+    for (const item of batch) allocated.set(item.index, n);
+  }
+  const parsed = parsePlanBlocks(text);
+  if (parsed.errors.length > 0) conflict(parsed.errors[0]!.message);
+  if (text !== original) {
+    const checked = new Set(["field", "depends", "cap", "matrix"]);
+    const prior = new Set(
+      checkPlanText(original, caps)
+        .problems.filter((p) => checked.has(p.kind))
+        .map((p) => `${p.kind}:${p.message}`),
+    );
+    const problem = checkPlanText(text, caps).problems.find(
+      (p) => checked.has(p.kind) && !prior.has(`${p.kind}:${p.message}`),
+    );
+    if (problem !== undefined) conflict(problem.message);
+    fs.writeFileSync(planFile, text);
+  }
+  for (const [index, e] of unique.entries()) {
+    const n = allocated.get(index)!;
+    if (!rows.some((r) => r.task === n && r.test === e.test && sameTestName(r.name, e.name)))
       writeStepRow(
         cwd,
         {
@@ -411,14 +619,14 @@ export function addTakeoverTasks(
           workflow: "build",
           step: TAKEOVER_STEP,
           artifacts: [path.relative(cwd, planFile)],
-          extras: { task: n, from: e.from, test, name: e.name, reason: e.reason },
+          extras: { task: n, from: e.from, test: e.test, name: e.name, reason: e.reason },
           commit: "none",
         },
         log,
       );
-    out.push(n);
+    log(`TASK ${n} takes over "${e.name}" in ${e.test} from TASK ${e.from}`);
   }
-  return out;
+  return entryToUnique.map((index) => allocated.get(index)!);
 }
 
 export const tasksCommand: CommandSpec = {
@@ -474,17 +682,17 @@ export const tasksCommand: CommandSpec = {
         if (decisionArg === "") throw new CommandError(EXIT.USAGE, "--decision must be non-empty");
         if (tasksFlag === undefined && greenArg === undefined && decisionArg === undefined)
           throw new CommandError(EXIT.USAGE, "give one of --tasks, --green and --decision");
-        let decisionText: string | undefined;
+        let decisionFile: string | undefined;
+        const readDecision = (p: string) => (fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null);
         if (decisionArg !== undefined) {
-          const decisionFile = path.resolve(ctx.cwd, decisionArg);
+          decisionFile = path.resolve(ctx.cwd, decisionArg);
           if (fs.statSync(decisionFile, { throwIfNoEntry: false })?.isFile() !== true)
             throw new CommandError(EXIT.USAGE, `--decision ${decisionArg} does not exist`);
-          decisionText = fs.readFileSync(decisionFile, "utf-8");
         }
         // Only a holistic decision alone may leave out --group: its accepted tasks span groups.
         const holisticOnly =
-          decisionText !== undefined &&
-          decisionHeader(decisionText).From === "holistic" &&
+          decisionFile !== undefined &&
+          decisionFileHeader(readDecision, decisionFile).From === "holistic" &&
           tasksFlag === undefined &&
           greenArg === undefined;
         if (group === undefined && !holisticOnly)
@@ -501,15 +709,15 @@ export const tasksCommand: CommandSpec = {
               `TASK ${n} is in group ${task.group}, not group ${group}`,
             );
         }
-        if (decisionText !== undefined) {
-          const problem = decisionProblem(decisionText, group);
+        if (decisionFile !== undefined) {
+          const problem = decisionProblem(decisionFileHeader(readDecision, decisionFile), group);
           if (problem !== null)
             throw new CommandError(
               EXIT.USAGE,
               `--decision ${decisionArg}: ${problem}, so nothing is ticked`,
             );
           // A title names its task only at its start (`Task {N}`): a gap that mentions a task elsewhere ticks nothing.
-          const accepted = parseDecisionItems(decisionText)
+          const accepted = decisionItems(readDecision, decisionFile)
             .filter((it) => it.decision !== null && /^Accept\b/.test(it.decision))
             .map((it) => /^task\s+(\d+)\b/i.exec(it.title.trim()))
             .filter((m): m is RegExpExecArray => m !== null)
@@ -564,7 +772,7 @@ export const tasksCommand: CommandSpec = {
     },
     open: {
       summary:
-        "Print the group's tasks holding neither a `DONE` nor a `BLOCKED` line in the plan-execute log, and whether any is open; exit 0 (including none), 1 a plan with no task blocks, 2 a missing file or group.",
+        "Print the group's unticked tasks holding neither a `DONE` nor a `BLOCKED` line in the plan-execute log (a ticked task counts as done), and whether any is open; exit 0 (including none), 1 a plan with no task blocks, 2 a missing file or group.",
       use: "by-hand",
       flags: [
         {
@@ -589,7 +797,8 @@ export const tasksCommand: CommandSpec = {
       output: {
         plan: "the plan file read, as given",
         group: "the group whose tasks were read",
-        tasks: "[task numbers] the group's tasks with neither a `DONE` nor a `BLOCKED` line",
+        tasks:
+          "[task numbers] the group's unticked tasks with neither a `DONE` nor a `BLOCKED` line; a ticked task counts as done",
         handover: "true when at least one task is open, else false",
       },
       run: (ctx) => {
@@ -604,8 +813,7 @@ export const tasksCommand: CommandSpec = {
         const plan = readPlan(ctx.cwd, planArg);
         const candidates = groupTasks(plan, planArg, group);
         const closed = new Set(doneTasks(fs.readFileSync(logFile, "utf-8"), ["DONE", "BLOCKED"]));
-        // The log decides, not the box: a ticked task with no log line is still open.
-        const open = candidates.filter((t) => !closed.has(t.task)).map((t) => t.task);
+        const open = candidates.filter((t) => !t.done && !closed.has(t.task)).map((t) => t.task);
         for (const n of open) ctx.log(`TASK ${n} is open`);
         ctx.emit({ plan: planArg, group, tasks: open, handover: open.length > 0 });
         return EXIT.OK;
@@ -613,7 +821,7 @@ export const tasksCommand: CommandSpec = {
     },
     takeover: {
       summary:
-        "Print the takeover group whose tests half has not run: the plan's takeover tasks (added by `steps finish` on a code step that contradicts a ticked task's planned test, each named by a build-takeover row) in the latest group holding a planned test with no `tests red` entry yet, or null. Writes nothing. Exit 0 (including nothing pending), 1 a plan with no task blocks, 2 a bad flag value or plan.",
+        "Print the takeover group whose tests half has not run: the plan's takeover tasks (allocated by `steps finish` on a code step that changed a recorded planned test whose owner is open or ticked, each named by a build-takeover row) in the earliest group holding a planned test with no `tests red` entry yet, or null. Writes nothing. Exit 0 (including nothing pending), 1 a plan with no task blocks, 2 a bad flag value or plan.",
       use: "workflow",
       flags: [
         {

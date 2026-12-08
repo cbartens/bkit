@@ -1,8 +1,8 @@
 <!-- bkit:anchor
-baseSha: f6914f3c9c88e68faa4b8806406c0d562d2d6c7c
+baseSha: c12808aa7d4c89d9098f54d17f5a12bc6c56ba54
 baseRef: origin/dev
-bkitVersion: 6.1.1
-bkitLatest: 6.1.1
+bkitVersion: 6.2.0
+bkitLatest: 6.2.0
 -->
 
 Verdict: PASS
@@ -20,7 +20,7 @@ Every `/bkit-*` workflow shows the engine's `progressLine` only when a numbered 
 Goals:
 
 - Add a read-only engine verb, `bkit steps start`, that works out a step's **start** line from `status.jsonl` and the plan, reusing the done-line code (`runProgress`, `stepProgress`), and writes no step row.
-- Run it at the head of every numbered step's work in design, plan, build, debug and ship, with the group and attempt each looped step already passes to its finish; `/bkit-auto` forwards the lines through the shared `workflow-narrate` clause.
+- Run it at the head of every numbered step's work in design, plan, build, debug and ship, with the group and attempt each looped step already passes to its finish; `/bkit-auto` forwards the lines through both the shared `workflow-narrate` clause and an explicit Step 2 — Dispatch forwarding/pass-through line.
 - Show the build group's Step 7 start line on every group entry, including a resumed one.
 - Mark a passing `build-group-gate` line as the end of its group.
 - Keep the docs that describe progress lines current in the same change (`.bkit/core/.bkit/workflows.md`, `.bkit/core/.bkit/cli.md`, `.bkit/instructions.md`, `CHANGELOG.md`).
@@ -30,6 +30,8 @@ Constraints: the engine stays stack-agnostic; workflow edits go to `.bkit/core/w
 **Related Issues:**
 
 - #825 — Show a progress bar line after every workflow step (CLOSED)
+- #911 — Ship: a failed merge never reaches the diagnose and fix steps (CLOSED; Ship now has 12 steps with only Step 10 looped)
+- #849 — Keep local dev synchronized after workflow close (OPEN; not a blocker per `894-built-on-current-steps-not-blocked-by-849` — if `#849` builds first, Ship drops from 12 to 11 steps by retiring Step 11 Update Local Dev and renumbering Close Workflow to Step 11; `step-table.ts` derives step totals cleanly either way)
 
 ---
 
@@ -130,15 +132,15 @@ Since #825, every `/bkit-*` workflow shows a progress line when a numbered step 
 | Step 2's start line, read from `--fid` and `--month` with no `--file`, has the % of the Step 1 done line | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 4 |
 | Step 1's start line, with no `--file` and no status file, prints 0% | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 4 |
 | Start command refuses an unknown workflow, a `--step` the table places at another number, both `--attempt` and `--attempt-of`, a non-integer `--group` / `--attempt`, and neither `--number` nor `--step`, each with exit 2, a message naming the bad input, no `progressLine` and nothing written | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 4 |
-| The start-line narration survives every host render (Claude, Cursor, Codex, Antigravity, OpenCode) | Unit | `.bkit/core/engine/render/hosts.test.ts` | 5 |
+| The start-line narration and `/bkit-auto` Step 2 — Dispatch forwarding contract survive every host render (Claude, Cursor, Codex, Antigravity, OpenCode) | Unit | `.bkit/core/engine/render/hosts.test.ts` | 5 |
 | Each design and plan numbered step section runs `steps start` with its own `--workflow` and `--number`, after any skip line and before its first subagent or completion | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
 | The plan workflow's completeness contract requires each step's `steps start` call: a journal with the step's done call but no start call reports a hole for that call, and one with both reports none | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 5 |
-| Each debug and ship numbered step section runs `steps start` after any skip line and before its first subagent or completion, and each looped step passes the attempt its done line shows | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
-| Each build numbered step section runs `steps start` after any skip line (inside the work sub-step for Steps 4 and 5, with a route-decided skip finish outside the rule) and before its first subagent or completion, with `--group={GROUP}` on Steps 7-9 and Step 7's only start call in sub-step 2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
+| Each debug and ship numbered step section runs `steps start` after any skip/route lead and before its first subagent or completion, and only the looped steps (debug Steps 3, 6, 7, 8; ship Step 10 only) pass the attempt their done line shows | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
+| Each build numbered step section runs `steps start` after any skip line (inside the work sub-step for Steps 4, 5 and 11, with a route-decided skip finish outside the rule) and before its first subagent or completion, with `--group={GROUP}` on Steps 7-9 and Step 7's only start call in sub-step 2 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
 | Every numbered step section in the five workflow files shows the start line before its work, and build's group-start blocks no longer discard their output | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
-| A two-group build journal, with Step 7 entered once per group (one fresh entry, one resumed) and one start call per entry, reports the pinned hole list for the build contract's `steps start` calls | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 7 |
+| A two-group build journal, with Step 7 entered once per group (one fresh entry, one resumed) and one start call per entry, reports zero start-call holes for Step 7 (and reports a missing-call hole when an entry omits `steps start`) | Unit | `.bkit/core/engine/checks/status-holes.test.ts` | 7 |
 
-The engine cannot tell that a step was skipped: the "skipped" half of the row "Start command rejects an unknown step and prints no line for skipped or unnumbered steps" is covered by where each `Start:` block sits (the placement rows of Tasks 5-7), so no engine test detects skips. Under Open Question 4 option A, the issue row's "no longer discard their output" is met by the group start call that runs before the `build-group-start` write, not by removing that write's `>/dev/null`.
+The engine cannot tell that a step was skipped: the "skipped" half of the row "Start command rejects an unknown step and prints no line for skipped or unnumbered steps" is covered by where each `Start:` block sits (the placement rows of Tasks 5-7), so no engine test detects skips. Under settled Option A (`894-start-block-per-numbered-step`), the issue row's "no longer discard their output" is met by the group start call that runs before the `build-group-start` write, not by removing that write's `>/dev/null`.
 
 ### 👤 ✅ Human Confirmation
 
@@ -159,8 +161,8 @@ The engine cannot tell that a step was skipped: the "skipped" half of the row "S
 | `· Group {g} of {G} done` | Changed output | Replaces `· Group {g} of {G}` on a passing `build-group-gate` done line and moves after any `· Attempt` suffix. Not breaking for scripts: `progressLine` is display text, and no reader parses it (`grep -rn "progressLine"` over `.bkit/core/engine` finds only writers and tests). |
 | `Start:` | New workflow step label | Unnumbered lead in each numbered step, beside `Route:` and `Finish:`. |
 | `workflow-narrate` clause | Changed shared text | Old wording moves to `retired` (unless the new text starts with it); `pnpm instructions:sync` rewrites all six workflow carriers. |
-| `workflow-resume` clause | Changed shared text | The **Resume:** bullet of design, plan, build and ship gains the start-block rule; old wording moves to `retired` (unless the new text starts with it); `pnpm instructions:sync` rewrites the four carriers. Debug's own **Resume:** line is a local entry and changes by hand. |
-| Completeness contract (`.bkit/core/engine/checks/status-holes.ts`) | Changed required calls | Each `"{BKIT}" steps start` line in a step section becomes a required call of that step's visit, as every `"{BKIT}"` call is; a call above the journal window (Step 1 everywhere, Step 2 in design, plan, build and debug, which run before `workflows start`) is matched when journaled, never required. A closed run keeps its stored completeness row. An unclosed run that spans the upgrade is recomputed against the new workflow text by `readCompleteness`, `previousRunWarning` and `pnpm bkit:audit:status`, and reports each start call it never made as a hole (Open Question 5). |
+| `workflow-resume` clause | Changed shared text | The **Resume:** bullet of all five step-listed workflows (design, plan, build, debug, ship — `carriers: workflow all except bkit-auto`) gains the start-block rule; old wording moves to `retired` (unless the new text starts with it); `pnpm instructions:sync` rewrites all five carriers. |
+| Completeness contract (`.bkit/core/engine/checks/status-holes.ts`) | Changed required calls | Each `"{BKIT}" steps start` line in a step section becomes a required call of that step's visit, as every `"{BKIT}"` call is; a call above the journal window (Step 1 everywhere, Step 2 in design, plan, build and debug, which run before `workflows start`) is matched when journaled, never required. A closed run keeps its stored completeness row. An unclosed run that spans the upgrade is recomputed against the new workflow text by `readCompleteness`, `previousRunWarning` and `pnpm bkit:audit:status`, and reports each start call it never made as a hole (settled Option A; version-gated completeness is deferred under `894-completeness-contract-version-gating`). |
 
 No status row, flag or exit code of an existing verb changes; the completeness contract's required calls change as the row above says. No migration: consumers receive the new workflow text and engine through `bkit upgrade`.
 
@@ -176,34 +178,29 @@ No status row, flag or exit code of an existing verb changes; the completeness c
 > 🛑 The owner reads and confirms this section.
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
-- **Open Question:** What should the new read-only command be called, and what identifies the step? → the owner, at plan review.
-  - **Options:** A) `bkit steps start` keyed on `--number` (plus optional `--step`, `--group`, `--attempt` / `--attempt-of`, `--file` or `--fid` + `--month`) — one verb beside `finish` / `gate`, works for row-less positions (ship 3 and 9), reuses `stepProgress` · B) a `--start` flag on `steps gate` — no new verb, but `gate` runs mechanical checks and needs a step key, so a start call would either run checks it does not need or need a second mode inside one verb · C) a `progressLine` key on `status resume` / `status route` — no new verb, but those verbs answer other questions and run at fixed points, not at every step's start
-  - **Recommended:** A) `bkit steps start` — it is the narrowest contract, and it shares the done line's code path instead of adding a parallel one.
-  - **Default if unanswered:** A.
-- **Open Question:** How is the start % worked out when the step before it did not run (a conditional step skipped, or a gate-only position)? The Success Criteria require the start % to equal the done line before it. → the owner, at plan review.
-  - **Options:** A) **finished-before, capped by position:** the smaller of the step's positional start (units before its position) and the % of the last finished position (the active run's last `DONE` numbered row, passing over the step's own trailing rows, with Step 1 and row-less positions counted as finished once passed) — the start % equals the done line before it in every flow, including a passing group gate followed by the next group, and a loop back shows the lower position · B) **positional only:** units before the step's position — simplest, but after a skipped conditional step (build Step 9 when verify passes, build Steps 13-14, ship Step 4 on Path A) the start line jumps above the last shown line, so the "equals" criterion fails exactly at the group boundary the issue cares about · C) positional start, and a passing group gate reports the group's end % — fixes the group boundary only, and changes the % of an existing done line
-  - **Recommended:** A) finished-before, capped by position — on forward flow the start % equals the done line before it, and on a loop back (Concrete Example step 3) it is lower than that done line, as the issue's retry-loop Edge Cases row requires; it changes no existing done line. Confirming A confirms that Success Criterion 2's "equals" holds on forward flow and "lower" holds on a loop back.
-  - **Default if unanswered:** A.
-- **Open Question:** Should the passing group gate's suffix say `done` or `passed`, and where does it sit? → the owner, at plan review.
-  - **Options:** A) `· Group {g} of {G} done`, replacing the line's `· Group {g} of {G}` suffix and placed last, after any `· Attempt {a} of {max}` — the line ends with it and never repeats the group · B) `· Group {g} of {G} passed` in the same place — names the gate result, but "passed" reads as a verdict while the line marks a boundary · C) append `· Group {g} of {G} done` after the existing suffixes — matches the issue text literally, but repeats `Group {g} of {G}` twice on one line
-  - **Recommended:** A) `done`, replacing the group suffix — it pairs with `Starting` and keeps the line short on a phone.
-  - **Default if unanswered:** A.
-- **Open Question:** How does build's group-start block stop losing its line? The issue's test row reads "build's group-start blocks no longer discard their output". → the owner, at plan review.
-  - **Options:** A) run `steps start --number=7 --group={GROUP}` on every group entry, before the once-per-group `steps done --step=build-group-start` bookkeeping write, which keeps its `>/dev/null` because its own output is a Step 7 **done** line written at the group's start · B) remove `>/dev/null` and make the `build-group-start` completion return the start line, with `steps start` only on resume — two paths for one line, and a completion verb that returns a non-completion line
-  - **Recommended:** A) — one path shows the group's line on fresh and resumed entries alike; the matrix row is met because the group's start line is no longer lost.
-  - **Default if unanswered:** A.
-  - **If** the owner picks B → Task 7's `build group start shows its start line` test, its `DONE WHEN` and the bookkeeping write all change: the test then fails while the `build-group-start` output goes to `/dev/null`, as the issue's test reads.
-- **Open Question:** How does the completeness check treat the new `steps start` calls? → the owner, at plan review.
-  - **Options:** A) **required, like every `"{BKIT}"` call** (decision `894-start-block-per-numbered-step`) — the sweep reports a skipped start call as a hole, but an unclosed run that spans the upgrade reports a hole for each start call it never made, and build Step 7 visits that `status-holes-shared-row-key-splits-build-step-7` splits off can show a false start-call hole · B) **exempt `steps start` from the required calls** in `status-holes.ts` — no false holes, but a skipped start line goes unseen by the sweep, and only the shape test holds the blocks in place · C) **required, with the contract judged by the workflow version the run started on** — no false holes for runs spanning the upgrade, but it needs a version stamp on every run (`Out of Scope`)
-  - **Recommended:** A) required — it keeps the sweep able to see a skipped start line; the false holes are limited to unclosed runs that span the upgrade, and Tasks 5 and 7 pin how the contract charges the calls.
-  - **Default if unanswered:** A.
+### Settled Decisions (Option A defaults & owner rulings)
+
+No unresolved open questions remain. All five plan-time questions are settled on Option A per the owner's 2026-11-10 readiness sign-off ("build can run on the defaults"), 2026-11-17 decisions (release-note approval of `· Group {g} of {G} done`, unblocking from `#849`, and `894-start-block-per-numbered-step`), and 2026-12-01 refresh ruling (`849-refresh-plan-fold-publish-dev-advice`):
+
+<!-- prettier-ignore -->
+| Topic | Settled Choice | Decision / Source |
+| --- | --- | --- |
+| Read-only start verb & step key | **Option A:** `bkit steps start` keyed on `--number` (plus optional `--step`, `--group`, `--attempt` / `--attempt-of`, `--file` or `--fid` + `--month`), reusing `stepProgress`. | `894-steps-start-read-only-verb`; 2026-11-10 owner sign-off |
+| Start % after a skipped or gate-only step | **Option A:** **finished-before, capped by position** — the smaller of the step's positional start and the last finished position's done % (with Step 1 and row-less positions counted as finished once passed); forward flow equals the prior done line and a retry loop back shows the lower %. | `894-start-percent-finished-before`; 2026-11-10 owner sign-off |
+| Passing group-gate suffix | **Option A:** `· Group {g} of {G} done`, replacing `· Group {g} of {G}` and placed last after any `· Attempt {a} of {max}` (approved for release notes). | `894-group-gate-done-suffix`; 2026-11-17 owner decision |
+| Build group-start output | **Option A:** run `steps start --number=7 --group={GROUP}` on every group entry in Step 7 sub-step 2, ahead of the once-per-group `steps done --step=build-group-start … >/dev/null` bookkeeping write (which keeps `>/dev/null`). | `894-start-block-per-numbered-step`; 2026-11-10 & 2026-11-17 owner decisions |
+| Completeness check (`status-holes.ts`) | **Option A:** `steps start` calls inside the journal window stay required like every `"{BKIT}"` call; version-gated completeness for runs spanning the upgrade stays out of scope (`894-completeness-contract-version-gating`). | `894-start-block-per-numbered-step`; 2026-11-10 & 2026-11-17 owner decisions |
+| Ship step list & `#849` sequencing | **Target current 12-step Ship** (post-`#911`: only Step 10 `ship-merge-pr` is looped; Steps 11–12 are Update Local Dev and Close Workflow, unlooped). `#894` does not wait for `#849`; if `#849` builds first, Ship drops from 12 to 11 steps and `step-table.ts` derives totals cleanly either way. | `894-built-on-current-steps-not-blocked-by-849` (2026-11-17); `849-refresh-plan-fold-publish-dev-advice` (2026-12-01) |
+
+### Assumptions
+
 - **Assumption:** "Never write a status row" means no `step-done` (or any other step) row; the CLI's ordinary `engine-call` journal row for each `steps start` call still lands in `status.jsonl`, as it does for `steps gate` → if the owner means no row of any kind, the verb must opt out of the journal, and the Tier-3 status-holes sweep (`.bkit/core/engine/checks/status-holes.ts`) would then report every start call as missing evidence.
 - **Assumption:** Build Step 7's only start call is the one in sub-step 2, because `GROUP` is unset before `context brief --next` runs, and a null `GROUP` routes to Step 10; a resume into Step 7 runs that call once when sub-step 2 runs, not a second time before it → if the resume entered Step 7 past sub-step 2, the group's start line would not show on that resume.
-- **Assumption:** Each looped step's start call passes the attempt its own done line records: build Step 8 `--attempt-of=build-plan-verify:next`, Step 9 `build-plan-verify:current`, Step 11 `--attempt={CHALLENGE_ROUND}`, Step 12 `build-run-tests:next`, Steps 13-14 `build-run-tests:current`; debug Step 3 `debug-run-tests:next`, Step 6 `debug-run-tests:current`, Step 7 `debug-failure-remediate:next:all`, Step 8 `debug-failure-soak:next:all`; ship Step 10 `ship-merge-pr:next`, Steps 11-12 `ship-merge-pr:current` → if a finish changes its attempt source later, its start line shows a different attempt from its done line until the start call is updated.
+- **Assumption:** Each looped step's start call passes the attempt its own done line records: build Step 8 `--attempt-of=build-plan-verify:next`, Step 9 `build-plan-verify:current`, Step 11 `--attempt={CHALLENGE_ROUND}` (in sub-step 2 once sub-step 1 has resolved `CHALLENGE_ROUND` and cleared any `CHALLENGE_DONE` skip), Step 12 `build-run-tests:next`, Steps 13-14 `build-run-tests:current`; debug Step 3 `debug-run-tests:next`, Step 6 `debug-run-tests:current`, Step 7 `debug-failure-remediate:next:all`, Step 8 `debug-failure-soak:next:all`; ship **Step 10 only** `ship-merge-pr:next` (post-`#911`, Ship Steps 11–12 are Update Local Dev and Close Workflow and are not looped; if `#849` lands first, Step 11 retires and Close Workflow becomes Step 11, still unlooped) → if a finish changes its attempt source later, its start line shows a different attempt from its done line until the start call is updated.
 - **Assumption:** In start mode an explicit `--attempt` / `--attempt-of` wins over the completion-time overrides in `stepProgress` (debug remediation count across runs, saved soak count, saved challenge round), because at a step's start the saved fields still hold the previous round → if the overrides were applied, the start line of debug soak and build challenge would show the previous attempt.
-- **Assumption:** A step that decides to skip itself through a route (build Steps 4 and 5) places its `Start:` block at the head of the work sub-step the route enters; a step behind a `**Skip if**` / `**Run only if**` line places it after that line → if a step skips in a way the plan did not list, it shows a start line on its skip route until the shape test's skip rule is widened.
+- **Assumption:** A step that decides to skip itself through a route (build Steps 4, 5 and 11; ship Step 5) places its `Start:` block at the head of the work sub-step the route enters (after ship Step 5 sub-step 1's reuse-skip check); a step behind a `**Skip if**` / `**Run only if**` line (or a pre-work redirect such as ship Step 9's `RECONCILE_REQUIRED` lead and build Step 8's `Run § Pending takeovers first.` lead) places it after that line → if a step skips in a way the plan did not list, it shows a start line on its skip route until the shape test's skip rule is widened.
 - **Assumption:** Renumbering sub-steps is avoided: the `Start:` block is an unnumbered lead before sub-step 1 (or a lead inside the work sub-step), so no `sub-step N` route reference changes → if a step's first sub-step must hold the call, its route references move and the matching `.bkit/instructions.md` local entries need rewriting (knowledge row `renumbering-a-workflow-leaves-instructions-md-local-entries-stale`).
-- **Assumption:** The `CHANGELOG.md` entry goes in a new top block for the next version, because `## [6.1.1]` is released → if the owner keeps an open block elsewhere, the entry moves there.
+- **Assumption:** The `CHANGELOG.md` entry goes in a new top block for the next version, because `## [6.2.0]` is released → if the owner keeps an open block elsewhere, the entry moves there.
 
 ### 👤 ✅ Human Confirmation
 
@@ -216,36 +213,33 @@ No status row, flag or exit code of an existing verb changes; the completeness c
 <!-- prettier-ignore -->
 | Approach | Why rejected or chosen |
 | --- | --- |
-| **Chosen:** a read-only `bkit steps start` verb, one `Start:` block per numbered step | Deterministic output from the same code as the done line; every call inside the journal window is journaled and required, so the status-holes sweep can see a skipped start call (pinned by the `status-holes.test.ts` cases of Tasks 5 and 7; Open Question 5); the shape test can hold every step to it. |
+| **Chosen:** a read-only `bkit steps start` verb, one `Start:` block per numbered step | Deterministic output from the same code as the done line; every call inside the journal window is journaled and required, so the status-holes sweep can see a skipped start call (pinned by the `status-holes.test.ts` cases of Tasks 5 and 7; settled Option A); the shape test can hold every step to it. |
 | Header-only instruction ("before each step, run `steps start`") with no per-step block | Fewer edits, but the orchestrator must compute `--number`, `--group` and the attempt itself, the shape test has nothing to check per step, and the sweep has no required call to miss. |
 | Return the next step's start line from the previous step's `steps finish` | The engine does not know the route: the next step depends on verdicts and loop budgets decided after the finish (build Step 8 → 7, 9 or 10). |
 | Let the orchestrator write the line in prose | Loses the exact bar, rounding and attempt budget; the #825 decision keeps progress engine-derived. |
-| Positional-only start % (`(n - 1)` units) | Simpler, but jumps above the last shown line after a skipped conditional step, breaking the confirmed "equals the done line before it" criterion (Open Questions). |
+| Positional-only start % (`(n - 1)` units) | Simpler, but jumps above the last shown line after a skipped conditional step, breaking the confirmed "equals the done line before it" criterion (Settled Decisions). |
 | Persist a progress high-water mark | Rejected by #825: goes stale when groups are added and hides retries. |
 
-**Future phase:** a per-task line inside Plan Execute (`Task {t} of {T}`), duration weighting and a live status bar stay out of scope (`Out of Scope`).
+**Future phase:** duration weighting and a live status bar stay out of scope (`Out of Scope`); a per-task line inside Plan Execute (`894-per-task-progress-line`) was closed as not wanted by the owner.
 
 ## Out of Scope
 
 <!-- prettier-ignore -->
 | Excluded item | Why `Exempt` | Where it belongs |
 | --- | --- | --- |
-| A line per plan task inside Plan Execute (`Task {t} of {T}`) | No Success Criterion, scenario or matrix row needs it; it needs the build subagents to report task boundaries, which changes subagent output | Issue § Out of Scope; follow-up issue (`docs/deferrals.jsonl` `894-per-task-progress-line`) |
+| A line per plan task inside Plan Execute (`Task {t} of {T}`) | No Success Criterion, scenario or matrix row needs it; closed as not wanted by the owner (progress stops at step and task-group level) | Issue § Out of Scope (`docs/deferrals.jsonl` `894-per-task-progress-line`, CLOSED) |
 | Weighting the % by how long steps take | Changes accuracy, not how often lines appear; the criteria fix the % to the existing unit count | Issue § Out of Scope; timing design (`825-duration-weighted-progress`) |
 | A live bar in a status line or app UI | The criteria ask for chat lines only | Issue § Out of Scope; separate surface design (`825-live-status-bar-ui`) |
-| Judging a run's completeness by the workflow version it started on (Open Question 5 option C) | No Success Criterion, scenario or matrix row needs it; the plan states and pins how runs spanning the upgrade are judged instead (Breaking Changes) | A completeness-checker change of its own that stamps the contract or workflow version on each run (`docs/deferrals.jsonl` `894-completeness-contract-version-gating`) |
+| Judging a run's completeness by the workflow version it started on | No Success Criterion, scenario or matrix row needs it; the plan states how runs spanning the upgrade are judged instead (Breaking Changes) | A completeness-checker change of its own that stamps the contract or workflow version on each run (`docs/deferrals.jsonl` `894-completeness-contract-version-gating`) |
 
 ## Suggested Scope Expansion
 
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| One question format for every owner question in the workflows | #895 (open), `docs/plans/202611/895-one-question-format-plan.md` | Edits the same five workflow files and `.bkit/instructions.md` local entries as Tasks 5-8 | Keep separate; land one first and rebase the other, re-running `pnpm instructions:sync` after the rebase. |
+| Keep local `dev` level with `origin/dev` after every landing | #849 (open), `docs/plans/202611/849-keep-local-dev-plan.md` | Retires Ship Step 11 (Update Local Dev) and renumbers Close Workflow to Step 11; edits `bkit-ship.md`, `step-table.ts` and `bkit-ship.none.txt` | Keep separate (`894-built-on-current-steps-not-blocked-by-849`). If `#849` builds first, Ship drops from 12 to 11 steps — `step-table.ts` derives step totals cleanly either way, and Task 6 writes `Start:` blocks on the 11 remaining Ship steps. |
 | Owner Stop writes the full handover in debug, build and ship | #913 (open) | Touches the Failure Path / handover sections of build, debug and ship; those sections carry no `Start:` block | Keep separate; no shared lines expected. |
-| Show every choice made without asking in each workflow's summary | #902 (open) | Summary steps (design 10, plan 7, build 15, debug 10, ship 6) gain a `Start:` block here | Keep separate; re-check the Summary step leads if #902 lands first. |
-| Decide the question format of Step 1's issue-and-branch stops in all five phase workflows | `docs/deferrals.jsonl` `895-start-step-issue-and-branch-stops-question-shape` (OPEN, MEDIUM, `needs-decision`) | The Step 1 sections where Tasks 5-7 add `Start:` blocks, their `.bkit/instructions.md` entries and the none-render baselines | Keep separate; it belongs to #895. Whichever change lands second rebases and re-runs `pnpm instructions:sync` and `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u`. |
-| Completeness-check false holes in build Step 7, because Step 9 owns the `build-plan-tests` row | `docs/failures.jsonl` `status-holes-shared-row-key-splits-build-step-7` (OPEN) | Task 7 adds required `steps start` calls to Step 7 sub-step 2 and Step 9, which are judged by the same split visits | Keep separate; Task 7 pins the hole list a two-group build reports, and the first build after this change re-reads `bkit completeness check` output before blaming the start calls. |
-| Build Step 8's `tasks tick` call charged to the next visit when no group-gate row follows | `docs/failures.jsonl` `status-holes-tasks-tick-between-two-finish-lines` (OPEN) | Task 7's Step 7 and Step 8 start calls also run after a Step 8 row with no gate row, so they land in the same next-visit bucket | Keep separate; note the interaction in that failure row's next update. |
+| Show every choice made without asking in each workflow's summary | #902 (planned) | Summary steps (design 10, plan 7, build 15, debug 10, ship 6) gain a `Start:` block here | Keep separate; re-check the Summary step leads if `#902` lands first. |
 
 ## Security & Privacy
 
@@ -265,12 +259,12 @@ None — no new routes, DB writes, secrets, or user input beyond the validated C
 ### Core
 
 - [ ] **Package Management:** no package is added or removed; `package.json` and `pnpm-lock.yaml` stay as they are.
-- [ ] **Dependency Versions:** `pnpm bkit:deps:outdated` (2026-11-10) lists dev-only lag: `vitest` / `@vitest/coverage-v8` 5.0.5 → 5.1.0, `oxlint` 1.89.0 → 1.90.0, `oxlint-tsgolint` 7.0.2004 → 7.0.2005, `@types/node` 24.19.2 → 26.6.6, `vite` 6.4.5 → 8.3.5. None blocks this plan: it adds no dependency and uses no API newer than the installed versions. Toolchain: Node v24.16.0, pnpm 10.34.7; `gh` authenticated (issue reads succeeded).
-- [ ] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`; every capability extends `runProgress`, `stepProgress`, `stepsCommand`, the shared `workflow-narrate` clause or `workflow-shape.test.ts`.
-- [ ] **User Context:** every file the runbook names exists and was read this session; no information is missing from the owner beyond the Open Questions.
-- [ ] **Project Context:** read `docs/decisions.jsonl` `825-progress-derived-from-current-step-and-plan`, `docs/deferrals.jsonl` `825-duration-weighted-progress` and `825-live-status-bar-ui`, and `docs/knowledge.jsonl` `renumbering-a-workflow-leaves-instructions-md-local-entries-stale`, `instructions-store-clause-text-and-local-entries-need-hand-edits`, `wording-retired-prefix-of-new-text-and-loose-list-items`, `capability-register-drift-reached-dev-through-warn-only-pre-push` and `capability-register-pr-gate-checks-the-merge-ref`; `docs/failures.jsonl` `status-holes-shared-row-key-splits-build-step-7` and `status-holes-tasks-tick-between-two-finish-lines` (both OPEN).
+- [ ] **Dependency Versions:** no dependency is added or removed, and this plan uses no API newer than the installed versions on `dev` (`c12808aa7`, bkit 6.2.0). Original plan-time `pnpm bkit:deps:outdated` check (2026-11-10) found dev-only lag only.
+- [ ] **Existing-Solution Search (reuse over duplicate):** recorded in `Reuse Inventory`; every capability extends `runProgress`, `stepProgress`, `stepsCommand`, the shared `workflow-narrate` / `workflow-resume` clauses, `bkit-auto.md` Dispatch or `workflow-shape.test.ts`.
+- [ ] **User Context:** every file the runbook names exists and was re-verified against `c12808aa7`; all five plan-time questions are settled on Option A (2026-11-10, 2026-11-17, 2026-12-01 owner decisions).
+- [ ] **Project Context:** read `docs/decisions.jsonl` (`825-progress-derived-from-current-step-and-plan`, `894-start-block-per-numbered-step`, `894-built-on-current-steps-not-blocked-by-849`, `849-refresh-plan-fold-publish-dev-advice`), `docs/deferrals.jsonl` (`825-duration-weighted-progress`, `825-live-status-bar-ui`, `894-completeness-contract-version-gating`; `894-per-task-progress-line` CLOSED), `docs/knowledge.jsonl` (`renumbering-a-workflow-leaves-instructions-md-local-entries-stale`, `instructions-store-clause-text-and-local-entries-need-hand-edits`, `wording-retired-prefix-of-new-text-and-loose-list-items`, `capability-register-drift-reached-dev-through-warn-only-pre-push`, `capability-register-pr-gate-checks-the-merge-ref`), and `docs/failures.jsonl` (`status-holes-shared-row-key-splits-build-step-7` and `status-holes-tasks-tick-between-two-finish-lines`, both now CLOSED on `dev`).
 - [ ] **Testing & Quality:** tiers follow `docs/testing.md` § Which tier does a behaviour need? and § Tiers: pure line arithmetic is Unit (`step-table.test.ts`); in-process command runs against a real temp git repo are Unit (boundary: real temp git repo) in `steps.test.ts`; the multi-module resume flow in a real worktree is Integration (`progress.integration.test.ts`); shipped workflow text is checked by Unit tests in `.bkit/core/engine/audits/workflows/`. No mocks at the `status.jsonl` boundary.
-- [ ] **Prerequisite Plans:** None. #825 shipped in 6.1.0. `docs/plans/202611/895-one-question-format-plan.md` edits the same workflow files, so whichever lands second rebases (see `Suggested Scope Expansion`).
+- [ ] **Prerequisite Plans:** None. `#825` shipped in 6.1.0; `#895` and `#911` have landed on `dev`. `#849` is not a blocker (`894-built-on-current-steps-not-blocked-by-849`): if `#849` lands first, Ship drops from 12 to 11 steps and `step-table.ts` derives totals cleanly either way (see `Suggested Scope Expansion`).
 
 ### Conditional
 
@@ -312,9 +306,9 @@ None.
 | Passing group-gate end marker | `.bkit/core/engine/commands/workflow/step-table.ts`, `.bkit/core/engine/commands/workflow/steps.ts` | `grep -n "build-group-gate"` over `steps.ts`, `step-table.ts`, `bkit-build.md`; read `stepProgress` | `runProgress` group suffix; `stepProgress` builds its input from the row | EXTEND | `runProgress` gains a `groupDone` input; `stepProgress` sets it for a `DONE` `build-group-gate` row with verdict `PASS`. |
 | Gather start inputs from the run (last finished position, groups, attempt, limit) | `.bkit/core/engine/commands/workflow/steps.ts` | Read `stepProgress`, `progressPoint`, `derivedCounter`, `steps gate --progress-number` handling; `grep -n "derivedCounter\|savedPointLimit\|allRunsDoneSteps"` | `stepProgress` — reads runs, plan groups, saved limits, attempts; used by `finish`, `done`, `gate` | EXTEND | Add a start mode to `stepProgress` that finds the last finished position and lets an explicit attempt win; no second reader. |
 | Read-only start command | `.bkit/core/engine/commands/workflow/steps.ts` | Read `stepsCommand.verbs` (`done`, `finish`, `verdict`, `gate`, `stub`); `grep -n "verb:\|verbs:"` in `commands/workflow/status.ts` (`route`, `resume`) | `steps gate --progress-number` — renders a line, but only after gate checks and only for a completion; `status route` / `status resume` — read-only, answer other questions | EXTEND | Add a `start` verb to `stepsCommand`, reusing `FILE_FLAG`, `WORKFLOW_FLAG`, `GROUP_FLAG`, `positiveInt`, `derivedCounter` and the gate's `--fid` / `--month` file resolution. |
-| Narration rule for start lines on every host | `.bkit/instructions.md` | `pnpm instructions:show`-equivalent read of § `workflow-narrate`; `grep -n "Narrate"` over `.bkit/core/workflows/*.md` | `workflow-narrate` clause, carried verbatim by all six workflows | EXTEND | Edit the clause's `text` block, move the old wording to `retired` unless the new text starts with it, run `pnpm instructions:sync`. |
-| Resume rule naming the start block | `.bkit/instructions.md` | Read § `workflow-resume` (line 2972, `carriers: workflow all except bkit-auto, bkit-debug`) and the `#### bkit-debug` local **Resume:** entry; `grep -n "Resume:"` over `.bkit/core/workflows/*.md` | `workflow-resume` clause (design, plan, build, ship); debug's own local **Resume:** line | EXTEND | Edit the clause's `text` block and sync its four carriers; edit debug's local line by hand. |
-| Completeness check of start calls | `.bkit/core/engine/checks/status-holes.test.ts` | Read `requiredCalls`, `sectionCalls`, `branchLines` and `deriveContract` in `.bkit/core/engine/checks/status-holes.ts` (journal window: calls above `workflows start` are never required); `grep -n "deriveContract"` over `status-holes.test.ts` | `deriveContract` on the source workflow md; the existing journal-replay cases | EXTEND | New cases replay journals against the derived plan and build contracts; `status-holes.ts` stays as it is under Open Question 5 option A. |
+| Narration rule for start lines on every host | `.bkit/instructions.md`, `.bkit/core/workflows/bkit-auto.md` | Read § `workflow-narrate` (line 2619), `bkit-auto.md` Step 2 — Dispatch sub-step 3 (lines 162-163), and `hosts.ts` (`applyT2`, `applyAntigravityToolRewrites`) | `workflow-narrate` clause (all six workflows) + `bkit-auto.md` Step 2 sub-step 3 forwarding pattern (`## Documentation Warnings` line 163) | EXTEND | Edit the clause's `text` block, move the old wording to `retired` unless the new text starts with it, run `pnpm instructions:sync`, and add an explicit `progressLine` forwarding/pass-through line to `bkit-auto.md` Step 2 sub-step 3 (reconciling `#964` finding L8). |
+| Resume rule naming the start block | `.bkit/instructions.md` | Read § `workflow-resume` (line 3097, `carriers: workflow all except bkit-auto`); verified all five phase workflows carry the shared clause | `workflow-resume` clause (design, plan, build, debug, ship) | EXTEND | Edit the clause's `text` block and sync all five carriers through `pnpm instructions:sync`. |
+| Completeness check of start calls | `.bkit/core/engine/checks/status-holes.test.ts` | Read `requiredCalls`, `sectionCalls`, `branchLines` and `deriveContract` in `.bkit/core/engine/checks/status-holes.ts` (journal window: calls above `workflows start` are never required); `grep -n "deriveContract"` over `status-holes.test.ts` | `deriveContract` on the source workflow md; the existing journal-replay cases | EXTEND | New cases replay journals against the derived plan and build contracts; `status-holes.ts` stays as it is under settled Option A. |
 | Per-step start call in each workflow | `.bkit/core/workflows/bkit-{design,plan,build,debug,ship}.md` | `grep -n "^## \|^### "` per workflow; read build Steps 4-8, plan Steps 1-4, ship Steps 3-4 | Each step's existing `Finish:` block pattern | EXTEND | Add a `Start:` block mirroring `Finish:`. |
 | Workflow text check | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | Read its imports and `resume` / `promoted parsers` describes; `grep -rn "stepSections"` | `stepSections` from `.bkit/core/engine/checks/status-holes.ts`, `WORKFLOW_STEPS`, `commandLines` | EXTEND | New `describe` block over the same parsers. |
 | Host-parity check | `.bkit/core/engine/render/hosts.test.ts` | `grep -rln "progressLine\|Narrate"` over engine tests; read `workflow progress narration` describe | `preserves the progress contract across hosts` | EXTEND | Add start-line assertions to the same rendered-host loop. |
@@ -325,7 +319,7 @@ No `NEW` rows: every capability extends an existing file.
 
 Engine first (line arithmetic, then the verb), then the shipped workflow text, then the docs. No new file.
 
-**Ledger rows:** `894-steps-start-read-only-verb`, `894-start-percent-finished-before`, `894-group-gate-done-suffix`, `894-start-block-per-numbered-step`, `894-per-task-progress-line`, `825-duration-weighted-progress`, `825-live-status-bar-ui`, `894-completeness-contract-version-gating`
+**Ledger rows:** `894-steps-start-read-only-verb`, `894-start-percent-finished-before`, `894-group-gate-done-suffix`, `894-start-block-per-numbered-step`, `894-built-on-current-steps-not-blocked-by-849`, `849-refresh-plan-fold-publish-dev-advice`, `894-per-task-progress-line`, `825-duration-weighted-progress`, `825-live-status-bar-ui`, `894-completeness-contract-version-gating`
 
 ### Database Migrations
 
@@ -335,16 +329,16 @@ None — no database.
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/step-table.ts`
 
-- **Existence Check:** exists; `runProgress` at lines 250-282.
+- **Existence Check:** exists; `runProgress` at lines 259-291, `WORKFLOW_STEPS.ship` (12 steps) at lines 158-195, `WORKFLOW_STEPS.build` (16 steps) at lines 57-132.
 - `runProgress` gains three optional inputs:
   - `start?: true` — render the start line: `Progress: {bar} {pct}% · Starting Step {n}/{steps} {title}`, then `· Group {g} of {G}` for build Steps 7-9, then `· Attempt {a}[ of {max}]` when `attempt > 1`.
   - `after?: { number: number; group?: number }` — the last finished position; in start mode the % is the smaller of `round(100 · (position − 1) / total)` and that position's done %, with the same 99% cap and ten-cell rounding. With no `after` the start % is positional (so Step 1 is 0%).
   - `groupDone?: true` — in done mode, replace `· Group {g} of {G}` with a final `· Group {g} of {G} done` after any attempt suffix.
-- The done-mode output for every existing input stays byte-identical.
+- The done-mode output for every existing input stays byte-identical. Step totals derive directly from `WORKFLOW_STEPS[workflow]` (so if `#849` later reduces Ship from 12 to 11 steps, `runProgress` reflects it with no formula change).
 
 #### [MODIFY] `.bkit/core/engine/commands/workflow/steps.ts`
 
-- **Existence Check:** exists; `progressPoint` at line 426, `stepProgress` at line 448, `stepsCommand` at line 1517, `gate` verb at about line 1853.
+- **Existence Check:** exists; `progressPoint` at line 616 (ship `"ship.merge"` matches `["ship-merge-pr"]` only at line 629), `stepProgress` at line 634, `derivedCounter` at line 1076, `stepsCommand` at line 2239, `gate` verb at line 2591.
 - `stepProgress(cwd, r, number?, mode?)`:
   - Done mode (today's callers): sets `groupDone` when `r.step === "build-group-gate"`, `r.status !== "FAILED"` and `r.verdict === "PASS"`.
   - Start mode: reads the active run; finds the last `DONE` row whose step the table numbers, passing over trailing rows of the same number and group; counts Step 1 and table positions with no `step` key as finished once the starting number is above them; passes the result as `after`; takes the attempt from the explicit value only; resolves the loop point from `--step` or the number's first table key; reads `max` with `savedPointLimit` as today.
@@ -360,54 +354,57 @@ None — no database.
 #### [MODIFY] `.bkit/core/workflows/bkit-design.md`, `bkit-plan.md`, `bkit-build.md`, `bkit-debug.md`, `bkit-ship.md`
 
 - **Existence Check:** all exist; numbered step sections match `WORKFLOW_STEPS` (pinned by `workflow-shape.test.ts` § resume).
-- Each numbered step gains an unnumbered `Start:` lead with one block, e.g. plan Step 3:
+- Each numbered step gains an unnumbered `Start:` lead with one block, e.g. plan Step 3 (before its `status invocation` lead):
   ```bash
   "{BKIT}" steps start --file="{STATUS}" --workflow=plan --number=3
   ```
   - Step 1: before `repo info`, with no `--file` (the `{BKIT}` lookup expression applies until `repo info` runs).
   - Step 2 in design, plan, build and debug: `--fid={FID} --month={YYYYMM}` instead of `--file` (`{STATUS}` is held mid-step). Ship Step 2 passes `--file="{STATUS}"`, because ship holds `{STATUS}` from Step 1 sub-step 8, where its `workflows start` also runs.
-  - After a `**Skip if**` / `**Run only if**` line; inside the work sub-step for route-decided skips (build Step 4 sub-step 2, build Step 5 sub-step 3). A route-decided skip finish before that sub-step (build Step 5 sub-step 2) sits outside the placement rule.
-  - Looped steps pass the attempt sources listed in Open Questions & Assumptions; build Steps 7-9 pass `--group={GROUP}`.
-  - No `Start:` block passes `--step=`: the loop point comes from `--attempt-of`, and `STEP_KEY_RE` in `.bkit/core/engine/checks/status-holes.ts` would otherwise read the flag as a row key of the section.
-  - Ship Steps 3 and 9 pass `--number` only.
+  - After a `**Skip if**` / `**Run only if**` line (and after pre-work leads: build Step 8's `Run § Pending takeovers first.`, ship Step 9's `RECONCILE_REQUIRED` redirect, ship Step 11's `**Run only if** state = MERGED.`); inside the work sub-step for route-decided skips (build Step 4 sub-step 2, build Step 5 sub-step 3, build Step 11 sub-step 2 once sub-step 1 resolves `CHALLENGE_ROUND` and clears any `CHALLENGE_DONE` skip, and ship Step 5 sub-step 2 after sub-step 1's reuse-skip check). A route-decided skip finish before that sub-step (build Step 5 sub-step 2) sits outside the placement rule. In `bkit-build.md` **Open decision** step 3 (`from = challenge`, lines 61-65), which invokes Step 11 sub-steps 2 and 5 to restore open challenge tasks during a Decision Pause resume, clarify that it runs `challenge gate` only (skipping `Start:` so a Decision Pause never emits a Step 11 start line).
+  - Looped steps pass the attempt sources listed in Open Questions & Assumptions (in Ship, **Step 10 only** — Steps 11–12 are unlooped after `#911`); build Steps 7-9 pass `--group={GROUP}`.
+  - No `Start:` block passes `--step=`: the loop point comes from `--attempt-of`, and `STEP_KEY_RE` in `.bkit/core/engine/checks/status-holes.ts` (line 190) would otherwise read the flag as a row key of the section.
+  - Ship Steps 3 and 9 pass `--number` only (no `--step`).
 - Build Step 7 sub-step 2 runs `steps start --number=7 --group={GROUP}` on every group entry, before the `status route` read and the once-per-group `steps done --step=build-group-start … >/dev/null` write, which stays. This is Step 7's only start call: no lead block sits before sub-step 1, because `GROUP` is unset until `context brief --next` runs and a null `GROUP` routes to Step 10.
-- The **Resume:** header line of design, plan, build and ship takes the new `workflow-resume` clause text through `pnpm instructions:sync`; debug's own **Resume:** line changes by hand. The new rule: the resumed step's start call runs once, before the sub-step the resume enters, or when its sub-step runs where the call sits inside a sub-step (build Steps 4, 5 and 7).
+- The **Resume:** header line of all five step-listed workflows (design, plan, build, debug, ship — `workflow-resume` now covers `workflow all except bkit-auto`) takes the new `workflow-resume` clause text through `pnpm instructions:sync`. The new rule: the resumed step's start call runs once, before the sub-step the resume enters, or when its sub-step runs where the call sits inside a sub-step (build Steps 4, 5, 7 and 11; ship Step 5).
 - The header **Narrate** line takes the new `workflow-narrate` clause text through `pnpm instructions:sync`.
-- Each `"{BKIT}" steps start` line becomes a required call in the completeness contract `deriveContract` derives (Breaking Changes; Open Question 5). `status-holes.ts` is not edited.
+- Each `"{BKIT}" steps start` line becomes a required call in the completeness contract `deriveContract` derives (Breaking Changes; settled Option A). `status-holes.ts` is not edited.
 
 #### [MODIFY] `.bkit/core/workflows/bkit-auto.md`
 
-- **Existence Check:** exists; line 15 carries `workflow-narrate`.
-- Only the synced **Narrate** line changes: auto shows its delegated workflow's start lines as it shows the done lines.
+- **Existence Check:** exists; line 15 carries `workflow-narrate`; Step 2 — Dispatch sub-step 3 (lines 162-163) delegates to the phase skill and carries the existing `## Documentation Warnings` forwarding line.
+- Reconciling `#964` finding **L8** (2026-11-16 cross-check): `bkit-auto` hands off before any numbered workflow step runs, so its header **Narrate** bullet (line 15) alone cannot fire before dispatch. On Claude Code, Codex, OpenCode and Antigravity (`hosts.ts:595-606`), Step 2 sub-step 3 executes the delegated phase skill in the same session, so the phase skill runs its own `Start:` blocks and `workflow-narrate` clause directly; on Cursor (`hosts.ts:392-394`, `applyT2`), `` `Skill` tool `` rewrites to `` `Task` tool `` (child delegation), where output must be forwarded verbatim.
+- Update both:
+  1. Line 15 (**Narrate**): synced via `pnpm instructions:sync`.
+  2. **Step 2 — Dispatch sub-step 3** (right beside line 163's `## Documentation Warnings` forwarding line): add an explicit narration/forwarding line stating that the dispatched phase skill owns its own `Start:` and done `progressLine` narration in-session, and where the host returns delegated output instead of handing over the session, forward every printed `progressLine` word for word without suppressing or summarising it.
 
 ### Instruction store and docs
 
 #### [MODIFY] `.bkit/instructions.md`
 
-- **Existence Check:** exists; `### workflow-narrate` at line 2607; `## Local Instructions` at line 9698.
+- **Existence Check:** exists; `### workflow-narrate` at line 2619; `### workflow-resume` at line 3097 (`carriers: workflow all except bkit-auto`); `### header-bullets` at line 9983; `## Local Instructions` at line 10231 (`### Shared lines` at line 10242, `#### bkit-auto` at line 10274, `#### bkit-debug` at line 10669).
 - `workflow-narrate`: new `text` wording that keeps every current phrase (`progressLine`, `word for word`, `plain text outside code blocks`, `Headless`) and adds the start-line rule; the current text moves into its `retired` block, unless the new text starts with the current text (then `pnpm instructions:sync` would expand the retired text again on every run).
-- `workflow-resume` (line 2972): new `text` wording with the start-call rule; the current text moves into its `retired` block under the same prefix exception.
-- `## Local Instructions`: a `Start:` entry under `### Shared lines` (one-word step label, like `Finish:`), and the changed lines of each workflow (debug's **Resume:** line, build Step 7 sub-step 2, the build Step 4 / 5 work sub-steps).
-- § `header-bullets` (line 9452) is a generated copy of `.bkit/core/.bkit/workflows.md` § Header bullets; `pnpm instructions:sync` rewrites it after Task 8 edits that table.
+- `workflow-resume` (line 3097): new `text` wording with the start-call rule synced to all five phase workflows (design, plan, build, debug, ship); the current text moves into its `retired` block under the same prefix exception.
+- `## Local Instructions`: a `Start:` entry under `### Shared lines` (one-word step label, like `Finish:`), the new Step 2 — Dispatch forwarding line under `#### bkit-auto`, and the changed lines of each workflow (build Step 4 / 5 / 11 work sub-steps, build Step 7 sub-step 2, any adjusted lead lines).
+- § `header-bullets` (line 9983) is a generated copy of `.bkit/core/.bkit/workflows.md` § Header bullets; `pnpm instructions:sync` rewrites it after Task 8 edits that table.
 
 #### [MODIFY] `.bkit/core/.bkit/cli.md`
 
-- **Existence Check:** exists; **Progress output** paragraph at line 43; generated region at lines 53-407.
+- **Existence Check:** exists; **Progress output** paragraph at line 43; generated region (`<!-- cli:start -->` .. `<!-- cli:end -->`) at lines 55-421.
 - **Progress output** names `steps start` and its read-only contract; the `steps start` verb row comes from `pnpm cli:sync`.
 
 #### [MODIFY] `.bkit/core/.bkit/workflows.md`
 
-- **Existence Check:** exists; **Narrate** row at line 231; § Progress Lines at line 694; § Authoring Checklist near line 1719.
-- § Progress Lines: start lines (wording, finished-before %, group, attempt, skipped and unnumbered steps, resume), and the group-done suffix; the **Narrate** and **Resume** rows of the § Header bullets table (lines 231 and 238); one checklist item: each numbered step that does work carries a `Start:` block.
+- **Existence Check:** exists; **Narrate** row at line 236, **Resume** row at line 244; `### Progress Lines` at line 708 (already updated to 12-step Ship `Step 10/12 Merge Gate + Merge PR` at line 714); `## Authoring Checklist for New / Refined Workflows` at line 1942.
+- § Progress Lines: start lines (wording, finished-before %, group, attempt, skipped and unnumbered steps, resume), and the group-done suffix; the **Narrate** and **Resume** rows of the § Header bullets table (lines 236 and 244); one checklist item: each numbered step that does work carries a `Start:` block.
 
 #### [MODIFY] `docs/capabilities.md`
 
-- **Existence Check:** exists; step-table counts at lines 330-331, `steps` symbols and `steps -> lib` edges at line 384.
+- **Existence Check:** exists; `step-table` node at line 297 (`15 symbols · 1 files`), `steps` node at line 298 (`90 symbols · 1 files`), `steps -> lib` edge at line 354.
 - Regenerated by `pnpm bkit:graph:refresh`, which reads the staged tree, after the engine edits of Tasks 1-4 are staged; `pnpm bkit:graph:check` then passes.
 
 #### [MODIFY] `CHANGELOG.md`
 
-- **Existence Check:** exists; newest block `## [6.1.1] — 2026-11-04` is released.
+- **Existence Check:** exists; newest block `## [6.2.0] — 2026-11-17` is released.
 - One `### Added` entry in a new top block for the next version.
 
 ### Tests
@@ -445,7 +442,7 @@ None. The start verb adds a line and replaces no artifact; the group-start bookk
 | `docs/capabilities.md` | Step-table and `steps` symbol and edge counts, regenerated by `pnpm bkit:graph:refresh` from the staged tree. |
 | `CHANGELOG.md` | `### Added` entry for start lines and the group-done suffix. |
 | `docs/testing.md` | None — no new test file or pattern; the new cases sit in existing files the § Key test files list already covers. |
-| `docs/decisions.jsonl` | Four rows written at plan time (see **Ledger rows**). |
+| `docs/decisions.jsonl` | Four rows written at plan time plus two subsequent owner rulings (see **Ledger rows**). |
 | `docs/knowledge.jsonl` | None at plan time; build agents add a row only for a gotcha they meet. |
 | `docs/architecture.md` | None — no new component or file. |
 | `docs/technology.md` | None. |
@@ -466,11 +463,11 @@ Code-only — `git revert` sufficient.
 
 ## Agent Execution Runbook
 
-Build order: line arithmetic, then the read-only verb, then the workflow text, then the docs and mirrors. The issue's six tasks are renumbered: issue Task 3 is split into Task 3 (the verb and its start mode) and Task 4 (its status-path lookup and input checks), issue Task 4 is split by workflow into Tasks 5-7, issue Task 5 lands in Task 7, and issue Task 6 becomes Task 8. Integration shape (advice only): one PR for all tasks is fine.
+Build order: line arithmetic and the read-only verb (Group 1: Tasks 1-4), then the workflow text, docs and mirrors (Group 2: Tasks 5-8). The issue's six tasks are renumbered: issue Task 3 is split into Task 3 (the verb and its start mode) and Task 4 (its status-path lookup and input checks), issue Task 4 is split by workflow into Tasks 5-7, issue Task 5 lands in Task 7, and issue Task 6 becomes Task 8. Tasks 1-4 are packed into Group 1 (4 tasks, 25 tests) to satisfy the adjacent-group packing rule (`#1129`). Integration shape (advice only): one PR for all tasks is fine.
 
 <!-- bkit:group 1 start -->
 
-### TASK GROUP 1: Engine works out start lines and group-end lines
+### TASK GROUP 1: Engine works out and prints start lines and group-end lines
 
 <!-- bkit:task 1 start -->
 
@@ -504,12 +501,6 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
 
 <!-- bkit:task 2 end -->
 
-<!-- bkit:group 1 end -->
-
-<!-- bkit:group 2 start -->
-
-### TASK GROUP 2: Engine command prints a step's start line
-
 <!-- bkit:task 3 start -->
 
 - [ ] **TASK 3:** Add a read-only engine command that prints a step's start line without writing a row
@@ -525,7 +516,7 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `start prints progressLine without writing a row` fails on a missing verb, no line containing "Starting Step" being printed
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `start rejects unknown and skips unnumbered steps` fails on a missing verb, a `--number` outside the step table not exiting 2 with a message naming the number, or a `--step` outside the step table (`build-decision`) not exiting 0 with no `progressLine`
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `start attempt matches the following done line` fails on a missing verb, the start line's attempt differing from the attempt the following `steps finish` line records at any looped point, including debug remediate (`--attempt={NORMAL_ATTEMPT}` finish), debug soak (`--count-field=soakAttempt=debug-failure-soak:next:all` finish) and the build challenge round (`--field=round={CHALLENGE_ROUND}` finish)
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `start attempt matches the following done line` fails on a missing verb, the start line's attempt differing from the attempt the following `steps finish` line records at any looped point, including debug remediate (`--attempt-of=debug-run-tests:current` finish, whose done line shows the cross-run remediation count via `stepProgress`), debug soak (`--count-field=soakAttempt=debug-failure-soak:next:all` finish) and the build challenge round (`--field=round={CHALLENGE_ROUND}` finish)
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `start explicit attempt wins over saved fields` fails on a missing verb, the debug soak or build challenge start line showing the previous attempt held in the saved soak count or saved challenge round instead of the passed one
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `start after a row-less gate position` fails on a missing verb, the ship Step 4 or Step 10 start line after row-less ship Steps 3 and 9 showing a % other than their gate done line's
     - `.bkit/core/engine/commands/workflow/steps.test.ts` `start before a plan exists counts one group` fails on a missing verb, a build Step 3 start line with no plan file not using `G` = 1
@@ -555,31 +546,31 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
 
 <!-- bkit:task 4 end -->
 
-<!-- bkit:group 2 end -->
+<!-- bkit:group 1 end -->
 
-<!-- bkit:group 3 start -->
+<!-- bkit:group 2 start -->
 
-### TASK GROUP 3: Every workflow shows the start lines
+### TASK GROUP 2: Every workflow shows the start lines, docs and mirrors
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Show the start line in every host and at every numbered step of design and plan
+- [ ] **TASK 5:** Show the start line in every host, at every numbered step of design and plan, and via `/bkit-auto` dispatch
   - **UPDATE:** `.bkit/instructions.md`: § `workflow-narrate` clause, adding the start-line rule without removing any current phrase, the old wording moved to `retired` unless the new text starts with it
-  - **UPDATE:** `.bkit/instructions.md`: § `workflow-resume` clause, adding the start-call rule (the resumed step's start call runs once, before the sub-step the resume enters, or when its sub-step runs where the call sits inside a sub-step), the old wording moved to `retired` unless the new text starts with it
-  - **UPDATE:** `.bkit/instructions.md`: a `Start:` entry under `## Local Instructions` § Shared lines; local entries for the changed design and plan lines
+  - **UPDATE:** `.bkit/instructions.md`: § `workflow-resume` clause (`carriers: workflow all except bkit-auto`, covering all five step-listed workflows including `bkit-debug`), adding the start-call rule (the resumed step's start call runs once, before the sub-step the resume enters, or when its sub-step runs where the call sits inside a sub-step), the old wording moved to `retired` unless the new text starts with it
+  - **UPDATE:** `.bkit/instructions.md`: a `Start:` entry under `## Local Instructions` § Shared lines; the Step 2 — Dispatch forwarding line under `#### bkit-auto`; local entries for the changed design and plan lines
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: a `Start:` block in each numbered step (Step 1 with no `--file`, Step 2 with `--fid` and `--month`, Steps 7, 11 and 12 after their **Run only if** / **Skip if** lines); the **Narrate** and **Resume:** lines through `pnpm instructions:sync`
-  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: a `Start:` block in each numbered step, after any skip line; the **Narrate** and **Resume:** lines through `pnpm instructions:sync`
+  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: a `Start:` block in each numbered step (Step 3 ahead of its `status invocation` lead, Step 8 after its **Run only if** line); the **Narrate** and **Resume:** lines through `pnpm instructions:sync`
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the **Narrate** and **Resume:** lines through `pnpm instructions:sync` only (its `Start:` blocks land in Task 7)
   - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: the **Narrate** and **Resume:** lines through `pnpm instructions:sync` only (its `Start:` blocks land in Task 6)
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the **Narrate** line through `pnpm instructions:sync` only
-  - **UPDATE:** `.bkit/core/workflows/bkit-auto.md`: the **Narrate** line, through `pnpm instructions:sync`, so auto forwards start lines as it forwards done lines
+  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the **Narrate** and **Resume:** lines through `pnpm instructions:sync` only (its `Start:` blocks land in Task 6; debug now carries the shared `workflow-resume` clause)
+  - **UPDATE:** `.bkit/core/workflows/bkit-auto.md`: the **Narrate** line through `pnpm instructions:sync`, AND a host-agnostic forwarding/pass-through line in Step 2 — Dispatch sub-step 3 (beside the `## Documentation Warnings` forwarding line, reconciling `#964` finding L8) stating that the dispatched phase skill owns its own `Start:` and done `progressLine` narration in-session, and where the host returns delegated output instead of handing over the session, forward every printed `progressLine` word for word without suppressing or summarising it
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-design.none.txt`: regenerated with `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u` after its diff is reviewed
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-plan.none.txt`: regenerated the same way
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerated the same way (synced Narrate and Resume lines)
-  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: regenerated the same way (synced Narrate line)
+  - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: regenerated the same way (synced Narrate and Resume lines)
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: regenerated the same way (synced Narrate and Resume lines)
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: new `describe("start lines")` block that walks each workflow's numbered step sections with `stepSections` and `WORKFLOW_STEPS`
-  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: start-line case in `describe("workflow progress narration")`
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: start-line and `/bkit-auto` Step 2 — Dispatch forwarding case in `describe("workflow progress narration")`
   - **UPDATE:** `.bkit/core/engine/checks/status-holes.test.ts`: a journal-replay case on the derived plan contract
   - **READ:** `stepSections` in `.bkit/core/engine/checks/status-holes.ts`: how a workflow file is split into step sections
   - **READ:** `deriveContract` in `.bkit/core/engine/checks/status-holes.ts`: required calls, branch calls and the journal window
@@ -588,7 +579,7 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
   - **TEST FIRST:**
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > design: every numbered step shows a start line` fails on steps with no start call, or a start block above its **Run only if** / **Skip if** line or after the step's first subagent or completion
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > plan: every numbered step shows a start line` fails on steps with no start call, or a start block above its skip line or after the step's first subagent or completion
-    - `.bkit/core/engine/render/hosts.test.ts` `preserves the start-line contract across hosts` fails on a rendered Narrate line with no start-line rule, asserting the new rule's own phrase, not the "step start" text today's Narrate line already holds
+    - `.bkit/core/engine/render/hosts.test.ts` `preserves the start-line contract across hosts` fails on a rendered Narrate line with no start-line rule (asserting the new rule's own phrase, not the "step start" text today's Narrate line already holds) or on rendered `bkit-auto` lacking the Step 2 — Dispatch `progressLine` forwarding/pass-through line across Claude, Cursor, Codex, Antigravity and OpenCode
     - `.bkit/core/engine/checks/status-holes.test.ts` `plan contract requires each step's start call` fails on the derived plan contract holding no `steps start` call, so a journal with plan Step 3's done call and no start call reports no hole for it
 
 <!-- bkit:task 5 end -->
@@ -596,35 +587,34 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
 <!-- bkit:task 6 start -->
 
 - [ ] **TASK 6:** Show the start line at every numbered step of debug and ship, with their loop attempts
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: a `Start:` block in each numbered step after its **Run only if** line, Steps 3, 6, 7 and 8 passing the attempt sources listed in Open Questions & Assumptions, and debug's own **Resume:** line (a local entry, not the shared clause) naming it, edited by hand
-  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: a `Start:` block in each numbered step, Step 2 with `--file="{STATUS}"` (ship holds `{STATUS}` from Step 1, where its `workflows start` runs), Steps 3 and 9 with `--number` only, Step 4 after its Path A skip line, Steps 10-12 passing the `ship-merge-pr` attempt sources
-  - **UPDATE:** `.bkit/instructions.md`: `## Local Instructions` entries for the changed debug and ship lines, including debug's **Resume:** entry
+  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: a `Start:` block in each numbered step after its **Run only if** line, Steps 3, 6, 7 and 8 passing the attempt sources listed in Open Questions & Assumptions (debug's shared **Resume:** line was already synced in Task 5)
+  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: a `Start:` block in each of the 12 numbered steps — Step 2 with `--file="{STATUS}"` (ship holds `{STATUS}` from Step 1 sub-step 8, where its `workflows start` runs), Steps 3 and 9 with `--number` only (Step 9 after its `RECONCILE_REQUIRED` redirect line), Step 4 after its **Run only if** Path B line, Step 5 at the head of sub-step 2 (after sub-step 1's reuse-skip check, so a reused sweep skips straight to Step 6 without a start line), **Step 10 only** passing `--attempt-of=ship-merge-pr:next` (the sole looped ship step after `#911`), Step 11 (Update Local Dev) after its `**Run only if** state = MERGED.` line without an attempt flag, and Step 12 (Close Workflow) without an attempt flag (if `#849` lands first, Ship has 11 steps with Update Local Dev retired and Close Workflow at `--number=11`; `step-table.ts` derives totals cleanly either way)
+  - **UPDATE:** `.bkit/instructions.md`: `## Local Instructions` entries for any changed debug and ship lines (including ship Step 5 sub-step 2)
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-debug.none.txt`: regenerated with `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u` after its diff is reviewed
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-ship.none.txt`: regenerated the same way
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: debug and ship cases in `describe("start lines")`
   - **DEPENDS ON:** 5
   - **DONE WHEN:** the workflow-shape test passes and the instructions sync check reports no drift; `instructions-coverage.test.ts` and `status-holes.test.ts` pass; the debug and ship none-render baselines are regenerated and `.bkit/core/engine/render/trackers.test.ts` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > debug: every numbered step shows a start line` fails on steps with no start call, a start block above its **Run only if** line or after the step's first subagent or completion, or a looped step's start call with no attempt source
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > ship: every numbered step shows a start line` fails on steps with no start call, a start block above ship Step 4's Path A skip line or after a step's first subagent or completion, or a looped step's start call with no attempt source
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > debug: every numbered step shows a start line` fails on steps with no start call, a start block above its **Run only if** line or after the step's first subagent or completion, or a looped step's start call (Steps 3, 6, 7, 8) with no attempt source
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > ship: every numbered step shows a start line` fails on steps with no start call, a start block above ship Step 4's or Step 11's **Run only if** line (or above Step 5 sub-step 1's reuse-skip check or Step 9's `RECONCILE_REQUIRED` redirect) or after a step's first subagent or completion, on Step 10 lacking `--attempt-of=ship-merge-pr:next`, or on unlooped Steps 11-12 carrying a `ship-merge-pr` attempt flag
 
 <!-- bkit:task 6 end -->
 
 <!-- bkit:task 7 start -->
 
 - [ ] **TASK 7:** Show a start line at every numbered build step and each time a build task group starts
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: a `Start:` block in each numbered step (Steps 4 and 5 inside their work sub-steps, Steps 8-9 with `--group={GROUP}`, Steps 8, 9, 11-14 with the attempt sources listed in Open Questions & Assumptions); Step 7's only start call is in sub-step 2, which runs `steps start --number=7 --group={GROUP}` on every group entry, before the `status route` read and the once-per-group `build-group-start` write, so the group's line is shown instead of lost
-  - **UPDATE:** `.bkit/instructions.md`: `## Local Instructions` entries for the changed build lines (Step 4 and 5 work sub-steps, Step 7 sub-step 2)
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: a `Start:` block in each numbered step (Steps 4, 5 and 11 inside their work sub-steps — Step 4 sub-step 2, Step 5 sub-step 3, Step 11 sub-step 2 once sub-step 1 resolves `CHALLENGE_ROUND` and clears any `CHALLENGE_DONE` skip, with **Open decision** step 3 at lines 61-65 noting that its `from = challenge` task-restore path runs only `challenge gate` and skips `Start:` so a Decision Pause resume never emits a Step 11 start line; Step 8 after `Run § Pending takeovers first.`; Steps 8-9 with `--group={GROUP}`; Steps 8, 9, 11-14 with the attempt sources listed in Open Questions & Assumptions); Step 7's only start call is in sub-step 2, which runs `steps start --number=7 --group={GROUP}` on every group entry, before the `status route` read and the once-per-group `build-group-start` write, so the group's line is shown instead of lost
+  - **UPDATE:** `.bkit/instructions.md`: `## Local Instructions` entries for the changed build lines (Step 4, 5 and 11 work sub-steps, Step 7 sub-step 2, and **Open decision** step 3 if updated)
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerated with `pnpm vitest run .bkit/core/engine/render/trackers.test.ts -u` after its diff is reviewed
   - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: build cases in `describe("start lines")`
   - **UPDATE:** `.bkit/core/engine/checks/status-holes.test.ts`: a two-group build journal-replay case
-  - **READ:** `docs/failures.jsonl`: OPEN rows `status-holes-shared-row-key-splits-build-step-7` (split Step 7 visits are judged against all of Step 7's calls) and `status-holes-tasks-tick-between-two-finish-lines` (calls after a Step 8 row with no gate row are charged to the next visit), which the new Step 7, 8 and 9 calls meet; the pinned hole list records their effect instead of hiding it
   - **DEPENDS ON:** 5
   - **DONE WHEN:** a build with 2+ groups shows `Group {g} of {G}` before each group's Step 7 work (Step 7 sub-step 2 runs the group start call ahead of the `build-group-start` write, asserted by the test below, and the Task 3 integration test passes); the workflow-shape test passes and the instructions sync check reports no drift; `instructions-coverage.test.ts` and `status-holes.test.ts` pass; the build none-render baseline is regenerated and `.bkit/core/engine/render/trackers.test.ts` passes
   - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > build: every numbered step shows a start line` fails on steps with no start call, a start block above its skip line or after the step's first subagent or completion (a route-decided skip finish such as Step 5 sub-step 2 sits outside the rule), a Step 7-9 start call with no `--group`, or a Step 7 start call outside sub-step 2
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > build: every numbered step shows a start line` fails on steps with no start call, a start block above its skip/takeover lead or after the step's first subagent or completion (a route-decided skip finish such as Step 5 sub-step 2 sits outside the rule), a Step 7-9 start call with no `--group`, or a Step 7 start call outside sub-step 2
     - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `start lines > build group start shows its start line` fails while Step 7 sub-step 2 runs no `steps start --number=7 --group={GROUP}` before the `build-group-start` write, so the group-start output is lost
-    - `.bkit/core/engine/checks/status-holes.test.ts` `two-group build charges one start call per Step 7 entry` fails on the derived build contract holding no Step 7 `steps start` call, so the hole list a two-group journal (one fresh entry, one resumed, one start call per entry) reports differs from the pinned list
+    - `.bkit/core/engine/checks/status-holes.test.ts` `two-group build charges one start call per Step 7 entry` fails on the derived build contract holding no Step 7 `steps start` call, on a complete two-group journal (one fresh entry, one resumed, one start call per entry) reporting a false Step 7 start-call hole, or on a journal omitting a Step 7 start call reporting no hole for it
 
 <!-- bkit:task 7 end -->
 
@@ -641,7 +631,7 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
 
 <!-- bkit:task 8 end -->
 
-<!-- bkit:group 3 end -->
+<!-- bkit:group 2 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 
@@ -676,11 +666,11 @@ Build order: line arithmetic, then the read-only verb, then the workflow text, t
 - [ ] **Build Configuration:** `tsconfig.json` `exclude` keeps `**/*.test.ts` out of `dist/`; `pnpm build` output holds no test file.
 - [ ] **Unit (`.bkit/core/engine/commands/workflow/step-table.test.ts`, `steps.test.ts`):** start-mode arithmetic, the group-done suffix and the `steps start` verb (Tasks 1-4); command cases run against a real temp git repo, no `status.jsonl` mock.
 - [ ] **Integration (`.bkit/core/engine/commands/workflow/progress.integration.test.ts`):** the resume flow in a real git worktree (Task 3).
-- [ ] **Unit (`.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/render/hosts.test.ts`, `.bkit/core/engine/checks/status-holes.test.ts`):** `Start:` blocks and their placement in all five workflows, the narration rule across hosts, and the completeness contract's start calls (Tasks 5-7).
+- [ ] **Unit (`.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/render/hosts.test.ts`, `.bkit/core/engine/checks/status-holes.test.ts`):** `Start:` blocks and their placement in all five workflows, the narration rule and `/bkit-auto` Step 2 — Dispatch forwarding across hosts, and the completeness contract's start calls (Tasks 5-7).
 - [ ] **Instruction store:** `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` and `pnpm exec tsx .bkit/core/engine/tools/cli-doc.ts` exit 0; a second `pnpm instructions:sync` prints nothing; `instructions.test.ts`, `instructions-coverage.test.ts` and `status-holes.test.ts` pass.
 - [ ] **None-render baselines:** `.bkit/core/engine/render/trackers.test.ts` passes against the five regenerated `__snapshots__/bkit-*.none.txt` files.
 - [ ] **Capability register and prose:** `pnpm bkit:graph:check` and `pnpm bkit:lint:prose` pass.
-- [ ] **Dogfood:** `pnpm build`, then `node dist/cli.js install` (or `upgrade`) on a fresh scratch consumer; the rendered `.claude/` and `.codex/` workflow copies carry the `Start:` blocks and the new **Narrate** and **Resume:** lines, and `node dist/cli.js steps start --workflow=plan --number=1` prints a 0% `Starting Step 1/8` line there.
+- [ ] **Dogfood:** `pnpm build`, then `node dist/cli.js install` (or `upgrade`) on a fresh scratch consumer; the rendered `.claude/` workflow copies, Codex workflow skills under `.agents/skills/`, and Antigravity plugin skills under `.agents/plugins/bkit/skills/` carry the `Start:` blocks and the new **Narrate** and **Resume:** lines, and `node dist/cli.js steps start --workflow=plan --number=1` prints a 0% `Starting Step 1/8` line there.
 - [ ] **Apply local migrations:** not applicable — no database.
 - [ ] **Run all tests:** `pnpm test` and `pnpm test:integration` pass.
 

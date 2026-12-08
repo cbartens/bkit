@@ -10,6 +10,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  buildOpencodeShellPermissions,
+  renderClaudeSettingsJson,
+  type ShellEffect,
+} from "../install/shell-permissions.js";
 
 /** One `## {heading}` section of a markdown file, heading line excluded, up to the next `## `. */
 export function sectionOf(md: string, heading: string): string | undefined {
@@ -134,6 +139,21 @@ export function ruleBullets(rulesMd: string, region: "bkit" | "project"): string
     .split("\n")
     .filter((l) => l.startsWith("- "))
     .map((l) => l.slice(2));
+}
+
+/** Managed-block bullets above `### Orchestrator Rules` that say what to do inside a `/bkit-*` workflow. */
+export function universalWorkflowSentences(rulesMd: string): string[] {
+  const start = rulesMd.indexOf("<!-- bkit:start -->");
+  const end = rulesMd.indexOf("<!-- bkit:end -->");
+  if (start === -1 || end === -1) return [];
+  const block = rulesMd.slice(start, end);
+  const orchestrator = block.indexOf("### Orchestrator Rules");
+  const universal = orchestrator === -1 ? block : block.slice(0, orchestrator);
+  return universal
+    .split("\n")
+    .filter((l) => l.startsWith("- "))
+    .map((l) => l.slice(2))
+    .filter((b) => /inside (a )?`\/bkit-\*` workflow|Exception: `\/bkit-\*` workflow/i.test(b));
 }
 
 /** One entry per `### {name}` of `## {heading}` in the store. */
@@ -302,9 +322,13 @@ export function syncRules(store: string, masters: RuleMasters): string {
 
 /** Hook files whose messages `## Hook Text` copies. */
 export const HOOK_SOURCES = [
+  ".bkit/core/hooks/antigravity-hook.js",
   ".bkit/core/hooks/gateguard-engine.js",
+  ".bkit/core/hooks/guardrails-advice.js",
+  ".bkit/core/hooks/guardrails-context.js",
   ".bkit/core/hooks/guardrails-deny.js",
   ".bkit/core/hooks/guardrails-read.js",
+  ".bkit/core/hooks/guardrails-retry.js",
   ".bkit/core/hooks/guardrails-shell.js",
   ".bkit/core/hooks/guardrails-tiers.js",
   ".bkit/core/hooks/readguard-engine.js",
@@ -312,6 +336,7 @@ export const HOOK_SOURCES = [
   ".bkit/core/.codex/hooks/bkit-guardrails.cjs",
   ".bkit/core/.cursor/hooks/bkit-guardrails.cjs",
   ".bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs",
+  ".bkit/core/.opencode/plugin/bkit-guardrails.js",
 ];
 
 export interface HookMessage {
@@ -415,7 +440,8 @@ function literals(src: string): Literal[] {
   return out;
 }
 
-const MESSAGE_START = /^(?:\[bkit [A-Za-z]+\]|bkit (?:[A-Za-z]+ )?guardrails:|Blocked)/;
+const MESSAGE_START =
+  /^(?:\[bkit [A-Za-z]+\]|bkit (?:[A-Za-z]+ |\$\{\w+\} )?guardrails:|Blocked|\nThis call was held once)/;
 
 /**
  * Agent-facing messages of a hook file: literals joined by `+` into one string, kept when
@@ -448,9 +474,9 @@ export function hookMessages(src: string, file: string): HookMessage[] {
     const start = group[0]!.start;
     const isFix = /\bfix:\s*$/.test(src.slice(Math.max(0, start - 20), start));
     const isNextArg = lastEnd !== -1 && /^\s*,\s*$/.test(src.slice(lastEnd, start));
-    if (!isFix && !isNextArg && !MESSAGE_START.test(parts[0]!)) continue;
-    lastEnd = group[group.length - 1]!.end;
     const text = parts.map((p, h) => (h === 0 ? p : `\${${holes[h - 1]}}${p}`)).join("");
+    if (!isFix && !isNextArg && !MESSAGE_START.test(text)) continue;
+    lastEnd = group[group.length - 1]!.end;
     const fn = fns.filter((f) => f.at < group[0]!.start).pop()?.name ?? "";
     out.push({ file, fn, text, parts });
   }
@@ -815,14 +841,25 @@ const catalogsAt = (root: string) => new Map(CATALOG_SOURCES.map((f) => [f, read
 
 /** Findings for every store section that copies a master, read from `root`. */
 export function checkSources(root: string, store: string): string[] {
+  const claudeSettings = JSON.parse(
+    renderClaudeSettingsJson(readAt(root, ".bkit/shared/.claude/settings.json")),
+  ) as { permissions?: Partial<Record<(typeof TIERS)[number], string[]>> };
+  const opencodeConfig = JSON.parse(readAt(root, ".bkit/shared/.opencode/opencode.json")) as {
+    permission?: Record<string, unknown>;
+  };
+  if (opencodeConfig.permission && typeof opencodeConfig.permission === "object") {
+    const baseBash =
+      opencodeConfig.permission.bash &&
+      typeof opencodeConfig.permission.bash === "object" &&
+      !Array.isArray(opencodeConfig.permission.bash)
+        ? (opencodeConfig.permission.bash as Record<string, ShellEffect>)
+        : undefined;
+    opencodeConfig.permission.bash = buildOpencodeShellPermissions(baseBash);
+  }
   return [
     ...checkRules(store, ruleMasters(root), (ref, section) => refExists(root, ref, section)),
     ...checkHooks(store, new Map(HOOK_SOURCES.map((f) => [f, readAt(root, f)]))),
-    ...checkPermissions(
-      store,
-      JSON.parse(readAt(root, ".bkit/shared/.claude/settings.json")),
-      JSON.parse(readAt(root, ".bkit/shared/.opencode/opencode.json")),
-    ),
+    ...checkPermissions(store, claudeSettings, opencodeConfig),
     ...checkCatalogs(store, catalogsAt(root)),
   ];
 }

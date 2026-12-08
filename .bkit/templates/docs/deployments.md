@@ -210,7 +210,7 @@ cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 A newer run cancels the older one on every event except the default branch, which queues. That run promotes the deployment, so cancelling it mid-promote could strand production across two releases (§ Promote before the lanes). A pull request keys on its number, and a push or dispatch keys on the ref, so a PR and a `dev` push still overlap. A `workflow_run` observer sees the latest run on that ref only.
 
-A push diffs against the head of the last successful CI run on that branch, not `github.event.before`. Fall back to `github.event.before` only when there is no such run, or when that run's head is no longer an ancestor. A `workflow_dispatch` has no base commit, so short-circuit the affected step to fully affected. `HEAD~1` is only for the delta gates on a dispatch. Markers are inert on a dispatch, so steer it with inputs (`.bkit/workflows.md` § Commit-message force tags). The planner parses markers once, and every lane reads `plan.markers_present`. The only re-read of the commit or PR text is the workflow-level task-runner cache bust (for example, `TURBO_FORCE`). Validate the plan JSON with `has()` / `!= null`, because jq `//` treats `false` as absent and drops a real `run_live: false`.
+A push diffs against the head of the last successful CI run on that branch, not `github.event.before`. Fall back to `github.event.before` only when there is no such run, or when that run's head is no longer an ancestor. A `workflow_dispatch` has no base commit, so short-circuit the affected step to fully affected. `HEAD~1` is only for the delta gates on a dispatch. Markers act on a dispatch through the head commit, and inputs steer it without a new commit (`.bkit/workflows.md` § Commit-message force tags). The planner parses markers once, and every lane reads `plan.markers_present`. The only re-read of the commit or PR text is the workflow-level task-runner cache bust (for example, `TURBO_FORCE`). Validate the plan JSON with `has()` / `!= null`, because jq `//` treats `false` as absent and drops a real `run_live: false`.
 
 Migration-immutability and slop-delta run on every event against that same base. The starter's copies of those steps are still `pull_request`-only, and that `if:` is the shape from before the planner existed. Point them at the planner base once `bkit-tests-scope` exists. Pre-push on a `dev` push resolves the same base (`bkit-resolve-push-base.mjs --local`, `.bkit/templates.md` § Git hooks) and exports it as `SLOP_BASE_REF`. A repo-owned migration-immutability pre-push check reads that variable too.
 
@@ -454,10 +454,10 @@ Use one, because both open PRs for the same packages. Record your choice in `bki
 <!-- prettier-ignore -->
 | Setting | Effect |
 | --- | --- |
+| `dependencyDashboardApproval: true` | Holds every routine update (and `lockFileMaintenance`) behind a checkbox on the Dependency Dashboard issue — no branch, PR or CI run before approval. Security PRs (`osvVulnerabilityAlerts: true`) bypass approval via Renovate's `vulnerabilityAlerts` default. |
+| `automerge: false` | Every approved PR merges manually after review and required checks. |
 | `rebaseWhen: "never"` | Renovate never rebases or updates an open PR by itself, so each update runs CI once. A PR that conflicts with `dev` waits until you tick its rebase checkbox. Otherwise each merge makes the other `pnpm-lock.yaml` PRs conflict, rebase and re-run the full CI. The Dependabot example sets `rebase-strategy: disabled` for the same reason. |
-| `schedule` | Every hour of Monday (UTC). A scheduled GitHub run can start hours after its cron time, so a window of a few hours misses the daily wake. |
-| `lockFileMaintenance.schedule` | Every hour of the first day of the month (UTC), for the same reason. |
-| Majors rule `dependencyDashboardApproval: true` | No branch, PR or CI run until you tick the update on the Dependency Dashboard issue. |
+| `schedule` / `lockFileMaintenance.schedule` | `["at any time"]`, so an approved dashboard checkbox opens on the next daily wake (or manual workflow dispatch) instead of waiting for a weekly or monthly window, and overrides any older default-branch schedule under `useBaseBranchConfig: "merge"`. |
 | `ignorePaths` | Replaces the `:ignoreModulesAndTests` default, so the example repeats its entries (`node_modules`, `bower_components`, `vendor`, `examples`, `__tests__`, `test`, `tests`, `__fixtures__`) and adds `docs/plans/**` plus the bkit-owned trees. |
 | Non-major group `matchDepTypes` | `devDependencies` and `packageManager`: a pnpm bump joins the group instead of opening alone. |
 | `customManagers` | One regex manager for pins that sit in no package file (below). |
@@ -471,9 +471,9 @@ Use one, because both open PRs for the same packages. Record your choice in `bki
 
 **Renovate, Mend.** Install the App at https://github.com/apps/renovate only after `renovate.json5` is on the default branch. No `gh api` equivalent. Within a few minutes the App opens an onboarding PR; merge it.
 
-**Renovate, self-hosted.** Copy the workflow example; it pins `renovate-version` to an exact Renovate release. A `# renovate:` annotation on that line reads GitHub releases (dated, so `minimumReleaseAge` holds) and the example disables the native lookup of the same line, which uses ghcr.io image tags that carry no publish date and would hold every update as pending. Suspend the Mend App for this repo (Settings → Applications → Renovate → Configure → remove this repo) or both open `renovate/*` PRs. The cron wakes the bot daily; `renovate.json5` `schedule` still gates normal PRs. Do not narrow the cron to weekly, because `osvVulnerabilityAlerts` PRs need the daily wake.
+**Renovate, self-hosted.** Copy the workflow example; it pins `renovate-version` to an exact Renovate release. A `# renovate:` annotation on that line reads GitHub releases (dated, so `minimumReleaseAge` holds) and the example disables the native lookup of the same line, which uses ghcr.io image tags that carry no publish date and would hold every update as pending. Suspend the Mend App for this repo (Settings → Applications → Renovate → Configure → remove this repo) or both open `renovate/*` PRs. The cron wakes the bot daily to refresh the Dependency Dashboard, open `osvVulnerabilityAlerts` PRs, and create PRs for ticked dashboard checkboxes. Do not narrow the cron to weekly, because `osvVulnerabilityAlerts` PRs and dashboard ticks need the daily wake (or a manual `workflow_dispatch`).
 
-Platform auth is a repo secret `BKIT_GH_TOKEN`, never `GITHUB_TOKEN`, because PRs opened with `GITHUB_TOKEN` do not trigger CI, so required checks and automerge never fire.
+Platform auth is a repo secret `BKIT_GH_TOKEN`, never `GITHUB_TOKEN`, because PRs opened with `GITHUB_TOKEN` do not trigger CI, so required checks never run.
 
 - **If** this repo is the only owner scope bkit touches → use a fine-grained PAT.
 - **If** the same token must cover more than one owner → use a classic PAT, because fine-grained PATs cannot span organizations.
@@ -505,7 +505,7 @@ Fine-grained permissions for this repo:
 | Dependency graph | Enabled |
 | Dependabot alerts | Enabled |
 | Dependabot security updates | Enabled |
-| Dependabot version updates | Enabled (this file drives them) |
+| Dependabot version updates | Enabled (`open-pull-requests-limit: 0` holds routine version PRs off by default; raise the limit to opt in) |
 
 When Renovate is the updater, leave alerts on and turn security updates and version updates off so Dependabot does not open competing PRs.
 

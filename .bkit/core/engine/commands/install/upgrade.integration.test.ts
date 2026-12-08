@@ -572,7 +572,9 @@ describe("#489 — install and upgrade leave the consumer's own files alone", ()
 
     const templates = templatePaths();
     expect(templates.length).toBeGreaterThan(0);
-    expect(templates.filter((rel) => fs.existsSync(path.join(tmpDir, rel)))).toEqual([]);
+    expect(templates.filter((rel) => fs.existsSync(path.join(tmpDir, rel)))).toEqual([
+      path.join("docs", "areas.md"),
+    ]);
     const copies = path.join(tmpDir, ".bkit", "templates");
     expect(listFilesRecursive(copies).length).toBe(templates.length);
   });
@@ -695,6 +697,7 @@ describe("#489 — managed-version marker on every file bkit writes", () => {
       .filter(Boolean)
       .map((rel) => path.normalize(rel))
       .filter((rel) => !rel.startsWith(path.join(".bkit", "templates") + path.sep))
+      .filter((rel) => rel !== path.join("docs", "areas.md"))
       .filter((rel) => !isJson(fs.readFileSync(path.join(tmpDir, rel), "utf-8")))
       .sort();
   }
@@ -826,6 +829,54 @@ describe("#717 — .codex/bkit-cloud.md through install, upgrade and check", () 
   });
 });
 
+describe("#1053 — upgrade re-records the entry of every rendered output", () => {
+  const bkitInstallPath = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../cli.ts",
+  );
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [bkitInstallPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  it("re-records a stale entry for a rendered mirror, doc and allowlist that are already current", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+
+    const rendered = [
+      ".claude/commands/bkit-build.md",
+      ".bkit/templates.md",
+      ".bkit/allowlist.json",
+    ];
+    const versionFile = path.join(tmpDir, ".bkit", "version");
+    const recorded = readBkitVersion(versionFile)!;
+    for (const rel of rendered) recorded.canonicalHashes[rel] = sha256(`stale ${rel}`);
+    recorded.canonicalHashes["package.json"] = sha256("stale package.json");
+    writeBkitVersion(versionFile, recorded);
+
+    const onDisk = new Map(rendered.map((rel) => [rel, fs.readFileSync(path.join(tmpDir, rel))]));
+
+    expect(runCli(["upgrade", "--auto-apply"]).status).toBe(0);
+
+    const after = readBkitVersion(versionFile)!.canonicalHashes;
+    for (const rel of rendered) {
+      expect(fs.readFileSync(path.join(tmpDir, rel)).equals(onDisk.get(rel)!), rel).toBe(true);
+      expect(after[rel], rel).toBe(sha256(fs.readFileSync(path.join(tmpDir, rel))));
+    }
+    // package.json is the owner's: its entry is not a rendered output and is not rewritten.
+    expect(after["package.json"]).toBe(sha256("stale package.json"));
+  });
+});
+
 describe("#255 — upgrade does not force-create uninstalled host/tooling modules", () => {
   const bkitInstallPath = path.resolve(
     path.dirname(new URL(import.meta.url).pathname),
@@ -937,7 +988,7 @@ describe("#255 — upgrade does not force-create uninstalled host/tooling module
       }
     ).hooks.PreToolUse;
     const guardrails = groups.filter((g) => g.hooks.some((h) => h.command.includes("guardrails")));
-    expect(guardrails.map((g) => g.matcher)).toEqual(["view_file|run_command"]);
+    expect(guardrails.map((g) => g.matcher)).toEqual(["view_file|read_file|run_command"]);
     expect(runCli(["check"]).status).toBe(0);
   });
 
@@ -2800,17 +2851,1463 @@ describe("#803 — upgrade over legacy OpenCode substring fetch grants", () => {
     expect(out).toContain("wget *github.com*");
 
     const after = JSON.parse(fs.readFileSync(ocPath, "utf-8")) as {
-      permission: { bash: Record<string, string>; webfetch: Record<string, string> };
+      permission: { bash: Record<string, string>; webfetch: string };
     };
     // Kept: bkit cannot attribute the entries, so it never removes them.
     expect(after.permission.bash["curl *github.com*"]).toBe("allow");
     expect(after.permission.bash["wget *github.com*"]).toBe("allow");
-    // The fetch tool keeps its accepted-risk allow, unreported.
-    expect(after.permission.webfetch["*github.com*"]).toBe("allow");
+    // The fetch tool is a plain allow, so no per-domain grant is generated.
+    expect(after.permission.webfetch).toBe("allow");
     // No new substring key was generated.
     const substringKeys = Object.keys(after.permission.bash).filter((k) =>
       /^(curl|wget) \*[^*\s]+\*$/.test(k),
     );
     expect(substringKeys.sort()).toEqual(["curl *github.com*", "wget *github.com*"]);
+  });
+});
+
+describe("#985 — upgrade takes back a retired settings grant", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+  const RETIRED = "mcp__claude_ai_Linear__*";
+  const SETTINGS = path.join(".claude", "settings.json");
+
+  /** An installed consumer whose settings still hold the retired grant and one of its own. */
+  function seedOldShapeSettings(): string {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    expect(runCli(["install", "--claude", "--tracker=github"]).status).toBe(0);
+    const file = path.join(tmpDir, SETTINGS);
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8")) as {
+      permissions: { allow: string[] };
+    };
+    doc.permissions.allow.push(RETIRED, "mcp__person__*");
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    return file;
+  }
+
+  it("upgrade over a seeded old-shape settings file removes the retired grant and keeps the person's", () => {
+    const file = seedOldShapeSettings();
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    const allow = (
+      JSON.parse(fs.readFileSync(file, "utf-8")) as { permissions: { allow: string[] } }
+    ).permissions.allow;
+    expect(allow).not.toContain(RETIRED);
+    expect(allow).toContain("mcp__person__*");
+    const second = runCli(["upgrade", "--auto-apply"]);
+    expect(second.status, combinedOutput(second)).toBe(0);
+    expect(runCli(["check"]).stdout).toContain("0 write(s) would occur");
+  });
+
+  it("upgrade names each retired entry it removed", () => {
+    const file = seedOldShapeSettings();
+    const save = "mcp__claude_ai_Linear__save_issue";
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8")) as { permissions: { allow: string[] } };
+    doc.permissions.allow.push(save);
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    const out = combinedOutput(upgrade);
+    expect(out).toContain(`removed "${RETIRED}" from permissions.allow`);
+    expect(out).toContain(`removed "${save}" from permissions.allow`);
+  });
+
+  it("install over a retired grant says it removed it and does not ask for bkit upgrade", () => {
+    seedOldShapeSettings();
+    const install = runCli(["install", "--claude", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    const out = combinedOutput(install);
+    expect(out).toContain(`removed "${RETIRED}" from permissions.allow`);
+    expect(out).not.toContain("Run bkit upgrade to remove a retired entry");
+  });
+
+  it("upgrade prints a look-alike once; check and install print none and check exits 0", () => {
+    const file = seedOldShapeSettings();
+    const like = "mcp__claude_ai_Linear__my_own_tool";
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8")) as { permissions: { allow: string[] } };
+    doc.permissions.allow = doc.permissions.allow.filter((e) => e !== RETIRED);
+    doc.permissions.allow.push(like);
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+    const advisoriesFile = path.join(tmpDir, ".bkit", "advisories.md");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(combinedOutput(upgrade).split(like).length - 1).toBe(1);
+    expect(fs.readFileSync(advisoriesFile, "utf-8")).not.toContain(like);
+
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(combinedOutput(check)).not.toContain(like);
+    expect(fs.readFileSync(advisoriesFile, "utf-8")).not.toContain(like);
+
+    const install = runCli(["install", "--claude", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expect(combinedOutput(install)).not.toContain(like);
+    expect(fs.readFileSync(advisoriesFile, "utf-8")).not.toContain(like);
+    expect(fs.readFileSync(file, "utf-8")).toContain(like);
+  });
+
+  it("upgrade over a contained settings file changes only the retired line", () => {
+    const file = seedOldShapeSettings();
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown> & {
+      permissions: { allow: string[] } & Record<string, unknown>;
+    };
+    const shipped = doc.permissions.allow.filter((e) => e !== RETIRED);
+    const allow = [shipped[1]!, "mcp__own_a__*", RETIRED, shipped[0]!, "mcp__own_b__*"];
+    allow.push(...shipped.slice(2));
+    const ownOrder: Record<string, unknown> = { ownKey: { a: 1 } };
+    for (const key of Object.keys(doc).reverse()) ownOrder[key] = doc[key];
+    ownOrder.permissions = { ...doc.permissions, allow };
+    const input = JSON.stringify(ownOrder, null, 2) + "\n";
+    fs.writeFileSync(file, input, "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    const expected = input
+      .split("\n")
+      .filter((l) => l.trim() !== `"${RETIRED}",`)
+      .join("\n");
+    expect(fs.readFileSync(file, "utf-8")).toBe(expected);
+  });
+
+  it("upgrade dry run lists the settings update and leaves the retired grant", () => {
+    const file = seedOldShapeSettings();
+    const before = fs.readFileSync(file, "utf-8");
+    const dry = runCli(["upgrade", "--dry-run"]);
+    expect(dry.status, combinedOutput(dry)).toBe(0);
+    expect(combinedOutput(dry)).toContain(".claude/settings.json");
+    expect(combinedOutput(dry)).toContain(`would remove "${RETIRED}" from permissions.allow`);
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+    expect(before).toContain(RETIRED);
+  });
+});
+
+describe("#1117 — upgrade retires stale Antigravity hook drivers and PreToolUse rules group", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  function outerDriver(content: string): string {
+    const [startMarker, endMarker] = selectMarkers("slash-comment");
+    const starts = findLineAnchoredMarkers(content, startMarker);
+    const ends = findLineAnchoredMarkers(content, endMarker);
+    return content.slice(0, starts[0]!) + content.slice(ends[0]!);
+  }
+
+  const STALE_READGUARD_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-readguard.cjs — bkit ReadGuard advisory hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Twin of `.claude/hooks/bkit-readguard.cjs`, same stdout shape as bkit's other\n" +
+    "// Antigravity hooks. Reads arrive as `view_file` (`AbsolutePath`, optional `StartLine` /\n" +
+    "// `EndLine`) and shell as `run_command` (`CommandLine`); the adapter accepts both the\n" +
+    "// `tool_name` / `tool_input` envelope and the documented `toolCall: { name, args }` one.\n" +
+    "// When an agent re-reads a line range of a file it already read in this conversation,\n" +
+    "// and the file has not changed since, it injects a note so the agent uses the earlier\n" +
+    "// output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`, `head` / `tail`\n" +
+    "// with a line count.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher\n" +
+    "// `view_file|run_command`. Antigravity has no compaction hook, so the log is never\n" +
+    "// cleared on a summary; the note tells the agent to re-read when the earlier output is\n" +
+    "// no longer in its context. See .bkit/providers.md § ReadGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY ONLY: emits `additionalContext`, never blocks.\n" +
+    "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+    "//   - PER SESSION: Antigravity's payload carries no agent id.\n" +
+    "//   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.\n" +
+    "//\n" +
+    '// MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.\n' +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(payload) {\n" +
+    "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (raw.trim()) {\n" +
+    "    const context = bkitReadguard(JSON.parse(raw));\n" +
+    '    if (context) emit({ hookEventName: "PreToolUse", additionalContext: context });\n' +
+    "  }\n" +
+    "} catch {\n" +
+    "  process.exitCode = 0; // fail open — never block, never error out\n" +
+    "}\n";
+
+  const PRE_1114_RULES_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Google Antigravity).\n" +
+    "//\n" +
+    "// Antigravity has no session-start event, and its only channel to the model is a `deny`'s\n" +
+    "// reason (bkit's `core/hooks/antigravity-hook.js`). So the advisory is delivered by\n" +
+    "// denying the FIRST tool call once with the advisory as the reason; the agent's retry of\n" +
+    "// the identical call is allowed. The session is never blocked.\n" +
+    "//\n" +
+    "// bkit generates the advisory text and its once-per-session helper into this hook at\n" +
+    "// install (bkit's `core/hooks/session-rules-advisory.js`), the same source as the opencode\n" +
+    "// and Codex hooks, plus the shared envelope adapter and `adviseOnce` deny-once delivery.\n" +
+    "//\n" +
+    "// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher\n" +
+    "// `write_to_file|replace_file_content|view_file|run_command` — the broadest PreToolUse\n" +
+    "// matcher, so the session's first call of any kind carries the advisory. See\n" +
+    "// .bkit/providers.md § GateGuard.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - ADVISORY, DELIVERED BY ONE BLOCK: the first call of a session is denied with the\n" +
+    "//     advisory; the retry is allowed.\n" +
+    "//   - FAIL OPEN: one top-level catch emits a bare allow on any error.\n" +
+    "//   - ONCE PER SESSION: the rulesReadAdviceOnce() gate is keyed by `conversationId`, state\n" +
+    "//     in the OS temp dir, GC'd after 24h. A payload carrying no conversation id falls back\n" +
+    "//     to one shared bucket.\n" +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "function emit(decision) {\n" +
+    "  process.stdout.write(JSON.stringify(decision));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (!raw.trim()) {\n" +
+    '    emit({ decision: "allow" });\n' +
+    "  } else {\n" +
+    "    const p = fromAntigravityPayload(JSON.parse(raw));\n" +
+    "    const advisory = rulesReadAdviceOnce(p.session_id);\n" +
+    "    emit(\n" +
+    "      advisory\n" +
+    '        ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)\n' +
+    '        : { decision: "allow" },\n' +
+    "    );\n" +
+    "  }\n" +
+    "} catch {\n" +
+    '  emit({ decision: "allow" }); // fail open — never block, never error out\n' +
+    "}\n";
+
+  it("migrates pre-1114 antigravity hooks.json and retired readguard and rules drivers", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--antigravity", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const readguardPath = path.join(tmpDir, ".agents/plugins/bkit/hooks/bkit-readguard.cjs");
+    const rulesPath = path.join(tmpDir, ".agents/plugins/bkit/hooks/bkit-rules.cjs");
+    const hooksJsonPath = path.join(tmpDir, ".agents/plugins/bkit/hooks.json");
+
+    fs.writeFileSync(
+      readguardPath,
+      STALE_READGUARD_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    fs.writeFileSync(
+      rulesPath,
+      PRE_1114_RULES_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    expect(sha256(outerDriver(fs.readFileSync(readguardPath, "utf-8")))).toBe(
+      "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9",
+    );
+    expect(sha256(outerDriver(fs.readFileSync(rulesPath, "utf-8")))).toBe(
+      "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+    );
+
+    const bkitCmd = (name: string) =>
+      `f=hooks/${name}; test -f "$f" || f=.agents/plugins/bkit/$f; test -f "$f" && node "$f" || true`;
+    const pre1114Hooks = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "write_to_file|replace_file_content|multi_replace_file_content",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-gateguard.cjs"),
+                statusMessage: "bkit GateGuard",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-guardrails.cjs"),
+                statusMessage: "bkit guardrails",
+              },
+            ],
+          },
+          {
+            matcher: "view_file|run_command",
+            hooks: [
+              {
+                type: "command",
+                command: bkitCmd("bkit-readguard.cjs"),
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+          {
+            matcher: "write_to_file|replace_file_content|view_file|run_command",
+            hooks: [
+              { type: "command", command: bkitCmd("bkit-rules.cjs"), statusMessage: "bkit rules" },
+            ],
+          },
+          {
+            matcher: "run_command",
+            hooks: [{ type: "command", command: "node scripts/consumer-audit.cjs" }],
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(hooksJsonPath, JSON.stringify(pre1114Hooks, null, 2) + "\n", "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const readguardAfter = fs.readFileSync(readguardPath, "utf-8");
+    expect(readguardAfter).not.toContain("hookSpecificOutput");
+    expect(readguardAfter).toContain("bkitAntigravityReadguard(JSON.parse(raw))");
+    expect(readguardAfter).toContain('emit(result ?? { decision: "allow" })');
+
+    const rulesOuterAfter = outerDriver(fs.readFileSync(rulesPath, "utf-8"));
+    expect(rulesOuterAfter).toContain("bkitAntigravityRules(parsed)");
+    expect(rulesOuterAfter).not.toContain('adviseOnce("rules"');
+
+    const hooksAfter = JSON.parse(fs.readFileSync(hooksJsonPath, "utf-8")) as {
+      hooks: { SessionStart: unknown[]; PreToolUse: unknown[] };
+    };
+    expect(hooksAfter.hooks.SessionStart).toHaveLength(1);
+    expect(JSON.stringify(hooksAfter.hooks.SessionStart)).toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).not.toContain("bkit-rules.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-gateguard.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-guardrails.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain("bkit-readguard.cjs");
+    expect(JSON.stringify(hooksAfter.hooks.PreToolUse)).toContain(
+      "node scripts/consumer-audit.cjs",
+    );
+
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(check.stdout).toContain("0 write(s) would occur");
+  });
+
+  it("upgrades legacy codex and opencode bkit-rules drivers idempotently and preserves customised drivers", () => {
+    const LEGACY_CODEX_RULES =
+      "#!/usr/bin/env node\n" +
+      "// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Codex CLI).\n" +
+      "//\n" +
+      "// Codex's hook contract is the same family as Claude Code's — same stdin envelope\n" +
+      "// (`tool_name`, `tool_input`, `session_id`, `cwd`), same stdout shape\n" +
+      "// (`hookSpecificOutput` with `additionalContext`). bkit generates the advisory text and\n" +
+      "// its once-per-session helper into it at install (bkit's\n" +
+      "// `core/hooks/session-rules-advisory.js`), the same source as the opencode and\n" +
+      "// Antigravity hooks.\n" +
+      "//\n" +
+      "// Codex has no session-start event, so the advisory rides the FIRST tool call instead:\n" +
+      "// the hook writes it as `additionalContext` once per session, and every later call writes\n" +
+      "// nothing. `additionalContext` is advisory only — no call is ever blocked.\n" +
+      "//\n" +
+      "// REGISTRATION: `.codex/hooks.json`, two single-value `PreToolUse` groups — `apply_patch`\n" +
+      "// and `Bash`, the shape every shipped Codex matcher uses (alternation is not verified on\n" +
+      "// that host). Codex loads project-local hooks only once the project `.codex/` layer is\n" +
+      "// TRUSTED — until then this does not run. See .bkit/providers.md § GateGuard.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - ADVISORY ONLY: emits `additionalContext`, never a permission decision.\n" +
+      "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+      "//   - ONCE PER SESSION: dedup is by `session_id`, state in the OS temp dir, GC'd after\n" +
+      "//     24h. Codex reports the parent's session_id inside a subagent and no agent id, so a\n" +
+      "//     subagent can miss an advisory its parent already consumed — the same limit\n" +
+      "//     GateGuard records. A payload carrying no session id falls back to one shared bucket.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+      "// `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.\n" +
+      "\n" +
+      '"use strict";\n' +
+      "\n" +
+      "// bkit:start\n" +
+      "// old block\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "function emit(payload) {\n" +
+      "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+      "}\n" +
+      "\n" +
+      "try {\n" +
+      '  const raw = fs.readFileSync(0, "utf-8");\n' +
+      "  if (raw.trim()) {\n" +
+      "    const advisory = rulesReadAdviceOnce(JSON.parse(raw).session_id);\n" +
+      '    if (advisory) emit({ hookEventName: "PreToolUse", additionalContext: advisory });\n' +
+      "  }\n" +
+      "} catch {\n" +
+      "  process.exitCode = 0; // fail open — never block, never error out\n" +
+      "}\n";
+
+    const LEGACY_OPENCODE_RULES =
+      "// bkit-rules.js — bkit rules-read advisory plugin for opencode.\n" +
+      "//\n" +
+      "// Fires on opencode's tool hooks. On the FIRST tool call of a session it appends the\n" +
+      "// rules-read advisory to the tool result, so the model is told to read `.agents/rules.md`\n" +
+      "// before any other action; every later call appends nothing.\n" +
+      "//\n" +
+      "// CONTRACT — do not regress:\n" +
+      "//   - ADVISORY ONLY: appends the advisory to the tool RESULT in the after-execute hook —\n" +
+      "//     never blocks. stderr is NOT a model channel on 2.0's detached server.\n" +
+      "//   - FAIL OPEN: a top-level try/catch swallows every error; the plugin never throws.\n" +
+      "//   - ONCE PER SESSION: dedup is by sessionID, state in the OS temp dir, GC'd after 24h.\n" +
+      "//     A subagent runs in its own session, so it gets its own advisory; a payload carrying\n" +
+      "//     no session id falls back to one shared bucket. The token is spent only once the call\n" +
+      "//     is known to carry the advisory, so a call whose result never arrived leaves it for\n" +
+      "//     the next call instead of losing the nudge for the whole session.\n" +
+      "//   - NO SESSION-START EVENT: opencode has none, so the advisory rides the first tool\n" +
+      "//     call's result instead.\n" +
+      "//\n" +
+      "// The advisory text and its once-per-session helper are generated at install from bkit's\n" +
+      "// `core/hooks/session-rules-advisory.js`, the same source as the Codex and Antigravity\n" +
+      "// hooks.\n" +
+      "//\n" +
+      "// OWNERSHIP: everything between the markers below is bkit-managed and is overwritten on\n" +
+      "// every `bkit install` / `bkit upgrade`. It is a pure advisory only — no client calls, no\n" +
+      "// stderr write, no throw — so it composes with your own checks in the exported plugin\n" +
+      "// that follows the managed block.\n" +
+      "\n" +
+      "// bkit:start\n" +
+      "// old block\n" +
+      "// bkit:end\n" +
+      "\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "// Driver — the one export shape OpenCode 1.x and 2.0 both load (same as\n" +
+      "// `bkit-gateguard.js`): 2.0 calls `setup(ctx)` and registers `execute.after`; 1.18.29+\n" +
+      '// calls `server()` and uses `"tool.execute.after"`. Both call the shared\n' +
+      "// rulesReadAdviceOnce() above, so once-per-session behaviour is identical across the two.\n" +
+      "// The file deliberately imports NOTHING from `@opencode/plugin`: that package only exists\n" +
+      "// on 2.0, and importing it would break the module load on 1.x.\n" +
+      "// ---------------------------------------------------------------------------\n" +
+      "\n" +
+      "/** OpenCode 1.x after hook: append the advisory to `output.output`, the result text. */\n" +
+      "async function bkitRulesAfterV1(hookInput, output) {\n" +
+      "  try {\n" +
+      "    // Check the delivery shape BEFORE spending the session's one advisory: a call that\n" +
+      "    // cannot carry it must leave the token for the next call.\n" +
+      '    if (!output || typeof output !== "object") return;\n' +
+      "    const advisory = rulesReadAdviceOnce(hookInput?.sessionID);\n" +
+      "    if (!advisory) return;\n" +
+      '    const existing = typeof output.output === "string" ? output.output : "";\n' +
+      "    output.output = existing.length > 0 ? `${existing}\\n\\n${advisory}` : advisory;\n" +
+      "  } catch {\n" +
+      "    // fail-open: never let an advisory error reach the host\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "/** OpenCode 2.0 after hook: append the advisory to `event.result.content`. */\n" +
+      "async function bkitRulesAfterV2(event) {\n" +
+      "  try {\n" +
+      "    // Check the delivery shape BEFORE spending the session's one advisory: a call that\n" +
+      "    // cannot carry it must leave the token for the next call.\n" +
+      '    if (!event || event.status !== "completed" || !event.result) return;\n' +
+      "    const advisory = rulesReadAdviceOnce(event?.sessionID);\n" +
+      "    if (!advisory) return;\n" +
+      "    const content = Array.isArray(event.result.content) ? event.result.content : [];\n" +
+      '    event.result.content = [...content, { type: "text", text: advisory }];\n' +
+      "  } catch {\n" +
+      "    // fail-open: never let an advisory error reach the host\n" +
+      "  }\n" +
+      "}\n" +
+      "\n" +
+      "const bkitRulesPlugin = {\n" +
+      '  id: "bkit-rules",\n' +
+      "  async setup(ctx) {\n" +
+      '    await ctx.tool.hook("execute.after", bkitRulesAfterV2);\n' +
+      "  },\n" +
+      "  async server() {\n" +
+      '    return { "tool.execute.after": bkitRulesAfterV1 };\n' +
+      "  },\n" +
+      "};\n" +
+      "\n" +
+      "export default bkitRulesPlugin;\n";
+
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--codex", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const codexRulesPath = path.join(tmpDir, ".codex/hooks/bkit-rules.cjs");
+    const codexHooksJsonPath = path.join(tmpDir, ".codex/hooks.json");
+    const opencodeRulesPath = path.join(tmpDir, ".opencode/plugin/bkit-rules.js");
+
+    fs.writeFileSync(codexRulesPath, LEGACY_CODEX_RULES, "utf-8");
+    fs.writeFileSync(opencodeRulesPath, LEGACY_OPENCODE_RULES, "utf-8");
+
+    const legacyCodexHooks = {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "apply_patch",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-gateguard.cjs && node .codex/hooks/bkit-gateguard.cjs || true",
+                statusMessage: "bkit GateGuard",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-guardrails.cjs && node .codex/hooks/bkit-guardrails.cjs || true",
+                statusMessage: "bkit guardrails",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+          {
+            matcher: "apply_patch",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+                statusMessage: "bkit rules",
+              },
+            ],
+          },
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-rules.cjs && node .codex/hooks/bkit-rules.cjs || true",
+                statusMessage: "bkit rules",
+              },
+            ],
+          },
+        ],
+        PreCompact: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command:
+                  "test -f .codex/hooks/bkit-readguard.cjs && node .codex/hooks/bkit-readguard.cjs || true",
+                statusMessage: "bkit ReadGuard",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    fs.writeFileSync(codexHooksJsonPath, JSON.stringify(legacyCodexHooks, null, 2) + "\n", "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const hooksAfter = JSON.parse(fs.readFileSync(codexHooksJsonPath, "utf-8")) as {
+      hooks: Record<string, unknown>;
+    };
+    expect(Array.isArray(hooksAfter.hooks.SessionStart)).toBe(true);
+    expect(JSON.stringify(hooksAfter.hooks.SessionStart)).toContain(".codex/hooks/bkit-rules.cjs");
+
+    const codexOuterAfter = outerDriver(fs.readFileSync(codexRulesPath, "utf-8"));
+    expect(codexOuterAfter).toContain('"compact"');
+    expect(codexOuterAfter).toContain('"SessionStart"');
+
+    const opencodeOuterAfter = outerDriver(fs.readFileSync(opencodeRulesPath, "utf-8"));
+    expect(opencodeOuterAfter).toContain('"session.compacted"');
+    expect(opencodeOuterAfter).toContain('"session.compaction.ended"');
+
+    const repeatUpgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(repeatUpgrade.status, combinedOutput(repeatUpgrade)).toBe(0);
+
+    const check = runCli(["check"]);
+    expect(check.status, combinedOutput(check)).toBe(0);
+    expect(check.stdout).toContain("0 write(s) would occur");
+
+    // Customised legacy drivers below `// bkit:end` are preserved with a manual wiring warning.
+    fs.writeFileSync(codexRulesPath, `${LEGACY_CODEX_RULES}// consumer custom line\n`, "utf-8");
+    fs.writeFileSync(
+      opencodeRulesPath,
+      `${LEGACY_OPENCODE_RULES}// consumer custom line\n`,
+      "utf-8",
+    );
+
+    const customUpgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(customUpgrade.status, combinedOutput(customUpgrade)).toBe(0);
+    expect(fs.readFileSync(codexRulesPath, "utf-8")).toContain("// consumer custom line");
+    expect(fs.readFileSync(opencodeRulesPath, "utf-8")).toContain("// consumer custom line");
+    const out = combinedOutput(customUpgrade);
+    expect(out).toContain("your driver below `// bkit:end`");
+    expect(out).toContain(".codex/hooks/bkit-rules.cjs");
+    expect(out).toContain(".opencode/plugin/bkit-rules.js");
+  });
+});
+
+describe("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claude guardrails driver", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  function outerDriver(content: string): string {
+    const [startMarker, endMarker] = selectMarkers("slash-comment");
+    const starts = findLineAnchoredMarkers(content, startMarker);
+    const ends = findLineAnchoredMarkers(content, endMarker);
+    return content.slice(0, starts[0]!) + content.slice(ends[0]!);
+  }
+
+  const V620_CLAUDE_GUARDRAILS_DRIVER =
+    "#!/usr/bin/env node\n" +
+    "// bkit-guardrails.cjs — bkit shell deny tier and advisories (Claude Code).\n" +
+    "//\n" +
+    "// Twin of `.cursor/hooks/bkit-guardrails.cjs` and `.codex/hooks/bkit-guardrails.cjs`: bkit\n" +
+    "// generates the same shell parser and deny tier into all of them at install (bkit's\n" +
+    "// `core/hooks/guardrails-shell.js` and `guardrails-deny.js`). Wired from\n" +
+    "// `.claude/settings.json` → PreToolUse, matcher `Bash`.\n" +
+    "//\n" +
+    "// SCOPE — the shell checks a command-PREFIX permission table cannot express:\n" +
+    "//\n" +
+    "//   1. DENY TIER. A git force push, `rm -rf` of a filesystem root and `chmod -R 777 /`\n" +
+    "//      are refused, read through wrappers (`env -u FOO`, `timeout 30`) that a prefix\n" +
+    "//      pattern cannot see past, and not refused when they only appear inside quotes.\n" +
+    "//   2. URL HOSTS. `Bash(curl:*)` matches a prefix, never a URL host. This hook flags a\n" +
+    "//      curl / wget whose URL host is off the network allowlist.\n" +
+    "//   3. SHELL-AS-EDIT-CHANNEL. `sed -i` and redirection into a source file bypass every\n" +
+    "//      pre-edit gate (GateGuard only sees Edit/Write/MultiEdit). Detection parses the\n" +
+    "//      target path.\n" +
+    "//\n" +
+    '// REFUSES THE DENY TIER ONLY — it prints `permissionDecision: "deny"` and exits 0 (the\n' +
+    "// `.claude/settings.json` registration ends in `|| true`, which swallows a non-zero exit).\n" +
+    "// It NEVER asks: the URL-host and edit checks are `additionalContext` advice.\n" +
+    "//\n" +
+    "// CONTRACT — do not regress:\n" +
+    "//   - FAIL OPEN: one top-level catch swallows every error and exits 0.\n" +
+    '//   - DENY IS REAL: the deny tier returns `{ verdict: "deny" }` and the driver blocks.\n' +
+    "//   - PURE ENGINE: everything between the markers is a decision engine only — no stdin\n" +
+    "//     read, no stdout write. Add your own gates in the driver below the block.\n" +
+    "//\n" +
+    "// OWNERSHIP: everything between the markers is bkit-managed and overwritten on every\n" +
+    "// `bkit install` / `bkit upgrade`.\n" +
+    "\n" +
+    '"use strict";\n' +
+    "\n" +
+    "// bkit:end\n" +
+    "\n" +
+    "// --- Driver (yours to extend) ----------------------------------------------\n" +
+    "//\n" +
+    "// Fold in your own checks here: call bkitGuardrails(payload), combine with your own\n" +
+    "// result, and call emit() exactly once. Keep the single-emit rule — two writers on one\n" +
+    "// stdout produce an unparseable blob and Claude Code ignores the whole thing.\n" +
+    "\n" +
+    "function emit(payload) {\n" +
+    "  process.stdout.write(JSON.stringify({ hookSpecificOutput: payload }));\n" +
+    "}\n" +
+    "\n" +
+    "try {\n" +
+    '  const raw = fs.readFileSync(0, "utf-8");\n' +
+    "  if (raw.trim()) {\n" +
+    "    const result = bkitGuardrails(JSON.parse(raw));\n" +
+    "    if (result) {\n" +
+    "      emit(\n" +
+    '        result.verdict === "deny"\n' +
+    "          ? {\n" +
+    '              hookEventName: "PreToolUse",\n' +
+    '              permissionDecision: "deny",\n' +
+    "              permissionDecisionReason: result.reason,\n" +
+    "            }\n" +
+    '          : { hookEventName: "PreToolUse", additionalContext: result.context },\n' +
+    "      );\n" +
+    "    }\n" +
+    "  }\n" +
+    "} catch {\n" +
+    "  process.exitCode = 0; // fail open — never block, never error out\n" +
+    "}\n";
+
+  function seedLegacyShellEntriesAndDriver(): {
+    claudeSettingsPath: string;
+    opencodeJsonPath: string;
+    claudeGuardrailsPath: string;
+  } {
+    const claudeSettingsPath = path.join(tmpDir, ".claude", "settings.json");
+    const opencodeJsonPath = path.join(tmpDir, ".opencode", "opencode.json");
+    const claudeGuardrailsPath = path.join(tmpDir, ".claude", "hooks", "bkit-guardrails.cjs");
+
+    const claudeDoc = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf-8")) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    claudeDoc.permissions.deny = [
+      ...claudeDoc.permissions.deny.filter((entry) => entry !== "Bash(rm -rf ~/*)"),
+      "Bash(rm -rf ~/*)",
+      "Bash(my-custom-tool *)",
+    ];
+    claudeDoc.permissions.allow = [
+      ...claudeDoc.permissions.allow,
+      "Bash(git push --force-with-lease:*)",
+    ];
+    claudeDoc.permissions.ask = [
+      ...listRows(claudeDoc.permissions.ask),
+      "Bash(git reset --hard:*)",
+      "Bash(git stash drop:*)",
+      "Bash(brew install:*)",
+      "Read(./.env)",
+      "Bash(my-custom-tool *)",
+    ];
+    fs.writeFileSync(claudeSettingsPath, JSON.stringify(claudeDoc, null, 2) + "\n", "utf-8");
+
+    const opencodeDoc = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    opencodeDoc.permission.bash["rm -rf ~/*"] = "deny";
+    opencodeDoc.permission.bash["my-custom-tool *"] = "ask";
+    fs.writeFileSync(opencodeJsonPath, JSON.stringify(opencodeDoc, null, 2) + "\n", "utf-8");
+
+    fs.writeFileSync(
+      claudeGuardrailsPath,
+      V620_CLAUDE_GUARDRAILS_DRIVER.replace(
+        "\n// bkit:end\n",
+        "\n// bkit:start\n// old v6.2.0 block\n// bkit:end\n",
+      ),
+      "utf-8",
+    );
+    return { claudeSettingsPath, opencodeJsonPath, claudeGuardrailsPath };
+  }
+
+  function runClaudeGuardrailsHook(hookPath: string, command: string): string {
+    const res = spawnSync("node", [hookPath], {
+      cwd: tmpDir,
+      input: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command },
+        session_id: "upgrade-v620-check",
+      }),
+      encoding: "utf-8",
+    });
+    const parsed = JSON.parse(res.stdout.trim()) as {
+      hookSpecificOutput: { permissionDecision: string };
+    };
+    return parsed.hookSpecificOutput.permissionDecision;
+  }
+
+  /** The rows of an optional rule list: an absent list holds none. */
+  function listRows(list: readonly string[] | undefined): string[] {
+    return [list].flat().filter((row): row is string => typeof row === "string");
+  }
+
+  function generatedBashEntries(entries: string[]): string[] {
+    return entries.filter(
+      (entry) => entry.startsWith("Bash(") && entry !== "Bash(my-custom-tool *)",
+    );
+  }
+
+  it("#1006 — upgrade prunes retired shell rows and refreshes v6.2.0 Claude guardrails driver", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--claude", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const { claudeSettingsPath, opencodeJsonPath, claudeGuardrailsPath } =
+      seedLegacyShellEntriesAndDriver();
+    expect(sha256(outerDriver(fs.readFileSync(claudeGuardrailsPath, "utf-8")))).toBe(
+      "e53df0b2169709f9598e32bf669285565fa1b0d972f5e9f0872360261ecc4a2c",
+    );
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    const claudeAfter = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf-8")) as {
+      permissions: { deny: string[]; ask: string[]; allow: string[] };
+    };
+    expect(claudeAfter.permissions.allow).not.toContain("Bash(git push --force-with-lease:*)");
+    expect(claudeAfter.permissions.deny).not.toContain("Bash(rm -rf ~/*)");
+    expect(claudeAfter.permissions.deny.filter((e) => e === "Bash(rm -rf ~/)")).toHaveLength(1);
+    expect(claudeAfter.permissions.deny).toContain("Bash(my-custom-tool *)");
+    expect(generatedBashEntries(claudeAfter.permissions.deny).length).toBeGreaterThan(0);
+    const asksAfter = listRows(claudeAfter.permissions.ask);
+    expect(generatedBashEntries(asksAfter)).toEqual([]);
+    expect(asksAfter).not.toContain("Read(./.env)");
+    expect(asksAfter).toContain("Bash(my-custom-tool *)");
+
+    const opencodeAfter = JSON.parse(fs.readFileSync(opencodeJsonPath, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(opencodeAfter.permission.bash["rm -rf ~/*"]).toBeUndefined();
+    expect(opencodeAfter.permission.bash["rm -rf ~/"]).toBe("deny");
+    expect(opencodeAfter.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(opencodeAfter.permission.bash["git push --force-with-lease*"]).toBe("deny");
+
+    expect(runClaudeGuardrailsHook(claudeGuardrailsPath, "env -u FOO git reset --hard")).toBe(
+      "deny",
+    );
+  });
+});
+
+describe("#1143 — upgrade leaves a consumer's local ask rows in place", () => {
+  const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../cli.ts");
+  function runCli(args: string[]) {
+    return spawnSync(requireTsx(), [cliPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      timeout: 90_000,
+    });
+  }
+
+  it("#1143 — upgrade keeps local ask rows byte for byte and writes no bkit.guard", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const install = runCli(["install", "--claude", "--opencode=openrouter", "--tracker=github"]);
+    expect(install.status, combinedOutput(install)).toBe(0);
+
+    const localSettings = path.join(tmpDir, ".claude", "settings.local.json");
+    const localBody =
+      JSON.stringify(
+        {
+          permissions: {
+            allow: ["Bash(ls:*)"],
+            ask: ["Bash(git reset:*)", "Bash(vercel deploy:*)", "WebFetch(domain:example.org)"],
+          },
+        },
+        null,
+        2,
+      ) + "\n";
+    fs.writeFileSync(localSettings, localBody, "utf-8");
+    const codexRules = path.join(tmpDir, ".codex", "rules", "local.rules");
+    const codexBody = 'prefix_rule(pattern=["vercel", "deploy"], decision="prompt")\n';
+    fs.mkdirSync(path.dirname(codexRules), { recursive: true });
+    fs.writeFileSync(codexRules, codexBody, "utf-8");
+
+    const upgrade = runCli(["upgrade", "--auto-apply"]);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+    expect(fs.readFileSync(localSettings, "utf-8")).toBe(localBody);
+    expect(fs.readFileSync(codexRules, "utf-8")).toBe(codexBody);
+    const pkg = JSON.parse(fs.readFileSync(path.join(tmpDir, "package.json"), "utf-8")) as {
+      bkit?: Record<string, unknown>;
+    };
+    expect(pkg.bkit?.["guard"]).toBeUndefined();
+    expect(combinedOutput(upgrade)).not.toContain("bkit.guard");
+  });
+});
+
+describe("#1079 — tracker adoption offer across connected and disconnected install/upgrade", () => {
+  const bkitInstallPath = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../cli.ts",
+  );
+  const ADOPTION_SENTENCE =
+    'Follow `.bkit/trackers.md` § Set up the tracker to propose tracker adoption and, once I approve, create or reuse this project\'s "How to organise work in the tracker" issue and follow it.';
+
+  function normalizeQuotes(text: string): string {
+    return text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+  }
+
+  function makeGhSpy(): { env: NodeJS.ProcessEnv; calls: () => string[] } {
+    const binDir = path.join(tmpDir, ".test-bin");
+    const logFile = path.join(binDir, "gh-calls.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, "gh"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return {
+      env: {
+        ...process.env,
+        NODE_NO_WARNINGS: "1",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      },
+      calls: () => {
+        if (!fs.existsSync(logFile)) return [];
+        const raw = fs.readFileSync(logFile, "utf-8").split("\n");
+        const out: string[] = [];
+        for (const c of raw) {
+          if (c && c !== "api repos/{owner}/{repo}/branches/main/protection") out.push(c);
+        }
+        return out;
+      },
+    };
+  }
+
+  function runCliWithEnv(args: string[], env: NodeJS.ProcessEnv) {
+    return spawnSync(requireTsx(), [bkitInstallPath, ...args], {
+      cwd: tmpDir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+  }
+
+  it("connected install and upgrade offer the exact tracker adoption sentence", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const localForm = "# consumer-customised change form\nname: Custom change\n";
+    fs.mkdirSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml"),
+      localForm,
+      "utf-8",
+    );
+    const spy = makeGhSpy();
+
+    const install = runCliWithEnv(["install", "--claude", "--tracker=github"], spy.env);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(install))).toContain(ADOPTION_SENTENCE);
+
+    const rulesPath = path.join(tmpDir, ".agents", "rules.md");
+    const rulesAfterInstall = fs.readFileSync(rulesPath, "utf-8");
+    const customTail =
+      "\n\n## Project Rules\n\n### Universal Rules\n\n#### Workflows & Process\n\nKeep our custom local workflow note.\n";
+    const endMarker = "<!-- bkit:end -->";
+    const endIdx = rulesAfterInstall.lastIndexOf(endMarker);
+    fs.writeFileSync(
+      rulesPath,
+      rulesAfterInstall.slice(0, endIdx + endMarker.length) + customTail,
+      "utf-8",
+    );
+
+    const upgrade = runCliWithEnv(["upgrade", "--auto-apply"], spy.env);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(upgrade))).toContain(ADOPTION_SENTENCE);
+
+    const rulesAfterUpgrade = fs.readFileSync(rulesPath, "utf-8");
+    expect(
+      rulesAfterUpgrade.slice(rulesAfterUpgrade.lastIndexOf(endMarker) + endMarker.length),
+    ).toBe(customTail);
+    expect(
+      fs.readFileSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml"), "utf-8"),
+    ).toBe(localForm);
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-task.yml"))).toBe(
+      false,
+    );
+    expect(spy.calls()).toEqual([]);
+  });
+
+  it("disconnected install and upgrade expose the self-contained guide without tracker setup calls", () => {
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const spy = makeGhSpy();
+
+    const install = runCliWithEnv(["install", "--claude"], spy.env);
+    expect(install.status, combinedOutput(install)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(install))).not.toContain(ADOPTION_SENTENCE);
+
+    const trackersAfterInstall = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "trackers.md"),
+      "utf-8",
+    );
+    expect(trackersAfterInstall).toContain("Set up the tracker");
+    expect(trackersAfterInstall).toContain("How to organise work in the tracker");
+    expect(trackersAfterInstall).toContain(".bkit/templates/tracker/bkit-tracker-guide.md");
+    const guideCopy = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "templates", "tracker", "bkit-tracker-guide.md"),
+      "utf-8",
+    );
+    expect(guideCopy).toContain("## Before changing the tracker");
+    expect(guideCopy).toContain("## Issue hierarchy at a glance");
+
+    const upgrade = runCliWithEnv(["upgrade", "--auto-apply"], spy.env);
+    expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+    expect(normalizeQuotes(combinedOutput(upgrade))).not.toContain(ADOPTION_SENTENCE);
+
+    const trackersAfterUpgrade = fs.readFileSync(
+      path.join(tmpDir, ".bkit", "trackers.md"),
+      "utf-8",
+    );
+    expect(trackersAfterUpgrade).toContain("Set up the tracker");
+    expect(trackersAfterUpgrade).toContain("How to organise work in the tracker");
+    expect(spy.calls()).toEqual([]);
+  });
+});
+
+describe("#1079 — area map migration and preservation across install and upgrade", () => {
+  const bkitCliEntry = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../../cli.ts",
+  );
+
+  function makeIsolatedConsumer(prefix: string): {
+    dir: string;
+    env: NodeJS.ProcessEnv;
+    ghCalls: () => string[];
+  } {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+    fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "consumer", version: "0.0.0" }, null, 2) + "\n",
+      "utf-8",
+    );
+    const binDir = path.join(dir, ".test-bin");
+    const logFile = path.join(binDir, "gh-calls.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, "gh"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(logFile)}\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return {
+      dir,
+      env: {
+        ...process.env,
+        NODE_NO_WARNINGS: "1",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      },
+      ghCalls: () => {
+        if (!fs.existsSync(logFile)) return [];
+        const lines = fs.readFileSync(logFile, "utf-8").split("\n");
+        return lines.filter(
+          (line) => line !== "" && line !== "api repos/{owner}/{repo}/branches/main/protection",
+        );
+      },
+    };
+  }
+
+  function runConsumerCli(dir: string, env: NodeJS.ProcessEnv, args: string[]) {
+    return spawnSync(requireTsx(), [bkitCliEntry, ...args], {
+      cwd: dir,
+      encoding: "utf-8",
+      env,
+      timeout: 90_000,
+    });
+  }
+
+  function writeConsumerFile(dir: string, rel: string, content: string): void {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, "utf-8");
+  }
+
+  function countOccurrences(text: string, needle: string): number {
+    return needle === "" ? 0 : text.split(needle).length - 1;
+  }
+
+  function snapshotRepoBytes(dir: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const walk = (sub: string): void => {
+      for (const ent of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
+        if (ent.name === ".git" || ent.name === ".test-bin") continue;
+        const rel = sub === "" ? ent.name : `${sub}/${ent.name}`;
+        // Gitignored cloud setup doc increments `# cache-bust` on every upgrade by design (#2515).
+        if (rel === ".claude/bkit-cloud.md") continue;
+        if (ent.isDirectory()) walk(rel);
+        else if (ent.isFile()) out[rel] = fs.readFileSync(path.join(dir, rel), "utf-8");
+      }
+    };
+    walk("");
+    return out;
+  }
+
+  function runAllFourShapes() {
+    const oldConsumer = makeIsolatedConsumer("bkit-map-old-");
+    const newConsumer = makeIsolatedConsumer("bkit-map-new-");
+    const bothConsumer = makeIsolatedConsumer("bkit-map-both-");
+    const freshConsumer = makeIsolatedConsumer("bkit-map-fresh-");
+    try {
+      writeConsumerFile(
+        oldConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nOld-only responsibility map.\n\n## Identity\n\nAuth boundary.\n",
+      );
+      writeConsumerFile(
+        oldConsumer.dir,
+        "docs/architecture.md",
+        "# Architecture\n\nSee [identity](components.md#identity).\n",
+      );
+      const oldInstall = runConsumerCli(oldConsumer.dir, oldConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const oldUpgrade = runConsumerCli(oldConsumer.dir, oldConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      const customNewMap =
+        "# Areas\n\n## Repository purpose\n\nCustom new-only area map.\n\n## Billing\n\nLedger.\n";
+      writeConsumerFile(newConsumer.dir, "docs/areas.md", customNewMap);
+      const newInstall = runConsumerCli(newConsumer.dir, newConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const newUpgrade = runConsumerCli(newConsumer.dir, newConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      writeConsumerFile(
+        bothConsumer.dir,
+        "docs/areas.md",
+        "# Areas\n\n## Repository purpose\n\nShared purpose.\n\n## Identity\n\nAuth boundary.\n",
+      );
+      writeConsumerFile(
+        bothConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nShared purpose.\n\n## Billing\n\nInvoices boundary.\n",
+      );
+      const bothInstall = runConsumerCli(bothConsumer.dir, bothConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const bothUpgrade = runConsumerCli(bothConsumer.dir, bothConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      const freshInstall = runConsumerCli(freshConsumer.dir, freshConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+
+      return {
+        oldStatus: [oldInstall.status, oldUpgrade.status],
+        oldAreas: fs.existsSync(path.join(oldConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(oldConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        oldLegacyExists: fs.existsSync(path.join(oldConsumer.dir, "docs/components.md")),
+        oldArch: fs.readFileSync(path.join(oldConsumer.dir, "docs/architecture.md"), "utf-8"),
+        oldIndex: fs.readFileSync(path.join(oldConsumer.dir, ".agents/docs.md"), "utf-8"),
+        customNewMap,
+        newStatus: [newInstall.status, newUpgrade.status],
+        newAreas: fs.readFileSync(path.join(newConsumer.dir, "docs/areas.md"), "utf-8"),
+        newIndex: fs.readFileSync(path.join(newConsumer.dir, ".agents/docs.md"), "utf-8"),
+        bothStatus: [bothInstall.status, bothUpgrade.status],
+        bothAreas: fs.readFileSync(path.join(bothConsumer.dir, "docs/areas.md"), "utf-8"),
+        bothLegacyExists: fs.existsSync(path.join(bothConsumer.dir, "docs/components.md")),
+        freshStatus: freshInstall.status,
+        freshAreasExists: fs.existsSync(path.join(freshConsumer.dir, "docs/areas.md")),
+        freshAreas: fs.existsSync(path.join(freshConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(freshConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        freshIndex: fs.readFileSync(path.join(freshConsumer.dir, ".agents/docs.md"), "utf-8"),
+      };
+    } finally {
+      fs.rmSync(oldConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(newConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(bothConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(freshConsumer.dir, { recursive: true, force: true });
+    }
+  }
+
+  it("install and upgrade converge old new both and fresh map shapes", () => {
+    const res = runAllFourShapes();
+    expect(res.oldStatus).toEqual([0, 0]);
+    expect(res.oldLegacyExists).toBe(false);
+    expect(res.oldAreas).toContain("Old-only responsibility map.");
+    expect(res.oldAreas).toContain("Auth boundary.");
+    expect(res.oldArch).toContain("areas.md#identity");
+    expect(res.oldArch).not.toContain("components.md");
+    expect(countOccurrences(res.oldIndex, "| `docs/areas.md` |")).toBe(1);
+    expect(res.oldIndex).not.toContain("docs/components.md");
+
+    expect(res.newStatus).toEqual([0, 0]);
+    expect(res.newAreas).toBe(res.customNewMap);
+    expect(countOccurrences(res.newIndex, "| `docs/areas.md` |")).toBe(1);
+
+    expect(res.bothStatus).toEqual([0, 0]);
+    expect(res.bothLegacyExists).toBe(false);
+    expect(res.bothAreas).toContain("Auth boundary.");
+    expect(res.bothAreas).toContain("Invoices boundary.");
+
+    expect(res.freshStatus).toBe(0);
+    expect(res.freshAreasExists).toBe(true);
+    expect(res.freshAreas).toContain("# Areas");
+    expect(res.freshAreas).toContain("## Repository purpose");
+    expect(countOccurrences(res.freshIndex, "| `docs/areas.md` |")).toBe(1);
+  });
+
+  function runTrackerNoneAndDeclinedScenarios() {
+    const noneConsumer = makeIsolatedConsumer("bkit-map-tracker-none-");
+    const declinedConsumer = makeIsolatedConsumer("bkit-map-declined-");
+    try {
+      writeConsumerFile(
+        noneConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nNo-tracker responsibility map.\n",
+      );
+      const noneInstall = runConsumerCli(noneConsumer.dir, noneConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      const noneUpgrade = runConsumerCli(noneConsumer.dir, noneConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+
+      writeConsumerFile(
+        declinedConsumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nConnected consumer declining tracker adoption.\n",
+      );
+      const declinedInstall = runConsumerCli(declinedConsumer.dir, declinedConsumer.env, [
+        "install",
+        "--claude",
+        "--tracker=github",
+      ]);
+      const declinedUpgrade = runConsumerCli(declinedConsumer.dir, declinedConsumer.env, [
+        "upgrade",
+        "--auto-apply",
+      ]);
+      const rulesText = fs.readFileSync(
+        path.join(declinedConsumer.dir, ".agents/rules.md"),
+        "utf-8",
+      );
+      const rulesTail = rulesText.slice(rulesText.lastIndexOf("<!-- bkit:end -->"));
+
+      return {
+        noneStatus: [noneInstall.status, noneUpgrade.status],
+        noneAreas: fs.existsSync(path.join(noneConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(noneConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        noneOldExists: fs.existsSync(path.join(noneConsumer.dir, "docs/components.md")),
+        noneCalls: noneConsumer.ghCalls(),
+        declinedStatus: [declinedInstall.status, declinedUpgrade.status],
+        declinedAreas: fs.existsSync(path.join(declinedConsumer.dir, "docs/areas.md"))
+          ? fs.readFileSync(path.join(declinedConsumer.dir, "docs/areas.md"), "utf-8")
+          : "",
+        declinedOldExists: fs.existsSync(path.join(declinedConsumer.dir, "docs/components.md")),
+        declinedRulesTail: rulesTail,
+        declinedCalls: declinedConsumer.ghCalls(),
+      };
+    } finally {
+      fs.rmSync(noneConsumer.dir, { recursive: true, force: true });
+      fs.rmSync(declinedConsumer.dir, { recursive: true, force: true });
+    }
+  }
+
+  it("area migration runs with no tracker and with adoption declined", () => {
+    const res = runTrackerNoneAndDeclinedScenarios();
+    expect(res.noneStatus).toEqual([0, 0]);
+    expect(res.noneOldExists).toBe(false);
+    expect(res.noneAreas).toContain("No-tracker responsibility map.");
+    expect(res.noneCalls).toEqual([]);
+
+    expect(res.declinedStatus).toEqual([0, 0]);
+    expect(res.declinedOldExists).toBe(false);
+    expect(res.declinedAreas).toContain("Connected consumer declining tracker adoption.");
+    expect(res.declinedRulesTail).not.toContain("How to organise work in the tracker");
+    expect(res.declinedCalls).toEqual([]);
+  });
+
+  it("customised local guides forms and project rules survive upgrade", () => {
+    const consumer = makeIsolatedConsumer("bkit-custom-survive-");
+    try {
+      const install = runConsumerCli(consumer.dir, consumer.env, [
+        "install",
+        "--claude",
+        "--tracker=github",
+      ]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const rulesPath = path.join(consumer.dir, ".agents/rules.md");
+      const rulesBefore = fs.readFileSync(rulesPath, "utf-8");
+      const endMarker = "<!-- bkit:end -->";
+      const customRulesTail =
+        "\n\n## Project Rules\n\n### Universal Rules\n\n#### Workflows & Process\n\n" +
+        "Before creating, moving, prioritising or closing a tracker issue, apply [#42 — How to organise work in the tracker](https://github.com/acme/consumer/issues/42).\n" +
+        "- Keep custom release sign-off rule.\n";
+      fs.writeFileSync(
+        rulesPath,
+        rulesBefore.slice(0, rulesBefore.lastIndexOf(endMarker) + endMarker.length) +
+          customRulesTail,
+        "utf-8",
+      );
+
+      const customLegacyChangeForm = "# local change form\nname: Custom legacy change\n";
+      const customFeatureForm = "# local feature form\nname: Custom adopted feature\n";
+      writeConsumerFile(
+        consumer.dir,
+        ".github/ISSUE_TEMPLATE/bkit-change.yml",
+        customLegacyChangeForm,
+      );
+      writeConsumerFile(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-feature.yml", customFeatureForm);
+
+      const customAreaMap =
+        "# Areas\n\n## Repository purpose\n\nConsumer-authored area boundaries and evidence.\n";
+      writeConsumerFile(consumer.dir, "docs/areas.md", customAreaMap);
+
+      const docsIndexPath = path.join(consumer.dir, ".agents/docs.md");
+      const docsIndexBefore = fs.readFileSync(docsIndexPath, "utf-8");
+      const docsTableHead =
+        "\n\n## Project Documents\n\n| Doc | Design | Plan | Build | Debug | Ship | Scope |\n" +
+        "| --- | --- | --- | --- | --- | --- | --- |\n" +
+        "| `docs/runbook.md` | ○ | ○ | ○ | ○ | ○ | Local operator runbook. |\n";
+      fs.writeFileSync(
+        docsIndexPath,
+        docsIndexBefore.slice(0, docsIndexBefore.lastIndexOf(endMarker) + endMarker.length) +
+          docsTableHead,
+        "utf-8",
+      );
+      writeConsumerFile(consumer.dir, "docs/runbook.md", "# Runbook\n\nOps steps.\n");
+
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/tracker/bkit-tracker-guide.md",
+        "> [!CAUTION]\n> **Purpose:** Old shipped guide template.\n",
+      );
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/.github/ISSUE_TEMPLATE/bkit-change.yml",
+        "name: Old shipped change starter\n",
+      );
+      writeConsumerFile(
+        consumer.dir,
+        ".bkit/templates/docs/areas.md",
+        "> Starter document.\n\n# Areas\n\nOld starter bytes.\n",
+      );
+
+      const upgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      const out = combinedOutput(upgrade);
+      expect(upgrade.status, out).toBe(0);
+      expect(consumer.ghCalls()).toEqual([]);
+
+      const rulesAfter = fs.readFileSync(rulesPath, "utf-8");
+      expect(rulesAfter.slice(rulesAfter.lastIndexOf(endMarker) + endMarker.length)).toBe(
+        customRulesTail,
+      );
+      expect(
+        fs.readFileSync(path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-change.yml"), "utf-8"),
+      ).toBe(customLegacyChangeForm);
+      expect(
+        fs.readFileSync(
+          path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-feature.yml"),
+          "utf-8",
+        ),
+      ).toBe(customFeatureForm);
+      expect(fs.existsSync(path.join(consumer.dir, ".github/ISSUE_TEMPLATE/bkit-task.yml"))).toBe(
+        false,
+      );
+      expect(fs.readFileSync(path.join(consumer.dir, "docs/areas.md"), "utf-8")).toBe(
+        customAreaMap,
+      );
+
+      const docsIndexAfter = fs.readFileSync(docsIndexPath, "utf-8");
+      expect(docsIndexAfter).toContain("`docs/runbook.md`");
+      expect(countOccurrences(docsIndexAfter, "| `docs/areas.md` |")).toBe(1);
+
+      expect(out).toContain("  changed: .bkit/templates/tracker/bkit-tracker-guide.md");
+      expect(out).toContain("bkit-task.yml");
+      expect(out).toContain("adopted at docs/areas.md, review your copy");
+    } finally {
+      fs.rmSync(consumer.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolved migration repeats with identical repository bytes", () => {
+    const consumer = makeIsolatedConsumer("bkit-repeat-bytes-");
+    try {
+      writeConsumerFile(
+        consumer.dir,
+        "docs/components.md",
+        "# Components\n\nA purpose-based view of what the repository does, its responsibilities and how they work together.\n\n## Repository purpose\n\nIdempotent migration check.\n",
+      );
+      writeConsumerFile(
+        consumer.dir,
+        "docs/architecture.md",
+        "# Architecture\n\nResponsibilities live in [map](components.md).\n",
+      );
+      const install = runConsumerCli(consumer.dir, consumer.env, [
+        "install",
+        "--claude",
+        "--tracker=none",
+      ]);
+      expect(install.status, combinedOutput(install)).toBe(0);
+
+      const firstUpgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      expect(firstUpgrade.status, combinedOutput(firstUpgrade)).toBe(0);
+      expect(fs.existsSync(path.join(consumer.dir, "docs/areas.md"))).toBe(true);
+      expect(fs.existsSync(path.join(consumer.dir, "docs/components.md"))).toBe(false);
+
+      const beforeRepeat = snapshotRepoBytes(consumer.dir);
+      const repeatUpgrade = runConsumerCli(consumer.dir, consumer.env, ["upgrade", "--auto-apply"]);
+      expect(repeatUpgrade.status, combinedOutput(repeatUpgrade)).toBe(0);
+      expect(snapshotRepoBytes(consumer.dir)).toEqual(beforeRepeat);
+    } finally {
+      fs.rmSync(consumer.dir, { recursive: true, force: true });
+    }
   });
 });

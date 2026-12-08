@@ -10,7 +10,7 @@
 // headers, derive the attempt, check what the gate checks, write the row, commit,
 // and print the step's tracker comment.
 
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -27,8 +27,9 @@ import {
 } from "../../ledgers/status.js";
 import { clampLogPath, readRecords } from "../../ledgers/clamp-log.js";
 import { appendFrictionRow, frictionRow, journalEnabled } from "../../ledgers/journal.js";
-import { queryLedger, resolveRepoSlug } from "../../ledgers/telemetry.js";
-import { getPromptsRoot } from "../../shared/package-roots.js";
+import { resolveRepoSlug } from "../../ledgers/telemetry.js";
+import { scriptCommand } from "../../shared/package-manager.js";
+import { getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
 import { readTextFile } from "../../shared/json.js";
 import {
   CommandError,
@@ -48,24 +49,9 @@ import type { AskPoint } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
 import { skipProblem } from "./open-decision.js";
-import {
-  mergeFindings,
-  parseFindings,
-  renderFindingsLog,
-  structuredFindings,
-  type Finding,
-} from "./challenge.js";
+import { findingGoal, mergeFindings, parseFindings, reportSection } from "./challenge.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
-import {
-  auditEntries,
-  auditFindingsLine,
-  auditLedgerRows,
-  auditTotals,
-  buildComment,
-  parseAuditResult,
-  type AuditResult,
-  type HeldRow,
-} from "./issues.js";
+import { buildComment } from "./issues.js";
 import {
   EXIT_FOREIGN_PATH,
   activeRecord,
@@ -98,18 +84,30 @@ import {
   postForVerb,
   type TrackerOutcome,
 } from "./tracker.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
+import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
 import {
-  blockedTests,
   PLAN_TASKS_STEP,
+  isGitObjectSha,
+  managedActiveWorkflowRows,
+  planCaps,
   readTestFirst,
+  resolveGate,
   runPlanPath,
   sameTestName,
   touchedTests,
-  baselineDiff,
+  type TouchedDetail,
+  doneTasks,
 } from "./tests.js";
 import { addTakeoverTasks, type TakeoverEntry } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
+
+/** The recorded file blob an agent can inspect while restoring one locked test. */
+function recordedTestBaseline(test: TouchedDetail): string {
+  const baseline = test.fromChange ? "recorded change" : "recorded red";
+  return !isGitObjectSha(test.text)
+    ? `${codeSpan(test.test)} ${codeSpan(test.name)} has no recorded file blob. Read its TASK ${test.task} red record before restoring it.`
+    : `${codeSpan(test.test)} ${codeSpan(test.name)} ${baseline} is blob ${test.text}. Inspect it with \`git show ${test.text}\`.`;
+}
 
 /**
  * An `agent-rework` friction row for a refused planned-test edit: the step reruns, so
@@ -132,6 +130,55 @@ function recordTestLockFriction(top: string, step: string, named: string): void 
   row["summary"] = "a code step edited a planned test case";
   row["description"] =
     `\`bkit steps finish\` refused ${step} with exit ${EXIT_TESTS_TOUCHED}: ${named} changed after the group's red; the step reruns.`;
+  appendFrictionRow(top, row);
+}
+
+/** The output buffer of the `bkit:generate` call at a code step's finish: 64 MiB. */
+const GENERATE_MAX_BUFFER = 1 << 26;
+
+/**
+ * What went wrong with a `bkit:generate` run, as the text after "pnpm bkit:generate", or null
+ * when it ran: a spawn error (an output past the buffer limit is cut off, even with exit status
+ * 0), a signal, a non-zero exit code, or no exit code at all.
+ */
+export function generateFailure(res: {
+  status: number | null;
+  signal?: NodeJS.Signals | null;
+  error?: Error;
+}): string | null {
+  if (res.error !== undefined) {
+    const code = (res.error as NodeJS.ErrnoException).code;
+    if (code === "ENOBUFS")
+      return `wrote output past the ${GENERATE_MAX_BUFFER / (1 << 20)} MiB buffer limit, which was cut off`;
+    return `failed: ${res.error.message}`;
+  }
+  if (res.signal !== undefined && res.signal !== null) return `was killed by ${res.signal}`;
+  if (res.status === null) return "ended with no exit code";
+  if (res.status !== 0) return `exited ${res.status}`;
+  return null;
+}
+
+/**
+ * An `agent-rework` friction row for a failed `bkit:generate` at a code step's finish: the
+ * step still lands, so `bkit stats` counts it. Best effort.
+ */
+function recordGenerateFriction(top: string, step: string, status: string): void {
+  if (!journalEnabled()) return;
+  const row = frictionRow({
+    workflow: "build",
+    step,
+    noun: "steps",
+    verb: "finish",
+    code: null,
+    bookRoot: top,
+    parentSha: git(top, ["rev-parse", "HEAD"]) ?? undefined,
+  });
+  row["key"] = `steps-finish-generate/${step}`;
+  row["category"] = "agent-rework";
+  row["severity"] = "LOW";
+  row["summary"] = "bkit:generate failed at a code step's finish";
+  row["description"] =
+    `\`bkit steps finish\` ran the repo's \`bkit:generate\` for ${step} and it ${status}; the step landed and the generated output may be stale.`;
   appendFrictionRow(top, row);
 }
 
@@ -163,6 +210,13 @@ export const PLAN_REMEDIATE_STEP = "build-plan-gaps-remediate";
 /** The step whose subagent closes the whole-feature verification gaps, across every group. */
 export const PLAN_REMEDIATE_HOLISTIC_STEP = "build-plan-gaps-remediate-holistic";
 
+/** The build code steps: each edits sources and its commit carries the repo's generated output. */
+const CODE_STEPS: ReadonlySet<string> = new Set([
+  PLAN_TASKS_STEP,
+  PLAN_REMEDIATE_STEP,
+  PLAN_REMEDIATE_HOLISTIC_STEP,
+]);
+
 /** Where `finish` puts the derived attempt in `--artifact` / `--message` / `--clamp-log`. */
 export const ATTEMPT_TOKEN = "<attempt>";
 /** Where `finish` puts the first `DONE` line's description in `--message`. */
@@ -177,15 +231,64 @@ export interface DeclaredField {
   name: string;
   /** `A | B | C` in the template. */
   values?: string[];
-  /** `<integer >= 0>` in the template. */
+  /** `<integer >= 0>` or a `<count of …>` placeholder in the template. */
   integer?: boolean;
+  /** `<count of …>` in the template: the report section the field's value is checked against. */
+  count?: { rule: CountRule; heading: string };
+}
+
+/** What a declared count counts: top-level items, CRITICAL task blocks or Fixable-ended lines. */
+export type CountRule = "items" | "critical-blocks" | "fixable-lines";
+
+const COUNT_DECLARATIONS: Record<string, { rule: CountRule; heading: string }> = {
+  "items under ## CRITICAL": { rule: "items", heading: "## CRITICAL" },
+  "CRITICAL task blocks under ## Findings Log": {
+    rule: "critical-blocks",
+    heading: "## Findings Log",
+  },
+  "Fixable lines under ## Identified Gaps Log": {
+    rule: "fixable-lines",
+    heading: "## Identified Gaps Log",
+  },
+};
+
+/**
+ * One header line of a prompt's output template as a declared field, or undefined when
+ * it is no `Key: …` line. A `<count of …>` placeholder sets the field's count rule and
+ * keeps `integer: true`; any other `<count of …>` is a usage error.
+ */
+export function headerDeclaration(line: string): DeclaredField | undefined {
+  const m = /^([A-Z][A-Za-z ]*):\s*(.*)$/.exec(line);
+  if (!m) return undefined;
+  const raw = m[2]!.replace(/\[.*\]/, "").trim();
+  const name = m[1]!;
+  const counted = /^<count of (.*)>$/.exec(raw);
+  if (counted) {
+    const count = COUNT_DECLARATIONS[counted[1]!];
+    if (!count) throw new CommandError(EXIT.USAGE, `${name}: unknown count declaration "${raw}"`);
+    return { name, integer: true, count };
+  }
+  if (/^<integer/.test(raw)) return { name, integer: true };
+  if (raw.includes("|"))
+    return {
+      name,
+      values: raw
+        .split("|")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    };
+  return { name };
 }
 
 /**
  * The header a prompt's output template declares: its `Verdict: A | B | C` line
  * and every `Key: …` line under it down to `<!-- verdict:end -->`.
  */
-export function promptHeader(agent: string): { verdicts: string[]; fields: DeclaredField[] } {
+export function promptHeader(agent: string): {
+  verdicts: string[];
+  fields: DeclaredField[];
+  sections: { heading: string; allowNone: boolean; placeholder: string }[];
+} {
   const file = path.join(getPromptsRoot(), `${agent}.md`);
   if (!fs.existsSync(file)) throw new CommandError(EXIT.USAGE, `no prompt ${agent} at ${file}`);
   const lines = fs.readFileSync(file, "utf-8").split("\n");
@@ -201,14 +304,19 @@ export function promptHeader(agent: string): { verdicts: string[]; fields: Decla
   const fields: DeclaredField[] = [];
   for (const line of lines.slice(start + 1)) {
     if (line.trim() === VERDICT_END || line.startsWith("```")) break;
-    const m = /^([A-Z][A-Za-z ]*):\s*(.*)$/.exec(line);
-    if (!m) continue;
-    const raw = m[2]!.replace(/\[.*\]/, "").trim();
-    if (/^<integer/.test(raw)) fields.push({ name: m[1]!, integer: true });
-    else if (raw.includes("|")) fields.push({ name: m[1]!, values: values(raw) });
-    else fields.push({ name: m[1]! });
+    const field = headerDeclaration(line);
+    if (field) fields.push(field);
   }
-  return { verdicts, fields };
+  const template = lines.slice(start).join("\n").split("\n```")[0]!;
+  const sections = template
+    .split("\n")
+    .filter((line) => /^## /.test(line))
+    .map((heading) => ({
+      heading,
+      placeholder: reportSection(template, heading).body.trim(),
+      allowNone: /`None`/.test(reportSection(template, heading).body),
+    }));
+  return { verdicts, fields, sections };
 }
 
 /** Allowed verdicts from a prompt's own `Verdict: A | B | C [note]` output line. */
@@ -218,7 +326,12 @@ export type HeaderResult =
   | { ok: true; verdict: string; fields: Record<string, string> }
   | { ok: false; code: number; problem: string };
 
-const PLACEHOLDER = /^(?:\[?PENDING\]?|.*:\s*\[?PENDING\]?\.?)$/;
+/**
+ * A stub placeholder once emphasis, brackets and a final period are stripped: a bare `PENDING`,
+ * or a label of at most four words directly before it, each part optionally in a code span.
+ * A code span that opens mid-sentence is a quote, not a placeholder.
+ */
+const PLACEHOLDER = /^(?:`?[A-Za-z][\w/-]*(?: [\w/-]+){0,3}:`?\s*)?`?PENDING`?$/;
 
 /**
  * Read an artifact's header — every line above `<!-- verdict:end -->` — as
@@ -243,8 +356,6 @@ export function readHeader(
     const m = /^([A-Z][A-Za-z ]*):\s*(.*)$/.exec(line.trim());
     if (m && !(m[1]! in fields)) fields[m[1]!] = m[2]!.trim();
   }
-  const stale = fingerprintProblem(file, lines, end, fields);
-  if (stale !== null) return { ok: false, code: EXIT_INVALID, problem: stale };
   const pending = Object.entries(fields).filter(([, v]) => /\bPENDING\b/.test(v));
   if (pending.length > 0) {
     return {
@@ -293,38 +404,102 @@ export function readHeader(
   return { ok: true, verdict, fields };
 }
 
-/** Header field that fingerprints a generated artifact's header and body. */
-const FINGERPRINT = "Fingerprint";
+/** The content after an ordinary Markdown list marker and optional task checkbox. */
+const listContent = (line: string): string =>
+  line.trim().replace(/^(?:[-+*]|\d+[.)])(?:\s+|$)(?:\[[ xX]\](?:\s+|$))?/, "");
 
-/** sha256 of an artifact's header (without its Fingerprint line) and everything below it. */
-export function artifactFingerprint(lines: readonly string[], end: number): string {
-  const head = lines.slice(0, end).filter((l) => !l.startsWith(`${FINGERPRINT}:`));
-  const body = lines.slice(end + 1);
-  return createHash("sha256")
-    .update(`${head.join("\n")}\n${VERDICT_END}\n${body.join("\n")}`)
-    .digest("hex");
+const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
+
+/**
+ * Read section evidence outside comments, leaving quoted inline examples intact. Fenced
+ * lines read as blank, or as written when `keepFenced`; the line count never changes.
+ */
+function reviewSectionText(
+  report: string,
+  keepFenced = false,
+): { text: string; openComment: boolean } {
+  let fence: string | null = null;
+  let openComment = false;
+  const lines = report.split(/\r?\n/).map((line) => {
+    if (openComment) {
+      const end = line.indexOf("-->");
+      if (end < 0) return "";
+      openComment = false;
+      line = line.slice(end + 3);
+    } else {
+      const previous = fence;
+      fence = nextFence(line, fence);
+      if (previous !== null || fence !== null) return keepFenced ? line : "";
+    }
+    return line.replace(REVIEW_SPAN_OR_COMMENT, (token) => {
+      if (!token.startsWith("<!--")) return token;
+      openComment = token.indexOf("-->", 4) < 0;
+      return "";
+    });
+  });
+  return { text: lines.join("\n"), openComment };
 }
 
-/** Why a generated artifact no longer matches what the engine rendered, or null (hand-written ones carry no fingerprint). */
-function fingerprintProblem(
-  file: string,
-  lines: readonly string[],
-  end: number,
-  fields: Record<string, string>,
-): string | null {
-  const given = fields[FINGERPRINT];
-  if (given === undefined) return null;
-  return artifactFingerprint(lines, end) === given
-    ? null
-    : `${file}: stale; its header or body changed after the engine rendered it (Fingerprint mismatch) — regenerate it from the result file`;
+/** A line's text without emphasis, brackets and a final period; code-span backticks stay. */
+const plainText = (text: string): string =>
+  text
+    .replace(/[*_[\]]/g, "")
+    .trim()
+    .replace(/\.$/, "")
+    .trim();
+
+/** A line, after its list marker, that is a placeholder in whole or in one table cell. */
+const isPlaceholder = (line: string): boolean => {
+  const content = listContent(line);
+  const cells = content.startsWith("|") ? content.split("|") : [content];
+  return cells.some((cell) => PLACEHOLDER.test(plainText(cell)));
+};
+
+function pendingLineNumbers(text: string): number[] {
+  return text.split("\n").flatMap((line, i) => (isPlaceholder(line) ? [i + 1] : []));
 }
 
-/** Lines left as a stub placeholder: a bare `PENDING`, or a field whose whole value is `PENDING`. */
+/** Lines left as a stub placeholder, read outside comments and code fences. */
 export function placeholderLines(file: string): number[] {
-  return fs
-    .readFileSync(file, "utf-8")
-    .split("\n")
-    .flatMap((l, i) => (PLACEHOLDER.test(l.trim()) ? [i + 1] : []));
+  return pendingLineNumbers(reviewSectionText(fs.readFileSync(file, "utf-8")).text);
+}
+
+const FENCE_LINE = /^\s*(?:`{3,}|~{3,})/;
+
+/**
+ * Why a report's body is unfinished: an HTML comment left open, a placeholder left, or a
+ * section its prompt declares missing, left at the template text or without evidence (`None`
+ * counts only where the prompt allows it). A fenced block counts as evidence when `fencedEvidence`.
+ * Undefined when the body is complete.
+ */
+function unfinishedBody(
+  report: string,
+  sections: { heading: string; allowNone: boolean; placeholder: string }[],
+  fencedEvidence: boolean,
+): string | undefined {
+  const { text, openComment } = reviewSectionText(report);
+  if (openComment) return "unfinished HTML comment at end of report";
+  const pending = pendingLineNumbers(text);
+  if (pending.length) return `PENDING left on line(s) ${pending.join(", ")}`;
+  const evidenceText = fencedEvidence ? reviewSectionText(report, true).text : text;
+  const present = sections.filter(({ heading }) => reportSection(evidenceText, heading).line > 0);
+  const missing = sections.filter((s) => !present.includes(s)).map((s) => s.heading);
+  const incomplete = present.filter(({ heading, allowNone, placeholder }) => {
+    const body = reportSection(evidenceText, heading).body;
+    const evidence = body
+      .split("\n")
+      .filter((line) => !FENCE_LINE.test(line))
+      .map(listContent);
+    return (
+      body.trim() === placeholder ||
+      !evidence.some((line) => line !== "" && (allowNone || !/^None\.?$/.test(line)))
+    );
+  });
+  const problems = [
+    missing.length ? `missing section(s) ${missing.join(", ")}` : "",
+    incomplete.length ? `incomplete section(s) ${incomplete.map((s) => s.heading).join(", ")}` : "",
+  ].filter(Boolean);
+  return problems.length ? problems.join("; ") : undefined;
 }
 
 const ALLOWED_FLAGS: FlagSpec[] = [
@@ -373,6 +548,38 @@ function artifactProblem(cwd: string, rel: string): string | undefined {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return `${rel} does not exist`;
   if (fs.statSync(abs).size === 0) return `${rel} is empty`;
   return undefined;
+}
+
+const REVIEW_AGENTS = new Set([
+  "bkit-plan-review-1",
+  "bkit-plan-review-2",
+  "bkit-plan-scope-check",
+  "bkit-design-review-1",
+  "bkit-design-review-2",
+  "bkit-build-challenge-1",
+  "bkit-build-challenge-2",
+]);
+
+/** A repair may create a missing report, but never follow a redirected path. */
+function repairableReport(cwd: string, artifact: string): boolean {
+  if (isUrl(artifact)) return false;
+  const relative = path.relative(cwd, path.resolve(cwd, artifact));
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+  let current = cwd;
+  const parts = relative.split(path.sep);
+  for (const [i, part] of parts.entries()) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+      throw error;
+    }
+    if (stat.isSymbolicLink() || (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()))
+      return false;
+  }
+  return true;
 }
 
 /** `failures` agrees with `verdict`: PASS => 0, FAIL => > 0, CONCERNS => >= 0. */
@@ -649,13 +856,8 @@ function restoreIndex(snap: IndexSnapshot): string | null {
   return null;
 }
 
-/** The `--field` extras; `changedTests` is written by the planned-test lock alone. */
+/** The `--field` extras. */
 function fieldExtras(specs: string[]): Record<string, unknown> {
-  if (specs.some((x) => x.startsWith("changedTests=")))
-    throw new CommandError(
-      EXIT.USAGE,
-      "--field cannot set changedTests; only the planned-test lock in `steps finish` writes it",
-    );
   return Object.fromEntries(specs.map(extraField));
 }
 
@@ -695,6 +897,7 @@ export function writeStepRow(
     ...(r.failures === undefined ? {} : { failures: r.failures }),
     ...(r.strategy === undefined ? {} : { strategy: r.strategy as Step["strategy"] }),
     ...(r.extras ?? {}),
+    ...(r.commit === "none" ? { uncommitted: true } : {}),
   };
   const progressLine = stepProgress(cwd, r);
   // An in-place run on a shared branch commits its own paths only; a refusal
@@ -806,6 +1009,8 @@ interface GateOptions {
   group?: number;
   attempt?: number;
   artifacts: string[];
+  /** Copied external text, checked for presence independently of authored reports. */
+  derivedArtifacts?: string[];
   verdictRequired: boolean;
   allowed: string[];
   fid?: string;
@@ -860,11 +1065,11 @@ function gateChecks(cwd: string, o: GateOptions): Check[] {
     throw new CommandError(EXIT.USAGE, "--issue needs --fid");
   }
 
-  for (const a of o.artifacts) {
+  for (const [i, a] of [...o.artifacts, ...(o.derivedArtifacts ?? [])].entries()) {
     if (isUrl(a)) continue;
     const problem = artifactProblem(cwd, a);
     add(`artifact ${a}`, problem, "present and non-empty");
-    if (problem) continue;
+    if (problem || i >= o.artifacts.length) continue;
     const left = placeholderLines(path.resolve(cwd, a));
     add(
       `placeholders ${a}`,
@@ -902,7 +1107,7 @@ function gateChecks(cwd: string, o: GateOptions): Check[] {
     if (!/^[0-9a-f]{40}$/.test(row.parentSha ?? ""))
       rowProblems.push(`parentSha "${row.parentSha ?? ""}" is not a sha`);
     const recorded = new Set((row.artifacts ?? []).map((a) => path.normalize(a)));
-    for (const a of o.artifacts)
+    for (const a of [...o.artifacts, ...(o.derivedArtifacts ?? [])])
       if (!recorded.has(path.normalize(a))) rowProblems.push(`row does not list ${a}`);
     const mismatch = failuresProblem(row.verdict, row.failures);
     if (mismatch) rowProblems.push(mismatch);
@@ -1064,29 +1269,103 @@ export function changedKeys(a: unknown, b: unknown, at = ""): string[] {
   return JSON.stringify(a) === JSON.stringify(b) ? [] : [at === "" ? "bkit.workflows" : at];
 }
 
-/**
- * The `bkit.workflows` keys the working tree's package.json changes from HEAD's (`git add -A`
- * commits the working tree). Empty when either side cannot be read as JSON.
- */
 /** True when the active shared-checkout record for `fid` holds `rel` as dirty before the run. */
 function recordedPath(cwd: string, fid: string | undefined, rel: string): boolean {
   const rec = fid === undefined ? null : activeRecord(cwd, fid);
   return rec !== null && rec.paths.some((p) => p.path === rel);
 }
 
-function workflowsChange(cwd: string): string[] {
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
+/** HEAD's or the working tree's package.json parsed; `null` when it cannot be read as JSON. */
+function readPackage(top: string, side: "head" | "work"): unknown {
   const file = path.join(top, "package.json");
-  const head = runGit(top, ["cat-file", "-e", "HEAD:package.json"]).ok
-    ? parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout)
-    : { ok: true as const, value: {} };
-  const work = fs.existsSync(file)
-    ? parseJson(fs.readFileSync(file, "utf-8"))
-    : { ok: true as const, value: {} };
-  if (!head.ok || !work.ok) return [];
-  const workflows = (pkg: unknown) =>
-    (isRecord(pkg) && isRecord(pkg.bkit) ? pkg.bkit.workflows : undefined) ?? {};
-  return changedKeys(workflows(head.value), workflows(work.value));
+  const parsed =
+    side === "head"
+      ? runGit(top, ["cat-file", "-e", "HEAD:package.json"]).ok
+        ? parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout)
+        : { ok: true as const, value: {} }
+      : fs.existsSync(file)
+        ? parseJson(fs.readFileSync(file, "utf-8"))
+        : { ok: true as const, value: {} };
+  return parsed.ok ? parsed.value : null;
+}
+
+/** The raw `bkit.workflows` of a side's package.json: `undefined` when absent. */
+function rawWorkflows(top: string, side: "head" | "work"): unknown {
+  const pkg = readPackage(top, side);
+  return isRecord(pkg) && isRecord(pkg.bkit) ? pkg.bkit.workflows : undefined;
+}
+
+/** The `bkit.workflows` object of HEAD's or the working tree's package.json; `{}` when unreadable. */
+function readWorkflows(top: string, side: "head" | "work"): unknown {
+  return rawWorkflows(top, side) ?? {};
+}
+
+/**
+ * Write `workflows` into the working package.json's `bkit.workflows` and leave the rest of the
+ * file as parsed (`undefined` removes the key). `skipped` when the file cannot be read as an
+ * object; `failed` carries the write error.
+ */
+type WriteResult = { kind: "written" } | { kind: "skipped" } | { kind: "failed"; error: string };
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function writeWorkflows(top: string, workflows: unknown): WriteResult {
+  const file = path.join(top, "package.json");
+  const pkg = readPackage(top, "work");
+  if (!isRecord(pkg) || !fs.existsSync(file)) return { kind: "skipped" };
+  const bkit = isRecord(pkg.bkit) ? { ...pkg.bkit } : {};
+  if (workflows === undefined) delete bkit.workflows;
+  else bkit.workflows = workflows;
+  if (Object.keys(bkit).length > 0 || isRecord(pkg.bkit)) pkg.bkit = bkit;
+  try {
+    fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+    return { kind: "written" };
+  } catch (err) {
+    return { kind: "failed", error: errorText(err) };
+  }
+}
+
+/**
+ * Write the set-aside `bkit.workflows` reading back; when the structured write fails (the file is
+ * unreadable after generate) the step's original package.json bytes go back instead. The outcome
+ * names which write landed, or the error when neither did.
+ */
+type RestoreOutcome =
+  | { kind: "structured" }
+  | { kind: "bytes"; structuredError?: string }
+  | { kind: "none"; error: string };
+
+function restoreKept(top: string, kept: { value: unknown; bytes: string }): RestoreOutcome {
+  let structuredError: string | undefined;
+  try {
+    const wrote = writeWorkflows(top, kept.value);
+    if (wrote.kind === "written") return { kind: "structured" };
+    if (wrote.kind === "failed") structuredError = wrote.error;
+  } catch (err) {
+    // an unreadable package.json (a directory, say): the byte write below decides
+    structuredError = errorText(err);
+  }
+  try {
+    fs.writeFileSync(path.join(top, "package.json"), kept.bytes);
+  } catch (err) {
+    const error = errorText(err);
+    return {
+      kind: "none",
+      error:
+        structuredError === undefined ? error : `${error}; structured write: ${structuredError}`,
+    };
+  }
+  return structuredError === undefined ? { kind: "bytes" } : { kind: "bytes", structuredError };
+}
+
+/** True when the dotted key path exists in `obj`. */
+function hasKeyPath(obj: unknown, dotted: string): boolean {
+  let at: unknown = obj;
+  for (const k of dotted.split(".")) {
+    if (!isRecord(at) || !(k in at)) return false;
+    at = at[k];
+  }
+  return true;
 }
 
 /** `soakAttempt` → `Soak Attempt`, for a comment header. */
@@ -1109,10 +1388,127 @@ function continueCheck(cwd: string, decisionFile: string | undefined): Check {
     return { check, ok: false, detail: "no decision file: pass it as the first --artifact" };
   const read = readTextFile(path.resolve(cwd, decisionFile));
   if (!read.ok) return { check, ok: false, detail: `${decisionFile} is missing or unreadable` };
-  const problem = skipProblem(read.text);
+  const problem = skipProblem((rel) => {
+    const text = readTextFile(path.resolve(cwd, rel));
+    return text.ok ? text.text : null;
+  }, decisionFile);
   return problem === null
     ? { check, ok: true, detail: `${decisionFile} passes decisions skip` }
     : { check, ok: false, detail: `${decisionFile}: ${problem}` };
+}
+
+/** One line of a report, numbered from 1 in the file. */
+interface ReportLine {
+  line: number;
+  text: string;
+}
+
+/** The non-blank lines of a report section, read outside comments and code fences. */
+function sectionLines(report: string, heading: string): ReportLine[] {
+  const section = reportSection(reviewSectionText(report).text, heading);
+  return section.body
+    .split("\n")
+    .map((text, i) => ({ line: section.line + i, text }))
+    .filter((l) => l.text.trim() !== "");
+}
+
+/** A list item: a `-`, `*` or `+` marker, or a number with `.` or `)`. */
+const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s/;
+/** `None` alone, or as the only text of a list item. */
+const NONE_LINE = /^(?:(?:[-*+]|\d+[.)])\s+)?None\.?\s*$/;
+/** A gap line's ending once emphasis and code-span backticks are dropped. */
+const FIXABLE_END = /Fixable:\s*(true|false)\.?$/;
+/** A line naming the `Fixable` field, emphasis or a code span allowed before its colon. */
+const FIXABLE_FIELD = /\bFixable[*`]*:/;
+
+/** The top-level items under `heading`, or the first top-level line that is neither an item nor `None`. */
+function countedItems(report: string, heading: string): { items: number; odd?: ReportLine } {
+  const lines = sectionLines(report, heading).filter(
+    (l) => !/^\s/.test(l.text) && !NONE_LINE.test(l.text),
+  );
+  return { items: lines.length, odd: lines.find((l) => !LIST_ITEM.test(l.text)) };
+}
+
+/** The gap-count line the prompt allows first: a number then `gap(s)`, or `Gap(s):` / `Gap count:` then a number. */
+const GAP_COUNT_LINE = /^(?:\d+ (?:[\w-]+ ){0,3}gaps?\b|gaps?(?: count)?:\s*\d)/i;
+
+/**
+ * The gap lines under a verify report's gaps log, each as its `Fixable` value, or the first
+ * line naming `Fixable` whose value cannot be read. A first line shaped as the gap-count line
+ * is never counted, however it ends.
+ */
+function fixableLines(report: string, heading: string): { values: boolean[]; odd?: ReportLine } {
+  const values: boolean[] = [];
+  for (const [i, l] of sectionLines(report, heading).entries()) {
+    const text = l.text.replace(/[*`]/g, "").trim();
+    if (i === 0 && GAP_COUNT_LINE.test(text)) continue;
+    const m = FIXABLE_END.exec(text);
+    if (m) values.push(m[1] === "true");
+    else if (FIXABLE_FIELD.test(l.text)) return { values, odd: l };
+  }
+  return { values };
+}
+
+/**
+ * What a report's body says against its header: each declared count equals the lines it
+ * counts, verify's `Fixable` agrees with its gap lines, and a challenge verdict fits its
+ * task blocks. Returns the problem for the writer, or undefined.
+ */
+function bodyProblem(
+  ctx: RunContext,
+  agent: string,
+  artifact: string,
+  declared: DeclaredField[],
+  header: Record<string, string>,
+  verdict: string,
+): string | undefined {
+  const text = fs.readFileSync(path.resolve(ctx.cwd, artifact), "utf-8");
+  const at = `${agent} ${artifact}`;
+  for (const d of declared) {
+    if (!d.count) continue;
+    const value = Number(header[d.name]);
+    let counted: number;
+    if (d.count.rule === "items") {
+      const { items, odd } = countedItems(text, d.count.heading);
+      if (odd)
+        return `${at}: line ${odd.line} under ${d.count.heading} is not a top-level list item or None, so ${d.name} cannot be counted: "${odd.text.trim()}"`;
+      counted = items;
+    } else if (d.count.rule === "fixable-lines") {
+      const { values: lines, odd } = fixableLines(text, d.count.heading);
+      if (odd)
+        return `${at}: line ${odd.line} under ${d.count.heading} names Fixable but does not end "Fixable: true" or "Fixable: false", so ${d.name} cannot be counted: "${odd.text.trim()}"`;
+      counted = lines.length;
+      if (header.Fixable !== undefined && (header.Fixable === "true") !== lines.includes(true))
+        return `${at}: Fixable is ${header.Fixable} but ${lines.includes(true) ? "a" : "no"} gap line under ${d.count.heading} ends Fixable: true`;
+    } else {
+      let findings;
+      try {
+        findings = parseFindings(text, artifact, ctx.cwd);
+      } catch (error) {
+        return `${at}: incomplete task block under ${d.count.heading}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      counted = findings.filter((f) => f.severity === "CRITICAL").length;
+      if (verdict === "PASS" && findings.length > 0)
+        return `${at}: PASS needs no findings, got ${findings.length} task block(s)`;
+      if (verdict === "CONCERNS" && counted > 0)
+        return `${at}: CONCERNS allows HIGH or lower, got ${counted} CRITICAL task block(s)`;
+    }
+    if (counted !== value)
+      return `${at}: ${d.name} is ${value} but ${d.count.heading} counted ${counted}${d.count.rule === "items" ? ' (the rule: top-level "-", "*", "+" or numbered items outside code fences and comments, not "None")' : ""}`;
+  }
+  return undefined;
+}
+
+function requirePlanFile(opts: { planArg: string; planPath: string }): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(opts.planPath);
+  } catch {
+    throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) does not exist`);
+  }
+  if (!stat.isFile()) {
+    throw new CommandError(EXIT.USAGE, `--plan (${opts.planArg}) must be a file`);
+  }
 }
 
 async function finish(ctx: RunContext): Promise<number> {
@@ -1146,15 +1542,53 @@ async function finish(ctx: RunContext): Promise<number> {
   }
   const scope = str(f.scope);
   if (scope !== undefined) extras.scope = scope;
+  const requiredDerived = list(f.requiredDerivedArtifact).map((a) => fill(a, attempt));
+  if (requiredDerived.some(isUrl))
+    throw new CommandError(EXIT.USAGE, "--required-derived-artifact needs a local file");
+  const derivedPaths = [
+    ...new Set(
+      [...list(f.requiredDerivedArtifact), ...list(f.derivedArtifact)].map((a) => fill(a, attempt)),
+    ),
+  ];
+  const authoredPaths = [...list(f.artifact), ...list(f.optionalArtifact)].map((a) =>
+    fill(a, attempt),
+  );
+  const fileIdentity = (a: string): string => {
+    const absolute = path.resolve(ctx.cwd, a);
+    if (!fs.existsSync(absolute)) return absolute;
+    const stat = fs.statSync(absolute);
+    return `${stat.dev}:${stat.ino}`;
+  };
+  if (derivedPaths.length > 0) {
+    const authoredIdentities = new Set(authoredPaths.filter((a) => !isUrl(a)).map(fileIdentity));
+    for (const a of derivedPaths) {
+      if (!isUrl(a) && authoredIdentities.has(fileIdentity(a)))
+        throw new CommandError(EXIT.USAGE, `${a} has both authored and derived artifact roles`);
+    }
+  }
+  const derivedArtifacts = derivedPaths.filter((a) => fs.existsSync(path.resolve(ctx.cwd, a)));
   const artifacts = [
     ...list(f.artifact).map((a) => fill(a, attempt)),
     ...list(f.optionalArtifact)
       .map((a) => fill(a, attempt))
       .filter((a) => fs.existsSync(path.resolve(ctx.cwd, a))),
   ];
+  const allArtifacts = [...artifacts, ...derivedArtifacts];
 
   // Artifacts first: every one present, non-empty, inside the working directory.
-  const bad = artifacts.map((a) => artifactProblem(ctx.cwd, a)).filter(Boolean);
+  const reportRepairs = artifacts.map(
+    (artifact, i) => REVIEW_AGENTS.has(agents[i] ?? "") && repairableReport(ctx.cwd, artifact),
+  );
+  const bad = artifacts.flatMap((artifact, i) => {
+    const problem = artifactProblem(ctx.cwd, artifact);
+    if (REVIEW_AGENTS.has(agents[i] ?? "") && !reportRepairs[i])
+      return [problem ?? `${artifact} is not a regular report path`];
+    return problem && !reportRepairs[i] ? [problem] : [];
+  });
+  for (const artifact of new Set([...derivedArtifacts, ...requiredDerived])) {
+    const problem = artifactProblem(ctx.cwd, artifact);
+    if (problem) bad.push(problem);
+  }
   if (bad.length > 0) {
     ctx.log(bad.join("; "));
     return EXIT_ARTIFACT;
@@ -1175,6 +1609,12 @@ async function finish(ctx: RunContext): Promise<number> {
     for (const [i, agent] of agents.entries()) {
       const header = promptHeader(agent);
       if (i === 0) allowed = header.verdicts;
+      const missing = artifactProblem(ctx.cwd, artifacts[i]!);
+      if (missing) {
+        ctx.log(missing);
+        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: missing });
+        return EXIT_INVALID;
+      }
       const read = readHeader(
         path.resolve(ctx.cwd, artifacts[i]!),
         header.verdicts,
@@ -1185,6 +1625,34 @@ async function finish(ctx: RunContext): Promise<number> {
         ctx.log(read.problem);
         ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: read.problem });
         return read.code;
+      }
+      // A review section is evidence only outside code fences; other reports may answer in one.
+      const reason =
+        header.sections.length > 0
+          ? unfinishedBody(
+              fs.readFileSync(path.resolve(ctx.cwd, artifacts[i]!), "utf-8"),
+              header.sections,
+              !REVIEW_AGENTS.has(agent),
+            )
+          : undefined;
+      if (reason !== undefined) {
+        const problem = `${artifacts[i]}: ${reason}`;
+        ctx.log(problem);
+        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem });
+        return EXIT_INVALID;
+      }
+      const wrong = bodyProblem(
+        ctx,
+        agent,
+        artifacts[i]!,
+        header.fields,
+        read.fields,
+        read.verdict,
+      );
+      if (wrong !== undefined) {
+        ctx.log(wrong);
+        ctx.emit({ reask: { agent, artifact: artifacts[i] }, problem: wrong });
+        return EXIT_INVALID;
       }
       verdicts.push(read.verdict);
       for (const [k, v] of Object.entries(read.fields)) {
@@ -1221,7 +1689,12 @@ async function finish(ctx: RunContext): Promise<number> {
             parseFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd),
           ),
         new Set(),
-      ).findings.map(({ severity, location, title }) => ({ severity, location, title }));
+      ).findings.map((f) => ({
+        severity: f.severity,
+        location: f.location,
+        title: f.title,
+        goal: findingGoal(f),
+      }));
     } catch (error) {
       extras.challengeFindings = null;
       ctx.log(
@@ -1231,6 +1704,8 @@ async function finish(ctx: RunContext): Promise<number> {
   }
   if (workflow === "debug" && step === "debug-failure-reproduce" && fields.Reproduced !== undefined)
     extras.reproduced = fields.Reproduced;
+  if (workflow === "build" && step === "build-plan-verify" && fields.Loosened !== undefined)
+    extras.loosened = fields.Loosened;
 
   const clampLog = str(f.clampLog);
   if (clampLog !== undefined) {
@@ -1242,12 +1717,14 @@ async function finish(ctx: RunContext): Promise<number> {
     );
   }
 
-  if (workflow === "debug" && step === "debug-run-tests") {
+  if (clampLog !== undefined || (workflow === "debug" && step === "debug-run-tests")) {
     const active = readRuns(file).at(-1);
     const rows = readStatusRows(file);
+    const evidenceStep =
+      workflow === "build" && clampLog !== undefined ? fill(clampLog, attempt).split(":")[0] : step;
     const start =
       rows
-        .map((r, i) => (r.type === "workflow-started" && r.workflow === "debug" ? i : -1))
+        .map((r, i) => (r.type === "workflow-started" && r.workflow === workflow ? i : -1))
         .filter((i) => i >= 0)
         .at(-1) ?? -1;
     const round = rows
@@ -1257,47 +1734,41 @@ async function finish(ctx: RunContext): Promise<number> {
         (r) =>
           r.type === "test-run" &&
           r.workflow === workflow &&
-          r.step === step &&
+          r.step === evidenceStep &&
           r.attempt === attempt,
       );
-    if (extras.source === "ci" || round?.source === "ci") {
-      const matching =
-        active?.workflow === "debug" &&
-        active.status === "IN_PROGRESS" &&
-        round &&
-        ciRoundMatches(round, active.ciSelection, active.ciGeneration) &&
-        extras.source === "ci" &&
-        extras.ciGeneration === active.ciGeneration &&
-        verdict === "FAIL" &&
-        (typeof round.failures === "number"
-          ? failures === round.failures
-          : failures === undefined) &&
-        extras.scope === round.scope &&
-        artifacts.includes(String(round.artifact));
-      if (!matching)
-        throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
-      const text = fs.readFileSync(path.resolve(ctx.cwd, String(round.artifact)), "utf-8");
-      const required = [
-        "Verdict: FAIL",
-        "Source: ci",
-        `Scope: ${round.scope}`,
-        `Repository: ${round.repo}`,
-        `Workflow: ${round.workflowPath} (${round.workflowId})`,
-        `Run: ${round.ciRun}`,
-        `Run attempt: ${round.runAttempt}`,
-        `CI generation: ${round.ciGeneration}`,
-        `Commit: ${round.headSha}`,
-        `URL: ${round.ciUrl}`,
-        "The local gate was not run.",
-      ];
-      if (!required.every((line) => text.split(/\r?\n/).includes(line)))
-        throw new CommandError(EXIT.USAGE, "CI evidence artifact identity mismatch");
-      delete extras.clamped;
-    } else if (
-      (clampLog !== undefined || round !== undefined) &&
-      (!Array.isArray(extras.clamped) || extras.clamped.length === 0)
-    ) {
-      throw new CommandError(EXIT.USAGE, "local test completion needs clamp evidence");
+    if (round?.source === "local" && typeof round.artifact === "string") {
+      const problem = artifactProblem(ctx.cwd, round.artifact);
+      if (problem !== undefined || !allArtifacts.includes(round.artifact))
+        throw new CommandError(
+          EXIT.USAGE,
+          problem ?? "local test completion needs its recorded artifact",
+        );
+    }
+    if (workflow === "debug" && step === "debug-run-tests") {
+      if (extras.source === "ci" || round?.source === "ci") {
+        const matching =
+          active?.workflow === "debug" &&
+          active.status === "IN_PROGRESS" &&
+          round &&
+          ciRoundMatches(round, active.ciSelection, active.ciGeneration) &&
+          extras.source === "ci" &&
+          extras.ciGeneration === active.ciGeneration &&
+          verdict === "FAIL" &&
+          (typeof round.failures === "number"
+            ? failures === round.failures
+            : failures === undefined) &&
+          extras.scope === round.scope &&
+          artifacts.includes(String(round.artifact));
+        if (!matching)
+          throw new CommandError(EXIT.USAGE, "CI evidence does not match the active selection");
+        delete extras.clamped;
+      } else if (
+        (clampLog !== undefined || round !== undefined) &&
+        (!Array.isArray(extras.clamped) || extras.clamped.length === 0)
+      ) {
+        throw new CommandError(EXIT.USAGE, "local test completion needs clamp evidence");
+      }
     }
   }
 
@@ -1306,6 +1777,7 @@ async function finish(ctx: RunContext): Promise<number> {
     workflow,
     step,
     artifacts,
+    derivedArtifacts,
     verdictRequired: false,
     allowed,
     placeholders: [],
@@ -1332,215 +1804,144 @@ async function finish(ctx: RunContext): Promise<number> {
   // A code step never edits a planned test case: each one's own lines must still be the
   // lines the group's tests step recorded at its red. Every other edit to the file is
   // ordinary code-step work the verifier reads in the diff. The holistic fix spans every group.
-  if (
-    workflow === "build" &&
-    (step === PLAN_TASKS_STEP ||
-      step === PLAN_REMEDIATE_STEP ||
-      step === PLAN_REMEDIATE_HOLISTIC_STEP)
-  ) {
-    const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-    const planArg = str(f.plan);
-    const planFile =
-      planArg === undefined
-        ? runPlanPath(path.resolve(ctx.cwd, file))
-        : path.resolve(ctx.cwd, planArg);
-    const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
-    const changed = touchedTests(top, file, workflow, plan);
-    // A BLOCKED line of the step's log naming a changed test lets it through (recorded on the
-    // row), unless an earlier record of that test already carries the line's reason.
-    const logRead = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
-    const blocked = logRead?.ok ? blockedTests(logRead.text) : [];
-    const changedTests: Array<Record<string, unknown>> = [];
-    const tests: Array<{ test: string; name: string }> = [];
-    /** Why each refused test is refused, in step with `tests`. */
-    const why: Array<{ fromChange: boolean; removed: boolean; reused: string | null }> = [];
-    /**
-     * Refused tests a later task contradicts: a BLOCKED line names the test, the change removes
-     * lines, and the owning task's box is ticked. One entry per test, from its latest owner
-     * (a chain of takeovers gives every owner the same baseline).
-     */
-    const latestOwner = new Map<string, TakeoverEntry>();
-    const ticked = new Set(
-      parsePlanBlocks(plan ?? "")
-        .tasks.filter((t) => t.done)
-        .map((t) => t.task),
+  // A code step's commit carries the repo's generated output: run the declared `bkit:generate`
+  // first, so the lock, the workflows check and the commit all judge the committed tree.
+  let generate: "ran" | "undeclared" | "failed" | null = null;
+  let workflowsBefore: unknown;
+  /** Keys of a `bkit.workflows` difference that `bkit:generate` cannot account for (bkit's own repo only). */
+  let ownWorkflowKeys: string[] = [];
+  let addedWorkflowKeys: string[] = [];
+  /** The kept reading could not be written back: the step's own bytes are restored and finish refuses. */
+  const refuseWriteBack = (outcome: RestoreOutcome): number => {
+    const state =
+      outcome.kind === "none"
+        ? `the step's package.json was not restored (${outcome.error})`
+        : `its original package.json is restored${
+            outcome.kind === "bytes" && outcome.structuredError !== undefined
+              ? ` (the structured write failed: ${outcome.structuredError})`
+              : ""
+          }`;
+    ctx.log(
+      `the step's own bkit.workflows reading could not be written back after bkit:generate; ${state}: fix package.json, then finish again (nothing written)`,
     );
-    for (const c of changed) {
-      const last = c.name.split(">").pop()!.trim();
-      const naming = blocked.filter(
-        (b) => b.test === c.test && (b.name === c.name || b.name === last),
-      );
-      const line = naming.find((b) => !c.reasons.includes(b.reason));
-      const diff = line === undefined ? null : baselineDiff(top, c.text, c.test, c.name);
-      // A test gone from the file (or renamed) against a recorded baseline removes its lines.
-      const removes = diff === null ? c.text !== null : !diff.additive;
-      if (line === undefined || removes) {
-        if (!tests.some((t) => t.test === c.test && t.name === c.name)) {
-          tests.push({ test: c.test, name: c.name });
-          why.push({
-            fromChange: c.fromChange,
-            removed: line !== undefined,
-            reused: line === undefined ? (naming[0]?.reason ?? null) : null,
-          });
+    ctx.emit({ pass: false, changed: [] });
+    return EXIT_WORKFLOWS_CHANGED;
+  };
+  if (workflow === "build" && CODE_STEPS.has(step) && commit === "auto") {
+    const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+    if (resolveGate(top, ["bkit:generate"]) === null) generate = "undeclared";
+    else {
+      const argv = scriptCommand("bkit:generate");
+      workflowsBefore = readWorkflows(top, "work");
+      // In bkit's own repo a generated `bkit.workflows` change is what `bkit:generate` makes of
+      // HEAD's values: a working difference is set aside, generate runs from HEAD's values, and
+      // the working reading comes back unless generate produced exactly it.
+      let kept: { value: unknown; bytes: string } | undefined;
+      if (
+        isBkitOwnRepo(top) &&
+        !recordedPath(ctx.cwd, fidOfStatusFile(file), "package.json") &&
+        changedKeys(readWorkflows(top, "head"), workflowsBefore).length > 0
+      ) {
+        const keptValue = rawWorkflows(top, "work");
+        const keptBytes = fs.readFileSync(path.join(top, "package.json"), "utf-8");
+        const set = writeWorkflows(top, rawWorkflows(top, "head"));
+        if (set.kind === "written") {
+          kept = { value: keptValue, bytes: keptBytes };
+          workflowsBefore = readWorkflows(top, "head");
+        } else if (set.kind === "failed") {
+          ctx.log(`could not set aside the step's bkit.workflows reading: ${set.error}`);
         }
-        const key = `${c.test}\0${c.name}`;
-        if (line !== undefined && ticked.has(c.task) && c.task > (latestOwner.get(key)?.from ?? 0))
-          latestOwner.set(key, {
-            test: c.test,
-            name: c.name,
-            from: c.task,
-            task: line.task,
-            reason: line.reason,
-          });
-      } else {
-        const after = git(top, ["hash-object", "-w", "--", c.test]);
-        changedTests.push({
-          task: c.task,
-          test: c.test,
-          testName: c.name,
-          block: c.block,
-          reason: line.reason,
-          blob: c.text,
-          ...(after === null ? {} : { after }),
-        });
       }
-    }
-    if (tests.length === 0 && changedTests.length > 0) extras.changedTests = changedTests;
-    if (tests.length > 0) {
-      const touched = [...new Set(tests.map((t) => t.test))];
-      const nameOf = (t: { test: string; name: string }) => `\`${t.test}\` "${t.name}"`;
-      const named = tests.map(nameOf).join(", ");
-      // The build hands each contradicted test to a takeover task before it re-asks.
-      const entries = [...latestOwner.values()];
-      // An entry needs a ticked owner, so the plan exists whenever there is one.
-      const takeovers = addTakeoverTasks(
-        ctx.cwd,
-        planFile,
-        path.resolve(ctx.cwd, file),
-        entries,
-        ctx.log,
-      );
-      const contradicts = entries.map((e, i) => ({
-        test: e.test,
-        name: e.name,
-        from: e.from,
-        task: e.task,
-        takeover: takeovers[i]!,
-      }));
-      const isContradicted = (t: { test: string; name: string }) =>
-        contradicts.some((x) => x.test === t.test && x.name === t.name);
-      const contradictedPart = () => {
-        if (contradicts.length === 0) return "";
-        const many = contradicts.length > 1;
-        const them = many ? "them" : "it";
-        const owners = contradicts.map((x) => `TASK ${x.from}`).join(", ");
-        const added = [...new Set(contradicts.map((x) => x.takeover))].join(", ");
-        return `${contradicts.map(nameOf).join(", ")} ${many ? "are" : "is"} owned by an earlier, ticked task (${owners}) and this change contradicts ${them}: the build added takeover TASK ${added}, which rewrites ${them} in its own tests step — put ${them} back as the tests step left ${them} (other edits to the file stay); a BLOCKED line does not keep ${them}, so the keep-the-edit choice does not apply to ${them}`;
-      };
-      const logLines = (list: typeof tests) =>
-        list.map((t) => `BLOCKED — TASK {N}: test \`${t.test}\` \`${t.name}\` — {why}`).join("; ");
-      const part = (fromChange: boolean) => {
-        const list = tests.filter(
-          (t, i) => why[i]!.fromChange === fromChange && !isContradicted(t),
-        );
-        if (list.length === 0) return "";
-        const many = list.length > 1;
-        const subject = `${list.map(nameOf).join(", ")} differ${many ? "" : "s"} from`;
-        const them = many ? "those tests" : "that test";
-        const it = many ? "them" : "it";
-        return fromChange
-          ? `${subject} the change a code step already recorded for ${many ? "them" : "it"} (changedTests): put ${them} back as that recorded change left ${it}, or keep the edit and log one line per test in the step's log: ${logLines(list)}`
-          : `${subject} what the group's tests step recorded at its red: a code step never edits a planned test case — put ${them} back as the tests step left ${it} (other edits to the file stay), or keep the edit and log one line per test in the step's log: ${logLines(list)}`;
-      };
-      const notes: string[] = [];
-      for (const [i, t] of tests.entries()) {
-        const w = why[i]!;
-        if (isContradicted(t)) continue;
-        if (w.removed)
-          notes.push(
-            `${nameOf(t)}: the engine refuses a BLOCKED-named change that removes a line of a planned test; it lets through only a change that adds lines, and verify reads every added line`,
-          );
-        if (w.reused !== null)
-          notes.push(
-            `${nameOf(t)}: the BLOCKED line's reason "${w.reused}" is already recorded for that test — log a new reason`,
-          );
-      }
-      const refused = [part(false), part(true)].filter(Boolean);
-      const refusedText =
-        refused.length > 0
-          ? `${refused.join(" | ")}${notes.length ? ` (${notes.join("; ")})` : ""} (Gap {N} in a gaps fix)`
-          : "";
-      const written =
-        contradicts.length > 0
-          ? "(no step row written; the plan and its build-takeover rows are)"
-          : "(nothing written)";
-      const problem = `${[contradictedPart(), refusedText].filter(Boolean).join(" | ")} ${written}`;
-      ctx.log(problem);
-      recordTestLockFriction(top, step, named);
-      ctx.emit({
-        pass: false,
-        reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
-        problem,
-        touched,
-        tests,
-        contradicts,
+      const res = spawnSync(argv[0]!, argv.slice(1), {
+        cwd: top,
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: GENERATE_MAX_BUFFER,
       });
-      return EXIT_TESTS_TOUCHED;
+      const status = generateFailure(res);
+      if (status !== null) {
+        ctx.log(`${argv.join(" ")} ${status}: the step lands anyway`);
+        const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim();
+        if (out !== "") for (const line of out.split("\n").slice(-20)) ctx.log(`  ${line}`);
+        recordGenerateFriction(top, step, status);
+        ctx.log("generate: failed");
+        generate = "failed";
+        if (kept !== undefined) {
+          const back = restoreKept(top, kept);
+          if (back.kind !== "structured") return refuseWriteBack(back);
+          ownWorkflowKeys = changedKeys(readWorkflows(top, "head"), readWorkflows(top, "work"));
+        }
+      } else {
+        generate = "ran";
+        if (kept !== undefined) {
+          const generated = readWorkflows(top, "work");
+          const kept0 = kept.value ?? {};
+          const diff = changedKeys(kept0, generated);
+          if (diff.length > 0) {
+            const back = restoreKept(top, kept);
+            if (back.kind !== "structured") return refuseWriteBack(back);
+            ownWorkflowKeys = diff;
+          }
+        }
+      }
     }
   }
 
   // The tests step writes the group's tests: its commit may change those files, its own
   // artifacts and the run's logs only, and add files no CREATE line of the plan names.
-  if (workflow === "build" && step === PLAN_TESTS_STEP && commit === "auto") {
+  if (workflow === "build" && step === PLAN_TESTS_STEP) {
     const planArg = str(f.plan);
     if (planArg === undefined)
       throw new CommandError(EXIT.USAGE, `--plan is required to finish ${PLAN_TESTS_STEP}`);
     if (group === undefined)
       throw new CommandError(EXIT.USAGE, `--group is required to finish ${PLAN_TESTS_STEP}`);
-    const source = sourceTouched(ctx.cwd, {
-      plan: path.resolve(ctx.cwd, planArg),
-      group,
-      allowed: [...artifacts, path.dirname(file)],
-    });
-    if (source.length > 0) {
-      ctx.log(
-        `the tests step changed ${source.join(", ")}: it writes the group's TEST FIRST files only — put the rest back (nothing written)`,
-      );
-      ctx.emit({ pass: false, source });
-      return EXIT_SOURCE_TOUCHED;
-    }
-    // An earlier task's planned test stays as its baseline left it, unless an open task of
-    // this group names it (its own test, or one it takes over).
     const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
     const planPath = path.resolve(ctx.cwd, planArg);
+    requirePlanFile({ planArg, planPath });
     const planText = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf-8") : undefined;
     const planTasks = parsePlanBlocks(planText ?? "").tasks;
     const done = new Set(planTasks.filter((t) => t.done).map((t) => t.task));
-    const inGroup = new Set(planTasks.filter((t) => t.group === group).map((t) => t.task));
-    const mine = readTestFirst(planText ?? "", group).flatMap((s) =>
-      s.kind === "test" && !done.has(s.task) ? s.tests : [],
-    );
-    // Only a per-test lock binds here: an earlier group's test held by its whole file's blob
-    // (no line carries its name, or the file was missing) cannot tell this group's own new
-    // tests in that file from an edit to it.
-    const tests = touchedTests(top, file, workflow, planText)
-      .filter((c) => !c.wholeFile || inGroup.has(c.task))
-      .filter((c) => !mine.some((m) => m.test === c.test && sameTestName(m.name, c.name)))
-      .map((c) => ({ test: c.test, name: c.name }));
-    if (tests.length > 0) {
-      const touched = [...new Set(tests.map((t) => t.test))];
-      const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
-      const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names: the tests step never changes it — put it back as the earlier task's red left it (other edits to the file stay); to change what it asserts, the plan names it on this group's task TEST FIRST (a takeover) (nothing written)`;
-      ctx.log(problem);
-      recordTestLockFriction(top, step, named);
-      ctx.emit({
-        pass: false,
-        reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
-        problem,
-        touched,
-        tests,
+    if (commit === "auto") {
+      const source = sourceTouched(ctx.cwd, {
+        plan: planPath,
+        group,
+        allowed: [...allArtifacts, path.dirname(file)],
       });
-      return EXIT_TESTS_TOUCHED;
+      if (source.length > 0) {
+        ctx.log(
+          `the tests step changed ${source.join(", ")}: it writes the group's TEST FIRST files only — put the rest back (nothing written)`,
+        );
+        ctx.emit({ pass: false, source });
+        return EXIT_SOURCE_TOUCHED;
+      }
+      // An earlier task's planned test stays as its baseline left it, unless an open task of
+      // this group names it (its own test, or one it takes over).
+      const inGroup = new Set(planTasks.filter((t) => t.group === group).map((t) => t.task));
+      const mine = readTestFirst(planText ?? "", group).flatMap((s) =>
+        s.kind === "test" && !done.has(s.task) ? s.tests : [],
+      );
+      // Only a per-test lock binds here: an earlier group's test held by its whole file's blob
+      // (no line carries its name, or the file was missing) cannot tell this group's own new
+      // tests in that file from an edit to it.
+      const locked = touchedTests(top, path.resolve(ctx.cwd, file), workflow, planText)
+        .filter((c) => !c.wholeFile || inGroup.has(c.task))
+        .filter((c) => !mine.some((m) => m.test === c.test && sameTestName(m.name, c.name)));
+      const tests = locked.map((c) => ({ test: c.test, name: c.name }));
+      if (tests.length > 0) {
+        const touched = [...new Set(tests.map((t) => t.test))];
+        const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
+        const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names. Restore its recorded lines; other edits to the file stay. ${locked.map(recordedTestBaseline).join(" ")} To change its assertions, an open task of this group must name it on TEST FIRST (a takeover). (nothing written)`;
+        ctx.log(problem);
+        recordTestLockFriction(top, step, named);
+        ctx.emit({
+          pass: false,
+          reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+          problem,
+          touched,
+          tests,
+        });
+        return EXIT_TESTS_TOUCHED;
+      }
     }
   }
 
@@ -1549,7 +1950,12 @@ async function finish(ctx: RunContext): Promise<number> {
     const startSha = activeRunStart(file, workflow)?.parentSha;
     const later = laterAttempts(
       ctx.cwd,
-      [...list(f.artifact), ...list(f.optionalArtifact)],
+      [
+        ...list(f.artifact),
+        ...list(f.optionalArtifact),
+        ...list(f.derivedArtifact),
+        ...list(f.requiredDerivedArtifact),
+      ],
       attempt,
       typeof startSha === "string" && startSha !== "" ? startSha : undefined,
     );
@@ -1567,13 +1973,112 @@ async function finish(ctx: RunContext): Promise<number> {
   // package.json that was already dirty when the run started stays out of it: a recorded
   // one the run then changed is refused as foreign by the commit itself.
   if (commit === "auto" && !recordedPath(ctx.cwd, fidOfStatusFile(file), "package.json")) {
-    const changed = workflowsChange(ctx.cwd);
-    if (changed.length > 0) {
+    const wfTop = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+    const wfHead = readWorkflows(wfTop, "head");
+    const wfAfter = readWorkflows(wfTop, "work");
+    const wfBefore = workflowsBefore === undefined ? wfAfter : workflowsBefore;
+    const own = ownWorkflowKeys.length > 0 ? ownWorkflowKeys : changedKeys(wfHead, wfBefore);
+    if (own.length > 0) {
       ctx.log(
-        `the step's commit would change bkit.workflows in package.json (${changed.join(", ")}): restore HEAD's values, then finish again (nothing written)`,
+        `the step's own edit changes bkit.workflows in package.json (${own.join(", ")}): restore HEAD's values, then finish again (nothing written)`,
       );
-      ctx.emit({ pass: false, changed });
+      ctx.emit({ pass: false, changed: own });
       return EXIT_WORKFLOWS_CHANGED;
+    }
+    const generated = changedKeys(wfBefore, wfAfter);
+    if (generated.length > 0) {
+      const allAdded = generated.every((k) => !hasKeyPath(wfBefore, k));
+      if (allAdded && isBkitOwnRepo(wfTop)) {
+        extras.generatedWorkflows = generated;
+        ctx.log(`bkit:generate added bkit.workflows keys to package.json: ${generated.join(", ")}`);
+        addedWorkflowKeys = generated;
+      } else {
+        ctx.log(
+          `bkit:generate changed bkit.workflows in package.json (${generated.join(", ")}): the step's commit may not carry it; fix the script or restore HEAD's values, then finish again (nothing written)`,
+        );
+        ctx.emit({ pass: false, changed: generated });
+        return EXIT_WORKFLOWS_CHANGED;
+      }
+    }
+  }
+
+  if (workflow === "build" && CODE_STEPS.has(step)) {
+    const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+    const statusAbs = path.resolve(ctx.cwd, file);
+    const planArg = str(f.plan);
+    const planFile =
+      planArg === undefined ? runPlanPath(statusAbs) : path.resolve(ctx.cwd, planArg);
+    if (planArg !== undefined) requirePlanFile({ planArg, planPath: planFile });
+    const plan = fs.existsSync(planFile) ? fs.readFileSync(planFile, "utf-8") : undefined;
+    const execution = artifacts[0] ? readTextFile(path.resolve(ctx.cwd, artifacts[0])) : undefined;
+    const completed = execution?.ok ? doneTasks(execution.text) : [];
+    const planBlocks = parsePlanBlocks(plan ?? "");
+    const taskOrder = new Map(planBlocks.tasks.map((t, index) => [t.task, index]));
+    const isLaterTask = (a: number, b: number): boolean => {
+      const ai = taskOrder.get(a);
+      const bi = taskOrder.get(b);
+      return ai !== undefined && bi !== undefined ? ai > bi : a > b;
+    };
+    const changingTask =
+      planBlocks.tasks.filter((t) => t.group === group && completed.includes(t.task)).at(-1)
+        ?.task ?? null;
+    const changed = touchedTests(top, path.resolve(ctx.cwd, file), workflow, plan);
+    const locked: Array<(typeof changed)[number]> = [];
+    for (const c of changed) {
+      const at = locked.findIndex(
+        (existing) =>
+          path.posix.normalize(existing.test) === path.posix.normalize(c.test) &&
+          sameTestName(existing.name, c.name),
+      );
+      if (at < 0) locked.push(c);
+      else if (isLaterTask(c.task, locked[at]!.task)) locked[at] = c;
+    }
+    const tests = locked.map((c) => ({ test: c.test, name: c.name }));
+    if (tests.length > 0) {
+      const touched = [...new Set(tests.map((t) => t.test))];
+      const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
+      const entries: TakeoverEntry[] =
+        plan === undefined
+          ? []
+          : locked.map((c) => ({
+              test: c.test,
+              name: c.name,
+              from: c.task,
+              task: changingTask,
+              reason: `${step}${group === undefined ? "" : ` in group ${group}`} changed the recorded planned test from TASK ${c.task}${isGitObjectSha(c.text) ? ` at blob ${c.text}` : ""}`,
+            }));
+      const takeovers = addTakeoverTasks(
+        ctx.cwd,
+        planFile,
+        path.resolve(ctx.cwd, file),
+        entries,
+        ctx.log,
+        planCaps(top, "head"),
+      );
+      const contradicts = entries.map((e, i) => ({
+        test: e.test,
+        name: e.name,
+        from: e.from,
+        task: e.task,
+        takeover: takeovers[i]!,
+      }));
+      const baselines = locked.map((c) => recordedTestBaseline(c));
+      const handover =
+        takeovers.length === 0
+          ? ""
+          : ` The build assigned takeover TASK ${[...new Set(takeovers)].join(", ")} to rewrite the tests in its tests step.`;
+      const problem = `${named} ${tests.length === 1 ? "differs" : "differ"} from the recorded planned-test baseline. Restore each test's recorded lines before retrying the code step. Other edits to those files stay. ${baselines.join(" ")}${handover} ${takeovers.length === 0 ? "(nothing written)" : "(no code-step row written; the plan and build-takeover rows are recorded)"}`;
+      ctx.log(problem);
+      recordTestLockFriction(top, step, named);
+      ctx.emit({
+        pass: false,
+        reask: agents.length ? { agent: agents[0], artifact: artifacts[0] } : null,
+        problem,
+        touched,
+        tests,
+        contradicts,
+      });
+      return EXIT_TESTS_TOUCHED;
     }
   }
 
@@ -1592,7 +2097,7 @@ async function finish(ctx: RunContext): Promise<number> {
   if (message !== undefined) {
     message = fill(message, attempt);
     if (message.includes(DONE_TOKEN)) {
-      const done = doneDescription(path.resolve(ctx.cwd, artifacts[0] ?? ""));
+      const done = artifacts[0] ? doneDescription(path.resolve(ctx.cwd, artifacts[0])) : "";
       message = message.split(DONE_TOKEN).join(done || fill(str(f.doneFallback) ?? "", attempt));
     }
     if (
@@ -1634,7 +2139,7 @@ async function finish(ctx: RunContext): Promise<number> {
     ];
     const linkRef = str(f.linkRef);
     const tree = str(f.tree);
-    const fileArtifacts = artifacts.filter((a) => !isUrl(a));
+    const fileArtifacts = allArtifacts.filter((a) => !isUrl(a));
     comment = buildComment(ctx.cwd, {
       stepNumber: number,
       stepTitle: title,
@@ -1646,7 +2151,7 @@ async function finish(ctx: RunContext): Promise<number> {
       tree,
       artifacts: linkRef === undefined ? [] : fileArtifacts,
       ref: linkRef,
-      bodyFile: f.commentBody === true ? fileArtifacts[0] : undefined,
+      bodyFile: f.commentBody === true ? artifacts.find((a) => !isUrl(a)) : undefined,
     });
   }
 
@@ -1685,7 +2190,7 @@ async function finish(ctx: RunContext): Promise<number> {
       attempt,
       group,
       strategy,
-      artifacts,
+      artifacts: allArtifacts,
       extras,
       parentSha: str(f.parentSha),
       commit: commit as "auto" | "none",
@@ -1700,6 +2205,7 @@ async function finish(ctx: RunContext): Promise<number> {
     group,
     attempt,
     artifacts,
+    derivedArtifacts,
     verdictRequired: false,
     allowed,
     placeholders: [],
@@ -1717,6 +2223,8 @@ async function finish(ctx: RunContext): Promise<number> {
     commit: written.commit,
     ...(written.progressLine === undefined ? {} : { progressLine: written.progressLine }),
     pass,
+    generate,
+    ...(addedWorkflowKeys.length > 0 ? { generatedWorkflows: addedWorkflowKeys } : {}),
     checks,
     comment,
     // Written after the step's commit, so the commit never carries it.
@@ -1725,218 +2233,6 @@ async function finish(ctx: RunContext): Promise<number> {
   });
   if (written.code !== EXIT.OK) return written.code;
   return pass ? EXIT.OK : EXIT.NO;
-}
-
-// ---------------------------------------------------------------------------
-// stub --result-file — an artifact rendered from one structured result
-// ---------------------------------------------------------------------------
-
-/**
- * Header fields the engine computes from the findings; every other declared field is a
- * judgment the result must supply (the evidence-dependent ones: Tasks, Redesign, Strategy ...).
- */
-const DERIVED_FIELDS: Record<string, (findings: Finding[]) => string> = {
-  Failures: (f) => String(f.length),
-  // `true` when any gap is fixable (the plan-verify header contract), `false` for none.
-  Fixable: (f) => String(f.some((x) => x.fixable)),
-};
-
-/** The agent whose header is the audit summary (Status / Report / Findings), not a Verdict header. */
-const AUDIT_AGENT = "bkit-audit-generate";
-
-export interface Rendered {
-  text: string;
-  fingerprint: string;
-  extra: Record<string, unknown>;
-}
-
-const withFingerprint = (head: string[], body: string): Rendered["text"] => {
-  const unsigned = `${head.join("\n")}\n${VERDICT_END}\n\n${body}`;
-  const lines = unsigned.split("\n");
-  const fingerprint = artifactFingerprint(lines, head.length);
-  return `${head.join("\n")}\n${FINGERPRINT}: ${fingerprint}\n${VERDICT_END}\n\n${body}`;
-};
-
-const fingerprintOf = (text: string): string =>
-  artifactFingerprint(text.split("\n"), text.split("\n").indexOf(VERDICT_END));
-
-/**
- * Every key the failures ledger (the working directory's `docs/failures.jsonl`, the file
- * `ledgers append` and `ledgers query` use) already holds, with the finding each row records,
- * so a derived audit key never lands on a different finding's row.
- */
-function ledgerKeys(cwd: string): Map<string, HeldRow> {
-  const file = path.resolve(cwd, "docs", "failures.jsonl");
-  const held = new Map<string, HeldRow>();
-  if (!fs.existsSync(file)) return held;
-  for (const row of queryLedger(fs.readFileSync(file, "utf8")).rows) {
-    const r: Record<string, unknown> = { ...row };
-    if (typeof r["key"] !== "string") continue;
-    const locations = Array.isArray(r["references"])
-      ? r["references"].filter((x): x is string => typeof x === "string")
-      : [];
-    const text = typeof r["description"] === "string" ? r["description"] : "";
-    const fromText = /\((\S+:\d+)\);/.exec(text);
-    if (fromText?.[1] !== undefined) locations.push(fromText[1]);
-    held.set(r["key"], {
-      summary: typeof r["summary"] === "string" ? r["summary"] : "",
-      locations,
-    });
-  }
-  return held;
-}
-
-function renderAudit(cwd: string, result: AuditResult): Rendered {
-  const held = ledgerKeys(cwd);
-  const entries = auditEntries(result, held);
-  const totals = auditTotals(result.findings);
-  const head = [
-    `Status: ${result.status}`,
-    `Report: ${result.report ?? "None"}`,
-    `Findings: ${auditFindingsLine(totals)}`,
-    `Issue: ${result.issue ?? "None"}`,
-    `Parent: ${result.parent ?? "None"}`,
-  ];
-  const cell = (t: string) => t.replace(/\|/g, "\\|");
-  const list = (items: string[]) => (items.length ? items.map((i) => `- ${i}`).join("\n") : "None");
-  const body = [
-    `# Audit Summary: ${result.slug}`,
-    "",
-    "## Stopped",
-    "",
-    result.stopped ?? "None",
-    "",
-    "## Overview",
-    "",
-    result.overview ?? "None",
-    "",
-    "## Suggested Issues",
-    "",
-    ...(entries.length
-      ? [
-          "| ID | Severity | Title | Location | Prior key |",
-          "| --- | --- | --- | --- | --- |",
-          ...entries.map(
-            (e) =>
-              `| ${e.id} | ${e.severity} | ${cell(e.title)} | \`${e.location}\` | ${e.priorKey ?? "none"} |`,
-          ),
-        ]
-      : ["None"]),
-    "",
-    "## Not Checked",
-    "",
-    list(result.notChecked),
-    "",
-    "## Ledger",
-    "",
-    list(entries.map((e) => `\`${e.key}\` ${e.severity} OPEN`)),
-    "",
-  ].join("\n");
-  const text = withFingerprint(head, body);
-  return {
-    text,
-    fingerprint: fingerprintOf(text),
-    extra: {
-      ids: entries.map((e) => e.id),
-      totals,
-      ledgerRows: auditLedgerRows(result, held),
-    },
-  };
-}
-
-/**
- * The artifact for `agent` rendered from a structured result `{findings, judgments, body,
- * evidenceComplete}`: counts and booleans derived from the findings, judged fields passed
- * through and checked, a Fingerprint over the header and body. Throws a CommandError
- * (EXIT_INVALID) and writes nothing on any disagreement.
- */
-export function renderResult(cwd: string, agent: string, raw: unknown): Rendered {
-  const bad = (why: string) => new CommandError(EXIT_INVALID, `result: ${why}`);
-  if (agent === AUDIT_AGENT) {
-    try {
-      return renderAudit(cwd, parseAuditResult(raw));
-    } catch (err) {
-      throw err instanceof CommandError ? bad(err.message) : err;
-    }
-  }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
-    throw bad("must be a JSON object");
-  const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r))
-    if (!["findings", "judgments", "body", "evidenceComplete"].includes(k))
-      throw bad(`unknown field "${k}"`);
-  let findings: Finding[];
-  try {
-    findings = structuredFindings(r["findings"] ?? [], cwd);
-  } catch (err) {
-    throw err instanceof CommandError ? bad(err.message) : err;
-  }
-  const judgments = r["judgments"] ?? {};
-  if (judgments === null || typeof judgments !== "object" || Array.isArray(judgments))
-    throw bad("judgments must be an object");
-  const judged = new Map<string, string>();
-  for (const [k, v] of Object.entries(judgments)) {
-    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean")
-      throw bad(`judgment ${k} must be text, a number or a boolean`);
-    // A judgment renders into one header line: a line break would forge header lines.
-    if (/[\r\n]/.test(String(v))) throw bad(`judgment ${k} must be a single line`);
-    judged.set(k, String(v));
-  }
-  const declared = promptHeader(agent);
-  const names = new Set(["Verdict", ...declared.fields.map((f) => f.name)]);
-  for (const k of judged.keys()) {
-    if (!names.has(k)) throw bad(`judgment ${k} is not a header field of ${agent}`);
-    if (k in DERIVED_FIELDS) throw bad(`${k} is derived from the findings and cannot be supplied`);
-  }
-  if (typeof r["evidenceComplete"] !== "boolean")
-    throw bad("evidenceComplete must be stated as true or false");
-  const evidenceComplete = r["evidenceComplete"];
-  const arithmetic =
-    findings.length > 0
-      ? "FAIL"
-      : !evidenceComplete
-        ? declared.verdicts.includes("CONCERNS")
-          ? "CONCERNS"
-          : "FAIL"
-        : "PASS";
-  const verdict = judged.get("Verdict") ?? arithmetic;
-  if (!declared.verdicts.includes(verdict))
-    throw bad(`Verdict ${verdict} is not ${declared.verdicts.join("|")}`);
-  if (verdict === "PASS" && arithmetic !== "PASS")
-    throw bad(
-      findings.length > 0
-        ? `Verdict PASS contradicts ${findings.length} finding(s)`
-        : "Verdict PASS contradicts incomplete evidence",
-    );
-  const head = [`Verdict: ${verdict}`];
-  for (const f of declared.fields) {
-    const value = DERIVED_FIELDS[f.name]?.(findings) ?? judged.get(f.name);
-    if (value === undefined) throw bad(`${f.name} is a judgment the result must supply`);
-    if (f.values && !f.values.includes(value))
-      throw bad(`${f.name} ${value} is not ${f.values.join("|")}`);
-    if (f.integer && !/^[0-9]+$/.test(value))
-      throw bad(`${f.name} ${value} is not a non-negative integer`);
-    head.push(`${f.name}: ${value}`);
-  }
-  const given = r["body"] ?? "";
-  if (typeof given !== "string") throw bad("body must be text");
-  if (verdict === "PASS" && given.trim() === "") throw bad("a PASS result needs a non-empty body");
-  if (given.split("\n").includes(VERDICT_END)) throw bad(`body holds a ${VERDICT_END} line`);
-  const log =
-    findings.length > 0 && !/^## Findings Log\b/m.test(given)
-      ? `\n${renderFindingsLog(findings)}\n`
-      : "";
-  const body = `${given.replace(/\n+$/, "")}\n${log}`;
-  const text = withFingerprint(head, body.replace(/^\n+/, ""));
-  return { text, fingerprint: fingerprintOf(text), extra: { findings: findings.length } };
-}
-
-function readResult(cwd: string, file: string): unknown {
-  const abs = path.resolve(cwd, file);
-  if (!fs.existsSync(abs)) throw new CommandError(EXIT_INVALID, `result: ${file} does not exist`);
-  const parsed = parseJson(fs.readFileSync(abs, "utf-8"));
-  if (!parsed.ok) throw new CommandError(EXIT_INVALID, `result: ${file} is not JSON`);
-  return parsed.value;
 }
 
 // ---------------------------------------------------------------------------
@@ -1977,7 +2273,8 @@ export const stepsCommand: CommandSpec = {
     "Write a step's status row, finish a step in one call, read a verdict header, check a gate, seed an artifact header.",
   verbs: {
     done: {
-      summary: "Append a step-done row and commit it (parentSha captured first).",
+      summary:
+        "Append a step-done row and commit it (parentSha captured first). Exit 2 on build-plan-tests, build-plan-verify, or code steps in a build run.",
       use: "workflow",
       flags: [
         { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -2037,6 +2334,12 @@ export const stepsCommand: CommandSpec = {
         const file = statusFile(ctx);
         const workflow = String(f.workflow);
         const step = String(f.step);
+        if (workflow === "build" && (step === PLAN_TESTS_STEP || CODE_STEPS.has(step))) {
+          throw new CommandError(
+            EXIT.USAGE,
+            `${step} must be recorded via bkit steps finish, not bkit steps done`,
+          );
+        }
         const status = str(f.status) ?? "DONE";
         if (!["DONE", "FAILED"].includes(status))
           throw new CommandError(EXIT.USAGE, "--status must be DONE or FAILED");
@@ -2061,6 +2364,16 @@ export const stepsCommand: CommandSpec = {
         const bad = artifacts.map((a) => artifactProblem(ctx.cwd, a)).filter(Boolean);
         if (bad.length > 0) throw new CommandError(EXIT_ARTIFACT, bad.join("; "));
 
+        const extras = fieldExtras(list(f.field));
+        if (workflow === "build" && step === "build-plan-verify") {
+          if (managedActiveWorkflowRows(path.resolve(ctx.cwd, file), workflow) !== null) {
+            throw new CommandError(
+              EXIT.USAGE,
+              "build-plan-verify must be recorded via bkit steps finish, not bkit steps done",
+            );
+          }
+        }
+
         const attempt =
           f.attempt === "next"
             ? derivedCounter(file, workflow, `${step}:next`, group)
@@ -2079,7 +2392,7 @@ export const stepsCommand: CommandSpec = {
             group,
             strategy,
             artifacts,
-            extras: fieldExtras(list(f.field)),
+            extras,
             parentSha: str(f.parentSha),
             commit: commit as "auto" | "none",
             message: str(f.message),
@@ -2096,7 +2409,7 @@ export const stepsCommand: CommandSpec = {
     },
     finish: {
       summary:
-        "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a planned test; for each BLOCKED test a ticked task owns, a code step first adds a takeover task to the plan and its build-takeover row, and prints them under contradicts.",
+        "End a step: read the verdict header(s), derive the attempt, check the gate, write the row, commit, print the tracker comment; a build code step first runs a declared bkit:generate. Exit 2 on build-plan-tests when the group's planned tests are already proven red in the active run with no subsequent build-plan-verify Loosened restore. Exit 11 on a build tests step that changed an earlier task's recorded test no open task of the group names, and on a code step that changed a recorded planned test; for each refused test, whether its owner task is ticked or open, a code step reuses an open later pure takeover task or adds a takeover task and its build-takeover row, and prints them under contradicts.",
       use: "workflow",
       flags: [
         { ...FILE_FLAG, help: "path to status.jsonl (created if absent)" },
@@ -2113,6 +2426,18 @@ export const stepsCommand: CommandSpec = {
           type: "string",
           repeatable: true,
           help: "an artifact recorded (and checked) only when the file exists",
+        },
+        {
+          name: "derived-artifact",
+          type: "string",
+          repeatable: true,
+          help: "copied external text: may be missing, recorded and linked when present, excluded from authored reads and PENDING scans; roles must be disjoint",
+        },
+        {
+          name: "required-derived-artifact",
+          type: "string",
+          repeatable: true,
+          help: "a derived artifact required to exist and be non-empty; recorded and linked, excluded from authored reads and PENDING scans",
         },
         {
           name: "agent",
@@ -2169,7 +2494,7 @@ export const stepsCommand: CommandSpec = {
         {
           name: "plan",
           type: "string",
-          help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there with --commit=auto); the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
+          help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there); the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
         },
         ...COMMIT_FLAGS.map((c) =>
           c.name === "message"
@@ -2227,6 +2552,8 @@ export const stepsCommand: CommandSpec = {
         row: "the appended step-done row",
         parentSha: "the row's parentSha: HEAD before the step's commit",
         commit: "the new commit's sha, or null with --commit=none",
+        generate:
+          "a build code step's `bkit:generate`: ran, undeclared, failed (the step still lands; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
         pass: "every gate check passed",
         progressLine: "the exact chat progress line after a successful numbered completion",
         checks: "[{check, ok, detail}] per gate check",
@@ -2240,7 +2567,7 @@ export const stepsCommand: CommandSpec = {
         touched:
           "planned test files of the group that differ from the blob its tests step recorded (exit 11 only)",
         contradicts:
-          "[{test, name, from, task, takeover}] the refused tests a ticked task `from` owns that this change contradicts, each with the takeover task the engine added (exit 11 on a code step only)",
+          "[{test, name, from, task, takeover}] the refused recorded planned tests owned by `from` (open or ticked), each with the pure takeover task the engine reused or added (exit 11 on a code step only)",
         source:
           "files the tests step's commit would change that are not the group's TEST FIRST files, or add although a CREATE line names them (exit 15 only)",
         later: "artifacts of a later attempt this run saved (exit 12 only)",
@@ -2253,7 +2580,7 @@ export const stepsCommand: CommandSpec = {
         [EXIT_PENDING]:
           "an --agent's header still has a PENDING field — re-ask it (nothing written)",
         [EXIT_INVALID]:
-          "an --agent's header is invalid (no verdict:end, a value outside its set, Failures disagreeing with Verdict) — re-ask it (nothing written)",
+          "an --agent's header or review report is incomplete or invalid, including a missing or empty safe paired reviewer report — re-ask it (nothing written)",
         [EXIT_ARTIFACT]:
           "an --artifact is missing, empty, or outside the working directory (nothing written)",
         [EXIT_COMMIT]:
@@ -2265,11 +2592,11 @@ export const stepsCommand: CommandSpec = {
         [EXIT_OUTSIDE_DOCS]:
           "--docs-only and the step staged a file outside the artifact tree (nothing written)",
         [EXIT_TESTS_TOUCHED]:
-          "build plan-execute / plan-gaps-remediate: a planned test case (of any group) differs from the lines recorded in status.jsonl (`tests`: [{test, name}]; `touched`: their files) — re-ask `reask.agent` to put that test back, or to keep the edit and log ``BLOCKED — TASK {N}: test `{file}` `{name}` — {why}`` (Gap {N} in a gaps fix) in the step's log, which lets that change through and records it in the row's `changedTests`; other edits to the file stay (nothing written; an agent-rework friction row is appended). A BLOCKED test that removes lines of a ticked task's planned test is contradicted instead: no BLOCKED line keeps it, the engine adds a takeover task and its build-takeover row (once per test, however often the finish runs) and lists it in `contradicts`; the agent puts it back",
+          "a recorded planned test changed (`tests` names tests, `touched` names files). Re-ask `reask.agent` with `problem` to restore the recorded baseline. The problem names its blob and a git show command. A code or fix refusal assigns the test to an open later pure takeover task or adds a takeover task, including when the current owner is open; `contradicts` names the allocation. The tests step performs the rewrite. No code-step row is written; takeover plan and status records may be written",
         [EXIT_LATER_ATTEMPT]:
           "this run saved an artifact of a later attempt (`later`) than the one finished (nothing written)",
         [EXIT_WORKFLOWS_CHANGED]:
-          "the commit would change bkit.workflows in package.json (`changed` names the keys) (nothing written)",
+          "the commit would change bkit.workflows in package.json: the step's own edit, or a change `bkit:generate` made (`changed` names the keys); in bkit's own repository a generated change that only adds keys (a working difference `bkit:generate` reproduces from HEAD's values counts as generated) rides the commit instead and is listed in `generatedWorkflows` (nothing written)",
         [EXIT_SOURCE_TOUCHED]:
           "build plan-tests: the tests step changed a file no TEST FIRST line of the group's open tasks names, or added one a CREATE line of the plan names (`source`) (nothing written)",
       },
@@ -2287,18 +2614,13 @@ export const stepsCommand: CommandSpec = {
           repeatable: true,
           help: "header field that must be present, e.g. Failures",
         },
-        {
-          name: "result-file",
-          type: "string",
-          help: "with --agent: also require the artifact to be the render of this result (a changed result is stale)",
-        },
       ],
       output: { verdict: "the Verdict value", fields: "every Key: value header field" },
       exitCodes: {
         [EXIT_EMPTY]: "artifact missing or empty",
         [EXIT_PENDING]: "a header field is still PENDING",
         [EXIT_INVALID]:
-          "no verdict:end line, Verdict outside the allowed set, a required field missing, or a generated artifact whose Fingerprint no longer matches its header and body (stale) — re-prompt the subagent or regenerate it",
+          "no verdict:end line, Verdict outside the allowed set, or a required field missing — re-prompt the subagent",
       },
       run: (ctx) => {
         const header = readHeader(
@@ -2309,27 +2631,6 @@ export const stepsCommand: CommandSpec = {
         if (!header.ok) {
           ctx.log(header.problem);
           return header.code;
-        }
-        if (ctx.flags.resultFile !== undefined) {
-          if (ctx.flags.agent === undefined)
-            throw new CommandError(EXIT.USAGE, "--result-file needs --agent");
-          try {
-            const rendered = renderResult(
-              ctx.cwd,
-              String(ctx.flags.agent),
-              readResult(ctx.cwd, String(ctx.flags.resultFile)),
-            );
-            if (header.fields[FINGERPRINT] !== rendered.fingerprint) {
-              ctx.log(
-                `${String(ctx.flags.file)}: stale; it is not the render of ${String(ctx.flags.resultFile)} (Fingerprint mismatch)`,
-              );
-              return EXIT_INVALID;
-            }
-          } catch (err) {
-            if (!(err instanceof CommandError) || err.code !== EXIT_INVALID) throw err;
-            ctx.log(err.message);
-            return EXIT_INVALID;
-          }
         }
         ctx.emit({ verdict: header.verdict, fields: header.fields });
         return EXIT.OK;
@@ -2517,93 +2818,20 @@ export const stepsCommand: CommandSpec = {
         { name: "from", type: "string", help: "the prior versioned artifact (copy mode)" },
         { name: "to", type: "string", required: true, help: "the artifact to create" },
         {
-          name: "agent",
-          type: "string",
-          help: "with --result-file: the subagent whose header the result renders",
-        },
-        {
-          name: "result-file",
-          type: "string",
-          help: "render the artifact from this structured result JSON {findings, judgments, body, evidenceComplete} (audit: the audit result) instead of copying --from",
-        },
-        {
-          name: "invocation",
-          type: "string",
-          unresolved: true,
-          help: "with --result-file: the invocation id this step runs under; a result that names another invocation is stale and refused (exit 6, nothing written)",
-        },
-        {
           name: "strip-header",
           type: "boolean",
           help: "drop the prior version's own header (everything down to its <!-- verdict:end -->)",
         },
       ],
       output: {
-        file: "the artifact written (an audit summary whose --to already holds a report goes to <result-file>.summary.md)",
-        reportKept: "audit result: the existing report at --to, left untouched",
-        stripped: "the prior header was dropped (copy mode)",
-        fingerprint: "with --result-file: the Fingerprint header value",
-        ids: "audit result: the report-local finding IDs, in report order",
-        totals: "audit result: findings per severity",
-        ledgerRows:
-          "audit result: one failure ledger payload per finding, for `bkit ledgers append`",
-        findings: "other results: the finding count",
+        file: "the artifact written",
+        stripped: "the prior header was dropped",
       },
       exitCodes: {
         [EXIT_EMPTY]: "--from is missing or empty",
-        [EXIT_INVALID]:
-          "--result-file is unreadable or invalid, or a judgment contradicts the findings (nothing written)",
       },
       run: (ctx) => {
-        if (ctx.flags.resultFile !== undefined) {
-          if (ctx.flags.from !== undefined)
-            throw new CommandError(EXIT.USAGE, "give --from or --result-file, not both");
-          if (ctx.flags.agent === undefined)
-            throw new CommandError(EXIT.USAGE, "--result-file needs --agent");
-          try {
-            const result = readResult(ctx.cwd, String(ctx.flags.resultFile));
-            const issued = str(ctx.flags.invocation);
-            const carried =
-              typeof result === "object" && result !== null && !Array.isArray(result)
-                ? (result as Record<string, unknown>).invocation
-                : undefined;
-            // A result written under another invocation is left over from an earlier round or run.
-            if (issued !== undefined && carried !== undefined && carried !== issued)
-              throw new CommandError(
-                EXIT_INVALID,
-                `result: ${String(ctx.flags.resultFile)} was written under invocation ${String(carried)}, not ${issued}; it is a stale result from an earlier round or run (nothing written)`,
-              );
-            const rendered = renderResult(ctx.cwd, String(ctx.flags.agent), result);
-            const requested = path.resolve(ctx.cwd, String(ctx.flags.to));
-            // An audit's --to is the finished report; the summary never replaces it.
-            const keepsReport =
-              ctx.flags.agent === AUDIT_AGENT &&
-              fs.existsSync(requested) &&
-              fs.statSync(requested).size > 0;
-            const resultFile = path.resolve(ctx.cwd, String(ctx.flags.resultFile));
-            const to = keepsReport
-              ? path.join(
-                  path.dirname(resultFile),
-                  `${path.basename(resultFile, path.extname(resultFile))}.summary.md`,
-                )
-              : requested;
-            fs.mkdirSync(path.dirname(to), { recursive: true });
-            fs.writeFileSync(to, rendered.text);
-            ctx.emit({
-              file: keepsReport ? path.relative(ctx.cwd, to) : String(ctx.flags.to),
-              ...(keepsReport ? { reportKept: String(ctx.flags.to) } : {}),
-              fingerprint: rendered.fingerprint,
-              ...rendered.extra,
-            });
-            return EXIT.OK;
-          } catch (err) {
-            if (!(err instanceof CommandError) || err.code !== EXIT_INVALID) throw err;
-            ctx.log(err.message);
-            return EXIT_INVALID;
-          }
-        }
-        if (ctx.flags.from === undefined)
-          throw new CommandError(EXIT.USAGE, "give --from (copy) or --result-file");
+        if (ctx.flags.from === undefined) throw new CommandError(EXIT.USAGE, "give --from");
         const from = path.resolve(ctx.cwd, String(ctx.flags.from));
         if (!fs.existsSync(from) || fs.statSync(from).size === 0) {
           ctx.log(`${String(ctx.flags.from)} is missing or empty`);

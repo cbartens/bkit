@@ -11,6 +11,9 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 const UNWRAP_PUSH_GATE =
   'case "$*" in "-s bkit ci push-gate --gate="*) shift 4; set -- "${1#--gate=}" ;; esac';
 
+const hintLine = (stderr: string) =>
+  stderr.split("\n").find((l) => l.includes("Add a clean trigger commit and re-push")) ?? "";
+
 // ---------------------------------------------------------------------------
 // .husky/pre-push delete-only skip — runs the real hook with a stub `pnpm` on PATH
 // that records each gate call, feeding git's pre-push stdin shape.
@@ -357,6 +360,24 @@ describe(".husky/pre-push CI-suppressor guard", () => {
       expect(r.status).toBe(1);
       expect(r.stderr).toContain("PR #7 is open");
       expect(r.gates).toBe("");
+    });
+
+    it(`${hook}: the open-PR block names bkit branches push, not a raw git push`, () => {
+      const r = pushWithHead(hook, "docs(1): status bkit [skip ci]");
+      expect(r.status).toBe(1);
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
+    });
+
+    it(`${hook}: the full-page PR lookup block names bkit branches push, not a raw git push`, () => {
+      fs.writeFileSync(path.join(tmp, "bin", "gh"), "#!/bin/sh\necho FULL\n", { mode: 0o755 });
+      const r = pushWithHead(hook, "docs(1): status bkit [skip ci]");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("1000 open PRs share this head branch name");
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
     });
 
     it(`${hook}: HEAD without a token → the gates run`, () => {
@@ -1211,6 +1232,16 @@ describe(".husky/pre-push min push", () => {
       expect(r.calls).toEqual([]);
     });
 
+    it(`${hook}: the dev-push block names bkit branches push, not a raw git push`, () => {
+      commitFiles({ "src/a.ts": "b\n" }, "feat(1): a");
+      const head = commitFiles(PLAN, "docs(1): status bkit [skip ci]");
+      const r = push(hook, head, "refs/heads/dev");
+      expect(r.status).toBe(1);
+      const hint = hintLine(r.stderr);
+      expect(hint).toContain("pnpm bkit branches push --mode=feature");
+      expect(hint).not.toMatch(/&& git push/);
+    });
+
     it(`${hook}: min push to dev under a [skip ci] head → allowed, light gate`, () => {
       const r = push(hook, commitFiles(PLAN, "docs(1): plan bkit [skip ci]"), "refs/heads/dev");
       expect(r.status).toBe(0);
@@ -1225,6 +1256,7 @@ describe(".husky/pre-push min push", () => {
       const r = push(hook, head, "refs/heads/dev");
       expect(r.status).toBe(0);
       expect(r.stderr).not.toContain("CI-suppressing token");
+      expect(r.stderr).not.toContain("BLOCKED");
       expect(r.calls).toContain("bkit:gate:min");
       expect(r.calls).not.toContain("bkit:gate:static-unit");
     });
@@ -1242,8 +1274,112 @@ describe(".husky/pre-push min push", () => {
       const r = push(hook, head, "refs/heads/dev", remote);
       expect(r.status).toBe(0);
       expect(r.stderr).not.toContain("CI-suppressing token");
+      expect(r.stderr).not.toContain("BLOCKED");
       expect(r.calls).toContain("bkit:gate:min");
       expect(r.calls).not.toContain("bkit:gate:static-unit");
+    });
+
+    /** `origin/main` at the base commit `origin/dev` holds. */
+    const mainAtBase = () =>
+      gitIn(
+        "update-ref",
+        "refs/remotes/origin/main",
+        gitIn("rev-parse", "refs/remotes/origin/dev"),
+      );
+    const TEMPLATE_FILE = "docs/templates/bkit-audit-x.md";
+    const template = (project: string) =>
+      `<!-- bkit:start -->\n<!-- managed-version: 1 -->\nblock\n<!-- bkit:end -->\n\n## Project Instructions\n${project}\n`;
+
+    it(`${hook}: audit report to main under a [skip ci] head → blocked before any gate`, () => {
+      mainAtBase();
+      const head = commitFiles(
+        { "docs/audits/202611/security.md": "# Report\n" },
+        "docs(1): audit report bkit [skip ci]",
+      );
+      const r = push(hook, head, "refs/heads/main");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("docs/audits/202611/security.md");
+      expect(r.calls).toEqual([]);
+    });
+
+    it(`${hook}: audit-template project section to main under a [skip ci] head → blocked before any gate`, () => {
+      const remote = commitFiles({ [TEMPLATE_FILE]: template("old") }, "docs(1): add template");
+      gitIn("update-ref", "refs/remotes/origin/dev", remote);
+      gitIn("update-ref", "refs/remotes/origin/main", remote);
+      const head = commitFiles(
+        { [TEMPLATE_FILE]: template("new project text") },
+        "docs(1): audit project section bkit [skip ci]",
+      );
+      const r = push(hook, head, "refs/heads/main", remote);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(TEMPLATE_FILE);
+      expect(r.calls).toEqual([]);
+    });
+
+    it(`${hook}: plans-only change to main under a [skip ci] head → allowed, light gate`, () => {
+      mainAtBase();
+      const r = push(hook, commitFiles(PLAN, "docs(1): plan bkit [skip ci]"), "refs/heads/main");
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain("BLOCKED");
+      expect(r.calls).toContain("bkit:gate:min");
+      expect(r.calls).not.toContain("bkit:gate:static-unit");
+    });
+
+    it(`${hook}: one push updating dev and main with an audit-only [skip ci] head → blocked before any gate`, () => {
+      mainAtBase();
+      const head = commitFiles(
+        { "docs/audits/202611/security.md": "# Report\n" },
+        "docs(1): audit report bkit [skip ci]",
+      );
+      const r = push(
+        hook,
+        head,
+        "refs/heads/dev",
+        ZERO,
+        `refs/heads/feat/1-x ${head} refs/heads/main ${ZERO}\n`,
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("docs/audits/202611/security.md");
+      expect(r.calls).toEqual([]);
+    });
+
+    const DEV_ONLY = "may skip CI on dev only";
+
+    it(`${hook}: audit report to main under a [skip ci] head → the dev-only audit sentence is printed`, () => {
+      mainAtBase();
+      const head = commitFiles(
+        { "docs/audits/202611/security.md": "# Report\n" },
+        "docs(1): audit report bkit [skip ci]",
+      );
+      const r = push(hook, head, "refs/heads/main");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(DEV_ONLY);
+      expect(r.stderr.split(DEV_ONLY).length - 1).toBe(1);
+    });
+
+    it(`${hook}: code to main under a [skip ci] head → blocked, no claim that audit files were named`, () => {
+      mainAtBase();
+      commitFiles({ "src/a.ts": "b\n" }, "feat(1): a");
+      const head = commitFiles(PLAN, "docs(1): status bkit [skip ci]");
+      const r = push(hook, head, "refs/heads/main");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`BLOCKED: ${head} carries a CI-suppressing token`);
+      expect(r.stderr).not.toContain(DEV_ONLY);
+      expect(r.stderr).not.toContain("files are named above");
+      expect(r.calls).toEqual([]);
+    });
+
+    it(`${hook}: [skip ci] push to main with no origin/main → blocked, no claim that audit files were named`, () => {
+      const head = commitFiles(
+        { "docs/audits/202611/security.md": "# Report\n" },
+        "docs(1): audit report bkit [skip ci]",
+      );
+      const r = push(hook, head, "refs/heads/main");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("not proven a min push");
+      expect(r.stderr).not.toContain(DEV_ONLY);
+      expect(r.stderr).not.toContain("files are named above");
+      expect(r.calls).toEqual([]);
     });
 
     it(`${hook}: code to dev with a clean head → not blocked, full gate`, () => {
@@ -1260,9 +1396,36 @@ describe(".husky/pre-push min push", () => {
   });
 
   it(".husky/pre-push: a code push still runs them", () => {
-    const r = push(".husky/pre-push", commitFiles({ "src/a.ts": "b\n" }, "feat(1): a"));
-    expect(r.calls).toContain("bkit:check:dist");
+    const sha = commitFiles({ "src/a.ts": "b\n" }, "feat(1): a");
+    const r = push(".husky/pre-push", sha);
+    expect(r.calls).toContain(`bkit:check:dist --ref=${sha}`);
+    expect(r.calls).not.toContain("bkit:check:dist");
     expect(r.calls).toContain("bkit:lint:workflows");
+  });
+
+  it(".husky/pre-push: a push to dev checks the commit pushed to dev, which wins over the branch commit", () => {
+    const devSha = commitFiles({ "src/a.ts": "b\n" }, "feat(1): a");
+    const branchSha = commitFiles({ "src/a.ts": "c\n" }, "feat(1): b");
+    const r = push(
+      ".husky/pre-push",
+      devSha,
+      "refs/heads/dev",
+      ZERO,
+      `refs/heads/feat/1-x ${branchSha} refs/heads/feat/1-x ${ZERO}\n`,
+    );
+    expect(r.calls).toContain(`bkit:check:dist --ref=${devSha}`);
+    expect(r.calls).not.toContain(`bkit:check:dist --ref=${branchSha}`);
+    expect(r.calls).not.toContain("bkit:check:dist");
+  });
+
+  it(".husky/pre-push: a push with no dev or branch commit runs the dist check with no argument", () => {
+    const r = push(
+      ".husky/pre-push",
+      commitFiles({ "src/a.ts": "b\n" }, "feat(1): a"),
+      "refs/heads/other",
+    );
+    expect(r.calls).toContain("bkit:check:dist");
+    expect(r.calls.some((c) => c.startsWith("bkit:check:dist --ref"))).toBe(false);
   });
 });
 

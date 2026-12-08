@@ -16,7 +16,7 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
 const CLI = path.resolve(".bkit/core/engine/cli.ts");
 
 const PLUGIN_REL = ".agents/plugins/bkit";
-const HOOKS = ["gateguard", "guardrails", "readguard"] as const;
+const HOOKS = ["gateguard", "guardrails", "readguard", "rules"] as const;
 type HookName = (typeof HOOKS)[number];
 
 let consumer: string;
@@ -32,10 +32,17 @@ function newConversation(): string {
 function commandFor(name: HookName): string {
   const hooksJson = JSON.parse(
     fs.readFileSync(path.join(consumer, PLUGIN_REL, "hooks.json"), "utf-8"),
-  ) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } };
-  const matches = hooksJson.hooks.PreToolUse.flatMap((g) => g.hooks)
-    .map((h) => h.command)
-    .filter((c) => c.includes(`bkit-${name}.cjs`));
+  ) as {
+    hooks: {
+      SessionStart?: { command: string }[];
+      PreToolUse: { hooks: { command: string }[] }[];
+    };
+  };
+  const allCommands = [
+    ...(hooksJson.hooks.SessionStart ?? []).map((h) => h.command),
+    ...hooksJson.hooks.PreToolUse.flatMap((g) => g.hooks).map((h) => h.command),
+  ];
+  const matches = allCommands.filter((c) => c.includes(`bkit-${name}.cjs`));
   expect(matches, `exactly one ${name} command in the installed hooks.json`).toHaveLength(1);
   return matches[0];
 }
@@ -60,6 +67,7 @@ beforeAll(() => {
     gateguard: commandFor("gateguard"),
     guardrails: commandFor("guardrails"),
     readguard: commandFor("readguard"),
+    rules: commandFor("rules"),
   };
 
   // Same install with every hook script deleted: the commands must print nothing there.
@@ -78,12 +86,24 @@ afterAll(() => {
 function runCommand(
   command: string,
   cwd: string,
-  toolCall: object,
+  toolCall: object | null,
   conversationId: string,
-): { status: number | null; stdout: string; json: { decision?: string; reason?: string } | null } {
+): {
+  status: number | null;
+  stdout: string;
+  json: {
+    decision?: string;
+    reason?: string;
+    injectSteps?: { systemMessage?: { systemMessage?: string } }[];
+  } | null;
+} {
+  const payload =
+    toolCall === null
+      ? { conversationId, hookEventName: "SessionStart", workspacePaths: [consumer] }
+      : { conversationId, toolCall, workspacePaths: [consumer] };
   const res = spawnSync("sh", ["-c", command], {
     cwd,
-    input: JSON.stringify({ conversationId, toolCall, workspacePaths: [consumer] }),
+    input: JSON.stringify(payload),
     encoding: "utf-8",
     env: {
       ...process.env,
@@ -141,6 +161,17 @@ describe("installed Antigravity hook commands", () => {
         expect(repeat.json?.decision).toBe("deny");
         expect(repeat.json?.reason).toContain("Repeat the same call to proceed.");
       });
+      it("rules: SessionStart injects the rules-read advisory systemMessage once", () => {
+        const conversation = newConversation();
+        const first = runCommand(commands.rules, cwd(), null, conversation);
+        expect(first.status).toBe(0);
+        expect(first.json?.injectSteps?.[0]?.systemMessage?.systemMessage).toContain(
+          ".agents/rules.md",
+        );
+        const second = runCommand(commands.rules, cwd(), null, conversation);
+        expect(second.status).toBe(0);
+        expect(second.json).toEqual({});
+      });
     });
   }
 
@@ -152,10 +183,11 @@ describe("installed Antigravity hook commands", () => {
     for (const where of ["plugin folder", "workspace root"] as const) {
       it(`prints nothing from the ${where}, though the exit code is still 0`, () => {
         const cwd = cwdFor[where]();
-        const calls: [HookName, object][] = [
+        const calls: [HookName, object | null][] = [
           ["gateguard", newFileCall()],
           ["guardrails", deniedShellCall()],
           ["readguard", viewCall(path.join(consumer, "package.json"))],
+          ["rules", null],
         ];
         for (const [name, toolCall] of calls) {
           const r = runCommand(commands[name], cwd, toolCall, newConversation());

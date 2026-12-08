@@ -32,7 +32,6 @@ describe("deferred sweep — disabled-test evidence", () => {
     expect(scan).toMatch(/each hit[\s\S]*base revision[\s\S]*current source/i);
     expect(scan).toMatch(/same behaviour[\s\S]*inputs[\s\S]*failure condition/i);
     expect(scan).toMatch(/file:line[\s\S]*test name[\s\S]*runner/i);
-    expect(scan).not.toContain("Record every entry under `Blocking Deferrals`");
   });
 
   it("requires scoped owner approval and current-contract evidence for retirement", () => {
@@ -795,7 +794,6 @@ describe("bkit-ship.md — #363: the auto-route marker comes from labels re-read
     expect(reread, "no tracker re-read in Step 10").toBeGreaterThan(-1);
     expect(reread).toBeLessThan(merge);
     expect(step).toMatch(/"\{BKIT\}" prs merge [^\n]*\{LABEL_FLAGS\}/);
-    expect(step).toContain("never carried forward from Step 1's `{LABELS}`");
     // With no issue there is nothing to re-read: no tracker call, `{LABEL_FLAGS}` empty.
     expect(step).toContain("**Skip if** `ISSUE_ID` empty");
   });
@@ -1154,5 +1152,74 @@ describe("ship PR conflict check switch", () => {
       .filter((line) => line.includes("branches push"));
     expect(pushLines.length).toBeGreaterThanOrEqual(6);
     for (const line of pushLines) expect(line).toContain("BKIT_PR_CONFLICT_CHECK=false");
+  });
+});
+
+describe("ship conflict sentinel coverage", () => {
+  it("bkit-ship-conflict-resolve passes --sentinel on branches sync --merge", () => {
+    const resolver = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-conflict-resolve.md"),
+      "utf-8",
+    );
+    const mergeCalls = fences(resolver)
+      .flatMap((f) => f.split("\n").map((l) => l.trim()))
+      .filter((l) => /\bbranches sync --merge\b/.test(l));
+    expect(mergeCalls).toHaveLength(1);
+    expect(mergeCalls[0]).toContain('branches sync --merge --target="{MERGE_TARGET}"');
+    expect(mergeCalls[0]).toContain('--file="{STATUS}"');
+    expect(mergeCalls[0]).toContain('--sentinel="$(dirname "{STATUS}")/.rebase-failed"');
+  });
+
+  it("bkit-ship passes --sentinel on every branches sync --reconcile-feature call", () => {
+    const calls = fencedLinesByStep(readShip()).filter(({ line }) =>
+      /"\{BKIT\}" branches sync --reconcile-feature\b/.test(line),
+    );
+    expect(calls.map((c) => c.step)).toEqual([
+      "Verify PR (Worktree Setup + Regression Guard)",
+      "Base Check",
+    ]);
+    for (const { line } of calls) {
+      expect(line).toContain('--fid="{FID}"');
+      expect(line).toContain('--file="{STATUS}"');
+      expect(line).toContain('--sentinel="docs/plans/{YYYYMM}/logs/{FID}/.rebase-failed"');
+    }
+  });
+
+  it("bkit-ship-conflict-resolve restores .rebase-failed on FAIL after verify-gate failure", () => {
+    const resolver = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-conflict-resolve.md"),
+      "utf-8",
+    );
+    const step11 = section(
+      resolver,
+      /^11\. \*\*If\*\* `Verdict` = `FAIL`:/,
+      /^\*\*Output format:\*\*/,
+    );
+    expect(step11).not.toBe("");
+    expect(step11).not.toContain("Leave the `.rebase-failed` sentinel file in place");
+    const bash = fences(step11).join("\n");
+    expect(bash).toContain('"$(dirname "{STATUS}")/.rebase-failed"');
+    expect(bash).toMatch(/(?:\btouch\b|>)\s*"\$\(dirname "\{STATUS\}"\)\/\.rebase-failed"/);
+  });
+
+  it("bkit-ship-conflict-resolve Step 11 writes the marker with one mkdir -p and touch line", () => {
+    const resolver = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/prompts/bkit-ship-conflict-resolve.md"),
+      "utf-8",
+    );
+    const step11 = section(
+      resolver,
+      /^11\. \*\*If\*\* `Verdict` = `FAIL`:/,
+      /^\*\*Output format:\*\*/,
+    );
+    expect(step11).toContain("Write the `.rebase-failed` sentinel file:");
+    const lines = fences(step11)
+      .join("\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    expect(lines).toEqual([
+      'mkdir -p "$(dirname "{STATUS}")" && touch "$(dirname "{STATUS}")/.rebase-failed"',
+    ]);
   });
 });

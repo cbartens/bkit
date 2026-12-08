@@ -37,12 +37,14 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { detectInstalledModules } from "./check.js";
 import { remapTemplateDest } from "../../install/template-copies.js";
-import { syncProjectDocs } from "../../install/project-docs.js";
-import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, } from "../../install/cloud-env.js";
-import { syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
+import { syncAreaMap, syncProjectDocs } from "../../install/project-docs.js";
+import { CLAUDE_CLOUD_RELPATH, CODEX_CLOUD_RELPATH, CURSOR_CLOUD_RELPATH, writeClaudeCloudDoc, writeCodexCloudDoc, writeCursorCloudDoc, writeCursorCliPermissionsArtifact, resolveClaudeDerivedAllows, } from "../../install/cloud-env.js";
+import { writeCodexRulesArtifact } from "../../install/shell-permissions.js";
+import { formatTrackerAdoptionOffer, syncTemplateCopies, formatTemplateChanges, warnMissingLintStagedConfig, } from "../../install/template-copies.js";
 import { formatPayloadLinkChanges, syncPayloadLinks } from "../../install/payload-links.js";
 import { renderOpencodeJson, reconcileOpencodeJson } from "../../install/modules/opencode.js";
-import { renderManagedOutputs } from "../../install/modules/index.js";
+import { renderClaudeSettingsJson } from "../../install/shell-permissions.js";
+import { listRenderedOutputs, renderManagedOutputs, } from "../../install/modules/index.js";
 import { reconcileMcpJson, enrichClaudeSettingsAllows } from "../../install/modules/claude.js";
 import { parseModelLookup, applyModelOverrides, buildOpencodeModelLookup, buildAntigravityModelLookup, parseEffortMap, } from "../../render/models.js";
 /** Zero-value token map — markered-text templates managed on upgrade are token-free. */
@@ -185,44 +187,15 @@ export function runUpgrade(candidates, options) {
         if (blockMerge || format === "json") {
             const before = ws.writes.length;
             if (format === "json") {
-                // `contentOverride` (e.g. the rendered opencode.json with `@@OPENCODE_*@@`
-                // sentinels resolved) wins over the raw template.
-                if (contentOverride !== undefined && options.dryRun) {
-                    // Dry-run must NOT touch disk — mirror install's opencode.json dry-run path (no
-                    // `.bkit-staging/` temp file). Compare the consumer dest against the rendered
-                    // override directly.
-                    if (!fs.existsSync(absolutePath) ||
-                        fs.readFileSync(absolutePath, "utf-8") !== contentOverride) {
-                        ws.writes.push({ path: absolutePath, action: "write" });
-                    }
+                // `contentOverride` wins over the raw template: `opencode.json` reconciles via
+                // `reconcileOpencodeJson` (provider/MCP rules + retired `permission.bash` pruning),
+                // and `.claude/settings.json` passes its rendered hook-generated permissions directly
+                // to `writeTier2JsonContained` on both dry-run and real runs.
+                if (relPath === path.join(".opencode", "opencode.json") && contentOverride !== undefined) {
+                    reconcileOpencodeJson(contentOverride, absolutePath, options.dryRun, ws);
                 }
                 else {
-                    // writeTier2JsonContained reads from a path, so stage the override to a temp file.
-                    let jsonSrc = templatePath;
-                    let jsonTmp = null;
-                    if (contentOverride !== undefined) {
-                        jsonTmp = path.join(cwd, ".bkit-staging", "upgrade-json-rendered.json");
-                        fs.mkdirSync(path.dirname(jsonTmp), { recursive: true });
-                        fs.writeFileSync(jsonTmp, contentOverride, "utf-8");
-                        jsonSrc = jsonTmp;
-                    }
-                    try {
-                        writeTier2JsonContained(jsonSrc, absolutePath, options.dryRun, ws);
-                    }
-                    finally {
-                        if (jsonTmp) {
-                            try {
-                                fs.rmSync(jsonTmp, { force: true });
-                                const stagingDir = path.dirname(jsonTmp);
-                                if (fs.existsSync(stagingDir) && fs.readdirSync(stagingDir).length === 0) {
-                                    fs.rmdirSync(stagingDir);
-                                }
-                            }
-                            catch {
-                                // non-fatal staging cleanup
-                            }
-                        }
-                    }
+                    writeTier2JsonContained(templatePath, absolutePath, options.dryRun, ws, undefined, resolveClaudeDerivedAllows(cwd), contentOverride);
                 }
             }
             else {
@@ -314,13 +287,7 @@ export function updateCanonicalHashesAfterUpgrade(result, options) {
     const seedablePaths = new Set([...result.updated, ...result.skippedSeedable]);
     const fresh = {};
     for (const relPath of seedablePaths) {
-        // Exclude .agents/ internal files (docs.md, rules.md,
-        // skills.md, .env.example etc.) from canonicalHashes — they are not consumer-facing files
-        // whose hashes bkit uses for drift detection. Mirrors the same filter applied
-        // in the install path (install/modules/index.ts postDispatch). Template copies carry no
-        // hash there either.
-        if (relPath.startsWith(".agents" + path.sep))
-            continue;
+        // `.agents/` entries are dropped by mergeCanonicalHashes. Template copies carry no hash.
         if (relPath.startsWith(TEMPLATE_COPIES_DIR + path.sep))
             continue;
         const absolutePath = path.join(cwd, relPath);
@@ -500,6 +467,7 @@ export async function runUpgradeCommand(upgradeFlags) {
     // deep-merge cannot express. reconcileMcpJson handles them after runUpgrade, like install.
     const MCP_ROOT_RELPATH = ".mcp.json";
     const CURSOR_MCP_RELPATH = path.join(".cursor", "mcp.json");
+    const CLAUDE_SETTINGS_RELPATH = path.join(".claude", "settings.json");
     const candidates = [];
     const collectPayload = (dir, rel, skipTopDirs) => {
         for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -550,7 +518,9 @@ export async function runUpgradeCommand(upgradeFlags) {
                 }
                 const contentOverride = relPath === OPENCODE_JSON_RELPATH && upgradeOpencodeProvider
                     ? renderOpencodeJson(entAbs, upgradeTracker, upgradeOpencodeProvider, process.cwd())
-                    : undefined;
+                    : relPath === CLAUDE_SETTINGS_RELPATH
+                        ? renderClaudeSettingsJson(fs.readFileSync(entAbs, "utf-8"))
+                        : undefined;
                 candidates.push({
                     relPath,
                     templatePath: entAbs,
@@ -574,9 +544,8 @@ export async function runUpgradeCommand(upgradeFlags) {
         cwd: process.cwd(),
         tokens,
     });
-    // Refresh the consumer's `.bkit/templates/` copies and name what changed. The
-    // list is computed before overwriting, so it is exactly the package's template
-    // diff. The copies carry no hash, so nothing here feeds `.bkit/version`.
+    // Refresh the consumer's `.bkit/templates/` copies and name what changed. The copies
+    // carry no hash, so nothing here feeds `.bkit/version`.
     const templateChanges = syncTemplateCopies(process.cwd(), {
         dryRun: upgradeFlags.dryRun,
         ws: { writes: [] },
@@ -756,6 +725,13 @@ export async function runUpgradeCommand(upgradeFlags) {
                 console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
             }
         }
+        if (renderModules.has("codex")) {
+            const art = writeCodexRulesArtifact(cwd, upgradeFlags.dryRun);
+            if (art.wrote) {
+                artifactWrites.push(art.path);
+                console.log(`${LOG_PREFIX}${upgradeFlags.dryRun ? " [dry-run]" : ""} upgrade: ${art.path}`);
+            }
+        }
         if (renderModules.has("claude") && fs.existsSync(path.join(cwd, ".claude", "settings.json"))) {
             const enrichWs = { writes: [] };
             upgradeClaudeAllowDerived = enrichClaudeSettingsAllows(".claude/settings.json", cwd, upgradeFlags.dryRun, enrichWs);
@@ -764,9 +740,11 @@ export async function runUpgradeCommand(upgradeFlags) {
             }
         }
     }
-    // Project documents belong to the project: remove a legacy ownership wrapper and register each
-    // present document in `Project Documents` (a dry run only prints the preview). They carry no
-    // hash, so nothing here feeds `.bkit/version`.
+    // Project documents belong to the project: establish or reconcile the canonical `docs/areas.md`
+    // map, remove a legacy ownership wrapper on optional project docs and register present copies in
+    // `Project Documents` (a dry run only prints the preview). They carry no hash, so nothing here
+    // feeds `.bkit/version`.
+    syncAreaMap(process.cwd(), { dryRun: upgradeFlags.dryRun });
     syncProjectDocs(process.cwd(), { dryRun: upgradeFlags.dryRun });
     // Refresh canonicalHashes (from resulting on-disk content) AND bump pinnedVersion
     // to the version we just upgraded TO, so the next `bkit check` has nothing to write.
@@ -783,6 +761,7 @@ export async function runUpgradeCommand(upgradeFlags) {
             updated: [
                 ...result.updated,
                 ...renderedDocPaths,
+                ...listRenderedOutputs(process.cwd()),
                 ...mcpWs.writes.map((w) => path.relative(process.cwd(), w.path)),
                 ...artifactWrites,
             ],
@@ -797,6 +776,9 @@ export async function runUpgradeCommand(upgradeFlags) {
         });
     }
     console.log(`${LOG_PREFIX} Done. updated: ${result.updated.length}, skipped: ${result.skipped.length}, conflicts: ${result.conflicts.length}, re-rendered: ${rendered.length}`);
+    if (!upgradeFlags.dryRun && upgradeTracker !== "none") {
+        console.log(formatTrackerAdoptionOffer(LOG_PREFIX));
+    }
     // `.bkit/advisories.md` describes the upgraded repo, not the last install or check.
     // A real upgrade prints the missing-lint-staged line through the advisories; a dry run prints it here.
     if (upgradeFlags.dryRun)

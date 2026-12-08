@@ -24,7 +24,12 @@ import {
 } from "./analysis.js";
 import { CHALLENGE_SMALL } from "./workflow/challenge.js";
 
-/** The ledgers `bkit stats` reads, relative to the repo root. */
+/**
+ * The ledgers `bkit stats` reads, relative to the repo root.
+ * Reads whole rows in memory rather than `--brief` because repository stats
+ * aggregate numeric `lines`, `steps`, `time`, `rule`, `counter` and `reason`
+ * blocks that `--brief` omits.
+ */
 export const STATS_SOURCES = [
   ".bkit/stats.jsonl",
   ".bkit/friction.jsonl",
@@ -148,6 +153,19 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
       ...table(
         ["Agent type", "Subagents", "Runs", "Peak (tokens)", "Runs over cap"],
         context.byAgent.map((a) => [a.agent, a.subagents, a.runs, a.peak, a.overCap]),
+      ),
+    );
+  }
+
+  const { compactionRereads } = f;
+  out.push("### Post-compaction rules re-reads", "");
+  if (compactionRereads.rate === null) {
+    out.push("No compactions recorded (0/0, n/a).", "");
+  } else {
+    out.push(
+      ...table(
+        ["Compactions", "Rules re-reads", "Re-read rate"],
+        [[compactionRereads.compactions, compactionRereads.rereads, pct(compactionRereads.rate)]],
       ),
     );
   }

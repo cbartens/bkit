@@ -212,6 +212,31 @@ export function foldCiHandoff(rows, target) {
     }
     return state;
 }
+/** Validate an additive local gate evidence reference bounded under `gate-evidence/{id}/`. */
+export function isValidLocalEvidenceRef(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return false;
+    const v = value;
+    if (v.version !== 1)
+        return false;
+    if (typeof v.id !== "string" ||
+        v.id === "" ||
+        v.id === "." ||
+        v.id === ".." ||
+        !/^[A-Za-z0-9._-]+$/.test(v.id))
+        return false;
+    if (typeof v.manifest !== "string" || v.manifest.includes("\\"))
+        return false;
+    const parts = v.manifest.split("/");
+    if (parts.length < 3 ||
+        parts[0] !== "gate-evidence" ||
+        parts[1] !== v.id ||
+        parts
+            .slice(2)
+            .some((seg) => seg === "" || seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg)))
+        return false;
+    return typeof v.sha256 === "string" && /^[0-9a-f]{64}$/.test(v.sha256);
+}
 /** Validate the bounded CI evidence variant without relaxing local exit codes. */
 export function testRunProblem(value) {
     if (!value || typeof value !== "object")
@@ -227,6 +252,8 @@ export function testRunProblem(value) {
     if (r.source === "ci") {
         if (r.tested !== undefined)
             return "a CI evidence round records no tested snapshot";
+        if (r.localEvidence !== undefined)
+            return "a CI evidence round records no localEvidence";
         if (r.workflow !== "debug" ||
             r.step !== "debug-run-tests" ||
             r.verdict !== "FAIL" ||
@@ -260,6 +287,8 @@ export function testRunProblem(value) {
         return "invalid failure count";
     if (r.tested !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(r.tested)))
         return "tested must be a full commit sha";
+    if (r.localEvidence !== undefined && !isValidLocalEvidenceRef(r.localEvidence))
+        return "invalid localEvidence reference";
     return null;
 }
 /** A round belongs to exactly one saved evidence generation. */
@@ -317,7 +346,13 @@ export function fold(events) {
     const runs = [];
     for (const e of ordered) {
         if (e.type === "workflow-started") {
-            runs.push({ workflow: e.workflow, startedAt: e.at, status: "IN_PROGRESS", steps: [] });
+            runs.push({
+                workflow: e.workflow,
+                startedAt: e.at,
+                status: "IN_PROGRESS",
+                steps: [],
+                ...(typeof e.progress === "string" ? { progress: e.progress } : {}),
+            });
         }
         else if (e.type === "step-done") {
             const i = lastIndexOfWorkflow(runs, e.workflow);
@@ -347,6 +382,32 @@ export function fold(events) {
         }
     }
     return runs;
+}
+/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
+export const ENGINE_ROW_TYPES = new Set([
+    "decision-counts",
+    "decision-answer",
+]);
+/**
+ * Parse NDJSON status text in file order. A line that is not a JSON object comes back as
+ * `{ line, problem }` (1-based among the non-blank lines), never as "no rows". Imports nothing
+ * from `commands/`, so a reader of decision rows needs no command module.
+ */
+export function parseStatusLines(text, _label) {
+    const rows = [];
+    const lines = text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l !== "");
+    for (const [i, l] of lines.entries()) {
+        const parsed = parseJson(l);
+        if (!parsed.ok)
+            return { line: i + 1, problem: "not JSON" };
+        if (typeof parsed.value !== "object" || parsed.value === null)
+            return { line: i + 1, problem: "not a JSON object" };
+        rows.push(parsed.value);
+    }
+    return { rows };
 }
 /** True for a parsed `status.jsonl` row that is a complete `invocation` event. */
 export function isInvocationEvent(value) {
@@ -479,6 +540,10 @@ function engineActions(file) {
     }
     return out;
 }
+/** Every engine-action row of `file` with this key, in file order. */
+export function actionHistory(file, key) {
+    return engineActions(file).filter((r) => r.key === key);
+}
 /**
  * The row recording this action already done (same key, same hash), or undefined.
  * Same key with a different hash is a deliberate edit: act again.
@@ -524,9 +589,25 @@ export function ledgerOperationsFile(root, prepare = false) {
         privateDir(file);
     return file;
 }
-/** Create the private directory chain of `file`'s parent (0700). */
-function privateDir(file) {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+/** Create the private directory chain of `file`'s parent (0700), and narrow a parent that already existed. */
+export function privateDir(file) {
+    const dir = path.dirname(file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+}
+/**
+ * The landed effect of a receipted operation: offset and bytes from the receipt, the block from
+ * the operation's intent (or from `detail.block` of an old receipt). Undefined when unknown.
+ */
+export function ledgerEffect(file, operation) {
+    const receipt = engineActions(file)
+        .filter((r) => r.key === ledgerOpKey(operation))
+        .at(0);
+    const d = receipt?.detail;
+    if (d === undefined || typeof d.offset !== "number" || typeof d.bytes !== "number")
+        return undefined;
+    const block = typeof d.block === "string" ? d.block : ledgerIntent(file, operation)?.block;
+    return block === undefined ? undefined : { offset: d.offset, bytes: d.bytes, block };
 }
 /** Intents on `target` of this root with no receipt; none when there is no store. */
 export function pendingLedgerIntentsFor(root, target) {
@@ -567,7 +648,8 @@ export function ledgerOperation(file, operation, hash) {
 /**
  * Record the receipt of a finished ledger operation. A known operation with the same
  * hash returns its original row unchanged; one with another hash throws and writes nothing.
- * `detail` rides on the row so a replay can return the original effect.
+ * `detail` rides on the row so a replay can return the original effect: the offset and byte
+ * count of the landed block. The block itself lives once, in the operation's intent row.
  */
 export function recordLedgerOperation(file, a) {
     const known = ledgerOperation(file, a.operation, a.hash);

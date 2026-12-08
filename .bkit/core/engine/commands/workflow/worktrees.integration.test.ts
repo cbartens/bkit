@@ -21,7 +21,7 @@ import { localLimit } from "../../../../../vitest.timeout-budget";
  * Filesystem refusals on demand: `symlink` refuses every symlink (Windows without
  * Developer Mode), `bkitEnvCopy` fails a copy onto `.bkit/.env`. Off, both pass through.
  */
-const fsFaults = vi.hoisted(() => ({ symlink: false, bkitEnvCopy: false }));
+const fsFaults = vi.hoisted(() => ({ symlink: false, bkitEnvCopy: false, refuseRemove: "" }));
 const pathPlatform = vi.hoisted(() => ({ windows: false }));
 vi.mock("node:path", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:path")>();
@@ -43,11 +43,28 @@ vi.mock("node:fs", async (importOriginal) => {
     if (fsFaults.bkitEnvCopy && String(args[1]).endsWith("/.bkit/.env")) throw refused("copyfile");
     return real.cpSync(...args);
   };
-  return { ...real, default: { ...real, symlinkSync, cpSync }, symlinkSync, cpSync };
+  const rmSync = (...args: Parameters<typeof real.rmSync>) => {
+    if (String(args[0]) === fsFaults.refuseRemove) throw refused("remove");
+    return real.rmSync(...args);
+  };
+  return {
+    ...real,
+    default: { ...real, symlinkSync, cpSync, rmSync },
+    symlinkSync,
+    cpSync,
+    rmSync,
+  };
 });
 
 const FID = "42-thing";
 const MONTH = "202610";
+/** A path the carry commit keeps: the run's plan file is part of its record. */
+const RECORD_PLAN = `docs/plans/${MONTH}/${FID}-plan.md`;
+function writeRecordPlan(wt: string, text: string): void {
+  const p = path.join(wt, RECORD_PLAN);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, text);
+}
 const dirs: string[] = [];
 let stubLog = "";
 let direnvLog = "";
@@ -79,6 +96,7 @@ afterEach(() => {
   pathPlatform.windows = false;
   fsFaults.symlink = false;
   fsFaults.bkitEnvCopy = false;
+  fsFaults.refuseRemove = "";
   process.env.PATH = savedPath;
   delete process.env.STUB_EXIT;
   delete process.env.DIRENV_EXIT;
@@ -140,6 +158,7 @@ function fixture(): Fixture {
 /** Commit `body` to `file` on origin's `dev`. */
 function advanceDev(f: Fixture, file: string, body: string): string {
   git(f.seed, "pull", "-q", "origin", "dev");
+  fs.mkdirSync(path.dirname(path.join(f.seed, file)), { recursive: true });
   fs.writeFileSync(path.join(f.seed, file), body);
   git(f.seed, "add", file);
   git(f.seed, "commit", "-q", "-m", `dev: ${file}`);
@@ -679,6 +698,76 @@ describe("bkit worktrees setup — mint (resume)", () => {
     },
   );
 
+  describe("a plan-closed branch with a leftover push", () => {
+    const PLAN_LOG = `docs/plans/${MONTH}/logs/${FID}/plan-v2-reviewed.md`;
+    const RULE = "plan file of this feature";
+
+    async function branchesRebase(cwd: string) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runCommand(["branches", "rebase", "--json"], [branchesCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      });
+      return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+    }
+
+    /** The branch holds its own plan log and pushed it; the plan close then put its copy on dev. */
+    function leftoverPush(f: Fixture, branchFiles: Record<string, string>) {
+      for (const [rel, body] of Object.entries(branchFiles)) {
+        fs.mkdirSync(path.dirname(path.join(wtOf(f), rel)), { recursive: true });
+        fs.writeFileSync(path.join(wtOf(f), rel), body);
+        git(wtOf(f), "add", "-f", rel);
+      }
+      git(wtOf(f), "commit", "-q", "-m", "plan: branch copy");
+      expect(g(wtOf(f), "push", "-q", "origin", `HEAD:refs/heads/feat/${FID}`).status).toBe(0);
+    }
+
+    it("a plan-closed branch with a leftover push: branches rebase keeps dev's copy and setup then starts", async () => {
+      const f = await minted();
+      leftoverPush(f, { [PLAN_LOG]: "branch copy\n" });
+      advanceDev(f, PLAN_LOG, "dev copy\n");
+
+      const stopped = await setup(f.repo, "build", "--worktrees");
+      expect(stopped.code).toBe(3);
+      expect(stopped.json).toMatchObject({ rebaseConflict: true });
+      expect(git(wtOf(f), "diff", "--name-only", "--diff-filter=U")).toBe(PLAN_LOG);
+
+      const rebased = await branchesRebase(wtOf(f));
+      expect(rebased.code, rebased.err).toBe(0);
+      expect(rebased.json).toMatchObject({
+        outcome: "resolved",
+        resolved: [{ path: PLAN_LOG, how: "dev" }],
+        refused: null,
+      });
+      expect(rebased.err).toContain(`RESOLVED ${PLAN_LOG} — took the rebase target's copy`);
+      expect(fs.readFileSync(path.join(wtOf(f), PLAN_LOG), "utf-8")).toBe("dev copy\n");
+
+      const started = await setup(f.repo, "build", "--worktrees");
+      expect(started.code, started.err).toBe(0);
+      expect(started.json).toMatchObject({ mode: "resumed", rebaseConflict: false });
+    });
+
+    it("a code conflict beside the plan logs still stops the start, and the reason names the rule", async () => {
+      const f = await minted();
+      leftoverPush(f, { [PLAN_LOG]: "branch copy\n", "a.txt": "feature\n" });
+      advanceDev(f, "a.txt", "dev\n");
+      advanceDev(f, PLAN_LOG, "dev copy\n");
+
+      const stopped = await setup(f.repo, "build", "--worktrees");
+      expect(stopped.code).toBe(3);
+      expect(stopped.json).toMatchObject({ rebaseConflict: true });
+      expect(fs.existsSync(stopped.json.sentinel)).toBe(true);
+
+      const rebased = await branchesRebase(wtOf(f));
+      expect(rebased.code).toBe(3);
+      expect(rebased.json).toMatchObject({ outcome: "refused", refused: "a.txt", aborted: true });
+      expect(rebased.json.reason).toContain(RULE);
+      expect(fs.existsSync(stopped.json.sentinel)).toBe(true);
+    });
+  });
+
   it("rebases onto local dev while it is ahead of origin/dev, without rewriting its commits", async () => {
     const f = await minted();
     git(wtOf(f), "commit", "-q", "--allow-empty", "-m", "feature");
@@ -764,7 +853,10 @@ describe("bkit worktrees setup — mint (resume)", () => {
         mode: "resumed",
         sentinel: null,
         carriedDropped: [`${rel}/ship-summary.md`],
+        carriedAside: ["a.txt"],
       });
+      expect(r.json.asidePatch).toMatch(/set-aside\/[^/]+\/leftovers\.patch$/);
+      expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).not.toContain("a.txt");
       expect(r.err).toContain("committed the failed ship record left uncommitted");
       expect(git(wtOf(f), "log", "-1", "--format=%s")).toBe(
         `chore(${FID}): carry the failed ship record left uncommitted bkit`,
@@ -777,9 +869,1040 @@ describe("bkit worktrees setup — mint (resume)", () => {
         '"action":"rebase"',
       );
       expect(fs.readFileSync(path.join(logDir, "ship-summary.md"), "utf-8")).toBe("landed copy\n");
-      expect(fs.readFileSync(path.join(wtOf(f), "a.txt"), "utf-8")).toBe("ship doc edit\n");
+      expect(fs.readFileSync(path.join(wtOf(f), "a.txt"), "utf-8")).toBe("base\n");
+      expect(fs.readFileSync(r.json.asidePatch, "utf-8")).toContain("ship doc edit");
     },
   );
+
+  /** Commit `files` (path -> content) in the worktree: the tracked state a failed run started from. */
+  function commitTracked(f: Fixture, files: Record<string, string | Buffer>) {
+    for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(wtOf(f), rel)), { recursive: true });
+      fs.writeFileSync(path.join(wtOf(f), rel), body);
+    }
+    git(wtOf(f), "add", "--", ...Object.keys(files));
+    git(wtOf(f), "commit", "-q", "-m", "tracked");
+  }
+  const recordRel = `docs/plans/${MONTH}/logs/${FID}`;
+  const outboxOf = (f: Fixture) => path.join(f.repo, ".git", "bkit-outbox", FID);
+  /** Status lines other than the copied .env and the rebase's own status row. */
+  const strayStatus = (f: Fixture) =>
+    git(wtOf(f), "status", "--porcelain")
+      .split("\n")
+      .filter((l) => l !== "" && !l.endsWith(" .env") && !l.endsWith("status.jsonl"));
+  /** The patch applied on a detached checkout of `before` (HEAD ahead of the carry commit); returns that folder. */
+  function applyOn(f: Fixture, before: string, patch: string) {
+    const scratch = path.join(
+      path.dirname(f.repo),
+      `scratch-${path.basename(patch)}-${dirs.length}`,
+    );
+    expect(g(f.repo, "worktree", "add", "--detach", scratch, before).status).toBe(0);
+    const applied = g(scratch, "apply", patch);
+    expect(applied.stderr).toBe("");
+    expect(applied.status).toBe(0);
+    return scratch;
+  }
+
+  it("build: a resume after a refused step commits the run record only and sets the source edits aside", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "export const a = 1;\n", "src/app.test.ts": "test one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "export const a = 2;\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/app.test.ts"), "test two\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(r.json.carriedAside.slice().sort()).toEqual(["src/app.test.ts", "src/app.ts"]);
+    expect(r.json.asidePatch.startsWith(path.join(outboxOf(f), "set-aside"))).toBe(true);
+    expect(path.basename(r.json.asidePatch)).toBe("leftovers.patch");
+    expect(fs.statSync(r.json.asidePatch).mode & 0o777).toBe(0o600);
+    expect(r.err).toContain("src/app.ts");
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.ts"), "utf-8")).toBe(
+      "export const a = 1;\n",
+    );
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.test.ts"), "utf-8")).toBe("test one\n");
+    expect(strayStatus(f)).toEqual([]);
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "src/app.ts"), "utf-8")).toBe(
+      "export const a = 2;\n",
+    );
+  });
+
+  it("build: an untracked source file left by a failed run is set aside and removed from the tree", async () => {
+    const f = await minted();
+    fs.writeFileSync(path.join(wtOf(f), "fresh.ts"), "export {};\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside).toEqual(["fresh.ts"]);
+    expect(fs.existsSync(path.join(wtOf(f), "fresh.ts"))).toBe(false);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).not.toContain("fresh.ts");
+    expect(git(wtOf(f), "ls-files", "fresh.ts")).toBe("");
+    expect(fs.readFileSync(r.json.asidePatch, "utf-8")).toContain("export {};");
+    expect(strayStatus(f)).toEqual([]);
+  });
+
+  it("build: the set-aside patch applies on the pre-carry HEAD and gives back the failed run's tree", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/keep.ts": "keep\n", "src/gone.ts": "gone\n", "src/edit.ts": "v1\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/edit.ts"), "v2\n");
+    fs.rmSync(path.join(wtOf(f), "src/gone.ts"));
+    fs.writeFileSync(path.join(wtOf(f), "src/new.ts"), "new file\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(fs.existsSync(r.json.asidePatch)).toBe(true);
+    // The deletion is undone in the tree as well.
+    expect(fs.readFileSync(path.join(wtOf(f), "src/gone.ts"), "utf-8")).toBe("gone\n");
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "src/edit.ts"), "utf-8")).toBe("v2\n");
+    expect(fs.existsSync(path.join(scratch, "src/gone.ts"))).toBe(false);
+    expect(fs.readFileSync(path.join(scratch, "src/new.ts"), "utf-8")).toBe("new file\n");
+    expect(fs.readFileSync(path.join(scratch, "src/keep.ts"), "utf-8")).toBe("keep\n");
+  });
+
+  it("build: a leftover binary file is held byte for byte in the patch and restored", async () => {
+    const f = await minted();
+    const original = Buffer.from([0, 1, 2, 3, 255, 254, 0, 9]);
+    const edited = Buffer.from([0, 255, 128, 0, 7, 7, 0, 1, 2]);
+    const fresh = Buffer.from([0, 0, 255, 1, 0, 200, 13, 10, 0]);
+    commitTracked(f, { "assets/tracked.bin": original });
+    fs.writeFileSync(path.join(wtOf(f), "assets/tracked.bin"), edited);
+    fs.writeFileSync(path.join(wtOf(f), "assets/fresh.bin"), fresh);
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside.slice().sort()).toEqual(["assets/fresh.bin", "assets/tracked.bin"]);
+    expect(fs.readFileSync(path.join(wtOf(f), "assets/tracked.bin")).equals(original)).toBe(true);
+    expect(fs.existsSync(path.join(wtOf(f), "assets/fresh.bin"))).toBe(false);
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "assets/tracked.bin")).equals(edited)).toBe(true);
+    expect(fs.readFileSync(path.join(scratch, "assets/fresh.bin")).equals(fresh)).toBe(true);
+  });
+
+  it("build: an untracked file in a directory that exists only as a leftover is set aside and its directory removed", async () => {
+    const f = await minted();
+    fs.mkdirSync(path.join(wtOf(f), "newdir/sub"), { recursive: true });
+    fs.writeFileSync(path.join(wtOf(f), "newdir/sub/file.ts"), "deep\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside).toEqual(["newdir/sub/file.ts"]);
+    expect(fs.existsSync(path.join(wtOf(f), "newdir/sub/file.ts"))).toBe(false);
+    expect(fs.existsSync(path.join(wtOf(f), "newdir"))).toBe(false);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).not.toContain("newdir");
+    expect(fs.readFileSync(r.json.asidePatch, "utf-8")).toContain("deep");
+  });
+
+  it("build: a leftover in a path with a space is set aside", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/other file.ts": "one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/other file.ts"), "two\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/my file.ts"), "spaced\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside.slice().sort()).toEqual(["src/my file.ts", "src/other file.ts"]);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(fs.existsSync(path.join(wtOf(f), "src/my file.ts"))).toBe(false);
+    expect(fs.readFileSync(path.join(wtOf(f), "src/other file.ts"), "utf-8")).toBe("one\n");
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "src/my file.ts"), "utf-8")).toBe("spaced\n");
+    expect(fs.readFileSync(path.join(scratch, "src/other file.ts"), "utf-8")).toBe("two\n");
+  });
+
+  it("build: a resume with no leftover outside the record writes no patch and says so", async () => {
+    const f = await minted();
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside).toEqual([]);
+    expect(r.json.asidePatch).toBeNull();
+    expect(r.json.carriedSha).toBe(git(wtOf(f), "rev-parse", "HEAD"));
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(fs.existsSync(path.join(outboxOf(f), "set-aside"))).toBe(false);
+  });
+
+  it("build: a patch that cannot be written stops the resume with the tree as it found it", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/fresh.ts"), "fresh\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    fs.mkdirSync(outboxOf(f), { recursive: true });
+    fs.writeFileSync(path.join(outboxOf(f), "set-aside"), "in the way\n");
+    const head = git(wtOf(f), "rev-parse", "HEAD");
+    const snapshot = () =>
+      git(wtOf(f), "status", "--porcelain")
+        .split("\n")
+        .filter((l) => !l.includes(".rebase-failed"))
+        .join("\n");
+    const statusBefore = snapshot();
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(9);
+    expect(r.json.carriedSha).toBeNull();
+    expect(r.err).toMatch(/set-aside/);
+    expect(git(wtOf(f), "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.ts"), "utf-8")).toBe("two\n");
+    expect(fs.readFileSync(path.join(wtOf(f), "src/fresh.ts"), "utf-8")).toBe("fresh\n");
+    expect(fs.readFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "utf-8")).toBe(
+      "record\n",
+    );
+    expect(snapshot()).toBe(statusBefore);
+  });
+
+  it("build: a set-aside patch applies whatever the repo's diff config (diff.external, diff.noprefix, color.diff)", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "export const a = 1;\n" });
+    git(f.repo, "config", "diff.external", "/bin/echo");
+    git(f.repo, "config", "diff.noprefix", "true");
+    git(f.repo, "config", "color.diff", "always");
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "export const a = 2;\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside).toEqual(["src/app.ts"]);
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.ts"), "utf-8")).toBe(
+      "export const a = 1;\n",
+    );
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "src/app.ts"), "utf-8")).toBe(
+      "export const a = 2;\n",
+    );
+  });
+
+  it("build: a leftover with a textconv diff driver is set aside byte for byte", async () => {
+    const f = await minted();
+    const driver = path.join(path.dirname(f.repo), "upper.sh");
+    fs.writeFileSync(driver, '#!/bin/sh\ntr a-z A-Z < "$1"\n');
+    fs.chmodSync(driver, 0o755);
+    commitTracked(f, {
+      ".gitattributes": "*.lockb diff=lockb\n",
+      "deps.lockb": "original lock\n",
+    });
+    git(f.repo, "config", "diff.lockb.textconv", driver);
+    const edited = "edited lock bytes\n";
+    fs.writeFileSync(path.join(wtOf(f), "deps.lockb"), edited);
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const before = git(wtOf(f), "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedAside).toEqual(["deps.lockb"]);
+    expect(fs.readFileSync(path.join(wtOf(f), "deps.lockb"), "utf-8")).toBe("original lock\n");
+    const scratch = applyOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "deps.lockb"), "utf-8")).toBe(edited);
+  });
+
+  it("build: a staged leftover deleted from the tree never rides into the carry commit", async () => {
+    const f = await minted();
+    fs.mkdirSync(path.join(wtOf(f), "src"), { recursive: true });
+    fs.writeFileSync(path.join(wtOf(f), "src/staged.ts"), "staged\n");
+    git(wtOf(f), "add", "--", "src/staged.ts");
+    fs.rmSync(path.join(wtOf(f), "src/staged.ts"));
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(git(wtOf(f), "ls-files", "src/staged.ts")).toBe("");
+  });
+
+  it("build: a staged edit whose tree copy is back at HEAD is set aside, not committed", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    git(wtOf(f), "add", "--", "src/app.ts");
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "one\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(git(wtOf(f), "show", "HEAD:src/app.ts")).toBe("one");
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(r.json.asidePatch).not.toBeNull();
+    expect(fs.readFileSync(r.json.asidePatch, "utf-8")).toContain("+two");
+  });
+
+  it("build: a leftover nested git repository never crashes the resume and keeps its files", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n" });
+    const nested = path.join(wtOf(f), "vendor/lib");
+    fs.mkdirSync(nested, { recursive: true });
+    expect(g(nested, "init", "-q").status).toBe(0);
+    fs.writeFileSync(path.join(nested, "kept.txt"), "kept\n");
+    expect(g(nested, "add", "kept.txt").status).toBe(0);
+    expect(g(nested, "commit", "-q", "-m", "inner").status).toBe(0);
+    fs.writeFileSync(path.join(nested, "wip.txt"), "work in progress\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(path.join(nested, "wip.txt"), "utf-8")).toBe("work in progress\n");
+    expect(r.json.carriedAside).toEqual(["src/app.ts"]);
+    expect(r.err).toContain("vendor/lib/");
+  });
+
+  it.each([
+    { kind: "ignored file", prepare: (cfg: string) => cfg },
+    {
+      kind: "nested repository",
+      prepare: (cfg: string) => {
+        const nested = path.join(cfg, "nested");
+        fs.mkdirSync(nested);
+        expect(g(nested, "init", "-q").status).toBe(0);
+        expect(g(nested, "commit", "--allow-empty", "-qm", "nested").status).toBe(0);
+        return nested;
+      },
+    },
+  ])("build: restoring a file over a directory preserves a hidden $kind", async ({ prepare }) => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { cfg: "original\n", ".gitignore": "*.log\n" });
+    const cfg = path.join(wt, "cfg");
+    fs.unlinkSync(cfg);
+    fs.mkdirSync(cfg);
+    const hidden = prepare(cfg);
+    const hiddenHead = git(hidden, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(hidden, "precious.log"), "keep\n");
+    fs.writeFileSync(path.join(cfg, "visible"), "also keep\n");
+    const log = `${recordRel}/completed.md`;
+    advanceDev(f, log, "landed\n");
+    fs.writeFileSync(path.join(wt, log), "local record\n");
+    writeRecordPlan(wt, "record\n");
+    const head = git(wt, "rev-parse", "HEAD");
+    const index = git(wt, "write-tree");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(9);
+    expect(fs.readFileSync(path.join(hidden, "precious.log"), "utf8")).toBe("keep\n");
+    expect(fs.readFileSync(path.join(cfg, "visible"), "utf8")).toBe("also keep\n");
+    expect(fs.readFileSync(path.join(wt, log), "utf8")).toBe("local record\n");
+    expect(git(hidden, "rev-parse", "HEAD")).toBe(hiddenHead);
+    expect(git(wt, "write-tree")).toBe(index);
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+    expect(r.err).toContain("cfg/");
+  });
+
+  it("build: restoring a file over a fully saved directory succeeds", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { cfg: "original\n" });
+    const head = git(wt, "rev-parse", "HEAD");
+    fs.unlinkSync(path.join(wt, "cfg"));
+    fs.mkdirSync(path.join(wt, "cfg"));
+    fs.writeFileSync(path.join(wt, "cfg/visible"), "keep\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(fs.readFileSync(path.join(wt, "cfg"), "utf8")).toBe("original\n");
+    const scratch = applyOn(f, head, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "cfg/visible"), "utf8")).toBe("keep\n");
+  });
+
+  it("build: a partial set-aside reports its recovery patch and retains ignore rules", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    const head = git(wt, "rev-parse", "HEAD");
+    for (const [file, body] of Object.entries({
+      ".gitignore": "*.log\n",
+      "precious.log": "hidden\n",
+      first: "one\n",
+      second: "two\n",
+    }))
+      fs.writeFileSync(path.join(wt, file), body);
+    fsFaults.refuseRemove = path.join(wt, "second");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(9);
+    expect(fs.existsSync(path.join(wt, "first"))).toBe(false);
+    expect(r.json.asidePatch).toEqual(expect.any(String));
+    expect(r.json.carriedAside.sort()).toEqual(["first", "second"]);
+    const scratch = applyOn(f, head, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(scratch, "first"), "utf8")).toBe("one\n");
+    expect(fs.readFileSync(path.join(scratch, "second"), "utf8")).toBe("two\n");
+    expect(g(wt, "check-ignore", "-q", "precious.log").status).toBe(0);
+    expect(fs.readFileSync(path.join(wt, "precious.log"), "utf8")).toBe("hidden\n");
+  });
+
+  async function withSubmodule() {
+    const f = await minted();
+    const wt = wtOf(f);
+    expect(
+      g(wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", f.seed, "lib").status,
+    ).toBe(0);
+    expect(g(wt, "commit", "-qm", "track submodule").status).toBe(0);
+    const sub = path.join(wt, "lib");
+    return { f, wt, sub, original: git(sub, "rev-parse", "HEAD") };
+  }
+
+  it.each([
+    { kind: "alone", files: [] },
+    { kind: "beside a source edit", files: ["a.txt"] },
+  ])("build: saves an ignored submodule commit $kind", async ({ files }) => {
+    const { f, wt, sub, original } = await withSubmodule();
+    expect(g(wt, "config", "submodule.lib.ignore", "all").status).toBe(0);
+    expect(g(sub, "commit", "--allow-empty", "-qm", "move").status).toBe(0);
+    const moved = git(sub, "rev-parse", "HEAD");
+    for (const file of files) fs.writeFileSync(path.join(wt, file), "also saved\n");
+    writeRecordPlan(wt, "record\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(git(sub, "rev-parse", "HEAD")).toBe(original);
+    expect(r.json.carriedAside.sort()).toEqual([...files, "lib"].sort());
+    const retry = await setup(f.repo, "build", "--worktrees");
+    expect(retry.code, retry.err).toBe(0);
+    expect(retry.json.asidePatch).toBeNull();
+    expect(g(wt, "apply", "--cached", r.json.asidePatch).status).toBe(0);
+    expect(git(wt, "rev-parse", ":lib")).toBe(moved);
+    for (const file of files) expect(g(wt, "show", `:${file}`).stdout).toBe("also saved\n");
+  });
+
+  it("build: commits only protective untracked ignore rules and keeps personal files across two successful resumes", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    const before = git(wt, "rev-parse", "HEAD");
+    for (const dir of ["nested/hidden", "redundant", "unused"])
+      fs.mkdirSync(path.join(wt, dir), { recursive: true });
+    const files = {
+      ".gitignore": "*.personal\n!visible.personal\n",
+      "nested/.gitignore": "hidden/\n",
+      "redundant/.gitignore": "*.personal\n",
+      "unused/.gitignore": "*.absent\n",
+      "mine.personal": "private root\n",
+      "nested/hidden/private.local": "private nested\n",
+      "redundant/file.personal": "private redundant\n",
+      "visible.personal": "visible draft\n",
+      "a.txt": "rejected source edit\n",
+    };
+    for (const [rel, body] of Object.entries(files)) fs.writeFileSync(path.join(wt, rel), body);
+    writeRecordPlan(wt, "record\n");
+    advanceDev(f, "upstream", "upstream\n");
+
+    const first = await setup(f.repo, "build", "--worktrees");
+    expect(first.code, first.err).toBe(0);
+    expect(
+      git(wt, "diff-tree", "--no-commit-id", "--name-only", "-r", first.json.carriedSha)
+        .split("\n")
+        .sort(),
+    ).toEqual([".gitignore", RECORD_PLAN, "nested/.gitignore"].sort());
+    expect(git(wt, "show", "HEAD:.gitignore")).toBe(files[".gitignore"].trimEnd());
+    expect(git(wt, "show", "HEAD:nested/.gitignore")).toBe("hidden/");
+    expect(first.json.carriedAside.sort()).toEqual([
+      "a.txt",
+      "redundant/.gitignore",
+      "unused/.gitignore",
+      "visible.personal",
+    ]);
+    const recovered = recoverIndexOn(f, before, first.json.asidePatch);
+    expect(git(recovered, "diff", "--cached", "--name-only").split("\n").sort()).toEqual(
+      first.json.carriedAside,
+    );
+    expect(fs.readFileSync(path.join(recovered, "a.txt"), "utf8")).toBe(files["a.txt"]);
+    const second = await setup(f.repo, "build", "--worktrees");
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({ asidePatch: null, carriedAside: [] });
+    for (const rel of [
+      "mine.personal",
+      "nested/hidden/private.local",
+      "redundant/file.personal",
+    ] as const) {
+      expect(fs.readFileSync(path.join(wt, rel), "utf8")).toBe(files[rel]);
+      expect(g(wt, "check-ignore", "-q", rel).status).toBe(0);
+      expect(g(wt, "ls-files", "--error-unmatch", "--", rel).status).toBe(1);
+    }
+  });
+
+  it("build: keeps an untracked protective rule when a changed tracked rule goes into the patch", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { "nested/.gitignore": "*.old\n" });
+    fs.writeFileSync(path.join(wt, "nested/.gitignore"), "*.mine\n");
+    fs.writeFileSync(path.join(wt, ".gitignore"), "*.mine\n");
+    fs.writeFileSync(path.join(wt, "nested/private.mine"), "personal\n");
+    const first = await setup(f.repo, "build", "--worktrees");
+    expect(first.code, first.err).toBe(0);
+    expect(first.json.carriedAside).toEqual(["nested/.gitignore"]);
+    expect(git(wt, "show", "--name-only", "--format=", first.json.carriedSha)).toBe(".gitignore");
+    expect(git(wt, "show", "HEAD:nested/.gitignore")).toBe("*.old");
+    const second = await setup(f.repo, "build", "--worktrees");
+    expect(second.code, second.err).toBe(0);
+    expect(second.json.asidePatch).toBeNull();
+    expect(fs.readFileSync(path.join(wt, "nested/private.mine"), "utf8")).toBe("personal\n");
+  });
+
+  it("build: a retry after partially removing ignore rules preserves personal files", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    fs.mkdirSync(path.join(wt, "zz-rules"));
+    fs.writeFileSync(path.join(wt, ".gitignore"), "*.hold\n");
+    fs.writeFileSync(path.join(wt, "private.hold"), "personal\n");
+    fs.writeFileSync(path.join(wt, "zz-rules/.gitignore"), "*.local\n");
+    fsFaults.refuseRemove = path.join(wt, "zz-rules/.gitignore");
+    const failed = await setup(f.repo, "build", "--worktrees");
+    expect(failed.code).toBe(9);
+    expect(failed.json.asidePatch).toEqual(expect.any(String));
+    expect(g(wt, "check-ignore", "-q", "private.hold").status).toBe(0);
+    fsFaults.refuseRemove = "";
+    const retried = await setup(f.repo, "build", "--worktrees");
+    expect(retried.code, retried.err).toBe(0);
+    expect(fs.readFileSync(path.join(wt, "private.hold"), "utf8")).toBe("personal\n");
+    expect(retried.json.carriedAside).toEqual(["zz-rules/.gitignore"]);
+    expect(git(wt, "show", "HEAD:.gitignore")).toBe("*.hold");
+  });
+
+  it.each([
+    { eol: "lf", bytes: "first\r\nsecond\nthird\r\n" },
+    { eol: "crlf", bytes: "first\nsecond\n" },
+  ])(
+    "build: refuses normalized bytes before removing the original with eol=$eol",
+    async ({ eol, bytes }) => {
+      const f = await minted();
+      const wt = wtOf(f);
+      commitTracked(f, { cfg: "original\n", ".gitattributes": `cfg/*.txt text eol=${eol}\n` });
+      fs.unlinkSync(path.join(wt, "cfg"));
+      fs.mkdirSync(path.join(wt, "cfg"));
+      const raw = Buffer.from(bytes);
+      fs.writeFileSync(path.join(wt, "cfg/personal.txt"), raw);
+      const index = git(wt, "write-tree");
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(9);
+      expect(r.json.asidePatch).toBeNull();
+      expect(r.err).toContain("cfg/personal.txt");
+      expect(fs.readFileSync(path.join(wt, "cfg/personal.txt"))).toEqual(raw);
+      expect(git(wt, "write-tree")).toBe(index);
+    },
+  );
+
+  it("build: a text edit that round-trips through Git attributes remains recoverable", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { ".gitattributes": "*.txt text eol=crlf\n" });
+    const head = git(wt, "rev-parse", "HEAD");
+    const raw = Buffer.from("consistent\r\nline endings\r\n");
+    fs.writeFileSync(path.join(wt, "draft.txt"), raw);
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    const recovered = applyOn(f, head, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(recovered, "draft.txt"))).toEqual(raw);
+  });
+
+  function recoverIndexOn(f: Fixture, before: string, patch: string) {
+    const recovered = path.join(path.dirname(f.repo), "recovered");
+    expect(
+      g(f.repo, "worktree", "add", "--detach", "--no-checkout", recovered, before).status,
+    ).toBe(0);
+    expect(g(recovered, "read-tree", "HEAD").status).toBe(0);
+    expect(g(recovered, "apply", "--cached", "--whitespace=nowarn", patch).status).toBe(0);
+    expect(g(recovered, "checkout-index", "--all").status).toBe(0);
+    return recovered;
+  }
+
+  it("build: refuses bytes that a detached recovery worktree would check out differently", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { ".gitattributes": "*.txt text\n", "notes.txt": "seed\n" });
+    expect(g(f.repo, "config", "core.autocrlf", "false").status).toBe(0);
+    expect(g(f.repo, "config", "core.eol", "lf").status).toBe(0);
+    expect(g(f.repo, "config", "extensions.worktreeConfig", "true").status).toBe(0);
+    expect(g(wt, "config", "--worktree", "core.eol", "crlf").status).toBe(0);
+    const bytes = Buffer.from("edited\r\nsecond line\r\n");
+    fs.writeFileSync(path.join(wt, "notes.txt"), bytes);
+    const head = git(wt, "rev-parse", "HEAD");
+    const index = git(wt, "write-tree");
+    const worktrees = git(f.repo, "worktree", "list", "--porcelain");
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(9);
+    expect(r.json.asidePatch).toBeNull();
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+    expect(git(wt, "write-tree")).toBe(index);
+    expect(fs.readFileSync(path.join(wt, "notes.txt"))).toEqual(bytes);
+    expect(git(f.repo, "worktree", "list", "--porcelain")).toBe(worktrees);
+  });
+
+  it("build: refuses before a protective rule is hidden by a restored parent rule", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { ".gitignore": "/pkg/.gitignore\n" });
+    const head = git(wt, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(wt, ".gitignore"), "# failed edit\n");
+    fs.mkdirSync(path.join(wt, "pkg"));
+    fs.writeFileSync(path.join(wt, "pkg/.gitignore"), "scratch.bin\n");
+    fs.writeFileSync(path.join(wt, "pkg/scratch.bin"), "personal\n");
+    writeRecordPlan(wt, "record\n");
+    const index = git(wt, "write-tree");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(9);
+      expect(r.json.asidePatch).toBeNull();
+      expect(r.json.carriedSha).toBeNull();
+      expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+      expect(git(wt, "write-tree")).toBe(index);
+      expect(fs.readFileSync(path.join(wt, ".gitignore"), "utf8")).toBe("# failed edit\n");
+      expect(fs.readFileSync(path.join(wt, "pkg/.gitignore"), "utf8")).toBe("scratch.bin\n");
+      expect(g(wt, "check-ignore", "-q", "pkg/scratch.bin").status).toBe(0);
+      expect(fs.readFileSync(path.join(wt, "pkg/scratch.bin"), "utf8")).toBe("personal\n");
+    }
+  });
+
+  it.each(["shared.excludes", "./config/shared.excludes"])(
+    "build: honors a repo-relative excludes file when deciding whether to carry a rule (%s)",
+    async (configured) => {
+      const f = await minted();
+      const wt = wtOf(f);
+      commitTracked(f, { [configured]: "*.local\n" });
+      expect(g(f.repo, "config", "core.excludesFile", configured).status).toBe(0);
+      fs.mkdirSync(path.join(wt, "pkg"));
+      fs.writeFileSync(path.join(wt, "pkg/.gitignore"), "*.local\n");
+      fs.writeFileSync(path.join(wt, "pkg/user.local"), "personal\n");
+      writeRecordPlan(wt, "record\n");
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(0);
+      expect(r.json.carriedAside).toEqual(["pkg/.gitignore"]);
+      expect(git(wt, "show", "--name-only", "--format=", r.json.carriedSha)).toBe(RECORD_PLAN);
+      expect(g(wt, "check-ignore", "-q", "pkg/user.local").status).toBe(0);
+      expect(fs.readFileSync(path.join(wt, "pkg/user.local"), "utf8")).toBe("personal\n");
+    },
+  );
+
+  async function caseSpelledExcludesFixture() {
+    const f = await minted();
+    const wt = wtOf(f);
+    const configured = "./Settings/Field.ignore";
+    commitTracked(f, { "settings/field.ignore": "*.local\n" });
+    expect(g(wt, "config", "core.excludesFile", configured).status).toBe(0);
+    fs.mkdirSync(path.join(wt, "pkg"));
+    fs.writeFileSync(path.join(wt, "pkg/.gitignore"), "*.local\n");
+    fs.writeFileSync(path.join(wt, "pkg/user.local"), "personal\n");
+    writeRecordPlan(wt, "record\n");
+    return { f, wt, configured: path.join(wt, configured) };
+  }
+
+  it("build: honors a stable excludes file with different case in the config", async (ctx) => {
+    const { f, wt, configured } = await caseSpelledExcludesFixture();
+    ctx.skip(!fs.existsSync(configured), "requires a case-insensitive filesystem");
+    expect(fs.realpathSync.native(configured)).toBe(
+      fs.realpathSync.native(path.join(wt, "settings/field.ignore")),
+    );
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.carriedAside).toEqual(["pkg/.gitignore"]);
+    expect(git(wt, "show", "--name-only", "--format=", r.json.carriedSha)).toBe(RECORD_PLAN);
+    expect(g(wt, "check-ignore", "-q", "pkg/user.local").status).toBe(0);
+    expect(fs.readFileSync(path.join(wt, "pkg/user.local"), "utf8")).toBe("personal\n");
+  });
+
+  it("build: refuses a changed excludes file when Git and disk spell it differently", async (ctx) => {
+    const { f, wt, configured } = await caseSpelledExcludesFixture();
+    ctx.skip(!fs.existsSync(configured), "requires a case-insensitive filesystem");
+    const file = path.join(wt, "settings/FiELD.ignore");
+    const intermediate = path.join(wt, "settings/renaming");
+    fs.renameSync(path.join(wt, "settings/field.ignore"), intermediate);
+    fs.renameSync(intermediate, file);
+    fs.writeFileSync(file, "*.local\n*.draft\n");
+    expect(fs.readdirSync(path.dirname(file))).toContain("FiELD.ignore");
+    expect(git(wt, "diff", "--name-only", "HEAD", "--", "settings")).toBe("settings/field.ignore");
+    const head = git(wt, "rev-parse", "HEAD");
+    const index = git(wt, "write-tree");
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(9);
+    expect(r.err).toContain("cleanup would change core.excludesFile");
+    expect(r.json.asidePatch).toBeNull();
+    expect(r.json.carriedSha).toBeNull();
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+    expect(git(wt, "write-tree")).toBe(index);
+    expect(fs.readFileSync(file, "utf8")).toBe("*.local\n*.draft\n");
+    expect(fs.readFileSync(path.join(wt, "pkg/.gitignore"), "utf8")).toBe("*.local\n");
+    expect(fs.readFileSync(path.join(wt, "pkg/user.local"), "utf8")).toBe("personal\n");
+  });
+
+  it.each([
+    {
+      kind: "parent traversal after a directory link",
+      configured: "chosen/../settings.ignore",
+      original: "active/sub",
+    },
+    {
+      kind: "a changed intermediate link",
+      configured: "chosen/settings.ignore",
+      original: "default",
+    },
+  ])(
+    "build: preserves the tree when the excludes file depends on $kind",
+    async ({ configured, original }) => {
+      const f = await minted();
+      const wt = wtOf(f);
+      commitTracked(f, {
+        "settings.ignore": "# root rules\n",
+        "default/settings.ignore": "# default rules\n",
+        "active/settings.ignore": "*.local\n",
+        "active/sub/settings.ignore": "*.local\n",
+      });
+      fs.symlinkSync("middle", path.join(wt, "chosen"), "dir");
+      fs.symlinkSync(original, path.join(wt, "middle"), "dir");
+      expect(g(wt, "add", "--", "chosen", "middle").status).toBe(0);
+      expect(g(wt, "commit", "-qm", "record settings links").status).toBe(0);
+      fs.unlinkSync(path.join(wt, "middle"));
+      fs.symlinkSync("active/sub", path.join(wt, "middle"), "dir");
+      expect(g(wt, "config", "core.excludesFile", configured).status).toBe(0);
+      fs.mkdirSync(path.join(wt, "pkg"));
+      fs.writeFileSync(path.join(wt, "pkg/.gitignore"), "notes.local\n");
+      fs.writeFileSync(path.join(wt, "pkg/notes.local"), "local notes\n");
+      writeRecordPlan(wt, "record\n");
+      // Only the configured excludes file matches this name.
+      expect(g(wt, "check-ignore", "-q", "pkg/other.local").status).toBe(0);
+      const head = git(wt, "rev-parse", "HEAD");
+      const index = git(wt, "write-tree");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const r = await setup(f.repo, "build", "--worktrees");
+        expect(r.code, r.err).toBe(9);
+        expect(r.json.asidePatch).toBeNull();
+        expect(r.json.carriedSha).toBeNull();
+        expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+        expect(git(wt, "write-tree")).toBe(index);
+        expect(fs.readlinkSync(path.join(wt, "middle"))).toBe("active/sub");
+        expect(fs.readFileSync(path.join(wt, "pkg/.gitignore"), "utf8")).toBe("notes.local\n");
+        expect(fs.readFileSync(path.join(wt, "pkg/notes.local"), "utf8")).toBe("local notes\n");
+        expect(g(wt, "check-ignore", "-q", "pkg/notes.local").status).toBe(0);
+      }
+    },
+  );
+
+  it("build: preserves directory spelling and ignored siblings of a case-only directory rename", async (ctx) => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { "Folder/tracked": "base\n", ".gitignore": "*.local\n" });
+    fs.writeFileSync(path.join(wt, "Folder/scratch.local"), "personal\n");
+    expect(g(wt, "mv", "Folder", "hop").status).toBe(0);
+    expect(g(wt, "mv", "hop", "FOLDER").status).toBe(0);
+    ctx.skip(
+      !fs.existsSync(path.join(wt, "Folder/tracked")),
+      "requires a case-insensitive filesystem",
+    );
+    const index = git(wt, "write-tree");
+    const head = git(wt, "rev-parse", "HEAD");
+    for (let i = 0; i < 2; i++) {
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(9);
+      expect(r.json.asidePatch).toBeNull();
+      expect(
+        fs
+          .readdirSync(wt)
+          .filter((p) => p.toLowerCase() === "folder")
+          .sort(),
+      ).toEqual(["FOLDER"]);
+      expect(fs.readFileSync(path.join(wt, "FOLDER/scratch.local"), "utf8")).toBe("personal\n");
+    }
+    expect(git(wt, "write-tree")).toBe(index);
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it.each(["base\n", "unstaged after rename\n"])(
+    "build: recovers the spelling and bytes of a case-only rename (%j)",
+    async (body) => {
+      const f = await minted();
+      const wt = wtOf(f);
+      const before = git(wt, "rev-parse", "HEAD");
+      expect(g(wt, "mv", "a.txt", "A.txt").status).toBe(0);
+      fs.writeFileSync(path.join(wt, "A.txt"), body);
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code, r.err).toBe(0);
+      expect(fs.readdirSync(wt)).toContain("a.txt");
+      expect(fs.readdirSync(wt)).not.toContain("A.txt");
+      const recovered = recoverIndexOn(f, before, r.json.asidePatch);
+      expect(fs.readdirSync(recovered)).toContain("A.txt");
+      expect(fs.readdirSync(recovered)).not.toContain("a.txt");
+      expect(fs.readFileSync(path.join(recovered, "A.txt"), "utf8")).toBe(body);
+    },
+  );
+
+  it("build: restores literal ignore-rule bytes after the checkout attributes change", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { ".gitattributes": "a/.gitignore working-tree-encoding=UTF-16LE\n" });
+    fs.unlinkSync(path.join(wt, ".gitattributes"));
+    const original = Buffer.from("*.mine\n\n");
+    fs.appendFileSync(path.join(f.repo, ".git/info/exclude"), "\na/private.mine\n");
+    fs.mkdirSync(path.join(wt, "a"));
+    fs.mkdirSync(path.join(wt, "z"));
+    fs.writeFileSync(path.join(wt, "a/.gitignore"), original);
+    fs.writeFileSync(path.join(wt, "a/private.mine"), "keep\n");
+    fs.writeFileSync(path.join(wt, "z/.gitignore"), "*.other\n");
+    fsFaults.refuseRemove = path.join(wt, "z/.gitignore");
+    const failed = await setup(f.repo, "build", "--worktrees");
+    expect(failed.code).toBe(9);
+    expect(failed.json.asidePatch).toEqual(expect.any(String));
+    expect(failed.json.carriedAside).toContain("a/.gitignore");
+    expect(fs.readFileSync(path.join(wt, "a/.gitignore"))).toEqual(original);
+    expect(g(wt, "check-ignore", "-q", "a/private.mine").status).toBe(0);
+    fsFaults.refuseRemove = "";
+    const retried = await setup(f.repo, "build", "--worktrees");
+    expect(retried.code, retried.err).toBe(0);
+    expect(retried.json.carriedAside).not.toContain("a/private.mine");
+    expect(fs.readFileSync(path.join(wt, "a/private.mine"), "utf8")).toBe("keep\n");
+  });
+
+  it("build: the recovery instructions in the patch restore attributes and draft bytes together", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    const before = git(wt, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(wt, ".gitattributes"), "draft.txt text eol=crlf\n");
+    const bytes = Buffer.from("first\r\nsecond\r\n");
+    fs.writeFileSync(path.join(wt, "draft.txt"), bytes);
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code, r.err).toBe(0);
+    const patch = fs.readFileSync(r.json.asidePatch, "utf8");
+    expect(patch).toContain(`git worktree add --detach --no-checkout "$recovery" ${before}`);
+    expect(patch).toContain('git -C "$recovery" read-tree HEAD');
+    expect(patch).toContain('git -C "$recovery" apply --cached --whitespace=nowarn "$patch"');
+    expect(patch).toContain('git -C "$recovery" checkout-index --all');
+    const recovered = recoverIndexOn(f, before, r.json.asidePatch);
+    expect(fs.readFileSync(path.join(recovered, "draft.txt"))).toEqual(bytes);
+  });
+
+  it("build: refuses an empty sibling directory before removing its saved neighbor", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    commitTracked(f, { cfg: "original\n" });
+    fs.unlinkSync(path.join(wt, "cfg"));
+    fs.mkdirSync(path.join(wt, "cfg/empty"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "cfg/visible"), "keep\n");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await setup(f.repo, "build", "--worktrees");
+      expect(r.code).toBe(9);
+      expect(r.json.asidePatch).toBeNull();
+      expect(r.err).toContain("cfg/empty");
+      expect(fs.statSync(path.join(wt, "cfg/empty")).isDirectory()).toBe(true);
+      expect(fs.readFileSync(path.join(wt, "cfg/visible"), "utf8")).toBe("keep\n");
+    }
+  });
+
+  it("build: refuses a newly staged submodule before changing the tree or index", async () => {
+    const f = await minted();
+    const wt = wtOf(f);
+    expect(
+      g(wt, "-c", "protocol.file.allow=always", "submodule", "add", "-q", f.seed, "lib").status,
+    ).toBe(0);
+    const index = git(wt, "write-tree");
+    const head = git(wt, "rev-parse", "HEAD");
+    fs.writeFileSync(path.join(wt, "a.txt"), "also keep\n");
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(9);
+    expect(r.json.asidePatch).toBeNull();
+    expect(r.err).toContain("lib");
+    expect(git(wt, "write-tree")).toBe(index);
+    expect(git(wt, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.readFileSync(path.join(wt, "a.txt"), "utf8")).toBe("also keep\n");
+    expect(fs.existsSync(path.join(wt, ".gitmodules"))).toBe(true);
+  });
+
+  it("build: a submodule with a changed commit survives resume", async () => {
+    const { f, wt, sub, original } = await withSubmodule();
+    expect(g(sub, "commit", "--allow-empty", "-qm", "new submodule commit").status).toBe(0);
+    const moved = git(sub, "rev-parse", "HEAD");
+    const { r } = await hookDirtiedResume("engine-call", f);
+    expect(r.code, r.err).toBe(0);
+    expect(git(sub, "rev-parse", "HEAD")).toBe(original);
+    expect(git(wt, "rev-parse", "HEAD:lib")).toBe(original);
+    expect(r.json.carriedAside).toEqual(["lib"]);
+    expect(g(wt, "apply", "--cached", r.json.asidePatch).status).toBe(0);
+    expect(git(wt, "rev-parse", ":lib")).toBe(moved);
+  });
+
+  it("build: a submodule with an inner edit survives resume", async () => {
+    const { f, sub, original } = await withSubmodule();
+    fs.writeFileSync(path.join(sub, "a.txt"), "inner edit\n");
+    const { r, status, row } = await hookDirtiedResume("engine-call", f);
+    expect(r.code, r.err).toBe(0);
+    expect(fs.readFileSync(status, "utf8")).toContain(JSON.stringify(row));
+    expect(git(sub, "rev-parse", "HEAD")).toBe(original);
+    expect(fs.readFileSync(path.join(sub, "a.txt"), "utf8")).toBe("inner edit\n");
+    expect(r.json).toMatchObject({ carriedAside: [], asidePatch: null });
+    expect(fs.existsSync(path.join(outboxOf(f), "set-aside"))).toBe(false);
+  });
+
+  it("build: a failed HEAD listing stops the set-aside before any tracked file is touched", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const realGit = spawnSync("which", ["git"], { encoding: "utf-8" }).stdout.trim();
+    const shim = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-gitshim-")));
+    dirs.push(shim);
+    fs.writeFileSync(
+      path.join(shim, "git"),
+      `#!/bin/sh\ncase "$*" in\n  *"ls-tree -r -z HEAD"*) exit 1 ;;\nesac\nexec "${realGit}" "$@"\n`,
+    );
+    fs.chmodSync(path.join(shim, "git"), 0o755);
+    const head = git(wtOf(f), "rev-parse", "HEAD");
+    process.env.PATH = `${shim}${path.delimiter}${process.env.PATH}`;
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    process.env.PATH = savedPath;
+    expect(r.code).toBe(9);
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.ts"), "utf-8")).toBe("two\n");
+    expect(git(wtOf(f), "ls-files", "src/app.ts")).not.toBe("");
+    expect(git(wtOf(f), "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("build: a staged edit outside the record never rides into the carry commit", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    git(wtOf(f), "add", "--", "src/app.ts");
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "one\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/new.ts"), "v1\n");
+    git(wtOf(f), "add", "--", "src/new.ts");
+    fs.writeFileSync(path.join(wtOf(f), "src/new.ts"), "v2\n");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(
+      `${recordRel}/build-notes.md`,
+    );
+    expect(git(wtOf(f), "show", "HEAD:src/app.ts")).toBe("one");
+    expect(git(wtOf(f), "ls-files", "src/new.ts")).toBe("");
+  });
+
+  it("build: a staged leftover deleted from the tree puts only itself in the patch, never the record or a copied entry", async () => {
+    const f = await minted();
+    fs.mkdirSync(path.join(wtOf(f), "src"), { recursive: true });
+    fs.writeFileSync(path.join(wtOf(f), "src/staged.ts"), "staged\n");
+    git(wtOf(f), "add", "--", "src/staged.ts");
+    fs.rmSync(path.join(wtOf(f), "src/staged.ts"));
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.asidePatch).not.toBeNull();
+    const patch = fs.readFileSync(r.json.asidePatch, "utf-8");
+    expect(patch).toContain("src/staged.ts");
+    expect(patch).not.toContain("SECRET=1");
+    expect(patch).not.toContain("build-notes.md");
+  });
+
+  it("build: a failed index listing stops the set-aside before any unstaged edit is lost", async () => {
+    const f = await minted();
+    commitTracked(f, { "src/app.ts": "one\n", "src/b.ts": "B1\n" });
+    fs.writeFileSync(path.join(wtOf(f), "src/app.ts"), "two\n");
+    fs.writeFileSync(path.join(wtOf(f), "src/b.ts"), "B2\n");
+    git(wtOf(f), "add", "--", "src/b.ts");
+    fs.writeFileSync(path.join(wtOf(f), recordRel, "build-notes.md"), "record\n");
+    advanceDev(f, "b.txt", "new\n");
+    const realGit = spawnSync("which", ["git"], { encoding: "utf-8" }).stdout.trim();
+    const shim = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-gitshim-")));
+    dirs.push(shim);
+    fs.writeFileSync(
+      path.join(shim, "git"),
+      `#!/bin/sh\ncase "$*" in\n  *"diff-index --cached -z --name-only --no-renames --ignore-submodules=none HEAD"*) exit 1 ;;\nesac\nexec "${realGit}" "$@"\n`,
+    );
+    fs.chmodSync(path.join(shim, "git"), 0o755);
+    const head = git(wtOf(f), "rev-parse", "HEAD");
+    process.env.PATH = `${shim}${path.delimiter}${process.env.PATH}`;
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    process.env.PATH = savedPath;
+    expect(r.code).toBe(9);
+    expect(fs.readFileSync(path.join(wtOf(f), "src/app.ts"), "utf-8")).toBe("two\n");
+    expect(git(wtOf(f), "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("build: a nested git repository left in place still rebases past engine-call rows the carry commit's hook appended", async () => {
+    const f = await minted();
+    const status = path.join(wtOf(f), recordRel, "status.jsonl");
+    const started = { type: "workflow-started", workflow: "build", at: "2026-10-29T10:00:00Z" };
+    fs.writeFileSync(status, `${JSON.stringify(started)}\n`);
+    git(wtOf(f), "add", status);
+    git(wtOf(f), "commit", "-q", "-m", "record");
+    const row = {
+      type: "engine-call",
+      workflow: "build",
+      at: "2026-10-29T10:05:00Z",
+      noun: "disk",
+      verb: "prune",
+    };
+    const hooks = path.join(f.repo, "hooks");
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(
+      path.join(hooks, "pre-commit"),
+      `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(row)}' >> "${status}"\n`,
+    );
+    fs.chmodSync(path.join(hooks, "pre-commit"), 0o755);
+    git(f.repo, "config", "core.hooksPath", hooks);
+    const nested = path.join(wtOf(f), "vendor/lib");
+    fs.mkdirSync(nested, { recursive: true });
+    expect(g(nested, "init", "-q").status).toBe(0);
+    fs.writeFileSync(path.join(nested, "kept.txt"), "kept\n");
+    expect(g(nested, "add", "kept.txt").status).toBe(0);
+    expect(g(nested, "commit", "-q", "-m", "inner", "--no-verify").status).toBe(0);
+    writeRecordPlan(wtOf(f), "uncommitted\n");
+    const tip = advanceDev(f, "b.txt", "new\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(g(wtOf(f), "merge-base", "--is-ancestor", tip, "HEAD").status).toBe(0);
+    const lines = fs.readFileSync(status, "utf-8").trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l))).toContainEqual(row);
+    expect(fs.existsSync(path.join(nested, "kept.txt"))).toBe(true);
+  });
+
+  it("build: a .worktrees entry that is a symlink to the main checkout is refused before any leftover is set aside", async () => {
+    const f = fixture();
+    fs.writeFileSync(path.join(f.repo, "a.txt"), "owner edit\n");
+    fs.mkdirSync(path.join(f.repo, ".worktrees"), { recursive: true });
+    fs.symlinkSync(f.repo, wtOf(f));
+    advanceDev(f, "b.txt", "new\n");
+    const head = git(f.repo, "rev-parse", "HEAD");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(10);
+    expect(fs.readFileSync(path.join(f.repo, "a.txt"), "utf-8")).toBe("owner edit\n");
+    expect(fs.existsSync(path.join(outboxOf(f), "set-aside"))).toBe(false);
+    expect(git(f.repo, "rev-parse", "HEAD")).toBe(head);
+  });
 
   it("keeps a dropped log that differs from dev's copy outside the tree, and removes an identical one", async () => {
     const f = await minted();
@@ -803,6 +1926,55 @@ describe("bkit worktrees setup — mint (resume)", () => {
     expect(r.err).not.toMatch(/moved .*same\.md/);
   });
 
+  it("keeps a dangling untracked symlink among the dropped logs as a link, and still starts", async () => {
+    const f = await minted();
+    const rel = `docs/plans/${MONTH}/logs/${FID}`;
+    const logDir = path.join(wtOf(f), rel);
+    fs.symlinkSync("missing-target.md", path.join(logDir, "link.md"));
+    fs.writeFileSync(path.join(logDir, "ship-summary.md"), "worktree copy\n");
+    fs.mkdirSync(path.join(f.seed, rel), { recursive: true });
+    fs.writeFileSync(path.join(f.seed, rel, "link.md"), "landed link\n");
+    git(f.seed, "add", `${rel}/link.md`);
+    advanceDev(f, `${rel}/ship-summary.md`, "landed copy\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedDropped).toEqual([`${rel}/link.md`, `${rel}/ship-summary.md`]);
+    const keptLink = /moved \S*link\.md to (\S+link\.md)/.exec(r.err)?.[1];
+    expect(keptLink).toBeDefined();
+    expect(
+      keptLink!.startsWith(path.join(f.repo, ".git", "bkit-outbox", FID, "dropped-logs")),
+    ).toBe(true);
+    expect(fs.lstatSync(keptLink!).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(keptLink!)).toBe("missing-target.md");
+    const keptFile = /moved \S*ship-summary\.md to (\S+ship-summary\.md)/.exec(r.err)?.[1];
+    expect(fs.readFileSync(keptFile!, "utf-8")).toBe("worktree copy\n");
+    expect(fs.readFileSync(path.join(logDir, "link.md"), "utf-8")).toBe("landed link\n");
+  });
+
+  it("keeps an untracked symlink to a folder among the dropped logs as a link, leaving the folder untouched", async () => {
+    const f = await minted();
+    const rel = `docs/plans/${MONTH}/logs/${FID}`;
+    const logDir = path.join(wtOf(f), rel);
+    const target = path.join(path.dirname(f.repo), "linked-folder");
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, "inside.md"), "inside\n");
+    fs.symlinkSync(target, path.join(logDir, "dir-link.md"));
+    fs.mkdirSync(path.join(f.seed, rel), { recursive: true });
+    advanceDev(f, `${rel}/dir-link.md`, "landed link\n");
+
+    const r = await setup(f.repo, "build", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.carriedDropped).toEqual([`${rel}/dir-link.md`]);
+    const kept = /moved \S*dir-link\.md to (\S+dir-link\.md)/.exec(r.err)?.[1];
+    expect(kept).toBeDefined();
+    expect(fs.lstatSync(kept!).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(kept!)).toBe(target);
+    expect(fs.readdirSync(target)).toEqual(["inside.md"]);
+    expect(fs.readFileSync(path.join(target, "inside.md"), "utf-8")).toBe("inside\n");
+    expect(fs.readFileSync(path.join(logDir, "dir-link.md"), "utf-8")).toBe("landed link\n");
+  });
+
   it("resumes when a tracked .env in the copy list differs from the main checkout's, and never commits it", async () => {
     const f = fixture();
     fs.writeFileSync(path.join(f.seed, ".env"), "SECRET=placeholder\n");
@@ -814,14 +1986,14 @@ describe("bkit worktrees setup — mint (resume)", () => {
     fs.writeFileSync(path.join(f.repo, ".env"), "SECRET=1\n");
     expect((await setup(f.repo, "build", "--worktrees")).code).toBe(0);
     expect(git(wtOf(f), "status", "--porcelain")).toBe("M .env");
-    fs.writeFileSync(path.join(wtOf(f), "a.txt"), "left behind\n");
+    writeRecordPlan(wtOf(f), "left behind\n");
     const tip = advanceDev(f, "b.txt", "new\n");
 
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ mode: "resumed", sentinel: null });
     expect(git(wtOf(f), "rev-parse", "HEAD~1")).toBe(tip);
-    expect(git(wtOf(f), "log", "--format=", "--name-only", `${tip}..HEAD`)).toBe("a.txt");
+    expect(git(wtOf(f), "log", "--format=", "--name-only", `${tip}..HEAD`)).toBe(RECORD_PLAN);
     expect(fs.readFileSync(path.join(wtOf(f), ".env"), "utf-8")).toBe("SECRET=1\n");
   });
 
@@ -831,24 +2003,24 @@ describe("bkit worktrees setup — mint (resume)", () => {
       path.join(f.repo, "package.json"),
       JSON.stringify({ bkit: { workflows: { worktree: { copy: ["../shared/.env", ".env"] } } } }),
     );
-    fs.writeFileSync(path.join(wtOf(f), "a.txt"), "left behind\n");
+    writeRecordPlan(wtOf(f), "left behind\n");
     advanceDev(f, "b.txt", "new\n");
 
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(0);
     expect(r.json.carriedSha).not.toBeNull();
-    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe("a.txt");
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(RECORD_PLAN);
   });
 
   it("never commits the entries setup copies in from the main checkout", async () => {
     const f = await minted();
     expect(fs.readFileSync(path.join(wtOf(f), ".env"), "utf-8")).toBe("SECRET=1\n");
-    fs.writeFileSync(path.join(wtOf(f), "a.txt"), "left behind\n");
+    writeRecordPlan(wtOf(f), "left behind\n");
     advanceDev(f, "b.txt", "new\n");
 
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(0);
-    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe("a.txt");
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(RECORD_PLAN);
   });
 
   it("never commits bkit's own .bkit/.env, even where .gitignore lost its line", async () => {
@@ -856,12 +2028,12 @@ describe("bkit worktrees setup — mint (resume)", () => {
     fs.mkdirSync(path.join(f.repo, ".bkit"), { recursive: true });
     fs.writeFileSync(path.join(f.repo, ".bkit/.env"), "BKIT_GH_TOKEN=tok\n");
     expect((await setup(f.repo, "build", "--worktrees")).code).toBe(0);
-    fs.writeFileSync(path.join(wtOf(f), "a.txt"), "left behind\n");
+    writeRecordPlan(wtOf(f), "left behind\n");
     advanceDev(f, "b.txt", "new\n");
 
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(0);
-    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe("a.txt");
+    expect(git(wtOf(f), "show", "--name-only", "--format=", "HEAD")).toBe(RECORD_PLAN);
     expect(git(wtOf(f), "ls-files", ".bkit")).toBe("");
     expect(fs.lstatSync(path.join(wtOf(f), ".bkit/.env")).isSymbolicLink()).toBe(true);
   });
@@ -1008,7 +2180,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     fs.writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n");
     fs.chmodSync(path.join(hooks, "pre-commit"), 0o755);
     git(f.repo, "config", "core.hooksPath", hooks);
-    fs.writeFileSync(path.join(wtOf(f), "a.txt"), "uncommitted\n");
+    writeRecordPlan(wtOf(f), "uncommitted\n");
     advanceDev(f, "b.txt", "new\n");
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.code).toBe(9);
@@ -1022,8 +2194,8 @@ describe("bkit worktrees setup — mint (resume)", () => {
    * A resumed worktree whose committed `status.jsonl` a pre-commit hook appends a `type`
    * row to (after the commit snapshotted), with a leftover for the carry commit and dev moved.
    */
-  async function hookDirtiedResume(type: string) {
-    const f = await minted();
+  async function hookDirtiedResume(type: string, given?: Fixture) {
+    const f = given ?? (await minted());
     const status = path.join(wtOf(f), "docs/plans", MONTH, "logs", FID, "status.jsonl");
     const started = { type: "workflow-started", workflow: "build", at: "2026-10-29T10:00:00Z" };
     fs.writeFileSync(status, `${JSON.stringify(started)}\n`);
@@ -1044,7 +2216,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     );
     fs.chmodSync(path.join(hooks, "pre-commit"), 0o755);
     git(f.repo, "config", "core.hooksPath", hooks);
-    fs.writeFileSync(path.join(wtOf(f), "left.txt"), "uncommitted\n");
+    writeRecordPlan(wtOf(f), "uncommitted\n");
     const tip = advanceDev(f, "b.txt", "new\n");
     return { f, status, row, tip, r: await setup(f.repo, "build", "--worktrees") };
   }
@@ -1091,7 +2263,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     );
     fs.chmodSync(path.join(hooks, "pre-commit"), 0o755);
     git(f.repo, "config", "core.hooksPath", hooks);
-    fs.writeFileSync(path.join(wtOf(f), "left.txt"), "uncommitted\n");
+    writeRecordPlan(wtOf(f), "uncommitted\n");
     const tip = advanceDev(f, "b.txt", "new\n");
     return { f, friction, row, tip, r: await setup(f.repo, "build", "--worktrees") };
   }
@@ -1121,7 +2293,7 @@ describe("bkit worktrees setup — mint (resume)", () => {
     );
     fs.chmodSync(path.join(hooks, "pre-commit"), 0o755);
     git(f.repo, "config", "core.hooksPath", hooks);
-    fs.writeFileSync(path.join(wtOf(f), "left.txt"), "uncommitted\n");
+    writeRecordPlan(wtOf(f), "uncommitted\n");
     const onDev = JSON.stringify({ kind: "friction", key: "on-dev" });
     const tip = advanceDev(f, ".bkit/friction.jsonl", `${earlier}\n${onDev}\n`);
 
@@ -1144,6 +2316,89 @@ describe("bkit worktrees setup — mint (resume)", () => {
     git(f.repo, "worktree", "add", "-q", wtOf(f), "-b", `feat/${FID}`);
     const r = await setup(f.repo, "build", "--worktrees");
     expect(r.json).toMatchObject({ mode: "resumed", owned: false });
+  });
+});
+
+describe("bkit worktrees setup — a host-made worktree on feat/{fid}", () => {
+  it("plan from a host-made worktree on feat/{fid} adopts it without rebasing", async () => {
+    const f = fixture();
+    const host = path.join(path.dirname(f.repo), "host-wt");
+    git(f.repo, "worktree", "add", "-q", host, "-b", `feat/${FID}`);
+    const hostReal = fs.realpathSync(host);
+    const head = git(hostReal, "rev-parse", "HEAD");
+    advanceDev(f, "moved.txt", "moved\n");
+    git(f.repo, "fetch", "-q", "origin");
+
+    const r = await setup(hostReal, "plan", "--worktrees");
+    expect(r.err).not.toContain("already used by worktree");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      mode: "adopted",
+      worktreePath: hostReal,
+      rebaseConflict: false,
+    });
+    expect(r.json.logDir).toBe(path.join(hostReal, "docs/plans", MONTH, "logs", FID));
+    expect(git(hostReal, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.existsSync(wtOf(f))).toBe(false);
+  });
+
+  it("refuses plan from a host-made worktree whose branch carries unpushed dev work", async () => {
+    const f = fixture();
+    fs.writeFileSync(path.join(f.repo, "held.txt"), "unpushed\n");
+    git(f.repo, "add", "held.txt");
+    git(f.repo, "commit", "-q", "-m", "held on local dev");
+    const host = path.join(path.dirname(f.repo), "host-wt");
+    git(f.repo, "worktree", "add", "-q", host, "-b", `feat/${FID}`);
+    const hostReal = fs.realpathSync(host);
+
+    const r = await setup(hostReal, "plan", "--worktrees");
+    expect(r.code).toBe(7);
+    expect(r.err).toContain("1 commit(s) of unpushed dev");
+    expect(fs.existsSync(path.join(hostReal, "docs/plans", MONTH, "logs", FID))).toBe(false);
+
+    // The same worktree adopts for build, whose PR carries dev's work by design.
+    const build = await setup(hostReal, "build", "--worktrees");
+    expect(build.code).toBe(0);
+    expect(build.json).toMatchObject({ mode: "adopted", worktreePath: hostReal });
+  });
+});
+
+describe("bkit worktrees setup — the unpushed-dev check reads the checked-out branch as a branch", () => {
+  /** Local dev one commit ahead of origin/dev. */
+  function holdOnDev(f: Fixture) {
+    fs.writeFileSync(path.join(f.repo, "held.txt"), "unpushed\n");
+    git(f.repo, "add", "held.txt");
+    git(f.repo, "commit", "-q", "-m", "held on local dev");
+  }
+
+  it("adopts plan on a branch named like a top-level path that carries no unpushed dev work", async () => {
+    const f = fixture();
+    holdOnDev(f);
+    git(f.repo, "switch", "-q", "--no-track", "-c", "docs", "origin/dev");
+    fs.mkdirSync(path.join(f.repo, "docs"));
+    fs.writeFileSync(path.join(f.repo, "docs", "readme.md"), "docs\n");
+    git(f.repo, "add", "docs");
+    git(f.repo, "commit", "-q", "-m", "a top-level docs folder");
+
+    const r = await setup(f.repo, "plan");
+    expect(r.err).not.toContain("ambiguous argument");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ mode: "adopted", branch: "docs", worktreePath: f.repo });
+  });
+
+  it("refuses plan on a branch whose name starts with a dash and leaves the file that name points at untouched", async () => {
+    const f = fixture();
+    holdOnDev(f);
+    fs.writeFileSync(path.join(f.repo, "keep.txt"), "keep me\n");
+    const branch = "--output=keep.txt";
+    git(f.repo, "update-ref", `refs/heads/${branch}`, git(f.repo, "rev-parse", "HEAD"));
+    git(f.repo, "symbolic-ref", "HEAD", `refs/heads/${branch}`);
+    expect(git(f.repo, "branch", "--show-current")).toBe(branch);
+
+    const r = await setup(f.repo, "plan");
+    expect(fs.readFileSync(path.join(f.repo, "keep.txt"), "utf-8")).toBe("keep me\n");
+    expect(r.code).toBe(7);
+    expect(r.err).toContain("1 commit(s) of unpushed dev");
   });
 });
 

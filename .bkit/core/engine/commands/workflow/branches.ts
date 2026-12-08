@@ -35,6 +35,7 @@ import {
   git,
   isSharedBranch,
   OUTPUT_LIMIT,
+  outboxRel,
   parseJson,
   repoRoot,
   runGh,
@@ -57,7 +58,9 @@ import {
   bookPathspecs,
   checkOnlyBookkeeping,
   commitBookkeeping,
+  gitRaw,
   markRecordPushed,
+  nulList,
   recordOnBranch,
   type SharedCheckoutRecord,
 } from "./ledgers.js";
@@ -75,14 +78,19 @@ import {
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX } from "./issues.js";
 import { appendFeature } from "./roadmap.js";
 import { detect } from "./runtime.js";
+import { FID_PATTERNS } from "./fids.js";
 import { defaultRange } from "./feature-base.js";
+import { stepBase } from "./step-base.js";
 import { readRuns, readStatusRows, readStatusRowsAt } from "./status.js";
 import { declaredName, testSource } from "./test-blocks.js";
 import {
+  EXIT_REFUSED as EXIT_SHIP_INELIGIBLE,
   addAllButCopied,
   assertShipEligible,
   copyExcludes,
+  droppedLogsDir,
   hasLeftovers,
+  keepAside,
   notOnDev,
   rebaseNoteFile,
   recordRebase,
@@ -253,7 +261,14 @@ export function embedDocs(top: string): Map<string, string> {
   return out;
 }
 
-export type ConflictKind = "ledger" | "lockfile" | "register" | "embed" | "record" | "refuse";
+export type ConflictKind =
+  "ledger" | "lockfile" | "register" | "embed" | "record" | "planlog" | "refuse";
+
+/** A file under the feature's own plan-log folder, or its plan file. */
+function isOwnPlanFile(file: string, fid: string): boolean {
+  const esc = fid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^docs/plans/\\d{6}/(logs/${esc}/.+|${esc}-plan\\.md)$`).test(file);
+}
 
 /**
  * How a conflicted path may be resolved. Only repo-root lockfiles count: the regenerate
@@ -262,12 +277,14 @@ export type ConflictKind = "ledger" | "lockfile" | "register" | "embed" | "recor
 export function classifyConflict(
   file: string,
   embeds: ReadonlyMap<string, string> = new Map(),
+  fid?: string,
 ): ConflictKind {
   if (Object.hasOwn(REGISTERS, file)) return "register";
   if (embeds.has(file)) return "embed";
   if (file === INSTALL_RECORD) return "record";
   if (Object.hasOwn(LOCKFILE_REGENERATE, file)) return "lockfile";
   if (LEDGER_PATTERNS.some((re) => re.test(file))) return "ledger";
+  if (fid !== undefined && fid !== "" && isOwnPlanFile(file, fid)) return "planlog";
   return "refuse";
 }
 
@@ -519,16 +536,54 @@ export interface RebaseResult {
 }
 
 const NOT_RESOLVABLE =
-  "not an append-only ledger, a recognised lockfile, a generated register, a doc embedding one or the install record";
+  "not an append-only ledger, a recognised lockfile, a generated register, a doc embedding one, the install record or a plan file of this feature's own branch";
 
 /** How a rebase settled each kind of conflict, for its log. */
-const REBASE_HOW: Record<Exclude<Resolution["how"], "dev">, string> = {
+const REBASE_HOW: Record<Resolution["how"], string> = {
+  dev: "took the rebase target's copy",
   union: "union (append-only ledger)",
   lockfile: "took rebase target + regenerated",
   register: "took rebase target's copy of a generated register",
   embed: "took rebase target's copy of the generated block, merged the rest",
   record: "merged the install record entry by entry, rebase target's value where both changed",
 };
+
+/**
+ * Take the integration target's side of a conflicted file and stage it, or `git rm`
+ * it when that side deleted it. `dev` names the stage: `ours` in a rebase,
+ * `theirs` in a merge of origin/dev. The path is a literal name, never a pattern.
+ */
+function takeDevSide(top: string, file: string, dev: "ours" | "theirs"): boolean {
+  const stage = dev === "ours" ? 2 : 3;
+  const literal = (args: string[]) => runGit(top, ["--literal-pathspecs", ...args]).ok;
+  const devHasIt = runGit(top, ["cat-file", "-e", `:${stage}:${file}`]).ok;
+  return devHasIt
+    ? literal(["checkout", `--${dev}`, "--", file]) && literal(["add", "--", file])
+    : literal(["rm", "-q", "--", file]);
+}
+
+/**
+ * Keep the branch's blob of a conflicted plan file under `keepDir()`, the rebase's
+ * `dropped-logs/{time}/` folder: the kept path, or why it could not be kept.
+ */
+function keptBranchCopy(
+  top: string,
+  keepDir: () => string,
+  file: string,
+  blob: string,
+): { kept: string } | { problem: string } {
+  const content = spawnSync("git", ["cat-file", "blob", blob], {
+    cwd: top,
+    env: gitEnv(),
+    maxBuffer: OUTPUT_LIMIT,
+  });
+  if (content.status !== 0) return { problem: `git cat-file blob ${blob} failed` };
+  try {
+    return { kept: keepAside(keepDir(), file, content.stdout) };
+  } catch (err) {
+    return { problem: (err as NodeJS.ErrnoException).code ?? "write failed" };
+  }
+}
 
 /**
  * Drive an in-progress rebase to completion, auto-resolving each stop. Loops
@@ -561,13 +616,23 @@ export function resolveRebase(
   };
 
   const embeds = embedDocs(top);
+  const fid = rebasedFid(top)?.fid;
+  // One `dropped-logs/{time}/` folder per rebase; a later round's copy of an already kept path goes to `round-{N}/` in it.
+  let keepDir: string | undefined;
+  const keptPaths = new Set<string>();
+  const keepDirFor = (f: string) => {
+    keepDir ??= droppedLogsDir(top, fid!);
+    return keptPaths.has(f) ? path.join(keepDir, `round-${result.rounds}`) : keepDir;
+  };
   while (result.rounds < 100) {
     result.rounds++;
+    // Plan files whose branch side (changed or deleted) this round replaced with the target's copy.
+    const replaced: string[] = [];
     const conflicts = unmergedPaths(top);
     if (conflicts.length > 0) {
       // Classify the whole set before resolving any of it, so a refused path
       // never leaves half the set rewritten.
-      const refused = conflicts.find((f) => classifyConflict(f, embeds) === "refuse");
+      const refused = conflicts.find((f) => classifyConflict(f, embeds, fid) === "refuse");
       if (refused !== undefined) {
         return refuse(
           `REFUSE ${refused} — ${NOT_RESOLVABLE}; routing to Failure Path`,
@@ -576,7 +641,33 @@ export function resolveRebase(
         );
       }
       for (const f of conflicts) {
-        const kind = classifyConflict(f, embeds);
+        const kind = classifyConflict(f, embeds, fid);
+        if (kind === "planlog") {
+          // The commit being replayed (stage 3) may hold build edits the target's
+          // copy lacks: keep a differing copy aside before the target's copy wins.
+          // A missing stage is a side that deleted the file.
+          const stageBlob = (n: 2 | 3) => git(top, ["rev-parse", `:${n}:${f}`]) || null;
+          const branchBlob = stageBlob(3);
+          const differs = branchBlob !== stageBlob(2);
+          const keeping =
+            differs && branchBlob !== null
+              ? keptBranchCopy(top, () => keepDirFor(f), f, branchBlob)
+              : null;
+          if (keeping !== null && "problem" in keeping) {
+            const reason = `the branch's differing copy could not be kept aside (${keeping.problem})`;
+            return refuse(`REFUSE ${f} — ${reason}; routing to Failure Path`, f, reason);
+          }
+          if (keeping !== null) keptPaths.add(f);
+          if (!takeDevSide(top, f, "ours")) {
+            return refuse(`REFUSE ${f} — resolution failed`, f, "resolution failed");
+          }
+          result.resolved.push({ path: f, how: "dev" });
+          if (differs) replaced.push(f);
+          log(
+            `RESOLVED ${f} — ${REBASE_HOW.dev}${keeping === null ? "" : `; the branch's differing copy is kept at ${outboxRel(top, keeping.kept)}`}`,
+          );
+          continue;
+        }
         const settled =
           kind === "register"
             ? registerResolve(top, f, "ours")
@@ -604,13 +695,17 @@ export function resolveRebase(
       }
     }
 
-    // A resolution can empty the commit (both sides appended the same rows);
-    // `--continue` refuses an empty commit, so skip it instead.
+    // A resolution can empty the commit (both sides appended the same rows, or a
+    // plan file took the target's copy); `--continue` refuses an empty commit, so skip it instead.
     if (runGit(top, ["diff", "--cached", "--quiet"]).ok && unmergedPaths(top).length === 0) {
       const skip = quietGit(top, ["rebase", "--skip"]);
       if (skip.ok || unmergedPaths(top).length > 0) {
         result.skippedCommits++;
-        log("SKIPPED an empty commit (its changes were already on the target)");
+        log(
+          replaced.length > 0
+            ? `SKIPPED a commit emptied by taking the rebase target's copy of ${replaced.join(", ")}`
+            : "SKIPPED an empty commit (its changes were already on the target)",
+        );
         // The skip moved on and the next commit conflicted: resolve it next round.
         if (!skip.ok) continue;
       } else {
@@ -858,16 +953,22 @@ function rebaseVerb(ctx: RunContext): number {
 
 /** The branch tip the in-progress rebase started from. */
 function rebaseOrigHead(top: string): string | null {
+  return readRebaseState(top, "orig-head");
+}
+
+/** Read one state file of the in-progress rebase, or null. */
+function readRebaseState(top: string, name: string): string | null {
   for (const dir of ["rebase-merge", "rebase-apply"]) {
-    const file = git(top, [
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-path",
-      `${dir}/orig-head`,
-    ]);
+    const file = git(top, ["rev-parse", "--path-format=absolute", "--git-path", `${dir}/${name}`]);
     if (file !== null && fs.existsSync(file)) return fs.readFileSync(file, "utf-8").trim();
   }
   return null;
+}
+
+/** The feature id of the `feat/{fid}` branch being rebased, or null for any other branch or a suffix that is not a FID slug. */
+function rebasedFid(top: string): { fid: string } | null {
+  const m = /^refs\/heads\/feat\/(.+)$/.exec(readRebaseState(top, "head-name") ?? "");
+  return m && FID_PATTERNS.none.test(m[1]!) ? { fid: m[1]! } : null;
 }
 
 export interface PushOutcome {
@@ -1687,10 +1788,22 @@ function scanDiffVerb(ctx: RunContext): number {
       return EXIT.USAGE;
     }
   }
+  const sinceStep = str(ctx.flags.sinceStep);
+  if (sinceStep !== undefined && explicitBase !== undefined)
+    throw new CommandError(EXIT.USAGE, "--since-step and --base are exclusive");
   const top = topLevel(ctx.cwd);
-  const fallback = explicitBase === undefined ? defaultRange(top, ctx.log) : null;
-  const base = explicitBase ?? fallback!.base;
-  const fetched = explicitBase === undefined ? null : fetchRemoteRef(top, base);
+  let stepStart: string | null = null;
+  if (sinceStep !== undefined) {
+    stepStart = stepBase({ cwd: ctx.cwd, step: sinceStep, file: str(ctx.flags.file) });
+    if (stepStart === null) {
+      ctx.log(`--since-step ${sinceStep}: no active run or no commit to measure from`);
+      return EXIT_DIFF_FAILED;
+    }
+  }
+  const rangeBase = explicitBase ?? stepStart ?? undefined;
+  const fallback = rangeBase === undefined ? defaultRange(top, ctx.log) : null;
+  const base = rangeBase ?? fallback!.base;
+  const fetched = rangeBase === undefined || stepStart !== null ? null : fetchRemoteRef(top, base);
   if (fetched !== null && !fetched.ok) {
     ctx.log(`git fetch for ${base} failed: ${fetched.stderr} — diffing against the local ref`);
   }
@@ -2189,10 +2302,7 @@ function resolvePath(
     if (!file.startsWith("docs/")) return { refused: "outside docs/ and the ledgers" };
     // In a merge `--theirs` is the branch merged in: dev. Dev deleting the file
     // leaves no stage 3, and taking dev's side means deleting it here too.
-    const devHasIt = runGit(top, ["cat-file", "-e", `:3:${file}`]).ok;
-    const ok = devHasIt
-      ? runGit(top, ["checkout", "--theirs", "--", file]).ok && runGit(top, ["add", "--", file]).ok
-      : runGit(top, ["rm", "-q", "--", file]).ok;
+    const ok = takeDevSide(top, file, "theirs");
     return ok ? "dev" : { refused: `taking ${DEV}'s side failed` };
   }
   if (kind === "lockfile") {
@@ -2358,11 +2468,150 @@ function recordMerge(statusFile: string, before: string | null, after: string | 
   });
 }
 
+function resolveSentinelPath(cwd: string, top: string, raw: string): string {
+  if (raw === "" || raw.includes("\0")) {
+    throw new CommandError(EXIT.USAGE, "--sentinel needs a file path inside the repository");
+  }
+  const realTop = fs.realpathSync(top);
+  const realCwd = fs.realpathSync(cwd);
+  let candidate: string;
+  if (path.isAbsolute(raw)) {
+    const abs = path.resolve(raw);
+    let mapped: string | undefined;
+    for (const start of [top, cwd]) {
+      let prefix = path.resolve(start);
+      for (;;) {
+        if (
+          (abs === prefix || abs.startsWith(prefix + path.sep)) &&
+          fs.realpathSync(prefix) === realTop
+        ) {
+          mapped = abs === prefix ? realTop : path.join(realTop, abs.slice(prefix.length + 1));
+          break;
+        }
+        const parent = path.dirname(prefix);
+        if (parent === prefix) break;
+        prefix = parent;
+      }
+      if (mapped !== undefined) break;
+    }
+    candidate = mapped ?? abs;
+  } else {
+    candidate = path.resolve(realCwd, raw);
+  }
+  if (candidate === realTop) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must name a file inside ${top}`);
+  }
+  const rel = path.relative(realTop, candidate);
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
+  }
+  // The nearest existing ancestor, with a leaf link followed, must stay inside the repository.
+  let existing = candidate;
+  let real: string | undefined;
+  for (;;) {
+    try {
+      real = fs.realpathSync(existing);
+      break;
+    } catch {
+      let link = false;
+      try {
+        link = fs.lstatSync(existing).isSymbolicLink();
+      } catch {
+        // A missing path or a file used as a folder: keep walking up.
+      }
+      if (link) {
+        throw new CommandError(
+          EXIT.USAGE,
+          `--sentinel ${raw} must not traverse a symlink or non-file target`,
+        );
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      existing = parent;
+    }
+  }
+  if (real === undefined) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
+  }
+  const realRel = path.relative(realTop, real);
+  if (realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    throw new CommandError(EXIT.USAGE, `--sentinel must resolve inside ${top}`);
+  }
+  const existingStat = fs.statSync(real);
+  if (existing === candidate ? !existingStat.isFile() : !existingStat.isDirectory()) {
+    throw new CommandError(
+      EXIT.USAGE,
+      `--sentinel ${raw} must not traverse a symlink or non-file target`,
+    );
+  }
+  return candidate;
+}
+
+function clearSentinel(sentinelPath: string | undefined): void {
+  if (!sentinelPath) return;
+  if (fs.lstatSync(sentinelPath, { throwIfNoEntry: false })?.isFile()) fs.unlinkSync(sentinelPath);
+}
+
+/**
+ * The refusal text when writing `sentinelPath` would land outside `top` (a link or linked
+ * folder a merge or fetch brought in), or null when the write stays inside the repository.
+ */
+function sentinelWriteEscape(top: string, sentinelPath: string): string | null {
+  const realTop = fs.realpathSync(top);
+  let existing = sentinelPath;
+  for (;;) {
+    try {
+      const real = fs.realpathSync(existing);
+      const rel = path.relative(realTop, real);
+      return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
+        ? `${sentinelPath} resolves outside the repository`
+        : null;
+    } catch {
+      if (fs.lstatSync(existing, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        return `${sentinelPath} resolves through a link that does not lead to a file`;
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) return `${sentinelPath} resolves outside the repository`;
+      existing = parent;
+    }
+  }
+}
+
+/** The error text of a failed write, or null once the marker file exists. */
+function writeSentinel(top: string, sentinelPath: string): string | null {
+  try {
+    if (fs.lstatSync(sentinelPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      return `${sentinelPath} is a symbolic link`;
+    }
+    const escape = sentinelWriteEscape(top, sentinelPath);
+    if (escape !== null) return escape;
+    fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
+    fs.writeFileSync(sentinelPath, "");
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** Writes the marker when one is wanted; logs one line naming the path and the error on a failed write. */
+function recordSentinel(
+  ctx: RunContext,
+  top: string,
+  sentinelPath: string | undefined,
+): { wrote: boolean; error: string | null } {
+  if (!sentinelPath) return { wrote: false, error: null };
+  const error = writeSentinel(top, sentinelPath);
+  if (error !== null) ctx.log(`could not write the --sentinel file ${sentinelPath}: ${error}`);
+  return { wrote: error === null, error };
+}
+
 function reconcileFeature(
   ctx: RunContext,
   top: string,
   branch: string,
-  observed: { remoteHead: string | null },
+  observed: { remoteHead: string | null; sentinelRecorded: boolean },
+  sentinel: string | undefined,
+  sentinelPath: string | undefined,
 ): number {
   if (branch === "" || isSharedBranch(branch)) {
     throw new CommandError(EXIT.USAGE, "feature reconciliation needs a checked-out feature branch");
@@ -2395,8 +2644,6 @@ function reconcileFeature(
       return EXIT_FETCH_FAILED;
     }
   }
-  assertShipEligible(top, "HEAD");
-  if (probe.ok) assertShipEligible(top, remote);
   const headFlag = str(ctx.flags.head);
   if (
     headFlag !== undefined &&
@@ -2404,6 +2651,22 @@ function reconcileFeature(
   ) {
     throw new CommandError(EXIT.USAGE, `--head ${headFlag} does not name a commit`);
   }
+  clearSentinel(sentinelPath);
+  const checkEligible = (candidate: string) => {
+    try {
+      assertShipEligible(top, candidate);
+    } catch (err) {
+      if (err instanceof CommandError && err.code === EXIT_SHIP_INELIGIBLE) {
+        const written = recordSentinel(ctx, top, sentinelPath);
+        if (written.error !== null) {
+          ctx.emit({ branch, sentinel: null, sentinelError: written.error });
+        }
+      }
+      throw err;
+    }
+  };
+  checkEligible("HEAD");
+  if (probe.ok) checkEligible(remote);
   if (!mergeInProgress(top) && hasLeftovers(top)) {
     const statusFile = str(ctx.flags.file);
     const relative =
@@ -2457,7 +2720,19 @@ function reconcileFeature(
     const file = str(ctx.flags.file);
     if (m.merged && file !== undefined) recordMerge(path.resolve(ctx.cwd, file), m.before, after);
     if (m.code !== EXIT.OK) {
-      ctx.emit({ branch, head: after, remoteHead: observed.remoteHead, ...m, target });
+      const resolvedTarget =
+        git(top, ["rev-parse", "--verify", "--quiet", `${target}^{commit}`]) ?? target;
+      const sentinelWrite = recordSentinel(ctx, top, sentinelPath);
+      observed.sentinelRecorded = true;
+      ctx.emit({
+        branch,
+        head: after,
+        remoteHead: observed.remoteHead,
+        ...m,
+        target: resolvedTarget,
+        sentinel: sentinelWrite.wrote ? sentinel! : null,
+        ...(sentinelWrite.error === null ? {} : { sentinelError: sentinelWrite.error }),
+      });
     }
     return m.code;
   };
@@ -2501,7 +2776,7 @@ function reconcileFeature(
       if (code !== EXIT.OK) return code;
     }
   }
-  assertShipEligible(top, "HEAD");
+  checkEligible("HEAD");
   const unpublished = !probe.ok || commitsAhead(top, remote) > 0;
   if (unpublished && SKIP_CI_TOKEN.test(git(top, ["log", "-1", "--format=%B"]) ?? "")) {
     const trigger = quietGit(top, [
@@ -2579,26 +2854,51 @@ function syncVerb(ctx: RunContext): number {
   }
   if (mergeDocs && merge)
     throw new CommandError(EXIT.USAGE, "give --merge or --merge-docs, not both");
-  const sentinel = str(ctx.flags.sentinel);
-  const sentinelPath = sentinel === undefined ? undefined : path.resolve(ctx.cwd, sentinel);
-  if (merge && sentinelPath) fs.rmSync(sentinelPath, { force: true });
   const top = topLevel(ctx.cwd);
+  const sentinel = str(ctx.flags.sentinel);
+  const sentinelPath =
+    sentinel === undefined ? undefined : resolveSentinelPath(ctx.cwd, top, sentinel);
   const target =
     targetFlag === undefined
       ? undefined
       : git(top, ["rev-parse", "--verify", "--quiet", `${targetFlag}^{commit}`]);
   if (targetFlag !== undefined && !target)
     throw new CommandError(EXIT.USAGE, `--target ${targetFlag} does not name a commit`);
+  const branch = currentBranch(top);
+  if (merge) {
+    if (branch === "") {
+      ctx.log(`no branch checked out (detached HEAD) — cannot merge ${UPSTREAM}`);
+      return EXIT_DETACHED;
+    }
+    if (isSharedBranch(branch)) {
+      throw new CommandError(
+        EXIT.USAGE,
+        `--merge merges ${UPSTREAM} into a feature branch, never into ${branch}`,
+      );
+    }
+  }
   const fetch = fetchDev(top);
   if (!fetch.ok) {
     ctx.log(`git fetch ${REMOTE} ${DEV} failed: ${fetch.stderr}`);
     return EXIT_FETCH_FAILED;
   }
-  const branch = currentBranch(top);
-  const observed = { remoteHead: null as string | null };
+  const observed = { remoteHead: null as string | null, sentinelRecorded: false };
   if (reconcile) {
-    const code = reconcileFeature(ctx, top, branch, observed);
-    if (code !== EXIT.OK) return code;
+    const code = reconcileFeature(ctx, top, branch, observed, sentinel, sentinelPath);
+    if (code !== EXIT.OK) {
+      if (code === EXIT_REFUSED && !observed.sentinelRecorded) {
+        const written = recordSentinel(ctx, top, sentinelPath);
+        if (written.error !== null) {
+          ctx.emit({
+            branch,
+            remoteHead: observed.remoteHead,
+            sentinel: null,
+            sentinelError: written.error,
+          });
+        }
+      }
+      return code;
+    }
   }
   const head = git(top, [
     "rev-parse",
@@ -2625,7 +2925,7 @@ function syncVerb(ctx: RunContext): number {
   const out = {
     branch: branch === "" ? null : branch,
     head,
-    ...(reconcile ? { remoteHead: observed.remoteHead, reconciledHead: head } : {}),
+    ...(reconcile ? { remoteHead: observed.remoteHead, reconciledHead: head, sentinel: null } : {}),
     ...(featureState
       ? { featureCodeState: featureCodeState(top, head, month!, coverageFid!) }
       : {}),
@@ -2654,16 +2954,7 @@ function syncVerb(ctx: RunContext): number {
     return m.code;
   }
   if (merge) {
-    if (branch === "") {
-      ctx.log(`no branch checked out (detached HEAD) — cannot merge ${UPSTREAM}`);
-      return EXIT_DETACHED;
-    }
-    if (isSharedBranch(branch)) {
-      throw new CommandError(
-        EXIT.USAGE,
-        `--merge merges ${UPSTREAM} into a feature branch, never into ${branch}`,
-      );
-    }
+    clearSentinel(sentinelPath);
     const fid = str(ctx.flags.fid) || branch.replace(/^feat\//, "");
     const m = mergeDev(
       top,
@@ -2679,11 +2970,8 @@ function syncVerb(ctx: RunContext): number {
       },
       ctx.log,
     );
-    const refused = m.outcome === "refused";
-    if (refused && sentinelPath) {
-      fs.mkdirSync(path.dirname(sentinelPath), { recursive: true });
-      fs.writeFileSync(sentinelPath, "");
-    }
+    const sentinelWrite =
+      m.code !== EXIT.OK ? recordSentinel(ctx, top, sentinelPath) : { wrote: false, error: null };
     const newHead = git(top, ["rev-parse", "HEAD"]) ?? head;
     ctx.emit({
       ...out,
@@ -2697,7 +2985,8 @@ function syncVerb(ctx: RunContext): number {
       carried: m.carried,
       pending: m.pending,
       aborted: m.aborted,
-      sentinel: refused && sentinel !== undefined ? sentinel : null,
+      sentinel: sentinelWrite.wrote ? sentinel! : null,
+      ...(sentinelWrite.error === null ? {} : { sentinelError: sentinelWrite.error }),
     });
     const statusFile = str(ctx.flags.file);
     if (m.merged && statusFile !== undefined)
@@ -2812,19 +3101,30 @@ function revLines(root: string, rev: string, p: string): string[] {
  * Put back the `.jsonl` rows `branch` added that the squash dropped: `-X ours`
  * keeps dev's side of a conflicting hunk, and a ledger git does not union-merge
  * (a consumer's `.bkit/friction.jsonl`) loses the branch's rows there. Each
- * missing row is appended to the staged file.
+ * missing row is appended to the staged file. `branch` is any revision; it runs
+ * while a merge is open (`MERGE_HEAD` set), as the merge base with a merged tip
+ * is the tip itself once the merge commit exists.
  */
-function restoreBranchRows(dir: string, branch: string): void {
+export function restoreBranchRows(dir: string, branch: string): void {
   const base = git(dir, ["merge-base", "HEAD", branch]);
   if (base === null) return;
-  const changed = (
-    git(dir, ["diff", "--name-only", "--no-renames", "--diff-filter=d", base, branch]) ?? ""
-  )
-    .split("\n")
-    .filter((p) => p.endsWith(".jsonl"));
+  const changed = nulList(
+    gitRaw(dir, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", base, branch])
+      .stdout,
+  ).filter((p) => p.endsWith(".jsonl"));
   for (const p of changed) {
     const before = new Set(revLines(dir, base, p));
     const file = path.join(dir, p);
+    // Never write through a symlink or outside `dir`.
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (stat !== undefined && !stat.isFile()) continue;
+    if (stat === undefined) {
+      const parent = path.dirname(file);
+      if (!fs.existsSync(parent)) continue;
+      const realParent = fs.realpathSync(parent);
+      const realDir = fs.realpathSync(dir);
+      if (realParent !== realDir && !realParent.startsWith(realDir + path.sep)) continue;
+    }
     const wrote = withTargetLock(file, () => {
       const text = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
       const have = new Set(text.split("\n").map((l) => l.trim()));
@@ -3520,7 +3820,7 @@ export const branchesCommand: CommandSpec = {
         {
           name: "sentinel",
           type: "string",
-          help: "--merge: file removed at start and created on refusal, e.g. logs/{FID}/.rebase-failed",
+          help: "--merge / --reconcile-feature: in-repo file cleared once preflight and fetch pass and created on pending, refused, or failed-generate outcomes, e.g. logs/{FID}/.rebase-failed",
         },
       ],
       output: {
@@ -3548,7 +3848,10 @@ export const branchesCommand: CommandSpec = {
           "--merge: the commit that carried the uncommitted work before the merge (null when the tree was clean)",
         pending: "--merge: the paths left conflicted for a hand resolution (empty otherwise)",
         aborted: "--merge: a refused merge was aborted",
-        sentinel: "--merge: the sentinel written on refusal (null otherwise)",
+        sentinel:
+          "--merge / --reconcile-feature: the sentinel written on pending, refused, or failed-generate outcomes (null otherwise)",
+        sentinelError:
+          "--merge / --reconcile-feature: the error text when the sentinel write failed (absent otherwise)",
       },
       exitCodes: {
         [EXIT_DIFF_FAILED]:
@@ -3710,6 +4013,16 @@ export const branchesCommand: CommandSpec = {
           help: "diff <base>...HEAD; an origin/<branch> base is fetched first (default: the feature base, where the branch's own work starts)",
         },
         {
+          name: "since-step",
+          type: "string",
+          help: "diff from the commit before this step's own work (the previous step-done row's commit of the active run), so a fix committed by the subagent or by `steps finish` both count; exclusive with --base",
+        },
+        {
+          name: "file",
+          type: "string",
+          help: "the run's status.jsonl, for --since-step (default: the single in-progress run)",
+        },
+        {
           name: "paths",
           type: "string",
           help: "a changed path matches this pattern (case-insensitive)",
@@ -3798,7 +4111,7 @@ export const branchesCommand: CommandSpec = {
     },
     rebase: {
       summary:
-        "Drive a rebase to completion, auto-resolving ledger (union), lockfile (regenerate), generated-register (take the target's copy, rebuild after), embedded generated-block (take the target's block, merge the rest, rebuild after) and install-record (merge entry by entry, the target's value where both changed) conflicts; refuse and abort on anything else.",
+        "Drive a rebase to completion, auto-resolving ledger (union), lockfile (regenerate), generated-register (take the target's copy, rebuild after), embedded generated-block (take the target's block, merge the rest, rebuild after) and install-record (merge entry by entry, the target's value where both changed) and the feature's own plan files (`docs/plans/{YYYYMM}/logs/{FID}/`, `{FID}-plan.md`; take the target's copy) conflicts; refuse and abort on anything else.",
       use: "workflow",
       flags: [
         {
@@ -3819,7 +4132,7 @@ export const branchesCommand: CommandSpec = {
       ],
       output: {
         outcome: "resolved | refused (a refused rebase is aborted)",
-        resolved: "conflicts resolved: [{path, how: union|lockfile|register|embed|record}]",
+        resolved: "conflicts resolved: [{path, how: union|lockfile|register|embed|record|dev}]",
         rebuilt:
           "a generated register settled on the rebase target's copy, or whose generated block a doc took from the target, rebuilt after the rebase: true (rebuilt; output committed), false (failed: it keeps the target's copy), null (not run: none settled, or its script absent)",
         skippedCommits: "commits skipped because resolution emptied them",

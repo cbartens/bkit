@@ -26,7 +26,8 @@
 set -euo pipefail
 
 # Consume stdin so the writing process doesn't block.
-# Claude SessionStart payload: { session_id, transcript_path, cwd, permission_mode } — unused here.
+# Claude SessionStart payload: { session_id, transcript_path, cwd, permission_mode, source } —
+# the rules-read advisory reads `source` (`compact` after a context compaction).
 INPUT=$(cat)
 
 # emit_context — Claude SessionStart expects ONE JSON document

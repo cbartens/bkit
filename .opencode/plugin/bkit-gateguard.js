@@ -44,11 +44,15 @@
 
 // bkit:start
 
-// bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh
+// bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh
 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as crypto from "node:crypto";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 // opencode edit-like tool names, lowercase in opencode's plugin API.
 // The terminal tool (`shell` in v2, `bash` before v2) is NOT in this list.
@@ -57,6 +61,97 @@ const EDIT_TOOLS = new Set(["write", "edit", "patch", "apply_patch"]);
 // The plugin process outlives a tool call, so a deny whose state file cannot be written is
 // remembered in process and the retry passes.
 const GATEGUARD_PROCESS_PERSISTS = true;
+
+// --- Shared advice budgets and guardrails text composer: spliced into every GateGuard and
+// guardrails hook so OpenCode's shell plugin carries no file-edit checklists.
+
+// Conservative per-host output budgets for delivered advice (reviewed under decision
+// `787-conservative-host-advisory-budgets`; complete-block visibility is unverified).
+const ADVICE_BUDGETS = {
+  claude: { limit: 8000, unit: "chars" },
+  codex: { limit: 2000, unit: "bytes" },
+  cursor: { limit: 2000, unit: "bytes" },
+  antigravity: { limit: 2000, unit: "bytes" },
+  opencode: { limit: 8000, unit: "chars" },
+};
+
+function adviceSize(text, unit) {
+  return unit === "bytes" ? Buffer.byteLength(text, "utf-8") : text.length;
+}
+
+// The name each host's guardrails advice carries in its deny line.
+const ADVICE_HOST_LABELS = {
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+};
+// The most characters of a command the advice echoes back.
+const ADVICE_COMMAND_CHARS = 300;
+
+// `command` cut to `ADVICE_COMMAND_CHARS` whole characters, marked when cut.
+function adviceCommand(command) {
+  const chars = Array.from(String(command || ""));
+  if (chars.length <= ADVICE_COMMAND_CHARS) return chars.join("");
+  return `${chars.slice(0, ADVICE_COMMAND_CHARS).join("")} [cut]`;
+}
+
+// The guardrails advice for one shell verdict (`classifyShell`): one text for every host
+// apart from the host name in the deny line. `budget` is the host's `ADVICE_BUDGETS` entry;
+// `call` is `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any
+// text the host adds after the advice. Returns `{ text, selected }`: `selected` are the
+// per-file blocks in the text, acknowledged by the caller when `selectAdvice` is spliced in.
+function composeAdvice(v, host, budget, call = {}) {
+  const label = ADVICE_HOST_LABELS[host] || host;
+  const shown = adviceCommand(call.command);
+  switch (v.tier) {
+    case "deny":
+      return {
+        text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}${v.table === "hard" ? ` Rule ${v.id}: repeating the call does not run it.` : ""}`,
+        selected: [],
+      };
+    case "ask":
+      return {
+        text: `bkit guardrails: this is a production command (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nCommand: ${shown}`,
+        selected: [],
+      };
+    case "refuse-once":
+      if (v.kind === "secret") {
+        return {
+          text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
+          selected: [],
+        };
+      }
+      if (v.kind !== "fetch") {
+        return {
+          text: `bkit guardrails: this command is refused once (${v.what}). The rule is in .agents/rules.md § Git, CI & Merges.\nIf the user did not ask for this exact command, NEVER run it.\nAn identical retry in this session runs and is logged for review.\nCommand: ${shown}`,
+          selected: [],
+        };
+      }
+      break;
+    default:
+      break;
+  }
+  const fetchNote =
+    v.kind === "fetch"
+      ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
+      : "";
+  const notice =
+    v.edits && typeof shellEditAdvisory === "function" ? shellEditAdvisory(v.edits) : "";
+  const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
+  const blocks =
+    v.edits && typeof shellTargetBlocks === "function"
+      ? shellTargetBlocks(v.edits.targets, v.edits.root, call.session, call.agent)
+      : [];
+  if (blocks.length === 0 || typeof selectAdvice !== "function") {
+    return { text: fixed, selected: [] };
+  }
+  const sep = "\n\n";
+  const fixedCost = adviceSize(fixed, budget.unit) + sep.length + (call.reserve || 0);
+  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
+  return { text: `${fixed}${sep}${context}`, selected };
+}
 
 // --- GateGuard engine: identical in every host's hook (bkit renders it from one source).
 // Needs `fs`, `os` and `path` in scope; the host's own code above declares them.
@@ -303,6 +398,8 @@ function prepareAdvice(filePath, sessionId, isNewFile, cwd) {
   if (mode === "off") return null;
   if (!filePath || typeof filePath !== "string") return null;
 
+  if (isScratchPath(filePath, cwd)) return null;
+
   const sid = typeof sessionId === "string" ? sessionId : "no-session";
   const key = normalizeIdentity(filePath, cwd);
 
@@ -354,20 +451,7 @@ function firstTouchAdvice(filePath, sessionId, isNewFile, cwd) {
   return { mode, context: prepared.context };
 }
 
-// Conservative per-host output budgets for delivered advice (reviewed under decision
-// `787-conservative-host-advisory-budgets`; complete-block visibility is unverified).
-const ADVICE_BUDGETS = {
-  claude: { limit: 8000, unit: "chars" },
-  codex: { limit: 2000, unit: "bytes" },
-  cursor: { limit: 2000, unit: "bytes" },
-  antigravity: { limit: 2000, unit: "bytes" },
-  opencode: { limit: 8000, unit: "chars" },
-};
 const ADVICE_NOTICE_RESERVE = 512;
-
-function adviceSize(text, unit) {
-  return unit === "bytes" ? Buffer.byteLength(text, "utf-8") : text.length;
-}
 
 // Selects prepared advice blocks inside `budget`: only whole blocks, in order, with
 // `ADVICE_NOTICE_RESERVE` units kept for the omitted-target notice. Pure: acknowledges
@@ -430,11 +514,11 @@ function deliverAdvice(blocks, budget, verified, fixedCost = 0) {
 }
 
 // Prepared per-file blocks for the exact targets of a shell edit. Shell targets are
-// relative to the evidence root (`ctx.root`, else `ctx.cwd`); they normalize to the same
+// relative to `root`, the evidence root the shell analysis used; they normalize to the same
 // absolute identity the edit tools record, so both channels share one warning. A shell
 // edit is advisory only and never a new-file reuse check: the file may not exist yet.
-function shellTargetBlocks(targets, ctx, sessionId, agentId) {
-  const base = (ctx && (ctx.root || ctx.cwd)) || process.cwd();
+function shellTargetBlocks(targets, root, sessionId, agentId) {
+  const base = root || process.cwd();
   const sid = dedupKey(sessionId, agentId);
   const blocks = [];
   const seen = new Set();
@@ -449,68 +533,840 @@ function shellTargetBlocks(targets, ctx, sessionId, agentId) {
   return blocks;
 }
 
-// The name each host's guardrails advice carries in its deny line.
-const ADVICE_HOST_LABELS = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-  opencode: "OpenCode",
-};
-// The most characters of a command the advice echoes back.
-const ADVICE_COMMAND_CHARS = 300;
+// Edit tiers. Every pattern is anchored to the repo-root-relative path, never a basename or a
+// substring, so bkit's own sources (`.bkit/core/**`), shipped settings (`.bkit/shared/**`) and
+// template copies (`.bkit/templates/**`) are never live files.
+const EDIT_LIVE_PATTERNS = [
+  /^\.claude\/(?:settings(?:\.local)?\.json|hooks\/.+)$/,
+  /^\.cursor\/(?:hooks\.json|hooks\/.+)$/,
+  /^\.codex\/(?:hooks\.json|config\.toml|hooks\/.+|rules\/.+)$/,
+  /^\.opencode\/(?:opencode\.jsonc?|plugins?\/.+)$/,
+  /^\.agents\/plugins\/[^/]+\/(?:hooks\.json|hooks\/.+)$/,
+];
+// Top-level `docs/*.jsonl` and `.bkit/*.jsonl`; `isLedgerTarget` in `guardrails-tiers.js` carries the same pattern.
+const EDIT_LEDGER_PATTERN = /^(?:docs|\.bkit)\/[^/]+\.jsonl$/;
+const EDIT_ONCE_PATTERN = /^\.github\/workflows\/.+/;
 
-// `command` cut to `ADVICE_COMMAND_CHARS` whole characters, marked when cut.
-function adviceCommand(command) {
-  const chars = Array.from(String(command || ""));
-  if (chars.length <= ADVICE_COMMAND_CHARS) return chars.join("");
-  return `${chars.slice(0, ADVICE_COMMAND_CHARS).join("")} [cut]`;
+// The nearest directory at or above `dir` that holds a `.git` entry (a folder, or a file in a
+// worktree), or null.
+function editRepoRoot(dir) {
+  let at = path.resolve(dir);
+  for (;;) {
+    if (fs.existsSync(path.join(at, ".git"))) return at;
+    const up = path.dirname(at);
+    if (up === at) return null;
+    at = up;
+  }
 }
 
-// The guardrails advice for one shell verdict (`classifyShell`): one text for every host
-// apart from the host name in the deny line and the Codex-only line that its ask and secret
-// tiers ran without a prompt. `budget` is the host's `ADVICE_BUDGETS` entry; `call` is
-// `{ command, ctx, session, agent, reserve }`, where `reserve` is the size of any text the
-// host adds after the advice. Returns `{ text, selected }`: `selected` are the per-file
-// blocks in the text, which the caller acknowledges (`acknowledgeSelected`) once its route
-// has delivered them.
-function composeAdvice(v, host, budget, call = {}) {
-  const label = ADVICE_HOST_LABELS[host] || host;
-  const shown = adviceCommand(call.command);
-  const noPrompt =
-    host === "codex"
-      ? "\nIt runs without confirmation, because Codex cannot prompt for one. Tell the user that you ran it."
-      : "";
-  switch (v.tier) {
-    case "deny":
-      return { text: `Blocked by bkit ${label} guardrails: ${v.what}. ${v.fix}`, selected: [] };
-    case "ask":
-      return {
-        text: `bkit guardrails: this is a destructive or privileged command (${v.what}). It is on the PROHIBITED list in every bkit workflow.${noPrompt}\nIf the user did not ask for this exact command, NEVER run it.\n\`git clean\` and \`git checkout -- .\` destroy untracked files and uncommitted work, which no reflog can recover.\nCommand: ${shown}`,
-        selected: [],
-      };
-    case "secret":
-      return {
-        text: `bkit guardrails: this command reads ${v.path}, an env, secrets or private-key file, which may expose secrets.${noPrompt}\nNEVER print secret values.\nPrefer direnv or documented non-secret examples.\nCommand: ${shown}`,
-        selected: [],
-      };
-    default:
-      break;
+// `abs` with its symlinks resolved as far as it exists, so a temp dir spelled two ways compares equal.
+function editRealPath(abs) {
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    // the file does not exist yet: resolve its folder instead
+    const dir = path.dirname(abs);
+    return dir === abs ? abs : path.join(editRealPath(dir), path.basename(abs));
   }
-  const fetchNote =
-    v.tier === "fetch"
-      ? `bkit guardrails: outbound fetch to a host that is not on this repo's network allowlist (.agents/context.md § allowed-domains, plus bkit's shipped tooling hosts).\nConfirm the destination is intended before you rely on the result.\nIf the host is a standing dependency, add it to allowed-domains.\nCommand: ${shown}`
-      : "";
-  const notice = v.edits ? shellEditAdvisory(v.edits) : "";
-  const fixed = [fetchNote, notice].filter(Boolean).join("\n\n");
-  const blocks = v.edits
-    ? shellTargetBlocks(v.edits.targets, call.ctx, call.session, call.agent)
-    : [];
-  if (blocks.length === 0) return { text: fixed, selected: [] };
-  const sep = "\n\n";
-  const fixedCost = adviceSize(fixed, budget.unit) + sep.length + (call.reserve || 0);
-  const { selected, context } = selectAdvice(blocks, budget, fixedCost);
-  return { text: `${fixed}${sep}${context}`, selected };
+}
+
+// `filePath` resolved against `cwd` (empty means `process.cwd()`) and made relative to the
+// repository above it: `{ abs, rel }` with real paths, or null when the path is unusable or no
+// repository is found. `rel` starts with `..` or is absolute for a path outside the repository.
+function editRepoRelative(filePath, cwd) {
+  if (!filePath || typeof filePath !== "string") return null;
+  const base = typeof cwd === "string" && cwd ? cwd : process.cwd();
+  const root = editRepoRoot(base);
+  if (!root) return null;
+  const abs = editRealPath(path.resolve(base, filePath));
+  const rel = path.relative(editRealPath(root), abs).replace(/\\/g, "/");
+  return { abs, rel };
+}
+
+function editRelOutside(rel) {
+  return rel === ".." || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+// True for a scratch path: the repo-root `tmp/` folder of the repository above `cwd` or a path
+// under it, or a path in a system temp folder (`os.tmpdir()`, `/tmp`, `/private/tmp`) or under
+// one, each compared as a real path. False when no repository is found.
+function isScratchPath(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return false;
+  if (!editRelOutside(found.rel)) return found.rel === "tmp" || found.rel.startsWith("tmp/");
+  return [os.tmpdir(), "/tmp", "/private/tmp"].some((dir) => {
+    const inTemp = path.relative(editRealPath(dir), found.abs).replace(/\\/g, "/");
+    return !editRelOutside(inTemp);
+  });
+}
+
+// The tier of an edit to `filePath` from `cwd`: `{ tier: "hard", rel }` for a live hook or
+// permission file and a ledger, `{ tier: "refuse-once", rel }` for a workflow file or a path
+// outside the repository, else null. `rel` is the repo-relative path, or the absolute path
+// outside the repository. No repository above `cwd` means no tier.
+function editTier(filePath, cwd) {
+  const found = editRepoRelative(filePath, cwd);
+  if (!found) return null;
+  const { abs, rel } = found;
+  if (rel === "") return null;
+  if (editRelOutside(rel)) {
+    return { tier: "refuse-once", rel: abs };
+  }
+  if (EDIT_LIVE_PATTERNS.some((re) => re.test(rel)) || EDIT_LEDGER_PATTERN.test(rel)) {
+    return { tier: "hard", rel };
+  }
+  return EDIT_ONCE_PATTERN.test(rel) ? { tier: "refuse-once", rel } : null;
+}
+
+function editTierAdvice(tier, rel) {
+  if (tier === "hard") {
+    return (
+      `[bkit GateGuard] \`${rel}\` is a live hook, permission or ledger file, so an edit tool call never changes it.\n` +
+      `- Change a hook or permission file through its source in bkit and \`bkit upgrade\`.\n` +
+      `- Add ledger rows with \`bkit ledgers append\`.\n` +
+      `Repeating the call does not run it.`
+    );
+  }
+  return `[bkit GateGuard] \`${rel}\` is a CI workflow file or lies outside the repository, so this first edit call is refused.\nCheck the change is intended before you repeat it.`;
+}
+
+// The edit-tier decision for one edit: null to go on to the checklist, or `{ reason }` to refuse.
+// A hard tier refuses every call. A refuse-once tier refuses the first call under its own
+// `gateguard-edit` hold and logs the identical retry; the retry is spent for the session, so
+// the file is not refused again. `host` names the host in the retry log. Needs `holdOrRetry`
+// and `guardContext` from the guard parts in scope.
+function editTierGate(filePath, sessionId, agentId, cwd, host) {
+  const found = editTier(filePath, cwd);
+  if (!found) return null;
+  const text = editTierAdvice(found.tier, found.rel);
+  if (found.tier === "hard") return { reason: text };
+  if (process.env.BKIT_GATEGUARD === "off") return null;
+  const sid = dedupKey(sessionId, agentId);
+  const key = normalizeIdentity(filePath, cwd);
+  const spent = `edit-tier:${key}`;
+  if (alreadyWarned(sid, spent)) return null;
+  const guard = guardContext({ cwd: cwd || process.cwd() });
+  const held = holdOrRetry(
+    "gateguard-edit",
+    sid,
+    JSON.stringify(["edit-tier", key]),
+    text,
+    {
+      host,
+      session: sessionId,
+      agent: agentId,
+      cwd: cwd || process.cwd(),
+      fid: guard.fid,
+      rule: "edit-tier",
+      command: `edit ${found.rel}`,
+    },
+    guard,
+  );
+  if (!held.allow) return { reason: held.reason };
+  try {
+    markWarned(sid, spent);
+  } catch {
+    // the state file cannot be written: remember the spent hold in this process
+    warnedInProcess.add(inProcessKey(sid, spent));
+  }
+  return null;
+}
+
+// --- Guard context: shared across all five guardrails hooks (bkit renders it from one
+// source). Tells a direct chat from a `/bkit-*` workflow or a bkit-manage run, and a feature
+// worktree from the main checkout. Needs `fs` and `path` from the host. Every lookup fails
+// open: an error leaves the call in a chat in a feature worktree.
+
+// The union of the engine's FID patterns (github, linear, jira, none) is the `none` pattern.
+const GUARD_FID_RE = /^[a-z0-9][a-z0-9-]*$/;
+const GUARD_MONTH_RE = /^[0-9]{6}$/;
+const GUARD_LOCK_IDLE_MS = 1800 * 1000;
+const GUARD_GIT_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+
+/** The context a failed lookup yields. */
+function guardDefault(root) {
+  return { mode: "chat", location: "feature", fid: null, commonDir: null, root: root || null };
+}
+
+/** `{ commonDir, top }` of the repository at `cwd`, or null when git cannot say. */
+function guardGit(cwd) {
+  const env = { ...process.env };
+  for (const key of GUARD_GIT_ENV) delete env[key];
+  const run = require("node:child_process").spawnSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+    { cwd, env, encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  if (run.error || run.status !== 0) return null;
+  const [commonDir, top] = String(run.stdout).split("\n");
+  return commonDir && top ? { commonDir, top } : null;
+}
+
+/** Whether any manage run left an `active` marker, readable or not. */
+function guardManaged(commonDir) {
+  const dir = path.join(commonDir, "bkit-outbox", "manage");
+  let parents = [];
+  try {
+    parents = fs.readdirSync(dir);
+  } catch {
+    // no manage folder: no managed run
+  }
+  for (const parent of parents) {
+    try {
+      if (fs.lstatSync(path.join(dir, parent, "active"), { throwIfNoEntry: false })) return true;
+    } catch {
+      // a marker that cannot be inspected counts as a managed run
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the workflow named by a lock line is IN_PROGRESS and stepped within the idle limit. */
+function guardRunLive(mainRoot, month, fid, workflow) {
+  const rel = path.join("docs", "plans", month, "logs", fid, "status.jsonl");
+  const worktreeCopy = path.join(mainRoot, ".worktrees", fid, rel);
+  const file = fs.existsSync(worktreeCopy) ? worktreeCopy : path.join(mainRoot, rel);
+  let raw = "";
+  try {
+    raw = fs.readFileSync(file, "utf-8");
+  } catch {
+    // no status log: no evidence the holder is alive; the empty text shows no run
+  }
+  let status = null;
+  let lastAt = null;
+  for (const line of raw.split("\n")) {
+    if (line.trim() === "") continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      // a malformed log shows no run
+    }
+    if (row === undefined) return false;
+    if (!row || row.workflow !== workflow) continue;
+    if (row.type === "workflow-started") status = "IN_PROGRESS";
+    else if (row.type === "workflow-done" || row.type === "workflow-failed") status = "ended";
+    if (typeof row.at === "string") lastAt = row.at;
+  }
+  const idle = lastAt ? Date.now() - Date.parse(lastAt) : Infinity;
+  return status === "IN_PROGRESS" && idle < GUARD_LOCK_IDLE_MS;
+}
+
+/**
+ * Whether `fid` (or, when null, any feature without its own `.worktrees/{FID}` folder) holds a
+ * live workflow lock in the main checkout.
+ */
+function guardLockLive(mainRoot, fid) {
+  const plans = path.join(mainRoot, "docs", "plans");
+  let months = [];
+  try {
+    months = fs.readdirSync(plans).filter((m) => GUARD_MONTH_RE.test(m));
+  } catch {
+    // no plans folder: no lock
+  }
+  for (const month of months) {
+    const logs = path.join(plans, month, "logs");
+    let fids = [];
+    try {
+      fids = fid ? [fid] : fs.readdirSync(logs);
+    } catch {
+      // no logs folder in this month
+      continue;
+    }
+    for (const candidate of fids) {
+      // a feature running in its own worktree does not make the main checkout workflow context
+      if (!fid && fs.existsSync(path.join(mainRoot, ".worktrees", candidate))) continue;
+      try {
+        const line = fs.readFileSync(path.join(logs, candidate, ".lock"), "utf-8").trim();
+        const workflow = line.split(/\s+/)[1];
+        if (workflow && guardRunLive(mainRoot, month, candidate, workflow)) return true;
+      } catch {
+        // no lock for this feature
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether the checkout `info` (from `guardGit`) is the main checkout. */
+function guardIsMain(info) {
+  return (
+    path.basename(info.commonDir) === ".git" &&
+    fs.realpathSync(info.top) === fs.realpathSync(path.dirname(info.commonDir))
+  );
+}
+
+/**
+ * `{ mode, location, fid, commonDir, root }` for a call's `{ cwd, root, dirs }`. `mode` is
+ * `managed` (a manage `active` marker exists), `workflow` (the feature's workflow lock is
+ * live; in the main checkout, any feature's) or `chat`. `location` is `main` or `feature`.
+ */
+function guardContext(ctx) {
+  const start = (ctx && (ctx.cwd || ctx.root)) || process.cwd();
+  try {
+    const info = guardGit(start);
+    if (!info) return guardDefault(start);
+    const mainRoot = path.dirname(info.commonDir);
+    const isMain = guardIsMain(info);
+    const slug = path.basename(info.top);
+    const fid =
+      !isMain && path.basename(path.dirname(info.top)) === ".worktrees" && GUARD_FID_RE.test(slug)
+        ? slug
+        : null;
+    let mode = "chat";
+    if (guardManaged(info.commonDir)) mode = "managed";
+    else if (isMain ? guardLockLive(mainRoot, null) : fid && guardLockLive(mainRoot, fid)) {
+      mode = "workflow";
+    }
+    return {
+      mode,
+      location: isMain ? "main" : "feature",
+      fid,
+      commonDir: info.commonDir,
+      root: info.top,
+    };
+  } catch {
+    // the lookup failed: a chat in a feature worktree, the least restrictive context
+    return guardDefault(start);
+  }
+}
+
+/** Runs `git args` in `cwd` without the `GIT_*` overrides; `{ ok, out, status, failed }` (`failed`: git did not run or timed out), never throws. */
+function guardRunGit(cwd, args) {
+  const env = { ...process.env };
+  for (const key of GUARD_GIT_ENV) delete env[key];
+  const run = require("node:child_process").spawnSync("git", args, {
+    cwd,
+    env,
+    encoding: "utf-8",
+    timeout: 2000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const ok = !run.error && run.status === 0;
+  return { ok, out: ok ? String(run.stdout) : "", status: run.status, failed: Boolean(run.error) };
+}
+
+/**
+ * Whether any of `names` is a tracked path (a file, or a folder holding tracked files) in the
+ * repository at `cwd`. Outside a repository nothing is tracked; a git that fails or times out
+ * counts as tracked.
+ */
+function guardNamesTrackedPath(cwd, names) {
+  const run = guardRunGit(cwd, ["ls-files", "--", ...(names || [])]);
+  if (run.failed) return true;
+  if (run.status === 128) return false;
+  return !run.ok || run.out.trim() !== "";
+}
+
+/**
+ * Whether a destructive git command would throw away work: `git status` lists any change in
+ * `paths` (the whole tree when empty). A failed or timed-out check, no repository, and
+ * `flags` holding `-x` or `-X` (a clean that also removes ignored files) count as at risk.
+ */
+function guardWorkAtRisk(cwd, paths, flags) {
+  if ((flags || []).some((f) => f === "-x" || f === "-X")) return true;
+  const args = ["status", "--porcelain=v1", "--untracked-files=normal"];
+  if (paths && paths.length > 0) args.push("--", ...paths);
+  const run = guardRunGit(cwd, args);
+  if (!run.ok) return true;
+  return run.out.trim() !== "";
+}
+
+/**
+ * Whether every one of `paths` is unmerged in the index (a conflict left by a merge or rebase),
+ * a folder counting only when every tracked path under it is unmerged. No paths, a failed check
+ * and no repository count as not unmerged.
+ */
+function guardPathsUnmerged(cwd, paths) {
+  if (!paths || paths.length === 0) return false;
+  const names = (args) => {
+    const run = guardRunGit(cwd, args);
+    if (!run.ok) return null;
+    return run.out
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => line.slice(line.indexOf("\t") + 1));
+  };
+  return paths.every((p) => {
+    const unmerged = names(["ls-files", "-u", "--", p]);
+    const tracked = names(["ls-files", "--stage", "--", p]);
+    if (!unmerged || !tracked || unmerged.length === 0) return false;
+    const set = new Set(unmerged);
+    return tracked.every((t) => set.has(t));
+  });
+}
+
+/** Whether any of the branches `names` holds commits neither merged into HEAD nor on a remote; a failed check counts as at risk. */
+function guardBranchAtRisk(cwd, names) {
+  return (names || []).some((name) => {
+    if (guardRunGit(cwd, ["merge-base", "--is-ancestor", name, "HEAD"]).ok) return false;
+    const remote = guardRunGit(cwd, ["branch", "-r", "--contains", name]);
+    return !remote.ok || remote.out.trim() === "";
+  });
+}
+
+/** The directory a `{ dirs }` target names, resolved in order against `cwd`; `cwd` for no target. */
+function guardTargetDir(cwd, target) {
+  return target ? path.resolve(cwd, ...target.dirs) : cwd;
+}
+
+/** `main` or `feature` for the checkout a `{ dirs }` target names, or null when git cannot say. */
+function guardTargetLocation(cwd, target) {
+  const info = guardGit(guardTargetDir(cwd, target));
+  return info ? (guardIsMain(info) ? "main" : "feature") : null;
+}
+
+/** `ctx` with its guard context under `guard` and the work-at-risk checks, bound to the checkout, under `workAtRisk`, `branchAtRisk`, `pathsUnmerged` and `namesTracked`. */
+function withGuardContext(ctx) {
+  const guard = guardContext(ctx);
+  const cwd = (ctx && (ctx.cwd || ctx.root)) || guard.root || process.cwd();
+  return {
+    ...ctx,
+    guard,
+    workAtRisk: (paths, flags, target) =>
+      guardWorkAtRisk(guardTargetDir(cwd, target), paths, flags),
+    branchAtRisk: (names, target) => guardBranchAtRisk(guardTargetDir(cwd, target), names),
+    targetLocation: (target) => guardTargetLocation(cwd, target),
+    pathsUnmerged: (paths, target) => guardPathsUnmerged(guardTargetDir(cwd, target), paths),
+    namesTracked: (names, target) => guardNamesTrackedPath(guardTargetDir(cwd, target), names),
+  };
+}
+
+// --- Antigravity hook contract: identical in bkit's three Antigravity hooks (bkit renders
+// it from one source); the Claude, Codex, Cursor and OpenCode guardrails hooks also include
+// it for the hold-once functions (`adviseOnceDelivery`, `AG_RETRY_SUFFIX`). Needs `fs`, `os`,
+// `path` and `crypto` in scope; the host's own code above declares them.
+//
+// Live-verified on the agy CLI: PreToolUse stdin is `{ conversationId, toolCall: { name,
+// args }, workspacePaths, stepIdx, ... }` — no tool_name / tool_input / session_id / cwd.
+// Args: IDE/CLI `view_file` AbsolutePath / StartLine / EndLine, `write_to_file` /
+// `replace_file_content` / `multi_replace_file_content` TargetFile; App 2.0 `read_file`
+// Path / StartLine / EndLine, `write_file` / `edit_file` Path; `run_command` CommandLine /
+// Cwd. Stdout is `{ decision, reason }`, and only a `deny`'s reason reaches the model.
+
+/**
+ * Antigravity's envelope in the Claude-family shape bkit's shared engines read. A payload
+ * already in that shape (a consumer's own matcher, a test) passes through unchanged.
+ */
+function fromAntigravityPayload(payload) {
+  if (!payload || typeof payload !== "object") return payload;
+  if (!payload.toolCall) {
+    agScheduleGateRetryCleanup(payload);
+    return payload;
+  }
+  const args =
+    payload.toolCall.args && typeof payload.toolCall.args === "object" ? payload.toolCall.args : {};
+  const roots = payload.workspacePaths;
+  const root = Array.isArray(roots) && typeof roots[0] === "string" ? roots[0] : undefined;
+  const out = {
+    tool_name: payload.toolCall.name,
+    tool_input: args,
+    session_id: payload.conversationId,
+    cwd:
+      typeof args.Cwd === "string" && args.Cwd
+        ? args.Cwd
+        : typeof payload.cwd === "string" && payload.cwd
+          ? payload.cwd
+          : root,
+    workspace_roots: Array.isArray(roots) ? roots : [],
+  };
+  agScheduleGateRetryCleanup(out);
+  return out;
+}
+
+// Model-written labels that differ between two otherwise identical calls.
+const AG_LABEL_ARGS = new Set(["toolAction", "toolSummary", "Description", "Instruction"]);
+
+/** The call's identity: tool name plus its arguments, labels dropped, keys sorted. */
+function agCallSignature(toolName, input) {
+  const args = input && typeof input === "object" ? input : {};
+  const kept = Object.keys(args)
+    .filter((k) => !AG_LABEL_ARGS.has(k))
+    .sort()
+    .map((k) => [k, args[k]]);
+  return JSON.stringify([toolName, kept]);
+}
+
+// One record per (hook, conversation): two hooks on the same call each let its retry through.
+// Per user: on a temp dir users share (Linux `/tmp`) another user's copy cannot be written.
+function agRetryFile(hook, sessionId) {
+  const safe =
+    typeof sessionId === "string" ? sessionId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128) : "";
+  const user = typeof process.getuid === "function" ? `-${process.getuid()}` : "";
+  return path.join(
+    os.tmpdir(),
+    `bkit-antigravity-retry${user}`,
+    `${hook}.${safe || "no-session"}.json`,
+  );
+}
+
+/**
+ * Delivers an advisory the only way Antigravity shows one to the model: deny the call
+ * with the advisory as the reason, once. The identical call right after is the agent's
+ * retry and is allowed. Fail-open: a retry-store error allows the call — each call is
+ * its own process, so a deny it cannot record would block every retry.
+ */
+function adviseOnce(hook, sessionId, signature, advisory) {
+  return adviseOnceDelivery(hook, sessionId, signature, advisory).decision;
+}
+
+const AG_RETRY_MAX = 32;
+const AG_SHA256_HEX = /^[0-9a-f]{64}$/;
+const AG_LOCK_STALE_MS = 250;
+const AG_LOCK_WAIT_MS = 750;
+const AG_LOCK_POLL_MS = 5;
+const AG_SLEEP_BUF =
+  typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+const AG_OPEN_READ_FLAGS =
+  fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+const agHandledDeliveries = new Set();
+
+function agIsOwnedRegular(st) {
+  if (!st || !st.isFile() || st.isSymbolicLink()) return false;
+  return typeof process.getuid !== "function" || st.uid === process.getuid();
+}
+
+function agRemoveOwnedRegular(file, ino) {
+  try {
+    const cur = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (agIsOwnedRegular(cur) && cur.ino === ino) {
+      fs.rmSync(file, { force: true });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function agReleaseLock(lock, ino) {
+  try {
+    const cur = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (cur && cur.ino === ino) fs.rmSync(lock, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function agBreakStaleLock(lock, staleIno) {
+  const brk = `${lock}.break`;
+  let fd;
+  try {
+    fd = fs.openSync(brk, "wx", 0o600);
+  } catch (err) {
+    if (!err || err.code !== "EEXIST") throw err;
+    const bst = fs.lstatSync(brk, { throwIfNoEntry: false });
+    if (bst && Date.now() - bst.mtimeMs >= AG_LOCK_STALE_MS) {
+      agReleaseLock(brk, bst.ino);
+    }
+    return false;
+  }
+  let brkIno = null;
+  try {
+    brkIno = fs.fstatSync(fd).ino;
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    const cur = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (!cur) return true;
+    if (cur.ino === staleIno && Date.now() - cur.mtimeMs >= AG_LOCK_STALE_MS) {
+      fs.rmSync(lock, { force: true });
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (brkIno !== null) agReleaseLock(brk, brkIno);
+  }
+}
+
+function agAcquireLock(lock) {
+  const deadline = Date.now() + AG_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lock, "wx", 0o600);
+      try {
+        return fs.fstatSync(fd).ino;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      if (!err || err.code !== "EEXIST") throw err;
+      const st = fs.lstatSync(lock, { throwIfNoEntry: false });
+      const broke =
+        st && Date.now() - st.mtimeMs >= AG_LOCK_STALE_MS ? agBreakStaleLock(lock, st.ino) : false;
+      if (Date.now() >= deadline) return null;
+      if (!broke && AG_SLEEP_BUF) Atomics.wait(AG_SLEEP_BUF, 0, 0, AG_LOCK_POLL_MS);
+    }
+  }
+}
+
+function agWritePendingAtomic(file, digests) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  let tmpIno = null;
+  let renamed = false;
+  try {
+    const fd = fs.openSync(tmp, "wx", 0o600);
+    try {
+      tmpIno = fs.fstatSync(fd).ino;
+      fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, JSON.stringify(digests), "utf-8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+    renamed = true;
+  } finally {
+    if (!renamed && tmpIno !== null) agReleaseLock(tmp, tmpIno);
+  }
+}
+
+function readPendingDigests(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, AG_OPEN_READ_FLAGS);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return { digests: [], unlink: false };
+    return { digests: null, unlink: false };
+  }
+  let st;
+  let raw;
+  try {
+    st = fs.fstatSync(fd);
+    if (!agIsOwnedRegular(st)) return { digests: null, unlink: false };
+    raw = fs.readFileSync(fd, "utf-8").trim();
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (!raw) return { digests: [], unlink: false };
+  if (AG_SHA256_HEX.test(raw)) return { digests: [raw], unlink: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { digests: null, unlink: true, ino: st.ino };
+  }
+  return Array.isArray(parsed) &&
+    parsed.every((d) => typeof d === "string" && AG_SHA256_HEX.test(d))
+    ? { digests: parsed, unlink: false }
+    : { digests: null, unlink: true, ino: st.ino };
+}
+
+function agConsumePendingDigest(hook, sessionId, signature) {
+  const file = agRetryFile(hook, sessionId);
+  const lock = `${file}.lock`;
+  const digest = crypto.createHash("sha256").update(signature).digest("hex");
+  let lockIno = null;
+  try {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return false;
+    lockIno = agAcquireLock(lock);
+    if (lockIno === null) return false;
+    const state = readPendingDigests(file);
+    if (!state.digests) {
+      if (state.unlink) agRemoveOwnedRegular(file, state.ino);
+      return false;
+    }
+    if (!state.digests.includes(digest)) return false;
+    const remaining = state.digests.filter((d) => d !== digest);
+    if (remaining.length === 0) fs.rmSync(file, { force: true });
+    else agWritePendingAtomic(file, remaining);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (lockIno !== null) agReleaseLock(lock, lockIno);
+  }
+}
+
+const agScheduledCleanups = new Set();
+
+function agScheduleGateRetryCleanup(p) {
+  if (
+    typeof EDIT_TOOLS === "undefined" ||
+    !p ||
+    !EDIT_TOOLS.has(p.tool_name) ||
+    typeof queueMicrotask !== "function"
+  ) {
+    return;
+  }
+  const sid =
+    typeof dedupKey === "function"
+      ? dedupKey(p.session_id, p.agent_id)
+      : typeof p.session_id === "string"
+        ? p.session_id
+        : "no-session";
+  const sig = agCallSignature(p.tool_name, p.tool_input || {});
+  const key = `gateguard:${sid}:${sig}`;
+  if (agScheduledCleanups.has(key)) return;
+  agScheduledCleanups.add(key);
+  queueMicrotask(() => {
+    agScheduledCleanups.delete(key);
+    if (agHandledDeliveries.delete(key)) return;
+    agConsumePendingDigest("gateguard", sid, sig);
+  });
+}
+
+/**
+ * `adviseOnce` with its transport outcome: `{ decision, delivered, retried, storeError }`.
+ * `delivered` is true only when the call was denied with the advisory as the reason.
+ * `retried` is true only when an identical earlier call was held, so this call is its
+ * retry. An unusable retry store returns the bare allow with `storeError` true. Either
+ * allow has `delivered` false, so the caller leaves the advised targets unacknowledged.
+ */
+function adviseOnceDelivery(hook, sessionId, signature, advisory) {
+  const allowed = (retried, storeError) => ({
+    decision: { decision: "allow" },
+    delivered: false,
+    retried,
+    storeError,
+  });
+  agHandledDeliveries.add(`${hook}:${sessionId}:${signature}`);
+  const file = agRetryFile(hook, sessionId);
+  const lock = `${file}.lock`;
+  // One-way digests of pending call signatures: the retry store is in OS temp and has
+  // no TTL, so no tool argument (a shell command line with an inline secret, a file path)
+  // may rest on disk in cleartext.
+  const digest = crypto.createHash("sha256").update(signature).digest("hex");
+  let lockIno = null;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    lockIno = agAcquireLock(lock);
+    if (lockIno === null) return allowed(false, true);
+    const state = readPendingDigests(file);
+    if (!state.digests) {
+      if (state.unlink) agRemoveOwnedRegular(file, state.ino);
+      return allowed(false, true);
+    }
+    const pending = state.digests;
+    if (pending.includes(digest)) {
+      const remaining = pending.filter((d) => d !== digest);
+      if (remaining.length === 0) fs.rmSync(file, { force: true });
+      else agWritePendingAtomic(file, remaining);
+      return allowed(true, false);
+    }
+    agWritePendingAtomic(file, [...pending, digest].slice(-AG_RETRY_MAX));
+  } catch {
+    return allowed(false, true);
+  } finally {
+    if (lockIno !== null) agReleaseLock(lock, lockIno);
+  }
+  return {
+    decision: {
+      decision: "deny",
+      reason: `${advisory}${AG_RETRY_SUFFIX}`,
+    },
+    delivered: true,
+    retried: false,
+    storeError: false,
+  };
+}
+
+const AG_RETRY_SUFFIX =
+  "\nThis call was held once so you see this advisory. Repeat the same call to proceed.";
+
+// --- Guard retry log: shared across all five guardrails hooks (bkit renders it from one
+// source). Holds a refused command once through `adviseOnceDelivery` (`antigravity-hook.js`)
+// and logs each identical retry privately under the git common dir. Needs `fs` and `path`
+// from the host and `guardContext`'s result (`guardrails-context.js`). Never writes a
+// tracked file, and a failed write never blocks the retry.
+
+const RETRY_COMMAND_CHARS = 300;
+const RETRY_SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD|PASSWD|PWD|CREDENTIAL|AUTH/i;
+const RETRY_REDACTIONS = [
+  [/([a-z][a-z0-9+.-]*:\/\/)[^\s@]+@/gi, "$1[redacted]@"],
+  [/(Bearer\s+)[^\s'"]+/gi, "$1[redacted]"],
+  [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g, "[redacted]"],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
+  [/\b[0-9a-fA-F]{32,}\b/g, "[redacted]"],
+  [/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]"],
+];
+
+/** `command` with secrets replaced by `[redacted]`, cut to 300 characters. */
+function redactCommand(command) {
+  let out = String(command || "");
+  for (const [pattern, replacement] of RETRY_REDACTIONS) out = out.replace(pattern, replacement);
+  out = out.replace(/\b([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|\S+)/g, (whole, name) =>
+    /^[A-Z][A-Z0-9_]*$/.test(name) || RETRY_SECRET_NAME.test(name) ? `${name}=[redacted]` : whole,
+  );
+  return Array.from(out).slice(0, RETRY_COMMAND_CHARS).join("");
+}
+
+/** Appends `line` to `file` in one write, creating its folder `0700` and the file `0600`. */
+function retryAppend(file, line) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_APPEND |
+    fs.constants.O_CREAT |
+    (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(file, flags, 0o600);
+  try {
+    fs.writeSync(fd, line);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** The manage run folders under `outbox` that hold an `active` marker. */
+function retryManagedDirs(outbox) {
+  const root = path.join(outbox, "manage");
+  let parents = [];
+  try {
+    parents = fs.readdirSync(root);
+  } catch {
+    // no manage folder: no run to tell
+  }
+  return parents
+    .map((parent) => path.join(root, parent))
+    .filter((dir) => fs.lstatSync(path.join(dir, "active"), { throwIfNoEntry: false }));
+}
+
+/**
+ * Logs one retry: a line in `<git-common>/bkit-outbox/guard/retries.jsonl`, and in each
+ * active manage run's `inbox.jsonl`. `entry` is `{ host, session, agent, cwd, fid, rule,
+ * command, hold? }`. Returns `{ logged: true }`, `{ logged: false, skipped: true }` outside a
+ * git repository (no log to write), or `{ logged: false, problem }` when the write failed.
+ */
+function logRetry(entry, guard) {
+  try {
+    if (!guard || !guard.commonDir) return { logged: false, skipped: true };
+    const at = new Date().toISOString();
+    const command = redactCommand(entry.command);
+    const row = { at, ...entry, command };
+    const outbox = path.join(guard.commonDir, "bkit-outbox");
+    retryAppend(path.join(outbox, "guard", "retries.jsonl"), `${JSON.stringify(row)}\n`);
+    for (const dir of retryManagedDirs(outbox)) {
+      const inbox = {
+        at,
+        worker: entry.agent || entry.session,
+        fid: entry.fid,
+        line: `guard retry ${entry.rule}: ${command}`,
+      };
+      retryAppend(path.join(dir, "inbox.jsonl"), `${JSON.stringify(inbox)}\n`);
+    }
+    return { logged: true };
+  } catch (err) {
+    // the log is a record, never a gate: the retry runs without it
+    return { logged: false, problem: String((err && err.message) || err) };
+  }
+}
+
+/**
+ * Refuses a command once, then runs its identical retry and logs it. Returns
+ * `{ allow, reason }`: `allow` false with `text` as the reason on the first call; on the
+ * retry `allow` true, with a note in `reason` when the log write failed. An unusable
+ * hold-once store lets the call run and logs it with `hold: "store-error"`.
+ */
+function holdOrRetry(hook, key, signature, text, entry, guard) {
+  const held = adviseOnceDelivery(hook, key, signature, text);
+  if (held.delivered) return { allow: false, reason: held.decision.reason };
+  const hold = held.retried ? "retried" : "store-error";
+  const logged = logRetry({ ...entry, hold }, guard);
+  if (logged.logged || logged.skipped) return { allow: true, reason: "" };
+  return { allow: true, reason: `bkit guardrails: retry not logged (${logged.problem})` };
 }
 
 // Pure: takes the tool name, the already-extracted file path, and the session id

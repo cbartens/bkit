@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,12 +8,16 @@ import { describe, expect, it } from "vitest";
 import {
   type StatusEvent,
   actionHash,
+  actionHistory,
   actionKey,
   activeDoneSteps,
   alreadyDone,
   appendLine,
   fold,
+  ledgerEffect,
   ledgerOperation,
+  ledgerOperationsFile,
+  recordLedgerIntent,
   recordAction,
   recordLedgerOperation,
   testRunProblem,
@@ -22,6 +27,7 @@ import {
   foldCiHandoff,
   validateCiHandoffEvent,
 } from "./status";
+import { appendLedgerRows } from "../commands/workflow/ledgers";
 import { readStatusEvents, readStatusRows } from "../commands/workflow/status";
 
 describe("CI evidence selection contract", () => {
@@ -157,6 +163,103 @@ describe("testRunProblem", () => {
       "failedTestsTruncated",
     );
   });
+
+  it("validates optional local evidence references without rejecting older rows", () => {
+    const validEvidence = {
+      version: 1,
+      id: "gen-20261109-0001",
+      manifest: "gate-evidence/gen-20261109-0001/manifest.json",
+      sha256: "a".repeat(64),
+    };
+    const validCi = {
+      type: "test-run",
+      workflow: "debug",
+      step: "debug-run-tests",
+      verdict: "FAIL",
+      exitCode: null,
+      failures: 2,
+      gate: null,
+      ciGeneration: 1,
+      runAttempt: 1,
+      ciRun: "123",
+      scope: "ci:123",
+      artifact: "docs/plans/202611/logs/1-x/run-tests-1.md",
+      repo: "example/example",
+      ciUrl: "https://github.com/example/example/actions/runs/123/attempts/1",
+      workflowId: "456",
+      workflowPath: ".github/workflows/consumer-ci.yml",
+      headSha: "a".repeat(40),
+      source: "ci",
+    };
+
+    const legacyOmittedSource: Record<string, unknown> = { ...local, tested: "b".repeat(40) };
+    delete legacyOmittedSource.source;
+    expect(testRunProblem(local)).toBeNull();
+    expect(testRunProblem(legacyOmittedSource)).toBeNull();
+    expect(testRunProblem(validCi)).toBeNull();
+    expect(testRunProblem({ ...local, localEvidence: validEvidence })).toBeNull();
+    expect(testRunProblem({ ...legacyOmittedSource, localEvidence: validEvidence })).toBeNull();
+    expect(
+      testRunProblem({
+        ...local,
+        verdict: "PASS",
+        exitCode: 0,
+        failures: 0,
+        localEvidence: validEvidence,
+      }),
+    ).toBeNull();
+    expect(testRunProblem({ ...local, failures: null, localEvidence: validEvidence })).toBeNull();
+
+    for (const bad of [
+      null,
+      "gen-20261109-0001",
+      7,
+      [],
+      { ...validEvidence, version: 0 },
+      { ...validEvidence, version: 2 },
+      { ...validEvidence, version: "1" },
+      { id: validEvidence.id, manifest: validEvidence.manifest, sha256: validEvidence.sha256 },
+      { ...validEvidence, id: "" },
+      { ...validEvidence, id: "../escape", manifest: "gate-evidence/../escape/manifest.json" },
+      { ...validEvidence, id: "nested/id", manifest: "gate-evidence/nested/id/manifest.json" },
+      { ...validEvidence, id: "space id", manifest: "gate-evidence/space id/manifest.json" },
+      { ...validEvidence, id: 123 },
+      { ...validEvidence, manifest: "" },
+      { ...validEvidence, manifest: "/abs/gate-evidence/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, manifest: "../gate-evidence/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, manifest: "gate-evidence/gen-20261109-0001/../other/manifest.json" },
+      { ...validEvidence, manifest: "gate-evidence/other-id/manifest.json" },
+      { ...validEvidence, manifest: "other-dir/gen-20261109-0001/manifest.json" },
+      { ...validEvidence, sha256: "" },
+      { ...validEvidence, sha256: "a".repeat(40) },
+      { ...validEvidence, sha256: "A".repeat(64) },
+      { ...validEvidence, sha256: "g".repeat(64) },
+      { ...validEvidence, sha256: 123 },
+    ]) {
+      expect(testRunProblem({ ...local, localEvidence: bad }), JSON.stringify(bad)).not.toBeNull();
+    }
+
+    expect(testRunProblem({ ...validCi, localEvidence: validEvidence })).not.toBeNull();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-status-local-evidence-"));
+    try {
+      const file = path.join(tmpDir, "status.jsonl");
+      fs.writeFileSync(
+        file,
+        appendLine({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }) +
+          appendLine({
+            ...local,
+            at: "2026-11-01T00:00:01Z",
+            localEvidence: validEvidence,
+          }),
+      );
+      expect(fold(readStatusEvents(file))).toEqual([
+        { workflow: "build", startedAt: "2026-11-01T00:00:00Z", status: "IN_PROGRESS", steps: [] },
+      ]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("fold — event log → run array", () => {
@@ -183,6 +286,22 @@ describe("fold — event log → run array", () => {
     // routing fields stripped from the folded step
     expect((runs[0].steps[0] as Record<string, unknown>).type).toBeUndefined();
     expect((runs[0].steps[0] as Record<string, unknown>).workflow).toBeUndefined();
+  });
+
+  it("carries the workflow-started progress link onto its run", () => {
+    const withLink = fold([
+      {
+        type: "workflow-started",
+        workflow: "plan",
+        at: "2026-05-01T00:00:00Z",
+        progress: "abc123",
+      },
+    ] as StatusEvent[]);
+    expect((withLink[0] as Record<string, unknown>).progress).toBe("abc123");
+    const without = fold([
+      { type: "workflow-started", workflow: "plan", at: "2026-05-01T00:00:00Z" },
+    ]);
+    expect("progress" in without[0]).toBe(false);
   });
 
   it("preserves multiple phase runs in one log (design → plan → build)", () => {
@@ -349,6 +468,19 @@ describe("engine-action rows", () => {
     expect(alreadyDone(file, "k2", "h")).toBeUndefined();
   });
 
+  it("actionHistory returns matching engine-action rows in order while keeping alreadyDone unchanged", () => {
+    const file = tmpFile();
+    expect(actionHistory(file, "k")).toEqual([]);
+    const a1 = recordAction(file, { action: "comment", key: "k", hash: "a", ref: "https://1" });
+    recordAction(file, { action: "comment", key: "other", hash: "a", ref: "https://x" });
+    const b = recordAction(file, { action: "comment", key: "k", hash: "b", ref: "https://2" });
+    const a2 = recordAction(file, { action: "comment", key: "k", hash: "a", ref: "https://3" });
+    expect(actionHistory(file, "k")).toEqual([a1, b, a2]);
+    expect(actionHistory(file, "missing")).toEqual([]);
+    expect(alreadyDone(file, "k", "a")).toEqual(a2);
+    expect(alreadyDone(file, "k", "b")).toEqual(b);
+  });
+
   it("skips malformed lines", () => {
     const file = tmpFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -428,6 +560,66 @@ describe("ledger operation receipts", () => {
 
     // The fold ignores every one of these rows.
     expect(fold(readStatusEvents(file))).toEqual([]);
+  });
+});
+
+describe("ledger operation effect", () => {
+  it("the row block is stored once per operation", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ledger-once-")));
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+    appendLedgerRows(
+      root,
+      "failures",
+      [
+        {
+          kind: "failure",
+          by: { workflow: "build", step: "build-challenge" },
+          key: "stored-once",
+          summary: "stored once",
+          severity: "HIGH",
+          status: "OPEN",
+        },
+      ],
+      undefined,
+      { operation: "op-once" },
+    );
+    const block = fs.readFileSync(path.join(root, "docs/failures.jsonl"), "utf-8");
+    const ops = ledgerOperationsFile(root);
+    expect(ops).not.toBeNull();
+    const text = fs.readFileSync(ops as string, "utf-8");
+    // The block appears in exactly one row of the operations file: the intent.
+    expect(text.split(JSON.stringify(block)).length - 1).toBe(1);
+    expect(ledgerEffect(ops as string, "op-once")).toEqual({
+      offset: 0,
+      bytes: Buffer.byteLength(block),
+      block,
+    });
+
+    // An old receipt that holds the block itself still yields it.
+    const old = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ledger-old-")), "ops.jsonl");
+    const hash = actionHash("old");
+    recordLedgerOperation(old, {
+      operation: "op-old",
+      hash,
+      ref: "docs/failures.jsonl@0+8",
+      detail: { offset: 0, bytes: 8, block: '{"a":1}\n' },
+    });
+    expect(ledgerEffect(old, "op-old")).toEqual({ offset: 0, bytes: 8, block: '{"a":1}\n' });
+    recordLedgerIntent(old, {
+      operation: "op-new",
+      hash,
+      file: "docs/failures.jsonl",
+      offset: 8,
+      bytes: 8,
+      block: '{"b":2}\n',
+    });
+    recordLedgerOperation(old, {
+      operation: "op-new",
+      hash,
+      ref: null,
+      detail: { offset: 8, bytes: 8 },
+    });
+    expect(ledgerEffect(old, "op-new")).toEqual({ offset: 8, bytes: 8, block: '{"b":2}\n' });
   });
 });
 

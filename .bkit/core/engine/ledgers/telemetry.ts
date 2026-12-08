@@ -264,6 +264,13 @@ export const VALID_SEVERITIES: Set<string> = new Set(["CRITICAL", "HIGH", "MEDIU
  */
 export const SEVERITY_KINDS: Set<string> = new Set(["friction", "deferral", "failure"]);
 
+/** The status a row of `kind` has when it gives none: OPEN, ACTIVE, or undefined. */
+export function defaultStatus(kind: string): string | undefined {
+  if (SEVERITY_KINDS.has(kind)) return "OPEN";
+  if (kind === "decision" || kind === "knowledge") return "ACTIVE";
+  return undefined;
+}
+
 /**
  * The triage ladder, shared by the SEVERITY_KINDS trio (friction/deferral/failure).
  *
@@ -332,6 +339,8 @@ export const FEATURE_STATUSES: Set<string> = new Set([
  * - `own-cycle` — genuinely plan-sized: a new architecture, not a mechanical fix.
  * - `low-severity` — a `LOW` challenge finding, written by `bkit challenge merge`;
  *   that writer and that severity only.
+ * - `out-of-goal` — a challenge finding outside the plan's goal, written by
+ *   `bkit challenge merge` only; it is never built.
  * - `unjustified` — ADJUDICATOR-ONLY (see UNJUSTIFIED_REASON).
  *
  * A writer who cannot pick one of the first four, or `low-severity` where it
@@ -344,6 +353,7 @@ export type DeferralReason =
   | "needs-decision"
   | "own-cycle"
   | "low-severity"
+  | "out-of-goal"
   | "unjustified";
 
 export const DEFERRAL_REASONS: Set<string> = new Set([
@@ -352,6 +362,7 @@ export const DEFERRAL_REASONS: Set<string> = new Set([
   "needs-decision",
   "own-cycle",
   "low-severity",
+  "out-of-goal",
   "unjustified",
 ]);
 
@@ -378,6 +389,7 @@ export const UNJUSTIFIED_REASON = "unjustified";
  */
 export const DEFERRAL_WRITERS: Set<string> = new Set([
   "bkit-design-generate",
+  "bkit-design-update",
   "bkit-plan-generate",
   "bkit-plan-update",
   "bkit-debug-abort-handover",
@@ -441,7 +453,8 @@ export const KIND_WRITERS: Record<AppendKind, KindWriters> = {
     // All ONLY after explicit human approval.
     orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
   },
-  // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`). Ship:
+  // Build: `bkit challenge merge` writes each LOW challenge finding (`low-severity`) and each
+  // out-of-goal finding (`out-of-goal`). Ship:
   // `bkit decisions pending --defer` writes each assumed accept nobody confirmed (`needs-decision`).
   // Utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
   deferral: { subagents: DEFERRAL_WRITERS, orchestrators: new Set(["build", "ship", "utility"]) },
@@ -508,6 +521,7 @@ export function mintTs(after?: number): number {
 
 // compliance — one row per run x rule (kind:"compliance")
 export interface CompliancePayload {
+  summary: string;
   run: { parentSha: string };
   rule: { id: string; verdict: "pass" | "fail" | "n/a"; evidence?: string };
 }
@@ -617,11 +631,15 @@ export const AGENT_CONTEXT_CAP = 160_000;
 /**
  * The run's subagents, per agent type: `runs` = subagents of that type with a model call in
  * the run, `peak` = the largest context (input + cache write + cache read tokens of one model
- * call) any of them reached in it. `host` = where the counts came from.
+ * call) any of them reached in it. On Antigravity 2.0, `byAgent.orchestrator` records the
+ * orchestrator conversation's peak `PLANNER_RESPONSE` context (`input_tokens + cache_read_tokens`).
+ * `host` = where the counts came from.
  */
 export interface ContextBlock {
-  host: "claude-code";
+  host: "claude-code" | "antigravity";
   byAgent: Record<string, { peak: number; runs: number }>;
+  compactions?: number;
+  compactionRulesRereads?: number;
 }
 
 export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held"]);
@@ -629,6 +647,7 @@ export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "he
 // outcome — one row per WORKFLOW RUN, keyed by (repo, by.workflow, run.parentSha), written
 // by `bkit workflows close`. Blocks that do not apply to the workflow are absent.
 export interface OutcomePayload {
+  summary: string;
   run: RunRef;
   /** null when the run's start row is missing. */
   time: TimeBlock | null;
@@ -654,6 +673,9 @@ export interface OutcomePayload {
   };
   plan?: PlanBlock | StoredPlanBlock;
   build?: BuildBlock;
+  /** Optional run-level compaction and post-compaction `.agents/rules.md` re-read counts. */
+  compactions?: number;
+  compactionRulesRereads?: number;
   /** Absent when the host keeps no transcript bkit can tie to the run. */
   context?: ContextBlock;
   ship?: { coverage?: { unit?: CoverageStats; integration?: CoverageStats; e2e?: CoverageStats } };
@@ -661,6 +683,7 @@ export interface OutcomePayload {
 
 // counter — attempt/failure counts, keyed by (repo, by.workflow, run.parentSha, counter.name)
 export interface CounterPayload {
+  summary: string;
   run: { parentSha: string };
   counter: {
     name: string;
@@ -682,8 +705,8 @@ export interface FrictionPayload {
   scope: "bkit-repo" | "consumer" | "universal";
   /** How much this friction hurts — see TelemetrySeverity. */
   severity: TelemetrySeverity;
-  /** Short title. `description` carries the prose; without this the title has nowhere to live. */
-  summary?: string;
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
+  summary: string;
   description: string;
   remediation?: string;
   /** Who observed it: agent | human | phase | orchestrator. Mirrors DeferralPayload.source. */
@@ -709,8 +732,8 @@ export interface DeferralPayload {
   category: string;
   /** Triage severity of the deferred work — see TelemetrySeverity. */
   severity: TelemetrySeverity;
-  /** Short title. `description` carries the prose; without this the title has nowhere to live. */
-  summary?: string;
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
+  summary: string;
   description: string;
   remediation?: string;
   source?: string;
@@ -731,7 +754,7 @@ export interface FailurePayload {
    * via same-`key` append is the flake signal, counted by `updates`. See § Categories.
    */
   category?: string;
-  summary?: string;
+  summary: string;
   /** Triage severity of the discovered bug — see TelemetrySeverity. */
   severity: TelemetrySeverity;
   description: string;
@@ -755,7 +778,7 @@ export interface KnowledgePayload {
 }
 
 // decision — keyed by explicit `key` field (P5)
-interface DecisionPayload {
+export interface DecisionPayload {
   summary: string;
   description?: string;
   rationale?: string;
@@ -771,8 +794,8 @@ interface DecisionPayload {
 export interface FeaturePayload {
   /** DOMAIN category (shared vocabulary with deferral/failure). */
   category: string;
-  /** Short title. `description` carries the prose. */
-  summary?: string;
+  /** One sentence: what the row is about and when it applies. The brief listing shows it; `description` carries the detail. */
+  summary: string;
   description: string;
   /** The phase ladder — REQUIRED, closed six-value enum. See FeatureStatus. */
   status: FeatureStatus;
@@ -796,6 +819,7 @@ export interface FeaturePayload {
 // field reference (its header); the codec checks the join fields and every total.
 export interface ChatPayload {
   key: string;
+  summary: string;
   session: { platform: string; id: string; [field: string]: unknown };
   time: TimeBlock & { spans?: number[][] };
   issue: { id: string | null; all: string[]; mentioned: string[]; source?: string | null };
@@ -810,6 +834,7 @@ export interface ChatPayload {
 // A run whose log grew is a same-`key` append; last row wins.
 export interface RunPayload {
   key: string;
+  summary: string;
   run: {
     fid: string;
     issue: string | null;
@@ -884,6 +909,25 @@ export function identity(event: TelemetryEvent): string {
       // keyed kinds: identity = kind + key
       return `${event.kind} ${event.repo} ${event.key ?? event.ts}`;
   }
+}
+
+export const COMPOSITE_KEY_KINDS: ReadonlySet<string> = new Set([
+  "compliance",
+  "counter",
+  "outcome",
+]);
+
+/**
+ * Resolve the lookup `key` of a normalized row: on composite-key kinds (`compliance`,
+ * `counter`, `outcome`), `null`, empty or whitespace-only `key` values are treated as
+ * absent and fall back to {@link identity}.
+ */
+export function resolvedRowKey(event: TelemetryEvent): unknown {
+  const kind = typeof event.kind === "string" ? event.kind : "";
+  if (COMPOSITE_KEY_KINDS.has(kind)) {
+    return typeof event.key === "string" && event.key.trim() !== "" ? event.key : identity(event);
+  }
+  return event.key ?? identity(event);
 }
 
 // ---------------------------------------------------------------------------
@@ -1063,12 +1107,13 @@ function oldChat(r: Obj): Obj {
         turns: n === 1 ? numOr(a["turns"], null) : null,
         contextPeak: p,
       })),
-      usage: {
+      usage: defined({
         turns: numOr(a["turns"]),
         tokens: oldTokens(a),
         context: { peak: numOr(a["ctxPeakMax"], Math.max(0, ...peaks)) },
         compactions: numOr(a["compactions"]),
-      },
+        compactionRulesRereads: a["compactionRulesRereads"],
+      }),
       mix: oldMix(a["mix"]),
     });
   }
@@ -1146,12 +1191,14 @@ function oldChat(r: Obj): Obj {
             : oldTokens(tokens),
         context: { start: numOr(tokens["ctxStart"]), peak: numOr(tokens["ctxPeak"]) },
         compactions: numOr(r["compactions"]),
+        ...defined({ compactionRulesRereads: r["compactionRulesRereads"] }),
       },
       main: defined({
         turns: numOr(m["turns"]),
         tokens: oldTokens(m),
         context: { peak: numOr(m["ctxPeak"]) },
         compactions: numOr(m["compactions"]),
+        compactionRulesRereads: m["compactionRulesRereads"],
         mix: oldMix(m["mix"]),
       }),
       byModel,
@@ -1463,6 +1510,23 @@ export function totalsProblem(row: Obj): string | undefined {
         ),
       );
     }
+    if (
+      isObj(total) &&
+      (total["compactionRulesRereads"] !== undefined ||
+        field(usage, "main", "compactionRulesRereads") !== undefined ||
+        byAgent.some((a) => field(a, "usage", "compactionRulesRereads") !== undefined))
+    ) {
+      checks.push(() =>
+        eq(
+          "usage.total.compactionRulesRereads",
+          total["compactionRulesRereads"],
+          sumOf([
+            field(usage, "main", "compactionRulesRereads"),
+            ...byAgent.map((a) => field(a, "usage", "compactionRulesRereads")),
+          ]),
+        ),
+      );
+    }
     const peak = field(total, "context", "peak");
     if (typeof peak === "number") {
       const peaks = [
@@ -1526,6 +1590,32 @@ export interface ValidationResult {
 // ---------------------------------------------------------------------------
 // Validate — reject malformed + unknown kind before write
 // ---------------------------------------------------------------------------
+
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+
+export function compactionBoundsProblem(
+  label: string,
+  obj: Record<string, unknown>,
+): string | undefined {
+  const comp = obj["compactions"];
+  const rereads = obj["compactionRulesRereads"];
+  if (comp !== undefined && !isNonNegInt(comp)) {
+    return `${label}.compactions must be a non-negative integer`;
+  }
+  if (rereads === undefined) return undefined;
+  if (!isNonNegInt(rereads)) {
+    return `${label}.compactionRulesRereads must be a non-negative integer`;
+  }
+  if (comp === undefined) {
+    return `${label}.compactionRulesRereads requires ${label}.compactions`;
+  }
+  if (rereads > comp) {
+    return `${label}.compactionRulesRereads (${rereads}) cannot exceed ${label}.compactions (${comp})`;
+  }
+  return undefined;
+}
 
 export function validate(event: unknown): ValidationResult {
   if (!event || typeof event !== "object") {
@@ -1795,7 +1885,11 @@ export function validate(event: unknown): ValidationResult {
           };
         }
       }
+      const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
+      if (ctxCompProblem !== undefined) return { ok: false, reason: ctxCompProblem };
     }
+    const outcomeCompProblem = compactionBoundsProblem("outcome", e);
+    if (outcomeCompProblem !== undefined) return { ok: false, reason: outcomeCompProblem };
     const cov = field(e["ship"], "coverage");
     if (cov !== undefined) {
       if (!isObj(cov)) return { ok: false, reason: "outcome ship.coverage must be an object" };
@@ -1830,6 +1924,49 @@ export function validate(event: unknown): ValidationResult {
         ok: false,
         reason: "chat row needs run.parentShas and issue.all arrays (the join keys)",
       };
+    }
+    const chatUsage = e["usage"];
+    if (isObj(chatUsage)) {
+      for (const part of ["total", "main"] as const) {
+        const block = chatUsage[part];
+        if (isObj(block)) {
+          const prob = compactionBoundsProblem(`usage.${part}`, block);
+          if (prob !== undefined) return { ok: false, reason: prob };
+        }
+      }
+      const byRun = chatUsage["byRun"];
+      if (byRun !== undefined && byRun !== null) {
+        if (!Array.isArray(byRun) && !isObj(byRun)) {
+          return { ok: false, reason: "usage.byRun must be an object, array, or null" };
+        }
+        const entries: [string, unknown][] = Array.isArray(byRun)
+          ? byRun.map((block, i) => [`usage.byRun[${i}]`, block])
+          : Object.entries(byRun).map(([k, entry]) => [`usage.byRun.${k}`, entry]);
+        for (const [label, entry] of entries) {
+          if (!isObj(entry)) return { ok: false, reason: `${label} must be an object` };
+          const prob = compactionBoundsProblem(label, entry);
+          if (prob !== undefined) return { ok: false, reason: prob };
+          for (const sub of ["main", "agents"] as const) {
+            const subBlock = entry[sub];
+            if (subBlock === undefined) continue;
+            if (!isObj(subBlock)) {
+              return { ok: false, reason: `${label}.${sub} must be an object` };
+            }
+            const subProb = compactionBoundsProblem(`${label}.${sub}`, subBlock);
+            if (subProb !== undefined) return { ok: false, reason: subProb };
+          }
+        }
+      }
+    }
+    const chatByAgent = field(e, "agents", "byAgent");
+    if (isObj(chatByAgent)) {
+      for (const [name, a] of Object.entries(chatByAgent)) {
+        const agentUsage = field(a, "usage");
+        if (isObj(agentUsage)) {
+          const prob = compactionBoundsProblem(`agents.byAgent.${name}.usage`, agentUsage);
+          if (prob !== undefined) return { ok: false, reason: prob };
+        }
+      }
     }
   }
   if (kind === "run") {
@@ -1874,6 +2011,19 @@ export function validate(event: unknown): ValidationResult {
     if (!e["description"] || typeof e["description"] !== "string") {
       return { ok: false, reason: "feature row missing required payload field: description" };
     }
+  }
+
+  // summary — required on write across all 11 kinds: single-line non-empty string with no
+  // character cap; `parse`, `normalize`, `fold` and `queryLedger` stay tolerant of older rows.
+  const summary = e["summary"];
+  if (summary === undefined || summary === null || typeof summary !== "string") {
+    return { ok: false, reason: `${kind} row missing required string field: summary` };
+  }
+  if (summary.trim() === "") {
+    return { ok: false, reason: `${kind} summary must be a non-empty string` };
+  }
+  if (/[\r\n]/.test(summary)) {
+    return { ok: false, reason: `${kind} summary must be a single line` };
   }
 
   const totals = totalsProblem(e);
@@ -1985,9 +2135,6 @@ export interface LedgerQueryResult {
   readRows: number;
 }
 
-/** Statuses of the keyed lifecycle kinds: a row with no `status` is ACTIVE. */
-const DEFAULT_ACTIVE_KINDS: ReadonlySet<string> = new Set(["decision", "knowledge"]);
-
 /**
  * The canonical ledger read: parse every line (reporting each unreadable one with its line
  * number), fold with {@link fold}, and only then apply `filter` to the winners, so an older
@@ -2024,9 +2171,9 @@ export function queryLedger(raw: string, filter: LedgerQuery = {}): LedgerQueryR
   const rows = winners
     .map(([, e]) => e)
     .filter((e) => {
-      if (filter.key !== undefined && e.key !== filter.key) return false;
+      if (filter.key !== undefined && resolvedRowKey(e) !== filter.key) return false;
       if (filter.status === undefined) return true;
-      const status = e.status ?? (DEFAULT_ACTIVE_KINDS.has(String(e.kind)) ? "ACTIVE" : undefined);
+      const status = e.status ?? defaultStatus(String(e.kind));
       return status === filter.status;
     });
   return { rows, diagnostics, lines, readRows: events.length };

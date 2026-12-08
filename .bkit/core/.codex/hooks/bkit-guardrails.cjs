@@ -7,11 +7,13 @@
 //
 // TWO THINGS DIFFER FROM THE CURSOR TWIN:
 //
-//   1. NO `ask`. Codex parses `permissionDecision: "ask"` but does not implement it —
-//      an attempt is recorded as an error and the tool call proceeds anyway. The ask
-//      tier is emitted as `additionalContext`: an advisory the model reads, the command
-//      still runs. The deny tier is a real block. Asserted in bkit's hook parity
-//      tests; see providers.md.
+//   1. REFUSE-ONCE IS HELD ONCE. Codex parses `permissionDecision: "ask"` but does not
+//      implement it — an attempt is recorded as an error and the tool call proceeds anyway.
+//      A refuse-once command is blocked once with the advice as the reason (verdict `hold`);
+//      the identical retry passes and is logged. `classifyShell` returns the production tier
+//      to Codex as a deny, because Codex cannot prompt. The edit tier is `additionalContext`:
+//      an advisory the model reads, the command still runs. The deny tier is a real block on
+//      every call. Asserted in bkit's hook parity tests; see providers.md.
 //   2. ENVELOPE. Codex is the Claude-family hook contract (stdin `tool_name` /
 //      `tool_input`, stdout `hookSpecificOutput`), not Cursor's `beforeShellExecution`
 //      + `{ permission }` shape.
@@ -38,14 +40,31 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
+
+// {{BKIT_PART guardrails-advice.js}}
 
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART shell-lex.js}}
+
+// {{BKIT_PART guardrails-cmd.js}}
 
 // {{BKIT_PART guardrails-shell.js}}
 
 // {{BKIT_PART guardrails-deny.js}}
 
 // {{BKIT_PART guardrails-tiers.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
+if (typeof lexShell !== "function") {
+  throw new Error("bkit: unrendered hook template");
+}
 
 /** Verdicts mirror the Cursor hook's tiers so the shared gate table reads identically. */
 function allow() {
@@ -56,6 +75,10 @@ function ask(reason) {
   return { verdict: "ask", reason };
 }
 
+function hold(reason) {
+  return { verdict: "hold", reason };
+}
+
 function deny(reason) {
   return { verdict: "deny", reason };
 }
@@ -64,14 +87,48 @@ function deny(reason) {
  * @param {string} cmd
  * @param {{ cwd?: string, root?: string, dirs: string[] }} ctx the call's directories (`hookContext`)
  */
-function decideShell(cmd, ctx, session) {
+function decideShell(cmd, hookCtx, session) {
   const c = String(cmd || "").trim();
+  const ctx = withGuardContext(hookCtx);
   const v = classifyShell(c, "codex", ctx);
   if (!v) return allow();
-  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, { command: c, ctx, session });
+  const advice = composeAdvice(v, "codex", ADVICE_BUDGETS.codex, {
+    command: c,
+    ctx,
+    session,
+    reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.codex.unit),
+  });
+  if (v.tier === "deny") {
+    acknowledgeSelected(advice.selected);
+    return deny(advice.text);
+  }
+  // A refuse-once command is held once, so its identical retry in the same cwd runs. The edit
+  // tier is context the model reads while the command runs.
+  if (v.tier === "refuse-once") {
+    const signature = JSON.stringify([path.resolve((ctx && ctx.cwd) || process.cwd()), c]);
+    const held = holdOrRetry(
+      "guardrails",
+      session,
+      signature,
+      advice.text,
+      {
+        host: "codex",
+        session,
+        cwd: ctx.cwd,
+        fid: ctx.guard.fid,
+        rule: v.id,
+        command: c,
+      },
+      ctx.guard,
+    );
+    if (!held.allow) {
+      acknowledgeSelected(advice.selected);
+      return hold(held.reason);
+    }
+    return held.reason ? ask(held.reason) : allow();
+  }
   acknowledgeSelected(advice.selected);
-  // Every tier but deny is advisory on this host (Codex cannot prompt).
-  return v.tier === "deny" ? deny(advice.text) : ask(advice.text);
+  return ask(advice.text);
 }
 
 /**
@@ -114,14 +171,14 @@ try {
     const result = bkitGuardrails(JSON.parse(raw));
     if (result) {
       emit(
-        result.verdict === "deny"
+        result.verdict === "deny" || result.verdict === "hold"
           ? {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason: result.reason,
             }
-          : // `ask` is parsed-but-unimplemented on Codex; the ask tier is emitted as
-            // advisory context.
+          : // Codex parses `permissionDecision: "ask"` but does not implement it, so the
+            // advisory verdicts are emitted as context.
             { hookEventName: "PreToolUse", additionalContext: result.reason },
       );
     }

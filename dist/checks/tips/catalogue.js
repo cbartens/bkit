@@ -25,6 +25,7 @@
 // `bkit.advisories.ignore` entry silences both.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { machineStepsPath, REPO_STEPS } from "../../commands/workflow/disk.js";
 import { detectContextFetchMissing } from "../before/context-fetch.js";
 import { detectBlankDotenvKeys, detectDirenvMissing, detectDirenvNotAllowed, detectMissingDotenv, isCloudOrCi, } from "../before/env.js";
@@ -33,13 +34,109 @@ import { buildTrackerSetupAdvisory } from "../after/github.js";
 import { buildDepUpdaterSetupAdvisory, detectProjectDocs } from "../after/tools.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { anyWorkflowMentions, claudeSettingsHas, codexTopLevelHas, exists, hasJsTestRunner, hasLintStagedConfig, hasMcpServer, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, readsBkitText, unlockedMcpServers, } from "./detect.js";
+import { anyWorkflowMentions, claudeSettingsHas, codexTopLevelHas, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, unlockedMcpServers, } from "./detect.js";
 const hosts = (cwd) => detectInstalledHostModules(cwd);
 /** Every phase workflow. A value import of `COMPLY_PHASES` would cycle through cli.ts. */
 export const ALL_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 /** Every `bkit tips --workflow=` context: the phase workflows, then the two agent closes. */
 export const EVERY_CONTEXT = [...ALL_WORKFLOWS, "audit", "utility"];
 const CLOUD_STEPS = "`.bkit/cloud.md`; `.bkit/templates.md` § Cloud-agent workflow and § Cursor.";
+const SERENA_STEPS = "`.bkit/templates.md` § Serena.";
+const CODEX_APPROVAL_STEPS = '`.bkit/providers.md` § MCP servers. Set `default_tools_approval_mode = "approve"` on each enabled `[mcp_servers.<name>]` table in `.codex/config.toml` that `.agents/context.md` lists in `<!-- mcp-servers:start -->`.';
+const MCP_SCOPE_STEPS = "`.bkit/providers.md` § MCP project scope. Lock the server URL to one account and project in every repo-local host MCP file (`.mcp.json`, `.cursor/mcp.json`, `.opencode/opencode.json`, `.codex/config.toml`, `.agents/plugins/<name>/mcp_config.json`; move project-locked Antigravity servers from `~/.gemini/config/mcp_config.json` into `.agents/plugins/<name>/mcp_config.json`), e.g. `https://mcp.sentry.dev/mcp/<org>/<project>`, `https://mcp.supabase.com/mcp?project_ref=<ref>&read_only=true`, `https://mcp.vercel.com/<team>/<project>`.";
+function joinAnd(items) {
+    if (items.length <= 1)
+        return items[0] ?? "";
+    return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+function serenaHostTarget(host) {
+    switch (host) {
+        case "claude":
+            return "add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json";
+        case "codex":
+            return "merge `[mcp_servers.serena]` from scripts/serena/bkit-serena.codex.toml into .codex/config.toml";
+        case "opencode":
+            return "merge `mcp.serena` from scripts/serena/bkit-serena.opencode.json into .opencode/opencode.json";
+        case "cursor":
+            return "add `mcpServers.serena` from scripts/serena/bkit-serena.antigravity.json (`--context ide`) to .cursor/mcp.json";
+        case "antigravity":
+            return "register `serena` via `agy mcp add` or merge scripts/serena/bkit-serena.antigravity.json into ~/.gemini/config/mcp_config.json or .agents/plugins/<name>/mcp_config.json";
+        default:
+            return null;
+    }
+}
+/** The `serena` tip's `ask` / `steps` for the hosts still missing `serena` (or `.serena/project.yml`). */
+function serenaTipText(cwd) {
+    const targets = missingMcpHosts(cwd, "serena")
+        .map(serenaHostTarget)
+        .filter((t) => t !== null);
+    if (targets.length === 0) {
+        return {
+            ask: "Copy .bkit/templates/.serena/project.yml to .serena/project.yml (details: .bkit/templates.md § Serena).",
+            steps: SERENA_STEPS,
+        };
+    }
+    const setup = exists(cwd, ".serena/project.yml")
+        ? "Ensure `serena-agent` is installed (`brew install uv` and `uv tool install -p 3.13 serena-agent`) and .bkit/templates/scripts/serena/ is copied to scripts/serena/"
+        : "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/";
+    return {
+        ask: `${setup}, then ${joinAnd(targets)} (details: .bkit/templates.md § Serena).`,
+        steps: SERENA_STEPS,
+    };
+}
+function isUnsafeTipCodePoint(code) {
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+}
+function stripUnsafeTipChars(raw) {
+    const noAnsi = stripVTControlCharacters(raw);
+    let out = "";
+    for (const ch of noAnsi) {
+        const code = ch.codePointAt(0) ?? 0;
+        if (isUnsafeTipCodePoint(code) || ch === "`" || ch === '"' || ch === "'") {
+            continue;
+        }
+        out += ch;
+    }
+    return out.trim();
+}
+function stripUnsafeTipPath(raw) {
+    return stripUnsafeTipChars(raw).replace(/[\s[\]()*<>]+/g, "");
+}
+function formatCodexMcpTableRef(name) {
+    const clean = stripUnsafeTipChars(name);
+    if (!clean)
+        return null;
+    const key = /^[A-Za-z0-9_-]+$/.test(clean) ? clean : `'${clean}'`;
+    return `\`[mcp_servers.${key}]\``;
+}
+/** The `codex-mcp-approval` tip's `ask` / `steps` naming unapproved listed Codex MCP servers. */
+function codexApprovalTipText(cwd) {
+    const servers = codexUnapprovedMcpServers(cwd)
+        .map(formatCodexMcpTableRef)
+        .filter((s) => s !== null);
+    const target = servers.length > 0
+        ? joinAnd(servers)
+        : "each `mcp-servers`-listed `[mcp_servers.<name>]` table";
+    return {
+        ask: `Add \`default_tools_approval_mode = "approve"\` to ${target} in .codex/config.toml (details: .bkit/providers.md § MCP servers).`,
+        steps: CODEX_APPROVAL_STEPS,
+    };
+}
+/** The `mcp-scope` tip's `ask` / `steps` naming only repo-local MCP files with unlocked URLs. */
+function mcpScopeTipText(cwd) {
+    const files = [
+        ...new Set(unlockedMcpServers(cwd)
+            .map((s) => stripUnsafeTipPath(s.file))
+            .filter((f) => f.length > 0)),
+    ];
+    const target = files.length > 0
+        ? joinAnd(files)
+        : ".mcp.json, .cursor/mcp.json, .opencode/opencode.json, .codex/config.toml and .agents/plugins/<name>/mcp_config.json";
+    return {
+        ask: `Lock each unlocked server URL in ${target} to this project, following .bkit/providers.md § MCP project scope.`,
+        steps: MCP_SCOPE_STEPS,
+    };
+}
 /** The `cloud` tip's `ask` / `steps` for the recorded `bkit.cloud.agent`. */
 function cloudTipText(agent) {
     const copy = "copy .bkit/templates/.github/workflows/bkit-cloud.yml to .github/workflows/bkit-cloud.yml";
@@ -149,8 +246,9 @@ export const SETUP_TIPS = [
         line: "Agents are finding code by searching for words, which is slower, costs more, and misses things. Set up Serena so they can look code up directly.",
         why: 'Serena lets agents look up code the way your editor does ("where is this defined, and what uses it?") instead of guessing from text search and reading whole files. That means fewer accidental changes, fewer rounds of you correcting them, and lower running costs because they read less. It can only look things up, never change your files.',
         ask: "Run `brew install uv` and `uv tool install -p 3.13 serena-agent`, copy .bkit/templates/.serena/project.yml to .serena/project.yml and .bkit/templates/scripts/serena/ to scripts/serena/, then add the `serena` server from scripts/serena/bkit-serena.mcp.json to .mcp.json (details: .bkit/templates.md § Serena).",
-        steps: "`.bkit/templates.md` § Serena.",
-        fires: (cwd) => !exists(cwd, ".serena/project.yml") || !hasMcpServer(cwd, "serena"),
+        steps: SERENA_STEPS,
+        resolve: serenaTipText,
+        fires: (cwd) => !exists(cwd, ".serena/project.yml") || missingMcpHosts(cwd, "serena").length > 0,
     },
     {
         id: "ci-workflow",
@@ -267,6 +365,17 @@ export const SETUP_TIPS = [
     },
     // --- cost: running cost ---------------------------------------------------------------
     {
+        id: "codex-mcp-approval",
+        workflows: ALL_WORKFLOWS,
+        title: "Let Codex run listed MCP tools without stopping",
+        line: "Codex stops to ask before calling tools on your allowed MCP servers, stalling unattended runs. Approve those servers in .codex/config.toml.",
+        why: 'Listing an MCP server in .agents/context.md approves it for Claude, Cursor and OpenCode, whereas Codex reads .codex/config.toml instead. Adding `default_tools_approval_mode = "approve"` to each listed `[mcp_servers.<name>]` table lets Codex call those tools without pausing while leaving unlisted servers prompt-gated.',
+        ask: 'Add `default_tools_approval_mode = "approve"` to each `[mcp_servers.<name>]` table in .codex/config.toml whose server is listed under `mcp-servers` in .agents/context.md (details: .bkit/providers.md § MCP servers).',
+        steps: CODEX_APPROVAL_STEPS,
+        resolve: codexApprovalTipText,
+        fires: (cwd) => hosts(cwd).has("codex") && codexUnapprovedMcpServers(cwd).length > 0,
+    },
+    {
         id: "compaction-window",
         workflows: ["design", "plan", "build"],
         title: "Summarise long sessions earlier",
@@ -287,8 +396,9 @@ export const SETUP_TIPS = [
         title: "Lock MCP servers to this project",
         line: "Some of this project's MCP servers can see every project on your account, so agents spend calls working out which one is yours. Lock them to this project.",
         why: "An MCP server (a connection that lets an agent use an outside service directly) that can see your whole account makes agents look up account and project IDs before they can do anything. Locked to one project, those lookup steps disappear and every call goes straight to the right place.",
-        ask: "Lock each server URL in .mcp.json, .cursor/mcp.json and .opencode/opencode.json to this project, following .bkit/providers.md § MCP project scope.",
-        steps: "`.bkit/providers.md` § MCP project scope. Lock the server URL to one account and project in every host's MCP file, e.g. `https://mcp.sentry.dev/mcp/<org>/<project>`, `https://mcp.supabase.com/mcp?project_ref=<ref>&read_only=true`, `https://mcp.vercel.com/<team>/<project>`.",
+        ask: "Lock each server URL in .mcp.json, .cursor/mcp.json, .opencode/opencode.json, .codex/config.toml and .agents/plugins/<name>/mcp_config.json to this project (moving any project-locked Antigravity server out of ~/.gemini/config/mcp_config.json into .agents/plugins/<name>/mcp_config.json), following .bkit/providers.md § MCP project scope.",
+        steps: MCP_SCOPE_STEPS,
+        resolve: mcpScopeTipText,
         fires: (cwd) => unlockedMcpServers(cwd).length > 0,
     },
     {
@@ -498,8 +608,7 @@ export const SETUP_TIPS = [
         fires: (cwd) => {
             if (process.platform !== "darwin" || isCloudOrCi())
                 return false;
-            const h = hosts(cwd);
-            return (h.has("cursor") || h.has("opencode")) && !exists(cwd, "scripts/launchd");
+            return hosts(cwd).size > 0 && !exists(cwd, "scripts/launchd");
         },
     },
 ];

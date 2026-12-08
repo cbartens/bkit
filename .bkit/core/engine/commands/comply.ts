@@ -230,9 +230,22 @@ export function buildComplianceRows(input: ComplianceRowInput): ComplianceRowDra
     const violation = violationByRule.get(ruleId);
     const verdict: "pass" | "fail" | "n/a" = violation != null ? violation.result : "pass";
     const evidence = violation?.evidence;
+    const cleanEvidence =
+      evidence != null
+        ? evidence
+            .split(/[\r\n]+/)
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .join(" ")
+        : "";
+    const summary =
+      cleanEvidence !== ""
+        ? `Compliance rule ${ruleId} recorded verdict ${verdict} for ${workflow} (${cleanEvidence}).`
+        : `Compliance rule ${ruleId} recorded verdict ${verdict} for ${workflow}.`;
     return {
       kind: "compliance",
       by: { workflow, step },
+      summary,
       run: { parentSha },
       rule: { id: ruleId, verdict, ...(evidence != null ? { evidence } : {}) },
     };

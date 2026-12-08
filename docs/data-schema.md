@@ -1,10 +1,98 @@
 # Data Schema
 
 > [!CAUTION]
-> **Purpose:** The active production database schema: entities / tables, fields, access policies (e.g. RLS), indices and triggers.
+> **Purpose:** The files that persist bkit state, the records they contain, and how those records relate to host and tracker data.
 >
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - Give each table one section, holding a `Field | Type | Unique | Notes` table, `Indices` and `Pending`.
+> - Give each database table its own field, index, access policy and pending-migration inventory if bkit adds one.
 > - For a field whose existence is a decision, link its ADR in `decisions.jsonl`, and do not restate the rationale.
+> - Keep the complete JSONL field contract in `.bkit/jsonl.md`.
+>
+> **Not here:** Personal-data handling belongs in `docs/security.md` § PII, file upgrade migrations in `docs/migrations.md` and fixtures in `docs/testing.md`.
+>
+> **Update when:** A persistent store, record key, relationship or personal-data field changes.
+
+## Overview
+
+bkit owns no production database or database migrations. The installed CLI persists workflow state in the checkout and Git common directory. The maintainer's harvest writes local files and reads agent-host databases in read-only mode. Upgrade migrations rewrite files. [File migration register](migrations.md)
+
+Two joins connect committed workflow records to local evidence, and a local gate row can also reference its sealed capture. Each arrow names the fields used. None is a database foreign key.
+
+```mermaid
+flowchart LR
+    Status["Workflow status events"]
+    Harvest["Local harvest chat records"]
+    Receipt["Local invocation receipts"]
+    GateEvidence["Sealed gate captures and diagnostics"]
+    Status -->|"session = fingerprint of chat key"| Harvest
+    Status -->|"invocation id = receipt id"| Receipt
+    Status -->|"localEvidence.id = capture id"| GateEvidence
+```
+
+## Checkout records
+
+<!-- prettier-ignore -->
+| Field | Type | Unique | Notes |
+| --- | --- | --- | --- |
+| Ledger `kind`, `ts`, `key` | String, number, optional string | A keyed entity can have several revisions. | `docs/{decisions,knowledge,failures,deferrals}.jsonl`, `.bkit/{friction,stats,issues}.jsonl`. The reader folds rows using the identity and order for that kind. |
+| Ledger `repo`, `references` | String, optional string array | No | Repository slug and references to features, issues, PRs, commits or paths. |
+| Status event `session` | String | No | The `session` event stores a fingerprint of the host and chat ID. Status logs live under `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`. |
+| Status invocation event `id`, `worktree`, `bookRoot`, `statusPath` | Strings | The engine generates an ID per invocation. | The event stores a worktree fingerprint and checkout-relative paths. Its ID names a private receipt. |
+| Status `test-run` `localEvidence` | Optional `{version: 1, id, manifest, sha256}` | `id` is generated per executed local gate. | Present on executed local `test-run` rows when capture succeeds (`1052-local-gate-evidence-bound-at-completion` in [decisions.jsonl](decisions.jsonl)); omitted on legacy rows and absent on CI rows. Queue-only lock waits write no `test-run` row. A later read checks shape, `id`, kind and size. |
+| `.bkit/version` | JSON object | One per checkout | Records the installed version and managed file hashes. The install configuration lives under `package.json` → `bkit`. |
+
+**Indices and access.** The CLI reads and folds ledger files. The writer holds a file lock for append, compact and union. Filesystem permissions and repository access control who can read a checkout. Each ledger kind has designated writers. [Ledger types, fields and writers](../.bkit/jsonl.md)
+
+## Private outbox records
+
+Helper progress snapshots are private per-dispatch files marked `kind: bkit-helper-progress`. Schema 1 binds `who`, `checkout`, `invocation`, `budgetMs`, host and monotonic clock domain to the latest state and process identity. It stores `startedMs`, `nowMs`, `creditedWaitMs`, `chargedMs` and `remainingMs`. Initialize before dispatch, poll during host waits and remove after the helper ends. A fresh invocation starts fresh accounting. Unknown or ambiguous identity cannot earn waiting credit.
+
+Each local `bkit tests run` allocates invocation-private execution log and report paths before waiting on the tests lock or running the gate. On completion, `--file` seals the raw log and every JUnit report into `bkit-outbox/gate-evidence/{id}/` with `manifest.json` before appending the formal `test-run` row and publishing the requested `--log`, `{log}.reports/` and `--artifact` compatibility views; a raw-75 queue-only contender writes neither a capture nor compatibility views. Optional failed-file diagnosis (`bkit tests base --diagnose`) adds `diagnostic` to the base-check output while leaving top-level plain-base counts on `{log}.reports/`. When the journal, workflow, active-run boundary and normalized `--log` match multiple formal candidates, `diagnostic` returns `verdict: "unknown"`, `sourceStatus: "unverified"`, `evidenceStatus: "unverified"`, `formalFailures: null`, `originalCases: []` and `files: []`, preserving every candidate row and capture. For a single selected candidate, `sourceCommit` names its `tested` snapshot, `sourceStatus` is `verified`, `changed` or `unverified` (exempting proven command-owned formal outputs and unchanged recorded `--out` receipts), `evidenceStatus` is `complete` when the bound capture verifies and accounts for `formalFailures`, `originalCases` preserves captured JUnit failure occurrences in inventory order, and `bkit-outbox/gate-diagnostics/{id}/` stores `runs/diag-*/` per-file logs and `result.json` plus timestamp-sequence-random `receipts/*.json` provenance. Its cause remains `unknown`.
+
+The engine places the outbox under Git's common directory. Linked worktrees share it.
+
+<!-- prettier-ignore -->
+| Field | Type | Unique | Notes |
+| --- | --- | --- | --- |
+| Invocation `id`, `worktree`, `bookRoot`, `statusPath` | Strings, with nullable book root and status path | `id` names the receipt file. | `bkit-outbox/invocation-context/` holds the issuing checkout and its absolute paths. A standalone invocation has no run status log. |
+| Progress `comment.evidence.authorId`, `source` | Strings | No | `bkit-outbox/progress/` caches the provider identity and locally assembled report text used to recognize and revise an owned comment. |
+| Ledger append intent and receipt | JSONL records | An operation ID identifies the request within its ledger scope. | `bkit-outbox/ledger-operations/` records intent and byte-range evidence so a retried append can verify its earlier write. |
+| Gate capture `id`, `row`, `rawLog`, `artifactOutput`, `clampOutput`, `reportsComplete`, `reports` | JSON manifest and sealed log/XML files | `id` names `gate-evidence/{id}/`. | `bkit-outbox/gate-evidence/{id}/manifest.json` binds the formal row identity (including `tested`, `failures`, `failedTests` and `failedTestsTruncated`), sealed copies and preimage/postimage provenance of requested outputs. A later read checks shape, `id`, kind and size, not hashes or resolved paths. |
+| Diagnostic receipt `kind`, `version`, `evidenceId`, `output` (`repoRel`, `resolvedPath`, `preExisted`, `sha256`, `bytes`) | JSON receipt and per-file run logs | Timestamp-sequence-random `receipts/*.json` files under `gate-diagnostics/{id}/`, folded in lexical order by `output.repoRel`. | `bkit-outbox/gate-diagnostics/{id}/` stores `runs/diag-*/` logs and `result.json`, plus `receipts/*.json` (`kind: "bkit-diagnostic-out-receipt"`, `version: 1`) so a later diagnostic recognizes only its unchanged checkout-relative `--out`. |
+| Guard retry `at`, `host`, `session`, `agent`, `cwd`, `fid`, `rule`, `command` | JSONL record, one line per retried refused-once command | No | `bkit-outbox/guard/retries.jsonl` is appended by the guard hooks; `command` stays in this file and never reaches a ledger. |
+| Guard roll-up cursor `lines`, `extra` | JSON object | One per outbox | `bkit-outbox/guard/rollup.json` holds `lines`, the number of leading `retries.jsonl` lines `bkit guard retries` has counted into friction (or skipped because their `at` does not parse), and `extra`, the indexes of counted lines past an uncounted one (a retry before `--since`); it is replaced under the lock on that file. |
+
+**Indices and access.** The CLI locates receipts by invocation ID and progress records by a hash of the target and invocation. These files sit outside the tracked worktree. Progress and receipt files are created with owner-only permissions. [Tracker ownership and access](security.md#workflow-comment-ownership)
+
+## Maintainer harvest records
+
+<!-- prettier-ignore -->
+| Field | Type | Unique | Notes |
+| --- | --- | --- | --- |
+| Chat `key`, `session.id` | Strings | One logical chat per platform and ID. | `harvest/stats.jsonl` holds successive summaries under the same key. The raw host ID is local. |
+| Chat `time`, `usage` and run `owner` | Objects | No | Session timestamps and usage counts, and owner wait times and reasons. |
+| Scanned `repo`, chat `issue`, run `run.fid` / `run.issue` | String, object with fingerprint fields, string / nullable string | No | Scanned chat and run rows fingerprint repository, issue and feature identities. Copied ledger rows can retain the original `repo` slug. |
+| Consumer path list and report | Markdown | One file of each per checkout | `harvest/consumers.md` supplies checkout paths. `harvest/stats.md` resolves project and issue names for the local report. Copied friction goes to `harvest/friction.jsonl`. |
+
+**Indices and access.** The scanner and report read local files in the gitignored `harvest/` directory. The source transcript and SQLite schemas belong to the agent hosts. [Harvest readers and retention](observability.md#harvest--every-repo-every-chat-bkit-repo-only)
+
+## Git and tracker records
+
+<!-- prettier-ignore -->
+| Field | Type | Unique | Notes |
+| --- | --- | --- | --- |
+| Commit author / committer name and email | Strings in Git headers | No | Git owns the commit schema. Public repositories expose committed identities. |
+| Issue body and comment body | Text managed by the tracker | No | Posted reports live in the configured tracker. The optional maintainer importer copies Linear issue descriptions and comment text into GitHub. |
+| Linear CSV `Assignee`, `Creator` and comment `user.displayName`, `user.name`, `user.email` | Text, optional author fields | No | The importer writes the CSV attribution into the GitHub issue body. It takes the first available comment author field in the listed order for the posted comment body. |
+
+**Indices and access.** Git identifies commits by object ID. Issues and comments use provider IDs. Source CSVs use filesystem permissions, and the destination repository and tracker control access to published records. [Personal-data handling](security.md#pii)
+
+## Functions
+
+Not applicable: bkit has no database tables, stored functions, triggers, row-level policies, database indices or pending database migrations.
+
+## Open questions
+
+The checkout owner sets local retention for the private outbox and harvest. The repository does not specify an expiry period for those records.

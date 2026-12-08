@@ -2,13 +2,18 @@
 # bkit install does not write this file and does not overwrite a copy.
 # Shape and reference lines: .bkit/trackers.md § Issue shapes.
 name: New idea or problem
-description: Something to build where how it should work is still open. Starts with a design.
-labels: ["enhancement"]
+description: Something to build where how it should work is still open. Use design when material questions remain.
+type: Feature
+labels: ["feature"]
 body:
   - type: markdown
     attributes:
       value: |
-        Next step: `/bkit-design #<issue number>`. Design asks only about what this issue leaves open, so every decision you settle here is one question fewer. Keep the title short. It names the feature folder, and it is not read as input.
+        Filing guide: [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080).
+
+        If someone must act before work can proceed, name each person and what they need to do. Follow the guide’s “Human assignees” section at handoff.
+
+        If material questions remain, run `/bkit-design #<issue number>`. Design asks only about what this issue leaves open, so every decision you settle here is one question fewer. Keep the title short. It names the feature folder, and it is not read as input.
   - type: textarea
     id: problem
     attributes:

@@ -111,6 +111,13 @@ const sh = (cwd: string, ...args: string[]) =>
   });
 const git = (cwd: string, ...args: string[]) => sh(cwd, ...args).stdout.trim();
 
+/** The `--title-file=` flag for a file holding `text`, written to a fresh temp dir. */
+function titleFile(text: string): string {
+  const file = path.join(tmp("bkit-prs-title-"), "pr-title.txt");
+  fs.writeFileSync(file, text);
+  return `--title-file=${file}`;
+}
+
 /** The `--issue=` flag for an issue number, or no flag when there is none. */
 const issueArgs = (issue: string | undefined) => (issue === undefined ? [] : [`--issue=${issue}`]);
 
@@ -145,7 +152,7 @@ async function run(cwd: string, argv: string[]) {
 describe("bkit prs open", () => {
   const GH = { tracker: { default: "github" } };
   const open = (cwd: string, ...extra: string[]) =>
-    run(cwd, ["prs", "open", "--fid=12-x", "--title=feat(12-x): thing", ...extra]);
+    run(cwd, ["prs", "open", "--fid=12-x", titleFile("feat(12-x): thing\n"), ...extra]);
 
   it("creates the PR with the github marker first and the plan in the bkit block", async () => {
     const cwd = repo("feat/12-x", { tracker: { default: "github" } });
@@ -199,6 +206,44 @@ describe("bkit prs open", () => {
     expect((await open(cwd)).code).toBe(3);
   });
 
+  it("--title-file: the title is the file's text, its trailing newline trimmed, and is never run", async () => {
+    const cwd = repo("feat/12-x", GH);
+    gh.view(pr({ title: "feat(12-x): `rm -rf x` $(id)" }));
+    const title = "feat(12-x): `rm -rf x` $(id)";
+    const r = await run(cwd, ["prs", "open", "--fid=12-x", "--issue=12", titleFile(`${title}\n`)]);
+    expect(r.code).toBe(0);
+    expect(r.json.title).toBe(title);
+    expect(gh.sent("title")).toBe(title);
+  });
+
+  it("--title-file: a missing file is a usage error before any gh call", async () => {
+    const cwd = repo("feat/12-x", GH);
+    const gone = path.join(tmp("bkit-prs-title-"), "gone.txt");
+    const r = await run(cwd, ["prs", "open", "--fid=12-x", "--issue=12", `--title-file=${gone}`]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(gone);
+    expect(gh.calls()).toEqual([]);
+  });
+
+  it.each([[""], ["\n"], ["  \n\t\n"]])(
+    "--title-file: a file holding no title (%j) is a usage error before any gh call",
+    async (text) => {
+      const cwd = repo("feat/12-x", GH);
+      const r = await run(cwd, ["prs", "open", "--fid=12-x", "--issue=12", titleFile(text)]);
+      expect(r.code).toBe(2);
+      expect(r.err).toMatch(/holds no title/);
+      expect(gh.calls()).toEqual([]);
+    },
+  );
+
+  it("--title-file: a title of more than one line is a usage error before any gh call", async () => {
+    const cwd = repo("feat/12-x", GH);
+    const r = await run(cwd, ["prs", "open", "--fid=12-x", "--issue=12", titleFile("a\nb\n")]);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/one line/);
+    expect(gh.calls()).toEqual([]);
+  });
+
   it("--file needs --workflow", async () => {
     const cwd = repo("feat/12-x", GH);
     expect((await open(cwd, "--file=s.jsonl")).code).toBe(2);
@@ -227,7 +272,7 @@ describe("bkit prs open", () => {
     async (tracker, fid, issue) => {
       const cwd = repo(`feat/${fid}`, { tracker: { default: tracker } });
       gh.view(pr());
-      const r = await run(cwd, ["prs", "open", `--fid=${fid}`, `--issue=${issue}`, "--title=t"]);
+      const r = await run(cwd, ["prs", "open", `--fid=${fid}`, `--issue=${issue}`, titleFile("t")]);
       expect(r.json.body).toBe(`<!-- bkit:issue=${issue} bkit:fid=${fid} -->\n`);
     },
   );
@@ -240,7 +285,7 @@ describe("bkit prs open", () => {
     expect(prMarker("jira", "dev-ci-failures", "")).toBe("<!-- bkit:fid=dev-ci-failures -->");
     const cwd = repo("feat/dev-ci-failures", GH);
     gh.view(pr({ headRefName: "feat/dev-ci-failures" }));
-    const r = await run(cwd, ["prs", "open", "--fid=dev-ci-failures", "--title=t"]);
+    const r = await run(cwd, ["prs", "open", "--fid=dev-ci-failures", titleFile("t")]);
     expect(r.code).toBe(0);
     expect(r.json.body).toBe("<!-- bkit:fid=dev-ci-failures -->\n");
     expect(gh.sent("body")).toBe("<!-- bkit:fid=dev-ci-failures -->\n");
@@ -276,7 +321,7 @@ describe("bkit prs open", () => {
     ["none", "-x", undefined],
   ])("refuses a %s marker with fid %j issue %j (exit 2)", async (tracker, fid, issue) => {
     const cwd = repo("feat/12-x", { tracker: { default: tracker } });
-    const r = await run(cwd, ["prs", "open", `--fid=${fid}`, "--title=t", ...issueArgs(issue)]);
+    const r = await run(cwd, ["prs", "open", `--fid=${fid}`, titleFile("t"), ...issueArgs(issue)]);
     expect(r.code).toBe(2);
     expect(gh.calls()).toEqual([]);
   });
@@ -290,7 +335,7 @@ describe("bkit prs open", () => {
         "open",
         "--fid=12-x",
         "--issue=12",
-        `--title=feat: x ${token}`,
+        titleFile(`feat: x ${token}`),
       ]);
       expect(r.code).toBe(4);
       expect(r.out).toBe("");

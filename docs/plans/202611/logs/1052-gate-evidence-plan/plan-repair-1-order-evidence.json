@@ -1,0 +1,15 @@
+{
+  "probe": "1052-repair-order",
+  "pinned": "224c20accf62f32de6f867963cce3fba5ce95aa7",
+  "held": "23e46b6944b3d46e4e563baeba87108b67c50ca9",
+  "original": [
+    "root failure",
+    "nested failure"
+  ],
+  "candidate": [
+    "nested failure",
+    "root failure"
+  ],
+  "count": 2,
+  "result": "ordering regression reproduced in report readers; full CLI compatibility remains a planned implementation test"
+}

@@ -232,6 +232,131 @@ describe("appendFrictionRow", () => {
     expect(result.ok).toBe(false);
     expect(fs.existsSync(path.join(root, ".bkit", "friction.jsonl"))).toBe(false);
   });
+
+  it("appendFrictionRow backfills summary while preserving triaged fields on an older summaryless winner", () => {
+    const root = tmp();
+    const incoming = own(root);
+    const legacyTriaged: Record<string, unknown> = {
+      ...incoming,
+      ts: (incoming["ts"] as number) - 5_000,
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order in journal.ts.",
+      references: ["1102"],
+    };
+    delete legacyTriaged["summary"];
+    fs.mkdirSync(path.dirname(ledger(root)), { recursive: true });
+    fs.writeFileSync(ledger(root), `${JSON.stringify(legacyTriaged)}\n`);
+
+    expect(appendFrictionRow(root, incoming)).toMatchObject({ ok: true });
+    const last = JSON.parse(lines(root).at(-1)!) as Record<string, unknown>;
+    expect(last).toMatchObject({
+      key: incoming["key"],
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order in journal.ts.",
+      references: ["1102"],
+      recurrenceCount: 2,
+      summary: incoming["summary"],
+    });
+    expect(validate(last)).toEqual({ ok: true });
+
+    const rootBlank = tmp();
+    const incomingBlank = own(rootBlank);
+    const blankTriaged: Record<string, unknown> = {
+      ...incomingBlank,
+      ts: (incomingBlank["ts"] as number) - 5_000,
+      summary: "   ",
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order.",
+    };
+    fs.mkdirSync(path.dirname(ledger(rootBlank)), { recursive: true });
+    fs.writeFileSync(ledger(rootBlank), `${JSON.stringify(blankTriaged)}\n`);
+
+    expect(appendFrictionRow(rootBlank, incomingBlank)).toMatchObject({ ok: true });
+    const lastBlank = JSON.parse(lines(rootBlank).at(-1)!) as Record<string, unknown>;
+    expect(lastBlank).toMatchObject({
+      status: "TRIAGED",
+      severity: "HIGH",
+      remediation: "Keep lock order.",
+      recurrenceCount: 2,
+      summary: incomingBlank["summary"],
+    });
+    expect(validate(lastBlank)).toEqual({ ok: true });
+
+    const rootKept = tmp();
+    const incomingKept = own(rootKept);
+    const keptTriaged: Record<string, unknown> = {
+      ...incomingKept,
+      ts: (incomingKept["ts"] as number) - 5_000,
+      summary: "Curated triaged friction summary.",
+      status: "TRIAGED",
+      remediation: "Curated remediation.",
+    };
+    fs.mkdirSync(path.dirname(ledger(rootKept)), { recursive: true });
+    fs.writeFileSync(ledger(rootKept), `${JSON.stringify(keptTriaged)}\n`);
+
+    expect(appendFrictionRow(rootKept, incomingKept)).toMatchObject({ ok: true });
+    const lastKept = JSON.parse(lines(rootKept).at(-1)!) as Record<string, unknown>;
+    expect(lastKept).toMatchObject({
+      status: "TRIAGED",
+      remediation: "Curated remediation.",
+      recurrenceCount: 2,
+      summary: "Curated triaged friction summary.",
+    });
+    expect(validate(lastKept)).toEqual({ ok: true });
+  });
+});
+
+const frictionLedger = (root: string) => path.join(root, ".bkit", "friction.jsonl");
+const frictionLines = (root: string) =>
+  fs.readFileSync(frictionLedger(root), "utf-8").trim().split("\n");
+
+it("appendFrictionRow › raises recurrenceCount by amount", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first, { amount: 3 })).toMatchObject({ ok: true });
+  expect(JSON.parse(frictionLines(root)[0]!)).toMatchObject({
+    key: first["key"],
+    recurrenceCount: 3,
+  });
+  expect(appendFrictionRow(root, own(root), { amount: 4 })).toMatchObject({ ok: true });
+  const last = JSON.parse(frictionLines(root).at(-1)!) as Record<string, unknown>;
+  expect(last).toMatchObject({ key: first["key"], recurrenceCount: 7 });
+  expect(validate(last)).toEqual({ ok: true });
+  const { state } = foldFrom([frictionLedger(root)]);
+  const winner = [...state.values()].find((e) => e.key === first["key"]);
+  expect(winner).toMatchObject({ recurrenceCount: 7 });
+});
+
+it("appendFrictionRow › amount defaults to 1", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first)).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root))).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root), {})).toMatchObject({ ok: true });
+  expect(appendFrictionRow(root, own(root), { amount: 1 })).toMatchObject({ ok: true });
+  const counts = frictionLines(root).map(
+    (l) => (JSON.parse(l) as Record<string, unknown>)["recurrenceCount"],
+  );
+  expect(counts).toEqual([1, 2, 3, 4]);
+});
+
+it("appendFrictionRow › amount reopens a CLOSED row", () => {
+  const root = tmp();
+  const first = own(root);
+  expect(appendFrictionRow(root, first)).toMatchObject({ ok: true });
+  const winner = JSON.parse(frictionLines(root)[0]!) as Record<string, unknown>;
+  const ts = (winner["ts"] as number) + 1;
+  fs.appendFileSync(
+    frictionLedger(root),
+    `${JSON.stringify({ ...winner, ts, status: "CLOSED" })}\n`,
+  );
+  expect(appendFrictionRow(root, own(root), { amount: 5 })).toMatchObject({ ok: true });
+  const last = JSON.parse(frictionLines(root).at(-1)!) as Record<string, unknown>;
+  expect(last).toMatchObject({ key: first["key"], status: "OPEN", recurrenceCount: 6 });
+  expect(validate(last)).toEqual({ ok: true });
 });
 
 describe("engineCallRow", () => {

@@ -133,12 +133,41 @@ describe("skip-ci subject convention", () => {
   });
 
   describe("(ii) no PR title ever carries a suppression token", () => {
-    // Matches `bkit prs open --title="..."` and `gh pr edit --title "..."` alike.
-    const titlesOf = (file: string) =>
-      [...readWorkflow(file).matchAll(/--title(?:=|\s+)"([^"]*)"/g)].map((m) => m[1]);
+    // Matches `gh pr edit --title "..."` and the title a workflow writes to the
+    // `--title-file` that `bkit prs open` reads ("Write the title `...`").
+    const titlesOf = (file: string) => {
+      const text = readWorkflow(file);
+      return [
+        ...[...text.matchAll(/--title(?:=|\s+)"([^"]*)"/g)].map((m) => m[1]),
+        ...[...text.matchAll(/Write the title `([^`]*)`/g)].map((m) => m[1]),
+      ];
+    };
 
     it("the title scan finds the PR titles (non-vacuous guard)", () => {
       expect(WORKFLOW_FILES.flatMap(titlesOf).length).toBeGreaterThanOrEqual(WORKFLOW_FILES.length);
+    });
+
+    it("every workflow that opens a PR writes its title to the --title-file it passes", () => {
+      const opens = WORKFLOW_FILES.flatMap((file) => {
+        const text = readWorkflow(file);
+        return [...text.matchAll(/"\{BKIT\}" prs open [^\n]*/g)].map((m) => ({
+          file,
+          text,
+          line: m[0],
+        }));
+      });
+      expect(
+        opens.length,
+        "the prs open scan finds the PR opens (non-vacuous guard)",
+      ).toBeGreaterThanOrEqual(3);
+      for (const { file, text, line } of opens) {
+        expect(line, `${file}: prs open reads the title from a file`).toContain(
+          '--title-file="{SESSION_DIR}/pr-title.txt"',
+        );
+        expect(text, `${file}: the title file is written first`).toMatch(
+          /Write the title `feat\(\{FID\}\): [^`]+` to `\{SESSION_DIR\}\/pr-title\.txt` with the file-write tool:/,
+        );
+      }
     });
 
     for (const file of WORKFLOW_FILES) {

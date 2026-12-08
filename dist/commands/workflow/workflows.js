@@ -28,22 +28,25 @@ import { check as checkCompleteness, deriveContract, parseRows, readCompleteness
 import { getWorkflowsRoot } from "../../shared/package-roots.js";
 import { ASK_POINTS, readBkitConfig } from "../../shared/settings.js";
 import { gradeCompliance } from "../comply.js";
-import { fetchDev, landDir, pushToDev } from "../land.js";
+import { minPushOutside, minPushPathspecs } from "../ci/ci.js";
+import { requiredPushGate, runPushGate } from "../ci/push-gate.js";
+import { readPackageJson } from "../../shared/package-json.js";
+import { fetchDev, landDir, pushToDev, sleep } from "../land.js";
 import { CommandError, DEV, EXIT, git, isSharedBranch, parseJson, repoRoot, runGh, runGit, statusLocation, statusRelPath, } from "../lib.js";
-import { anchorBkitStatus, pushBranch, readAnchor, stampAnchor } from "./branches.js";
+import { anchorBkitStatus, pushBranch, readAnchor, restoreBranchRows, stampAnchor, } from "./branches.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, issueParts, parseComments, sortOldestFirst, trackerState, transitionLabels, } from "./issues.js";
-import { EXIT_EMPTY, activeRecord, appendRunCommits, commitBookkeeping, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
+import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
 import { readIssueTracker } from "./fids.js";
-import { agentContextBlock, buildBlock, chatFingerprint, ciList, claudeTranscripts, hostChat, planBlock, planFiles, runChats, runLines, runStatusRows, stepsBlock, timeBlock, } from "./run-facts.js";
+import { agentContextBlock, antigravityTranscripts, buildBlock, chatFingerprint, ciList, claudeTranscripts, hostChat, planBlock, planFiles, runChats, runLines, runStatusRows, stepsBlock, timeBlock, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
 import { EXIT_LOCK_BUSY, EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, acquireWorkflowLock, owns, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
-import { openDecision } from "./open-decision.js";
+import { DECISION_LAYOUT, openDecision } from "./open-decision.js";
 import { highestVersion } from "./plan-versions.js";
 import { mergePr, probePr } from "./prs.js";
 import { FEATURE_STATUS } from "./roadmap.js";
 import { EXIT_NO_STATUS, WORKFLOW_FLAG, positiveInt, readRuns, readStatusEvents, readStatusRows, str, } from "./status.js";
-import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, attempt, commentFileOf, postForVerb, bindRunPublication, issueRef, readLabels, endedRunActionKey, skipOf, trackerTarget, writeLabels, } from "./tracker.js";
+import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, attempt, commentFileOf, postForVerb, commentDiagnostic, sessionPublication, issueRef, readLabels, redact, runActionKey, skipOf, trackerTarget, writeLabels, } from "./tracker.js";
 import { tipsText } from "../tips.js";
 import { EXIT_NO_RECORD, requireRecordOnShared, writeStepRow } from "./steps.js";
 import { addAllButCopied, removeWorktree } from "./worktrees.js";
@@ -205,6 +208,173 @@ const EXIT_NEXT_STEP_REFUSED = 6;
  * failure comment, so nothing that could end the span or start markdown or HTML gets through.
  */
 const NEXT_STEP_SHAPE = /^\/bkit-[a-z0-9-]+(?: [#A-Za-z0-9._-]+)*$/;
+const CREDENTIAL_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|WEBHOOK|SESSION|(?:KEY|PASS|AUTH|PAT)$|PWD$/i;
+const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@/i;
+/** Token-shaped values scrubbed whatever the environment holds. */
+const TOKEN_SHAPES = [
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<redacted>"],
+    // A key cut by the stderr tail: a BEGIN that never ends, or base64 lines up to an END.
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g, "<redacted>"],
+    [/(?:^[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?\n)*-----END [A-Z ]*PRIVATE KEY-----/gm, "<redacted>"],
+    [/(Authorization["']?\s*:\s*["']?(?:Bearer|Basic)\s+)[^\s"']+/gi, "$1<redacted>"],
+    [/\b((?:[a-z0-9]+_)*token=)(?!<)[^\s&"']+/gi, "$1<redacted>"],
+    [/("(?:[a-z0-9]+_)*token"\s*:\s*")(?!<)[^"]+/gi, "$1<redacted>"],
+    [
+        /\b(?:gh[pousr]_|github_pat_|glpat-|xox[abpr]-|sk-|[sr]k_live_)[A-Za-z0-9_-]{8,}/g,
+        "<redacted>",
+    ],
+    // Key shapes: an AWS key ID with whatever letters and digits follow it, after any non-alphanumeric
+    // (`KEY_AKIA…` too), the rest fixed-length, so `npm_package_*` names and `ASIA_PACIFIC` stay.
+    [
+        /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16,}|\b(?:AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}\b)/g,
+        "<redacted>",
+    ],
+];
+/** Credentials, URL passwords and local account paths replaced in `input`. */
+function scrubSecrets(input, cwd) {
+    let text = input;
+    const values = [];
+    for (const [name, value] of Object.entries(process.env)) {
+        if (value === undefined || value.length < 4)
+            continue;
+        const marked = (CREDENTIAL_NAME.test(name) && !/^(?:OLD)?PWD$/i.test(name)) ||
+            (/(?:_URL|DSN)$/i.test(name) && URL_PASSWORD.test(value));
+        if (marked)
+            values.push([name, value]);
+    }
+    // Longest value first, so a value holding another is replaced whole.
+    values.sort((x, y) => y[1].length - x[1].length);
+    for (const [name, value] of values)
+        text = text.split(value).join(`<${name}>`);
+    text = text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:)[^\s/@]+(@)/gi, "$1<redacted>$2");
+    for (const [re, to] of TOKEN_SHAPES)
+        text = text.replace(re, to);
+    const roots = new Set();
+    for (const base of [repoRoot(cwd), cwd]) {
+        roots.add(base);
+        // A missing directory has no real path.
+        if (fs.existsSync(base))
+            roots.add(fs.realpathSync(base));
+    }
+    for (const r of [...roots].sort((x, y) => y.length - x.length)) {
+        if (r.length > 1)
+            text = text.split(`${r}/`).join("").split(r).join(".");
+    }
+    const home = os.homedir();
+    if (home.length > 1)
+        text = text.split(home).join("~");
+    return text;
+}
+/**
+ * Rewrite the failure's error and stderr files in place before any commit or comment: configured
+ * secrets, credential env values, URL passwords, and checkout and home paths are scrubbed, and the
+ * stderr file keeps its last 20 lines (what the comment posts). The error file must be named
+ * `{workflow}-error.md` and the stderr file `{workflow}-stderr.md`, and each must resolve, symbolic
+ * links followed, to a regular file with one link directly in a `docs/plans/{month}/logs/{fid}`
+ * folder of this checkout or any worktree of the same repository, wherever on disk that worktree
+ * sits (the Failure Path's `{LOG_DIR}`). Each file is opened at the real path the check resolved,
+ * never through a link and never waiting on it, then checked, read and rewritten through that one
+ * descriptor. Any other file, a missing one, and one that cannot be opened, read or rewritten is
+ * refused: never read, rewritten or quoted, and named with its reason in `refused`, so the failure
+ * is still recorded. `text` holds each kept file's scrubbed text, which the comment quotes.
+ */
+function scrubFailureFiles(cwd, workflow, run, files) {
+    /** The real path of `dir`'s shared `.git`, so any two worktrees of one repository compare equal. */
+    const commonOf = (dir) => {
+        const common = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        return common === null ? null : fs.realpathSync(common);
+    };
+    const repo = commonOf(cwd);
+    /** Whether `dir`, relative to its worktree, ends in `docs/plans/{month}/logs/{fid}`. */
+    const isLogFolder = (dir) => {
+        const [docs, plans, month, logs, fid] = dir.split(path.sep).slice(-5);
+        return (docs === "docs" &&
+            plans === "plans" &&
+            /^[0-9]{6}$/.test(month ?? "") &&
+            (run.month === undefined || month === run.month) &&
+            logs === "logs" &&
+            fid !== undefined &&
+            (run.fid === undefined || fid === run.fid));
+    };
+    /** Whether `real` is the run's own `{workflow}-{kind}.md`, directly in a log folder. */
+    const inLogFolder = (real, kind) => {
+        const folder = path.dirname(real);
+        const top = git(folder, ["rev-parse", "--show-toplevel"]);
+        const dir = top === null || repo === null || commonOf(folder) !== repo
+            ? null
+            : path.relative(fs.realpathSync(top), folder);
+        return (dir !== null &&
+            dir.split(path.sep)[0] !== ".." &&
+            !path.isAbsolute(dir) &&
+            isLogFolder(dir) &&
+            path.basename(real) === `${workflow}-${kind}.md`);
+    };
+    const codeOf = (e) => e.code ?? String(e);
+    const text = {};
+    const refused = [];
+    for (const [key, kind] of [
+        ["errorFile", "error"],
+        ["stderrFile", "stderr"],
+    ]) {
+        const rel = files[key];
+        if (rel === undefined || rel === "")
+            continue;
+        const refuse = (reason) => refused.push({ file: rel, reason });
+        let real;
+        try {
+            real = fs.realpathSync(path.resolve(cwd, rel));
+        }
+        catch (e) {
+            // A missing file or a dangling link: nothing to quote.
+            refuse(`does not resolve to a file (${codeOf(e)})`);
+            continue;
+        }
+        if (!inLogFolder(real, kind)) {
+            refuse(`not the run's ${workflow}-${kind}.md in its log folder (docs/plans/{month}/logs/{fid})`);
+            continue;
+        }
+        // O_NOFOLLOW: a link put in the real path's place since the check is refused, not followed.
+        // O_NONBLOCK: a FIFO is opened without waiting, then refused by the type check below.
+        let fd;
+        try {
+            fd = fs.openSync(real, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        }
+        catch (e) {
+            refuse(`cannot be opened for writing (${codeOf(e)})`);
+            continue;
+        }
+        try {
+            const stat = fs.fstatSync(fd);
+            // A second hard link is a name for a file that may sit outside the log folder.
+            if (!stat.isFile() || stat.nlink !== 1) {
+                refuse(stat.isFile() ? `has ${stat.nlink} hard links` : "not a regular file");
+                continue;
+            }
+            let scrubbed = scrubSecrets(redact(fs.readFileSync(fd, "utf-8")), cwd);
+            if (kind === "stderr") {
+                const lines = scrubbed.replace(/\n+$/, "").split("\n");
+                scrubbed = `${lines.slice(-20).join("\n")}\n`;
+            }
+            // Write first, then cut the file to what was written: a failed write leaves the old text,
+            // and a short one leaves only scrubbed bytes.
+            const bytes = Buffer.from(scrubbed, "utf-8");
+            const written = fs.writeSync(fd, bytes, 0, bytes.length, 0);
+            fs.ftruncateSync(fd, written);
+            if (written !== bytes.length) {
+                refuse(`rewritten only in part (${written} of ${bytes.length} bytes)`);
+                continue;
+            }
+            text[kind] = scrubbed;
+        }
+        catch (e) {
+            refuse(`cannot be read or rewritten (${codeOf(e)})`);
+        }
+        finally {
+            fs.closeSync(fd);
+        }
+    }
+    return { text, refused };
+}
 async function failVerb(ctx) {
     const workflow = workflowName(String(ctx.flags.workflow));
     // An empty value is a placeholder not held yet (the failure came before it was set).
@@ -216,6 +386,10 @@ async function failVerb(ctx) {
     const nextStep = str(ctx.flags.nextStep) || undefined;
     if (nextStep !== undefined && !NEXT_STEP_SHAPE.test(nextStep))
         throw new CommandError(EXIT_NEXT_STEP_REFUSED, "--next-step must be one /bkit-* command line");
+    // A refused file is skipped, so the failure below is still recorded and the lock released.
+    const { text, refused } = scrubFailureFiles(ctx.cwd, workflow, { fid, month: str(ctx.flags.month) || undefined }, { errorFile: str(ctx.flags.errorFile), stderrFile: str(ctx.flags.stderrFile) });
+    for (const { file, reason } of refused)
+        ctx.log(`${file}: ${reason}; skipped, not read or quoted`);
     // State only for a run that took the lock: without the token the failure came
     // before Step 1 locked, and nothing here is this run's to change.
     const state = token === undefined || fid === undefined
@@ -252,22 +426,27 @@ async function failVerb(ctx) {
     let comment = null;
     const stepNumber = str(ctx.flags.stepNumber);
     if (stepNumber !== undefined) {
-        const errorFile = str(ctx.flags.errorFile);
-        const error = errorFile === undefined ? (str(ctx.flags.error) ?? "") : readText(ctx.cwd, errorFile);
+        // The comment quotes the text read through the scrub's own handle, never the path again.
+        // A refused error file is named as skipped, with its reason, so the line is never blank.
+        const skipped = refused.find((r) => r.file === str(ctx.flags.errorFile));
+        const error = text.error?.replace(/\n+$/, "") ??
+            [str(ctx.flags.error), skipped && `(error file skipped: ${skipped.reason})`]
+                .filter((part) => part !== undefined)
+                .join(" ");
         comment = buildComment(ctx.cwd, {
             kind: "failure",
             stepNumber,
             stepTitle: str(ctx.flags.stepTitle),
             subStep: str(ctx.flags.subStep),
             error: state.removeFailed ? `${error}; Lock removal failed` : error,
-            stderrFile: str(ctx.flags.stderrFile) || undefined,
+            ...(text.stderr === undefined ? {} : { stderr: text.stderr }),
             ...(nextStep === undefined ? {} : { lines: [`Next step: \`${nextStep}\``] }),
         });
     }
     if (ctx.flags.post === true && comment === null)
         throw new CommandError(EXIT.USAGE, "--post needs --step-number");
     // Once per run and step: an engine-action row where the run's status.jsonl exists.
-    const key = endedRunActionKey(state.status, workflow, "failure", stepNumber, str(ctx.flags.subStep) || undefined);
+    const key = runActionKey(state.status, workflow, "failure", stepNumber, str(ctx.flags.subStep) || undefined);
     const tracker = ctx.flags.post === true && comment !== null
         ? await postForVerb(ctx, comment, {
             fid,
@@ -290,6 +469,7 @@ async function failVerb(ctx) {
         prState,
         comment,
         nextStep: nextStep ?? null,
+        refusedFiles: refused.map((r) => r.file),
         commentFile: commentFileOf(ctx.cwd, comment, ctx),
         ...(tracker === undefined ? {} : { tracker }),
         ...(labelsWrite === undefined ? {} : { labelsWrite }),
@@ -316,13 +496,6 @@ async function writeFailedLabels(ctx, fid, failedSet, state) {
             state,
         });
     });
-}
-/** A text file's content, trailing newlines dropped; a missing file is a usage error. */
-function readText(cwd, rel) {
-    const abs = path.resolve(cwd, rel);
-    if (!fs.existsSync(abs))
-        throw new CommandError(EXIT.USAGE, `${rel} does not exist`);
-    return fs.readFileSync(abs, "utf-8").replace(/\n+$/, "");
 }
 // ---------------------------------------------------------------------------
 // handover
@@ -360,7 +533,7 @@ function carryBook(src, dst, month, fid) {
 const SHARED_LEDGERS = [
     ":(glob)docs/*.jsonl",
     ":(glob).bkit/*.jsonl",
-    ":(exclude).bkit/issues.jsonl",
+    ":(icase,exclude).bkit/issues.jsonl",
 ];
 /**
  * Kinds no workflow run writes: bkit's harvest script writes them to `harvest/`, and a
@@ -550,10 +723,25 @@ async function landFailedRecord(ctx, o) {
     const startMs = starts.length > 0 ? Math.max(...starts) : NaN;
     let carried;
     let res;
+    let pr = null;
+    let refusal = "";
     try {
         res = await pushToDev({
             root,
             dir: landDir(root, o.fid),
+            refused: o.viaPr
+                ? async (dir, stderr) => {
+                    refusal = stderr;
+                    ctx.log(`dev refused the ${o.workflow} FAILED push — publishing it through a PR: ${stderr}`);
+                    pr = await closePr(ctx, dir, {
+                        fid: o.fid,
+                        book,
+                        title: `chore(${o.fid}): ${o.workflow} FAILED`,
+                        branch: `ship-failed/${o.fid}`,
+                        subject: `chore(${o.fid}): ${o.workflow} FAILED bkit [skip ci]`,
+                    });
+                }
+                : undefined,
             build: (dir) => {
                 if (o.shared)
                     carried = carryOwnBook(book, dir, {
@@ -594,8 +782,20 @@ async function landFailedRecord(ctx, o) {
     switch (res.kind) {
         case "landed":
             return { code: EXIT.OK, pushed: true, ref: DEV, skipped: null, sha: res.sha, carried };
-        case "refused":
-            return stop(EXIT_PUSH_FAILED, `dev refused the push: ${res.stderr}`);
+        case "refused": {
+            const landedPr = pr;
+            if (landedPr === null)
+                return stop(EXIT_PUSH_FAILED, `dev refused the push: ${res.stderr}`);
+            if ("failed" in landedPr)
+                return stop(EXIT_PUSH_FAILED, `dev refused the push: ${refusal || res.stderr}; the PR path failed too: ${landedPr.failed}`);
+            return {
+                code: EXIT.OK,
+                pushed: true,
+                ref: landedPr.ref,
+                linkRef: landedPr.via === "close-pr" ? DEV : landedPr.sha,
+                skipped: null,
+            };
+        }
         case "push-failed":
             return stop(EXIT_PUSH_FAILED, `dev push failed without a server answer: ${res.stderr}`);
         case "exhausted":
@@ -635,6 +835,7 @@ async function handoverVerb(ctx) {
     const present = fs.existsSync(abs) && fs.statSync(abs).size > 0;
     let code = EXIT.OK;
     let ref = str(ctx.flags.ref) ?? null;
+    let linkRef = null;
     let pushed = false;
     let skipped = null;
     const tree = worktree === undefined ? (git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? base) : base;
@@ -659,7 +860,14 @@ async function handoverVerb(ctx) {
         writeParkedCommits(tree, workflow, rec);
     }
     if (push && shared) {
-        const r = await landFailedRecord(ctx, { workflow, fid, month, book: tree, shared });
+        const r = await landFailedRecord(ctx, {
+            workflow,
+            fid,
+            month,
+            book: tree,
+            shared,
+            viaPr: false,
+        });
         if (r.sha !== undefined && r.carried !== undefined)
             handed = { sha: r.sha, carried: r.carried };
         code = r.code;
@@ -688,12 +896,20 @@ async function handoverVerb(ctx) {
                     : EXIT_PUSH_FAILED;
     }
     else if (flush) {
-        const r = await landFailedRecord(ctx, { workflow, fid, month, book: tree, shared });
+        const r = await landFailedRecord(ctx, {
+            workflow,
+            fid,
+            month,
+            book: tree,
+            shared,
+            viaPr: true,
+        });
         if (r.sha !== undefined && r.carried !== undefined)
             handed = { sha: r.sha, carried: r.carried };
         code = r.code;
         pushed = r.pushed;
         ref = r.ref;
+        linkRef = r.linkRef ?? r.ref;
         skipped = r.skipped;
     }
     const linkable = ref !== null && (pushed || (!push && !flush));
@@ -701,7 +917,7 @@ async function handoverVerb(ctx) {
         ? buildComment(base, {
             kind: "handover",
             ownerRepo: linkable ? (str(ctx.flags.ownerRepo) ?? resolveRepoSlug(base)) : undefined,
-            ref: linkable ? ref : undefined,
+            ref: linkable ? (linkRef ?? ref) : undefined,
             artifacts: linkable ? [artifact] : [],
             bodyFile: artifact,
         })
@@ -999,13 +1215,16 @@ export function closeWorkflow(cwd, o, log) {
         : runLines(where.tree, base, parentSha);
     const startedRows = new Set(events.filter((e) => e.type === "workflow-started" && e.workflow === workflow).map((e) => e.at)).size;
     const by = { workflow, step };
+    const counterName = `${workflow.toUpperCase()}_ATTEMPT`;
+    const counterValue = Math.max(1, startedRows);
     const counterRow = {
         kind: "counter",
         by,
+        summary: `Workflow ${workflow} close recorded counter ${counterName}=${counterValue}.`,
         run: { parentSha },
         counter: {
-            name: `${workflow.toUpperCase()}_ATTEMPT`,
-            value: Math.max(1, startedRows),
+            name: counterName,
+            value: counterValue,
             source: "shell-bus",
         },
     };
@@ -1021,12 +1240,17 @@ export function closeWorkflow(cwd, o, log) {
         : ledgerRows(path.join(where.tree, "docs", "deferrals.jsonl"))
             .map((r) => normalize(r))
             .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
+    const home = os.homedir();
     const context = startKnown === undefined
         ? undefined
-        : agentContextBlock(startKnown, endMs, claudeTranscripts(process.env, os.homedir()), runChats(runRowsOf));
+        : agentContextBlock(startKnown, endMs, {
+            ...claudeTranscripts(process.env, home),
+            ...antigravityTranscripts(process.env, home),
+        }, runChats(runRowsOf));
     const outcomeRow = {
         kind: "outcome",
         by,
+        summary: `Workflow ${workflow} close ended ${ending} at ${parentSha}${o.prNumber === undefined ? "" : ` (PR ${o.prNumber})`}.`,
         run: { parentSha, ...(o.prNumber === undefined ? {} : { pr: o.prNumber }) },
         time: startKnown === undefined ? null : timeBlock(startKnown, Math.max(startKnown, endMs)),
         ending,
@@ -1114,36 +1338,255 @@ export function closeWorkflow(cwd, o, log) {
     };
 }
 /**
- * Publish a close commit dev refused through its own `ship-close/{fid}` PR,
- * merged with an empty body. Returns where it landed, or why it did not.
+ * The landing gate `checkLanding` picks, run on the merged leftover tip before
+ * it is pushed. Returns why it must not be pushed, or null.
  */
-function closePr(ctx, dir, fid, subject) {
-    const branch = `ship-close/${fid}`;
+function gateMerged(dir, branch) {
+    const head = headSha(dir);
+    const base = git(dir, ["rev-parse", `origin/${DEV}`]);
+    if (base === null || !readPackageJson(dir).ok)
+        return `landing gate for ${branch} cannot run: no base or unreadable package.json — nothing pushed`;
+    const diff = minPushOutside(dir, base, head, minPushPathspecs(readBkitConfig(dir)));
+    if (!diff.ok)
+        return `landing gate for ${branch} cannot classify the merge: ${diff.stderr}`;
+    const gate = diff.outside.length === 0 ? "bkit:gate:min" : requiredPushGate(dir);
+    if (!gate)
+        return `${branch} has no declared landing gate — nothing pushed`;
+    const status = runPushGate(dir, gate, () => { });
+    if (status !== 0)
+        return `landing ${gate} failed (exit ${status}) on the merge of ${branch} — nothing pushed`;
+    return null;
+}
+/** A path segment a leftover tip may use in the run's log folder. */
+const LOG_NAME = /^[A-Za-z0-9._-]+$/;
+/** Path names from a branch, escaped for a message: each one JSON-quoted. */
+const quotedNames = (paths) => [...new Set(paths)].map((p) => JSON.stringify(p)).join(", ");
+/** `p` and every folder above it: `a/b/c` → `a`, `a/b`, `a/b/c`. */
+const withFolders = (p) => p.split("/").map((_, i, s) => s.slice(0, i + 1).join("/"));
+/**
+ * Why a leftover `branch` tip must not be merged into the record, or null.
+ * A record writes only `.md` logs and `.jsonl` files directly in this feature's
+ * log folder, and rows of the shared ledgers; it only appends ledger rows.
+ * Which of its shared-ledger lines land is {@link keepHeldLedgerLines}'s call.
+ */
+function leftoverRefusal(dir, mergeBase, tip, o) {
+    const at = `origin's ${o.branch} at ${tip}`;
+    const logs = `docs/plans/*/logs/${o.fid}`;
+    // `:(glob)` stops `*` at `/`.
+    const diff = changedOutside(dir, mergeBase, tip, [
+        `:(glob)${logs}/*.md`,
+        `:(glob)${logs}/*.jsonl`,
+        ...SHARED_LEDGERS,
+    ]);
+    if (!diff.ok)
+        return `cannot diff ${at}: ${diff.stderr}`;
+    if (diff.outside.length > 0)
+        return `${at} changes files outside the record's paths, so it is not merged: ${quotedNames(diff.outside)}`;
+    // A case- and normalization-insensitive file system checks out two such paths as one file.
+    const fold = (q) => q.normalize("NFC").toLowerCase();
+    const known = new Map();
+    for (const rev of [mergeBase, "HEAD", tip]) {
+        const tree = gitRaw(dir, ["ls-tree", "-r", "-z", "--name-only", rev]);
+        if (tree.status !== 0)
+            return `cannot list ${rev} for ${at}: ${tree.stderr}`;
+        for (const p of nulList(tree.stdout))
+            for (const q of withFolders(p)) {
+                const k = fold(q);
+                known.set(k, (known.get(k) ?? new Set()).add(q));
+            }
+    }
+    const lookalike = diff.changed.filter((p) => withFolders(p).some((q) => [...(known.get(fold(q)) ?? [])].some((k) => k !== q)));
+    if (lookalike.length > 0)
+        return `${at} adds paths that differ from another path only in letter case, so it is not merged: ${quotedNames(lookalike)}`;
+    const badName = diff.changed.filter((p) => p.startsWith("docs/plans/") &&
+        !p
+            .slice("docs/plans/".length)
+            .split("/")
+            .every((s) => LOG_NAME.test(s)));
+    if (badName.length > 0)
+        return `${at} names log files outside ${LOG_NAME.source}, so it is not merged: ${quotedNames(badName)}`;
+    // A record only appends ledger rows and adds or rewrites its own logs.
+    const gone = gitRaw(dir, [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=D",
+        mergeBase,
+        tip,
+    ]);
+    const nums = gitRaw(dir, ["diff", "--numstat", "-z", "--no-renames", mergeBase, tip]);
+    if (gone.status !== 0 || nums.status !== 0)
+        return `cannot diff ${at}: ${gone.stderr || nums.stderr}`;
+    const counts = nulList(nums.stdout)
+        .map((l) => /^(-|\d+)\t(-|\d+)\t([\s\S]*)$/.exec(l))
+        .filter((m) => m !== null && m[3].endsWith(".jsonl"));
+    const binary = counts.filter((m) => m[1] === "-" || m[2] === "-").map((m) => m[3]);
+    if (binary.length > 0)
+        return `${at} turns ledgers binary, so it is not merged: ${quotedNames(binary)}`;
+    const removed = [
+        ...nulList(gone.stdout),
+        ...counts.filter((m) => Number(m[2]) > 0).map((m) => m[3]),
+    ];
+    if (removed.length > 0)
+        return `${at} deletes files or ledger rows, so it is not merged: ${quotedNames(removed)}`;
+    const raw = runGit(dir, ["diff", "--raw", "--no-renames", "--diff-filter=AMT", mergeBase, tip]);
+    if (!raw.ok)
+        return `cannot diff ${at}: ${raw.stderr}`;
+    const special = raw.stdout
+        .split("\n")
+        .map((l) => /^:\d+ (\d+) \S+ \S+ \S+\t(.*)$/.exec(l))
+        .filter((m) => m !== null && (m[1] === "120000" || m[1] === "160000"))
+        .map((m) => m[2]);
+    if (special.length > 0)
+        return `${at} adds or changes entries that are not regular files, so it is not merged: ${quotedNames(special)}`;
+    return null;
+}
+/**
+ * In an open merge of `tip`, set each shared ledger the tip changed to HEAD's
+ * copy plus the non-blank lines the tip added that the same ledger in `book`
+ * (the checkout the record is carried from) holds byte for byte, and stage it.
+ * Any other line the tip added never lands; a ledger only the tip has, left with
+ * no line, is removed. Returns why it could not, or null.
+ */
+function keepHeldLedgerLines(dir, mergeBase, tip, book, log) {
+    const changed = gitRaw(dir, [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        mergeBase,
+        tip,
+        "--",
+        ...SHARED_LEDGERS,
+    ]);
+    if (changed.status !== 0)
+        return changed.stderr;
+    const lines = (text) => text.split("\n").filter((l) => l !== "");
+    const shown = (rev, p) => {
+        const r = gitRaw(dir, ["show", `${rev}:${p}`]);
+        return r.status === 0 ? r.stdout : null;
+    };
+    const regular = (abs) => fs.lstatSync(abs, { throwIfNoEntry: false })?.isFile() === true;
+    const left = [];
+    for (const p of nulList(changed.stdout)) {
+        const abs = path.join(dir, p);
+        if (fs.lstatSync(abs, { throwIfNoEntry: false }) !== undefined && !regular(abs))
+            return `${JSON.stringify(p)} is not a regular file`;
+        const ours = shown("HEAD", p);
+        const have = new Set(lines(ours ?? ""));
+        const before = new Set(lines(shown(mergeBase, p) ?? ""));
+        const mine = path.join(book, p);
+        const held = new Set(regular(mine) ? lines(fs.readFileSync(mine, "utf-8")) : []);
+        const added = lines(shown(tip, p) ?? "").filter((l) => !before.has(l) && !have.has(l));
+        const keep = added.filter((l) => l.trim() !== "" && held.has(l));
+        if (keep.length < added.length)
+            left.push(p);
+        if (ours === null && keep.length === 0) {
+            fs.rmSync(abs, { force: true });
+            const rm = runGit(dir, ["rm", "-q", "--cached", "--ignore-unmatch", "--", p]);
+            if (!rm.ok)
+                return rm.stderr;
+            continue;
+        }
+        const text = ours ?? "";
+        const sep = text !== "" && !text.endsWith("\n") ? "\n" : "";
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, keep.length > 0 ? `${text}${sep}${keep.join("\n")}\n` : text);
+        const add = runGit(dir, ["add", "--", p]);
+        if (!add.ok)
+            return add.stderr;
+    }
+    if (left.length > 0)
+        log(`left out ${tip}'s shared-ledger lines the local checkout does not hold: ${quotedNames(left)}`);
+    return null;
+}
+/**
+ * Publish a commit dev refused through its own `branch` PR titled `title`,
+ * merged with an empty body. Builds on a branch an earlier attempt left: its
+ * tip is merged into the record (`-X ours`, its ledger rows put back, its
+ * shared-ledger lines kept only where the local checkout holds them) so the
+ * push fast-forwards, and an open PR for the branch is reused. Returns where
+ * it landed and the pushed commit, or why it did not.
+ */
+async function closePr(ctx, dir, o) {
+    const { branch, title, subject } = o;
+    // An empty answer is no branch; a failed read is not.
+    const tipRead = runGit(dir, ["ls-remote", "origin", `refs/heads/${branch}`]);
+    if (!tipRead.ok)
+        return { failed: `cannot read origin's ${branch}: ${tipRead.stderr}` };
+    const tip = tipRead.stdout.split(/\s+/)[0] || null;
+    if (tip !== null && !runGit(dir, ["merge-base", "--is-ancestor", tip, "HEAD"]).ok) {
+        if (!runGit(dir, ["fetch", "origin", `refs/heads/${branch}`]).ok)
+            return { failed: `cannot fetch origin's ${branch}` };
+        const mergeBase = git(dir, ["merge-base", "HEAD", tip]);
+        if (mergeBase === null)
+            return { failed: `${branch} at ${tip} shares no history with ${DEV}` };
+        const refused = leftoverRefusal(dir, mergeBase, tip, o);
+        if (refused !== null)
+            return { failed: refused };
+        const merged = runGit(dir, ["merge", "--no-ff", "--no-commit", "-X", "ours", tip]);
+        if (!merged.ok) {
+            runGit(dir, ["merge", "--abort"]);
+            return { failed: `merge of origin's ${branch} at ${tip} stopped: ${merged.stderr}` };
+        }
+        restoreBranchRows(dir, tip);
+        const kept = keepHeldLedgerLines(dir, mergeBase, tip, o.book, ctx.log);
+        if (kept !== null) {
+            runGit(dir, ["merge", "--abort"]);
+            return { failed: `merge of origin's ${branch} at ${tip} stopped: ${kept}` };
+        }
+        const made = runGit(dir, ["commit", "-m", subject]);
+        if (!made.ok) {
+            runGit(dir, ["merge", "--abort"]);
+            return { failed: `merge commit of origin's ${branch} at ${tip} failed: ${made.stderr}` };
+        }
+        // The merge commit is pushed without checkLanding, and a [skip ci] squash runs no CI.
+        const gated = gateMerged(dir, branch);
+        if (gated !== null)
+            return { failed: gated };
+    }
     const head = headSha(dir);
     if (!runGit(dir, ["push", "origin", `HEAD:refs/heads/${branch}`]).ok)
-        return { failed: `close branch push failed` };
-    const created = runGh(dir, [
-        "pr",
-        "create",
-        "--base",
-        DEV,
-        "--head",
-        branch,
-        "--title",
-        `docs(${fid}): ship DONE`,
-        "--body",
-        "",
-    ]);
-    if (!created.ok)
-        return { failed: `gh pr create failed: ${created.stderr}` };
-    const pr = probePr(dir, { head: branch, base: DEV, state: "open" });
+        return { failed: `close branch push failed for ${branch}` };
+    // Only a branch an earlier attempt left can already have a PR.
+    const open = tip === null ? null : probePr(dir, { head: branch, base: DEV, state: "open" });
+    const reused = open?.kind === "ok" && open.pr?.number !== undefined && open.pr.headRefName === branch;
+    if (!reused) {
+        const created = runGh(dir, [
+            "pr",
+            "create",
+            "--base",
+            DEV,
+            "--head",
+            branch,
+            "--title",
+            title,
+            "--body",
+            "",
+        ]);
+        if (!created.ok)
+            return {
+                failed: `gh pr create failed for ${branch}, which holds the record: ${created.stderr}`,
+            };
+    }
+    const pr = reused ? open : probePr(dir, { head: branch, base: DEV, state: "open" });
     const number = pr.kind === "ok" ? pr.pr?.number : undefined;
     if (number === undefined)
         return { failed: `close PR not found for ${branch}` };
+    if (reused) {
+        // GitHub moves a PR's head to a push a moment later; merge only once it has.
+        for (let i = 0; i < 20; i++) {
+            const seen = probePr(dir, { number: String(number), state: "open" });
+            if (seen.kind === "ok" && seen.pr?.headRefOid === head)
+                break;
+            await sleep(500);
+        }
+    }
     const merged = mergePr(dir, { number: String(number), subject, matchHead: head, deleteBranch: true }, ctx.log);
     if (!merged.out.merged)
-        ctx.log(`close PR #${number} opened but not merged — merge it by hand`);
-    return { ref: branch, via: merged.out.merged ? "close-pr" : "close-pr-open" };
+        ctx.log(`close PR #${number} (${branch}) opened but not merged — merge it by hand`);
+    return { ref: branch, via: merged.out.merged ? "close-pr" : "close-pr-open", sha: head };
 }
 /**
  * Ship's close, in the run's tree (the feature worktree, or the adopted
@@ -1182,7 +1625,13 @@ async function shipClose(ctx, o, token) {
             },
             refused: async (dir, stderr) => {
                 ctx.log(`dev refused the close push — publishing it through a PR: ${stderr}`);
-                viaPr = closePr(ctx, dir, o.fid, subject);
+                viaPr = await closePr(ctx, dir, {
+                    fid: o.fid,
+                    book,
+                    title: `docs(${o.fid}): ship DONE`,
+                    branch: `ship-close/${o.fid}`,
+                    subject,
+                });
             },
             log: ctx.log,
         });
@@ -1203,7 +1652,7 @@ async function shipClose(ctx, o, token) {
                 ctx.log(`${pr === null ? "close PR not attempted" : pr.failed} — ${kept}`);
                 return { code: EXIT_FLUSH_FAILED, out: null };
             }
-            landed = pr;
+            landed = { ref: pr.ref, via: pr.via };
             break;
         }
         case "push-failed":
@@ -1396,6 +1845,14 @@ function summaryVerb(ctx) {
                 .map((f) => rel(path.join(logDir, f)))
             : [],
         read,
+        featureRows: workflow === "ship"
+            ? events
+                .filter((e) => e.type === "decision-answer" &&
+                typeof e.point === "string" &&
+                ["design", "build", "debug"].includes(String(e.workflow)) &&
+                typeof e.at === "string")
+                .sort((a, b) => Date.parse(String(a.at)) - Date.parse(String(b.at)))
+            : undefined,
         workstreams: organised === undefined ? undefined : parseWorkstreams(organised),
         suggestedPlans: organised === undefined ? undefined : parsePlans(organised),
         organised,
@@ -1689,10 +2146,10 @@ export const workflowsCommand = {
                 lock: "{path, month, token, reclaimed} of the lock taken, or {path} with --lock-held",
                 file: "absolute path to status.jsonl",
                 resumed: "the latest run was this workflow, IN_PROGRESS: no new row",
-                row: "the appended workflow-started row, with `limits` (the workflow's ask points from bkit.workflows, frozen for the run), or null when resuming",
+                row: "the appended workflow-started row, with `limits` (the workflow's ask points from bkit.workflows, frozen for the run) and, for build, `decisionLayout: rows` (its pause answers are rows, so no decision file of the run is read as an old file), or null when resuming",
                 run: "which run of the workflow this is (1-based)",
                 lastDoneStep: "the current run's last DONE step: resume after it (null on a new run)",
-                openDecision: "{file, decision, question, from, pauseStep, group, verifyAttempt, testAttempt, plan, gate, sourceChanged, status} of the current run's highest {workflow}-decision-{run}-{N}.md holding Status: OPEN, or DECIDED / ASSUMED when no {workflow}-decision row names it, else null",
+                openDecision: "{file, decision, question, from, pauseStep, group, verifyAttempt, testAttempt, plan, gate, sourceChanged, status, questions, counted} of the current run's highest {workflow}-decision-{run}-{N}.md holding Status: OPEN, or DECIDED / ASSUMED when no {workflow}-decision row names it, else null; a file with questions 0 that no decision-counts row names is skipped unless its Question is CHALLENGE, CHANGED_TESTS or UNPROVEN, so the gate's step writes it again",
             },
             textOmit: ["row"],
             exitCodes: {
@@ -1762,11 +2219,21 @@ export const workflowsCommand = {
                     // The run's limits, frozen here: `counters route` reads them for the whole run.
                     const asks = readBkitConfig(where.tree).asks;
                     const limits = Object.fromEntries(ASK_POINTS.filter((p) => p.startsWith(`${workflow}.`)).map((p) => [p, asks[p]]));
+                    let progress;
+                    try {
+                        progress = sessionPublication(ctx.cwd, str(ctx.flags.sessionDir), workflow)?.invocation;
+                    }
+                    catch {
+                        commentDiagnostic({ cwd: ctx.cwd, workflow, log: (line) => ctx.log(line) }, "[bkit-tracker] invocation association unavailable; progress may start fresh", []);
+                    }
                     row = {
                         type: "workflow-started",
                         workflow,
                         at: statusTimestamp(),
                         parentSha: headSha(path.dirname(file)),
+                        // Marks a build run whose pause answers are rows: its decision files are never old.
+                        ...(workflow === "build" ? { decisionLayout: DECISION_LAYOUT } : {}),
+                        ...(progress === undefined ? {} : { progress }),
                         ...(Object.keys(limits).length === 0 ? {} : { limits }),
                     };
                     fs.appendFileSync(file, appendLine(row));
@@ -1774,7 +2241,6 @@ export const workflowsCommand = {
                 recordChat(file, workflow, process.env);
                 const runs = fold(readStatusEvents(file));
                 const run = runNumber(runs, workflow);
-                bindRunPublication(ctx, file, workflow, run);
                 const current = resumed ? lastRun(runs, workflow) : undefined;
                 ctx.emit({
                     lock,
@@ -1830,13 +2296,13 @@ export const workflowsCommand = {
                 {
                     name: "error-file",
                     type: "string",
-                    help: "file holding the error message / tool response for the comment",
+                    help: "the run's {workflow}-error.md in its docs/plans/{month}/logs/{fid} folder, holding the error message / tool response for the comment; any other file is skipped (refusedFiles)",
                 },
                 { name: "error", type: "string", help: "the error text, when there is no --error-file" },
                 {
                     name: "stderr-file",
                     type: "string",
-                    help: "the failed shell command's stderr (last 20 lines kept)",
+                    help: "the run's {workflow}-stderr.md in the same log folder: the failed shell command's stderr (last 20 lines kept); any other file is skipped (refusedFiles)",
                 },
                 {
                     name: "next-step",
@@ -1865,8 +2331,9 @@ export const workflowsCommand = {
                 labels: "the label set to write: the current labels plus bkit:failed (and bkit:merged for a merged ship PR)",
                 trackerState: "the Linear or Jira state for the failed issue (null under github, none)",
                 prState: "the --pr PR's state, or null",
-                comment: "the failure comment body (with --step-number), else null",
+                comment: "the failure comment body (with --step-number), else null; a skipped --error-file is named on its Error line with the reason",
                 nextStep: "the --next-step command line, or null",
+                refusedFiles: "[path] --error-file / --stderr-file values skipped: missing, not the run's {workflow}-error.md / {workflow}-stderr.md in its log folder, a link out of it, not a regular file, a file with a second hard link, or not readable and writable; never read, rewritten or quoted",
                 commentFile: COMMENT_FILE_OUTPUT,
                 tracker: TRACKER_OUTPUT,
                 labelsWrite: "with --post: the label and state write, read fresh from the issue: {done: true, action: labels} | {done: false, action, reason} (write `labels` / `trackerState` via the tracker MCP) | {skipped}",

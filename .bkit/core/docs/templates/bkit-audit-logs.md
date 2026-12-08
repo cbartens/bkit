@@ -87,7 +87,7 @@ A test-origin tag narrows the lane. It does not make something noise, and it doe
 - [ ] **Runtime Logs:** **If** the project runs on hosted platforms → Step 11 — read-only log APIs (e.g., vendor CLIs, MCPs). Log access: the `context-fetch` blocks below `bkit:end` in `.agents/context.md` are ready-made read-only readers. `bkit context list-blocks` prints each block's `context` and `body`. Set a body's `# Customise:` knobs to the audit window, and run it with `direnv exec . bash`. A source skipped for a missing credential is not read, and never clean. Fallback: name each skipped source in `Not Checked`.
 - [ ] **Language Server:** **If** the language is typed → Step 7 — references (e.g., Serena, `tsserver`). Fallback: text search only, and name it on every blast-radius row.
 - [ ] **Symbol Maps:** **If** there are release builds → Step 4 — source maps and native symbols. Fallback: record an unsymbolicated stack as a finding, and mark the call-site table unbuildable.
-- [ ] **User Reports:** **If** a feedback channel exists → Step 10 — tracker user feedback, support inbox, store reviews. Fallback: `Not Checked`.
+- [ ] **User Reports:** **If** a feedback channel exists → Step 10 — tracker user feedback, support inbox, store reviews. Fallback: mark Step 10 `Not Checked`.
 
 ### 🔒 Gate 1: Prerequisites Check
 
@@ -189,9 +189,9 @@ A test-origin tag narrows the lane. It does not make something noise, and it doe
 Within a severity, list production first, then order by blast radius. A test-origin tag does not lower severity. A quiet board is not a pass.
 
 <!-- prettier-ignore -->
-| ID | Severity | Verdict | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Verdict | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

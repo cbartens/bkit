@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   CommandError,
+  CorrectionExhausted,
   EXIT,
   INVOCATION_FLAG,
   NoWriteRejection,
@@ -27,6 +28,9 @@ import {
   statusLocation,
   utcMonth,
   verbHelp,
+  invocationDir,
+  writeInvocation,
+  type Invocation,
   type CommandSpec,
   type FlagSpec,
   type RunContext,
@@ -690,6 +694,24 @@ describe("repo facts on a real repository", () => {
     expect(statusLocation(opts)).toEqual({ bookRoot: worktree, path: path.join(worktree, rel) });
   });
 
+  it("a host-made linked worktree holds the run", () => {
+    const { root } = repoWithWorktree();
+    const host = path.join(
+      fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-host-"))),
+      "wt",
+    );
+    dirs.push(path.dirname(host));
+    sh(root, "worktree", "add", "-q", "-b", "feat/7-host", host);
+    const rel = path.join("docs", "plans", "202610", "logs", "7-host", "status.jsonl");
+    const opts = { cwd: host, workflow: "build", fid: "7-host", month: "202610" };
+    // Only the log directory exists: the host worktree still holds the run.
+    fs.mkdirSync(path.dirname(path.join(host, rel)), { recursive: true });
+    expect(statusLocation(opts)).toEqual({ bookRoot: host, path: path.join(host, rel) });
+    // The status file is written: same answer.
+    touch(path.join(host, rel));
+    expect(statusLocation(opts)).toEqual({ bookRoot: host, path: path.join(host, rel) });
+  });
+
   it("ship: the tree it runs in — the worktree being shipped, or the adopted checkout", () => {
     const { root, worktree } = repoWithWorktree();
     const base = { workflow: "ship", fid: "9-x", month: "202610" };
@@ -1017,19 +1039,86 @@ describe("bounded correction eligibility", () => {
     },
   });
 
-  async function fail(make: () => Error, journal?: Parameters<typeof runCommand>[2]["journal"]) {
+  async function fail(
+    make: () => Error,
+    journal?: Parameters<typeof runCommand>[2]["journal"],
+    json = true,
+  ) {
     const out: string[] = [];
     const err: string[] = [];
-    const code = await runCommand(["probe", "go", "--json"], [verbThrowing(make)], {
-      classicVerbs: new Set(),
-      cwd: os.tmpdir(),
-      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
-      ...(journal === undefined ? {} : { journal }),
-    });
+    const code = await runCommand(
+      ["probe", "go", ...(json ? ["--json"] : [])],
+      [verbThrowing(make)],
+      {
+        classicVerbs: new Set(),
+        cwd: os.tmpdir(),
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+        ...(journal === undefined ? {} : { journal }),
+      },
+    );
     return { code, out: out.join(""), err: err.join("") };
   }
 
   const errorOf = (out: string) => (JSON.parse(out) as { error: Record<string, unknown> }).error;
+
+  it("prints declared correction metadata in ordinary output without changing refusal controls", async () => {
+    const scope = "ledgers-append:failures";
+    const cases = [
+      {
+        make: () => new NoWriteRejection(8, "row 2 has no summary", { scope, substep: "append" }),
+        error: {
+          code: 8,
+          message: "row 2 has no summary",
+          effects: "none",
+          correctable: true,
+          scope,
+          substep: "append",
+        },
+      },
+      {
+        make: () => new CorrectionExhausted(EXIT.NO, "correction budget spent", scope),
+        error: {
+          code: EXIT.NO,
+          message: "correction budget spent",
+          effects: "none",
+          correctable: false,
+          exhausted: true,
+          scope,
+        },
+      },
+      {
+        make: () => new UncertainEffect(EXIT.NO, "append response lost"),
+        error: {
+          code: EXIT.NO,
+          message: "append response lost",
+          effects: "uncertain",
+          correctable: false,
+        },
+      },
+    ];
+    for (const { make, error } of cases) {
+      const ordinary = await fail(make, undefined, false);
+      const structured = await fail(make);
+      expect(ordinary.code).toBe(error.code);
+      expect(ordinary.err).toBe(`[bkit-probe] ${error.message}\n`);
+      expect(parseText(ordinary.out)).toEqual({ error });
+      expect(structured.code).toBe(error.code);
+      expect(structured.err).toBe(ordinary.err);
+      expect(JSON.parse(structured.out)).toEqual({ error });
+    }
+
+    for (const code of [EXIT.USAGE, EXIT.NEEDS_HUMAN]) {
+      const make = () => new CommandError(code, "refused");
+      const ordinary = await fail(make, undefined, false);
+      const structured = await fail(make);
+      expect(ordinary.code).toBe(code);
+      expect(structured.code).toBe(code);
+      expect(ordinary.err).toBe("[bkit-probe] refused\n");
+      expect(structured.err).toBe(ordinary.err);
+      expect(ordinary.out).toBe("");
+      expect(structured.out).toBe("");
+    }
+  });
 
   it("exposes no-write correction eligibility only for declared pre-effect validation", async () => {
     // Declared pre-effect validation: the structured error says nothing was written and a correction may follow.
@@ -1147,5 +1236,59 @@ describe("tests-lock status file", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("writeInvocation folder mode", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const d of roots.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  const gitRepo = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-invmode-")));
+    roots.push(root);
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+    return root;
+  };
+  const invocation = (root: string): Invocation => ({
+    id: `inv-${"a".repeat(32)}`,
+    version: 1,
+    scope: "outbox",
+    workflow: null,
+    step: null,
+    number: null,
+    title: null,
+    run: null,
+    statusPath: null,
+    bookRoot: null,
+    group: null,
+    attempt: null,
+    agent: null,
+    host: null,
+    configuredModel: null,
+    observedModel: null,
+    standalone: "audit",
+    name: "bkit-audit-example",
+    declaredStep: "audit:bkit-audit-example",
+    allowedAgent: null,
+    worktree: root,
+    issuedAt: "2026-11-18T10:00:00Z",
+  });
+
+  it("writeInvocation creates invocation-context owner-only", () => {
+    const r = gitRepo();
+    writeInvocation(r, invocation(r));
+    const dir = invocationDir(r) as string;
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  it("writeInvocation narrows an existing invocation-context to 0700", () => {
+    const r = gitRepo();
+    const dir = invocationDir(r) as string;
+    fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+    fs.chmodSync(dir, 0o755);
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
+    writeInvocation(r, invocation(r));
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
   });
 });

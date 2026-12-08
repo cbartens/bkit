@@ -21,10 +21,24 @@ import {
 } from "./worktrees";
 import { localLimit } from "../../../../../vitest.timeout-budget";
 
+/** Renames the package manager in `installCommand` while `runner` is set, so a test sees where printed install examples come from. */
+const pm = vi.hoisted(() => ({ runner: null as string | null }));
+vi.mock("../../shared/package-manager", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../shared/package-manager")>();
+  return {
+    ...real,
+    installCommand: (opts: Parameters<typeof real.installCommand>[0]) => {
+      const argv = real.installCommand(opts);
+      return pm.runner === null ? argv : [pm.runner, ...argv.slice(1)];
+    },
+  };
+});
+
 const FID = "42-thing";
 const MONTH = "202610";
 const dirs: string[] = [];
 afterEach(() => {
+  pm.runner = null;
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -120,6 +134,8 @@ describe("bkit worktrees setup — adopt in place", () => {
       baseSha: null,
       carriedSha: null,
       carriedDropped: [],
+      carriedAside: [],
+      asidePatch: null,
       copied: [],
       copyMissing: [],
       bkitEnv: null,
@@ -178,6 +194,184 @@ describe("bkit worktrees setup — adopt in place", () => {
     const r = await setup(cwd, "build");
     expect(r.code).toBe(7);
     expect(r.err).toContain("detached HEAD");
+  });
+});
+
+/** A worktree a host made outside `.worktrees/`, already on `feat/{fid}`. */
+function hostWorktree(cwd: string, fid = FID) {
+  const dir = path.join(
+    fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-host-"))),
+    fid,
+  );
+  dirs.push(path.dirname(dir));
+  git(cwd, "worktree", "add", "-q", dir, "-b", `feat/${fid}`);
+  return fs.realpathSync(dir);
+}
+
+const worktreeCount = (cwd: string) =>
+  git(cwd, "worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((l) => l.startsWith("worktree ")).length;
+
+describe("bkit worktrees setup — adopt the checkout the session is already on", () => {
+  it("adopts the linked worktree already on feat/{fid} for design, plan, build and debug", async () => {
+    for (const workflow of ["design", "plan", "build", "debug"]) {
+      const cwd = repo("dev");
+      const wt = hostWorktree(cwd);
+      const r = await setup(wt, workflow, "--worktrees");
+      expect(r.err, workflow).not.toContain("already used by worktree");
+      expect(r.code, workflow).toBe(0);
+      expect(r.json, workflow).toMatchObject({
+        mode: "adopted",
+        branch: `feat/${FID}`,
+        worktreePath: wt,
+      });
+      expect(worktreeCount(cwd), workflow).toBe(2);
+      expect(fs.existsSync(path.join(cwd, ".worktrees", FID)), workflow).toBe(false);
+    }
+  });
+
+  it("ship run from a linked worktree on its target branch adopts that worktree", async () => {
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd);
+    const r = await setup(wt, "ship", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ mode: "adopted", branch: `feat/${FID}`, worktreePath: wt });
+    expect(git(cwd, "branch", "--show-current")).toBe("dev");
+    expect(worktreeCount(cwd)).toBe(2);
+  });
+
+  it("the adopted linked worktree holds the log directory", async () => {
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd);
+    const r = await setup(wt, "plan", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(r.json.logDir).toBe(path.join(wt, "docs/plans", MONTH, "logs", FID));
+    expect(fs.existsSync(r.json.logDir)).toBe(true);
+    expect(fs.existsSync(path.join(cwd, "docs"))).toBe(false);
+  });
+
+  it("refuses design, plan and build in place in the main checkout on feat/{fid} under --worktrees", async () => {
+    for (const workflow of ["design", "plan", "build"]) {
+      const cwd = repo(`feat/${FID}`);
+      const r = await setup(cwd, workflow, "--worktrees");
+      expect(r.code, workflow).toBe(7);
+      expect(r.err, workflow).toContain("main checkout");
+      expect(fs.existsSync(path.join(cwd, "docs/plans", MONTH, "logs", FID)), workflow).toBe(false);
+    }
+  });
+
+  it("refuses design, plan and build in place in a submodule's main checkout on feat/{fid}", async () => {
+    for (const workflow of ["design", "plan", "build"]) {
+      const sub = repo("dev");
+      const outer = repo("dev");
+      git(
+        outer,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        "-b",
+        "dev",
+        sub,
+        "mod",
+      );
+      const inner = path.join(outer, "mod");
+      git(inner, "switch", "-q", "-c", `feat/${FID}`);
+      const r = await setup(inner, workflow, "--worktrees");
+      expect(r.code, workflow).toBe(7);
+      expect(fs.existsSync(path.join(inner, "docs/plans", MONTH, "logs", FID)), workflow).toBe(
+        false,
+      );
+    }
+  });
+
+  it("says so when the adopted worktree has no hooks directory", async () => {
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd);
+    git(cwd, "config", "core.hooksPath", ".husky/_");
+    pm.runner = "stub-pm";
+    const missing = await setup(wt, "plan", "--worktrees");
+    expect(missing.code).toBe(0);
+    expect(missing.json.hooksMissing).toBe(".husky/_");
+    expect(missing.err).toContain(".husky/_");
+    expect(missing.err).toContain(`is missing in ${wt}`);
+    expect(missing.err).toContain("(for example stub-pm install)");
+    expect(missing.err).not.toContain("pnpm install");
+
+    fs.mkdirSync(path.join(wt, ".husky/_"), { recursive: true });
+    const present = await setup(wt, "plan", "--worktrees");
+    expect(present.code).toBe(0);
+    expect(present.json.hooksMissing).toBeUndefined();
+    expect(present.err).not.toContain(".husky/_");
+
+    const unset = repo("claude/session");
+    const none = await setup(unset, "build");
+    expect(none.json.hooksMissing).toBeUndefined();
+  });
+
+  it("does not report a ~ hooks directory that exists", async () => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-home-")));
+    dirs.push(home);
+    fs.mkdirSync(path.join(home, ".githooks"));
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd);
+    git(cwd, "config", "core.hooksPath", "~/.githooks");
+    vi.stubEnv("HOME", home);
+    try {
+      const present = await setup(wt, "plan", "--worktrees");
+      expect(present.code).toBe(0);
+      expect(present.json.hooksMissing).toBeUndefined();
+      expect(present.err).not.toContain("~/.githooks");
+
+      fs.rmSync(path.join(home, ".githooks"), { recursive: true });
+      const missing = await setup(wt, "plan", "--worktrees");
+      expect(missing.json.hooksMissing).toBeDefined();
+      expect(missing.json.hooksMissing).toBe("~/.githooks");
+      expect(missing.err).toContain(path.join(home, ".githooks"));
+      expect(missing.err).toContain("no git hook runs");
+      expect(missing.err).not.toContain("is missing in");
+      expect(missing.err).not.toContain("install");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("names no package install for a missing hooks directory outside the checkout", async () => {
+    const elsewhere = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-wt-hooks-")));
+    dirs.push(elsewhere);
+    const cwd = repo("dev");
+    const wt = hostWorktree(cwd);
+    for (const [configured, resolved] of [
+      [path.join(elsewhere, "hooks"), path.join(elsewhere, "hooks")],
+      ["../outside-hooks", path.join(path.dirname(wt), "outside-hooks")],
+    ]) {
+      git(cwd, "config", "core.hooksPath", configured);
+      const r = await setup(wt, "plan", "--worktrees");
+      expect(r.code, configured).toBe(0);
+      expect(r.json.hooksMissing, configured).toBe(configured);
+      expect(r.err, configured).toContain(`git hooks directory ${resolved} does not exist`);
+      expect(r.err, configured).toContain("no git hook runs");
+      expect(r.err, configured).toContain("create that directory or change core.hooksPath");
+      expect(r.err, configured).not.toContain("is missing in");
+      expect(r.err, configured).not.toContain("install");
+    }
+  });
+
+  it("a plan session on another branch still mints .worktrees/{fid}", async () => {
+    const cwd = repo("dev");
+    const origin = path.join(path.dirname(cwd), `${path.basename(cwd)}-origin.git`);
+    dirs.push(origin);
+    git(path.dirname(cwd), "init", "-q", "--bare", "-b", "dev", origin);
+    git(cwd, "remote", "add", "origin", origin);
+    git(cwd, "push", "-q", "origin", "dev");
+    git(cwd, "switch", "-q", "-c", "claude/session");
+    const r = await setup(cwd, "plan", "--worktrees");
+    expect(r.err).not.toContain("already used by worktree");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ mode: "created", worktreePath: worktreeDir(cwd, FID) });
+    expect(fs.existsSync(worktreeDir(cwd, FID))).toBe(true);
   });
 });
 
@@ -334,6 +528,24 @@ describe("bkit worktrees setup — debug in place on dev shares the checkout", (
         { path: "notes.md", hash: hashOf(cwd, "notes.md") },
         { path: ".bkit/issues.jsonl", hash: hashOf(cwd, ".bkit/issues.jsonl"), lines: 2 },
       ]),
+    );
+  });
+
+  it("debug in place on dev from a linked worktree records its own checkout", async () => {
+    const cwd = shared();
+    git(cwd, "switch", "-q", "-c", "claude/session");
+    const wt = path.join(path.dirname(cwd), `${path.basename(cwd)}-dev-wt`);
+    dirs.push(wt);
+    git(cwd, "worktree", "add", "-q", wt, "dev");
+    const wtReal = fs.realpathSync(wt);
+    fs.writeFileSync(path.join(wtReal, "mine.md"), "linked worktree work\n");
+
+    const r = await setup(wtReal, "debug", "--branch=dev", "--worktrees");
+    expect(r.code).toBe(0);
+    expect(fs.existsSync(recordFile(wtReal))).toBe(true);
+    expect(fs.existsSync(path.join(cwd, ".git/bkit/shared-checkout", `${FID}.json`))).toBe(false);
+    expect(record(wtReal).paths).toEqual(
+      expect.arrayContaining([{ path: "mine.md", hash: hashOf(wtReal, "mine.md") }]),
     );
   });
 
@@ -1120,6 +1332,50 @@ describe("bkit worktrees remove", () => {
       });
       expect(remoteHas(origin)).toBe(true);
       expect(r.err).toContain(`remote origin/feat/${FID} not deleted — preserved`);
+    });
+
+    /** dev carries the branch's change in one commit, then edits the same file again. */
+    function landThenEdit(cwd: string, origin: string) {
+      fs.writeFileSync(path.join(cwd, "shared.txt"), "base\n");
+      git(cwd, "add", "shared.txt");
+      git(cwd, "commit", "-qm", "base file");
+      git(cwd, "push", "-q", "origin", "dev");
+      const wt = linked(cwd, FID, true);
+      fs.writeFileSync(path.join(wt, "shared.txt"), "base\nbranch change\n");
+      git(wt, "add", "shared.txt");
+      git(wt, "commit", "-qm", "branch change");
+      git(wt, "push", "-q", "origin", `feat/${FID}`);
+      fs.writeFileSync(path.join(cwd, "shared.txt"), "base\nbranch change\n");
+      git(cwd, "commit", "-qam", "dev carries branch change");
+      fs.writeFileSync(path.join(cwd, "shared.txt"), "base\nbranch change\nlater dev edit\n");
+      git(cwd, "commit", "-qam", "later dev edit");
+      git(cwd, "push", "-q", "origin", "dev");
+      expect(origin).toBeTruthy();
+      return wt;
+    }
+
+    it("removes the worktree and local branch when a later dev commit changed the branch's file", async () => {
+      const cwd = repo();
+      const origin = withOrigin(cwd);
+      const wt = landThenEdit(cwd, origin);
+      const r = await remove(cwd, `--branch=feat/${FID}`);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ removed: true, branchDeleted: true, branchBlockedBy: null });
+      expect(r.json.reason).not.toBe("not-landed");
+      expect(fs.existsSync(wt)).toBe(false);
+      expect(git(cwd, "branch", "--list", `feat/${FID}`)).toBe("");
+    });
+
+    it("deletes the remote branch when a later dev commit changed the branch's file", async () => {
+      const cwd = repo();
+      const origin = withOrigin(cwd);
+      landThenEdit(cwd, origin);
+      expect(remoteHas(origin)).toBe(true);
+      const r = await remove(cwd, `--branch=feat/${FID}`);
+      expect(r.code).toBe(0);
+      expect(r.json.reason).not.toBe("remote-not-landed");
+      expect(r.json).toMatchObject({ removed: true, remoteDeleted: true });
+      expect(remoteHas(origin)).toBe(false);
     });
 
     it("an unmarked worktree holding the branch blocks BOTH deletes and is named", async () => {

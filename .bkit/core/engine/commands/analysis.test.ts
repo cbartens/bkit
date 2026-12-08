@@ -68,6 +68,7 @@ function outcomeRow(
     repo: "cbartens/bkit",
     bkit: { version: "4.1.4" },
     by: { workflow: "ship", step: "ship-close-workflow" },
+    summary: `Workflow ship close ended done at sha-${ts}.`,
     run: { parentSha: `sha-${ts}`, pr: ts % 10000 },
     time: { start: ts - minutes * 60_000, end: ts, totalMinutes: minutes },
     ending: "done",
@@ -93,6 +94,7 @@ function counterRowFor(
     repo: over.repo ?? outcome.repo,
     bkit: outcome.bkit,
     by: { ...outcome.by, workflow: over.workflow ?? outcome.by.workflow },
+    summary: "Workflow ship close recorded counter SHIP_ATTEMPT=1.",
     run: { parentSha: over.parentSha ?? outcome.run.parentSha ?? "" },
     counter: { name: "SHIP_ATTEMPT", value: 1, source },
   };
@@ -111,6 +113,7 @@ function complianceRow(
     repo: "cbartens/bkit",
     bkit: { version },
     by: { workflow: "ship", step: "ship-close-workflow" },
+    summary: `Compliance rule ${rule} recorded verdict ${verdict} for ship.`,
     run: { parentSha: "abc123" },
     rule: { id: rule, verdict },
   };
@@ -783,5 +786,315 @@ describe("runAnalysis — full report (WS4-T3)", () => {
     expect(entry.unjustifiedCount).toBe(1);
     expect(entry.unjustifiedRate).toBe(0.5);
     expect(report.reportLines.join("\n")).toMatch(/Deferral discipline: 1\/2/);
+  });
+
+  it("aggregates post-compaction rules re-read counts and rate and handles zero-compaction runs", () => {
+    const withCompactionsPath = path.join(tmpDir, "with-compactions.jsonl");
+    const row1 = {
+      ...outcomeRow(1_700_000_010_000, 100, 3),
+      compactions: 2,
+      compactionRulesRereads: 1,
+    };
+    const row2 = {
+      ...outcomeRow(1_700_000_020_000, 80, 2),
+      context: {
+        host: "claude-code",
+        byAgent: {},
+        compactions: 1,
+        compactionRulesRereads: 1,
+      },
+    };
+    fs.writeFileSync(
+      withCompactionsPath,
+      [row1, row2].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const report = runAnalysis([withCompactionsPath]);
+    expect(report.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 2/3 (66.7%)",
+    );
+
+    const zeroCompactionsPath = path.join(tmpDir, "zero-compactions.jsonl");
+    const rowZero = {
+      ...outcomeRow(1_700_000_030_000, 50, 1),
+      compactions: 0,
+      compactionRulesRereads: 0,
+    };
+    const rowLegacy = outcomeRow(1_700_000_040_000, 40, 1);
+    fs.writeFileSync(
+      zeroCompactionsPath,
+      [rowZero, rowLegacy].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const zeroReport = runAnalysis([zeroCompactionsPath]);
+    expect(zeroReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 0/0 (n/a)",
+    );
+  });
+
+  it("ignores unmeasured legacy compaction rows and keeps outcome and context compaction pairs coherent", () => {
+    const legacyMixPath = path.join(tmpDir, "legacy-compactions.jsonl");
+    const measuredOutcome = {
+      ...outcomeRow(1_700_000_050_000, 90, 2),
+      compactions: 2,
+      compactionRulesRereads: 2,
+    };
+    const legacyOutcome = {
+      ...outcomeRow(1_700_000_051_000, 60, 1),
+      compactions: 3,
+    };
+    const legacyChat = {
+      schema: 2,
+      ts: 1_700_000_052_000,
+      kind: "chat",
+      key: "claude-code:legacy-chat-1",
+      repo: "cbartens/bkit",
+      bkit: { version: "4.1.4" },
+      by: { workflow: "build", step: "harvest" },
+      summary: "Legacy workflow chat row without compactionRulesRereads.",
+      session: { platform: "claude-code", id: "legacy-chat-1" },
+      time: { start: 1_700_000_051_500, end: 1_700_000_052_000, totalMinutes: 1 },
+      issue: { id: null, all: [], mentioned: [] },
+      run: { parentShas: [] },
+      scan: { files: 1, bytes: 100, settled: true },
+      usage: { total: { compactions: 4 } },
+    };
+    fs.writeFileSync(
+      legacyMixPath,
+      [measuredOutcome, legacyOutcome, legacyChat].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const legacyReport = runAnalysis([legacyMixPath]);
+    expect(legacyReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 2/2 (100.0%)",
+    );
+
+    const mixedScopePath = path.join(tmpDir, "mixed-scope-compactions.jsonl");
+    const mixedOutcome = {
+      ...outcomeRow(1_700_000_060_000, 75, 2),
+      compactions: 1,
+      context: {
+        host: "claude-code" as const,
+        byAgent: {},
+        compactions: 4,
+        compactionRulesRereads: 3,
+      },
+    };
+    fs.writeFileSync(mixedScopePath, JSON.stringify(mixedOutcome) + "\n", "utf-8");
+
+    const mixedReport = runAnalysis([mixedScopePath]);
+    const mixedJoined = mixedReport.reportLines.join("\n");
+    expect(mixedJoined).not.toContain("3/1 (300.0%)");
+    expect(mixedReport.runs.workflow.compactionRereads.rereads).toBeLessThanOrEqual(
+      mixedReport.runs.workflow.compactionRereads.compactions,
+    );
+    expect([
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 0/0 (n/a)",
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 3/4 (75.0%)",
+    ]).toContain(
+      mixedReport.reportLines.find((l) => l.includes("(workflow) Post-compaction rules re-reads:")),
+    );
+
+    const contextOnlyPath = path.join(tmpDir, "context-only-compactions.jsonl");
+    const contextOutcome = {
+      ...outcomeRow(1_700_000_070_000, 70, 2),
+      context: {
+        host: "claude-code" as const,
+        byAgent: {},
+        compactions: 4,
+        compactionRulesRereads: 3,
+      },
+    };
+    fs.writeFileSync(contextOnlyPath, JSON.stringify(contextOutcome) + "\n", "utf-8");
+
+    const contextReport = runAnalysis([contextOnlyPath]);
+    expect(contextReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 3/4 (75.0%)",
+    );
+  });
+
+  it("resolves outcome compaction pairs from one scope and ignores non-integer compaction values", () => {
+    const scopeSplitPath = path.join(tmpDir, "scope-split-compactions.jsonl");
+    const splitOutcome = {
+      ...outcomeRow(1_700_000_080_000, 80, 2),
+      compactions: 0,
+      context: {
+        host: "claude-code",
+        byAgent: {},
+        compactionRulesRereads: 2,
+      },
+    };
+    fs.writeFileSync(scopeSplitPath, JSON.stringify(splitOutcome) + "\n", "utf-8");
+
+    const splitReport = runAnalysis([scopeSplitPath]);
+    expect(splitReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 0/0 (n/a)",
+    );
+
+    const nonIntegerPath = path.join(tmpDir, "non-integer-compactions.jsonl");
+    const fracCompactionsOutcome = {
+      ...outcomeRow(1_700_000_081_000, 60, 1),
+      compactions: 2.5,
+      compactionRulesRereads: 1,
+    };
+    const fracRereadsOutcome = {
+      ...outcomeRow(1_700_000_082_000, 65, 1),
+      compactions: 2,
+      compactionRulesRereads: 1.5,
+    };
+    const malformedNestedContextOutcome = {
+      ...outcomeRow(1_700_000_083_000, 70, 2),
+      compactions: 2,
+      compactionRulesRereads: 1,
+      context: {
+        host: "claude-code",
+        byAgent: {},
+        compactions: 1.5,
+      },
+    };
+    const malformedNestedUsageChat = {
+      schema: 3,
+      ts: 1_700_000_084_000,
+      kind: "chat",
+      key: "claude-code:non-int-chat-1",
+      repo: "cbartens/bkit",
+      bkit: { version: "4.1.4" },
+      by: { workflow: "build", step: "harvest" },
+      summary: "Chat row with non-integer nested compaction values.",
+      session: { platform: "claude-code", id: "non-int-chat-1" },
+      time: { start: 1_700_000_083_500, end: 1_700_000_084_000, totalMinutes: 1 },
+      issue: { id: null, all: [], mentioned: [] },
+      run: { parentShas: [] },
+      scan: { files: 1, bytes: 100, settled: true },
+      usage: {
+        total: {
+          turns: 2,
+          tokens: { input: 10, cacheWrite: 0, cacheRead: 0, output: 5, outputEst: 5, read: 10 },
+          context: { start: 10, peak: 20 },
+          compactions: 4,
+          compactionRulesRereads: 2,
+        },
+        main: {
+          turns: 2,
+          tokens: { input: 10, cacheWrite: 0, cacheRead: 0, output: 5, outputEst: 5, read: 10 },
+          context: { peak: 20 },
+          compactions: 1.5,
+          compactionRulesRereads: 1,
+          mix: {},
+        },
+      },
+      agents: {
+        byAgent: {
+          x: {
+            usage: {
+              turns: 0,
+              tokens: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, outputEst: 0, read: 0 },
+              context: { peak: 0 },
+              compactions: 2.5,
+              compactionRulesRereads: 1,
+            },
+          },
+        },
+      },
+    };
+    fs.writeFileSync(
+      nonIntegerPath,
+      [
+        fracCompactionsOutcome,
+        fracRereadsOutcome,
+        malformedNestedContextOutcome,
+        malformedNestedUsageChat,
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+
+    const nonIntReport = runAnalysis([nonIntegerPath]);
+    expect(nonIntReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 0/0 (n/a)",
+    );
+  });
+
+  it("counts harvested chat rows with empty, object-map, and null usage.byRun", () => {
+    const tokens = { input: 10, cacheWrite: 0, cacheRead: 0, output: 5, outputEst: 5, read: 10 };
+    const zeroTokens = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, outputEst: 0, read: 0 };
+    const makeByRunChat = (
+      id: string,
+      ts: number,
+      compactions: number,
+      compactionRulesRereads: number,
+      byRun: unknown,
+    ) => ({
+      schema: 3,
+      ts,
+      kind: "chat",
+      key: `claude-code:${id}`,
+      repo: "cbartens/bkit",
+      bkit: { version: "6.2.0" },
+      by: { workflow: "build", step: "harvest" },
+      summary: `Harvested chat row ${id}.`,
+      session: { platform: "claude-code", id },
+      time: { start: ts - 500, end: ts, totalMinutes: 1 },
+      issue: { id: null, all: [], mentioned: [] },
+      run: { parentShas: [] },
+      scan: { files: 1, bytes: 100, settled: true },
+      usage: {
+        total: {
+          turns: 2,
+          tokens,
+          context: { start: 10, peak: 20 },
+          compactions,
+          compactionRulesRereads,
+        },
+        main: {
+          turns: 2,
+          tokens,
+          context: { peak: 20 },
+          compactions,
+          compactionRulesRereads,
+          mix: {},
+        },
+        byRun,
+      },
+      agents: { byAgent: {} },
+    });
+
+    const byRunPath = path.join(tmpDir, "harvested-by-run-chats.jsonl");
+    const validRows = [
+      makeByRunChat("by-run-empty", 1_700_000_090_000, 2, 1, {}),
+      makeByRunChat("by-run-map", 1_700_000_091_000, 3, 2, {
+        "run-1": {
+          main: { turns: 1, tokens },
+          agents: { turns: 0, tokens: zeroTokens },
+        },
+      }),
+      makeByRunChat("by-run-null", 1_700_000_092_000, 1, 1, null),
+    ];
+    const invalidRows = [
+      makeByRunChat("by-run-prim", 1_700_000_093_000, 2, 2, "invalid"),
+      makeByRunChat("by-run-bad-sub", 1_700_000_094_000, 2, 2, {
+        "run-1": { main: { turns: 1, tokens, compactionRulesRereads: 1 } },
+      }),
+      makeByRunChat("by-run-bad-arr", 1_700_000_095_000, 2, 2, [{ compactionRulesRereads: 1 }]),
+    ];
+    fs.writeFileSync(
+      byRunPath,
+      [...validRows, ...invalidRows].map((r) => JSON.stringify(r)).join("\n") + "\n",
+      "utf-8",
+    );
+
+    const byRunReport = runAnalysis([byRunPath]);
+    expect(byRunReport.runs.workflow.compactionRereads).toEqual({
+      compactions: 6,
+      rereads: 4,
+      rate: 4 / 6,
+    });
+    expect(byRunReport.reportLines.join("\n")).toContain(
+      "[bkit-analysis] (workflow) Post-compaction rules re-reads: 4/6 (66.7%)",
+    );
   });
 });

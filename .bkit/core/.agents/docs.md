@@ -11,7 +11,8 @@
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - Read only the docs relevant to the current workflow, step or task.
-> - Follow the workflow's reading suggestions first. Then read more docs as the step or task warrants.
+> - Follow the workflow's reading suggestions first. Assess every topic the step names, regardless of its row or phase mark. Read the recommended document or its indexed equivalent when present.
+> - **If** a recommended project document is missing, empty or still the starter (it opens with `> Starter document.`) → work from what the repository shows. Outside `/bkit-*` workflows, also tell the user which document it is.
 > - The phase columns cover workflows only. Audits and utilities pick docs as the step or task warrants.
 > - Give each doc one row, with its phase columns and a one-line scope.
 > - Write pointers only, and do not duplicate text from the indexed docs.
@@ -26,8 +27,8 @@
 <!-- prettier-ignore -->
 | Doc | Design | Plan | Build | Debug | Ship | Scope |
 | --- | --- | --- | --- | --- | --- | --- |
-| `.bkit/workflows.md` | ● | ● | ● | ● | ● | Workflow catalog — when to run and when not to run each command (§ When to Run). |
-| `.bkit/prompts.md` | ● | ● | ● | ● | ● | Subagent catalog — name, scope, effort, model, `maxTurns`. |
+| `.bkit/workflows.md` | ○ | ○ | ○ | ○ | ○ | Workflow catalog — when to run and when not to run each command (§ When to Run). |
+| `.bkit/prompts.md` | ○ | ○ | ○ | ○ | ○ | Subagent catalog — name, scope, effort, model, `maxTurns`. |
 | `.bkit/cli.md` | ○ | ○ | ○ | ○ | ○ | `bkit` CLI — command contract, `{BKIT}` invocation, verb flags, by hand vs workflow-only. |
 | `.bkit/router.md` | — | — | — | — | — | `bkit-{command}` workflow router — picks the workflow and each host's command file. |
 | `.agents/skills.md` | ○ | ○ | ● | ○ | ○ | Permanent skill registry, installation checks and activation boundaries. |
@@ -45,7 +46,7 @@
 | `.bkit/jsonl.md` | ○ | ○ | ○ | ○ | ○ | Row format for the `*.jsonl` ledgers — envelope, per-kind fields, dedup tuples, write idiom. |
 | `.bkit/authoring.md` | ○ | ○ | ○ | ○ | ○ | Authoring rules for agent-read markdown — docs, prompts, workflows; punctuation and capitals. |
 
-> `Project Documents` below `bkit:end` belongs to the project, so `bkit install` never overwrites it and `bkit check` reports no drift for it. Add project-specific docs there. The ten recommended project documents (`docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/data-schema.md`, `docs/testing.md`, `docs/deployments.md`, `docs/observability.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md`) start as copies of `.bkit/templates/docs/`. Copy one into `docs/` and add its row there; an indexed document at another path stands in for its topic when its Scope names the recommended path (`Equivalent to docs/security.md`). Fill them in the order in `.bkit/templates.md` § Project docs — adoption order.
+> `Project Documents` below `bkit:end` belongs to the project, so `bkit install` never overwrites it and `bkit check` reports no drift for it. Add project-specific docs there. `bkit install` and `bkit upgrade` keep one project-owned responsibility map at `docs/areas.md` and register its row in `Project Documents` when present. The ten recommended project documents (`docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/data-schema.md`, `docs/testing.md`, `docs/deployments.md`, `docs/observability.md`, `docs/design.md`, `docs/noise.md`, `docs/setup.md`) start as copies of `.bkit/templates/docs/`. Copy one into `docs/` and add its row there; an indexed document at another path stands in for its topic when its Scope names the recommended path (`Equivalent to docs/security.md`). Fill the project docs and insert their rows in `Project Documents` in the `.bkit/templates.md` § Project docs — adoption order.
 
 <!-- bkit:end -->
 

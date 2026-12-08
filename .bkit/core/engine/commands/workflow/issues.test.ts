@@ -6,8 +6,8 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCommand } from "../lib";
+import { auditEntries } from "./audit-report";
 import {
-  auditEntries,
   cutEarlier,
   headingAnchor,
   isGenerated,
@@ -17,6 +17,7 @@ import {
   transitionLabels,
 } from "./issues";
 import { stampMarker } from "./tracker";
+import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -790,6 +791,57 @@ describe("bkit issues comment", () => {
     expect(r.err).not.toContain("workflow steps only");
   });
 
+  it("audit comment derives Findings from --report", async () => {
+    const AUDIT = ["--kind=audit", "--audit-slug=security"];
+    const cwd = dir();
+    write(cwd, "a.md", "## Overview\n\nAll clear.\n");
+    write(
+      cwd,
+      "report.md",
+      [
+        "# Security Audit",
+        "",
+        "## Findings",
+        "",
+        "| ID | Severity | Title | Location | Evidence | Expected | Key |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| security-1 | HIGH | Token logged | src/a.ts:10 | seen | fix | new |",
+        "| security-2 | LOW | Verbose error | src/b.ts:2 | seen | fix | new |",
+        "| security-3 | LOW | Old cipher | src/c.ts:7 | seen | fix | new |",
+        "",
+      ].join("\n"),
+    );
+    const manual = await comment(
+      cwd,
+      ...AUDIT,
+      "--field=Status=COMPLETE",
+      "--field=Findings=CRITICAL 0 · HIGH 1 · MEDIUM 0 · LOW 2",
+      "--line=Report: docs/audits/202610/security.md",
+      "--body-file=a.md",
+    );
+    const derived = await comment(
+      cwd,
+      ...AUDIT,
+      "--report=report.md",
+      "--field=Status=COMPLETE",
+      "--line=Report: docs/audits/202610/security.md",
+      "--body-file=a.md",
+    );
+    expect(derived.code).toBe(0);
+    expect(derived.body).toContain("Findings: CRITICAL 0 · HIGH 1 · MEDIUM 0 · LOW 2");
+    expect(derived.body).toBe(manual.body);
+
+    // A hand-written count beside the report could disagree with it, so it is refused.
+    const conflicting = await comment(
+      cwd,
+      ...AUDIT,
+      "--report=report.md",
+      "--field=Findings=CRITICAL 9 · HIGH 9 · MEDIUM 9 · LOW 9",
+    );
+    expect(conflicting.code).not.toBe(0);
+    expect(conflicting.json?.comment).toBeUndefined();
+  });
+
   it("exits 3 when a body, section or stderr file is missing", async () => {
     expect(
       (await comment(dir(), "--step-number=1", "--step-title=X", "--body-file=nope.md")).code,
@@ -854,88 +906,69 @@ describe("bkit issues comment --post", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("renders audit comments from validated result and preserves tracker adapters", async () => {
+  it("renders audit comments from the report and preserves tracker adapters", async () => {
     const AUDIT = ["issues", "comment", "--kind=audit", "--audit-slug=security"];
-    const result = {
-      slug: "security",
-      status: "COMPLETE",
-      report: "docs/audits/202610/security.md",
-      findings: [
-        { severity: "HIGH", title: "Token logged", location: "src/a.ts:10" },
-        { severity: "LOW", title: "Verbose error", location: "src/b.ts:2" },
-        { severity: "LOW", title: "Old cipher", location: "src/c.ts:7" },
-      ],
-      notChecked: [],
-    };
+    const report = (severity: string) =>
+      [
+        "# Security Audit",
+        "",
+        "## Findings",
+        "",
+        "| ID | Severity | Title | Location | Evidence | Expected | Key |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        `| security-1 | ${severity} | Token logged | src/a.ts:10 | seen | fix | new |`,
+        "| security-2 | LOW | Verbose error | src/b.ts:2 | seen | fix | new |",
+        "| security-3 | LOW | Old cipher | src/c.ts:7 | seen | fix | new |",
+        "",
+      ].join("\n");
     const cwd = dir({ tracker: { default: "none" } });
     write(cwd, "a.md", "## Overview\n\nAll clear.\n");
-    write(cwd, "r.json", JSON.stringify(result));
+    write(cwd, "r.md", report("HIGH"));
+    const STATUS = ["--field=Status=COMPLETE", "--line=Report: docs/audits/202610/security.md"];
 
-    // The result renders the very comment the hand-written flags render: same counts, same link.
+    // The report renders the very comment the hand-written flags render: same counts.
     const manual = await proven(cwd, [
       ...AUDIT,
-      "--field=Status=COMPLETE",
+      ...STATUS,
       "--field=Findings=CRITICAL 0 · HIGH 1 · MEDIUM 0 · LOW 2",
-      "--line=Report: docs/audits/202610/security.md",
       "--body-file=a.md",
     ]);
-    const derived = await proven(cwd, [...AUDIT, "--result-file=r.json", "--body-file=a.md"]);
+    const derived = await proven(cwd, [...AUDIT, ...STATUS, "--report=r.md", "--body-file=a.md"]);
     expect(derived.code).toBe(0);
     expect(derived.json.comment).toBe(manual.json.comment);
 
-    // A hand-written count beside the result could disagree with it, so it is refused.
+    // A hand-written count beside the report could disagree with it, so it is refused.
     const conflicting = await proven(cwd, [
       ...AUDIT,
-      "--result-file=r.json",
+      "--report=r.md",
       "--field=Findings=CRITICAL 9 · HIGH 9 · MEDIUM 9 · LOW 9",
     ]);
     expect(conflicting.code).not.toBe(0);
     expect(conflicting.json?.comment).toBeUndefined();
 
-    // An invalid result produces no comment at all, with or without --post, and calls no tracker.
+    // A bad report produces no comment at all, with or without --post, and calls no tracker.
     process.env.BKIT_LINEAR_API_KEY = "k";
     const sent = linearCommentServer();
     const badDir = dir({ tracker: { default: "linear" } });
-    write(
-      badDir,
-      "bad.json",
-      JSON.stringify({
-        ...result,
-        findings: [{ severity: "SEVERE", title: "x", location: "a:1" }],
-      }),
-    );
-    const invalid = await proven(badDir, [
-      ...AUDIT,
-      "--result-file=bad.json",
-      "--post",
-      "--fid=eng-4-x",
-    ]);
+    write(badDir, "bad.md", report("SEVERE"));
+    const invalid = await proven(badDir, [...AUDIT, "--report=bad.md", "--post", "--fid=eng-4-x"]);
     expect([undefined, null]).toContain(invalid.json?.comment);
     expect(sent).toEqual([]);
 
     // Tracker none still skips, and Linear still posts the printed body once, deduplicated on a re-run.
     expect(
-      (await proven(cwd, [...AUDIT, "--result-file=r.json", "--post", "--fid=x"])).json.tracker,
+      (await proven(cwd, [...AUDIT, ...STATUS, "--report=r.md", "--post", "--fid=x"])).json.tracker,
     ).toEqual({ skipped: "tracker-none" });
     const linear = dir({ tracker: { default: "linear" } });
-    write(linear, "r.json", JSON.stringify(result));
-    const first = await proven(linear, [
-      ...AUDIT,
-      "--result-file=r.json",
-      "--post",
-      "--fid=eng-4-x",
-    ]);
+    write(linear, "r.md", report("HIGH"));
+    const post = [...AUDIT, ...STATUS, "--report=r.md", "--post", "--fid=eng-4-x"];
+    const first = await proven(linear, post);
     expect(first.json.tracker).toMatchObject({ done: true, action: "comment" });
     expect(sent).toEqual([first.json.comment]);
     expect(first.json.comment).toContain(
       "Audit Summary: security - Status: COMPLETE - Findings: CRITICAL 0 · HIGH 1 · MEDIUM 0 · LOW 2",
     );
-    const again = await proven(linear, [
-      ...AUDIT,
-      "--result-file=r.json",
-      "--post",
-      "--fid=eng-4-x",
-    ]);
+    const again = await proven(linear, post);
     expect(again.json.tracker).toMatchObject({ done: true, deduped: true });
     expect(sent).toHaveLength(1);
   });
@@ -1171,7 +1204,14 @@ describe("bkit issues comment summary", () => {
 function linearIssues(
   issues: Record<
     string,
-    { title: string; state: string; description: string; comments: object[]; labels?: string[] }
+    {
+      title: string;
+      state: string;
+      description: string;
+      comments: object[];
+      labels?: string[];
+      url?: string | null;
+    }
   >,
 ) {
   const calls: string[] = [];
@@ -1186,7 +1226,7 @@ function linearIssues(
             ? {
                 identifier: q.variables.id,
                 title: i.title,
-                url: `https://linear.app/x/issue/${q.variables.id}`,
+                url: i.url === undefined ? `https://linear.app/x/issue/${q.variables.id}` : i.url,
                 description: i.description,
                 state: { name: i.state },
                 labels: { nodes: (i.labels ?? []).map((name) => ({ name })) },
@@ -1431,6 +1471,42 @@ describe("bkit issues related", () => {
     else process.env.BKIT_LINEAR_API_KEY = saved;
   });
 
+  it("writes ordinary related issue content inside the shared untrusted fence", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const calls = linearIssues({
+      "ENG-9": {
+        title: "CSV export progress",
+        state: "Todo",
+        description: "Export the selected rows as a CSV file.",
+        comments: [{ body: "Include the column headings.", createdAt: "2026-10-02T00:00:00Z" }],
+      },
+    });
+    write(cwd, "hits.json", '["ENG-9"]');
+    const result = await run(cwd, [
+      "issues",
+      "related",
+      "--hits-file=hits.json",
+      "--out=related.md",
+    ]);
+    expect(result.code).toBe(0);
+    expect(calls).toEqual(["ENG-9"]);
+    const text = fs.readFileSync(path.join(cwd, "related.md"), "utf-8");
+    const lines = text.trimEnd().split("\n");
+    expect(lines.slice(0, FENCE_INSTRUCTION_LINES.length)).toEqual([...FENCE_INSTRUCTION_LINES]);
+    expect(lines.filter((line) => line === FENCE_OPEN)).toHaveLength(1);
+    expect(lines.filter((line) => line === FENCE_CLOSE)).toHaveLength(1);
+    expect(lines.at(-1)).toBe(FENCE_CLOSE);
+    const payload = text.slice(
+      text.indexOf(FENCE_OPEN) + FENCE_OPEN.length,
+      text.lastIndexOf(FENCE_CLOSE),
+    );
+    expect(payload).toContain("## ENG-9 — CSV export progress (Todo)");
+    expect(payload).toContain("Export the selected rows as a CSV file.");
+    expect(payload).toContain("Include the column headings.");
+    expect(result.json.bytes).toBe(Buffer.byteLength(text));
+  });
+
   it("fetches each hit in rank order, up to --top, and writes the related-issues layout", async () => {
     process.env.BKIT_LINEAR_API_KEY = "k";
     const cwd = dir({ tracker: { default: "linear" } });
@@ -1466,16 +1542,116 @@ describe("bkit issues related", () => {
     const text = fs.readFileSync(path.join(cwd, "related-issues.md"), "utf-8");
     expect(r.json.bytes).toBe(Buffer.byteLength(text));
     expect(text).toBe(
-      "## ENG-9 — Nine (Done)\n\nnine body\n\nhuman\n\n## ENG-2 — Two (Todo)\n\ntwo body\n",
+      [
+        ...FENCE_INSTRUCTION_LINES,
+        FENCE_OPEN,
+        "## ENG-9 — Nine (Done)\n\nhttps://linear.app/x/issue/ENG-9\n\nnine body\n\nhuman\n\n" +
+          "## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body",
+        FENCE_CLOSE,
+        "",
+      ].join("\n"),
     );
   });
 
-  it("GitHub headings carry #N; no hits writes None.", async () => {
+  it("writes each hit's URL on its own line under the heading, and no URL line when it has none", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    linearIssues({
+      "ENG-5": { title: "Five", state: "Todo", description: "five body", comments: [] },
+      "ENG-6": { title: "Six", state: "Todo", description: "", comments: [], url: null },
+    });
+    write(cwd, "hits.json", '["ENG-5", "ENG-6"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain(
+      "## ENG-5 — Five (Todo)\n\nhttps://linear.app/x/issue/ENG-5\n\nfive body\n\n## ENG-6 — Six (Todo)\n",
+    );
+    expect(text).not.toContain("## ENG-6 — Six (Todo)\n\n\n");
+  });
+
+  it("no hits is written as an inconclusive search, never as no related issues", async () => {
     const cwd = dir({ tracker: { default: "linear" } });
     write(cwd, "hits.json", "[]");
     const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
     expect(r.json.hits).toBe(0);
-    expect(fs.readFileSync(path.join(cwd, "r.md"), "utf-8")).toBe("None.\n");
+    const written = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(written).toBe(
+      "Search inconclusive. The tracker search returned no hits, which does not prove that no related issue exists.\n",
+    );
+    expect(written).not.toContain("None.");
+  });
+
+  it("skips and names unreadable or malformed hits while writing readable hits inside the fence", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "lin_secret_token_9999";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const issueResponse = (id: string, title: string, description: string) =>
+      new Response(
+        JSON.stringify({
+          data: {
+            issue: {
+              identifier: id,
+              title,
+              url: `https://linear.app/x/issue/${id}`,
+              description,
+              state: { name: "Todo" },
+              labels: { nodes: [] },
+              comments: { nodes: [] },
+            },
+          },
+        }),
+      );
+    const responses: Record<string, () => Response> = {
+      "ENG-9": () => issueResponse("ENG-9", "Nine", "nine body"),
+      "ENG-MISSING": () => new Response(JSON.stringify({ data: { issue: null } })),
+      "ENG-MALFORMED": () => new Response("not-json lin_secret_token_9999", { status: 200 }),
+      "ENG-500": () => new Response("server error lin_secret_token_9999", { status: 500 }),
+      "ENG-2": () => issueResponse("ENG-2", "Two", "two body"),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { id: string } };
+        return responses[q.variables.id]!();
+      }),
+    );
+    write(cwd, "hits.json", '["ENG-9", "ENG-MISSING", "ENG-MALFORMED", "ENG-500", "ENG-2"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=related.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "related.md"), "utf-8");
+    expect(r.json).toEqual({ path: "related.md", bytes: Buffer.byteLength(text), hits: 5 });
+    expect(text).not.toContain("lin_secret_token_9999");
+    expect(r.err).not.toContain("lin_secret_token_9999");
+    expect(text).toBe(
+      [
+        ...FENCE_INSTRUCTION_LINES,
+        FENCE_OPEN,
+        "## ENG-9 — Nine (Todo)\n\nhttps://linear.app/x/issue/ENG-9\n\nnine body\n\n" +
+          "## ENG-MISSING\n\nSkipped: could not read this issue (not-found).\n\n" +
+          "## ENG-MALFORMED\n\nSkipped: could not read this issue (http-200).\n\n" +
+          "## ENG-500\n\nSkipped: could not read this issue (http-500).\n\n" +
+          "## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body",
+        FENCE_CLOSE,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("skips a single unreadable hit with a per-hit error instead of exiting 80", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ errors: [{ message: "Malformed comment node" }] })),
+      ),
+    );
+    write(cwd, "hits.json", '["ENG-BAD"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain("## ENG-BAD\n\nSkipped: could not read this issue (http-400).");
   });
 
   it("a hit that cannot be fetched exits 80 and writes nothing", async () => {
@@ -1486,6 +1662,69 @@ describe("bkit issues related", () => {
     expect(r.code).toBe(80);
     expect(r.json).toEqual({ reason: "auth" });
     expect(fs.existsSync(path.join(cwd, "r.md"))).toBe(false);
+  });
+
+  it("exits 80 and writes nothing when tracker transport or scope fails for every hit", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    write(cwd, "hits.json", '["ENG-9", "ENG-2"]');
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+      }),
+    );
+    const net = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=net.md"]);
+    expect(net.code).toBe(80);
+    expect(net.json).toEqual({ reason: "network" });
+    expect(fs.existsSync(path.join(cwd, "net.md"))).toBe(false);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("forbidden", { status: 403 })),
+    );
+    const scope = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=scope.md"]);
+    expect(scope.code).toBe(80);
+    expect(scope.json).toEqual({ reason: "scope" });
+    expect(fs.existsSync(path.join(cwd, "scope.md"))).toBe(false);
+  });
+
+  it("skips a single 403 hit when another related hit is readable", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const cwd = dir({ tracker: { default: "linear" } });
+    const responses: Record<string, () => Response> = {
+      "ENG-PRIVATE": () => new Response("forbidden", { status: 403 }),
+      "ENG-2": () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              issue: {
+                identifier: "ENG-2",
+                title: "Two",
+                url: "https://linear.app/x/issue/ENG-2",
+                description: "two body",
+                state: { name: "Todo" },
+                labels: { nodes: [] },
+                comments: { nodes: [] },
+              },
+            },
+          }),
+        ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { id: string } };
+        return responses[q.variables.id]!();
+      }),
+    );
+    write(cwd, "hits.json", '["ENG-PRIVATE", "ENG-2"]');
+    const r = await run(cwd, ["issues", "related", "--hits-file=hits.json", "--out=r.md"]);
+    expect(r.code).toBe(0);
+    const text = fs.readFileSync(path.join(cwd, "r.md"), "utf-8");
+    expect(text).toContain("## ENG-PRIVATE\n\nSkipped: could not read this issue (scope).");
+    expect(text).toContain("## ENG-2 — Two (Todo)\n\nhttps://linear.app/x/issue/ENG-2\n\ntwo body");
   });
 
   it("a hits file that is not a list of ids exits 3", async () => {
@@ -1655,8 +1894,6 @@ describe("bkit issues audit ledger keys", () => {
   it("derives audit ledger keys under the audit-slug prefix", () => {
     const entries = auditEntries({
       slug: "security",
-      status: "COMPLETE",
-      report: null,
       findings: [
         { severity: "HIGH", title: "Missing CSRF token", location: "src/a.ts:10" },
         { severity: "LOW", title: "Verbose error", location: "src/b.ts:2" },
@@ -1668,7 +1905,6 @@ describe("bkit issues audit ledger keys", () => {
           priorKey: "audit-security-old",
         },
       ],
-      notChecked: [],
     });
     const byLocation = (loc: string) => entries.find((e) => e.location === loc)!;
     // New keys follow the prompt's `audit-<slug>-<content-slug>` shape; a judged prior key stays.

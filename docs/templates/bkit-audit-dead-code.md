@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -165,7 +165,7 @@ Dead code is a control that looks live and is not. Examples: a limiter on an env
   - For each surviving unused-export candidate, find the symbol, then find its references. Any hit ends the candidate.
   - **If** the result is empty → fall through to text search, and re-run the empty language-server query once more before recording it.
   - Record both measurements.
-  - Pace the reference queries: back-to-back calls collapse to zero, and a partial answer looks exactly like a dead symbol. An empty result is inconclusive, not proof of absence.
+  - Pace the reference queries: back-to-back calls collapse to zero, and a partial answer looks exactly like a dead symbol.
   - Text search over-reports (comments, same-named symbols in other modules), and the language server under-reports, so agreement between them is the signal.
   - Run the search in addition to the language server, never instead of it:
     - An unused export needs zero matches repo-wide other than its own definition: search, subtract the defining file, and ignore prose comments.
@@ -205,9 +205,9 @@ Dead code is a control that looks live and is not. Examples: a limiter on an env
 Within a severity, list dead controls first.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

@@ -2,13 +2,14 @@
 // the provider-templated `opencode.json`.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, } from "../write.js";
+import { writeTier2, deepMergeJson, ensureDir, isJsonObject, mergeTrackerEntry, RETIRED_OPENCODE_BASH_ENTRIES, RETIRED_OPENCODE_PERMISSION_ENTRIES, } from "../write.js";
+import { buildOpencodeShellPermissions } from "../shell-permissions.js";
 import { stampManagedVersion } from "../version-file.js";
 import { applyOpencodeAgent, applyOpencodeCommand } from "../../render/hosts.js";
 import { getBkitDocsRoot, getCoreRoot, getSharedRoot, getWorkflowsRoot, getPromptsRoot, } from "../../shared/package-roots.js";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
-import { resolveNetworkAllowlist, extractMcpServers, networkAllowlistBases } from "../cloud-env.js";
+import { extractMcpServers } from "../cloud-env.js";
 import { OPENCODE_PROVIDER_DEFAULTS } from "../../shared/egress.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
 import { readBkitConfig } from "../../shared/settings.js";
@@ -188,9 +189,7 @@ const OPENCODE_PROVIDER_BASE_URL_SENTINEL = "@@OPENCODE_PROVIDER_BASE_URL@@";
  * Resolves the @@OPENCODE_TRACKER_MCP@@ sentinel into the correct mcpServers entry
  * and fills in provider-specific fields.
  *
- * Also injects derived **allow** rules for {@link resolveNetworkAllowlist} so
- * context-fetch / provider hosts do not prompt on the fetch tool: `*{domain}*` into the
- * `permission.webfetch` URL map (after its `"*": "ask"`); shell fetches keep asking. Adds `<server>_*` allows for the consumer's `mcp-servers` block.
+ * Adds `<server>_*` allows for the consumer's `mcp-servers` block.
  */
 export function renderOpencodeJson(templatePath, tracker, provider, cwd = process.cwd()) {
     const raw = fs.readFileSync(templatePath, "utf-8");
@@ -229,60 +228,64 @@ export function renderOpencodeJson(templatePath, tracker, provider, cwd = proces
     rendered = rendered.replace(OPENCODE_PROVIDER_KEY_SENTINEL, provider);
     rendered = rendered.replace(OPENCODE_PROVIDER_ENV_VAR_SENTINEL, providerDefaults.envVar);
     rendered = rendered.replace(OPENCODE_PROVIDER_BASE_URL_SENTINEL, providerDefaults.baseURL);
-    // Parse + re-serialize to normalise JSON (removes empty mcp entry if tracker=none)
-    try {
-        const renderedDoc = parseJson(rendered);
-        if (!renderedDoc.ok)
-            return rendered;
-        const parsed = renderedDoc.value;
-        // Clean up empty mcp object when tracker=none
-        const mcp = parsed.mcp;
-        if (mcp && Object.keys(mcp).length === 0) {
-            delete parsed.mcp;
-        }
-        // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
-        // so there is no npm driver and no baseURL — emit a minimal block keyed by the
-        // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
-        if (providerDefaults.builtin) {
-            const pid = providerDefaults.providerId ?? provider;
-            const options = { apiKey: providerDefaults.apiPlaceholder };
-            parsed.provider = { [pid]: { options } };
-            injectOpencodeDerivedAllows(parsed, cwd);
-            return JSON.stringify(parsed, null, 2) + "\n";
-        }
-        // For npm-based custom providers (e.g. openrouter), replace the api-openai provider
-        // block with the npm-driver format: { npm, name, options: { baseURL, apiKey } }
-        if (providerDefaults.npmPackage) {
-            // Every custom provider carries an apiKey as {env:VAR}. opencode rejects an unknown
-            // "api" field, so the block is rebuilt to the npm-driver shape only.
-            const options = {
-                baseURL: providerDefaults.baseURL,
-                apiKey: providerDefaults.apiPlaceholder,
-            };
-            parsed.provider = {
-                [provider]: {
-                    npm: providerDefaults.npmPackage,
-                    name: providerDefaults.displayName ?? provider,
-                    options,
-                },
-            };
-        }
+    // Parse + re-serialize to normalise JSON (removes empty mcp entry if tracker=none).
+    // Fail closed when parsing fails or `buildOpencodeShellPermissions` throws so an allow-all
+    // template never reaches `.opencode/opencode.json`.
+    const renderedDoc = parseJson(rendered);
+    if (!renderedDoc.ok ||
+        typeof renderedDoc.value !== "object" ||
+        renderedDoc.value === null ||
+        Array.isArray(renderedDoc.value)) {
+        throw new Error(`renderOpencodeJson: invalid JSON after rendering ${templatePath}`);
+    }
+    const parsed = renderedDoc.value;
+    // Clean up empty mcp object when tracker=none
+    const mcp = parsed.mcp;
+    if (mcp && Object.keys(mcp).length === 0) {
+        delete parsed.mcp;
+    }
+    const perm = parsed.permission;
+    if (perm && typeof perm === "object") {
+        const baseBash = perm.bash && typeof perm.bash === "object" && !Array.isArray(perm.bash)
+            ? perm.bash
+            : undefined;
+        perm.bash = buildOpencodeShellPermissions(baseBash);
+    }
+    // Built-in opencode gateways (Zen/Go): opencode resolves the provider from models.dev,
+    // so there is no npm driver and no baseURL — emit a minimal block keyed by the
+    // opencode-side provider id carrying only the apiKey ({env:BKIT_OPENCODE_API_KEY}).
+    if (providerDefaults.builtin) {
+        const pid = providerDefaults.providerId ?? provider;
+        const options = { apiKey: providerDefaults.apiPlaceholder };
+        parsed.provider = { [pid]: { options } };
         injectOpencodeDerivedAllows(parsed, cwd);
         return JSON.stringify(parsed, null, 2) + "\n";
     }
-    catch {
-        return rendered;
+    // For npm-based custom providers (e.g. openrouter), replace the api-openai provider
+    // block with the npm-driver format: { npm, name, options: { baseURL, apiKey } }
+    if (providerDefaults.npmPackage) {
+        // Every custom provider carries an apiKey as {env:VAR}. opencode rejects an unknown
+        // "api" field, so the block is rebuilt to the npm-driver shape only.
+        const options = {
+            baseURL: providerDefaults.baseURL,
+            apiKey: providerDefaults.apiPlaceholder,
+        };
+        parsed.provider = {
+            [provider]: {
+                npm: providerDefaults.npmPackage,
+                name: providerDefaults.displayName ?? provider,
+                options,
+            },
+        };
     }
+    injectOpencodeDerivedAllows(parsed, cwd);
+    return JSON.stringify(parsed, null, 2) + "\n";
 }
 /**
- * Append derived allows for the consumer's resolved network allowlist (OpenCode
- * last-match-wins), and one `<server>_*` allow per declared MCP server — opencode names
- * MCP tools `<server>_<tool>` and matches permission keys as globs against the tool name.
- *
- * Only the fetch tool gets derived allows: `permission.webfetch` is a URL-keyed map
- * (`{ "*": "ask" }` from the template); opencode matches the resource against the URL, so
- * `*{base}*` allows it (accepted risk, decision 551). Shell `curl` / `wget` keep the
- * template's ask, because a glob over the command string also matches a host in a query.
+ * Append one `<server>_*` allow per declared MCP server — opencode names MCP tools
+ * `<server>_<tool>` and matches permission keys as globs against the tool name. The fetch
+ * tool and shell `curl` / `wget` get no derived allow: the template allows the fetch tool
+ * outright and the guard hook judges the URL host.
  */
 function injectOpencodeDerivedAllows(parsed, cwd) {
     const permission = parsed.permission;
@@ -290,14 +293,6 @@ function injectOpencodeDerivedAllows(parsed, cwd) {
         return;
     for (const server of extractMcpServers(cwd)) {
         permission[`${server}_*`] = "allow";
-    }
-    const bases = networkAllowlistBases(resolveNetworkAllowlist(cwd));
-    // Fetch tool — opencode matches the webfetch resource against the requested URL.
-    if (typeof permission.webfetch === "object" && permission.webfetch !== null) {
-        const webfetch = permission.webfetch;
-        for (const base of bases) {
-            webfetch[`*${base}*`] = "allow";
-        }
     }
 }
 /**
@@ -330,7 +325,25 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
     if (existing === null) {
         throw new Error(`[bkit] ${relDst} is malformed JSON — fix manually before running bkit install`);
     }
-    const merged = deepMergeJson(existing, template);
+    const prunedExisting = pruneRetiredOpencodeBashEntries(existing, template);
+    const merged = deepMergeJson(prunedExisting, template);
+    // A permission the template ships as a plain string (`"webfetch": "allow"`) must not replace
+    // a per-pattern map holding a choice of the consumer's: the merge above lets the plain value
+    // win. A map whose rows are all `"allow"` adds nothing over the shipped string (bkit v6.1 and
+    // v6.2 wrote one `*<host>*` allow row per allowlisted host), so the shipped string replaces it.
+    // Retired bkit rows were pruned first, so an emptied map takes the shipped value too.
+    const tmplPerm = template.permission;
+    const heldPerm = prunedExisting.permission;
+    if (isJsonObject(tmplPerm) && isJsonObject(heldPerm) && isJsonObject(merged.permission)) {
+        for (const [k, v] of Object.entries(tmplPerm)) {
+            const held = heldPerm[k];
+            if (typeof v === "string" &&
+                isJsonObject(held) &&
+                Object.values(held).some((x) => x !== "allow")) {
+                merged.permission[k] = held;
+            }
+        }
+    }
     // The tracker `mcp` entry keeps the consumer's extra toolsets (`mergeTrackerEntry`), which
     // the plain merge above would overwrite with the template's list.
     const tmplMcp = template.mcp;
@@ -375,6 +388,39 @@ export function reconcileOpencodeJson(renderedTemplate, relDst, dryRun, ws) {
         fs.writeFileSync(relDst, mergedStr, "utf-8");
     }
     ws.writes.push({ path: relDst, action: "update" });
+}
+/** Drop the retired `retired[key] === value` entries of one `permission` map the template no longer ships. */
+function pruneRetiredPermissionMap(held, shipped, retired) {
+    let changed = false;
+    const next = {};
+    for (const [k, v] of Object.entries(held)) {
+        if (!(k in shipped) && retired[k] === v) {
+            changed = true;
+            continue;
+        }
+        next[k] = v;
+    }
+    return changed ? next : undefined;
+}
+function pruneRetiredOpencodeBashEntries(existing, template) {
+    if (!isJsonObject(existing.permission))
+        return existing;
+    const tmplPermission = isJsonObject(template.permission) ? template.permission : {};
+    const retiredByMap = {
+        bash: RETIRED_OPENCODE_BASH_ENTRIES,
+        ...RETIRED_OPENCODE_PERMISSION_ENTRIES,
+    };
+    let permission = existing.permission;
+    for (const [name, retired] of Object.entries(retiredByMap)) {
+        const held = permission[name];
+        if (!isJsonObject(held))
+            continue;
+        const shipped = isJsonObject(tmplPermission[name]) ? tmplPermission[name] : {};
+        const next = pruneRetiredPermissionMap(held, shipped, retired);
+        if (next)
+            permission = { ...permission, [name]: next };
+    }
+    return permission === existing.permission ? existing : { ...existing, permission };
 }
 /**
  * Remove exactly one bkit-seeded provider block from the consumer's opencode.json.

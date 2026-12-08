@@ -16,35 +16,36 @@
 // the NAMED test failing, or its file failing to load; `green` reads the group's red row and
 // needs the named test to run and pass.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../../install/manifest.js";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
-import { appendLine, statusTimestamp, validateCiSelection, testRunProblem, } from "../../ledgers/status.js";
-import { CommandError, EXIT, git, runGit, wholeNumber } from "../lib.js";
+import { appendLine, createExclusive, statusTimestamp, validateCiSelection, testRunProblem, } from "../../ledgers/status.js";
+import { CommandError, EXIT, git, outboxRel, outboxRoot, runGit, wholeNumber, } from "../lib.js";
 import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
-import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
+import { CONFIG_DEFAULTS, readBkitConfig, taskCaps } from "../../shared/settings.js";
 import { FILE_FLAG, GROUP_FLAG, WORKFLOW_FLAG, positiveInt, readStatusRows, readRuns, statusFile, str, } from "./status.js";
-import { NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, parsePlanBlocks, reuseInventory, supersessionInventory, } from "./plan-blocks.js";
-import { writeStepRow } from "./steps.js";
+import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
+import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
-import { REPORT_ENV, reportFailures, runGateUnderLock, runTestFile, runToLog, } from "./junit.js";
-import { appendRecord, clampFile } from "./context.js";
+import { FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolvePreservingLeaf, runGateUnderLock, runTestFile, runToLog, } from "./junit.js";
+import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runWithReceipt } from "../ci/push-gate.js";
 import { testsBaseVerb } from "./tests-base.js";
 import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, testsChangedVerb, } from "./tests-changed.js";
 import { ORIGIN_DEV, featureBase } from "./feature-base.js";
-import { testsJumpVerb } from "./tests-jump.js";
+import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
 import { readPlanRows } from "./ledgers.js";
+import { acquirePublicationLock, releasePublicationLock } from "./locks.js";
 /** Exit code: no candidate gate is declared in package.json. */
 export const EXIT_NO_GATE = 3;
-/** Exit code: the gate could not run (exit 126 / 127, or the package runner is missing). */
+/** Exit code: the gate could not run (exit 126 / 127, or the package runner is missing), or the tests lock refused the run or its hold limit was hit. */
 export const EXIT_COULD_NOT_RUN = 4;
 /** Exit code: --artifact could not be written, trimmed or recorded. */
 export const EXIT_ARTIFACT_STEP = 5;
@@ -133,53 +134,248 @@ function newestPass(top, file, workflow, steps, log) {
 }
 /** The scope string the status rows record: the package runner plus the script name. */
 export const gateScope = (gate) => scriptCommand(gate).join(" ");
-/** `{log}.reports`, emptied: a previous attempt's reports never count toward this one. */
-function freshReportDir(log) {
-    const dir = `${log}.reports`;
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-}
 const tailLines = (file, n) => fs
     .readFileSync(file, "utf-8")
     .replace(/\r?\n$/, "")
     .split(/\r?\n/)
     .slice(-n);
-/** The most failing-test names one `test-run` row keeps. */
-export const FAILED_TESTS_CAP = 100;
-/** A failing JUnit case as a `failedTests` name: `{file ?? classname} > {name}`, or the name alone. */
-export const caseLabel = (c) => {
-    const where = c.file ?? c.classname;
-    return where === null || where === "" ? c.name : `${where} > ${c.name}`;
-};
-/**
- * The `failedTests` row fields for `names`: unique, sorted, at most `FAILED_TESTS_CAP`, with
- * `failedTestsTruncated` when cut; none when `names` is empty.
- */
-export function failedTestsField(names) {
-    const unique = [...new Set(names.filter((n) => n !== ""))].sort();
-    if (unique.length === 0)
-        return {};
-    return unique.length > FAILED_TESTS_CAP
-        ? { failedTests: unique.slice(0, FAILED_TESTS_CAP), failedTestsTruncated: true }
-        : { failedTests: unique };
+export { FAILED_TESTS_CAP, caseLabel, failedTestsField } from "./junit.js";
+function existedInSnapshot(top, tested, fullPath) {
+    const repoRel = checkoutRelPath(top, fullPath);
+    if (repoRel === null)
+        return false;
+    if (tested !== null) {
+        return git(top, ["--literal-pathspecs", "ls-tree", "-z", tested, "--", repoRel]) !== "";
+    }
+    try {
+        return fs.lstatSync(fullPath) !== undefined;
+    }
+    catch {
+        return false;
+    }
+}
+function nextStepRunInfo(file, workflow, step) {
+    const rows = readStatusRows(file);
+    let start = -1;
+    rows.forEach((x, i) => {
+        if (x.type === "workflow-started" && x.workflow === workflow)
+            start = i;
+    });
+    const run = rows
+        .slice(start + 1)
+        .filter((x) => x.type === TEST_RUN_ROW && x.workflow === workflow && x.step === step).length +
+        1;
+    const startedRow = start >= 0 ? rows[start] : undefined;
+    const workflowStartedAt = typeof startedRow?.at === "string" ? String(startedRow.at) : null;
+    return { run, workflowStartedAt };
+}
+function isPidDead(pid) {
+    try {
+        process.kill(pid, 0);
+        return false;
+    }
+    catch (e) {
+        return e.code === "ESRCH";
+    }
+}
+const MAX_LOCK_TEXT_BYTES = 256;
+function readLockText(lockPath) {
+    const st = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+    if (!st?.isFile())
+        return null;
+    if (st.size > MAX_LOCK_TEXT_BYTES)
+        return "";
+    try {
+        return fs.readFileSync(lockPath, "utf8");
+    }
+    catch (e) {
+        const code = e.code;
+        if (code === "ENOENT" || code === "EISDIR")
+            return null;
+        throw e;
+    }
+}
+function formatLockHolder(raw) {
+    if (!raw)
+        return "unknown";
+    const [pidToken] = raw.trim().split(/\s+/);
+    return pidToken !== undefined && /^[0-9]+$/.test(pidToken) ? `pid ${pidToken}` : "unknown";
+}
+function withExclusiveFileLock(lockPath, targetLabel, fn) {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    const token = randomBytes(16).toString("hex");
+    const ownBody = `${process.pid} ${token}\n`;
+    const deadline = Date.now() + 5000;
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    while (!createExclusive(lockPath, ownBody)) {
+        let disappeared = false;
+        const lockStat = fs.lstatSync(lockPath, { throwIfNoEntry: false });
+        if (lockStat === undefined) {
+            disappeared = true;
+        }
+        else if (!lockStat.isFile()) {
+            throw new CommandError(EXIT_COULD_NOT_RUN, `refusing symlink or non-regular lock file at ${lockPath}`);
+        }
+        else {
+            const raw = readLockText(lockPath);
+            if (raw === null) {
+                disappeared = true;
+            }
+            else {
+                const [pidToken] = raw.trim().split(/\s+/);
+                const ownerPid = pidToken !== undefined && /^[0-9]+$/.test(pidToken)
+                    ? Number.parseInt(pidToken, 10)
+                    : Number.NaN;
+                if (Number.isInteger(ownerPid) && ownerPid > 0 && isPidDead(ownerPid)) {
+                    if (readLockText(lockPath) === raw) {
+                        fs.rmSync(lockPath, { force: true });
+                        disappeared = true;
+                    }
+                }
+            }
+        }
+        if (Date.now() >= deadline) {
+            if (disappeared && createExclusive(lockPath, ownBody))
+                break;
+            const holder = formatLockHolder(readLockText(lockPath));
+            throw new CommandError(EXIT_COULD_NOT_RUN, `status target ${targetLabel} is locked by another writer (${holder}); if that process is gone, remove ${lockPath}`);
+        }
+        if (!disappeared)
+            Atomics.wait(wait, 0, 0, 10);
+    }
+    try {
+        return fn();
+    }
+    finally {
+        if (readLockText(lockPath) === ownBody) {
+            fs.rmSync(lockPath, { force: true });
+        }
+    }
+}
+function withStatusAppendLock(top, statusFile, fn, displayArg = statusFile) {
+    assertStatusTargetSafe(top, statusFile, displayArg);
+    return withExclusiveFileLock(`${statusFile}.bkit-lock`, statusFile, () => {
+        assertStatusTargetSafe(top, statusFile, displayArg);
+        return fn();
+    });
+}
+function assertPublishTargetSafe(top, targetPath, kind) {
+    const problem = publishTargetProblem(top, targetPath, kind);
+    if (problem !== null)
+        throw new Error(problem);
+}
+function assertStatusTargetSafe(top, statusFile, displayArg = statusFile) {
+    const problem = publishTargetProblem(top, statusFile, "file");
+    if (problem !== null) {
+        throw new CommandError(EXIT.USAGE, `--file ${displayArg}: ${problem}`);
+    }
+    if (!fs.lstatSync(statusFile, { throwIfNoEntry: false })?.isFile()) {
+        throw new CommandError(EXIT.USAGE, `--file ${displayArg} does not exist (a test-run row never starts a log)`);
+    }
+}
+function publishSafeFile(top, destPath, content) {
+    const abs = path.resolve(destPath);
+    assertPublishTargetSafe(top, abs, "file");
+    const dir = path.dirname(abs);
+    fs.mkdirSync(dir, { recursive: true });
+    assertPublishTargetSafe(top, abs, "file");
+    const stage = path.join(dir, `.${path.basename(abs)}.bkit-stage-${process.pid}-${randomBytes(6).toString("hex")}`);
+    try {
+        if ("srcFile" in content) {
+            fs.copyFileSync(content.srcFile, stage, fs.constants.COPYFILE_EXCL);
+        }
+        else {
+            fs.writeFileSync(stage, content.bytes, { flag: "wx" });
+        }
+        assertPublishTargetSafe(top, abs, "file");
+        fs.renameSync(stage, abs);
+    }
+    finally {
+        fs.rmSync(stage, { force: true });
+    }
+}
+function compatPublishLockPath(top, log) {
+    const key = createHash("sha256").update(resolvePreservingLeaf(log)).digest("hex");
+    const outbox = outboxRoot(top);
+    const outboxStat = outbox !== null ? fs.lstatSync(outbox, { throwIfNoEntry: false }) : undefined;
+    const usableOutbox = outbox !== null && (outboxStat === undefined || outboxStat.isDirectory()) ? outbox : null;
+    const compatDir = usableOutbox !== null ? path.join(usableOutbox, "compat-locks") : null;
+    const compatDirStat = compatDir !== null ? fs.lstatSync(compatDir, { throwIfNoEntry: false }) : undefined;
+    return compatDir !== null && (compatDirStat === undefined || compatDirStat.isDirectory())
+        ? path.join(compatDir, `${key}.bkit-lock`)
+        : path.join(os.tmpdir(), `bkit-compat-${key}.bkit-lock`);
+}
+function publishCompatViews(top, log, execLog, execReports, inventoried) {
+    const absLog = path.resolve(log);
+    const compatReports = `${absLog}.reports`;
+    assertPublishTargetSafe(top, absLog, "file");
+    assertPublishTargetSafe(top, compatReports, "dir");
+    withExclusiveFileLock(compatPublishLockPath(top, absLog), absLog, () => {
+        assertPublishTargetSafe(top, absLog, "file");
+        assertPublishTargetSafe(top, compatReports, "dir");
+        const parentDir = path.dirname(absLog);
+        fs.mkdirSync(parentDir, { recursive: true });
+        const suffix = `${process.pid}-${randomBytes(6).toString("hex")}`;
+        const stagedReports = path.join(parentDir, `.${path.basename(compatReports)}.bkit-stage-${suffix}`);
+        let oldReports = null;
+        try {
+            fs.mkdirSync(stagedReports, { mode: 0o755 });
+            for (const rep of inventoried) {
+                const dest = path.join(stagedReports, ...rep.rel.split("/"));
+                fs.mkdirSync(path.dirname(dest), { recursive: true });
+                fs.copyFileSync(path.join(execReports, ...rep.rel.split("/")), dest, fs.constants.COPYFILE_EXCL);
+            }
+            publishSafeFile(top, absLog, { srcFile: execLog });
+            for (let attempt = 0; attempt < 5; attempt++) {
+                assertPublishTargetSafe(top, compatReports, "dir");
+                const existing = fs.lstatSync(compatReports, { throwIfNoEntry: false });
+                if (existing !== undefined) {
+                    oldReports = path.join(parentDir, `.${path.basename(compatReports)}.bkit-old-${suffix}-${attempt}`);
+                    try {
+                        fs.renameSync(compatReports, oldReports);
+                    }
+                    catch (err) {
+                        if (err.code === "ENOENT") {
+                            oldReports = null;
+                        }
+                        else {
+                            throw err;
+                        }
+                    }
+                }
+                try {
+                    fs.renameSync(stagedReports, compatReports);
+                    break;
+                }
+                catch (err) {
+                    const code = err.code;
+                    if ((code === "ENOTEMPTY" || code === "EEXIST") && attempt < 4) {
+                        if (oldReports !== null) {
+                            fs.rmSync(oldReports, { recursive: true, force: true });
+                            oldReports = null;
+                        }
+                        continue;
+                    }
+                    throw err;
+                }
+            }
+        }
+        finally {
+            fs.rmSync(stagedReports, { recursive: true, force: true });
+            if (oldReports !== null) {
+                fs.rmSync(oldReports, { recursive: true, force: true });
+            }
+        }
+    });
 }
 /**
  * Append one `test-run` row to `file`. `run` numbers this step's test-run rows in the
  * workflow's active run (since its last workflow-started row), this one included, so a
  * gate re-run under the same attempt still shows.
  */
-function appendTestRun(file, r) {
-    const rows = readStatusRows(file);
-    let start = -1;
-    rows.forEach((x, i) => {
-        if (x.type === "workflow-started" && x.workflow === r.workflow)
-            start = i;
-    });
-    const run = rows
-        .slice(start + 1)
-        .filter((x) => x.type === TEST_RUN_ROW && x.workflow === r.workflow && x.step === r.step)
-        .length + 1;
+function appendTestRun(top, file, r, displayArg = file) {
+    assertStatusTargetSafe(top, file, displayArg);
+    const run = r.run ?? nextStepRunInfo(file, r.workflow, r.step).run;
     const row = {
         type: TEST_RUN_ROW,
         workflow: r.workflow,
@@ -197,11 +393,13 @@ function appendTestRun(file, r) {
         ...(typeof r.tested === "string" ? { tested: r.tested } : {}),
         ...(r.failedTests === undefined ? {} : { failedTests: r.failedTests }),
         ...(r.failedTestsTruncated === undefined ? {} : { failedTestsTruncated: true }),
+        ...(r.localEvidence === undefined ? {} : { localEvidence: r.localEvidence }),
         ...r.evidence,
     };
     const problem = testRunProblem(row);
     if (problem !== null)
         throw new CommandError(EXIT.USAGE, problem);
+    assertStatusTargetSafe(top, file, displayArg);
     fs.appendFileSync(file, appendLine(row));
     return row;
 }
@@ -284,9 +482,9 @@ export function runPlanPath(statusFile) {
 }
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
- * entry (a proven red is never replaced by an unproven result for the same lines) and every
- * `changedTests` record of a code step; the latest per key wins. `planned` (the plan-named key
- * set) limits the keys; null keeps them all.
+ * entry (a proven red is never replaced by an unproven result for the same lines); the latest
+ * per key wins. A code step's `changedTests` record is never approved, so it moves no baseline.
+ * `planned` (the plan-named key set) limits the keys; null keeps them all.
  */
 export function lockBaselines(rows, planned) {
     const out = new Map();
@@ -297,7 +495,7 @@ export function lockBaselines(rows, planned) {
             continue;
         if (row.step === RED_STEP && typeof row.group === "number") {
             for (const t of redTestsOf(row)) {
-                if (t.blob !== null)
+                if (isGitObjectSha(t.blob))
                     newestBlob.set(t.test, t.blob);
                 const key = redKey(t.task, t.test, t.testName);
                 if (planned !== null && !planned.has(key))
@@ -316,10 +514,9 @@ export function lockBaselines(rows, planned) {
                         text: t.blob,
                         origin: t.blob,
                     });
-                // A takeover's entry, whatever its state, is the new baseline of every earlier key
-                // naming the same test: the earlier task's lock moves onto the taken-over lines.
-                if (t.from === undefined)
-                    continue;
+                // A later task's entry, whatever its state and with or without `from`, is the new
+                // baseline of every earlier key of another task naming the same test: the earlier
+                // task's lock moves onto the taken-over lines.
                 for (const [k, b] of out)
                     if (k !== key && b.test === t.test && sameTestName(b.testName, t.testName))
                         out.set(k, {
@@ -331,35 +528,6 @@ export function lockBaselines(rows, planned) {
                             text: t.blob,
                             origin: t.blob,
                         });
-            }
-        }
-        if (CODE_STEPS.has(String(row.step)) && Array.isArray(row.changedTests)) {
-            for (const c of row.changedTests) {
-                if (typeof c.task !== "number" || typeof c.test !== "string")
-                    continue;
-                if (typeof c.testName !== "string")
-                    continue;
-                if (typeof c.reason !== "string" || c.reason === "")
-                    continue;
-                const key = redKey(c.task, c.test, c.testName);
-                if (planned !== null && !planned.has(key))
-                    continue;
-                const earlier = out.get(key);
-                out.set(key, {
-                    task: c.task,
-                    test: c.test,
-                    testName: c.testName,
-                    state: "red",
-                    blob: null,
-                    block: typeof c.block === "string" ? c.block : null,
-                    fromChange: true,
-                    text: typeof c.after === "string" ? c.after : null,
-                    origin: earlier?.origin ?? (typeof c.blob === "string" ? c.blob : null),
-                    reasons: [
-                        ...(earlier?.reasons ?? []),
-                        ...(typeof c.reason === "string" ? [c.reason] : []),
-                    ],
-                });
             }
         }
     }
@@ -374,18 +542,100 @@ export function lockBaselines(rows, planned) {
     }
     return out;
 }
-/** The code steps whose `changedTests` records move the lock's baseline. */
-const CODE_STEPS = new Set([
+/** The code and remediation steps of a build run. */
+export const CODE_STEPS = new Set([
     "build-plan-tasks",
     "build-plan-gaps-remediate",
     "build-plan-gaps-remediate-holistic",
+    "build-failure-remediate",
 ]);
+/** Identity key matching `fold` in `ledgers/status.ts` for union-merge deduplication of timestamped rows. */
+function statusRowIdentity(r) {
+    if (r.type === "step-done") {
+        return `S\u0000${String(r.workflow)}\u0000${String(r.step)}\u0000${String(r.parentSha)}\u0000${String(r.at)}\u0000${String(r.group ?? "")}\u0000${String(r.status ?? "")}\u0000${r.uncommitted === true ? "1" : "0"}${r.ciGeneration === undefined ? "" : `\u0000${String(r.ciGeneration)}`}`;
+    }
+    if (r.type === "workflow-meta" && r.ciSelection !== undefined) {
+        return `M\u0000${String(r.workflow)}\u0000${String(r.at)}\u0000${String(r.ciGeneration)}\u0000${JSON.stringify(r.ciSelection)}`;
+    }
+    return `W\u0000${String(r.type)}\u0000${String(r.workflow)}\u0000${String(r.at)}`;
+}
+/** Deduplicate timestamped rows and stably order them by `at`, keeping untimestamped synthetic rows in place. */
+export function orderWorkflowRows(rows) {
+    const seen = new Set();
+    const deduped = rows.filter((r) => {
+        if (typeof r.at !== "string")
+            return true;
+        const key = statusRowIdentity(r);
+        if (seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    });
+    const ordered = [...deduped];
+    const slots = [];
+    const timestamped = [];
+    for (const [idx, row] of deduped.entries()) {
+        if (typeof row.at === "string") {
+            slots.push(idx);
+            timestamped.push({ idx, at: row.at, row });
+        }
+    }
+    timestamped.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.idx - b.idx));
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        const item = timestamped[i];
+        if (slot !== undefined && item !== undefined)
+            ordered[slot] = item.row;
+    }
+    return ordered;
+}
+/** Ordered workflow rows and the active run slice when workflow-managed, else null for bare fixtures. */
+export function managedActiveWorkflowRows(file, workflow) {
+    const allRows = orderWorkflowRows(workflowRows(file, workflow));
+    let lastStart = -1;
+    for (let i = allRows.length - 1; i >= 0; i--) {
+        if (allRows[i]?.type === "workflow-started") {
+            lastStart = i;
+            break;
+        }
+    }
+    const activeRows = lastStart >= 0 ? allRows.slice(lastStart) : allRows;
+    const managed = activeRows.some((r) => r.type === "workflow-started" ||
+        r.type === "workflow-done" ||
+        r.type === "workflow-failed" ||
+        (r.type === "step-done" && (r.step === PLAN_TESTS_STEP || CODE_STEPS.has(String(r.step)))));
+    return managed ? { allRows, activeRows } : null;
+}
+/** Refuse `tests red` in a workflow-managed run unless `group` has an unconsumed committed `build-plan-tests` row. */
+function requireOpenPlanTestsStep(file, workflow, group) {
+    const run = managedActiveWorkflowRows(file, workflow);
+    if (run === null)
+        return;
+    let open = false;
+    for (const r of run.activeRows) {
+        if (r.type === "workflow-done" || r.type === "workflow-failed") {
+            open = false;
+            continue;
+        }
+        if (r.type !== "step-done")
+            continue;
+        if (r.step === PLAN_TESTS_STEP && r.group === group) {
+            open = r.status === undefined || r.status === "DONE";
+        }
+        else {
+            open = false;
+        }
+    }
+    if (!open) {
+        throw new CommandError(EXIT.USAGE, `bkit tests red --group=${group} requires an unconsumed ${PLAN_TESTS_STEP} step-done row for group ${group} in the active ${workflow} run`);
+    }
+}
 /** The status rows of one workflow. */
 export const workflowRows = (file, workflow) => fs.existsSync(file)
     ? readStatusRows(file).filter((r) => r.workflow === workflow)
     : [];
 /** The key set of the tests a plan's `TEST FIRST` lines name (done tasks included), or null with no plan. */
-function plannedKeys(plan) {
+export function plannedKeys(plan) {
     return plan === undefined
         ? null
         : new Set(readTestFirst(plan).flatMap((s) => s.kind === "test" ? s.tests.map((t) => redKey(s.task, t.test, t.name)) : []));
@@ -394,7 +644,8 @@ function plannedKeys(plan) {
  * The planned tests (every group) a code step changed since their baseline (`lockBaselines`): a
  * test whose own lines (`testBlock`) no longer hash to the recorded block. A record with no
  * block (written before per-test locking, or when no line carried the name) derives the block
- * from the recorded blob; when that holds no block either, the whole file's blob is compared.
+ * from the recorded blob (a `changedTests` record from its `after` blob); when that holds no
+ * block either, the whole file's blob is compared.
  * Other edits to a test file are free. With `plan` (the plan's text), only tests a `TEST FIRST`
  * line still names are checked: a name the plan dropped locks nothing. Each result carries the
  * test's task, its current block and the reasons already recorded, for `finish`.
@@ -409,7 +660,12 @@ export function touchedTests(top, file, workflow, plan) {
         }
         return texts.get(test);
     };
-    for (const t of lockBaselines(workflowRows(file, workflow), plannedKeys(plan)).values()) {
+    const statusAbs = path.isAbsolute(file)
+        ? file
+        : fs.existsSync(path.join(top, file))
+            ? path.join(top, file)
+            : path.resolve(file);
+    for (const t of lockBaselines(workflowRows(statusAbs, workflow), plannedKeys(plan)).values()) {
         const now = blockHash(textOf(t.test), t.testName);
         const hit = (wholeFile) => touched.push({
             test: t.test,
@@ -424,7 +680,7 @@ export function touchedTests(top, file, workflow, plan) {
         });
         let block = t.block ?? null;
         if (block === null)
-            block = blockHash(blobText(top, t.blob), t.testName);
+            block = blockHash(blobText(top, t.blob ?? t.text), t.testName);
         if (block === null) {
             if (t.blob === null && t.fromChange) {
                 if (now !== null && t.reasons.length > 0)
@@ -454,9 +710,11 @@ export function baselineDiff(top, blob, test, name) {
     const d = lineDiff(was, now);
     return { additive: d.removed === 0, diff: d.text };
 }
-/** The text a recorded blob holds, untrimmed; null when the object store lacks it. */
+/** Strict Git object hash: 40-hex SHA-1 or 64-hex SHA-256. */
+export const isGitObjectSha = (blob) => typeof blob === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(blob);
+/** The text a recorded blob holds, untrimmed; null when it is not a SHA or the object store lacks it. */
 function blobText(top, blob) {
-    if (blob === null)
+    if (!isGitObjectSha(blob))
         return null;
     const res = spawnSync("git", ["cat-file", "-p", blob], { cwd: top, encoding: "utf-8" });
     return res.status === 0 ? res.stdout : null;
@@ -487,13 +745,172 @@ function testStart(lines, matches) {
     }
     return suite;
 }
+/** A quoted string on a line (`"…"`, `'…'` or a backtick string), its escapes kept. */
+const QUOTED = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
+/**
+ * A title placeholder of Vitest's `test.each`: the printf forms (`%s`, `%d`, `%i`, `%f`, `%j`,
+ * `%o`, `%#`, `%$`, and Jest's `%p`), `%%` (a literal `%`) and `$name` / `$name.path` / `$0`.
+ */
+const PLACEHOLDER = /%[sdifjop#$%]|\$[$\p{ID_Continue}.]+/gu;
+/**
+ * The holes of the quoted string `title` when it is a title template that expands to the whole
+ * of `name`, else null: it holds at least one placeholder and literal text beyond spaces, and
+ * with each placeholder standing for any text, its literal text matches `name` exactly and in
+ * order. The literal pieces are matched in order by leftmost `indexOf`, so the check is linear
+ * in the name per piece; each hole's text is what lies between the pieces it sits between.
+ */
+function expandsTo(title, name) {
+    const raw = title.replace(/\\(.)/g, "$1");
+    /** The literal pieces around the holes; `pieces.length - 1` is the hole count. */
+    const pieces = [""];
+    const index = [];
+    let last = 0;
+    for (const m of raw.matchAll(PLACEHOLDER)) {
+        pieces[pieces.length - 1] += raw.slice(last, m.index) + (m[0] === "%%" ? "%" : "");
+        last = m.index + m[0].length;
+        if (m[0] === "%%")
+            continue;
+        const isIndex = m[0] === "%#" || m[0] === "%$";
+        // Neighbouring placeholders, with nothing between them, are one hole.
+        if (pieces.length === 1 || pieces.at(-1) !== "") {
+            pieces.push("");
+            index.push(isIndex);
+        }
+        else
+            index[index.length - 1] = index.at(-1) && isIndex;
+    }
+    pieces[pieces.length - 1] += raw.slice(last);
+    if (pieces.length < 2 || pieces.join("").trim() === "")
+        return null;
+    const first = pieces[0];
+    const end = pieces.at(-1);
+    if (first.length + end.length > name.length)
+        return null;
+    if (!name.startsWith(first) || !name.endsWith(end))
+        return null;
+    const limit = name.length - end.length;
+    const holes = [];
+    let pos = first.length;
+    for (let k = 1; k < pieces.length - 1; k++) {
+        const piece = pieces[k];
+        const at = name.indexOf(piece, pos);
+        if (at < 0 || at + piece.length > limit)
+            return null;
+        holes.push({ text: name.slice(pos, at), index: index[k - 1] });
+        pos = at + piece.length;
+    }
+    holes.push({ text: name.slice(pos, limit), index: index.at(-1) });
+    return holes;
+}
+/** The text before an each-title, spaces removed, ends a curried call: `)(` or a backtick and `(`. */
+const CURRIED = /[)`]\($/;
+/** A line whose first character closes a table: `]`, `)`, `}` or a backtick. */
+const TABLE_CLOSER = /^[)\]}`]/;
+/** Whether the first `.each` of `table` (spaces removed) takes a table written inline: `([` or a backtick. */
+function inlineTable(table) {
+    const at = table.indexOf(".each");
+    return at >= 0 && /^(?:\(\[|`)/.test(table.slice(at + ".each".length));
+}
+/** An identifier character, or `$`: a value's text next to one is part of a longer word. */
+const WORD_CHAR = /[$\p{ID_Continue}]/u;
+/** Whether `value` occurs in `table` as a whole value: no identifier character or `$` on either side. */
+function holdsValue(table, value) {
+    for (let at = table.indexOf(value); at >= 0; at = table.indexOf(value, at + 1)) {
+        const prev = table[at - 1] ?? "";
+        const next = table[at + value.length] ?? "";
+        if (!WORD_CHAR.test(prev) && !WORD_CHAR.test(next))
+            return true;
+    }
+    return false;
+}
+/**
+ * The lines of the each-test named `name` (`testSpan`'s last way), or null when no quoted
+ * string proves itself the title of that test. Candidates go in file order, a non-suite line
+ * before a suite line and comment lines skipped; the first that meets all three wins:
+ * - the string is the first argument of a curried call (`CURRIED`, on its line or, when the
+ *   string opens its line, on the line before);
+ * - the table opens inside the block: when the call's line starts with a closing character, the
+ *   block starts at the nearest earlier line of the same indent, past deeper or blank lines only;
+ * - the table is written inline and each hole's text is one of its values: in the block's text
+ *   up to the title, spaces removed, the first `.each` is followed by `([` or a backtick, no
+ *   `...` spread appears, and each hole's text, spaces removed, occurs as a whole value
+ *   (`holdsValue`); a hole only `%#` / `%$` make is digits instead, and an empty hole fails.
+ */
+function eachSpan(lines, name) {
+    for (const suites of [false, true])
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const lead = line.trimStart();
+            if (COMMENT.test(lead) || SUITE.test(lead) !== suites)
+                continue;
+            for (const m of line.matchAll(QUOTED)) {
+                const holes = expandsTo(m[1] ?? m[2] ?? m[3], name);
+                if (holes === null)
+                    continue;
+                const before = line.slice(0, m.index).replace(/\s/g, "");
+                const opensLine = before === "" && i > 0;
+                if (!CURRIED.test(opensLine ? lines[i - 1].replace(/\s/g, "") : before))
+                    continue;
+                const from = opensLine ? i - 1 : i;
+                let start = from;
+                if (TABLE_CLOSER.test(lines[from].trimStart())) {
+                    const base = indentOf(lines[from]);
+                    start = -1;
+                    for (let j = from - 1; j >= 0; j--) {
+                        if (lines[j].trim() === "" || indentOf(lines[j]) > base)
+                            continue;
+                        if (indentOf(lines[j]) === base)
+                            start = j;
+                        break;
+                    }
+                    if (start < 0)
+                        continue;
+                }
+                const table = [...lines.slice(start, i), line.slice(0, m.index)]
+                    .join("")
+                    .replace(/\s/g, "");
+                if (!inlineTable(table) || table.includes("..."))
+                    continue;
+                const proven = holes.every(({ text, index }) => {
+                    const bare = text.replace(/\s/g, "");
+                    if (bare === "")
+                        return false;
+                    return index ? /^\d+$/.test(bare) : holdsValue(table, bare);
+                });
+                if (proven)
+                    return { start: start + 1, end: blockEnd(lines, from) + 1 };
+            }
+        }
+    return null;
+}
+/** The 0-based last line of the block opened at `from`: deeper lines, then one closing line at its indent. */
+function blockEnd(lines, from) {
+    const base = indentOf(lines[from]);
+    let end = from;
+    for (let i = from + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.trim() === "")
+            continue;
+        if (indentOf(line) > base) {
+            end = i;
+            continue;
+        }
+        if (indentOf(line) === base && CLOSER.test(line.trimStart()))
+            end = i;
+        break;
+    }
+    return end;
+}
 /**
  * The lines of the test named `name` in `text`, or null when no line names it. The test
  * starts on the first line naming it as a quoted string (else as a whole word) that is no
- * comment and opens no suite, or on the line before when the name opens its line and that
+ * comment and opens no suite, or on the line before when the string opens its line and that
  * line ends with `(`; it runs through every deeper-indented line after the start, and one
- * closing line (`}`, `)`, `]`, `end`) at the start's indent. Framework-agnostic: it needs
- * only a name and indentation.
+ * closing line (`}`, `)`, `]`, `end`) at the start's indent. Else an `it.each` / `test.each`
+ * title template that expands to the whole name and proves itself that test's title
+ * (`eachSpan`) starts it at the line that opens its table. A suite path (`suite > test`) tries
+ * its last segment, by the same three ways, before a template of the whole path.
+ * Framework-agnostic: it needs only a name, quoted strings and indentation.
  */
 export function testBlock(text, name) {
     if (text === null)
@@ -521,28 +938,15 @@ export function testSpan(text, name) {
     if (at < 0) {
         // A suite path (`suite > test`, as a JUnit report names it): the last segment is the test.
         const last = name.split(" > ").pop();
-        return last === name ? null : testSpan(text, last);
+        const span = last === name ? null : testSpan(text, last);
+        return span ?? eachSpan(lines, name);
     }
     let start = at;
     while (start > 0 &&
         /^["'`]/.test(lines[start].trimStart()) &&
         /\($/.test(lines[start - 1].trimEnd()))
         start -= 1;
-    const base = indentOf(lines[start]);
-    let end = start;
-    for (let i = start + 1; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.trim() === "")
-            continue;
-        if (indentOf(line) > base) {
-            end = i;
-            continue;
-        }
-        if (indentOf(line) === base && CLOSER.test(line.trimStart()))
-            end = i;
-        break;
-    }
-    return { start: start + 1, end: end + 1 };
+    return { start: start + 1, end: blockEnd(lines, start) + 1 };
 }
 /**
  * The line diff of a test's own lines, `before` to `after`: unified lines (` `, `-`, `+`)
@@ -660,8 +1064,18 @@ export function judgeGreen(cases, want) {
 /** The task field naming a task's tests, and the one recording an accepted missing red. */
 export const TEST_FIRST = "**TEST FIRST:**";
 export const TEST_EXCEPTION = "**TEST EXCEPTION:**";
-/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in. */
-export const planCaps = (cwd) => readBkitConfig(toplevel(cwd)).tasks;
+const asObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
+/** The plan caps `package.json` `bkit.workflows.tasks` sets for the checkout `cwd` sits in (`work` or committed `head`). */
+export function planCaps(cwd, side = "work") {
+    const top = toplevel(cwd);
+    if (side === "work")
+        return readBkitConfig(top).tasks;
+    if (!runGit(top, ["cat-file", "-e", "HEAD:package.json"]).ok)
+        return { ...CONFIG_DEFAULTS.tasks };
+    const parsed = parseJson(runGit(top, ["show", "HEAD:package.json"]).stdout);
+    const workflows = parsed.ok ? asObject(asObject(parsed.value).bkit).workflows : undefined;
+    return taskCaps(asObject(workflows).tasks);
+}
 /** `ledgers check` on the plan text as plan-check problems: the line absent or unfilled, or each key with no row. */
 function ledgerRowProblems(root, text) {
     const r = readPlanRows(root, text);
@@ -795,11 +1209,12 @@ const kb1 = (bytes) => Math.round((bytes / 1024) * 10) / 10;
  * One plan's groups and tasks against the caps and the block format: parse errors and
  * task-like text outside every block, a task without DONE WHEN or without TEST FIRST and
  * TEST EXCEPTION, a malformed TEST FIRST, a DEPENDS ON naming a missing task or one in a
- * later group, a group or task over a cap in `caps`, a CREATE file with no NEW Reuse
- * Inventory row, a `Derived Test Matrix` row naming no task / an undefined task / two
- * tasks or a test-bearing task no row names, and a DELETE file with no Supersession row.
+ * later group, a group or task over a cap in `caps`, adjacent unticked groups whose combined
+ * tasks and tests fit within `caps`, a CREATE file with no NEW Reuse Inventory row, a
+ * `Derived Test Matrix` row naming no task / an undefined task / two tasks or a test-bearing
+ * task no row names, and a DELETE file with no Supersession row.
  */
-export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks) {
+export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks, opts) {
     const blocks = parsePlanBlocks(text);
     const lines = text.split(/\r?\n/);
     const problems = blocks.errors.map((e) => ({
@@ -960,6 +1375,27 @@ export function checkPlanText(text, caps = CONFIG_DEFAULTS.tasks) {
                 kind: "cap",
                 message: `GROUP ${g.group} has ${g.tests} TEST FIRST tests, over the cap of ${caps.maxTestsPerGroup}`,
             });
+    }
+    if (opts?.packing !== false) {
+        for (let i = 1; i < blocks.groups.length; i++) {
+            const prev = blocks.groups[i - 1];
+            const curr = blocks.groups[i];
+            const prevSize = groups[i - 1];
+            const currSize = groups[i];
+            if (prev.tasks.length > 0 &&
+                curr.tasks.length > 0 &&
+                !isEngineAppendedGroupTitle(prev.title) &&
+                !isEngineAppendedGroupTitle(curr.title) &&
+                prev.tasks.every((t) => !t.done) &&
+                curr.tasks.every((t) => !t.done) &&
+                prevSize.tasks + currSize.tasks <= caps.maxPerGroup &&
+                prevSize.tests + currSize.tests <= caps.maxTestsPerGroup)
+                problems.push({
+                    line: curr.line,
+                    kind: "packing",
+                    message: `GROUP ${prev.group} and GROUP ${curr.group} have ${prevSize.tasks + currSize.tasks} tasks and ${prevSize.tests + currSize.tests} TEST FIRST tests combined (within caps of ${caps.maxPerGroup} tasks and ${caps.maxTestsPerGroup} tests); merge them into one group`,
+                });
+        }
     }
     problems.sort((a, b) => a.line - b.line);
     return { groups, sizes, overCap, problems };
@@ -1318,25 +1754,13 @@ function takenOverEntry(top, reds, red) {
         diff: d?.diff ?? null,
     };
 }
-/** Every BLOCKED line of a code step's log that names a planned test, with its reason. */
-export function blockedTests(log) {
-    return [
-        ...log.matchAll(/^BLOCKED\s*[—–-]+\s*(TASK|Gap)\s+(\d+):\s*test\s+`([^`]+)`\s+`([^`]+)`\s*[—–-]+\s*(.+)$/gm),
-    ].map((m) => ({
-        test: m[3].trim(),
-        name: m[4].trim(),
-        reason: m[5].trim(),
-        task: m[1] === "TASK" ? Number(m[2]) : null,
-    }));
-}
+const PASSES_LINE = new RegExp(String.raw `^PASSES\s*[—–-]+\s*TASK\s+(\d+):\s*${CODE_SPAN}\s+${CODE_SPAN}\s*:\s*(.+)$`, "gm");
 /** Every PASSES line of a tests step's log: the tests the writer saw passing and vouches for. */
 function passesLines(log) {
-    return [
-        ...log.matchAll(/^PASSES\s*[—–-]+\s*TASK\s+(\d+):\s*`([^`]+)`\s+`([^`]+)`\s*:\s*(.+)$/gm),
-    ].map((m) => ({
+    return [...log.matchAll(PASSES_LINE)].map((m) => ({
         task: Number(m[1]),
-        test: m[2].trim(),
-        name: m[3].trim(),
+        test: spanValue(m[2]).trim(),
+        name: spanValue(m[3]).trim(),
         reason: m[4].trim(),
     }));
 }
@@ -1455,21 +1879,194 @@ function writeAuditReport(log, o) {
         out.push("", "## Unproven", "");
     for (const u of o.unproven)
         out.push(`- Task ${u.task} \`${u.test}\` "${u.name}" — ${u.detail}; the owner answers it at the end of the build`);
-    if (o.changed.length > 0)
-        out.push("", "## Changed by a code step", "");
-    for (const c of o.changed) {
-        out.push(`- Task ${c.task} \`${c.test}\` "${c.name}" — a code step changed it under a BLOCKED line: ${c.reason}; the owner answers it at the end of the build`);
-        if (c.diff !== null) {
-            const fence = fenceFor(c.diff);
-            out.push("", `  ${fence}diff`, ...c.diff.split("\n").map((l) => `  ${l}`), `  ${fence}`, "");
-        }
-    }
     for (const t of o.outputs) {
         const fence = fenceFor(t.tail);
         out.push("", `## Runner output — \`${t.test}\``, "", fence, t.tail, fence);
     }
     fs.mkdirSync(path.dirname(log), { recursive: true });
     fs.writeFileSync(log, `${out.join("\n")}\n`);
+}
+const progressRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+function waitIdentity(value) {
+    return (progressRecord(value) &&
+        typeof value.pid === "number" &&
+        Number.isSafeInteger(value.pid) &&
+        value.pid > 0 &&
+        typeof value.started === "string" &&
+        value.started.trim().length > 0 &&
+        typeof value.ticket === "string" &&
+        /^\d+\.\d{6}-\d+$/.test(value.ticket));
+}
+function helperObservation(value) {
+    if (!progressRecord(value))
+        return { state: "unknown", identity: null };
+    if (value.state === "waiting" && waitIdentity(value.identity))
+        return { state: "waiting", identity: value.identity };
+    if (value.state === "held" || value.state === "running" || value.state === "ambiguous")
+        return { state: value.state, identity: null };
+    return { state: "unknown", identity: null };
+}
+function progressSnapshot(value) {
+    if (!progressRecord(value) || value.schema !== 1)
+        return false;
+    for (const key of ["who", "checkout", "invocation", "host", "clock"]) {
+        if (typeof value[key] !== "string" || value[key].length === 0)
+            return false;
+    }
+    for (const key of [
+        "budgetMs",
+        "startedMs",
+        "nowMs",
+        "creditedWaitMs",
+        "chargedMs",
+        "remainingMs",
+    ]) {
+        if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0)
+            return false;
+    }
+    const { budgetMs, startedMs, nowMs, creditedWaitMs, chargedMs, remainingMs } = value;
+    if (typeof budgetMs !== "number" ||
+        typeof startedMs !== "number" ||
+        typeof nowMs !== "number" ||
+        typeof creditedWaitMs !== "number" ||
+        typeof chargedMs !== "number" ||
+        typeof remainingMs !== "number")
+        return false;
+    return (budgetMs > 0 &&
+        nowMs >= startedMs &&
+        Math.abs(nowMs - startedMs - creditedWaitMs - chargedMs) < 0.01 &&
+        remainingMs === Math.max(0, budgetMs - chargedMs) &&
+        helperObservation(value).state === value.state &&
+        (value.state !== "waiting" || waitIdentity(value.identity)));
+}
+/** Charge every interval except two observations of the same verified waiting instance. */
+export function helperProgressBudget(input) {
+    const { previous, observation, nowMs, ...scope } = input;
+    const current = helperObservation(observation);
+    const validClock = Number.isFinite(nowMs) && nowMs >= 0 && scope.clock.length > 0;
+    const base = {
+        schema: 1,
+        ...scope,
+        ...current,
+        startedMs: validClock ? nowMs : 0,
+        nowMs: validClock ? nowMs : 0,
+        creditedWaitMs: 0,
+        chargedMs: 0,
+        remainingMs: scope.budgetMs,
+    };
+    if (validClock && previous === null)
+        return base;
+    if (!validClock ||
+        !progressSnapshot(previous) ||
+        previous.who !== scope.who ||
+        previous.checkout !== scope.checkout ||
+        previous.invocation !== scope.invocation ||
+        previous.budgetMs !== scope.budgetMs ||
+        previous.host !== scope.host ||
+        previous.clock !== scope.clock ||
+        previous.nowMs > nowMs) {
+        return {
+            ...base,
+            state: "unknown",
+            identity: null,
+            startedMs: base.nowMs,
+            chargedMs: scope.budgetMs,
+            remainingMs: 0,
+        };
+    }
+    const continuous = current.state === "waiting" &&
+        previous.state === "waiting" &&
+        current.identity !== null &&
+        previous.identity !== null &&
+        current.identity.pid === previous.identity.pid &&
+        current.identity.started === previous.identity.started &&
+        current.identity.ticket === previous.identity.ticket;
+    const interval = nowMs - previous.nowMs;
+    const creditedWaitMs = previous.creditedWaitMs + (continuous ? interval : 0);
+    const chargedMs = previous.chargedMs + (continuous ? 0 : interval);
+    return {
+        ...base,
+        startedMs: previous.startedMs,
+        creditedWaitMs,
+        chargedMs,
+        remainingMs: Math.max(0, scope.budgetMs - chargedMs),
+    };
+}
+function observeHelper(who, checkout, log) {
+    let result;
+    try {
+        result = lockScript(["queue", "--json"]);
+    }
+    catch (error) {
+        log(`helper queue observation unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        return { state: "unknown", identity: null };
+    }
+    if (result.status !== 0) {
+        log(result.stderr || "cannot observe the tests queue");
+        return { state: "unknown", identity: null };
+    }
+    const parsed = parseJson(result.stdout);
+    if (!parsed.ok ||
+        !progressRecord(parsed.value) ||
+        !Array.isArray(parsed.value.entries) ||
+        !Array.isArray(parsed.value.holders))
+        return { state: "unknown", identity: null };
+    const matches = [...parsed.value.entries, ...parsed.value.holders]
+        .filter(progressRecord)
+        .filter((entry) => entry.who === who && entry.checkout === checkout);
+    if (matches.length > 1)
+        return { state: "ambiguous", identity: null };
+    return helperObservation(matches[0]);
+}
+function helperClock(log) {
+    try {
+        if (process.platform === "linux")
+            return fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+        if (process.platform === "darwin") {
+            const result = spawnSync("sysctl", ["-n", "kern.bootsessionuuid"], { encoding: "utf8" });
+            const identity = result.stdout?.trim();
+            if (result.status === 0 &&
+                identity &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identity))
+                return identity;
+            log("helper clock identity unavailable: kern.bootsessionuuid could not be read");
+            return "";
+        }
+        log(`helper clock identity unavailable on ${process.platform}`);
+    }
+    catch (error) {
+        log(`helper clock identity unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return "";
+}
+function helperSnapshot(file, input) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const parent = fs.realpathSync(path.dirname(file));
+    file = path.join(parent, path.basename(file));
+    let temporary;
+    try {
+        const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (stat && !stat.isFile())
+            throw new CommandError(EXIT.USAGE, "helper snapshot must be a regular private file");
+        const text = stat ? fs.readFileSync(file, "utf8") : null;
+        const parsed = text === null ? null : parseJson(text);
+        if (parsed !== null &&
+            (!parsed.ok || !progressRecord(parsed.value) || parsed.value.kind !== "bkit-helper-progress"))
+            throw new CommandError(EXIT.USAGE, "refusing to replace a file that is not a helper progress snapshot");
+        const previous = parsed === null ? null : parsed.ok ? parsed.value : text;
+        const snapshot = helperProgressBudget({ ...input, previous });
+        temporary = fs.mkdtempSync(path.join(parent, ".bkit-helper-progress-"));
+        const output = path.join(temporary, "snapshot");
+        fs.writeFileSync(output, JSON.stringify({ kind: "bkit-helper-progress", ...snapshot }) + "\n", {
+            mode: 0o600,
+        });
+        fs.renameSync(output, file);
+        return snapshot;
+    }
+    finally {
+        if (temporary)
+            fs.rmSync(temporary, { recursive: true, force: true });
+    }
 }
 export const testsCommand = {
     noun: "tests",
@@ -1478,10 +2075,89 @@ export const testsCommand = {
         base: testsBaseVerb,
         changed: testsChangedVerb,
         jump: testsJumpVerb,
-        run: {
-            summary: "Run the first declared --gate, or with --changed-since only the files changed since that commit, and with --file append a test-run status row for the run; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+        progress: {
+            summary: "Observe one helper and charge its fallback budget, excluding only continuously verified tests-lock waits.",
             use: "by-hand",
             flags: [
+                { name: "who", type: "string", required: true, help: "exact gate run name" },
+                { name: "checkout", type: "string", required: true, help: "exact helper checkout" },
+                {
+                    name: "invocation",
+                    type: "string",
+                    required: true,
+                    unresolved: true,
+                    help: "unique helper invocation identity",
+                },
+                {
+                    name: "budget-ms",
+                    type: "string",
+                    required: true,
+                    help: "configured fallback budget in milliseconds",
+                },
+                {
+                    name: "snapshot",
+                    type: "string",
+                    required: true,
+                    help: "private snapshot path initialized before launching the helper",
+                },
+            ],
+            output: {
+                state: "waiting, held, running, ambiguous or unknown for this helper",
+                creditedWaitMs: "continuously verified waiting milliseconds excluded from the fallback budget",
+                chargedMs: "elapsed milliseconds charged to the fallback budget",
+                remainingMs: "remaining charged fallback budget in milliseconds",
+            },
+            run: async (ctx) => {
+                const who = helperGateWho(ctx.flags.who, "");
+                const rawCheckout = String(ctx.flags.checkout);
+                const invocation = String(ctx.flags.invocation);
+                const budgetMs = wholeNumber(ctx.flags.budgetMs, "--budget-ms", 1, 1);
+                const requestedFile = path.resolve(ctx.cwd, String(ctx.flags.snapshot));
+                fs.mkdirSync(path.dirname(requestedFile), { recursive: true, mode: 0o700 });
+                const file = path.join(fs.realpathSync(path.dirname(requestedFile)), path.basename(requestedFile));
+                if (!Number.isSafeInteger(budgetMs))
+                    throw new CommandError(EXIT.USAGE, "--budget-ms must be a safe positive integer");
+                if (!who.trim() || !invocation.trim() || /[\r\n\0]/.test(who + rawCheckout + invocation))
+                    throw new CommandError(EXIT.USAGE, "helper identity must contain nonempty single-line values");
+                const resolvedCheckout = path.resolve(ctx.cwd, rawCheckout);
+                const checkout = fs.statSync(resolvedCheckout, { throwIfNoEntry: false })?.isDirectory()
+                    ? fs.realpathSync(resolvedCheckout)
+                    : resolvedCheckout;
+                if (/[\r\n\0]/.test(checkout))
+                    throw new CommandError(EXIT.USAGE, "helper identity must contain nonempty single-line values");
+                const lock = await acquirePublicationLock(ctx.cwd, {
+                    target: file,
+                    invocation: "helper-progress",
+                    timeoutMs: 1000,
+                });
+                if (lock === null)
+                    throw new CommandError(EXIT_COULD_NOT_RUN, "helper snapshot is busy or its writer cannot be verified");
+                try {
+                    const observation = observeHelper(who, checkout, ctx.log);
+                    const snapshot = helperSnapshot(file, {
+                        who,
+                        checkout,
+                        invocation,
+                        budgetMs,
+                        observation,
+                        host: os.hostname(),
+                        clock: helperClock(ctx.log),
+                        nowMs: Number(process.hrtime.bigint()) / 1e6,
+                    });
+                    ctx.emit({ ...snapshot });
+                    return EXIT.OK;
+                }
+                finally {
+                    if (!(await releasePublicationLock(lock)))
+                        ctx.log("helper snapshot writer lock could not be released");
+                }
+            },
+        },
+        run: {
+            summary: "Run the first declared --gate, or with --changed-since only the files changed since that commit, writing exclusive execution output before admission and with --file binding localEvidence onto the test-run row before publishing compatibility views; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+            use: "by-hand",
+            flags: [
+                HELPER_WHO_FLAG,
                 {
                     name: "gate",
                     type: "string",
@@ -1555,18 +2231,18 @@ export const testsCommand = {
                 gate: "the script that ran",
                 scope: "the command that ran, as status rows record it",
                 failures: `0 on PASS; on FAIL the failing + erroring test cases in the JUnit reports, or null when no report counts any (unknown, never 0); a CI evidence round: the selected run's failed jobs without the capstone, or null`,
-                reports: `{log}.reports — emptied before the run and passed to the gate as $${REPORT_DIR_ENV}`,
+                reports: `{log}.reports — compatibility view published from the completed invocation's private execution reports ($${REPORT_DIR_ENV})`,
                 log: "where the full output was saved (as given); the untouched original",
                 logBytes: "size of the saved output",
                 artifact: "--artifact as given, else null",
                 clamp: "the artifact's clamp record (raw = the log, source = scope), else null",
-                row: `the ${TEST_RUN_ROW} row appended to --file ({type, workflow, at, step, attempt?, run, verdict, exitCode, failures, scope, log, artifact?, source, tested?, failedTests?, failedTestsTruncated?}; run = this step's test-run rows in the workflow's active run, this one included; tested = on a local row, the commit (no ref) holding the tree the gate ran on, left off when git cannot build it; failedTests = on a FAIL, each failing case as \`{file or classname} > {name}\` (a CI evidence round: \`job:{name}\` per failed job), unique, sorted, at most ${FAILED_TESTS_CAP}, failedTestsTruncated true when cut), else null; a tests-lock wait writes no row`,
+                row: `the ${TEST_RUN_ROW} row appended to --file ({type, workflow, at, step, attempt?, run, verdict, exitCode, failures, scope, log, artifact?, source, tested?, failedTests?, failedTestsTruncated?, localEvidence?}; run = this step's test-run rows in the workflow's active run, this one included; tested = on a local row, the commit (no ref) holding the tree the gate ran on, left off when git cannot build it; failedTests = on a FAIL, each failing case as \`{file or classname} > {name}\` (a CI evidence round: \`job:{name}\` per failed job), unique, sorted, at most ${FAILED_TESTS_CAP}, failedTestsTruncated true when cut; localEvidence = optional {version, id, manifest, sha256} binding the private sealed capture for an executed local gate), else null; a tests-lock wait writes no row`,
                 lockHolder: "tests-lock holder when the wait gave up, else null",
             },
             textOmit: ["clamp", "row"],
             exitCodes: {
                 [EXIT_NO_GATE]: "no candidate gate is declared in package.json",
-                [EXIT_COULD_NOT_RUN]: "the gate could not run (exit 126 / 127): not a test failure",
+                [EXIT_COULD_NOT_RUN]: "the gate could not run (exit 126 / 127), or the tests lock refused the run or its hold limit was hit: not a test failure",
                 [EXIT_ARTIFACT_STEP]: "--artifact could not be written, trimmed or recorded",
             },
             run: (ctx) => {
@@ -1588,9 +2264,12 @@ export const testsCommand = {
                 const workflow = str(ctx.flags.workflow);
                 if (statusArg !== undefined && (!workflow || !step))
                     throw new CommandError(EXIT.USAGE, "--file needs --workflow and --step");
+                // Gates are declared and run at the top of the checkout being tested (the
+                // feature worktree), wherever in it the caller happens to stand.
+                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                 const status = statusArg === undefined ? undefined : path.resolve(ctx.cwd, statusArg);
-                if (status !== undefined && !fs.existsSync(status))
-                    throw new CommandError(EXIT.USAGE, `--file ${statusArg} does not exist (a test-run row never starts a log)`);
+                if (status !== undefined)
+                    assertStatusTargetSafe(top, status, statusArg);
                 if (ctx.flags.ciRun !== undefined || ctx.flags.ciUrl !== undefined) {
                     const active = status === undefined ? undefined : readRuns(status).at(-1);
                     const selection = active?.ciSelection;
@@ -1630,10 +2309,17 @@ export const testsCommand = {
                             "The local gate was not run.",
                             "",
                         ].join("\n");
-                        for (const dest of new Set([artifact, logArg])) {
-                            const out = path.resolve(ctx.cwd, dest);
-                            fs.mkdirSync(path.dirname(out), { recursive: true });
-                            fs.writeFileSync(out, text);
+                        const ciBytes = Buffer.from(text, "utf8");
+                        try {
+                            const targets = [...new Set([artifact, logArg])].map((dest) => path.resolve(ctx.cwd, dest));
+                            for (const out of targets)
+                                assertPublishTargetSafe(top, out, "file");
+                            for (const out of targets)
+                                publishSafeFile(top, out, { bytes: ciBytes });
+                        }
+                        catch (err) {
+                            ctx.log(`--artifact ${artifact}: ${err.message}`);
+                            return EXIT_ARTIFACT_STEP;
                         }
                         const evidence = {
                             gate: null,
@@ -1646,7 +2332,7 @@ export const testsCommand = {
                             workflowPath: selection.workflowPath,
                             headSha: selection.headSha,
                         };
-                        const row = appendTestRun(status, {
+                        const row = withStatusAppendLock(top, status, () => appendTestRun(top, status, {
                             workflow,
                             step: step,
                             attempt,
@@ -1659,7 +2345,7 @@ export const testsCommand = {
                             artifact,
                             evidence,
                             ...failedTestsField((selection.failedJobs ?? []).map((job) => `job:${job}`)),
-                        });
+                        }, statusArg), statusArg);
                         ctx.emit({
                             source: "ci",
                             verdict: "FAIL",
@@ -1681,9 +2367,6 @@ export const testsCommand = {
                 if (!/^[0-9]+$/.test(tailRaw)) {
                     throw new CommandError(EXIT.USAGE, `--tail must be a non-negative integer, got "${tailRaw}"`);
                 }
-                // Gates are declared and run at the top of the checkout being tested (the
-                // feature worktree), wherever in it the caller happens to stand.
-                const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                 const passSteps = str(ctx.flags.sincePassOf)
                     ?.split(",")
                     .map((s) => s.trim())
@@ -1738,12 +2421,20 @@ export const testsCommand = {
                     : gateScope(gate);
                 const log = path.resolve(ctx.cwd, logArg);
                 if (scoped !== null && changed.length === 0) {
+                    const receipt = `Verdict: PASS\nScope: ${scope}\n\nNo gate command ran because the file selection was empty.\n`;
+                    try {
+                        publishSafeFile(top, log, { bytes: Buffer.from(receipt, "utf8") });
+                    }
+                    catch (err) {
+                        ctx.log(`--log ${logArg}: ${String(err)}`);
+                        return EXIT_ARTIFACT_STEP;
+                    }
                     ctx.log(scoped.deleted.length === 0
                         ? `no files changed since ${sinceRaw} — nothing to run`
                         : `only deleted files that no file mentions changed since ${sinceRaw} — nothing to run`);
                     const row = status === undefined
                         ? null
-                        : appendTestRun(status, {
+                        : withStatusAppendLock(top, status, () => appendTestRun(top, status, {
                             workflow: workflow,
                             step: step,
                             attempt,
@@ -1755,7 +2446,7 @@ export const testsCommand = {
                             artifact: undefined,
                             source: "local",
                             tested,
-                        });
+                        }, statusArg), statusArg);
                     ctx.emit({
                         source: "local",
                         verdict: "PASS",
@@ -1765,7 +2456,7 @@ export const testsCommand = {
                         failures: 0,
                         reports: null,
                         log: logArg,
-                        logBytes: 0,
+                        logBytes: Buffer.byteLength(receipt),
                         artifact: null,
                         clamp: null,
                         row,
@@ -1773,119 +2464,370 @@ export const testsCommand = {
                     });
                     return EXIT.OK;
                 }
-                const reports = freshReportDir(log);
-                ctx.log(`running ${scope} — full output in ${logArg}`);
-                const fetchedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-                const who = ["bkit tests run", gate, fid, step].filter(Boolean).join(" ");
-                // The gate's run under the tests lock, kept for the receipt's lock-wait check.
-                const lock = {};
-                const runGate = () => {
-                    lock.run = runGateUnderLock(useChanged ? [...scriptCommand(gate), ...changed] : scriptCommand(gate), top, log, {
-                        [REPORT_DIR_ENV]: reports,
-                        LOCAL_STACK_LOCK_WAIT_S: String(waitS),
-                        LOCAL_STACK_LOCK_WHO: who,
-                    });
-                    return lock.run.exitCode;
-                };
-                // The required full gate leaves a push receipt, so the branch's first push
-                // reuses it; bookkeeping paths may be uncommitted, as every engine call writes one.
-                const exitCode = sinceRaw === undefined && gate === requiredPushGate(top)
-                    ? runWithReceipt(top, gate, minPushPathspecs(readBkitConfig(top)), runGate, ctx.log, () => lock.run?.lock === "lock-wait")
-                    : runGate();
-                const logText = fs.readFileSync(log, "utf-8");
-                // runWithReceipt always runs the gate, so lock.run is set here.
-                const lockExit = lock.run?.lock ?? "gate";
-                const lockWait = lockExit === "lock-wait";
-                const lockHolder = lockWait ? (lock.run?.status?.holder ?? null) : null;
-                const lines = lockExit === "gate"
-                    ? Number(tailRaw) > 0
-                        ? tailLines(log, Number(tailRaw))
-                        : []
-                    : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
-                for (const line of lines)
-                    ctx.log(line);
-                const couldNotRun = lockExit === "could-not-run" || COULD_NOT_RUN_EXIT_CODES.has(exitCode);
-                const verdict = couldNotRun || lockWait ? null : exitCode === 0 ? "PASS" : "FAIL";
-                const failing = lockExit === "gate" ? reportFailures(reports) : null;
-                const counted = failing?.length ?? null;
-                if (counted === null && lockExit === "gate")
-                    ctx.log(NO_REPORT_HINT);
-                else if (verdict === "FAIL" && counted === 0)
-                    ctx.log(`the JUnit reports in $${REPORT_DIR_ENV} hold no failing case — the gate failed outside its reported tests; failures unknown`);
-                const failures = verdict === "PASS" ? 0 : counted !== null && counted > 0 ? counted : null;
-                let clamp = null;
-                let artifactFailed = null;
-                if (artifact !== undefined && !lockWait) {
-                    try {
-                        const out = path.resolve(ctx.cwd, artifact);
-                        fs.mkdirSync(path.dirname(out), { recursive: true });
-                        fs.copyFileSync(log, out);
-                        const clampLog = clampLogPath(ctx.cwd, fid, step, attempt);
-                        fs.mkdirSync(path.dirname(clampLog), { recursive: true });
-                        fs.writeFileSync(clampLog, "");
-                        clamp = clampFile(out, "debug-evidence", artifact, {
-                            rawDir: null,
-                            source: scope,
-                            fetchedAt,
-                            original: log,
+                const generationId = `gen-${Date.now()}-${process.pid}-${randomBytes(6).toString("hex")}`;
+                const execDir = fs.mkdtempSync(path.join(os.tmpdir(), `bkit-gate-exec-${generationId}-`));
+                try {
+                    const execLog = path.join(execDir, "gate.log");
+                    const execReports = path.join(execDir, "reports");
+                    fs.mkdirSync(execReports, { mode: 0o700 });
+                    const logPreExisted = existedInSnapshot(top, tested, log);
+                    const artifactFull = artifact !== undefined ? path.resolve(ctx.cwd, artifact) : null;
+                    const artifactPreExisted = artifactFull !== null ? existedInSnapshot(top, tested, artifactFull) : false;
+                    const clampLogFull = artifact !== undefined ? clampLogPath(ctx.cwd, fid, step, attempt) : null;
+                    const clampLogPreExisted = clampLogFull !== null ? existedInSnapshot(top, tested, clampLogFull) : false;
+                    ctx.log(`running ${scope} — full output in ${logArg}`);
+                    const fetchedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+                    const who = helperGateWho(ctx.flags.who, ["bkit tests run", gate, fid, step].filter(Boolean).join(" "));
+                    // The gate's run under the tests lock, kept for the receipt's lock-wait check.
+                    const lock = {};
+                    const runGate = () => {
+                        lock.run = runGateUnderLock(useChanged ? [...scriptCommand(gate), ...changed] : scriptCommand(gate), top, execLog, {
+                            [REPORT_DIR_ENV]: execReports,
+                            LOCAL_STACK_LOCK_WAIT_S: String(waitS),
+                            LOCAL_STACK_LOCK_WHO: who,
                         });
-                        appendRecord(clampLog, clamp);
+                        return lock.run.exitCode;
+                    };
+                    // The required full gate leaves a push receipt, so the branch's first push
+                    // reuses it; bookkeeping paths may be uncommitted, as every engine call writes one.
+                    const exitCode = sinceRaw === undefined && gate === requiredPushGate(top)
+                        ? runWithReceipt(top, gate, minPushPathspecs(readBkitConfig(top)), runGate, ctx.log, () => lock.run?.lock === "lock-wait")
+                        : runGate();
+                    if (!fs.existsSync(execLog))
+                        fs.writeFileSync(execLog, "", { mode: 0o600 });
+                    const execLogBuf = fs.readFileSync(execLog);
+                    const logText = execLogBuf.toString("utf-8");
+                    // runWithReceipt always runs the gate, so lock.run is set here.
+                    const lockExit = lock.run?.lock ?? "gate";
+                    const lockWait = lockExit === "lock-wait";
+                    const lockHolder = lockWait ? (lock.run?.status?.holder ?? null) : null;
+                    const lines = lockExit === "gate"
+                        ? Number(tailRaw) > 0
+                            ? tailLines(execLog, Number(tailRaw))
+                            : []
+                        : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
+                    for (const line of lines)
+                        ctx.log(line);
+                    if (lockWait) {
+                        ctx.emit({
+                            source: "local",
+                            verdict: null,
+                            exitCode,
+                            gate,
+                            scope,
+                            failures: null,
+                            reports: `${logArg}.reports`,
+                            log: logArg,
+                            logBytes: execLogBuf.byteLength,
+                            artifact: null,
+                            clamp: null,
+                            row: null,
+                            lockHolder,
+                        });
+                        return EXIT.AGENT_WAIT;
+                    }
+                    const couldNotRun = lockExit === "could-not-run" || COULD_NOT_RUN_EXIT_CODES.has(exitCode);
+                    const verdict = couldNotRun ? null : exitCode === 0 ? "PASS" : "FAIL";
+                    const failing = lockExit === "gate" ? reportFailures(execReports) : null;
+                    const counted = failing?.length ?? null;
+                    if (counted === null && lockExit === "gate")
+                        ctx.log(NO_REPORT_HINT);
+                    else if (verdict === "FAIL" && counted === 0)
+                        ctx.log(`the JUnit reports in $${REPORT_DIR_ENV} hold no failing case — the gate failed outside its reported tests; failures unknown`);
+                    const failures = verdict === "PASS" ? 0 : counted !== null && counted > 0 ? counted : null;
+                    const failedFields = failedTestsField(verdict === "FAIL" ? (failing ?? []).map(caseLabel) : []);
+                    let inventoriedOk = false;
+                    let inventoried = [];
+                    if (lockExit === "gate") {
+                        try {
+                            inventoried = inventoryJunitReports(execReports);
+                            inventoriedOk = true;
+                        }
+                        catch (err) {
+                            const code = err && typeof err === "object" && "code" in err
+                                ? String(err.code)
+                                : "error";
+                            ctx.log(`cannot inventory gate reports (${code})`);
+                        }
+                    }
+                    const compatReportsRoot = `${log}.reports`;
+                    let logPublishFailed = null;
+                    try {
+                        assertPublishTargetSafe(top, log, "file");
+                        assertPublishTargetSafe(top, compatReportsRoot, "dir");
                     }
                     catch (err) {
-                        // The verdict stands; the step's artifact is what failed.
-                        clamp = null;
-                        artifactFailed = err.message;
+                        logPublishFailed = err.message;
                     }
-                }
-                const row = status === undefined || lockWait
-                    ? null
-                    : appendTestRun(status, {
-                        workflow: workflow,
-                        step: step,
-                        attempt,
+                    let clamp = null;
+                    let artifactFailed = null;
+                    let stagedArtifactBuf = null;
+                    let stagedArtifactSha = null;
+                    let stagedClampBuf = null;
+                    let stagedClampSha = null;
+                    if (artifact !== undefined && artifactFull !== null) {
+                        try {
+                            assertPublishTargetSafe(top, artifactFull, "file");
+                            if (clampLogFull !== null)
+                                assertPublishTargetSafe(top, clampLogFull, "file");
+                            const stagedArtifact = path.join(execDir, "artifact.md");
+                            fs.copyFileSync(execLog, stagedArtifact);
+                            clamp = clampFile(stagedArtifact, "debug-evidence", artifact, {
+                                rawDir: null,
+                                source: scope,
+                                fetchedAt,
+                                original: outboxRel(top, log),
+                            });
+                            stagedArtifactBuf = fs.readFileSync(stagedArtifact);
+                            stagedArtifactSha = createHash("sha256").update(stagedArtifactBuf).digest("hex");
+                            stagedClampBuf = Buffer.from(`${JSON.stringify(clamp)}\n`, "utf8");
+                            stagedClampSha = createHash("sha256").update(stagedClampBuf).digest("hex");
+                        }
+                        catch (err) {
+                            clamp = null;
+                            stagedArtifactBuf = null;
+                            stagedArtifactSha = null;
+                            stagedClampBuf = null;
+                            stagedClampSha = null;
+                            artifactFailed = err.message;
+                        }
+                    }
+                    const execLogSha = createHash("sha256").update(execLogBuf).digest("hex");
+                    const logOutput = {
+                        repoRel: checkoutRelPath(top, log),
+                        resolvedPath: log,
+                        preExisted: logPreExisted,
+                        sha256: logPublishFailed === null ? execLogSha : null,
+                        bytes: logPublishFailed === null ? execLogBuf.byteLength : null,
+                    };
+                    const artifactOutput = artifactFull === null
+                        ? null
+                        : {
+                            repoRel: checkoutRelPath(top, artifactFull),
+                            resolvedPath: artifactFull,
+                            preExisted: artifactPreExisted,
+                            sha256: stagedArtifactSha,
+                            bytes: stagedArtifactBuf?.byteLength ?? null,
+                        };
+                    const clampOutput = clampLogFull === null
+                        ? null
+                        : {
+                            repoRel: checkoutRelPath(top, clampLogFull),
+                            resolvedPath: clampLogFull,
+                            preExisted: clampLogPreExisted,
+                            sha256: stagedClampSha,
+                            bytes: stagedClampBuf?.byteLength ?? null,
+                        };
+                    const reportEntries = inventoried.map((rep) => {
+                        const compatPath = path.join(compatReportsRoot, ...rep.rel.split("/"));
+                        return {
+                            rel: rep.rel,
+                            sealedRel: rep.sealedRel,
+                            sha256: rep.sha256,
+                            bytes: rep.bytes,
+                            output: {
+                                repoRel: checkoutRelPath(top, compatPath),
+                                resolvedPath: compatPath,
+                                preExisted: existedInSnapshot(top, tested, compatPath),
+                                sha256: logPublishFailed === null ? rep.sha256 : null,
+                                bytes: logPublishFailed === null ? rep.bytes : null,
+                            },
+                            failures: rep.failures,
+                        };
+                    });
+                    const row = status === undefined
+                        ? null
+                        : withStatusAppendLock(top, status, () => {
+                            const { run: nextRun, workflowStartedAt } = nextStepRunInfo(status, workflow, step);
+                            let localEvidence;
+                            if (!couldNotRun) {
+                                const outbox = outboxRoot(top);
+                                if (outbox === null) {
+                                    ctx.log("local gate evidence capture unavailable: no git common outbox");
+                                }
+                                else {
+                                    const evidenceRoot = path.join(outbox, "gate-evidence");
+                                    const evidenceDir = path.join(evidenceRoot, generationId);
+                                    const manifestPath = path.join(evidenceDir, "manifest.json");
+                                    try {
+                                        fs.mkdirSync(evidenceRoot, { recursive: true, mode: 0o700 });
+                                        fs.mkdirSync(evidenceDir, { mode: 0o700 });
+                                        const sealedLogPath = path.join(evidenceDir, "gate.log");
+                                        fs.copyFileSync(execLog, sealedLogPath, fs.constants.COPYFILE_EXCL);
+                                        fs.chmodSync(sealedLogPath, 0o600);
+                                        if (fileHash(sealedLogPath) !== execLogSha) {
+                                            throw Object.assign(new Error("sealed log digest mismatch"), {
+                                                code: "EINTEGRITY",
+                                            });
+                                        }
+                                        for (const rep of inventoried) {
+                                            const sealedRepPath = path.join(evidenceDir, ...rep.sealedRel.split("/"));
+                                            if (!sealedRepPath.startsWith(evidenceDir + path.sep)) {
+                                                throw Object.assign(new Error("unsafe report path"), {
+                                                    code: "EINVAL",
+                                                });
+                                            }
+                                            fs.mkdirSync(path.dirname(sealedRepPath), {
+                                                recursive: true,
+                                                mode: 0o700,
+                                            });
+                                            fs.copyFileSync(path.join(execReports, ...rep.rel.split("/")), sealedRepPath, fs.constants.COPYFILE_EXCL);
+                                            fs.chmodSync(sealedRepPath, 0o600);
+                                            if (fileHash(sealedRepPath) !== rep.sha256) {
+                                                throw Object.assign(new Error("sealed report digest mismatch"), {
+                                                    code: "EINTEGRITY",
+                                                });
+                                            }
+                                        }
+                                        const manifest = {
+                                            kind: "bkit-local-gate-evidence",
+                                            version: 1,
+                                            id: generationId,
+                                            row: {
+                                                workflow: workflow,
+                                                workflowStartedAt,
+                                                step: step,
+                                                attempt: attempt ?? null,
+                                                run: nextRun,
+                                                source: "local",
+                                                verdict,
+                                                exitCode,
+                                                failures,
+                                                scope,
+                                                log: logArg,
+                                                resolvedLog: log,
+                                                artifact: artifact ?? null,
+                                                tested,
+                                                failedTests: failedFields.failedTests ?? null,
+                                                failedTestsTruncated: failedFields.failedTestsTruncated === true,
+                                            },
+                                            rawLog: {
+                                                sealedRel: "gate.log",
+                                                sha256: execLogSha,
+                                                bytes: execLogBuf.byteLength,
+                                                output: logOutput,
+                                            },
+                                            artifactOutput,
+                                            clampOutput,
+                                            reportsComplete: inventoriedOk && inventoried.length > 0,
+                                            reports: reportEntries,
+                                        };
+                                        const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+                                        const expectedManifestSha = createHash("sha256")
+                                            .update(manifestText)
+                                            .digest("hex");
+                                        fs.writeFileSync(manifestPath, manifestText, { flag: "wx", mode: 0o600 });
+                                        const actualManifestSha = fileHash(manifestPath);
+                                        if (actualManifestSha !== expectedManifestSha) {
+                                            throw Object.assign(new Error("manifest digest mismatch"), {
+                                                code: "EINTEGRITY",
+                                            });
+                                        }
+                                        localEvidence = {
+                                            version: 1,
+                                            id: generationId,
+                                            manifest: `gate-evidence/${generationId}/manifest.json`,
+                                            sha256: actualManifestSha,
+                                        };
+                                    }
+                                    catch (err) {
+                                        localEvidence = undefined;
+                                        if (fs.statSync(evidenceDir, { throwIfNoEntry: false })?.isDirectory()) {
+                                            fs.rmSync(manifestPath, { force: true });
+                                        }
+                                        const code = err &&
+                                            typeof err === "object" &&
+                                            "code" in err &&
+                                            typeof err.code === "string"
+                                            ? String(err.code)
+                                            : "error";
+                                        ctx.log(`local gate evidence capture unavailable (${code}) — preserving formal result without localEvidence`);
+                                    }
+                                }
+                            }
+                            return appendTestRun(top, status, {
+                                workflow: workflow,
+                                step: step,
+                                attempt,
+                                run: nextRun,
+                                verdict,
+                                exitCode,
+                                failures,
+                                scope,
+                                log: logArg,
+                                artifact,
+                                source: "local",
+                                tested,
+                                ...failedFields,
+                                localEvidence,
+                            }, statusArg);
+                        }, statusArg);
+                    // Publish compatibility views only after private sealing and formal row publication complete.
+                    if (logPublishFailed === null) {
+                        try {
+                            publishCompatViews(top, log, execLog, execReports, inventoried);
+                        }
+                        catch (err) {
+                            logPublishFailed = err.message;
+                        }
+                    }
+                    if (artifact !== undefined &&
+                        artifactFull !== null &&
+                        artifactFailed === null &&
+                        stagedArtifactBuf !== null &&
+                        stagedClampBuf !== null &&
+                        clamp !== null) {
+                        try {
+                            const clampLog = clampLogPath(ctx.cwd, fid, step, attempt);
+                            assertPublishTargetSafe(top, artifactFull, "file");
+                            assertPublishTargetSafe(top, clampLog, "file");
+                            publishSafeFile(top, artifactFull, { bytes: stagedArtifactBuf });
+                            publishSafeFile(top, clampLog, { bytes: stagedClampBuf });
+                        }
+                        catch (err) {
+                            clamp = null;
+                            artifactFailed = err.message;
+                        }
+                    }
+                    ctx.emit({
+                        source: "local",
                         verdict,
                         exitCode,
-                        failures,
+                        gate,
                         scope,
+                        failures,
+                        reports: `${logArg}.reports`,
                         log: logArg,
-                        artifact,
-                        source: "local",
-                        tested,
-                        ...failedTestsField(verdict === "FAIL" ? (failing ?? []).map(caseLabel) : []),
+                        logBytes: execLogBuf.byteLength,
+                        artifact: artifact ?? null,
+                        clamp,
+                        row,
+                        lockHolder,
                     });
-                ctx.emit({
-                    source: "local",
-                    verdict,
-                    exitCode,
-                    gate,
-                    scope,
-                    failures,
-                    reports: `${logArg}.reports`,
-                    log: logArg,
-                    logBytes: fs.statSync(log).size,
-                    artifact: lockWait ? null : (artifact ?? null),
-                    clamp,
-                    row,
-                    lockHolder,
-                });
-                if (artifactFailed !== null) {
-                    ctx.log(`--artifact ${artifact}: ${artifactFailed}`);
-                    return EXIT_ARTIFACT_STEP;
+                    if (logPublishFailed !== null) {
+                        ctx.log(`--log ${logArg}: ${logPublishFailed}`);
+                        return EXIT_ARTIFACT_STEP;
+                    }
+                    if (artifactFailed !== null) {
+                        ctx.log(`--artifact ${artifact}: ${artifactFailed}`);
+                        return EXIT_ARTIFACT_STEP;
+                    }
+                    if (couldNotRun) {
+                        ctx.log(lock.run?.status?.outcome === "held-too-long"
+                            ? `${scope} could not finish (exit ${exitCode}: stopped at the tests-lock hold limit) — its tests have no result; this is not a FAIL verdict`
+                            : `${scope} could not run (exit ${exitCode}: ${lockExit === "could-not-run" ? "tests lock refused" : exitCode === 126 ? "not executable" : "command not found"}) — no tests executed; this is not a FAIL verdict`);
+                        return EXIT_COULD_NOT_RUN;
+                    }
+                    ctx.log(`verdict ${verdict} (exit ${exitCode})`);
+                    return verdict === "PASS" ? EXIT.OK : EXIT.NO;
                 }
-                if (lockWait)
-                    return EXIT.AGENT_WAIT;
-                if (couldNotRun) {
-                    ctx.log(lock.run?.status?.outcome === "held-too-long"
-                        ? `${scope} could not finish (exit ${exitCode}: stopped at the tests-lock hold limit) — its tests have no result; this is not a FAIL verdict`
-                        : `${scope} could not run (exit ${exitCode}: ${lockExit === "could-not-run" ? "tests lock refused" : exitCode === 126 ? "not executable" : "command not found"}) — no tests executed; this is not a FAIL verdict`);
-                    return EXIT_COULD_NOT_RUN;
+                finally {
+                    fs.rmSync(execDir, { recursive: true, force: true });
                 }
-                ctx.log(`verdict ${verdict} (exit ${exitCode})`);
-                return verdict === "PASS" ? EXIT.OK : EXIT.NO;
             },
         },
         red: {
-            summary: "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
+            summary: "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
             use: "workflow",
             flags: [
                 FILE_FLAG,
@@ -1936,11 +2878,12 @@ export const testsCommand = {
                     throw new CommandError(EXIT.USAGE, "--log must be non-empty");
                 const log = path.resolve(ctx.cwd, logArg);
                 const top = toplevel(ctx.cwd);
+                const status = statusFile(ctx);
+                requireOpenPlanTestsStep(status, workflow, group);
                 const exists = (p) => fs.existsSync(path.resolve(ctx.cwd, p));
                 const plan = ctx.flags.plan.find(exists);
                 const planText = plan ? fs.readFileSync(path.resolve(ctx.cwd, plan), "utf-8") : "";
                 const parsed = parsePlanBlocks(planText);
-                const status = statusFile(ctx);
                 const attempt = redAttempt(status, workflow, group);
                 const refusal = planRefusal(plan, parsed);
                 if (refusal !== undefined) {
@@ -1995,11 +2938,20 @@ export const testsCommand = {
                 const takeovers = new Map(planTakeovers(planText).map((k) => [redKey(k.task, k.test, k.name), k]));
                 const baselines = [...proven.values()];
                 const fromOf = (task, test, name) => {
-                    const k = takeovers.get(redKey(task, test, name));
-                    if (k === undefined)
+                    if (!takeovers.has(redKey(task, test, name)))
                         return undefined;
-                    const owned = baselines.some((b) => b.task === k.from && b.test === k.test && sameTestName(b.testName, k.name));
-                    return owned ? k.from : undefined;
+                    const at = parsed.tasks.findIndex((b) => b.task === task);
+                    const posix = path.posix.normalize(test);
+                    for (let i = at - 1; i >= 0; i -= 1) {
+                        const earlier = parsed.tasks[i];
+                        const names = (earlier.testFirst?.tests ?? []).some((x) => path.posix.normalize(x.test) === posix && sameTestName(x.name, name));
+                        if (!names)
+                            continue;
+                        const owned = baselines.some((b) => b.task === earlier.task && b.test === test && sameTestName(b.testName, name));
+                        if (owned)
+                            return earlier.task;
+                    }
+                    return undefined;
                 };
                 const runStartRaw = activeRunStart(status, workflow)?.parentSha;
                 const runStart = typeof runStartRaw === "string" ? runStartRaw : undefined;
@@ -2212,7 +3164,6 @@ export const testsCommand = {
                 gaps: "[{task, kind, detail, fixable, logLine}]: no-test-first | test-first-malformed | test-first-unread (task null: a plan-level format problem) | not-green | exception-refused (a task whose only test field is a TEST EXCEPTION not honoured) | delete-still-referenced (a DELETE line's file still exists, or its name is still found in the tree); fixable is null when the gap needs a diff read; logLine is the line the verifier appends",
                 alreadyLanded: "[{task, test, name, reason}]: tests the tests step accepted as passing before any task code (passed-accepted on the red row); no red is due for them",
                 unproven: "[{task, test, name, detail}]: tests with no proven red (no build-tests-red row, or a state other than red, red-not-loaded, updated or passed-accepted) and no honoured TEST EXCEPTION; never a gap — the owner answers them once, at the end of the build",
-                changed: "[{task, test, name, reason, diff, additive}]: plan-named tests (every group) a code step changed under a BLOCKED line naming them (the step's changedTests record), with the diff of the test's own lines since its baseline and whether it only adds lines; never a gap — the owner answers them once, at the end of the build",
                 takenOver: "[{task, from, test, name, state, diff, additive}]: planned tests a later task took over (a red entry with from); diff / additive compare the test's own lines at the earlier owner's red with the file now (null when a side cannot be read); never a gap, never unproven",
                 updated: "[{task, test, name, base, additive, diff}]: existing tests the tests step changed (updated on the red row); base is the group's start commit; additive = the test's own lines since base gained lines and lost none (null when a side cannot be read), diff = their unified line diff; the verifier judges each diff — it may add expectations, never remove or loosen one",
                 log: "where the report was written (as given)",
@@ -2247,20 +3198,7 @@ export const testsCommand = {
                     (resolveGate(top, [BKIT_TEST_FILE_SCRIPT]) === null
                         ? `\`${BKIT_TEST_FILE_SCRIPT}\` is not declared in package.json`
                         : undefined);
-                const changed = [
-                    ...lockBaselines(workflowRows(statusFile(ctx), workflow), plannedKeys(planText)).values(),
-                ]
-                    .filter((b) => b.fromChange && b.reasons.length > 0)
-                    .map((b) => ({
-                    task: b.task,
-                    test: b.test,
-                    name: b.testName,
-                    reason: b.reasons.join("; "),
-                    ...(() => {
-                        const d = baselineDiff(top, b.origin, b.test, b.testName);
-                        return { diff: d?.diff ?? null, additive: d?.additive ?? null };
-                    })(),
-                }));
+                const statusPath = statusFile(ctx);
                 const empty = {
                     verdict: null,
                     rows: [],
@@ -2270,7 +3208,6 @@ export const testsCommand = {
                     unproven: [],
                     updated: [],
                     takenOver: [],
-                    changed,
                     outputs: [],
                 };
                 if (reason !== undefined) {
@@ -2285,13 +3222,15 @@ export const testsCommand = {
                         unproven: [],
                         updated: [],
                         takenOver: [],
-                        changed,
                         log: logArg,
                     });
                     ctx.log(`test-first not enforced: ${reason}`);
                     return refusal === undefined ? EXIT.OK : EXIT.NO;
                 }
-                const reds = redEntries(statusFile(ctx), workflow);
+                const reds = redEntries(statusPath, workflow);
+                const touched = touchedTests(top, statusPath, workflow, planText);
+                const drifted = new Set(touched.map((c) => redKey(c.task, c.test, c.name)));
+                const audited = new Set();
                 const groupOf = (task) => parsed.tasks.find((b) => b.task === task)?.group;
                 const landed = [];
                 const unproven = [];
@@ -2371,9 +3310,16 @@ export const testsCommand = {
                             else
                                 unproven.push({ task: s.task, test: t.test, name: t.name, detail });
                         };
-                        const red = reds.get(redKey(s.task, t.test, t.name));
+                        const key = redKey(s.task, t.test, t.name);
+                        audited.add(key);
+                        const red = reds.get(key);
                         if (red === undefined)
                             noRed(`no tests step recorded a red for it (\`bkit tests red --group=${groupOf(s.task) ?? "N"}\`)`);
+                        else if ((red.state === "passed-accepted" || RED_PROVEN.has(red.state)) &&
+                            drifted.has(key)) {
+                            row.red = "changed";
+                            noRed("the test's lines changed after its recorded red without an approved takeover or TEST EXCEPTION");
+                        }
                         else if (red.state === "passed-accepted") {
                             row.red = red.state;
                             landed.push({ task: s.task, test: t.test, name: t.name, reason: red.reason ?? "" });
@@ -2409,6 +3355,15 @@ export const testsCommand = {
                 gaps.push(...deleteGaps(top, repoRel(top, ctx.cwd, plan), parsed.tasks.filter((t) => group === undefined || t.group === group), parsed.tasks));
                 for (const e of parsed.errors)
                     gaps.push(gapOf(null, "test-first-unread", `\`${plan}:${e.line}\` ${e.message} — tests there were not audited; the plan's blocks need fixing`));
+                // A planned test of a group this audit skips still holds its recorded lines.
+                for (const c of touched)
+                    if (!audited.has(redKey(c.task, c.test, c.name)))
+                        unproven.push({
+                            task: c.task,
+                            test: c.test,
+                            name: c.name,
+                            detail: "the test's lines changed after its recorded red without an approved takeover or TEST EXCEPTION",
+                        });
                 const verdict = verdictOf(gaps);
                 writeAuditReport(log, {
                     enforced: true,
@@ -2421,7 +3376,6 @@ export const testsCommand = {
                     unproven,
                     updated,
                     takenOver,
-                    changed,
                     outputs,
                 });
                 ctx.emit({
@@ -2433,7 +3387,6 @@ export const testsCommand = {
                     unproven,
                     updated,
                     takenOver,
-                    changed,
                     log: logArg,
                 });
                 ctx.log(`test-first audit: ${gaps.length} gap(s), ${unproven.length} unproven — report in ${logArg}`);
@@ -2466,12 +3419,17 @@ export const testsCommand = {
                     type: "boolean",
                     help: "also refuse a plan whose `**Ledger rows:**` line is absent, unfilled or names a key with no docs/decisions.jsonl or docs/deferrals.jsonl row (the `ledgers check` test)",
                 },
+                {
+                    name: "no-packing",
+                    type: "boolean",
+                    help: "skip the adjacent-group packing check (mid-build checks)",
+                },
             ],
             output: {
                 plan: "the plan file checked (as given)",
                 groups: "[{group, title, tasks, tests, kb}]: each group's tasks, planned TEST FIRST tests and size",
                 tasks: "[{task, group, tests, files}]: each task's planned tests and distinct test files",
-                problems: "[{line, kind, message}]: format | stray | field | depends | cap | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
+                problems: "[{line, kind, message}]: format | stray | field | depends | cap | packing | inventory | matrix | supersession | markers | ledger (--ledger-rows only) — each refuses the plan",
                 existence: "[{line, task, message}]: READ / UPDATE / DELETE files or symbols not found; refuses only with --existence=refuse",
                 existing: "[{line, task, test, name}]: planned tests of open tasks whose name a test in their file already carries, takeovers left out; reported only, never refuses",
                 takeovers: "[{task, from, test, name, line, sameGroup}]: planned tests a later task names that an earlier task (`from`, the nearest) also names; reported only, never refuses",
@@ -2490,7 +3448,9 @@ export const testsCommand = {
                     throw new CommandError(EXIT.USAGE, `--plan ${plan} does not exist`);
                 const text = fs.readFileSync(planAbs, "utf-8");
                 const caps = planCaps(ctx.cwd);
-                const { groups, sizes, problems } = checkPlanText(text, caps);
+                const { groups, sizes, problems } = checkPlanText(text, caps, {
+                    packing: ctx.flags.noPacking !== true,
+                });
                 if (ctx.flags.ledgerRows === true)
                     problems.push(...ledgerRowProblems(toplevel(ctx.cwd), text));
                 const existence = planExistence(text, toplevel(ctx.cwd));

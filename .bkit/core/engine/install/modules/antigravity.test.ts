@@ -17,6 +17,8 @@ import {
 import { buildAntigravityModelLookup, parseEffortMap } from "../../render/models";
 import { getBkitDocsRoot } from "../../shared/package-roots";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest";
+import { stampManagedVersion } from "../version-file";
+import { applyCodexSkill } from "./codex";
 import type { ModuleContext } from "./index";
 
 const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
@@ -58,8 +60,99 @@ describe("applyAntigravityWorkflowSkill", () => {
     const wf = '---\ndescription: "Ship Feature"\n---\n\n# Ship\n\nBody.\n';
     const out = applyAntigravityWorkflowSkill(wf, "bkit-ship", DEFAULT_ISSUE_TRACKER);
     expect(out).toMatch(/^---\nname: bkit-ship\n/);
-    expect(out).toContain('description: "Ship Feature"');
+    expect(out).toContain('description: "Ship Feature (Antigravity)"');
     expect(out).toContain("# Ship");
+  });
+
+  it("tags Antigravity and Codex workflow skills distinctly and redirects Antigravity from Codex skills", () => {
+    const wf =
+      '---\ndescription: "Build Feature — Autonomous implementation"\n---\n\n# Build\n\nBody.\n';
+    const agyOut = applyAntigravityWorkflowSkill(wf, "bkit-build", DEFAULT_ISSUE_TRACKER);
+    const codexOut = applyCodexSkill(wf, "bkit-build", DEFAULT_ISSUE_TRACKER);
+
+    expect(agyOut).toContain(
+      'description: "Build Feature — Autonomous implementation (Antigravity)"',
+    );
+    expect(codexOut).toContain('description: "Build Feature — Autonomous implementation (Codex)"');
+
+    expect(
+      applyAntigravityWorkflowSkill(
+        '---\ndescription: "Build Feature (Antigravity)"\n---\n\n# Build\n',
+        "bkit-build",
+        DEFAULT_ISSUE_TRACKER,
+      ),
+    ).toContain('description: "Build Feature (Antigravity)"');
+    expect(
+      applyCodexSkill(
+        '---\ndescription: "Build Feature (Codex)"\n---\n\n# Build\n',
+        "bkit-build",
+        DEFAULT_ISSUE_TRACKER,
+      ),
+    ).toContain('description: "Build Feature (Codex)"');
+    expect(applyCodexSkill("# Bare\n", "bkit-auto", DEFAULT_ISSUE_TRACKER)).toMatch(
+      /^description: "?bkit bkit-auto workflow \(Codex\)"?$/m,
+    );
+
+    const stamped = stampManagedVersion(codexOut, "9.9.9");
+    const parts = stamped.split(/<!-- bkit:managed v9\.9\.9[^\n]*-->\n\n/);
+    expect(parts).toHaveLength(2);
+    const afterMarker = parts[1];
+    const firstBodyLine = afterMarker.split("\n")[0];
+    expect(firstBodyLine).toMatch(/Antigravity/i);
+    expect(firstBodyLine).toContain(".agents/plugins/bkit/skills/bkit-build/SKILL.md");
+    expect(afterMarker.indexOf(".agents/plugins/bkit/skills/bkit-build/SKILL.md")).toBeLessThan(
+      afterMarker.indexOf("# Build"),
+    );
+    expect(codexOut).not.toContain("`view_file`");
+    expect(codexOut).not.toContain("spawn_agent");
+    expect(codexOut).not.toContain("**Subagent spawns:**");
+  });
+
+  it("deduplicates the Antigravity redirect and strips repeated CRLF blank lines in applyCodexSkill", () => {
+    const autoRedirect =
+      "> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-auto/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-auto/SKILL.md` instead.";
+    const buildRedirect =
+      "> **Antigravity host:** This file is the Codex CLI skill (`.agents/skills/bkit-build/SKILL.md`). In Google Antigravity, read and follow `.agents/plugins/bkit/skills/bkit-build/SKILL.md` instead.";
+
+    const bareFresh = applyCodexSkill("\r\n\r\n\r\n# Bare\r\n", "bkit-auto", DEFAULT_ISSUE_TRACKER);
+    expect(bareFresh.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(bareFresh).toContain(`---\n\n${autoRedirect}\n\n# Bare\r\n`);
+    expect(bareFresh).not.toContain(`${autoRedirect}\n\n\r\n`);
+
+    const bareGuarded = applyCodexSkill(
+      `\r\n\r\n${autoRedirect}\r\n\r\n# Bare\r\n`,
+      "bkit-auto",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(bareGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(bareGuarded).toContain(`---\n\n${autoRedirect}\r\n\r\n# Bare\r\n`);
+    expect(bareGuarded).not.toContain("---\n\n\r\n");
+
+    const fmFresh = applyCodexSkill(
+      '---\r\ndescription: "Build Feature"\r\n---\r\n\r\n\r\n# Build\r\n',
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(fmFresh.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(fmFresh).toContain(`---\n\n${buildRedirect}\n\n# Build\r\n`);
+    expect(fmFresh).not.toContain(`${buildRedirect}\n\n\r\n`);
+
+    const fmGuarded = applyCodexSkill(
+      `---\r\nname: bkit-build\r\ndescription: "Build Feature (Codex)"\r\n---\r\n\r\n\r\n${buildRedirect}\r\n\r\n# Build\r\n`,
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(fmGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(fmGuarded).toContain(`---\n\n${buildRedirect}\r\n\r\n# Build\r\n`);
+    expect(fmGuarded).not.toContain("---\n\n\r\n");
+
+    const lfGuarded = applyCodexSkill(
+      `---\nname: bkit-build\ndescription: "Build Feature (Codex)"\n---\n\n\n${buildRedirect}\n\n# Build\n`,
+      "bkit-build",
+      DEFAULT_ISSUE_TRACKER,
+    );
+    expect(lfGuarded.match(/> \*\*Antigravity host:\*\*/g)).toHaveLength(1);
+    expect(lfGuarded).toContain(`---\n\n${buildRedirect}\n\n# Build\n`);
   });
 });
 
@@ -68,23 +161,42 @@ describe("renderAntigravityAgentsSkills", () => {
     const ctx = makeCtx();
     renderAntigravityAgentsSkills(ctx);
 
-    // Subagent prompt mirror inside the plugin.
+    // Subagent prompt mirror inside the plugin: builder pins carbon, judge pins neon at xhigh.
     const prompt = path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, "bkit-build-plan-tasks.md");
     expect(fs.existsSync(prompt)).toBe(true);
     const promptBody = fs.readFileSync(prompt, "utf-8");
     expect(promptBody).toContain("name: bkit-build-plan-tasks");
-    expect(promptBody).toMatch(/^model: gemini-4-argon$/m);
+    expect(promptBody).toMatch(/^model: gemini-4-carbon$/m);
+    expect(promptBody).toMatch(/^effort: medium$/m);
     expect(promptBody).toContain("- view_file");
     expect(promptBody).toContain("bkit:managed v9.9.9");
+
+    const judgePrompt = path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, "bkit-design-review-1.md");
+    expect(fs.existsSync(judgePrompt)).toBe(true);
+    const judgeBody = fs.readFileSync(judgePrompt, "utf-8");
+    expect(judgeBody).toMatch(/^model: gemini-4-neon$/m);
+    expect(judgeBody).toMatch(/^effort: xhigh$/m);
 
     // Workflow skill inside the plugin.
     const skill = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR, "bkit-build", "SKILL.md");
     expect(fs.existsSync(skill)).toBe(true);
     const skillBody = fs.readFileSync(skill, "utf-8");
     expect(skillBody).toMatch(/^---\nname: bkit-build\n/);
-    // Subagent references resolve to the PLUGIN's agents/ dir, never `.agents/prompts/`.
+    // Subagent references resolve to the PLUGIN's agents/ dir via invoke_subagent, never `.agents/prompts/`.
     expect(skillBody).toContain(".agents/plugins/bkit/agents/");
     expect(skillBody).not.toContain(".agents/prompts/");
+    expect(skillBody).toContain(
+      '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
+    );
+    expect(skillBody).toContain("- **Subagent spawns:**");
+    expect(skillBody).toContain("- **Shell cwd:**");
+    expect(skillBody).not.toContain("cwd persists across subsequent Bash calls");
+
+    // bkit-auto has no Agent tool calls, so it gets no Subagent spawns protocol and routes via Skill rewrite.
+    const autoSkill = path.join(tmpDir, ANTIGRAVITY_SKILLS_DIR, "bkit-auto", "SKILL.md");
+    const autoBody = fs.readFileSync(autoSkill, "utf-8");
+    expect(autoBody).not.toContain("- **Subagent spawns:**");
+    expect(autoBody).toContain("`.agents/plugins/bkit/skills/<name>/SKILL.md`");
 
     expect(ctx.ws.writes.length).toBeGreaterThan(0);
   });
@@ -128,5 +240,39 @@ describe("runAntigravityModule", () => {
     const ctx = makeCtx({ installedModules: new Set(["core", "antigravity"]) });
     runAntigravityModule(ctx);
     expect(ctx.advisories.some((a) => a.id === "antigravity-codex-skill-overlap")).toBe(false);
+  });
+
+  it("antigravity-setup advisory describes SessionStart and hybrid swarm delegation", () => {
+    const ctx = makeCtx({ installedModules: new Set(["core", "codex", "antigravity"]) });
+    runAntigravityModule(ctx);
+
+    const setup = ctx.advisories.find((a) => a.id === "antigravity-setup");
+    expect(setup).toBeDefined();
+    const action = setup!.action;
+
+    expect(action).toContain("SessionStart");
+    expect(action).toContain("PreToolUse");
+    expect(action).toContain(".agents/plugins/bkit/hooks.json");
+    for (const tool of [
+      "write_to_file",
+      "replace_file_content",
+      "multi_replace_file_content",
+      "write_file",
+      "edit_file",
+      "view_file",
+      "read_file",
+      "run_command",
+    ]) {
+      expect(action).toContain(tool);
+    }
+
+    expect(action).toContain("invoke_subagent");
+    expect(action).toContain('TypeName: "self"');
+    expect(action).toContain('Workspace: "inherit"');
+    expect(action).toContain('Model: "inherit"');
+    expect(action).toContain("swarm");
+    expect(action).toContain('action: "add"');
+    expect(action).toContain("<model>-<effort>");
+    expect(action).toContain('workspace: "inherit"');
   });
 });

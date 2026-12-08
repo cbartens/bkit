@@ -4,8 +4,8 @@
 //
 // Wired from `.cursor/hooks.json`:
 //   - beforeShellExecution → force-push / recursive-rm / dangerous git+gh; shell reads of
-//     .env / private-key files ask
-//   - preToolUse (Read|TabRead) → .env ask; private-key deny
+//     .env / private-key files refused
+//   - preToolUse (Read|TabRead) → .env refused once; private-key deny
 //
 // Output: JSON `{ permission: "allow"|"ask"|"deny", user_message?, agent_message? }`
 // Exit 0 always on a decided permission. failClosed:true in hooks.json blocks on crash.
@@ -30,8 +30,15 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
+
+// {{BKIT_PART guardrails-advice.js}}
 
 // {{BKIT_PART gateguard-engine.js}}
+
+// {{BKIT_PART shell-lex.js}}
+
+// {{BKIT_PART guardrails-cmd.js}}
 
 // {{BKIT_PART guardrails-shell.js}}
 
@@ -40,6 +47,16 @@ const path = require("node:path");
 // {{BKIT_PART guardrails-tiers.js}}
 
 // {{BKIT_PART guardrails-read.js}}
+
+// {{BKIT_PART guardrails-context.js}}
+
+// {{BKIT_PART antigravity-hook.js}}
+
+// {{BKIT_PART guardrails-retry.js}}
+
+if (typeof lexShell !== "function") {
+  throw new Error("bkit: unrendered hook template");
+}
 
 function allow() {
   return { permission: "allow" };
@@ -65,28 +82,37 @@ function deny(userMessage, agentMessage) {
  * @param {string} cmd
  * @param {{ cwd?: string, root?: string, dirs: string[] }} ctx the call's directories (`hookContext`)
  */
-function decideShell(cmd, ctx, session) {
+function decideShell(cmd, hookCtx, session) {
   const c = cmd.trim();
+  const ctx = withGuardContext(hookCtx);
   const v = classifyShell(c, "cursor", ctx);
   if (!v) return allow();
-  const advice = composeAdvice(v, "cursor", ADVICE_BUDGETS.cursor, { command: c, ctx, session });
+  const advice = composeAdvice(v, "cursor", ADVICE_BUDGETS.cursor, {
+    command: c,
+    ctx,
+    session,
+    reserve: adviceSize(AG_RETRY_SUFFIX, ADVICE_BUDGETS.cursor.unit),
+  });
+  if (v.tier === "refuse-once") {
+    const held = holdOrRetry(
+      "guardrails",
+      session,
+      JSON.stringify([ctx.cwd || "", c]),
+      advice.text,
+      { host: "cursor", session, cwd: ctx.cwd, fid: ctx.guard.fid, rule: v.id, command: c },
+      ctx.guard,
+    );
+    if (held.allow) return held.reason ? { permission: "allow", agent_message: held.reason } : allow();
+    acknowledgeSelected(advice.selected);
+    return deny(held.reason);
+  }
   acknowledgeSelected(advice.selected);
   switch (v.tier) {
     case "deny":
       return deny(`Blocked: ${v.what} is denied by bkit Cursor guardrails.`, advice.text);
     case "ask":
       return ask(
-        `bkit Cursor guardrails: confirm this destructive or privileged shell command (${v.what}).`,
-        advice.text,
-      );
-    case "secret":
-      return ask(
-        "bkit Cursor guardrails: confirm a shell read of an env, secrets or private-key file.",
-        advice.text,
-      );
-    case "fetch":
-      return ask(
-        "bkit Cursor guardrails: confirm an outbound curl or wget to a host that is not on the network allowlist.",
+        `bkit Cursor guardrails: confirm this production command (${v.what}).`,
         advice.text,
       );
     default:
@@ -96,20 +122,17 @@ function decideShell(cmd, ctx, session) {
   }
 }
 
-/** @param {string} filePath */
-function decideRead(filePath) {
+/**
+ * @param {string} filePath
+ * @param {{ cwd?: string, root?: string, dirs: string[] }} hookCtx the call's directories (`hookContext`)
+ * @param {string | undefined} session
+ */
+function decideRead(filePath, hookCtx, session) {
   const v = classifyRead(filePath);
   if (!v) return allow();
-  if (v.tier === "deny") {
-    return deny(
-      "Blocked: reading private-key material is denied by bkit Cursor guardrails.",
-      `NEVER read ${v.path}.\nAsk the user to supply what you need without putting the key in this conversation.`,
-    );
-  }
-  return ask(
-    "bkit Cursor guardrails: confirm reading an env or secrets file.",
-    `Reading ${v.path} may expose secrets.\nPrefer direnv or documented non-secret examples.`,
-  );
+  const read = readVerdict(v, "cursor", { hookCtx, session });
+  if (!read.allow) return deny(read.reason);
+  return read.reason ? { permission: "allow", agent_message: read.reason } : allow();
 }
 
 /**
@@ -142,12 +165,20 @@ function bkitGuardrails(payload) {
       input.target_file ||
       input.targetFile ||
       "";
-    return decideRead(String(filePath));
+    return decideRead(
+      String(filePath),
+      hookContext(payload),
+      payload.session_id || payload.conversation_id,
+    );
   }
 
   // beforeReadFile may put path at top level
   if (typeof payload.path === "string" && !payload.command) {
-    return decideRead(payload.path);
+    return decideRead(
+      payload.path,
+      hookContext(payload),
+      payload.session_id || payload.conversation_id,
+    );
   }
 
   return null;

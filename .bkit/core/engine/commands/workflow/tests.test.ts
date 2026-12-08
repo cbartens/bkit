@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
+import childProcessModule, { spawnSync } from "node:child_process";
+import fsModule, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -15,6 +16,7 @@ import {
   BKIT_LINT_FILE_SCRIPT,
   BKIT_TEST_FILE_SCRIPT,
 } from "../../install/manifest";
+import { testRunProblem } from "../../ledgers/status";
 import { runCommand } from "../lib";
 import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { CONFIG_DEFAULTS, type TaskCaps } from "../../shared/settings";
@@ -22,7 +24,6 @@ import { getCoreRoot } from "../../shared/package-roots";
 import { taskCapDefaultsNamed } from "../../checks/before/repo";
 import {
   blockHash,
-  blockedTests,
   checkPlanText,
   gateScope,
   planTakeovers,
@@ -39,10 +40,11 @@ import {
   testBlock,
   testSpan,
   testsCommand,
+  touchedTests,
 } from "./tests";
 import { parseJunit, reportFailures, type JunitCase } from "./junit";
-import { writeStepRow } from "./steps";
 import { gappedTasks } from "./tasks";
+import * as testsJump from "./tests-jump";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -111,6 +113,482 @@ async function run(argv: string[], at = cwd, verb = "run") {
 
 const BUILD = [...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=logs/test.md"];
 const readLog = () => fs.readFileSync(path.join(cwd, "logs/test.md"), "utf-8");
+
+it("a passing diagnostic leaves the original gate failed and its counts unchanged", async () => {
+  fs.appendFileSync(path.join(cwd, ".gitignore"), "\n/status.jsonl\n/gate.log*\n");
+  fs.writeFileSync(path.join(cwd, "tests.test.ts"), "fixture\n");
+  fs.writeFileSync(
+    path.join(cwd, "package.json"),
+    scripts({ [SHALLOW]: "x", "bkit:test:file": "x" }),
+  );
+  spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "add",
+      "-A",
+    ],
+    { cwd },
+  );
+  const committed = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "fixture",
+    ],
+    { cwd },
+  );
+  expect(committed.status).toBe(0);
+  const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).stdout.trim();
+  expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", base], { cwd }).status).toBe(0);
+  const status = path.join(cwd, "status.jsonl");
+  fs.writeFileSync(
+    status,
+    `${JSON.stringify({
+      type: "runtime-resolved",
+      workflow: "build",
+      runtime: "LOCAL",
+      runtimeWorktrees: true,
+      baseSha: base,
+    })}\n${JSON.stringify({
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-09T00:00:01Z",
+    })}\n`,
+  );
+  vi.stubEnv("FAKE_EXIT", "1");
+  vi.stubEnv(
+    "FAKE_REPORT_A",
+    '<testsuite><testcase file="tests.test.ts" name="one"><failure/></testcase>' +
+      '<testcase file="tests.test.ts" name="two"><failure/></testcase></testsuite>',
+  );
+  const gateRun = await run(
+    [
+      `--gate=${SHALLOW}`,
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${path.join(cwd, "gate.log")}`,
+    ],
+    cwd,
+  );
+  expect(gateRun.code).toBe(1);
+  const original = gateRun.json.row;
+  expect(original).toMatchObject({
+    verdict: "FAIL",
+    failures: 2,
+    failedTests: ["tests.test.ts > one", "tests.test.ts > two"],
+  });
+  const bytes = fs.readFileSync(status);
+  vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("FAKE_REPORT_A", "");
+  vi.stubEnv(
+    "FAKE_JUNIT",
+    '<testsuite><testcase file="tests.test.ts" name="one"/>' +
+      '<testcase file="tests.test.ts" name="two"/></testsuite>',
+  );
+  const result = await run(
+    [`--log=${path.join(cwd, "gate.log")}`, `--file=${status}`, "--workflow=build", "--diagnose"],
+    cwd,
+    "base",
+  );
+  expect(result.code).toBe(0);
+  expect(result.json.diagnostic.verdict).toBe("PASS");
+  expect(fs.readFileSync(status, "utf8")).toContain(bytes.toString("utf8"));
+  const testRows = fs
+    .readFileSync(status, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((row) => row.type === "test-run");
+  expect(testRows).toEqual([original]);
+});
+
+describe("helper fallback accounting", () => {
+  const identity = {
+    who: "bkit tests changed helper-1",
+    checkout: "/fixture/checkout",
+    invocation: "helper-invocation-1",
+    budgetMs: 1200,
+    host: "fixture-host",
+    clock: "fixture-boot",
+  };
+  const waiting = {
+    state: "waiting",
+    identity: { pid: 123, started: "process-start-1", ticket: "1.000001-123" },
+  };
+
+  async function account(
+    previous: unknown,
+    nowMs: number,
+    observation: unknown,
+    overrides: Partial<typeof identity> = {},
+  ): Promise<unknown> {
+    const module: Record<string, unknown> = await import("./tests");
+    const reducer = module.helperProgressBudget;
+    expect(
+      reducer,
+      "the tests command exports its controlled-clock accounting function",
+    ).toBeTypeOf("function");
+    if (typeof reducer !== "function") throw new Error("helperProgressBudget is unavailable");
+    const result: unknown = Reflect.apply(reducer, undefined, [
+      {
+        ...identity,
+        ...overrides,
+        previous,
+        nowMs,
+        observation,
+      },
+    ]);
+    return result;
+  }
+
+  it("helper budget excludes only the same continuously verified waiter", async () => {
+    const initial = await account(null, 1000, waiting);
+    expect(initial).toMatchObject({ creditedWaitMs: 0, chargedMs: 0, remainingMs: 1200 });
+    const stillWaiting = await account(initial, 1600, waiting);
+    expect(stillWaiting).toMatchObject({ creditedWaitMs: 600, chargedMs: 0, remainingMs: 1200 });
+    const running = await account(stillWaiting, 1800, { state: "running" });
+    expect(running).toMatchObject({ creditedWaitMs: 600, chargedMs: 200, remainingMs: 1000 });
+    const finished = await account(running, 2100, { state: "unknown" });
+    expect(finished).toMatchObject({ creditedWaitMs: 600, chargedMs: 500, remainingMs: 700 });
+  });
+
+  it("helper budget charges held places running work and unknown observations", async () => {
+    for (const state of ["held", "running", "unknown", "ambiguous"]) {
+      const initial = await account(null, 1000, { state });
+      const elapsed = await account(initial, 1700, { state });
+      expect(elapsed, state).toMatchObject({ creditedWaitMs: 0, chargedMs: 700, remainingMs: 500 });
+      expect(await account(elapsed, 2400, { state }), state).toMatchObject({
+        creditedWaitMs: 0,
+        chargedMs: 1400,
+        remainingMs: 0,
+      });
+    }
+  });
+
+  it("helper budget does not bridge repeated invocations or reused process identities", async () => {
+    const initial = await account(null, 1000, waiting);
+    const credited = await account(initial, 1500, waiting);
+    for (const changed of [
+      { ...waiting, identity: { ...waiting.identity, ticket: "2.000001-123" } },
+      { ...waiting, identity: { ...waiting.identity, started: "reused-pid-start" } },
+      { ...waiting, identity: { ...waiting.identity, pid: 124 } },
+    ]) {
+      expect(await account(credited, 1900, changed)).toMatchObject({
+        creditedWaitMs: 500,
+        chargedMs: 400,
+        remainingMs: 800,
+      });
+    }
+    const restarted = await account(credited, 1900, waiting, { invocation: "helper-invocation-2" });
+    expect(restarted).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    expect(await account(null, 1900, waiting, { invocation: "helper-invocation-2" })).toMatchObject(
+      {
+        creditedWaitMs: 0,
+        chargedMs: 0,
+        remainingMs: 1200,
+      },
+    );
+  });
+
+  it("helper budget rejects mismatched snapshots and invalid clock continuity", async () => {
+    const initial = await account(null, 1000, waiting);
+    const credited = await account(initial, 1500, waiting);
+    for (const previous of [{}, { creditedWaitMs: 999999999 }, "malformed snapshot"]) {
+      const result = await account(previous, 1800, waiting);
+      expect(result).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    }
+    for (const overrides of [
+      { checkout: "/different/checkout" },
+      { who: "another helper" },
+      { host: "different-host" },
+      { clock: "different-boot" },
+      { budgetMs: 2400 },
+    ]) {
+      expect(await account(credited, 1800, waiting, overrides)).toMatchObject({
+        state: "unknown",
+        creditedWaitMs: 0,
+        remainingMs: 0,
+      });
+    }
+    expect(await account(credited, 900, waiting)).toMatchObject({
+      state: "unknown",
+      creditedWaitMs: 0,
+      remainingMs: 0,
+    });
+    expect(await account(credited, Number.NaN, waiting)).toMatchObject({
+      state: "unknown",
+      creditedWaitMs: 0,
+      remainingMs: 0,
+    });
+  });
+});
+
+it("helper progress charges an unknown holder matching its verified waiter", async () => {
+  const who = "mixed-version helper";
+  const waiting = {
+    who,
+    checkout: cwd,
+    state: "waiting",
+    identity: { pid: 123, started: "fixture-start", ticket: "1.000001-123" },
+  };
+  const queue = vi.spyOn(testsJump, "lockScript").mockReturnValue({
+    status: 0,
+    stdout: JSON.stringify({
+      entries: [waiting],
+      holders: [{ who, checkout: cwd, state: "unknown", identity: null }],
+    }),
+    stderr: "",
+  });
+  try {
+    const result = await run(
+      [
+        `--who=${who}`,
+        `--checkout=${cwd}`,
+        "--invocation=fixture-invocation",
+        "--budget-ms=1200",
+        `--snapshot=${path.join(cwd, "mixed-version-progress.json")}`,
+      ],
+      cwd,
+      "progress",
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({ state: "ambiguous", identity: null });
+    const { helperProgressBudget } = await import("./tests");
+    const scope = {
+      who,
+      checkout: cwd,
+      invocation: "fixture-invocation",
+      budgetMs: 1200,
+      host: "fixture-host",
+      clock: "fixture-clock",
+    };
+    const initial = helperProgressBudget({
+      ...scope,
+      previous: null,
+      nowMs: 1000,
+      observation: waiting,
+    });
+    const ambiguous = helperProgressBudget({
+      ...scope,
+      previous: initial,
+      nowMs: 1600,
+      observation: result.json,
+    });
+    expect(ambiguous).toMatchObject({ creditedWaitMs: 0, chargedMs: 600, remainingMs: 600 });
+    expect(
+      helperProgressBudget({
+        ...scope,
+        previous: ambiguous,
+        nowMs: 2200,
+        observation: result.json,
+      }),
+    ).toMatchObject({ creditedWaitMs: 0, chargedMs: 1200, remainingMs: 0 });
+  } finally {
+    queue.mockRestore();
+  }
+});
+
+function failLinuxBootIdentity() {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (!platform) throw new Error("process.platform descriptor is unavailable");
+  const read = fs.readFileSync;
+  const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+    if (args[0] === "/proc/sys/kernel/random/boot_id")
+      throw new Error("fixture boot identity unavailable");
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  return {
+    read,
+    restore: () => {
+      readSpy.mockRestore();
+      syncBuiltinESMExports();
+      Object.defineProperty(process, "platform", platform);
+    },
+  };
+}
+
+describe("helper progress clock failures", () => {
+  it("persists an expired unknown snapshot when the Linux boot identity cannot be read", async () => {
+    const snapshot = path.join(cwd, "helper-progress.json");
+    const scope = {
+      who: "clock-error helper",
+      checkout: cwd,
+      invocation: "clock-error-invocation",
+      budgetMs: 1200000,
+      host: os.hostname(),
+      clock: "fixture-boot",
+    };
+    const { helperProgressBudget } = await import("./tests");
+    const waiting = helperProgressBudget({
+      ...scope,
+      previous: null,
+      nowMs: 1000,
+      observation: {
+        state: "waiting",
+        identity: { pid: 123, started: "fixture-start", ticket: "1.000001-123" },
+      },
+    });
+    fs.writeFileSync(snapshot, JSON.stringify({ kind: "bkit-helper-progress", ...waiting }));
+    const failedClock = failLinuxBootIdentity();
+    try {
+      const result = await run(
+        [
+          "--who=clock-error helper",
+          `--checkout=${cwd}`,
+          "--invocation=clock-error-invocation",
+          "--budget-ms=1200000",
+          `--snapshot=${snapshot}`,
+        ],
+        cwd,
+        "progress",
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.err).toContain("fixture boot identity unavailable");
+      expect(result.json).toMatchObject({
+        state: "unknown",
+        creditedWaitMs: 0,
+        remainingMs: 0,
+      });
+      const saved = JSON.parse(failedClock.read(snapshot, "utf8"));
+      expect(saved).toMatchObject({ state: "unknown", clock: "", remainingMs: 0 });
+      expect(
+        helperProgressBudget({
+          ...scope,
+          previous: saved,
+          nowMs: Number(process.hrtime.bigint()) / 1e6,
+          observation: waiting,
+        }),
+      ).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+    } finally {
+      failedClock.restore();
+    }
+  });
+});
+
+describe("Darwin helper clock identity", () => {
+  const boot = "BA3B593A-8A86-4219-8CDE-4D596A5CA840";
+
+  function clockFixture() {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    if (!platform) throw new Error("process.platform descriptor is unavailable");
+    let session: string | null = boot;
+    let bootTime = "{ sec = 1794175061, usec = 74962 }";
+    const original = childProcessModule.spawnSync;
+    const command = vi.spyOn(childProcessModule, "spawnSync").mockImplementation((...args) => {
+      if (args[0] !== "sysctl") return original(...args);
+      const value = args[1]?.[1] === "kern.bootsessionuuid" ? (session ?? "") : bootTime;
+      return {
+        pid: 0,
+        output: [null, value, ""],
+        stdout: value,
+        stderr: "",
+        status: session === null ? 1 : 0,
+        signal: null,
+      };
+    });
+    syncBuiltinESMExports();
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    const snapshot = path.join(cwd, "darwin-helper.json");
+    return {
+      command,
+      session: (value: string | null) => {
+        session = value;
+      },
+      bootTime: (value: string) => {
+        bootTime = value;
+      },
+      progress: () =>
+        run(
+          [
+            "--who=darwin-clock-helper",
+            `--checkout=${cwd}`,
+            "--invocation=darwin-clock-helper",
+            "--budget-ms=1200000",
+            `--snapshot=${snapshot}`,
+          ],
+          cwd,
+          "progress",
+        ),
+      saved: () => JSON.parse(fs.readFileSync(snapshot, "utf8")),
+      restore: () => {
+        command.mockRestore();
+        syncBuiltinESMExports();
+        Object.defineProperty(process, "platform", platform);
+      },
+    };
+  }
+
+  it("preserves a persisted helper budget when the Darwin boot timestamp adjusts", async () => {
+    const clock = clockFixture();
+    try {
+      const first = await clock.progress();
+      expect(first.code, first.err).toBe(0);
+      clock.bootTime("{ sec = 1794175060, usec = 983578 }");
+      const next = await clock.progress();
+      expect(next.code, next.err).toBe(0);
+      expect(next.json.startedMs).toBe(first.json.startedMs);
+      expect(next.json.remainingMs).toBeGreaterThan(0);
+      expect(next.json.chargedMs).toBeCloseTo(next.json.nowMs - first.json.startedMs, 3);
+      expect(clock.saved().clock).toBe(boot);
+      expect(clock.command).toHaveBeenCalledWith("sysctl", ["-n", "kern.bootsessionuuid"], {
+        encoding: "utf8",
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("expires a persisted helper when the Darwin boot session changes", async () => {
+    const clock = clockFixture();
+    try {
+      expect((await clock.progress()).code).toBe(0);
+      clock.session("85002BCD-6D4C-4E47-8732-281B730739BC");
+      const changed = await clock.progress();
+      expect(changed.code, changed.err).toBe(0);
+      expect(changed.json).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+      expect(clock.saved()).toMatchObject({
+        clock: "85002BCD-6D4C-4E47-8732-281B730739BC",
+        remainingMs: 0,
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it.each([null, "", "malformed boot identity"])(
+    "expires conservatively for unreadable Darwin identity %j",
+    async (value) => {
+      const clock = clockFixture();
+      try {
+        expect((await clock.progress()).code).toBe(0);
+        clock.session(value);
+        const changed = await clock.progress();
+        expect(changed.code, changed.err).toBe(0);
+        expect(changed.err).toContain("helper clock identity unavailable");
+        expect(changed.json).toMatchObject({ state: "unknown", creditedWaitMs: 0, remainingMs: 0 });
+        expect(clock.saved()).toMatchObject({ clock: "", remainingMs: 0 });
+      } finally {
+        clock.restore();
+      }
+    },
+  );
+});
 
 function ciRoundFixture() {
   const selection = {
@@ -825,6 +1303,105 @@ describe("bkit tests run --file", () => {
     expect(missing.err).toContain("does not exist");
     expect(fs.existsSync(path.join(cwd, "logs/test.md"))).toBe(false);
   });
+
+  it("preserves the formal result when local evidence capture is unavailable", async () => {
+    startRun();
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      report(
+        '<testcase file="src/b.test.ts" classname="SuiteB" name="beta"><failure message="secret-assertion-body">raw-report-body</failure></testcase>',
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="boom"/></testcase>',
+      ),
+    );
+
+    // Block private outbox directory creation so local evidence capture is unavailable.
+    fs.writeFileSync(path.join(cwd, ".git", "bkit-outbox"), "not-a-directory\n");
+    const blocked = await run([...ARGS, "--tail=0"]);
+    expect(blocked.code).toBe(1);
+    expect(blocked.json).toMatchObject({
+      source: "local",
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 2,
+    });
+    expect(blocked.json.row).toMatchObject({
+      type: "test-run",
+      workflow: "build",
+      step: "build-group-gate-1",
+      attempt: 2,
+      run: 1,
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 2,
+      failedTests: ["src/a.test.ts > alpha", "src/b.test.ts > beta"],
+    });
+    expect(blocked.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(blocked.json.row)).toBeNull();
+    expect(blocked.err).toMatch(/\[bkit-tests\].*(?:evidence|capture)/i);
+    expect(blocked.err).not.toContain("secret-assertion-body");
+    expect(blocked.err).not.toContain("raw-report-body");
+    expect(blocked.err).not.toContain("<testcase");
+
+    // Missing report with unavailable capture preserves nullable failure count too.
+    vi.stubEnv("FAKE_REPORT_A", "");
+    const noReport = await run([...ARGS, "--tail=0"]);
+    expect(noReport.code).toBe(1);
+    expect(noReport.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: null,
+      run: 2,
+    });
+    expect(noReport.json.row).not.toHaveProperty("failedTests");
+    expect(noReport.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(noReport.json.row)).toBeNull();
+
+    // Non-git directory has no outboxRoot; formal result still stands without localEvidence.
+    const nonGit = tmp("bkit-tests-nogit-");
+    fs.writeFileSync(path.join(nonGit, "package.json"), scripts({ [SHALLOW]: "x", [DEEP]: "y" }));
+    fs.mkdirSync(path.dirname(path.join(nonGit, STATUS)), { recursive: true });
+    fs.writeFileSync(
+      path.join(nonGit, STATUS),
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" })}\n`,
+    );
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      report(
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure/></testcase>',
+      ),
+    );
+    const outsideGit = await run([...ARGS, "--tail=0"], nonGit);
+    expect(outsideGit.code).toBe(1);
+    expect(outsideGit.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 1,
+      failedTests: ["src/a.test.ts > alpha"],
+    });
+    expect(outsideGit.json.row).not.toHaveProperty("localEvidence");
+    expect(testRunProblem(outsideGit.json.row)).toBeNull();
+    expect(outsideGit.err).toMatch(/\[bkit-tests\].*(?:evidence|capture)/i);
+
+    // Restoring outbox availability lets the next retry attach a valid localEvidence reference.
+    fs.rmSync(path.join(cwd, ".git", "bkit-outbox"), { force: true });
+    const recovered = await run([...ARGS, "--tail=0"]);
+    expect(recovered.code).toBe(1);
+    expect(recovered.json.row).toMatchObject({
+      verdict: "FAIL",
+      exitCode: 1,
+      failures: 1,
+      failedTests: ["src/a.test.ts > alpha"],
+      run: 3,
+      localEvidence: {
+        version: 1,
+        id: expect.stringMatching(/^[A-Za-z0-9._-]+$/),
+        manifest: expect.any(String),
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    });
+    expect(testRunProblem(recovered.json.row)).toBeNull();
+  });
 });
 
 describe("bkit tests run --changed-since", () => {
@@ -963,6 +1540,35 @@ describe("bkit tests run --changed-since", () => {
     timeout,
   );
 
+  it("an empty selection replaces a reused red log before recording its zero-file PASS", async () => {
+    repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+    fs.writeFileSync(path.join(cwd, "logs/test.md"), "Previous gate failure\n");
+    const result = await run(args(base));
+    expect(result.code).toBe(0);
+    const receipt = readLog();
+    expect(receipt).toContain("Verdict: PASS");
+    expect(receipt).toContain(result.json.scope);
+    expect(receipt).not.toContain("Previous gate failure");
+    expect(result.json).toMatchObject({
+      logBytes: Buffer.byteLength(receipt),
+      artifact: null,
+      clamp: null,
+      reports: null,
+    });
+    expect(rows()).toEqual([expect.objectContaining({ log: "logs/test.md", verdict: "PASS" })]);
+    expect(fs.existsSync(argsLog)).toBe(false);
+  });
+
+  it("an empty selection whose raw log cannot be written records no PASS", async () => {
+    repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+    fs.mkdirSync(path.join(cwd, "logs/test.md"));
+    const result = await run(args(base));
+    expect(result.code).toBe(5);
+    expect(result.err).toContain("logs/test.md");
+    expect(rows()).toEqual([]);
+    expect(fs.existsSync(argsLog)).toBe(false);
+  });
+
   const sincePass = (since: string, step = "build-group-gate-1") => [
     `--gate=${SHALLOW}`,
     "--log=logs/test.md",
@@ -994,6 +1600,38 @@ describe("bkit tests run --changed-since", () => {
       expect(edited.json.scope).toContain("(1 changed file)");
       expect(lastHanded()).toEqual(["src/loose.ts"]);
       expect(edited.err).toContain(String(rows()[1]!.tested));
+    },
+    timeout,
+  );
+
+  it(
+    "--changed-since and --since-pass-of ignore bkit bookkeeping records",
+    async () => {
+      repo({ [SHALLOW]: "x", [CHANGED]: "z" });
+      const put = (rel: string, body = "x\n") => {
+        fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+        fs.writeFileSync(path.join(cwd, rel), body);
+      };
+      put("docs/plans/202611/logs/1-x/build-brief-1-1.md", "brief\n");
+      put("docs/decisions.jsonl", "{}\n");
+      put(".bkit/friction.jsonl", "{}\n");
+      const first = await run(sincePass(base));
+      expect(first.code).toBe(0);
+      expect(first.json.scope).toContain("(0 changed files)");
+      expect(fs.existsSync(argsLog)).toBe(false);
+
+      put("docs/plans/202611/logs/1-x/status.jsonl", "{}\n");
+      put("docs/roadmap.md", "# Roadmap\n");
+      const second = await run(sincePass(base));
+      expect(second.code).toBe(0);
+      expect(second.json.scope).toContain("(0 changed files)");
+      expect(fs.existsSync(argsLog)).toBe(false);
+
+      put("src/real.ts", "export const ok = true;\n");
+      const third = await run(sincePass(base, "build-group-gate-1-fix"));
+      expect(third.code).toBe(0);
+      expect(third.json.scope).toContain("(1 changed file)");
+      expect(lastHanded()).toEqual(["src/real.ts"]);
     },
     timeout,
   );
@@ -1227,6 +1865,75 @@ describe("bkit tests run --changed-since", () => {
     },
     timeout,
   );
+});
+
+describe("bkit tests run — targets under a linked folder", () => {
+  it("tests run accepts --log, --artifact and --file under a linked folder and keeps its three accident refusals", async () => {
+    fs.mkdirSync(path.join(cwd, "real-out"), { recursive: true });
+    fs.symlinkSync(path.join(cwd, "real-out"), path.join(cwd, "linked"));
+    fs.writeFileSync(
+      path.join(cwd, "real-out/status.jsonl"),
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" })}\n`,
+    );
+
+    const logAndArtifact = await run([
+      ...BKIT_BUILD_GATES.map((g) => `--gate=${g}`),
+      "--log=linked/a.log",
+      "--artifact=linked/art.md",
+      "--fid=1-x",
+      "--step=build-run-tests",
+      "--attempt=1",
+    ]);
+    expect(logAndArtifact.err).not.toContain("refusing to traverse symlinked");
+    expect(logAndArtifact.code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "real-out/a.log"))).toBe(true);
+    expect(fs.existsSync(path.join(cwd, "real-out/art.md"))).toBe(true);
+
+    const statusRun = await run([
+      ...BKIT_BUILD_GATES.map((g) => `--gate=${g}`),
+      "--log=logs/test.md",
+      "--file=linked/status.jsonl",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      "--attempt=1",
+    ]);
+    expect(statusRun.err).not.toContain("refusing to traverse symlinked");
+    expect(statusRun.code).toBe(0);
+    const rows = fs
+      .readFileSync(path.join(cwd, "real-out/status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows.filter((row) => row.type === "test-run")).toHaveLength(1);
+
+    // Refusal 1: a link at the leaf of the log path.
+    fs.writeFileSync(path.join(cwd, "victim.txt"), "KEEP\n");
+    fs.symlinkSync(path.join(cwd, "victim.txt"), path.join(cwd, "leaf-link.log"));
+    const leaf = await run([...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=leaf-link.log"]);
+    expect(leaf.code).not.toBe(0);
+    expect(leaf.err).toMatch(/refusing to/);
+    expect(fs.readFileSync(path.join(cwd, "victim.txt"), "utf-8")).toBe("KEEP\n");
+
+    // Refusal 2: an ancestor that is a file.
+    fs.writeFileSync(path.join(cwd, "a-file"), "not a folder\n");
+    const ancestor = await run([
+      ...BKIT_BUILD_GATES.map((g) => `--gate=${g}`),
+      "--log=a-file/x.log",
+    ]);
+    expect(ancestor.code).not.toBe(0);
+    expect(ancestor.err).toMatch(/refusing to/);
+
+    // Refusal 3: the checkout root as the status file.
+    const root = await run([
+      ...BKIT_BUILD_GATES.map((g) => `--gate=${g}`),
+      "--log=logs/root.md",
+      `--file=${cwd}`,
+      "--workflow=build",
+      "--step=build-group-gate-1",
+    ]);
+    expect(root.code).not.toBe(0);
+    expect(root.err).toMatch(/refusing to/);
+  });
 });
 
 describe("bkit tests run — push-gate receipt", () => {
@@ -1811,6 +2518,22 @@ describe("lockBaselines and takeovers", () => {
     );
   });
 
+  it("lockBaselines reads a changedTests value that is not a list as no recorded change", () => {
+    const rows = [
+      redRow(1, [entry(2, "adds a row", "v2")]),
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        group: 1,
+        attempt: 1,
+        changedTests: "adds a row",
+      },
+    ];
+    expect(blocks(rows)).toEqual(["2:adds a row:v2"]);
+  });
+
   it("lockBaselines follows a takeover chain to the newest lines", () => {
     const rows = [
       redRow(1, [entry(2, "adds a row", "v2")]),
@@ -1823,9 +2546,41 @@ describe("lockBaselines and takeovers", () => {
   it("lockBaselines leaves a test nobody took over on its own baseline", () => {
     const rows = [
       redRow(1, [entry(2, "adds a row", "v2")]),
-      redRow(2, [entry(5, "adds a row", "v5")]),
+      redRow(2, [entry(5, "adds a row", "v5", { test: "src/b.test.ts" })]),
     ];
     expect(blocks(rows)).toEqual(["2:adds a row:v2", "5:adds a row:v5"]);
+  });
+
+  it("lockBaselines moves an earlier task's key onto a later task's red entry that carries no from", () => {
+    const rows = [
+      redRow(1, [entry(2, "adds a row", "old")]),
+      redRow(2, [entry(5, "adds a row", "new")]),
+    ];
+    expect(blocks(rows)).toEqual(["2:adds a row:new", "5:adds a row:new"]);
+    expect(lockBaselines(rows, null).get(redKey(2, "src/a.test.ts", "adds a row"))).toEqual(
+      expect.objectContaining({ blob: "blob-new", block: "new", origin: "blob-new" }),
+    );
+  });
+
+  it("touchedTests reports nothing when the file holds the later task's lines and its red carries no from", () => {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-touched-"));
+    try {
+      const NAME = "adds a row";
+      const body = (n: number) => `it('${NAME}', () => {\n  expect(rows()).toBe(${n});\n});\n`;
+      const file = path.join(top, "status.jsonl");
+      const rows = [
+        redRow(1, [entry(2, NAME, blockHash(body(1), NAME)!)]),
+        redRow(2, [entry(5, NAME, blockHash(body(2), NAME)!)]),
+      ];
+      fs.writeFileSync(file, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+      fs.mkdirSync(path.join(top, "src"));
+      fs.writeFileSync(path.join(top, "src/a.test.ts"), body(2));
+      expect(touchedTests(top, file, "build")).toEqual([]);
+      fs.writeFileSync(path.join(top, "src/a.test.ts"), body(1));
+      expect(touchedTests(top, file, "build").map((t) => t.name)).toEqual([NAME, NAME]);
+    } finally {
+      fs.rmSync(top, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1903,6 +2658,117 @@ describe("checkPlanText", () => {
       .replace(/\n/g, "\r\n");
     expect(checkPlanText(text).problems).toEqual([]);
   });
+
+  it("flags adjacent unticked groups that fit in one group", () => {
+    const twoTested = [
+      groupBlock(1, okTask(1, 4), okTask(2, 5)),
+      groupBlock(2, okTask(3, 3), okTask(4, 2)),
+    ].join("\n");
+    const group2Line = twoTested.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    const testedCheck = checkPlanText(twoTested);
+    expect(testedCheck.problems).toEqual([
+      expect.objectContaining({ line: group2Line, kind: "packing" }),
+    ]);
+    expect(testedCheck.problems[0]!.message).toMatch(/groups?\s+1\b/i);
+    expect(testedCheck.problems[0]!.message).toMatch(/\b2\b/);
+    expect(testedCheck.problems[0]!.message).toMatch(/merg/i);
+
+    const trailingZeroTest = [
+      groupBlock(1, okTask(1, 4), okTask(2, 5)),
+      groupBlock(
+        2,
+        taskBlock(3, ["  - **DONE WHEN:** done", "  - **TEST FIRST:** n/a — docs only."]),
+        taskBlock(4, ["  - **DONE WHEN:** done", "  - **TEST FIRST:** n/a — rebuild only."]),
+      ),
+    ].join("\n");
+    const tailLine = trailingZeroTest.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    const tailCheck = checkPlanText(trailingZeroTest);
+    expect(tailCheck.problems).toEqual([
+      expect.objectContaining({ line: tailLine, kind: "packing" }),
+    ]);
+    expect(tailCheck.problems[0]!.message).toMatch(/groups?\s+1\b/i);
+    expect(tailCheck.problems[0]!.message).toMatch(/\b2\b/);
+    expect(tailCheck.problems[0]!.message).toMatch(/merg/i);
+  });
+
+  it("allows adjacent groups whose merged tasks or tests exceed caps", () => {
+    const atCap = [
+      groupBlock(1, okTask(1, 8), okTask(2, 7)),
+      groupBlock(2, okTask(3, 5), okTask(4, 3), okTask(5, 2)),
+    ].join("\n");
+    const atCapLine = atCap.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    expect(checkPlanText(atCap).problems).toEqual([
+      expect.objectContaining({ line: atCapLine, kind: "packing" }),
+    ]);
+
+    const overTasks = [
+      groupBlock(1, okTask(1), okTask(2), okTask(3)),
+      groupBlock(2, okTask(4), okTask(5), okTask(6)),
+    ].join("\n");
+    expect(checkPlanText(overTasks).problems).toEqual([]);
+
+    const overTests = [
+      groupBlock(1, okTask(1, 8), okTask(2, 8)),
+      groupBlock(2, okTask(3, 5), okTask(4, 5)),
+    ].join("\n");
+    expect(checkPlanText(overTests).problems).toEqual([]);
+
+    const customCaps: TaskCaps = {
+      ...CONFIG_DEFAULTS.tasks,
+      maxPerGroup: 3,
+      maxTestsPerGroup: 10,
+    };
+    const customOverTasks = [
+      groupBlock(1, okTask(1, 2), okTask(2, 2)),
+      groupBlock(2, okTask(3, 2), okTask(4, 2)),
+    ].join("\n");
+    expect(checkPlanText(customOverTasks, customCaps).problems).toEqual([]);
+
+    const customOverTests = [
+      groupBlock(1, okTask(1, 6)),
+      groupBlock(2, okTask(2, 3), okTask(3, 2)),
+    ].join("\n");
+    expect(checkPlanText(customOverTests, customCaps).problems).toEqual([]);
+  });
+
+  it("ignores packing when an adjacent group has completed tasks", () => {
+    const unticked = [groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3))].join("\n");
+    const group2Line = unticked.split("\n").indexOf("<!-- bkit:group 2 start -->") + 1;
+    expect(checkPlanText(unticked).problems).toEqual([
+      expect.objectContaining({ line: group2Line, kind: "packing" }),
+    ]);
+
+    const firstAllDone = [
+      groupBlock(1, okTask(1, 1, 1, [], "x"), okTask(2, 1, 1, [], "x")),
+      groupBlock(2, okTask(3)),
+    ].join("\n");
+    expect(checkPlanText(firstAllDone).problems).toEqual([]);
+
+    const firstPartialDone = [
+      groupBlock(1, okTask(1, 1, 1, [], "x"), okTask(2)),
+      groupBlock(2, okTask(3)),
+    ].join("\n");
+    expect(checkPlanText(firstPartialDone).problems).toEqual([]);
+
+    const secondDone = [
+      groupBlock(1, okTask(1), okTask(2)),
+      groupBlock(2, okTask(3, 1, 1, [], "x")),
+    ].join("\n");
+    expect(checkPlanText(secondDone).problems).toEqual([]);
+
+    const threeGroups = [
+      groupBlock(1, okTask(1, 1, 1, [], "x")),
+      groupBlock(2, okTask(2)),
+      groupBlock(3, okTask(3)),
+    ].join("\n");
+    const group3Line = threeGroups.split("\n").indexOf("<!-- bkit:group 3 start -->") + 1;
+    const threeCheck = checkPlanText(threeGroups);
+    expect(threeCheck.problems).toEqual([
+      expect.objectContaining({ line: group3Line, kind: "packing" }),
+    ]);
+    expect(threeCheck.problems[0]!.message).toMatch(/groups?\s+2\b/i);
+    expect(threeCheck.problems[0]!.message).toMatch(/\b3\b/);
+  });
 });
 
 /** The first ```text fence in `md`, its indent removed; "" when there is none. */
@@ -1976,7 +2842,7 @@ describe("shipped task examples", () => {
   const changeFormTasks = () => {
     const form = parseYaml(
       fs.readFileSync(
-        path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-change.yml"),
+        path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
         "utf-8",
       ),
     ) as { body: Array<{ id?: string; attributes: Record<string, string> }> };
@@ -2029,8 +2895,8 @@ describe("shipped task examples", () => {
 
   it.each([
     [
-      "the shipped change form",
-      path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-change.yml"),
+      "the shipped task form",
+      path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
     ],
     ["this repo's change form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml")],
   ])("%s shows every plan cap with its settings default", (_name, file) => {
@@ -2251,6 +3117,10 @@ describe("bkit tests plan-check", () => {
   });
 
   it("plan-check refuses DEPENDS ON a later group", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }),
+    );
     write(
       "plan.md",
       groupBlock(1, okTask(1, 1, 1, ["  - **DEPENDS ON:** TASK 2"])),
@@ -2758,6 +3628,10 @@ describe("bkit tests plan-check", () => {
   });
 
   it("plan-check report lists groups, not a verdict", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }),
+    );
     write("plan.md", groupBlock(1, okTask(1), okTask(2)), groupBlock(2, okTask(3)));
     const r = await check();
     expect(r.code).toBe(0);
@@ -2805,7 +3679,7 @@ describe("bkit tests plan-check", () => {
       groupBlock(1, okTask(1), okTask(2), okTask(3), okTask(4), okTask(5)),
       groupBlock(2, okTask(6, 11, 1), okTask(7, 10, 1)),
       groupBlock(3, okTask(8, 13, 1)),
-      groupBlock(4, okTask(9, 5, 5)),
+      groupBlock(4, okTask(9, 8, 5)),
     );
     r = await check();
     expect(r.code).toBe(1);
@@ -2834,6 +3708,42 @@ describe("bkit tests plan-check", () => {
 
   it("a missing plan file is a usage error", async () => {
     expect((await check()).code).toBe(2);
+  });
+
+  it("plan-check --no-packing skips packing problems while keeping cap and format checks", async () => {
+    write("plan.md", groupBlock(1, okTask(1, 2), okTask(2, 2)), groupBlock(2, okTask(3, 1)));
+    const unpacked = await check("--existence=report");
+    expect(unpacked.code).toBe(1);
+    expect(unpacked.json.problems).toEqual([expect.objectContaining({ kind: "packing" })]);
+
+    const skipped = await check("--existence=report", "--no-packing");
+    expect(skipped.code).toBe(0);
+    expect(skipped.json.problems).toEqual([]);
+    expect(report()).toContain("Problems: 0");
+
+    write(
+      "plan.md",
+      matrix(MATRIX, ["orphan", "Unit", "`t0.test.ts`", "99"]),
+      groupBlock(
+        1,
+        okTask(1, 1, 1, ["  - **DELETE:** `src/old.ts`: gone"]),
+        okTask(2),
+        okTask(3),
+        okTask(4),
+        okTask(5),
+        taskBlock(6, testFirstField(1)),
+      ),
+      groupBlock(2, okTask(7)),
+      groupBlock(3, okTask(8)),
+      okTask(9),
+    );
+    const bad = await check("--existence=report", "--no-packing");
+    expect(bad.code).toBe(1);
+    const kinds = bad.json.problems.map((p: { kind: string }) => p.kind);
+    expect(kinds).not.toContain("packing");
+    expect(kinds).toEqual(
+      expect.arrayContaining(["cap", "field", "format", "matrix", "supersession"]),
+    );
   });
 
   describe("--ledger-rows", () => {
@@ -3017,29 +3927,507 @@ describe("testBlock — a planned test's own lines, by name and indentation", ()
     expect(testBlock(null, "adds a row")).toBeNull();
     expect(blockHash(VITEST, "removes a row")).toBeNull();
   });
-});
 
-describe("blockedTests", () => {
-  it("reads the file, name, reason and task from a TASK or Gap BLOCKED test line", () => {
-    const log = [
-      "# Log",
-      "BLOCKED — TASK 2: test `src/a.test.ts` `adds a row` — new setup line",
-      "BLOCKED — Gap 3: test `src/b.test.ts` `suite > counts` — fixture moved",
-      "BLOCKED - TASK 4: test `src/c.test.ts` `plain hyphen` — x",
+  describe("a test titled by an it.each template, named by the title the runner reports", () => {
+    const EACH = [
+      "describe('rows', () => {",
+      '  it.each(["build"])(',
+      '    "%s: commits a thing",',
+      "    (lane) => {",
+      "      expect(commit(lane)).toBe(1);",
+      "    },",
+      "  );",
+      "",
+      "  it('counts rows', () => {",
+      "    expect(count()).toBe(0);",
+      "  });",
+      "});",
     ].join("\n");
-    expect(blockedTests(log)).toEqual([
-      { test: "src/a.test.ts", name: "adds a row", reason: "new setup line", task: 2 },
-      { test: "src/b.test.ts", name: "suite > counts", reason: "fixture moved", task: null },
-      { test: "src/c.test.ts", name: "plain hyphen", reason: "x", task: 4 },
-    ]);
-  });
 
-  it("ignores a BLOCKED line that names no test", () => {
-    const log = [
-      "BLOCKED — TASK 1: Add a row — the fixture cannot be built",
-      "BLOCKED — TASK 2: test `src/a.test.ts` `adds a row`",
-    ].join("\n");
-    expect(blockedTests(log)).toEqual([]);
+    it("starts on the it.each line and ends on its closing line", () => {
+      expect(testSpan(EACH, "build: commits a thing")).toEqual({ start: 2, end: 7 });
+      expect(testBlock(EACH, "build: commits a thing")).toBe(
+        EACH.split("\n").slice(1, 7).join("\n"),
+      );
+    });
+
+    it("keeps the suite-path retry: `suite > expanded name` finds the same block", () => {
+      expect(testSpan(EACH, "rows > build: commits a thing")).toEqual({ start: 2, end: 7 });
+      expect(testBlock(EACH, "rows > build: commits a thing")).toBe(
+        testBlock(EACH, "build: commits a thing"),
+      );
+    });
+
+    it("tells two templates apart by their literal text", () => {
+      const text = [
+        'it.each(["build"])("%s: commits a thing", (lane) => {',
+        "  expect(commit(lane)).toBe(1);",
+        "});",
+        'it.each(["build"])("%s: drops a thing", (lane) => {',
+        "  expect(drop(lane)).toBe(1);",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "build: commits a thing")).toEqual({ start: 1, end: 3 });
+      expect(testSpan(text, "build: drops a thing")).toEqual({ start: 4, end: 6 });
+    });
+
+    it("finds one block for every row of the table", () => {
+      const text = [
+        'it.each(["build", "debug"])("%s: x", (lane) => {',
+        "  expect(run(lane)).toBe(1);",
+        "});",
+        "it('other', () => {});",
+      ].join("\n");
+      expect(testSpan(text, "build: x")).toEqual({ start: 1, end: 3 });
+      expect(testSpan(text, "debug: x")).toEqual({ start: 1, end: 3 });
+    });
+
+    it("reads an object-row `$name` placeholder", () => {
+      const text = [
+        'it.each([{ lane: "build" }])("$lane: commits a thing", ({ lane }) => {',
+        "  expect(commit(lane)).toBe(1);",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "build: commits a thing")).toEqual({ start: 1, end: 3 });
+    });
+
+    it("matches no name with a template that holds no literal text", () => {
+      const text = ['it.each(["a"])("%s", (x) => {', "  expect(x).toBeTruthy();", "});"].join("\n");
+      expect(testSpan(text, "b")).toBeNull();
+      expect(testSpan(text, "anything at all")).toBeNull();
+    });
+
+    it("prefers a test that carries the name literally over a template that matches it", () => {
+      const text = [
+        'it.each(["build"])("%s: commits a thing", (lane) => {',
+        "  expect(commit(lane)).toBe(1);",
+        "});",
+        'it("build: commits a thing", () => {',
+        "  expect(commit('build')).toBe(1);",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "build: commits a thing")).toEqual({ start: 4, end: 6 });
+    });
+
+    it("resolves a suite path to the test that carries its last segment literally, not to a template", () => {
+      const text = [
+        'it.each(["build"])("%s: x", (lane) => {',
+        "  expect(run(lane)).toBe(1);",
+        "});",
+        'describe("rows", () => {',
+        '  it("build: x", () => {',
+        "    expect(run('build')).toBe(1);",
+        "  });",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "rows > build: x")).toEqual({ start: 5, end: 7 });
+    });
+
+    it("resolves a suite path to the each-test when no line carries its last segment", () => {
+      const text = [
+        'describe("rows", () => {',
+        '  it.each(["build"])("%s: x", (lane) => {',
+        "    expect(run(lane)).toBe(1);",
+        "  });",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "rows > build: x")).toEqual({ start: 2, end: 4 });
+      expect(testSpan(text, "rows > build: x")).toEqual(testSpan(text, "build: x"));
+    });
+
+    it("finds a template whose literal text holds ` > ` by its full expanded name", () => {
+      const text = [
+        'it.each([["a", "b"]])("%s > %s ok", (x, y) => {',
+        "  expect(x + y).toBeTruthy();",
+        "});",
+        "it('other', () => {});",
+      ].join("\n");
+      expect(testSpan(text, "a > b ok")).toEqual({ start: 1, end: 3 });
+    });
+
+    it("rejects a long near-miss against a ten-placeholder template in well under a second", () => {
+      const title = `%s${"-%s".repeat(9)}!`;
+      const text = [`it.each(["x"])("${title}", (x) => {`, "  expect(x).toBeTruthy();", "});"].join(
+        "\n",
+      );
+      const name = `${"x-".repeat(2500)}?`;
+      const began = performance.now();
+      expect(testSpan(text, name)).toBeNull();
+      expect(performance.now() - began).toBeLessThan(500);
+      expect(testSpan(text, `${"x-".repeat(9)}x!`)).toEqual({ start: 1, end: 3 });
+    });
+
+    it("counts neighbouring placeholders as one hole", () => {
+      const text = [
+        'it.each([["build", ""]])("%s%s: x", (a, b) => {',
+        "  expect(a + b).toBeTruthy();",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "build: x")).toEqual({ start: 1, end: 3 });
+    });
+
+    it("matches a template's literal pieces only in order", () => {
+      const text = [
+        'it.each([["x", "y"]])("%s: a %s b", (x) => {',
+        "  expect(x).toBeTruthy();",
+        "});",
+      ].join("\n");
+      expect(testSpan(text, "x: b a")).toBeNull();
+      expect(testSpan(text, "x: a y b")).toEqual({ start: 1, end: 3 });
+    });
+
+    it("is null when neither a line nor a template matches the name", () => {
+      expect(testSpan(EACH, "build: drops a thing")).toBeNull();
+      expect(testSpan(EACH, "build: commits a thing twice")).toBeNull();
+    });
+
+    it("touchedTests locks the each-test's own lines, not its whole file, after a red recorded no block", () => {
+      const top = tmp("bkit-touched-each-");
+      const NAME = "build: commits a thing";
+      const TEST = "src/a.test.ts";
+      spawnSync("git", ["init", "-q", top]);
+      fs.mkdirSync(path.join(top, "src"));
+      fs.writeFileSync(path.join(top, TEST), EACH);
+      const blob = spawnSync("git", ["hash-object", "-w", "--", TEST], {
+        cwd: top,
+        encoding: "utf-8",
+      }).stdout.trim();
+      const file = path.join(top, "status.jsonl");
+      const row = {
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        status: "DONE",
+        group: 1,
+        attempt: 1,
+        tests: [{ task: 1, test: TEST, testName: NAME, state: "red", blob, block: null }],
+      };
+      fs.writeFileSync(file, `${JSON.stringify(row)}\n`);
+      const touched = (text: string) => {
+        fs.writeFileSync(path.join(top, TEST), text);
+        return touchedTests(top, file, "build").map((t) => t.name);
+      };
+      expect(touched(EACH.replace("toBe(0)", "toBe(2)"))).toEqual([]);
+      expect(touched(EACH.replace("toBe(1)", "toBe(2)"))).toEqual([NAME]);
+      expect(touched(EACH.replace("commits a thing", "commits a thing again"))).toEqual([NAME]);
+      expect(touched(EACH.replace('["build"]', '["build", "debug"]'))).toEqual([NAME]);
+    });
+
+    describe("only a curried each-title whose table opens in the block and holds each hole's text", () => {
+      /** A repo whose status file holds a red for `name` with no block, and `extra` rows after it. */
+      const lockRepo = (
+        base: string,
+        name: string,
+        extra: (blob: string, top: string) => object[] = () => [],
+      ) => {
+        const top = tmp("bkit-touched-each-");
+        const TEST = "src/a.test.ts";
+        spawnSync("git", ["init", "-q", top]);
+        fs.mkdirSync(path.join(top, "src"));
+        fs.writeFileSync(path.join(top, TEST), base);
+        const blob = spawnSync("git", ["hash-object", "-w", "--", TEST], {
+          cwd: top,
+          encoding: "utf-8",
+        }).stdout.trim();
+        const red = {
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          group: 1,
+          attempt: 1,
+          tests: [{ task: 1, test: TEST, testName: name, state: "red", blob, block: null }],
+        };
+        const file = path.join(top, "status.jsonl");
+        const rows = [red, ...extra(blob, top)];
+        fs.writeFileSync(file, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+        return (text: string) => {
+          expect(text).not.toBe(base);
+          fs.writeFileSync(path.join(top, TEST), text);
+          return touchedTests(top, file, "build").map((t) => t.name);
+        };
+      };
+      const OTHER = ['it("other", () => {', "  expect(1).toBe(1);", "});"];
+      const otherEdit = (s: string) => s.replace("expect(1).toBe(1)", "expect(1).toBe(2)");
+
+      const CLOSER_TITLE = [
+        'describe("status row", () => {',
+        "  it.each([",
+        '    [["--type=step-done"], 2],',
+        '    [["--type=Ship_Gate"], 2],',
+        '  ])("refuses %j", async (flags, code) => {',
+        "    expect(run(flags)).toBe(code);",
+        "  });",
+        ...OTHER.map((l) => `  ${l}`),
+        "});",
+      ].join("\n");
+      const CLOSER_NAME = 'status row > refuses ["--type=step-done"]';
+
+      it('starts a table closed by `])("title"` at the line that opens the table, and locks its rows', () => {
+        expect(testSpan(CLOSER_TITLE, CLOSER_NAME)).toEqual({ start: 2, end: 7 });
+        const touched = lockRepo(CLOSER_TITLE, CLOSER_NAME);
+        expect(
+          touched(CLOSER_TITLE.replace('[["--type=step-done"], 2]', '[["--type=step-done"], 0]')),
+        ).toEqual([CLOSER_NAME]);
+        expect(touched(CLOSER_TITLE.replace('    [["--type=Ship_Gate"], 2],\n', ""))).toEqual([
+          CLOSER_NAME,
+        ]);
+        expect(touched(otherEdit(CLOSER_TITLE))).toEqual([]);
+      });
+
+      const CLOSER_LINE = [
+        "it.each([",
+        '  ["build", 1],',
+        '  ["debug", 1],',
+        "])(",
+        '  "%s: commits a thing",',
+        "  (lane, want) => {",
+        "    expect(commit(lane)).toBe(want);",
+        "  },",
+        ");",
+        ...OTHER,
+      ].join("\n");
+
+      it("starts a table closed by `])(` above the title line at the line that opens the table, and locks its rows", () => {
+        const name = "build: commits a thing";
+        expect(testSpan(CLOSER_LINE, name)).toEqual({ start: 1, end: 9 });
+        const touched = lockRepo(CLOSER_LINE, name);
+        expect(touched(CLOSER_LINE.replace('["build", 1]', '["build", 0]'))).toEqual([name]);
+        expect(touched(CLOSER_LINE.replace('  ["debug", 1],\n', ""))).toEqual([name]);
+        expect(touched(otherEdit(CLOSER_LINE))).toEqual([]);
+      });
+
+      const BACKTICK = [
+        "it.each`",
+        "  a    | b",
+        "  ${1} | ${2}",
+        "  ${3} | ${4}",
+        '`("adds $a and $b", ({ a, b }) => {',
+        "  expect(a + b).toBeGreaterThan(0);",
+        "});",
+        ...OTHER,
+      ].join("\n");
+
+      it("starts a backtick table at its opening line, and locks its rows", () => {
+        const name = "adds 1 and 2";
+        expect(testSpan(BACKTICK, name)).toEqual({ start: 1, end: 7 });
+        const touched = lockRepo(BACKTICK, name);
+        expect(touched(BACKTICK.replace("${3} | ${4}", "${3} | ${5}"))).toEqual([name]);
+        expect(touched(BACKTICK.replace("  ${3} | ${4}\n", ""))).toEqual([name]);
+        expect(touched(otherEdit(BACKTICK))).toEqual([]);
+      });
+
+      it("is null when a shallower line comes before the line that opens the table", () => {
+        const text = [
+          "run([",
+          '    ["a"],',
+          '  ])("refuses %j", (f) => {',
+          "    expect(f).toBeTruthy();",
+          "  });",
+        ].join("\n");
+        expect(testSpan(text, 'refuses ["a"]')).toBeNull();
+      });
+
+      it.each([
+        ["console.log", ['console.log("%s: commits a thing", lane);'], "build: commits a thing"],
+        [
+          "util.format",
+          ['const msg = util.format("%s: commits a thing", "x");'],
+          "build: commits a thing",
+        ],
+        ["a trailing comment", ['const a = 1; // "%s: commits a thing"'], "build: commits a thing"],
+        [
+          "a SQL `$1` string",
+          ['const q = "select * from t where id = $1";'],
+          "select * from t where id = 42",
+        ],
+        [
+          'it("costs $5")',
+          ['it("costs $5", () => {', "  expect(price()).toBe(5);", "});"],
+          "costs $500",
+        ],
+      ])("finds no each-title in %s", (_what, probe, name) => {
+        expect(testSpan([...probe, ...OTHER].join("\n"), name)).toBeNull();
+      });
+
+      it("matches a broad each-title only when its table holds the hole's text", () => {
+        const broad = [
+          'it.each(["a.txt"])("refuses %s", (p) => {',
+          "  expect(classify(p)).toBe('refuse');",
+          "});",
+        ];
+        expect(
+          testSpan(broad.join("\n"), "refuses malformed final local and remote messages"),
+        ).toBeNull();
+        const text = [
+          ...broad,
+          'it.each(["build"])("refuses %s merges", (lane) => {',
+          "  expect(merge(lane)).toBe(false);",
+          "});",
+        ].join("\n");
+        expect(testSpan(text, "refuses build merges")).toEqual({ start: 4, end: 6 });
+      });
+
+      it("locks the whole file for a test named only through a `${}` string next to an unrelated each-test", () => {
+        const text = [
+          'it.each(["a.txt"])("refuses %s", (p) => {',
+          "  expect(classify(p)).toBe('refuse');",
+          "});",
+          "",
+          'for (const lane of ["build"]) {',
+          "  it(`refuses ${lane} merges`, () => {",
+          "    expect(merge(lane)).toBe(false);",
+          "  });",
+          "}",
+        ].join("\n");
+        const name = "refuses build merges";
+        expect(testSpan(text, name)).toBeNull();
+        const touched = lockRepo(text, name);
+        expect(touched(text.replace("toBe(false)", "toBeDefined()"))).toEqual([name]);
+      });
+
+      it("is null for a table held in a variable", () => {
+        const text = [
+          'it.each(cases)("%s works", (c) => {',
+          "  expect(c).toBeTruthy();",
+          "});",
+        ].join("\n");
+        expect(testSpan(text, "build works")).toBeNull();
+      });
+
+      /** A one-test file: `it.each(table)(title)` with a body, then OTHER. */
+      const eachText = (table: string, title: string) =>
+        [
+          `it.each(${table})("${title}", (...v) => {`,
+          "  expect(v).toBeTruthy();",
+          "});",
+          ...OTHER,
+        ].join("\n");
+
+      it("is null for a table passed as a variable, a call or a spread, whatever the hole's text", () => {
+        // `xs works`, not `s works`: `s works` is a whole word in `"%s works"`, found as on HEAD.
+        expect(testSpan(eachText("cases", "x%s works"), "xs works")).toBeNull();
+        expect(testSpan(eachText("cases", "%s works"), "cases works")).toBeNull();
+        expect(testSpan(eachText("rows()", "%s works"), "rows works")).toBeNull();
+        expect(testSpan(eachText("[...cases]", "%s works"), "cases works")).toBeNull();
+      });
+
+      it("finds a hole's text only as a whole value of the table, not inside a longer word", () => {
+        expect(testSpan(eachText('["rebuild"]', "%s: x"), "build: x")).toBeNull();
+        expect(testSpan(eachText('["build"]', "%s: x"), "build: x")).toEqual({ start: 1, end: 3 });
+        expect(testSpan(eachText("[[1, 2]]", "adds %d and %d"), "adds 1 and 2")).toEqual({
+          start: 1,
+          end: 3,
+        });
+        expect(testSpan(eachText('["a failed ship"]', "%s: x"), "a failed ship: x")).toEqual({
+          start: 1,
+          end: 3,
+        });
+        const backtick = [
+          "it.each`",
+          "  a    | b",
+          "  ${1} | ${2}",
+          '`("adds $a and $b", ({ a, b }) => {',
+          "  expect(a + b).toBeGreaterThan(0);",
+          "});",
+        ].join("\n");
+        expect(testSpan(backtick, "adds 1 and 2")).toEqual({ start: 1, end: 6 });
+      });
+
+      it("takes `%#` and `%$` as digits, without the table check", () => {
+        const text = (p: string) =>
+          [
+            `it.each(["a", "b"])("case ${p} runs", (x) => {`,
+            "  expect(x).toBeTruthy();",
+            "});",
+          ].join("\n");
+        expect(testSpan(text("%#"), "case 0 runs")).toEqual({ start: 1, end: 3 });
+        expect(testSpan(text("%$"), "case 12 runs")).toEqual({ start: 1, end: 3 });
+        expect(testSpan(text("%#"), "case x runs")).toBeNull();
+        expect(testSpan(text("%$"), "case a runs")).toBeNull();
+      });
+
+      it("reads Jest's `%p` placeholder", () => {
+        const text = [
+          'it.each(["x"])("%p: done", (x) => {',
+          "  expect(x).toBeTruthy();",
+          "});",
+        ].join("\n");
+        expect(testSpan(text, '"x": done')).toEqual({ start: 1, end: 3 });
+      });
+
+      it("derives a change record's missing block from its after blob: no edit since it is no touch", () => {
+        const name = "build: commits a thing";
+        const touched = lockRepo(EACH, name, (blob, top) => {
+          fs.writeFileSync(
+            path.join(top, "build-decision-1-1.md"),
+            [
+              "Question: CHANGED_TESTS",
+              "From: summary",
+              "Pause step: 15",
+              "Plan: plan.md",
+              "",
+              `**Q1 — Task 1 \`src/a.test.ts\` \`${name}\`:** Planned test \`src/a.test.ts\` \`${name}\` was modified by a code step (needs a new row). Accept the change?`,
+              "A) Accept — keep the recorded test change",
+              "B) Stop — stop the build and hand over",
+              "Recommended: A) Accept — legacy changedTests approval",
+              "Default if unanswered: the run waits for you",
+              "",
+            ].join("\n"),
+          );
+          spawnSync("git", ["add", "build-decision-1-1.md"], { cwd: top });
+          spawnSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "decision"], {
+            cwd: top,
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: "t",
+              GIT_AUTHOR_EMAIL: "t@t",
+              GIT_COMMITTER_NAME: "t",
+              GIT_COMMITTER_EMAIL: "t@t",
+            },
+          });
+          return [
+            {
+              type: "step-done",
+              workflow: "build",
+              step: "build-plan-tasks",
+              status: "DONE",
+              group: 1,
+              changedTests: [
+                {
+                  task: 1,
+                  test: "src/a.test.ts",
+                  testName: name,
+                  block: null,
+                  reason: "needs a new row",
+                  blob,
+                  after: blob,
+                },
+              ],
+            },
+            {
+              type: "decision-counts",
+              workflow: "build",
+              at: "2026-11-01T05:10:00Z",
+              file: "build-decision-1-1.md",
+            },
+            {
+              type: "decision-answer",
+              workflow: "build",
+              at: "2026-11-01T05:10:01Z",
+              file: "build-decision-1-1.md",
+              q: 1,
+              answer: "Accept — keep the recorded test change",
+              by: "owner",
+            },
+          ];
+        });
+        expect(touched(otherEdit(`${EACH}\n${OTHER.join("\n")}`))).toEqual([]);
+        expect(touched(`${EACH.replace("toBe(1)", "toBe(2)")}\n${OTHER.join("\n")}`)).toEqual([
+          name,
+        ]);
+      });
+    });
   });
 });
 
@@ -3372,35 +4760,6 @@ describe("bkit tests red / green", () => {
     expect(states(third)).toEqual([`${NAME}:red`]);
   });
 
-  it("red keeps a test standing whose lines match a code step's recorded change", async () => {
-    const body = (n: number) =>
-      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(${n});\n});\n`;
-    fs.writeFileSync(path.join(cwd, TEST), body(5));
-    vi.stubEnv("FAKE_EXIT", "1");
-    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
-    expect((await red()).code).toBe(0);
-    // A code step changed the test's lines under a BLOCKED line, and its row recorded them.
-    fs.writeFileSync(path.join(cwd, TEST), body(6));
-    fs.appendFileSync(
-      path.join(cwd, STATUS),
-      `${JSON.stringify({
-        type: "step-done",
-        workflow: "build",
-        step: "build-plan-tasks",
-        status: "DONE",
-        group: 1,
-        attempt: 1,
-        changedTests: [
-          { task: 1, test: TEST, testName: NAME, block: blockHash(body(6), NAME), reason: "setup" },
-        ],
-      })}\n`,
-    );
-    const second = await red([], "logs/build-tests-red-1-2.md");
-    expect(second.code).toBe(0);
-    expect(second.json).toMatchObject({ attempt: 2, skipped: 1, gaps: [] });
-    expect(second.json.tests).toEqual([]);
-  });
-
   describe("per-test proof", () => {
     const body = (planned: string, other: string) =>
       [
@@ -3584,8 +4943,18 @@ describe("bkit tests red / green", () => {
         path.join(cwd, "plan.md"),
         `# Plan\n\n${[groupBlock(1, TASK_1), groupBlock(2, testTask(2, [[TEST, NAME]]))].join("\n")}\n`,
       );
-    const red2 = (extra: string[] = [], log = "logs/build-tests-red-2-1.md") =>
-      run(
+    const planTestsDone = (group: number) =>
+      statusRow({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tests",
+        status: "DONE",
+        group,
+        attempt: 1,
+      });
+    const red2 = (extra: string[] = [], log = "logs/build-tests-red-2-1.md") => {
+      planTestsDone(2);
+      return run(
         [
           `--file=${STATUS}`,
           "--workflow=build",
@@ -3597,8 +4966,10 @@ describe("bkit tests red / green", () => {
         cwd,
         "red",
       );
+    };
     /** Group 1's proven red of TASK 1, on `body(5)`. */
     const groupOneRed = async () => {
+      planTestsDone(1);
       fs.writeFileSync(path.join(cwd, TEST), body(5));
       vi.stubEnv("FAKE_EXIT", "1");
       vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
@@ -3656,6 +5027,66 @@ describe("bkit tests red / green", () => {
       expect(r.json.tests).toEqual([
         expect.objectContaining({ task: 2, state: "updated", from: 1, base: start }),
       ]);
+    });
+
+    /** TASK 1 (group 1), TASK 2 (group 2, never run) and TASK 3 (group 3) all name `TEST` `NAME`. */
+    const writeUnbuiltPlan = () =>
+      fs.writeFileSync(
+        path.join(cwd, "plan.md"),
+        `# Plan\n\n${[
+          groupBlock(1, TASK_1),
+          groupBlock(2, testTask(2, [[TEST, NAME]])),
+          groupBlock(3, testTask(3, [[TEST, NAME]])),
+        ].join("\n")}\n`,
+      );
+    const groupThree = (verb: "red" | "green", log: string) => {
+      if (verb === "red") planTestsDone(3);
+      return run(
+        [`--file=${STATUS}`, "--workflow=build", "--group=3", "--plan=plan.md", `--log=${log}`],
+        cwd,
+        verb,
+      );
+    };
+
+    it("tests red records from as the owner when an unbuilt task between the two names the test", async () => {
+      writeUnbuiltPlan();
+      runStarted(sha());
+      await groupOneRed();
+      fs.writeFileSync(path.join(cwd, TEST), body(6));
+      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+      const r = await groupThree("red", "logs/build-tests-red-3-1.md");
+      expect(r.code).toBe(0);
+      expect(r.json.tests).toEqual([
+        expect.objectContaining({ task: 3, testName: NAME, state: "red", from: 1 }),
+      ]);
+    });
+
+    it("tests green lists a takeover whose nearest earlier task has no red as taken over from the owner", async () => {
+      writeUnbuiltPlan();
+      runStarted(sha());
+      await groupOneRed();
+      fs.writeFileSync(path.join(cwd, TEST), body(6));
+      vi.stubEnv("FAKE_EXIT", "0");
+      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+      expect((await groupThree("red", "logs/build-tests-red-3-1.md")).code).toBe(0);
+      const r = await groupThree("green", "logs/green.md");
+      expect(r.code).toBe(0);
+      expect(r.json.takenOver).toEqual([
+        expect.objectContaining({ task: 3, from: 1, test: TEST, name: NAME }),
+      ]);
+    });
+
+    it("tests red records no from when no earlier task naming the test has a baseline", async () => {
+      writeUnbuiltPlan();
+      runStarted(sha());
+      fs.writeFileSync(path.join(cwd, TEST), body(6));
+      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+      const r = await groupThree("red", "logs/build-tests-red-3-1.md");
+      expect(r.code).toBe(0);
+      expect(r.json.tests).toEqual([
+        expect.objectContaining({ task: 3, testName: NAME, state: "red" }),
+      ]);
+      expect(r.json.tests[0]).not.toHaveProperty("from");
     });
 
     it("a resumed tests red skips a taken-over entry", async () => {
@@ -3764,190 +5195,6 @@ describe("bkit tests red / green", () => {
     expect(kinds(r)).toEqual([]);
     expect(r.json.unproven).toEqual([expect.objectContaining({ task: 1, test: TEST, name: NAME })]);
     expect(r.json.unproven[0].detail).toContain("vacuous");
-  });
-
-  describe("tests a code step changed", () => {
-    const body = (n: number) =>
-      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(${n});\n});\n`;
-    /** A `build-plan-tasks` row carrying `changedTests`, written by the row builder `steps finish` uses. */
-    const codeStepRow = (changed: Array<{ test: string; testName: string; reason: string }>) =>
-      writeStepRow(
-        cwd,
-        {
-          file: path.join(cwd, STATUS),
-          workflow: "build",
-          step: "build-plan-tasks",
-          group: 1,
-          attempt: 1,
-          artifacts: [],
-          extras: {
-            changedTests: changed.map((c) => ({
-              task: 1,
-              test: c.test,
-              testName: c.testName,
-              block: blockHash(fs.readFileSync(path.join(cwd, c.test), "utf-8"), c.testName),
-              reason: c.reason,
-            })),
-          },
-          commit: "none",
-        },
-        () => {},
-      );
-    /** The red body with one setup line added before its expectation: a change that only adds. */
-    const withSetup = (n: number) => body(n).replace("  expect(", "  setup();\n  expect(");
-    const provenRed = async () => {
-      fs.writeFileSync(path.join(cwd, TEST), body(5));
-      vi.stubEnv("FAKE_EXIT", "1");
-      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
-      expect((await red()).code).toBe(0);
-    };
-
-    it("green lists a planned test a code step changed under a BLOCKED line as changed, with its reason, never a gap", async () => {
-      await provenRed();
-      fs.writeFileSync(path.join(cwd, TEST), withSetup(5));
-      codeStepRow([{ test: TEST, testName: NAME, reason: "new setup line" }]);
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.code).toBe(0);
-      expect(r.json.gaps).toEqual([]);
-      expect(r.json.changed).toEqual([
-        expect.objectContaining({ task: 1, test: TEST, name: NAME, reason: "new setup line" }),
-      ]);
-      expect(report()).toContain("## Changed by a code step");
-      expect(report()).toContain("new setup line");
-    });
-
-    it("green gives each changed test the line diff of its own lines since its baseline and whether it is additive", async () => {
-      await provenRed();
-      const baseline = fs.readFileSync(path.join(cwd, TEST), "utf-8");
-      const stored = spawnSync("git", ["hash-object", "-w", "--", TEST], {
-        cwd,
-        encoding: "utf-8",
-      }).stdout.trim();
-      const added = "  expect(clamp(5, 1, 10)).toBeGreaterThan(0);";
-      fs.writeFileSync(path.join(cwd, TEST), baseline.replace("});\n", `${added}\n});\n`));
-      writeStepRow(
-        cwd,
-        {
-          file: path.join(cwd, STATUS),
-          workflow: "build",
-          step: "build-plan-tasks",
-          group: 1,
-          attempt: 1,
-          artifacts: [],
-          extras: {
-            changedTests: [
-              {
-                task: 1,
-                test: TEST,
-                testName: NAME,
-                block: blockHash(fs.readFileSync(path.join(cwd, TEST), "utf-8"), NAME),
-                blob: stored,
-                reason: "an added check",
-              },
-            ],
-          },
-          commit: "none",
-        },
-        () => {},
-      );
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.code).toBe(0);
-      expect(r.json.changed).toEqual([
-        expect.objectContaining({ test: TEST, name: NAME, additive: true }),
-      ]);
-      expect(r.json.changed[0].diff).toContain(`+${added}`);
-      expect(r.json.changed[0].diff).not.toMatch(/^-\s+expect/m);
-    });
-
-    it("green leaves a changed test the plan no longer names out of changed", async () => {
-      writePlan([TASK_1, testTask(2, [[OTHER, "third"]])]);
-      fs.writeFileSync(path.join(cwd, OTHER), "expect(clamp(0, 1, 10)).toBe(1);\n");
-      fs.writeFileSync(path.join(cwd, TEST), body(5));
-      vi.stubEnv("FAKE_EXIT", "1");
-      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME), failed("third")));
-      expect((await red()).code).toBe(0);
-      fs.writeFileSync(path.join(cwd, TEST), withSetup(5));
-      fs.appendFileSync(path.join(cwd, OTHER), "// setup\n");
-      codeStepRow([
-        { test: TEST, testName: NAME, reason: "kept" },
-        { test: OTHER, testName: "third", reason: "dropped from the plan" },
-      ]);
-      // The plan drops task 2: no TEST FIRST line names `third` any more.
-      writePlan([TASK_1]);
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.json.changed).toEqual([
-        expect.objectContaining({ task: 1, test: TEST, name: NAME, reason: "kept" }),
-      ]);
-      expect(report()).not.toContain("dropped from the plan");
-    });
-
-    it("green leaves a test out of changed when a later red replaced the code step's change", async () => {
-      await provenRed();
-      fs.writeFileSync(path.join(cwd, TEST), body(6));
-      codeStepRow([{ test: TEST, testName: NAME, reason: "stale reason" }]);
-      // The tests step rewrites the test again, so its red is a new baseline.
-      fs.writeFileSync(path.join(cwd, TEST), body(7));
-      vi.stubEnv("FAKE_EXIT", "1");
-      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
-      expect((await red()).code).toBe(0);
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.json.changed).toEqual([]);
-      expect(report()).not.toContain("stale reason");
-    });
-
-    it("green lists a changed test when test-first is not enforced", async () => {
-      checkout(scripts({ test: "x" }));
-      baseCommit();
-      fs.mkdirSync(path.join(cwd, "src"));
-      fs.mkdirSync(path.join(cwd, "logs"));
-      writePlan([TASK_1]);
-      fs.writeFileSync(path.join(cwd, TEST), withSetup(5));
-      codeStepRow([{ test: TEST, testName: NAME, reason: "new setup line" }]);
-      const r = await green();
-      expect(r.json).toMatchObject({ enforced: false });
-      expect(r.json.changed).toEqual([
-        expect.objectContaining({ task: 1, test: TEST, name: NAME, reason: "new setup line" }),
-      ]);
-      expect(report()).toContain("## Changed by a code step");
-      expect(report()).toContain("new setup line");
-    });
-
-    it("green gives a changed test whose red recorded its file missing every line of the test as added", async () => {
-      fs.rmSync(path.join(cwd, TEST));
-      vi.stubEnv("FAKE_EXIT", "1");
-      vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
-      const missing = await red();
-      expect(missing.json.tests[0]).toMatchObject({ state: "missing", blob: null });
-      // The code agent writes the test whole.
-      fs.writeFileSync(path.join(cwd, TEST), body(5));
-      codeStepRow([{ test: TEST, testName: NAME, reason: "wrote the test file" }]);
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.json.changed).toEqual([
-        expect.objectContaining({ test: TEST, name: NAME, additive: true }),
-      ]);
-      expect(r.json.changed[0].diff).not.toBeNull();
-      expect(r.json.changed[0].diff).toContain("+  expect(clamp(5, 1, 10)).toBe(5);");
-    });
-
-    it("green prints an empty changed list and no Changed by a code step section when no code step changed a test", async () => {
-      await provenRed();
-      vi.stubEnv("FAKE_EXIT", "0");
-      vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
-      const r = await green();
-      expect(r.code).toBe(0);
-      expect(r.json.changed).toEqual([]);
-      expect(report()).not.toContain("Changed by a code step");
-    });
   });
 
   it("green: not enforced (exit 0, report says why) when the test-file script is undeclared", async () => {
@@ -4331,6 +5578,1065 @@ describe("bkit tests red / green", () => {
       expect(r.code).toBe(0);
       expect(r.json.gaps).toEqual([]);
       expect(report()).toMatch(/- Task 1 — honoured; cleared /);
+    });
+  });
+
+  it("refuses tests red after a group code step until a new build-plan-tests row reopens the group", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tasks",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(99);\n});\n`,
+    );
+    const rewrittenBlob = spawnSync("git", ["-C", cwd, "hash-object", TEST], {
+      encoding: "utf-8",
+    }).stdout.trim();
+    fs.writeFileSync(
+      path.join(cwd, WRITER_LOG),
+      `# Tests\n\nPASSES — TASK 1: \`${TEST}\` \`${NAME}\`: clamp already returns 99\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+
+    const beforeTasks = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterTasks = await red([`--writer-log=${WRITER_LOG}`], "logs/build-tests-red-1-2.md");
+    expect(afterTasks.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(beforeTasks);
+    expect(spawnSync("git", ["-C", cwd, "cat-file", "-e", rewrittenBlob]).status).not.toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    const beforeRemediate = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterRemediate = await red([`--writer-log=${WRITER_LOG}`], "logs/build-tests-red-1-2.md");
+    expect(afterRemediate.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(beforeRemediate);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 2,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red([], "logs/build-tests-red-1-2.md")).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(true);
+  });
+
+  it("refuses tests red in an active build run once build-tests-red consumed the group build-plan-tests row", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    const redGroup2 = (log = "logs/build-tests-red-2-1.md") =>
+      run(
+        [`--file=${STATUS}`, "--workflow=build", "--group=2", "--plan=plan.md", `--log=${log}`],
+        cwd,
+        "red",
+      );
+    fs.writeFileSync(
+      path.join(cwd, "plan.md"),
+      `# Plan\n\n${[groupBlock(1, TASK_1), groupBlock(2, testTask(2, [[OTHER, "in range"]]))].join(
+        "\n",
+      )}\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    fs.writeFileSync(
+      path.join(cwd, OTHER),
+      "it('in range', () => {\n  expect(inRange(5)).toBe(true);\n});\n",
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    const consumedSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const repeatGroup1 = await red([], "logs/build-tests-red-1-2.md");
+    expect(repeatGroup1.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(consumedSnapshot);
+
+    vi.stubEnv("FAKE_JUNIT", junit(failed("in range")));
+    const unreadyGroup2 = await redGroup2();
+    expect(unreadyGroup2.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-1.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(consumedSnapshot);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 2,
+      attempt: 1,
+    });
+    expect((await redGroup2()).code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-2-1.md"))).toBe(true);
+  });
+
+  it("refuses tests red after holistic or failure remediation without an open build-plan-tests row", async () => {
+    const appendStatus = (row: Record<string, unknown>) => {
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      fs.appendFileSync(path.join(cwd, STATUS), `${JSON.stringify(row)}\n`);
+    };
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    appendStatus({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" });
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      group: 1,
+      attempt: 1,
+    });
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-gaps-remediate-holistic",
+      status: "DONE",
+      attempt: 1,
+    });
+    const holisticSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterHolistic = await red([], "logs/build-tests-red-1-2.md");
+    expect(afterHolistic.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(holisticSnapshot);
+
+    appendStatus({
+      type: "step-done",
+      workflow: "build",
+      step: "build-failure-remediate",
+      status: "DONE",
+      attempt: 1,
+    });
+    const failureSnapshot = fs.readFileSync(path.join(cwd, STATUS), "utf-8");
+    const afterFailure = await red([], "logs/build-tests-red-1-3.md");
+    expect(afterFailure.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-3.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failureSnapshot);
+
+    for (const step of ["build-plan-gaps-remediate-holistic", "build-failure-remediate"]) {
+      const singleRow = `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step,
+        status: "DONE",
+        attempt: 1,
+      })}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), singleRow);
+      const onlyRemediation = await red([], `logs/only-${step}.md`);
+      expect(onlyRemediation.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, `logs/only-${step}.md`))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(singleRow);
+    }
+  });
+
+  it("refuses tests red after workflow-failed or workflow-done closes a run with an unconsumed build-plan-tests row", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    for (const terminalType of ["workflow-failed", "workflow-done"] as const) {
+      const closedRun = `${[
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:01:00Z",
+          parentSha: "sha1",
+          group: 1,
+          attempt: 1,
+        }),
+        JSON.stringify({ type: terminalType, workflow: "build", at: "2026-11-01T00:02:00Z" }),
+      ].join("\n")}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), closedRun);
+      const logPath = `logs/after-${terminalType}.md`;
+      const res = await red([], logPath);
+      expect(res.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, logPath))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(closedRun);
+    }
+  });
+
+  it("refuses tests red after workflow-failed, workflow-done, or any subsequent step-done row closes the build-plan-tests window", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const closingCases: Array<{ label: string; row: Record<string, unknown> }> = [
+      {
+        label: "workflow-failed",
+        row: { type: "workflow-failed", workflow: "build", at: "2026-11-01T00:02:00Z" },
+      },
+      {
+        label: "workflow-done",
+        row: { type: "workflow-done", workflow: "build", at: "2026-11-01T00:02:00Z" },
+      },
+      {
+        label: "build-plan-verify",
+        row: {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-verify",
+          status: "DONE",
+          at: "2026-11-01T00:02:00Z",
+          parentSha: "sha2",
+          group: 1,
+          attempt: 1,
+        },
+      },
+      {
+        label: "group-2-plan-tests",
+        row: {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:02:00Z",
+          parentSha: "sha2",
+          group: 2,
+          attempt: 1,
+        },
+      },
+    ];
+
+    for (const { label, row } of closingCases) {
+      const snapshot = `${[
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-tests",
+          status: "DONE",
+          at: "2026-11-01T00:01:00Z",
+          parentSha: "sha1",
+          group: 1,
+          attempt: 1,
+        }),
+        JSON.stringify(row),
+      ].join("\n")}\n`;
+      fs.writeFileSync(path.join(cwd, STATUS), snapshot);
+      const logPath = `logs/window-closed-${label}.md`;
+      const res = await red([], logPath);
+      expect(res.code).toBe(2);
+      expect(fs.existsSync(path.join(cwd, logPath))).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(snapshot);
+    }
+  });
+
+  it("refuses tests red when a merge-union duplicate or older build-plan-tests row appears after build-tests-red in file order", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const startedAtT0 = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-01T00:00:00Z",
+    };
+    const planTestsAtT1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+    const redAtT2 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at: "2026-11-01T00:02:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+    const tasksAtT3 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tasks",
+      status: "DONE",
+      at: "2026-11-01T00:03:00Z",
+      parentSha: "sha2",
+      group: 1,
+      attempt: 1,
+    };
+    const olderPlanTests = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:00:30Z",
+      parentSha: "sha0",
+      group: 1,
+      attempt: 1,
+    };
+    const sameSecondRed = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-tests-red",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+
+    const combinedSnapshot = `${[
+      startedAtT0,
+      planTestsAtT1,
+      redAtT2,
+      tasksAtT3,
+      planTestsAtT1,
+      olderPlanTests,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), combinedSnapshot);
+    const combinedRes = await red([], "logs/build-tests-red-1-2.md");
+    expect(combinedRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-1-2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(combinedSnapshot);
+
+    const dupOnlySnapshot = `${[startedAtT0, planTestsAtT1, sameSecondRed, planTestsAtT1]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), dupOnlySnapshot);
+    const dupRes = await red([], "logs/build-tests-red-dup.md");
+    expect(dupRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-dup.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(dupOnlySnapshot);
+
+    const olderOnlySnapshot = `${[startedAtT0, planTestsAtT1, redAtT2, tasksAtT3, olderPlanTests]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), olderOnlySnapshot);
+    const olderRes = await red([], "logs/build-tests-red-older.md");
+    expect(olderRes.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-older.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(olderOnlySnapshot);
+  });
+
+  it("does not collapse distinct uncommitted, status, or group build-plan-tests rows that share parentSha and second", async () => {
+    fs.writeFileSync(
+      path.join(cwd, TEST),
+      `it('${NAME}', () => {\n  expect(clamp(5, 1, 10)).toBe(5);\n});\n`,
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+
+    const startedAtT0 = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-11-01T00:00:00Z",
+    };
+    const uncommittedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+      uncommitted: true,
+    };
+    const committedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 1,
+    };
+
+    fs.writeFileSync(
+      path.join(cwd, STATUS),
+      `${[startedAtT0, uncommittedGroup1, committedGroup1].map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+    const openRes = await red([], "logs/build-tests-red-same-second-open.md");
+    expect(openRes.code).toBe(0);
+
+    const committedGroup2 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "DONE",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 2,
+      attempt: 1,
+    };
+    const group2Snapshot = `${[startedAtT0, committedGroup1, committedGroup2]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), group2Snapshot);
+    const closedByGroup2 = await red([], "logs/build-tests-red-same-second-group2.md");
+    expect(closedByGroup2.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-group2.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(group2Snapshot);
+
+    const failedGroup1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-tests",
+      status: "FAILED",
+      at: "2026-11-01T00:01:00Z",
+      parentSha: "sha1",
+      group: 1,
+      attempt: 2,
+    };
+    const failedSnapshot = `${[startedAtT0, committedGroup1, failedGroup1]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`;
+    fs.writeFileSync(path.join(cwd, STATUS), failedSnapshot);
+    const closedByFailed = await red([], "logs/build-tests-red-same-second-failed.md");
+    expect(closedByFailed.code).toBe(2);
+    expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-failed.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failedSnapshot);
+  });
+});
+
+describe("bkit tests run — status lock and compatibility publication", () => {
+  const STATUS = "docs/plans/202611/logs/1-x/status.jsonl";
+  const ARGS = [
+    ...BUILD,
+    `--file=${STATUS}`,
+    "--workflow=build",
+    "--step=build-group-gate-1",
+    "--attempt=2",
+  ];
+  const reportXml = (...cases: string[]) => `<testsuite>${cases.join("")}</testsuite>`;
+  const startStatusRun = () => {
+    const statusFull = path.join(cwd, STATUS);
+    fs.mkdirSync(path.dirname(statusFull), { recursive: true });
+    fs.writeFileSync(
+      statusFull,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" })}\n`,
+    );
+    return statusFull;
+  };
+  function releaseLockBeforeFirstRead(lockPath: string) {
+    const realReadFileSync = fs.readFileSync;
+    let released = false;
+    const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+      if (!released && String(args[0]) === lockPath) {
+        released = true;
+        fs.rmSync(lockPath, { force: true });
+      }
+      return realReadFileSync(...args);
+    });
+    syncBuiltinESMExports();
+    return {
+      wasReleased: () => released,
+      readText: (file: string) => realReadFileSync(file, "utf8"),
+      restore: () => {
+        readSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+  async function runUnderHeldLockTimeout(lockPath: string) {
+    const realOpenSync = fs.openSync;
+    const realDateNow = Date.now;
+    let lockChecks = 0;
+    let virtualOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + virtualOffsetMs);
+    const openSpy = vi.spyOn(fsModule, "openSync").mockImplementation((...args) => {
+      if (String(args[0]) === lockPath && args[1] === "wx") {
+        lockChecks += 1;
+        if (lockChecks >= 2) virtualOffsetMs += 15_000;
+      }
+      return realOpenSync(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      return {
+        lockChecks,
+        failedClosed: res.code !== 0 && res.json?.row == null,
+      };
+    } catch (err) {
+      return {
+        lockChecks,
+        failedClosed: err instanceof Error && /lock/i.test(err.message),
+      };
+    } finally {
+      openSpy.mockRestore();
+      nowSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  }
+
+  it("retries status append lock when a competing holder releases between stat and read", async () => {
+    const statusFull = startStatusRun();
+    const lockPath = `${statusFull}.bkit-lock`;
+    fs.writeFileSync(lockPath, `${process.pid}\n`);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv(
+      "FAKE_REPORT_A",
+      reportXml(
+        '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="boom"/></testcase>',
+      ),
+    );
+
+    const hook = releaseLockBeforeFirstRead(lockPath);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(hook.wasReleased()).toBe(true);
+      expect(res.code, res.err).toBe(1);
+      expect(res.json.row).toMatchObject({
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        attempt: 2,
+        run: 1,
+        verdict: "FAIL",
+        exitCode: 1,
+        failures: 1,
+        failedTests: ["src/a.test.ts > alpha"],
+        localEvidence: {
+          version: 1,
+          id: expect.stringMatching(/^[A-Za-z0-9._-]+$/),
+          manifest: expect.any(String),
+          sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        },
+      });
+      expect(testRunProblem(res.json.row)).toBeNull();
+      expect(fs.existsSync(lockPath)).toBe(false);
+      const persistedRows = hook
+        .readText(statusFull)
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(persistedRows.filter((r) => r.type === "test-run")).toEqual([res.json.row]);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  it("refuses to append a test-run row unlocked when the status lock stays held past timeout", async () => {
+    const statusFull = startStatusRun();
+    const initialStatus = fs.readFileSync(statusFull, "utf8");
+    const lockPath = `${statusFull}.bkit-lock`;
+    const holderBody = `${process.pid} live-holder-token\n`;
+    fs.writeFileSync(lockPath, holderBody);
+
+    const outcome = await runUnderHeldLockTimeout(lockPath);
+    expect(outcome.lockChecks).toBeGreaterThanOrEqual(2);
+    expect(fs.readFileSync(statusFull, "utf8")).toBe(initialStatus);
+    expect(outcome.failedClosed).toBe(true);
+    expect(fs.readFileSync(lockPath, "utf8")).toBe(holderBody);
+  });
+
+  function overwriteLogBeforeEmit(logFull: string, competingBody: string) {
+    const realCopyFileSync = fs.copyFileSync;
+    const realRenameSync = fs.renameSync;
+    const realWriteFileSync = fs.writeFileSync;
+    const realReadFileSync = fs.readFileSync;
+    let overwritten = false;
+    const maybeOverwrite = (dest: unknown) => {
+      if (!overwritten && path.resolve(String(dest)) === logFull) {
+        overwritten = true;
+        realWriteFileSync(logFull, competingBody);
+      }
+    };
+    const copySpy = vi.spyOn(fsModule, "copyFileSync").mockImplementation((...args) => {
+      realCopyFileSync(...args);
+      maybeOverwrite(args[1]);
+    });
+    const renameSpy = vi.spyOn(fsModule, "renameSync").mockImplementation((...args) => {
+      realRenameSync(...args);
+      maybeOverwrite(args[1]);
+    });
+    const writeSpy = vi.spyOn(fsModule, "writeFileSync").mockImplementation((...args) => {
+      realWriteFileSync(...args);
+      maybeOverwrite(args[0]);
+    });
+    syncBuiltinESMExports();
+    return {
+      wasOverwritten: () => overwritten,
+      sealedLogBytes: (row: Record<string, unknown>) => {
+        const ref = row.localEvidence as { manifest: string };
+        const manifestPath = path.join(cwd, ".git", "bkit-outbox", ...ref.manifest.split("/"));
+        const manifest = JSON.parse(realReadFileSync(manifestPath, "utf8")) as {
+          rawLog: { bytes: number };
+        };
+        return manifest.rawLog.bytes;
+      },
+      restore: () => {
+        copySpy.mockRestore();
+        renameSpy.mockRestore();
+        writeSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+
+  function interleaveClearDuringReportPublication(compatReports: string) {
+    fs.mkdirSync(compatReports, { recursive: true });
+    fs.writeFileSync(path.join(compatReports, "stale-prev.xml"), "<testsuite/>");
+    const realMkdirSync = fs.mkdirSync;
+    const realRmSync = fs.rmSync;
+    const realWriteFileSync = fs.writeFileSync;
+    let interleaved = false;
+    const mkdirSpy = vi.spyOn(fsModule, "mkdirSync").mockImplementation((...args) => {
+      const result = realMkdirSync(...args);
+      const target = path.resolve(String(args[0]));
+      if (!interleaved && target.startsWith(compatReports + path.sep)) {
+        interleaved = true;
+        realRmSync(compatReports, { recursive: true, force: true });
+        realMkdirSync(compatReports, { recursive: true });
+        realWriteFileSync(path.join(compatReports, "competing.xml"), "<testsuite/>");
+      }
+      return result;
+    });
+    syncBuiltinESMExports();
+    return {
+      listReportFiles: () =>
+        (fs.readdirSync(compatReports, { recursive: true }) as string[])
+          .map((rel) => rel.split(path.sep).join("/"))
+          .filter((rel) => fs.statSync(path.join(compatReports, rel)).isFile())
+          .sort(),
+      restore: () => {
+        mkdirSpy.mockRestore();
+        syncBuiltinESMExports();
+      },
+    };
+  }
+
+  it("reports its own execution logBytes even when a concurrent run replaces the shared compatibility log", async () => {
+    startStatusRun();
+    const logFull = path.join(cwd, "logs/test.md");
+    const competingBody = `${"competing-writer-replaced-shared-compatibility-log\n".repeat(40)}`;
+    const hook = overwriteLogBeforeEmit(logFull, competingBody);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(res.code, res.err).toBe(0);
+      expect(hook.wasOverwritten()).toBe(true);
+      expect(fs.statSync(logFull).size).toBe(Buffer.byteLength(competingBody));
+      const expectedBytes = hook.sealedLogBytes(res.json.row as Record<string, unknown>);
+      expect(expectedBytes).toBeGreaterThan(0);
+      expect(expectedBytes).not.toBe(Buffer.byteLength(competingBody));
+      expect(res.json.logBytes).toBe(expectedBytes);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  it("publishes compatibility reports atomically without mixing or crashing on a concurrent clear", async () => {
+    startStatusRun();
+    const compatReports = path.join(cwd, "logs/test.md.reports");
+    const reportA = reportXml(
+      '<testcase file="src/a.test.ts" classname="SuiteA" name="alpha"><failure message="a"/></testcase>',
+    );
+    const reportB = reportXml(
+      '<testcase file="src/b.test.ts" classname="SuiteB" name="beta"><failure message="b"/></testcase>',
+    );
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_REPORT_A", reportA);
+    vi.stubEnv("FAKE_REPORT_B", reportB);
+
+    const hook = interleaveClearDuringReportPublication(compatReports);
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      expect(res.code, res.err).toBe(1);
+      expect(res.json.failures).toBe(2);
+      expect(hook.listReportFiles()).toEqual(["a.xml", "tier/b.xml"]);
+      expect(fs.readFileSync(path.join(compatReports, "a.xml"), "utf8")).toBe(reportA);
+      expect(fs.readFileSync(path.join(compatReports, "tier/b.xml"), "utf8")).toBe(reportB);
+    } finally {
+      hook.restore();
+    }
+  });
+
+  async function probeStatusLock(lockPath: string, secretTarget: string) {
+    const realOpenSync = fs.openSync;
+    const realReadFileSync = fs.readFileSync;
+    const realDateNow = Date.now;
+    let sawLockAttempt = false;
+    let slept = 0;
+    let targetReads = 0;
+    let virtualOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + virtualOffsetMs);
+    const openSpy = vi.spyOn(fsModule, "openSync").mockImplementation((...args) => {
+      if (path.resolve(String(args[0])) === lockPath && args[1] === "wx") {
+        sawLockAttempt = true;
+      }
+      return realOpenSync(...args);
+    });
+    const readSpy = vi.spyOn(fsModule, "readFileSync").mockImplementation((...args) => {
+      const target = path.resolve(String(args[0]));
+      if (target === lockPath || target === secretTarget) {
+        targetReads += 1;
+      }
+      return realReadFileSync(...args);
+    });
+    const waitSpy = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+      if (sawLockAttempt) {
+        slept += 1;
+        virtualOffsetMs += 6_000;
+      }
+      return "timed-out";
+    });
+    syncBuiltinESMExports();
+    try {
+      const res = await run([...ARGS, "--tail=0"]);
+      return {
+        failedClosed: res.code !== 0 && res.json?.row == null,
+        surfaceText: `${res.err}\n${JSON.stringify(res.json ?? null)}`,
+        errorCode: undefined,
+        slept,
+        targetReads,
+      };
+    } catch (err) {
+      const errorCode =
+        err && typeof err === "object" && "code" in err && typeof err.code === "string"
+          ? err.code
+          : undefined;
+      const surfaceText = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      return {
+        failedClosed: true,
+        surfaceText,
+        errorCode,
+        slept,
+        targetReads,
+      };
+    } finally {
+      waitSpy.mockRestore();
+      readSpy.mockRestore();
+      openSpy.mockRestore();
+      nowSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  }
+
+  function swapStatusLockForDirAfterAppend(statusFull: string, lockPath: string) {
+    const realAppendFileSync = fs.appendFileSync;
+    const appendSpy = vi.spyOn(fsModule, "appendFileSync").mockImplementation((...args) => {
+      realAppendFileSync(...args);
+      if (path.resolve(String(args[0])) === statusFull) {
+        fs.rmSync(lockPath, { force: true });
+        fs.mkdirSync(lockPath);
+      }
+    });
+    syncBuiltinESMExports();
+    return {
+      restore: () => {
+        appendSpy.mockRestore();
+        syncBuiltinESMExports();
+        fs.rmSync(lockPath, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("refuses symlinked or directory status lock files without reading target contents or crashing with EISDIR", async () => {
+    const statusFull = startStatusRun();
+    const initialStatus = fs.readFileSync(statusFull, "utf8");
+    const lockPath = `${statusFull}.bkit-lock`;
+    const externalDir = tmp("bkit-tests-lock-ext-");
+    const secretTarget = path.join(externalDir, "secret-target.txt");
+    const secretSentinel = "LOCK_TARGET_SECRET_SENTINEL_1052";
+    fs.writeFileSync(secretTarget, `${secretSentinel}\n`);
+
+    fs.symlinkSync(secretTarget, lockPath);
+    const symlinkOutcome = await probeStatusLock(lockPath, secretTarget);
+    const symlinkStillPresent = fs.lstatSync(lockPath).isSymbolicLink();
+    const statusAfterSymlink = fs.readFileSync(statusFull, "utf8");
+
+    fs.rmSync(lockPath, { force: true });
+    fs.symlinkSync(path.join(externalDir, "dangling-target.txt"), lockPath);
+    const danglingOutcome = await probeStatusLock(lockPath, secretTarget);
+    const danglingStillPresent = fs.lstatSync(lockPath).isSymbolicLink();
+    const statusAfterDangling = fs.readFileSync(statusFull, "utf8");
+
+    fs.rmSync(lockPath, { force: true });
+    fs.mkdirSync(lockPath);
+    const dirOutcome = await probeStatusLock(lockPath, secretTarget);
+    const dirStillPresent = fs.lstatSync(lockPath).isDirectory();
+    const statusAfterDir = fs.readFileSync(statusFull, "utf8");
+    fs.rmSync(lockPath, { recursive: true, force: true });
+
+    expect(symlinkOutcome.failedClosed).toBe(true);
+    expect(symlinkOutcome.surfaceText).not.toContain(secretSentinel);
+    expect(symlinkOutcome.slept).toBe(0);
+    expect(symlinkOutcome.targetReads).toBe(0);
+    expect(symlinkStillPresent).toBe(true);
+    expect(fs.readFileSync(secretTarget, "utf8")).toBe(`${secretSentinel}\n`);
+    expect(statusAfterSymlink).toBe(initialStatus);
+
+    expect(danglingOutcome.failedClosed).toBe(true);
+    expect(danglingOutcome.errorCode).not.toBe("ENOENT");
+    expect(danglingOutcome.slept).toBe(0);
+    expect(danglingOutcome.targetReads).toBe(0);
+    expect(danglingStillPresent).toBe(true);
+    expect(statusAfterDangling).toBe(initialStatus);
+
+    expect(dirOutcome.failedClosed).toBe(true);
+    expect(dirOutcome.errorCode).not.toBe("EISDIR");
+    expect(dirOutcome.surfaceText).not.toMatch(/\bEISDIR\b/);
+    expect(dirOutcome.slept).toBe(0);
+    expect(dirOutcome.targetReads).toBe(0);
+    expect(dirStillPresent).toBe(true);
+    expect(statusAfterDir).toBe(initialStatus);
+
+    const swapHook = swapStatusLockForDirAfterAppend(statusFull, lockPath);
+    try {
+      const midHoldDirRes = await run([...ARGS, "--tail=0"]);
+      expect(midHoldDirRes.code, midHoldDirRes.err).toBe(0);
+      expect(fs.lstatSync(lockPath).isDirectory()).toBe(true);
+    } finally {
+      swapHook.restore();
+    }
+  });
+});
+
+describe("lockBaselines across build restarts", () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const git = (...args: string[]) => {
+    const res = spawnSync("git", args, { cwd, env: GIT_ENV, encoding: "utf-8" });
+    expect(res.status, res.stderr).toBe(0);
+    return res.stdout.trim();
+  };
+
+  it("a legacy changedTests record with an answered CHANGED_TESTS decision stays unapproved: exit 11 and a takeover task", () => {
+    git("config", "commit.gpgsign", "false");
+    const TEST = "src/a.test.ts";
+    const NAME = "adds a row";
+    const STATUS = "logs/status.jsonl";
+    const PLAN_REL = "plan.md";
+    const body = (n: number) => `it('${NAME}', () => {\n  expect(rows()).toBe(${n});\n});\n`;
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Rows",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Add rows",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`${NAME}\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+
+    fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+    fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, PLAN_REL), planBody);
+    fs.writeFileSync(path.join(cwd, TEST), body(1));
+    git("add", "-A");
+    git("commit", "-q", "-m", "initial");
+
+    const statusAbs = path.join(cwd, STATUS);
+    const redBlob = git("hash-object", "-w", TEST);
+    fs.writeFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-11-01T04:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          decisionLayout: "rows",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-tests-red",
+          status: "DONE",
+          at: "2026-11-01T05:00:00Z",
+          parentSha: git("rev-parse", "HEAD"),
+          group: 1,
+          attempt: 1,
+          enforced: true,
+          artifacts: ["logs/build-tests-red-1-1.md"],
+          tests: [
+            {
+              task: 1,
+              test: TEST,
+              testName: NAME,
+              state: "red",
+              blob: redBlob,
+              block: blockHash(body(1), NAME),
+            },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): tests-red group 1");
+
+    fs.writeFileSync(path.join(cwd, TEST), body(2));
+    fs.appendFileSync(
+      statusAbs,
+      JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-11-01T05:05:00Z",
+        parentSha: git("rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+        artifacts: ["logs/build-plan-tasks-1-log.md"],
+        changedTests: [
+          {
+            task: 1,
+            test: TEST,
+            testName: NAME,
+            reason: "setup update",
+            blob: redBlob,
+            after: git("hash-object", "-w", TEST),
+            block: blockHash(body(2), NAME),
+          },
+        ],
+      }) + "\n",
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(1-x): plan-tasks group 1");
+
+    fs.writeFileSync(
+      path.join(cwd, "logs/build-decision-1-1.md"),
+      [
+        "Question: CHANGED_TESTS",
+        "From: summary",
+        "Pause step: 15",
+        "Plan: plan.md",
+        "",
+        `**Q1 — Task 1 \`${TEST}\` \`${NAME}\`:** Planned test \`${TEST}\` \`${NAME}\` was modified by a code step (setup update). Accept the change?`,
+        "A) Accept — keep the recorded test change",
+        "B) Stop — stop the build and hand over",
+        "Recommended: A) Accept — legacy changedTests approval",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+    );
+    fs.appendFileSync(
+      statusAbs,
+      [
+        JSON.stringify({
+          type: "decision-counts",
+          workflow: "build",
+          at: "2026-11-01T05:10:00Z",
+          file: "logs/build-decision-1-1.md",
+        }),
+        JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-11-01T05:10:01Z",
+          file: "logs/build-decision-1-1.md",
+          q: 1,
+          answer: "Accept — the owner's choice (owner, 2026-11-01)",
+          by: "owner",
+        }),
+        JSON.stringify({
+          type: "step-done",
+          workflow: "build",
+          step: "build-decision",
+          status: "DONE",
+          at: "2026-11-01T05:10:02Z",
+          parentSha: git("rev-parse", "HEAD"),
+          attempt: 1,
+          route: "summary",
+          artifacts: ["logs/build-decision-1-1.md"],
+        }),
+      ].join("\n") + "\n",
+    );
+    git("add", "logs/build-decision-1-1.md", STATUS);
+    git("commit", "-q", "-m", "chore(1-x): changed-tests decision");
+
+    const touched = touchedTests(cwd, STATUS, "build", planBody);
+    expect(touched.map((t) => t.name)).toEqual([NAME]);
+    // The answered decision approves nothing: the baseline stays the recorded red, so the test
+    // is still reported touched and a takeover task follows.
+    expect(touched[0]).toMatchObject({
+      task: 1,
+      test: TEST,
+      fromChange: false,
+      reasons: [],
+      block: blockHash(body(2), NAME),
     });
   });
 });

@@ -66,24 +66,64 @@ afterAll(() => {
 // Tests of that lookup clear it with `vi.stubEnv("BKIT_NO_UPDATE_CHECK", "")`.
 process.env.BKIT_NO_UPDATE_CHECK = "1";
 
-// No test reads the developer's real Claude Code transcripts: `workflows close` finds the
-// running session's subagent transcripts from `CLAUDE_CODE_SESSION_ID` under
-// `CLAUDE_CONFIG_DIR` (`commands/workflow/run-facts.ts`). A test of that read sets both.
+// No test reads the developer's real Claude Code or Antigravity 2.0 transcripts: `workflows close`
+// finds the running session's transcripts from `CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`
+// or `ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`).
+// A test of that read sets its own variables.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 
 // No test journals into a real run: `runCommand` appends `engine-call` rows to the active
 // run's `status.jsonl` found from the cwd, and a test run from this repo's own worktree would
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
 
-// No test reads or writes the developer's real bkit config and cache folders: a real
-// `~/.config/bkit/disk-prune.mjs` holds delete steps, and any test that mints a worktree
-// runs `bkit disk prune`'s low-disk check (`commands/workflow/disk.ts`). Each worker gets
-// an empty folder of its own; a test that needs one sets its own.
-const xdg = path.join(os.tmpdir(), `bkit-test-xdg-${process.pid}`);
+// Corepack resolves its cache under `XDG_CACHE_HOME` when `COREPACK_HOME` is unset, so pin
+// `COREPACK_HOME` before redirecting `XDG_CACHE_HOME` to reuse the host's cached pnpm across
+// workers, and disable silent network downloads and latest-version fallback inside test workers.
+process.env.COREPACK_HOME ??= path.join(
+  process.env.XDG_CACHE_HOME ??
+    process.env.LOCALAPPDATA ??
+    path.join(os.homedir(), process.platform === "win32" ? "AppData/Local" : ".cache"),
+  "node/corepack",
+);
+process.env.COREPACK_ENABLE_NETWORK ??= "0";
+process.env.COREPACK_DEFAULT_TO_LATEST ??= "0";
+
+// No test reads or writes the developer's real bkit config, cache or global Antigravity MCP
+// folders: a real `~/.config/bkit/disk-prune.mjs` holds delete steps, any test that mints a
+// worktree runs `bkit disk prune`'s low-disk check (`commands/workflow/disk.ts`), and MCP tip
+// probes inspect `BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG` before `~/.gemini/config/mcp_config.json`.
+// Each test file gets an empty folder of its own, removed when the file ends; a test that needs
+// one sets its own. A worker killed mid-file leaves its folder for the >24h sweep in
+// `vitest.test-lock.ts`.
+const USER_CONFIG_ENV = [
+  "BKIT_CLAUDE_USER_CONFIG",
+  "BKIT_CODEX_USER_CONFIG",
+  "BKIT_OPENCODE_USER_CONFIG",
+  "BKIT_CURSOR_USER_CONFIG",
+  "BKIT_ANTIGRAVITY_USER_CONFIG",
+] as const;
+const priorXdg: Record<string, string | undefined> = {
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+  XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+  BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG: process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG,
+  ...Object.fromEntries(USER_CONFIG_ENV.map((key) => [key, process.env[key]])),
+};
+const xdg = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-xdg-"));
 process.env.XDG_CONFIG_HOME = path.join(xdg, "config");
 process.env.XDG_CACHE_HOME = path.join(xdg, "cache");
+process.env.BKIT_ANTIGRAVITY_GLOBAL_MCP_CONFIG = path.join(xdg, "gemini-mcp_config.json");
+for (const key of USER_CONFIG_ENV) process.env[key] = path.join(xdg, `${key}.missing`);
+afterAll(() => {
+  for (const [key, value] of Object.entries(priorXdg)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  fs.rmSync(xdg, { recursive: true, force: true });
+});
 
 // The GateGuard hooks keep per-session state in `os.tmpdir()/bkit-gateguard-<uid>` and scan
 // that whole folder on every call to drop old session files. The hook suites leave tens of

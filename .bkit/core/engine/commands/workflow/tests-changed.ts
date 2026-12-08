@@ -10,14 +10,34 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
+import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, type VerbSpec } from "../lib.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
 import { runGateUnderLock } from "./junit.js";
+import { readRecord } from "./ledgers.js";
+import { stepBase, stepRun } from "./step-base.js";
+
+/**
+ * bkit's own workflow bookkeeping records: plans, logs, audit reports, ledgers, roadmap,
+ * `.bkit/*.jsonl` state files, and transient `.bkit-lock` files — never files the gate checks.
+ */
+const BOOKKEEPING_PATHS: readonly RegExp[] = [
+  /^docs\/plans\//,
+  /^docs\/audits\//,
+  /^docs\/[^/]+\.jsonl$/,
+  /^docs\/roadmap\.md$/,
+  /^\.bkit\/[^/]+\.jsonl$/,
+  /\.bkit-lock$/,
+];
+
+/** Whether repo-relative `file` is a bkit bookkeeping record rather than a project file. */
+export const isBookkeepingPath = (file: string): boolean =>
+  BOOKKEEPING_PATHS.some((re) => re.test(file));
 
 /** Exit code: neither `bkit:gate:changed` nor the --fallback gate is declared. */
 const EXIT_NO_GATE = 3;
-/** Exit code: the gate could not run (exit 126 / 127, or the package runner is missing). */
+/** Exit code: the gate could not run (exit 126 / 127, or the package runner is missing), or the tests lock refused the run or its hold limit was hit. */
 const EXIT_COULD_NOT_RUN = 4;
 
 /** The NUL-separated paths `git <args>` prints in `top`; none when it fails. */
@@ -36,7 +56,7 @@ export function changedFiles(top: string, base: string): string[] {
     ...gitPaths(top, ["ls-files", "--others", "--exclude-standard", "-z"]),
     ...gitPaths(top, ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`]),
   ]);
-  return [...all].filter((f) => fs.existsSync(path.join(top, f))).sort();
+  return [...all].filter((f) => !isBookkeepingPath(f) && fs.existsSync(path.join(top, f))).sort();
 }
 
 /**
@@ -93,7 +113,10 @@ export function changedBetween(
   if (now === null || !commitExists(top, from)) return null;
   const listed = runGit(top, ["diff", "--name-only", "--no-renames", "-z", from, now]);
   if (!listed.ok) return null;
-  const all = listed.stdout.split("\0").filter(Boolean).sort();
+  const all = listed.stdout
+    .split("\0")
+    .filter((f) => f !== "" && !isBookkeepingPath(f))
+    .sort();
   const exists = (f: string) => fs.existsSync(path.join(top, f));
   return { files: all.filter(exists), deleted: all.filter((f) => !exists(f)) };
 }
@@ -114,7 +137,7 @@ export function deletedFiles(top: string, base: string): string[] {
       `${base}...HEAD`,
     ]),
   ]);
-  return [...all].filter((f) => !fs.existsSync(path.join(top, f))).sort();
+  return [...all].filter((f) => !isBookkeepingPath(f) && !fs.existsSync(path.join(top, f))).sort();
 }
 
 /**
@@ -142,7 +165,10 @@ export function importersOf(
         .split("\0")
         .filter(Boolean)
         .map((hit) => (hit.startsWith(prefix) ? hit.slice(prefix.length) : hit))
-        .filter((hit) => !deleted.includes(hit) && fs.existsSync(path.join(top, hit)))
+        .filter(
+          (hit) =>
+            !deleted.includes(hit) && !isBookkeepingPath(hit) && fs.existsSync(path.join(top, hit)),
+        )
         .sort(),
     );
   }
@@ -162,6 +188,7 @@ export const testsChangedVerb: VerbSpec = {
   summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).`,
   use: "by-hand",
   flags: [
+    HELPER_WHO_FLAG,
     {
       name: "lock-wait-s",
       type: "string",
@@ -170,7 +197,7 @@ export const testsChangedVerb: VerbSpec = {
     {
       name: "base",
       type: "string",
-      help: "commit the step began on; files committed after it count as changed (default HEAD: uncommitted files only)",
+      help: "commit the step began after; files committed after it count as changed (default: the commit holding the active run's last step-done row, else HEAD; a run in place on a shared branch always uses HEAD)",
     },
     {
       name: "fallback",
@@ -188,7 +215,8 @@ export const testsChangedVerb: VerbSpec = {
   },
   exitCodes: {
     [EXIT_NO_GATE]: `neither \`${BKIT_GATE_CHANGED_SCRIPT}\` nor the --fallback gate is declared in package.json`,
-    [EXIT_COULD_NOT_RUN]: "the gate could not run (exit 126 / 127): not a test failure",
+    [EXIT_COULD_NOT_RUN]:
+      "the gate could not run (exit 126 / 127), or the tests lock refused the run or its hold limit was hit: not a test failure",
   },
   run: (ctx) => {
     const waitSource = ctx.flags.lockWaitS ?? process.env.BKIT_LOCK_WAIT_S;
@@ -200,7 +228,17 @@ export const testsChangedVerb: VerbSpec = {
       60,
     );
     const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-    const base = typeof ctx.flags.base === "string" ? ctx.flags.base : "HEAD";
+    let base: string;
+    if (typeof ctx.flags.base === "string") base = ctx.flags.base;
+    else {
+      // A run in place on a shared branch has other agents' commits after its last step-done commit.
+      const run = stepRun({ cwd: top });
+      const inPlace =
+        run !== undefined && readRecord(top, path.basename(path.dirname(run.file))) !== null;
+      const fromRun = inPlace ? null : stepBase({ cwd: top });
+      if (fromRun === null) ctx.log("no active run with a step-done row — measuring from HEAD");
+      base = fromRun ?? "HEAD";
+    }
     if (git(top, ["rev-parse", "-q", "--verify", `${base}^{commit}`]) === null)
       throw new CommandError(EXIT.USAGE, `--base ${base} names no commit`);
     const fallback = typeof ctx.flags.fallback === "string" ? ctx.flags.fallback : undefined;
@@ -238,7 +276,7 @@ export const testsChangedVerb: VerbSpec = {
     }
     const scope = scriptCommand(gate).join(" ");
     ctx.log(`running ${scope}`);
-    const who = `bkit tests changed ${gate}`;
+    const who = helperGateWho(ctx.flags.who, `bkit tests changed ${gate}`);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-changed-"));
     const log = path.join(dir, "out.log");
     let run;

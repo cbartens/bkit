@@ -4,7 +4,12 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { getPkgRoot, getTemplatesRoot, getWorkflowsRoot } from "../../shared/package-roots";
+import {
+  getCoreRoot,
+  getPkgRoot,
+  getTemplatesRoot,
+  getWorkflowsRoot,
+} from "../../shared/package-roots";
 
 const ROOT = getPkgRoot();
 const WORKFLOW = fs.readFileSync(path.join(getWorkflowsRoot(), "bkit-debug.md"), "utf8");
@@ -16,6 +21,16 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
+
+/** The `## ` headings the agent's prompt requires in its report, read from the report template. */
+function reportHeadings(kind: string): string[] {
+  const prompt = fs.readFileSync(
+    path.join(getCoreRoot(), "prompts", `bkit-debug-failure-${kind}.md`),
+    "utf8",
+  );
+  const template = prompt.slice(prompt.search(/^Verdict: /m)).split("\n```")[0]!;
+  return template.split("\n").filter((line) => line.startsWith("## "));
+}
 
 function stepText(number: number): string {
   const headings = [...WORKFLOW.matchAll(/^## .*Step (\d+) —[^\n]*$/gm)];
@@ -94,6 +109,7 @@ console.log("consumer checks passed");
     `# Context\n<!-- bkit:end -->\n<!-- context-fetch:start github context=ci -->\n\n\`\`\`bash\n${ci}\`\`\`\n<!-- context-fetch:end -->\n`,
   );
   const script = write("bin/context.sh", ci);
+  for (const attempt of [1, 2, 3]) write(`${LOG}/context-fetch-${attempt}-1.sh`, ci);
   const status = write(
     `${LOG}/status.jsonl`,
     JSON.stringify({ type: "workflow-started", workflow: "debug", at: "2026-11-01T00:00:00Z" }) +
@@ -237,6 +253,10 @@ reject("unsupported fixture endpoint "+endpoint);
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
+  const finishCommands = () =>
+    events().filter(
+      (event) => event.kind === "cli" && event.argv[0] === "steps" && event.argv[1] === "finish",
+    );
   const route = () => execute(2, "status route");
   const select = () => {
     const found = execute(2, "runs locate");
@@ -275,6 +295,7 @@ reject("unsupported fixture endpoint "+endpoint);
     const result = execute(3, "tests run");
     if (!result.json) throw new Error(`Run tests exited ${result.code}: ${result.err}`);
     vars.TEST_SOURCE = result.json.source ?? "local";
+    vars.TEST_ARTIFACT_FLAG = vars.TEST_SOURCE === "ci" ? "--artifact" : "--derived-artifact";
     vars.TEST_SCOPE = result.json.scope;
     vars.TEST_VERDICT = result.json.verdict;
     vars.FAILURES_FLAG = "";
@@ -310,9 +331,12 @@ reject("unsupported fixture endpoint "+endpoint);
       }
       header = `Verdict: ${reproduced === "YES" ? "PASS" : "FAIL"}\nReproduced: ${reproduced}\nTests: ${tests}\n`;
     }
+    const sections = reportHeadings(kind)
+      .map((heading) => `${heading}\n\n${kind} selected run evidence.\n`)
+      .join("\n");
     write(
       `${LOG}/debug-failure-${kind}-${vars.ROUND}${suffix}.md`,
-      `${header}\n<!-- verdict:end -->\n\n# Agent fixture\n\n${kind} selected run evidence.\n`,
+      `${header}\n<!-- verdict:end -->\n\n# Agent fixture\n\n${sections}`,
     );
     if (kind === "remediate") write("source.txt", "fixed\n");
     fs.appendFileSync(
@@ -336,6 +360,7 @@ reject("unsupported fixture endpoint "+endpoint);
     vars,
     prompt,
     events,
+    finishCommands,
     select,
     route,
     round,
@@ -349,6 +374,40 @@ reject("unsupported fixture endpoint "+endpoint);
 }
 
 describe("Debug CI evidence sequence", () => {
+  it("completes shipped local and selected CI evidence flows with classified captures", () => {
+    const local = consumer();
+    local.prompt("/bkit-debug #1 [local] [live=off]\n");
+    expect(local.select().state.ciRun).toBeNull();
+    local.control.local = true;
+    local.save();
+    local.write(
+      "gate.cjs",
+      `console.log("PENDING");\n${fs.readFileSync(path.join(local.cwd, "gate.cjs"), "utf8")}`,
+    );
+    const localRound = local.round();
+    expect(localRound).toMatchObject({ code: 0, json: { source: "local", verdict: "PASS" } });
+    const capture = fs.readFileSync(path.join(local.cwd, localRound.json.artifact), "utf8");
+    expect(capture).toContain("\nPENDING\n");
+    const localFinished = local.finishRound();
+    expect(localFinished, localFinished.err).toMatchObject({ code: 0, json: { pass: true } });
+    expect(localFinished.json.row.artifacts).toContain(localRound.json.artifact);
+    const localFinish = local.finishCommands();
+    expect(localFinish).toHaveLength(1);
+    expect(localFinish[0].argv).toContain(`--derived-artifact=${localRound.json.artifact}`);
+
+    const ci = consumer();
+    expect(ci.select().state.ciRun).toBe("123");
+    const ciRound = ci.round();
+    expect(ciRound).toMatchObject({ code: 1, json: { source: "ci", verdict: "FAIL" } });
+    const ciFinished = ci.finishRound();
+    expect(ciFinished, ciFinished.err).toMatchObject({ code: 0, json: { pass: true } });
+    expect(ciFinished.json.row).toMatchObject({ source: "ci", ciGeneration: 1, scope: "ci:123" });
+    expect(ci.events().filter((event) => event.kind === "local-gate")).toEqual([]);
+    const ciFinish = ci.finishCommands();
+    expect(ciFinish).toHaveLength(1);
+    expect(ciFinish[0].argv).toContain(`--artifact=${ciRound.json.artifact}`);
+  });
+
   it("finishes local-only rounds through the actual Debug Step 3 commands", () => {
     const fresh = consumer();
     fresh.prompt("/bkit-debug #1 [local] [live=off]\n");

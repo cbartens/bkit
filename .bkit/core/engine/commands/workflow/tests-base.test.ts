@@ -1,7 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
-import { baseVerdict, caseFile } from "./tests-base";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { PACKAGE_RUNNER } from "../../shared/package-manager";
+import { runCommand } from "../lib";
 import type { JunitCase } from "./junit";
+import { testsCommand } from "./tests";
+import { baseVerdict, caseFile } from "./tests-base";
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 const failing = (over: Partial<JunitCase>): JunitCase => ({
   name: "case",
@@ -130,5 +144,621 @@ describe("caseFile", () => {
     expect(caseFile(failing({ file: "/etc/x.test.ts", classname: null }), tracked)).toBeNull();
     expect(caseFile(failing({ file: "untracked/y.test.ts", classname: null }), tracked)).toBeNull();
     expect(caseFile(failing({ file: null, classname: "../x.test.ts" }), tracked)).toBeNull();
+  });
+});
+
+describe("diagnostic case matching", () => {
+  async function compareScenario(opts: {
+    trackedFiles?: string[];
+    gateReports: Record<string, string>;
+    rerunXml: string;
+  }) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-match-unit-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    const reportsSpec = path.join(root, "gate-reports.json");
+    const rerunSpec = path.join(root, "rerun.xml");
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(reportsSpec, JSON.stringify(opts.gateReports));
+    fs.writeFileSync(rerunSpec, opts.rerunXml);
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const script = process.argv[2];
+if (script === "bkit:gate:static-unit") {
+  const reports = JSON.parse(fs.readFileSync(process.env.UNIT_GATE_REPORTS, "utf8"));
+  for (const [rel, xml] of Object.entries(reports)) {
+    const out = path.join(process.env.BKIT_TEST_REPORT_DIR, rel);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, xml);
+  }
+  process.exit(1);
+}
+if (script === "bkit:test:file") {
+  fs.copyFileSync(process.env.UNIT_RERUN_XML, process.env.BKIT_TEST_REPORT);
+  process.exit(0);
+}
+process.exit(1);
+`,
+      { mode: 0o755 },
+    );
+
+    const g = (...args: string[]) =>
+      spawnSync(
+        "git",
+        ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
+        { cwd, encoding: "utf-8" },
+      );
+    expect(g("init", "-q", "-b", "feat").status).toBe(0);
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: {
+          "bkit:gate:static-unit": "true",
+          "bkit:test:file": "true",
+        },
+      }),
+    );
+    for (const rel of opts.trackedFiles ?? ["tests/a.test.ts"]) {
+      fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, rel), "// tracked test file\n");
+    }
+    expect(g("add", "-A").status).toBe(0);
+    expect(g("commit", "-q", "-m", "base").status).toBe(0);
+    const base = g("rev-parse", "HEAD").stdout.trim();
+    expect(g("update-ref", "refs/remotes/origin/dev", base).status).toBe(0);
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({
+        type: "runtime-resolved",
+        workflow: "build",
+        at: "2026-11-09T00:00:00Z",
+        runtime: "LOCAL",
+        runtimeWorktrees: true,
+        baseSha: base,
+      })}\n${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-11-09T00:00:01Z",
+      })}\n`,
+    );
+
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    vi.stubEnv("UNIT_GATE_REPORTS", reportsSpec);
+    vi.stubEnv("UNIT_RERUN_XML", rerunSpec);
+
+    const execCli = async (argv: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      });
+      return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+    };
+
+    const gateRes = await execCli([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gateRes.code, gateRes.err).toBe(1);
+
+    const diagRes = await execCli([
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      "--diagnose",
+    ]);
+    expect(diagRes.code, diagRes.err).toBe(0);
+    return diagRes.json.diagnostic as {
+      verdict: string;
+      evidenceStatus: string;
+      formalFailures: number | null;
+      originalCases: JunitCase[];
+    };
+  }
+
+  it("requires one proven observation for each original occurrence", async () => {
+    // Two distinct classes sharing one file and display name match their two passing observations 1-to-1.
+    const distinctPass = await compareScenario({
+      gateReports: {
+        "gate.xml":
+          "<testsuite>" +
+          '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="one"/></testcase>' +
+          '<testcase file="tests/a.test.ts" classname="SuiteB" name="works"><failure message="two"/></testcase>' +
+          "</testsuite>",
+      },
+      rerunXml:
+        "<testsuite>" +
+        '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"/>' +
+        '<testcase file="tests/a.test.ts" classname="SuiteB" name="works"/>' +
+        "</testsuite>",
+    });
+    expect(distinctPass).toMatchObject({
+      verdict: "PASS",
+      evidenceStatus: "complete",
+      formalFailures: 2,
+    });
+    expect(distinctPass.originalCases).toHaveLength(2);
+
+    // One passing observation cannot be reused to satisfy two identical original occurrences.
+    const onePassForTwoDuplicates = await compareScenario({
+      gateReports: {
+        "a.xml":
+          '<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="boom"/></testcase></testsuite>',
+        "b.xml":
+          '<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="boom"/></testcase></testsuite>',
+      },
+      rerunXml:
+        '<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="works"/></testsuite>',
+    });
+    expect(onePassForTwoDuplicates).toMatchObject({
+      verdict: "unknown",
+      formalFailures: 2,
+    });
+    expect(onePassForTwoDuplicates.originalCases).toHaveLength(2);
+
+    // Duplicate indistinguishable identities stay unknown even when two identical passes appear.
+    const twoIndistinguishablePasses = await compareScenario({
+      gateReports: {
+        "gate.xml":
+          "<testsuite>" +
+          '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="first"/></testcase>' +
+          '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="second"/></testcase>' +
+          "</testsuite>",
+      },
+      rerunXml:
+        "<testsuite>" +
+        '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"/>' +
+        '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"/>' +
+        "</testsuite>",
+    });
+    expect(twoIndistinguishablePasses).toMatchObject({
+      verdict: "unknown",
+      formalFailures: 2,
+    });
+
+    // One class passing cannot stand in for a second distinct class whose observation is absent.
+    const missingSecondClass = await compareScenario({
+      gateReports: {
+        "gate.xml":
+          "<testsuite>" +
+          '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="one"/></testcase>' +
+          '<testcase file="tests/a.test.ts" classname="SuiteB" name="works"><failure message="two"/></testcase>' +
+          "</testsuite>",
+      },
+      rerunXml:
+        "<testsuite>" +
+        '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"/>' +
+        '<testcase file="tests/a.test.ts" classname="SuiteC" name="works"/>' +
+        "</testsuite>",
+    });
+    expect(missingSecondClass).toMatchObject({
+      verdict: "unknown",
+      formalFailures: 2,
+    });
+
+    // Missing classname alongside a named class is never guessed across candidate classes.
+    const missingClassAmongSuites = await compareScenario({
+      gateReports: {
+        "gate.xml":
+          "<testsuite>" +
+          '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"><failure message="named"/></testcase>' +
+          '<testcase file="tests/a.test.ts" name="works"><failure message="unnamed"/></testcase>' +
+          "</testsuite>",
+      },
+      rerunXml:
+        "<testsuite>" +
+        '<testcase file="tests/a.test.ts" classname="SuiteA" name="works"/>' +
+        '<testcase file="tests/a.test.ts" classname="SuiteB" name="works"/>' +
+        "</testsuite>",
+    });
+    expect(missingClassAmongSuites).toMatchObject({
+      verdict: "unknown",
+      formalFailures: 2,
+    });
+
+    // Missing file and unresolvable classname cannot be guessed to an existing passing file.
+    const unresolvableIdentity = await compareScenario({
+      gateReports: {
+        "gate.xml":
+          '<testsuite><testcase name="works"><failure message="bare"/></testcase></testsuite>',
+      },
+      rerunXml:
+        '<testsuite><testcase file="tests/a.test.ts" classname="SuiteA" name="works"/></testsuite>',
+    });
+    expect(unresolvableIdentity).toMatchObject({
+      verdict: "unknown",
+      formalFailures: 1,
+    });
+  });
+});
+
+describe("bound capture manifest identity", () => {
+  it("rejects mismatched or path-traversal manifest ids before diagnostic writes", async () => {
+    const { createHash } = await import("node:crypto");
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-manifest-id-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(cwd, "tests", "a.test.ts"), "// test\n");
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" } }),
+    );
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        '  fs.writeFileSync(path.join(process.env.BKIT_TEST_REPORT_DIR, "r.xml"), \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"><failure message="f"/></testcase></testsuite>\');',
+        "  process.exit(1);",
+        "}",
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"/></testsuite>\');',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "init"], { cwd }).status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", head], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    const outFile = path.join(root, "diag-out.json");
+    const headerLines = [
+      JSON.stringify({
+        type: "runtime-resolved",
+        workflow: "build",
+        at: "2026-11-09T00:00:00Z",
+        runtime: "LOCAL",
+        runtimeWorktrees: true,
+        baseSha: head,
+      }),
+      JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-09T00:00:01Z" }),
+    ];
+    fs.writeFileSync(status, `${headerLines.join("\n")}\n`);
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+
+    const invoke = async (argv: string[]) => {
+      const stdout: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: () => {} },
+      });
+      return { code, json: JSON.parse(stdout.join("")) };
+    };
+
+    const gate = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gate.code).toBe(1);
+
+    const statusLines = fs.readFileSync(status, "utf-8").trim().split("\n");
+    const testRunRow = JSON.parse(statusLines.at(-1)!) as {
+      localEvidence: { version: 1; id: string; manifest: string; sha256: string };
+    };
+    const outbox = path.join(cwd, ".git", "bkit-outbox");
+    const manifestFile = path.join(outbox, ...testRunRow.localEvidence.manifest.split("/"));
+    const originalManifest = JSON.parse(fs.readFileSync(manifestFile, "utf-8")) as { id: string };
+
+    const runWithTamperedId = async (tamperedId: string) => {
+      const body = `${JSON.stringify({ ...originalManifest, id: tamperedId }, null, 2)}\n`;
+      fs.writeFileSync(manifestFile, body);
+      const sha256 = createHash("sha256").update(body).digest("hex");
+      const tamperedRow = {
+        ...testRunRow,
+        localEvidence: { ...testRunRow.localEvidence, sha256 },
+      };
+      fs.writeFileSync(status, `${[...headerLines, JSON.stringify(tamperedRow)].join("\n")}\n`);
+      const res = await invoke([
+        "base",
+        `--log=${log}`,
+        `--file=${status}`,
+        "--workflow=build",
+        `--out=${outFile}`,
+        "--diagnose",
+      ]);
+      expect(res.code).toBe(0);
+      return res.json.diagnostic as {
+        verdict: string;
+        evidenceStatus: string;
+        formalFailures: number | null;
+        originalCases: JunitCase[];
+        files: unknown[];
+      };
+    };
+
+    for (const badId of ["", ".", "..", "../escaped-diag", "mismatched-other-id"]) {
+      const diag = await runWithTamperedId(badId);
+      expect(diag).toMatchObject({
+        verdict: "unknown",
+        evidenceStatus: "unverified",
+        formalFailures: 1,
+        originalCases: [],
+        files: [],
+      });
+    }
+    expect(fs.existsSync(path.join(outbox, "escaped-diag"))).toBe(false);
+    expect(fs.existsSync(path.join(outbox, "gate-diagnostics", "mismatched-other-id"))).toBe(false);
+
+    const restored = await runWithTamperedId(testRunRow.localEvidence.id);
+    expect(restored).toMatchObject({
+      verdict: "PASS",
+      evidenceStatus: "complete",
+      formalFailures: 1,
+    });
+  });
+});
+
+describe("diagnostic sameCase null classname contract", () => {
+  async function runMissingClassScenario(gateXml: string, rerunXml: string) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-null-class-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    const gateReportFile = path.join(root, "gate.xml");
+    const rerunReportFile = path.join(root, "rerun.xml");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(gateReportFile, gateXml);
+    fs.writeFileSync(rerunReportFile, rerunXml);
+    fs.writeFileSync(path.join(cwd, "tests", "a.test.ts"), "// tracked test\n");
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" } }),
+    );
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        '  fs.copyFileSync(process.env.UNIT_GATE_XML, path.join(process.env.BKIT_TEST_REPORT_DIR, "gate.xml"));',
+        "  process.exit(1);",
+        "}",
+        "fs.copyFileSync(process.env.UNIT_RERUN_XML, process.env.BKIT_TEST_REPORT);",
+        "process.exit(0);",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "base"], { cwd }).status).toBe(0);
+    const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", base], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({
+        type: "runtime-resolved",
+        workflow: "build",
+        at: "2026-11-09T00:00:00Z",
+        runtime: "LOCAL",
+        runtimeWorktrees: true,
+        baseSha: base,
+      })}\n${JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-11-09T00:00:01Z",
+      })}\n`,
+    );
+
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+    vi.stubEnv("UNIT_GATE_XML", gateReportFile);
+    vi.stubEnv("UNIT_RERUN_XML", rerunReportFile);
+
+    const invoke = async (argv: string[]) => {
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: (t) => stderr.push(t) },
+      });
+      return { code, json: JSON.parse(stdout.join("")), err: stderr.join("") };
+    };
+
+    const gateRes = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gateRes.code, gateRes.err).toBe(1);
+
+    const diagRes = await invoke([
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      "--diagnose",
+    ]);
+    expect(diagRes.code, diagRes.err).toBe(0);
+    return diagRes.json.diagnostic as {
+      verdict: string;
+      evidenceStatus: string;
+      formalFailures: number | null;
+      originalCases: JunitCase[];
+      files: Array<{ file: string; verdict: string | null }>;
+    };
+  }
+
+  it("does not match an original failure missing classname to a named rerun class", async () => {
+    const namedRerun = await runMissingClassScenario(
+      '<testsuite><testcase file="tests/a.test.ts" name="works"><failure message="unnamed"/></testcase></testsuite>',
+      '<testsuite><testcase file="tests/a.test.ts" classname="OtherSuite" name="works"/></testsuite>',
+    );
+    expect(namedRerun).toMatchObject({
+      verdict: "unknown",
+      evidenceStatus: "complete",
+      formalFailures: 1,
+      originalCases: [
+        expect.objectContaining({
+          file: "tests/a.test.ts",
+          classname: null,
+          name: "works",
+        }),
+      ],
+      files: [{ file: "tests/a.test.ts", verdict: "unknown" }],
+    });
+
+    const bothUnnamed = await runMissingClassScenario(
+      '<testsuite><testcase file="tests/a.test.ts" name="works"><failure message="unnamed"/></testcase></testsuite>',
+      '<testsuite><testcase file="tests/a.test.ts" name="works"/></testsuite>',
+    );
+    expect(bothUnnamed).toMatchObject({
+      verdict: "PASS",
+      evidenceStatus: "complete",
+      formalFailures: 1,
+      files: [{ file: "tests/a.test.ts", verdict: "PASS" }],
+    });
+  });
+});
+
+describe("tests base — --out under a linked folder", () => {
+  it("tests base accepts --out under a linked folder and keeps its accident refusals", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-base-linked-out-")));
+    tempDirs.push(root);
+    const cwd = path.join(root, "repo");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(path.join(cwd, "tests"), { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(cwd, "tests", "a.test.ts"), "// test\n");
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({ scripts: { "bkit:gate:static-unit": "true", "bkit:test:file": "true" } }),
+    );
+    fs.writeFileSync(
+      path.join(bin, PACKAGE_RUNNER),
+      [
+        "#!/usr/bin/env node",
+        'const fs = require("node:fs"), path = require("node:path");',
+        'if (process.argv[2] === "bkit:gate:static-unit") {',
+        '  fs.writeFileSync(path.join(process.env.BKIT_TEST_REPORT_DIR, "r.xml"), \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"><failure message="f"/></testcase></testsuite>\');',
+        "  process.exit(1);",
+        "}",
+        'fs.writeFileSync(process.env.BKIT_TEST_REPORT, \'<testsuite><testcase file="tests/a.test.ts" classname="S" name="c"/></testsuite>\');',
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const gitArgs = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+    expect(spawnSync("git", [...gitArgs, "init", "-q", "-b", "feat"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "add", "-A"], { cwd }).status).toBe(0);
+    expect(spawnSync("git", [...gitArgs, "commit", "-q", "-m", "init"], { cwd }).status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf-8" }).stdout.trim();
+    expect(spawnSync("git", ["update-ref", "refs/remotes/origin/dev", head], { cwd }).status).toBe(
+      0,
+    );
+
+    const status = path.join(root, "status.jsonl");
+    const log = path.join(root, "gate.log");
+    fs.writeFileSync(
+      status,
+      `${[
+        JSON.stringify({
+          type: "runtime-resolved",
+          workflow: "build",
+          at: "2026-11-09T00:00:00Z",
+          runtime: "LOCAL",
+          runtimeWorktrees: true,
+          baseSha: head,
+        }),
+        JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-09T00:00:01Z" }),
+      ].join("\n")}\n`,
+    );
+    vi.stubEnv("PATH", [bin, process.env.PATH].filter(Boolean).join(path.delimiter));
+
+    const invoke = async (argv: string[]) => {
+      const stderr: string[] = [];
+      const stdout: string[] = [];
+      const code = await runCommand(["tests", ...argv, "--json"], [testsCommand], {
+        classicVerbs: new Set(),
+        cwd,
+        io: { stdout: (t) => stdout.push(t), stderr: (t) => stderr.push(t) },
+      });
+      return { code, err: stderr.join("") };
+    };
+
+    const gate = await invoke([
+      "run",
+      "--gate=bkit:gate:static-unit",
+      "--workflow=build",
+      "--step=build-group-gate-1",
+      `--file=${status}`,
+      `--log=${log}`,
+    ]);
+    expect(gate.code).toBe(1);
+
+    const baseArgs = (out: string) => [
+      "base",
+      `--log=${log}`,
+      `--file=${status}`,
+      "--workflow=build",
+      `--out=${out}`,
+      "--diagnose",
+    ];
+
+    fs.mkdirSync(path.join(cwd, "real-out"), { recursive: true });
+    fs.symlinkSync(path.join(cwd, "real-out"), path.join(cwd, "linked"));
+    const linked = await invoke(baseArgs("linked/diag.json"));
+    expect(linked.err).not.toContain("refusing to traverse symlinked");
+    expect(linked.code).toBe(0);
+    expect(fs.existsSync(path.join(cwd, "real-out/diag.json"))).toBe(true);
+
+    // Refusal 1: a link at the leaf of --out.
+    fs.writeFileSync(path.join(root, "victim.json"), "KEEP\n");
+    fs.symlinkSync(path.join(root, "victim.json"), path.join(cwd, "leaf-link.json"));
+    const leaf = await invoke(baseArgs("leaf-link.json"));
+    expect(leaf.code).not.toBe(0);
+    expect(leaf.err).toMatch(/refusing to/);
+    expect(fs.readFileSync(path.join(root, "victim.json"), "utf-8")).toBe("KEEP\n");
+
+    // Refusal 2: an ancestor that is a file.
+    fs.writeFileSync(path.join(cwd, "a-file"), "not a folder\n");
+    const ancestor = await invoke(baseArgs("a-file/diag.json"));
+    expect(ancestor.code).not.toBe(0);
+    expect(ancestor.err).toMatch(/refusing to/);
+
+    // Refusal 3: the checkout root.
+    const atRoot = await invoke(baseArgs(cwd));
+    expect(atRoot.code).not.toBe(0);
+    expect(atRoot.err).toMatch(/refusing to/);
   });
 });

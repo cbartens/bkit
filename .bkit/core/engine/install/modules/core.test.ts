@@ -389,17 +389,16 @@ describe("shipped authoring pointers", () => {
   const read = (p: string): string => fs.readFileSync(p, "utf-8");
 
   it("keeps shipped authoring pointers in their editor context", () => {
-    // Rules: the script/bulk exception keeps authoring reads, and template editing follows Doc Templates.
+    // Rules: a shell edit that Edit tools allows keeps the authoring reads, and template editing follows Doc Templates.
     const rules = read(path.join(coreRoot, ".agents/rules.md"));
     const ruleLine = (head: string): string =>
       rules
         .split("\n")
         .filter((l) => l.startsWith(head))
         .join("\n");
-    const editTools = ruleLine("- **Edit tools:**");
-    expect(editTools).toMatch(/authoring/i);
-    expect(editTools).toContain(".bkit/authoring.md");
     const authoring = ruleLine("- **Authoring:**");
+    expect(authoring).toContain(".bkit/authoring.md");
+    expect(authoring).toMatch(/shell edit that `Edit tools` allows/);
     expect(authoring).toContain("§ Doc Templates");
 
     // Every current template: the pointer sits in the opening HTML note, not only in filling-agent rules.

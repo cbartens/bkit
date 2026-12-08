@@ -166,6 +166,13 @@ Every choice a workflow takes on the owner's behalf, because `ask` is false or t
 | The issue comment body and the final message carry the same section | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 8 |
 | Ship rolls up a design grill assumption and a build assumed accept from earlier runs | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 8 |
 | A status file written before the change still produces a summary through the CLI | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 8 |
+| Take over every ask point records the choice it takes without asking > bkit-debug.md records an ask-off Loop Question choice before it narrates from TASK 6 | Unit | `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` | 11 |
+| Take over every ask point records the choice it takes without asking > bkit-debug.md records on the would-have-asked branch and never on a routine continue from TASK 6 | Unit | `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` | 12 |
+| Take over every ask point records the choice it takes without asking > bkit-debug.md records the choice when the progress read fails from TASK 6 | Unit | `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` | 13 |
+| buildSummary > lists a headless Fix now once after its fix task is recorded | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 14 |
+| buildSummary > ship reports state unknown, not confirmed, for an assumed accept no answer row settles | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 15 |
+| every ask point records the choice it takes without asking > bkit-debug.md holds LOOP_ARTIFACT as a docs/plans/{YYYYMM}/logs/{FID}/ path | Unit | `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` | 16 |
+| bkit workflows summary > ship rolls up choice rows written after a resumed ship run started | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 17 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -656,7 +663,7 @@ Code-only — `git revert` sufficient.
 
 ## Agent Execution Runbook
 
-Build order: the engine's record (Group 1), then the summary that reads it (Group 2), then the workflow lines that call it (Group 3), then the wired path, docs and generated files (Group 4). Start only after #895 and #911 are on `dev` (`Pre-Flight` § Prerequisite Plans); re-point each line anchor by symbol. Integration shape, advice only: one PR for all tasks is fine.
+Build order: the engine's record (Group 1), then the summary that reads it and the workflow lines that call it (Group 2), then the wired path, docs and generated files (Group 3). Start only after #895 and #911 are on `dev` (`Pre-Flight` § Prerequisite Plans); re-point each line anchor by symbol. Integration shape, advice only: one PR for all tasks is fine.
 
 <!-- bkit:group 1 start -->
 
@@ -664,7 +671,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add `bkit decisions record`; refuse the type in `status row`; skip it in step minutes
+- [x] **TASK 1:** Add `bkit decisions record`; refuse the type in `status row`; skip it in step minutes
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: a `record` verb with `--file`, `--workflow`, `--point`, `--question`, `--chose`, `--reason` and `--artifact` (no `--needs-confirm` flag; `needsConfirm` is false on a plain `record` row); `why` and `runtime` from `classifyAt`; validation per `Architecture & Component Changes`, each refusal naming the refused value; one row through `appendLine`
   - **READ:** `askPoint` in `.bkit/core/engine/commands/workflow/counters.ts`: unknown point → exit 2
   - **READ:** `ASK_POINTS` in `.bkit/core/engine/shared/settings.ts`: the seven points
@@ -690,7 +697,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add `decisions record --from-grill`
+- [x] **TASK 2:** Add `decisions record --from-grill`
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: `--from-grill={file}` parses `### Assumed, not confirmed` `- Q{n} {title}: {answer}` lines into one row each, split at the first `: ` (`needsConfirm` true, `artifact` the grill file); `None.` → zero rows; only `--point=design.grill`, and no `--question` / `--chose` / `--reason` beside it; all-or-nothing; each refusal names the heading, the line, the point or the flag it refuses
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: `pnpm cli:sync` adds the flag
   - **DEPENDS ON:** 1
@@ -707,7 +714,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** `decisions apply --by=headless` takes `--point` and writes one row per settled item
+- [x] **TASK 3:** `decisions apply --by=headless` takes `--point` and writes one row per settled item
   - **UPDATE:** `decisionsCommand` in `.bkit/core/engine/commands/workflow/decisions.ts`: the `apply` verb's `--by=headless` branch gains a required `--point` (a `build.*` point, refused with a message saying so); checks `status.jsonl` beside the decision file before writing anything (exit 3); appends one row per `applied` item (`needsConfirm` = `assumed`, `q` = `n`, `chose` with its letter) before it writes the decision file, the loop item alone on `Try again`, none for hard blockers; output key `recorded`
   - **READ:** `applyRecommendations` in `.bkit/core/engine/commands/workflow/decisions.ts`: `applied` and `loop`
   - **READ:** `parseDecisionItems` in `.bkit/core/engine/commands/workflow/decisions.ts`: the items after applying
@@ -729,11 +736,11 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:group 2 start -->
 
-### TASK GROUP 2: One summary section
+### TASK GROUP 2: One summary section; every ask point writes the record
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Render `## Decisions Taken Without You` from the run's own rows
+- [x] **TASK 4:** Render `## Decisions Taken Without You` from the run's own rows
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: the section after the Verdict block in all five workflows, `None` when empty; the line shape, dedupe and legacy decision-file lines per `Architecture & Component Changes`; the design grill concern; remove the `- Assumed, not confirmed:` Risks items (`[DELETE]`)
   - **READ:** `SummaryInput` in `.bkit/core/engine/commands/workflow/summary.ts`: `rows` carries the run's `auto-decision` rows
   - **READ:** `NEXT_STEP` in `.bkit/core/engine/commands/workflow/summary.ts`: design CONCERNS still names `/bkit-plan`
@@ -756,7 +763,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Roll up the feature's earlier rows at ship; remove the old ship heading
+- [x] **TASK 5:** Roll up the feature's earlier rows at ship; remove the old ship heading
   - **UPDATE:** `SummaryInput` in `.bkit/core/engine/commands/workflow/summary.ts`: optional `featureRows`
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: each earlier row rendered before ship's own, a build `needsConfirm` row with its state at ship (`read` + `parseDecisionItems`), unconfirmed legacy items in the section; ship verdict rule unchanged
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: remove the `## Ship Completed with Assumed Items` block (`[DELETE]` in `Architecture & Component Changes`); its items move into the section
@@ -775,15 +782,9 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 5 end -->
 
-<!-- bkit:group 2 end -->
-
-<!-- bkit:group 3 start -->
-
-### TASK GROUP 3: Every ask point writes the record
-
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Build and debug write the record
+- [x] **TASK 6:** Build and debug write the record
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Decision Pause step 3's apply line gains `--point={PAUSE_POINT}`; the Decision Pause gate line names the record
   - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: the Loop Question reads `counters progress` once, before the `LOOP_ASK` = false branch (`Architecture & Component Changes` § `bkit-debug.md`); with `ask` false it runs `decisions record` before its narration when the question would have asked (`LOOP_LIMIT` held, a stuck or worse trend, or a failed read); a routine continue writes nothing; `--artifact` is `LOOP_ARTIFACT`; the gate gains its line
   - **READ:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: lines 1905-1916 pin the single `counters progress` line and the routine-continue line, which the one-read layout keeps
@@ -803,7 +804,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Design records its assumed grill answers; every ask point is classified
+- [x] **TASK 7:** Design records its assumed grill answers; every ask point is classified
   - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Grill step 5 runs `decisions record --from-grill` after the grill file is written, in a fence nested under the existing `- **If** nobody was asked →` bullet (line 312), so the completeness contract reads it as a branch call; the grill gate gains its line
   - **UPDATE:** `.bkit/instructions.md`: hand-edit the local entries of the edited grill lines (near lines 10251-10253)
   - **UPDATE:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts`: the per-point classification table over `ASK_POINTS`, with `ship.merge` as failure-path-only
@@ -822,15 +823,15 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 7 end -->
 
-<!-- bkit:group 3 end -->
+<!-- bkit:group 2 end -->
 
-<!-- bkit:group 4 start -->
+<!-- bkit:group 3 start -->
 
-### TASK GROUP 4: Wired path, docs and generated files
+### TASK GROUP 3: Wired path, docs and generated files
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Run the exact workflow lines through the built CLI under `GITHUB_ACTION`
+- [x] **TASK 8:** Run the exact workflow lines through the built CLI under `GITHUB_ACTION`
   - **UPDATE:** `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts`: a `describe` that takes the build apply line, the debug record line, the design `--from-grill` line, the Summary steps' `workflows summary` and `steps finish --comment-body` lines and ship Step 6 verbatim with `extractStepLine`, and runs them through `dist/cli.js` (`realBkit`) with `BKIT_RUNTIME=GITHUB_ACTION` in a real temp git repo
   - **UPDATE:** `dist/cli.js`: `pnpm build` rebuilds `dist/` from the Groups 1-2 engine edits before these tests run, since `realBkit` runs `dist/cli.js`; `dist/` lands in the same commit as the engine change (`.agents/rules.md` § Engine builds)
   - **DEPENDS ON:** 5, 6, 7
@@ -845,7 +846,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Update the workflow contract and the testing doc
+- [x] **TASK 9:** Update the workflow contract and the testing doc
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: the `auto-decision` event row; the § Ask points "Recorded and shown" bullet; the Decision Pause `Accept (assumed)` bullet; the `/bkit-design` Grill row; the `/bkit-ship` Confirm Assumed Items row (`Documentation Updates`)
   - **UPDATE:** `docs/testing.md`: the `commands/workflow/summary.test.ts` row (line 645) and the `ship-verdict.integration.test.ts` row (line 814); a new `owner-wait-rows.test.ts` row
   - **DEPENDS ON:** 5, 7, 8
@@ -856,7 +857,7 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Regenerate the mirrors, the built CLI and the capability register
+- [x] **TASK 10:** Regenerate the mirrors, the built CLI and the capability register
   - **UPDATE:** `.bkit/workflows.md`: `pnpm tsx .bkit/core/engine/cli.ts upgrade` re-renders it and the host mirrors
   - **UPDATE:** `dist/cli.js`: `pnpm build` rebuilds `dist/`
   - **UPDATE:** `docs/capabilities.md`: `pnpm bkit:graph:refresh` after the engine edits are staged
@@ -866,7 +867,88 @@ Build order: the engine's record (Group 1), then the summary that reads it (Grou
 
 <!-- bkit:task 10 end -->
 
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Planned tests the build took over
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Take over `every ask point records the choice it takes without asking > bkit-debug.md records an ask-off Loop Question choice before it narrates` from TASK 6
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records an ask-off Loop Question choice before it narrates` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records an ask-off Loop Question choice before it narrates` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 2 changed the recorded planned test from TASK 6 at blob 614ca6b2615acc720bd8eb55749f6f522a4fe9d6
+
+<!-- bkit:task 11 end -->
+
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Take over `every ask point records the choice it takes without asking > bkit-debug.md records on the would-have-asked branch and never on a routine continue` from TASK 6
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records on the would-have-asked branch and never on a routine continue` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records on the would-have-asked branch and never on a routine continue` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 2 changed the recorded planned test from TASK 6 at blob 614ca6b2615acc720bd8eb55749f6f522a4fe9d6
+
+<!-- bkit:task 12 end -->
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Take over `every ask point records the choice it takes without asking > bkit-debug.md records the choice when the progress read fails` from TASK 6
+  - **DONE WHEN:** `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records the choice when the progress read fails` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md records the choice when the progress read fails` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 2 changed the recorded planned test from TASK 6 at blob 614ca6b2615acc720bd8eb55749f6f522a4fe9d6
+
+<!-- bkit:task 13 end -->
+
 <!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** An unattended build that takes a Fix now and then records its fix task lists that one choice twice under `## Decisions Taken Without You`, in the build summary and again in ship's roll-up
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:515` · **Round:** 1
+  - **DONE WHEN:** `choiceRowsOf` dedupes on the plan's fields (workflow, point, artifact or file, `q` with question, and chose) instead of `JSON.stringify` of the whole row. The `--fix-task`-alone copy (`decisions.ts:966-971`, which `bkit-build.md:288-291` runs for every headless Fix now) keeps every field but `at` and adds `fixTask`, so it collapses into its headless row and `.bkit/core/.bkit/workflows.md:1048` ("written once") holds. Two choices that differ in `q` or artifact still list as two lines.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `buildSummary > lists a headless Fix now once after its fix task is recorded` fails on two section lines for one choice (two rows that differ only by `at` and `fixTask`)
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Ship's roll-up tells the owner "Confirmed by you at ship." for a build assumed accept that nobody confirmed, whenever the decision file's fold counts no answer for the item
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary.ts:532` · **Round:** 1
+  - **DONE WHEN:** `stateAtShip` returns "Confirmed by you at ship." only when the folded answer is the owner's (`by` = `owner`, `assumed` false). An item the fold leaves undecided reads `state unknown (...)` instead. Undecided means `decision` = null, for example because `checkProblem` refuses the file so `settles` is false (`open-decision.ts:246`), or because no answer row follows the first counts row (`open-decision.ts:285`); `foldDecision` then resets every item to `assumed: false`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `buildSummary > ship reports state unknown, not confirmed, for an assumed accept no answer row settles` fails on the line ending "Confirmed by you at ship."
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** An unattended debug run that holds `LOOP_ARTIFACT` as the absolute path a file search returns stops at a choice it was meant to take alone, because `decisions record` refuses an absolute `--artifact` with exit 2
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-debug.md:146` · **Round:** 1
+  - **DONE WHEN:** `bkit-debug.md:146` names `LOOP_ARTIFACT` as the repo-relative `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md` or `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md` path, as the plan's `LOOP_ARTIFACT` definition (plan line 542) does. The build dropped that prefix. Without it, an absolute path exits 2 at `decisions.ts:677` and the block's `|| exit 1` (`bkit-debug.md:158`) fails with no routing branch. A bare basename is accepted and recorded as a path that does not exist at the repo top.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/owner-wait-rows.test.ts` `every ask point records the choice it takes without asking > bkit-debug.md holds LOOP_ARTIFACT as a docs/plans/{YYYYMM}/logs/{FID}/ path` fails on line 146 naming only the bare glob
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** A ship run resumed after a debug run drops that debug run's choices from its `## Decisions Taken Without You` roll-up: the owner stops at the Merge Question (run stays IN_PROGRESS, `bkit-ship.md:851`), runs `/bkit-debug`, whose ask-off Loop Question records a `debug.fix` row, then `/bkit-ship` resumes with no new `workflow-started` row (`workflows.ts:2661`, `lastRun` is per workflow), so `e.at < started.at` compares against the first ship start and filters the debug row out; build rows written in the same gap fall back to legacy lines only
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:2272` · **Round:** 2
+  - **DONE WHEN:** `featureRows` keeps every design, build and debug choice row of the feature's status file whatever its time relative to the ship run's start row, so a resumed ship lists choices from runs that ran between its attempts, matching `.bkit/core/.bkit/workflows.md:1048` ("ship also lists the rows of the feature's earlier design, build and debug runs") and plan line 71.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `bkit workflows summary > ship rolls up choice rows written after a resumed ship run started` fails on a status file of `workflow-started` ship at `2020-01-04T00:00:00Z`, then `workflow-started` debug at `2020-01-05T00:00:00Z` and a `debug.fix` choice row at `2020-01-05T00:01:00Z`, with no second ship start row: the `## Decisions Taken Without You` section of `ship-summary.md` lacks `debug.fix`.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

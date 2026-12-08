@@ -54,7 +54,7 @@ function payloadPaths(): string[] {
 /**
  * The ten project documents ship as starters under `docs/`. They are the project's documents
  * once copied, so a prompt or rule may name them (and their file names) in a qualified read
- * (applicability, equivalents, warn and continue); `#864 — qualified project document reads`
+ * (applicability, equivalents); `#864 — qualified project document reads`
  * below checks the qualification. Executable and configuration templates stay forbidden.
  */
 const PROJECT_DOC_NAMES: ReadonlySet<string> = new Set(
@@ -132,19 +132,24 @@ function forbiddenNames(): string[] {
 const ALLOWED: Array<{ file: string; text: string; why: string }> = [
   {
     file: ".bkit/core/prompts/bkit-design-review-1.md",
-    text: "`docs/capabilities.md` when present",
+    text: "through the language server when one is configured, and `docs/capabilities.md` when present",
     why: "an optional read: the prior-art search uses the capability map only when the consumer adopted the graphify template, and treats an empty result as inconclusive",
   },
   ...[
-    "bkit-plan-review-2",
-    "bkit-plan-generate",
-    "bkit-build-plan-tasks",
+    "bkit-build-plan-convert",
     "bkit-build-plan-gaps-remediate",
-    "bkit-build-plan-tests",
+    "bkit-build-plan-tasks",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-soak",
+    "bkit-design-generate",
+    "bkit-design-review-1",
+    "bkit-plan-generate",
+    "bkit-plan-scope-check",
+    "bkit-plan-update",
   ].map((name) => ({
     file: `.bkit/core/prompts/${name}.md`,
-    text: "`docs/capabilities.md` when present",
-    why: "the `**Rules:**` block copy of the Language server first rule: an optional read, used only when the consumer adopted the graphify template",
+    text: "in the code and in `docs/capabilities.md` when it is present",
+    why: "the `**Rules:**` block copy of the Improve over duplicate rule: an optional read, used only when the consumer adopted the graphify template",
   })),
 ];
 
@@ -248,11 +253,15 @@ describe("#864 — qualified project document reads", () => {
   ];
   const docPaths = DOC_TOPICS.map((t) => `docs/${t}.md`);
 
-  /** True when the paragraph around a doc mention states applicability and warn-and-continue. */
+  /**
+   * True when the paragraph around a doc mention states applicability, either as a condition or
+   * by marking a topic not applicable. A missing, empty or starter-only document is handled by
+   * the `.agents/docs.md` rule, not by each mention.
+   */
   const qualified = (paragraph: string): boolean =>
     /\b(when|if)\b[^.]*\b(present|exists|adopted|applies|applicable|relevant|touch)/i.test(
       paragraph,
-    ) && /warn/i.test(paragraph);
+    ) || /\bnot applicable\b/i.test(paragraph);
 
   function unqualifiedMentions(): string[] {
     return corpus().flatMap(({ file, text }) =>
@@ -274,14 +283,119 @@ describe("#864 — qualified project document reads", () => {
     }
 
     // The qualification rule itself.
-    expect(
-      qualified(
-        "Read `docs/testing.md` when present and the step touches tests; warn and continue if it is missing.",
-      ),
-    ).toBe(true);
+    expect(qualified("Read `docs/testing.md` when present and the step touches tests.")).toBe(true);
     expect(qualified("Read `docs/testing.md` first.")).toBe(false);
 
     const unqualified = unqualifiedMentions();
     expect(unqualified).toEqual([]);
+  });
+});
+
+describe("#1079 — canonical area map references", () => {
+  const ACTIVE_MAP_SOURCES = [
+    ".bkit/templates/docs/architecture.md",
+    ".bkit/templates/docs/technology.md",
+    ".bkit/templates/docs/design.md",
+    ".bkit/templates/docs/capabilities.md",
+    ".bkit/core/.bkit/templates.md",
+    ".bkit/core/.bkit/authoring.md",
+    ".bkit/core/.agents/docs.md",
+    ".agents/docs.md",
+    "docs/architecture.md",
+    ".bkit/core/docs/templates/bkit-audit-documentation.md",
+  ];
+
+  const isQualifiedAreaRead = (paragraph: string): boolean =>
+    /\b(when|if)\b[^.]*\b(present|exists|adopted|applies|applicable|relevant|touch)/i.test(
+      paragraph,
+    ) || /\bnot applicable\b/i.test(paragraph);
+
+  function stripGeneratedGraphifyRegion(text: string): string {
+    return text.replace(/<!-- graphify:start -->[\s\S]*?<!-- graphify:end -->/g, "");
+  }
+
+  function retiredMapOffenders(): string[] {
+    const fileHits = ACTIVE_MAP_SOURCES.flatMap((rel) => {
+      const full = path.join(repo, rel);
+      const text = fs.existsSync(full) ? fs.readFileSync(full, "utf-8") : "";
+      return /(?:\bdocs\/components\.md\b|\(\.?\/?components\.md(?:#|\)))/.test(text) ? [rel] : [];
+    });
+    const capabilitiesPath = path.join(repo, "docs/capabilities.md");
+    const handAuthoredCapabilities = fs.existsSync(capabilitiesPath)
+      ? stripGeneratedGraphifyRegion(fs.readFileSync(capabilitiesPath, "utf-8"))
+      : "";
+    const capHits = /(?:\bdocs\/components\.md\b|\(\.?\/?components\.md(?:#|\)))/.test(
+      handAuthoredCapabilities,
+    )
+      ? ["docs/capabilities.md"]
+      : [];
+    const corpusHits = corpus()
+      .filter(({ text }) => text.includes("docs/components.md"))
+      .map(({ file }) => file);
+    return [...fileHits, ...capHits, ...corpusHits];
+  }
+
+  function missingCanonicalAreaLinks(): string[] {
+    const required = [
+      ".bkit/templates/docs/architecture.md",
+      ".bkit/templates/docs/technology.md",
+      ".bkit/templates/docs/design.md",
+      ".bkit/templates/docs/capabilities.md",
+      ".bkit/core/.bkit/templates.md",
+      ".bkit/core/.bkit/authoring.md",
+      ".agents/docs.md",
+      "docs/architecture.md",
+      ".bkit/core/docs/templates/bkit-audit-documentation.md",
+    ];
+    return required.filter((rel) => {
+      const full = path.join(repo, rel);
+      return !fs.existsSync(full) || !fs.readFileSync(full, "utf-8").includes("docs/areas.md");
+    });
+  }
+
+  function unqualifiedAreaMentions(): string[] {
+    return corpus().flatMap(({ file, text }) =>
+      text
+        .split(/\n\s*\n/)
+        .filter((paragraph) => paragraph.includes("docs/areas.md"))
+        .filter((paragraph) => !isQualifiedAreaRead(paragraph))
+        .map((paragraph) => `${file}: ${paragraph.trim().slice(0, 100)}`),
+    );
+  }
+
+  it("active responsibility map references resolve to the canonical area map", () => {
+    expect(fs.existsSync(path.join(repo, ".bkit/templates/docs/areas.md"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, ".bkit/templates/docs/components.md"))).toBe(false);
+    expect(fs.existsSync(path.join(repo, "docs/areas.md"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, "docs/components.md"))).toBe(false);
+
+    expect(retiredMapOffenders()).toEqual([]);
+    expect(missingCanonicalAreaLinks()).toEqual([]);
+
+    const capabilitiesStarter = fs.readFileSync(
+      path.join(repo, ".bkit/templates/docs/capabilities.md"),
+      "utf-8",
+    );
+    expect(capabilitiesStarter).toContain("scripts/graphify/bkit-graph-drift-rules.json");
+    expect(capabilitiesStarter).toContain("docs/areas.md");
+
+    const handAuthoredCapabilities = stripGeneratedGraphifyRegion(
+      fs.readFileSync(path.join(repo, "docs/capabilities.md"), "utf-8"),
+    );
+    expect(handAuthoredCapabilities).toMatch(/(?:\bdocs\/areas\.md\b|\(areas\.md(?:#|\)))/);
+
+    const repoIndex = fs.readFileSync(path.join(repo, ".agents/docs.md"), "utf-8");
+    const areaRows = repoIndex.split("\n").filter((l) => l.includes("| `docs/areas.md` |"));
+    expect(areaRows).toHaveLength(1);
+
+    const docAudit = fs.readFileSync(
+      path.join(repo, ".bkit/core/docs/templates/bkit-audit-documentation.md"),
+      "utf-8",
+    );
+    expect(docAudit).toContain("docs/areas.md");
+
+    expect(isQualifiedAreaRead("Read `docs/areas.md` when present.")).toBe(true);
+    expect(isQualifiedAreaRead("Read `docs/areas.md` immediately.")).toBe(false);
+    expect(unqualifiedAreaMentions()).toEqual([]);
   });
 });

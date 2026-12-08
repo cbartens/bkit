@@ -67,14 +67,18 @@ RUN cd /tmp \
     && rm -f "vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
 
 # pnpm — corepack-pinned to match `packageManager` in package.json.
+# Keep the Corepack cache outside /root so the non-root runtime user below can read and refresh it.
+ENV COREPACK_HOME=/usr/local/share/corepack
 # renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=10.34.9
 RUN corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
 
 # --- Consumer extensions ---------------------------------------------------
-# Add per-repo install steps here. Uncomment / adapt as needed:
+# Add per-repo install steps here (they run as root before the USER switch below).
+# Uncomment / adapt as needed:
 #
 # Playwright Chromium for E2E (drop if your repo has no Playwright tests):
+# ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/ms-playwright
 # RUN npx playwright install --with-deps chromium
 #
 # Supabase CLI (postgres-backed apps):
@@ -84,3 +88,15 @@ RUN corepack enable && corepack prepare "pnpm@${PNPM_VERSION}" --activate
 # Postgres client (psql) for inspect / db: scripts:
 # RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
 #     && rm -rf /var/lib/apt/lists/*
+
+# --- Non-root runtime user (keep last) -------------------------------------
+# Run the cloud agent as a non-root user (Trivy DS-0002). Keep root-only installs above.
+# Ubuntu 24.04+ ships the `ubuntu` user (UID 1000); create it when the base image omits it.
+RUN (id -u ubuntu >/dev/null 2>&1 || useradd -m -s /bin/bash ubuntu) \
+    && chown -R ubuntu:ubuntu "$COREPACK_HOME" \
+    && mkdir -p /home/ubuntu/.local/bin /home/ubuntu/.local/share/pnpm \
+    && chown -R ubuntu:ubuntu /home/ubuntu/.local
+ENV PNPM_HOME=/home/ubuntu/.local/share/pnpm
+ENV PATH="${PNPM_HOME}:/home/ubuntu/.local/bin:${PATH}"
+USER ubuntu
+WORKDIR /home/ubuntu

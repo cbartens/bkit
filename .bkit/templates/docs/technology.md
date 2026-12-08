@@ -1,6 +1,6 @@
 > Starter document. `bkit install` does not write this file and does not overwrite a copy. Copy it to `docs/technology.md`, fill it in, then delete this introduction.
 >
-> **Fill these first:** `docs/components.md`.
+> **Fill these first:** `docs/areas.md`.
 >
 > **Finish against:** none.
 >
@@ -9,7 +9,7 @@
 > **Fill in:**
 >
 > 1. Copy this starter to `docs/technology.md`.
-> 2. List every layer the components in `docs/components.md` need, and read each layer's technology from the manifest or configuration file that declares it.
+> 2. List every layer the areas in `docs/areas.md` need, and read each layer's technology from the manifest or configuration file that declares it.
 > 3. Fill `## Stack` with one row per technology. In `Version from`, name the file that holds the version, and never type the number.
 > 4. Fill `## Conventions` with each rule a reviewer enforces, and name the tool or review step that enforces it.
 > 5. Fill `## Not used` with technologies a contributor might expect, and name what the project uses instead.
@@ -21,7 +21,7 @@
 >
 > **Completion checks:**
 >
-> - Every layer in `docs/components.md` has a row in `## Stack`.
+> - Every layer in `docs/areas.md` has a row in `## Stack`.
 > - Every `Version from` cell names an existing file, and no version number is typed in the document.
 > - Every convention names what enforces it.
 > - No example row remains.

@@ -141,6 +141,26 @@ describe("untrusted-fence", () => {
   });
 
   describe("subagents reading untrusted artifacts are told so on spawn", () => {
+    it("announces related external evidence to every consuming agent", () => {
+      for (const [phase, count] of [
+        ["design", 1],
+        ["plan", 3],
+      ] as const) {
+        const rel = `.bkit/core/workflows/bkit-${phase}.md`;
+        const lines = read(rel).split("\n");
+        const reads = lines
+          .map((line, i) => ({ line, i }))
+          .filter(({ line }) => /^\s*Read:.*related-issues\.md/.test(line));
+        expect(reads, phase).toHaveLength(count);
+        for (const { line, i } of reads) {
+          expect(namesUntrustedInput(lines[i - 1]), `${rel}:${i + 1}`).toBe(true);
+          const related = line.match(/`([^`]*related-issues\.md)`/)?.[1];
+          expect(related, phase).toBeDefined();
+          expect(lines[i - 1], `${rel}:${i + 1}`).toContain(related);
+        }
+      }
+    });
+
     for (const rel of [...FENCED_WORKFLOWS]) {
       it(`${rel} names untrusted input on the Context: line above each Read:`, () => {
         const lines = read(rel).split("\n");

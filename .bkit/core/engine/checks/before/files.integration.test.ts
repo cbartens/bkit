@@ -56,8 +56,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.chdir(originalCwd);
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    process.chdir(originalCwd);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 describe("detectTier2JsonDrift advisory", () => {
@@ -84,6 +87,19 @@ describe("detectTier2JsonDrift advisory", () => {
     fs.copyFileSync(templatePath, path.join(tmpDir, relPath));
     const result = detectTier2JsonDrift(tmpDir, relPath);
     expect(result).toBeNull();
+  });
+
+  it("detectTier2JsonDrift flags missing generated Bash deny and ask rules in .claude/settings.json", () => {
+    const relPath = ".claude/settings.json";
+    const templatePath = findTemplateSource(relPath)!;
+    const rawTemplate = fs.readFileSync(templatePath, "utf-8");
+    fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, relPath), rawTemplate, "utf-8");
+
+    const result = detectTier2JsonDrift(tmpDir, relPath);
+    expect(result).not.toBeNull();
+    expect(result!.id).toBe("tier2-json-drift");
+    expect(result!.severity).toBe("advisory");
   });
 });
 

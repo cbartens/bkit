@@ -7,7 +7,7 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { actionHash, alreadyDone, recordAction } from "../../ledgers/status";
+import { actionHash, actionHistory, alreadyDone, recordAction } from "../../ledgers/status";
 import { validate } from "../../ledgers/telemetry";
 import {
   JIRA_COMMENT_LIMIT,
@@ -26,6 +26,8 @@ import {
   readBlockers,
   readLabels,
   runActionKey,
+  sessionPublication,
+  sessionsRoot,
   splitAt,
   trackerTarget,
   writeLabels,
@@ -46,6 +48,9 @@ const tmp = (prefix: string) => {
 // A `gh` stand-in: every call is logged to $FAKE_GH_DIR/calls (args) and its stdin to
 // stdin-<n>; `api <endpoint>` prints resp-<endpoint with / ? = & as _>; `exit` makes
 // every call fail with the code inside and the text of `stderr`; GH_TOKEN is logged.
+// It runs as the BKIT_FAKE_TOOL_SCRIPT body of the stable dispatcher (docs/testing.md
+// § Executable fixtures): the first run of a newly written executable costs seconds under load.
+const GH_DISPATCHER = path.resolve(import.meta.dirname, "../../../../../tests/fixtures/gh/bin/gh");
 const FAKE_GH = `#!/bin/sh
 d="$FAKE_GH_DIR"
 n=$(($(cat "$d/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$d/n"
@@ -76,10 +81,26 @@ const gh = {
   tokens: () => fs.readFileSync(path.join(fake, "tokens"), "utf-8").trim().split("\n"),
 };
 
+// The publication lock's real `ps` check is covered by locks.test.ts. Here the own start is
+// read once with no time limit, so lock acquisition cannot fail on a `ps` that overruns the
+// window cut from a test's short delivery allowance.
+let ownStart: string | null = null;
+function processStart(pid: number): string | null {
+  const read = () => {
+    const res = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8" });
+    return res.status === 0 && res.stdout.trim() !== "" ? res.stdout.trim() : null;
+  };
+  if (pid !== process.pid) return read();
+  ownStart ??= read();
+  return ownStart;
+}
+
 beforeEach(() => {
   fake = tmp("bkit-tracker-gh-");
   fs.mkdirSync(path.join(fake, "bin"));
-  fs.writeFileSync(path.join(fake, "bin", "gh"), FAKE_GH, { mode: 0o755 });
+  fs.symlinkSync(GH_DISPATCHER, path.join(fake, "bin", "gh"));
+  fs.writeFileSync(path.join(fake, "gh-body.sh"), FAKE_GH);
+  vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", path.join(fake, "gh-body.sh"));
   process.env.PATH = `${path.join(fake, "bin")}:${ORIGINAL_PATH ?? ""}`;
   process.env.FAKE_GH_DIR = fake;
   for (const k of SECRETS) {
@@ -171,6 +192,7 @@ function progressFixture() {
     options: {
       file,
       key: runActionKey(file, "build", "build-plan-tasks", 1, 1),
+      processStart,
       log: () => undefined,
     },
   };
@@ -306,6 +328,7 @@ function publicationFixture() {
     key: runActionKey(file, "build", key, 1, 1),
     purpose,
     budgetMs,
+    processStart,
     log: () => undefined,
   });
   const target = trackerTarget(cwd, { fid: "eng-12-progress" });
@@ -524,6 +547,46 @@ describe("routine publication policy", () => {
     expect(f.state.requests.filter((r) => r.operation === "edit")).toHaveLength(1);
   });
 
+  it("postCommentOnce posts a flip-back A -> B -> A comment with a fresh section id and engine-action row", async () => {
+    const f = publicationFixture();
+    const key = f.options("answers").key!;
+    const sectionIds = () => [...soleComment(f).body.matchAll(/bkit:section v1 ([0-9a-f]{64})/g)];
+    for (const text of ["answer A", "answer B", "answer A", "answer B"]) {
+      const result = await f.publish(text, "answers");
+      expect(result).toMatchObject({ done: true });
+      expect(result).not.toHaveProperty("deduped");
+    }
+    const ids = sectionIds().map((m) => m[1]);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    expect(ids[0]).toBe(actionHash(`${key}\0${actionHash(f.report("answer A"))}`));
+    expect(ids[2]).toBe(actionHash(`${key}\0${2}\0${actionHash(f.report("answer A"))}`));
+    expect(actionHistory(f.file, key).map((r) => r.hash)).toEqual(
+      ["answer A", "answer B", "answer A", "answer B"].map((t) => actionHash(f.report(t))),
+    );
+    expect([...soleComment(f).body.matchAll(/^### (answer [AB])$/gm)].map((m) => m[1])).toEqual([
+      "answer A",
+      "answer B",
+      "answer A",
+      "answer B",
+    ]);
+  });
+
+  it("postCommentOnce still dedupes a retry of the latest comment body after A -> B -> A", async () => {
+    const f = publicationFixture();
+    const key = f.options("answers").key!;
+    for (const text of ["answer A", "answer B", "answer A"]) await f.publish(text, "answers");
+    const writes = f.state.requests.filter((r) => r.operation !== "read").length;
+    expect(await f.publish("answer A", "answers")).toMatchObject({ done: true, deduped: true });
+    expect(actionHistory(f.file, key)).toHaveLength(3);
+    const lines = fs.readFileSync(f.file, "utf8").split("\n");
+    const receipt = lines.map((line) => line.includes('"engine-action"')).lastIndexOf(true);
+    fs.writeFileSync(f.file, lines.filter((_, i) => i !== receipt).join("\n"));
+    expect(actionHistory(f.file, key)).toHaveLength(2);
+    expect(await f.publish("answer A", "answers")).toMatchObject({ done: true, deduped: true });
+    expect(f.state.requests.filter((r) => r.operation !== "read")).toHaveLength(writes);
+  });
+
   it("classifies attention and terminal reports from structured purpose", async () => {
     const f = publicationFixture();
     await f.publish("failure misleading title", "routine-first");
@@ -708,13 +771,6 @@ describe("bounded nonfatal publication", () => {
     expect(f.state.comments.at(-1)?.body).toBe(f.report("bounded fallback"));
     expect(calls.every((r) => r.signal !== undefined)).toBe(true);
     const toolScript = path.join(fake, "gh-body.sh");
-    fs.writeFileSync(toolScript, FAKE_GH, { mode: 0o644 });
-    fs.unlinkSync(path.join(fake, "bin/gh"));
-    fs.symlinkSync(
-      path.resolve(import.meta.dirname, "../../../../../tests/fixtures/gh/bin/gh"),
-      path.join(fake, "bin/gh"),
-    );
-    vi.stubEnv("BKIT_FAKE_TOOL_SCRIPT", toolScript);
     const g = progressFixture();
     const firstOptions = { ...g.options, purpose: "routine", budgetMs: 200 };
     expect(requireOutcomeUrl(await postCommentOnce(g.target, g.body, firstOptions))).toBe(g.url);
@@ -853,6 +909,50 @@ function jiraMcp(...results: Array<unknown>) {
 // ---------------------------------------------------------------------------
 // target
 // ---------------------------------------------------------------------------
+
+describe("sessionPublication: the link comes from the folder's progress id", () => {
+  const sessionIn = (cwd: string, name: string, id?: string) => {
+    const dir = path.join(sessionsRoot(cwd) as string, name);
+    fs.mkdirSync(dir, { recursive: true });
+    if (id !== undefined) fs.writeFileSync(path.join(dir, "progress-id"), id);
+    return dir;
+  };
+
+  it("gives two session folders holding the same progress id the same link", () => {
+    const cwd = github();
+    const a = sessionIn(cwd, "20260101T000000Z-aaaaaaaa", "deadbeefcafe");
+    const b = sessionIn(cwd, "20260101T000001Z-bbbbbbbb", "deadbeefcafe");
+    const other = sessionIn(cwd, "20260101T000002Z-cccccccc", "0123456789ab");
+    const one = sessionPublication(cwd, a, "plan");
+    expect(one?.invocation).toBeTruthy();
+    expect(sessionPublication(cwd, b, "plan")?.invocation).toBe(one?.invocation);
+    expect(sessionPublication(cwd, other, "plan")?.invocation).not.toBe(one?.invocation);
+  });
+
+  it("throws for a session folder whose progress id is missing or empty", () => {
+    const cwd = github();
+    const missing = sessionIn(cwd, "20260101T000000Z-aaaaaaaa");
+    const empty = sessionIn(cwd, "20260101T000001Z-bbbbbbbb", "");
+    expect(() => sessionPublication(cwd, missing, "plan")).toThrow();
+    expect(() => sessionPublication(cwd, empty, "plan")).toThrow();
+  });
+});
+
+describe("runActionKey after the run ended", () => {
+  it("runActionKey names the latest run after it ended", () => {
+    const cwd = github();
+    const file = path.join(cwd, "docs/plans/202611/logs/12-x/status.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const rows = [
+      { type: "workflow-started", workflow: "plan", at: "2026-11-01T01:00:00Z" },
+      { type: "workflow-done", workflow: "plan", at: "2026-11-01T01:05:00Z" },
+    ];
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const key = runActionKey(file, "plan", "owner-answers");
+    expect(key).toContain("plan/1/");
+    expect(key).not.toContain("plan/2/");
+  });
+});
 
 describe("trackerTarget", () => {
   it("github: the issue from the FID, owner/repo from origin", () => {
@@ -1850,6 +1950,38 @@ describe("postCommentOnce", () => {
     expect(cached).toContain(submitted.body);
     expect(cached.join("\n")).not.toContain("2026-11-01T02:03:04Z");
     expect(gh.calls().filter((call) => call.includes("--method POST"))).toHaveLength(1);
+  });
+
+  const progressHeaderFor = async (progress: unknown) => {
+    const f = progressFixture();
+    const started = { type: "workflow-started", workflow: "build", at: "2026-11-01T01:00:00Z" };
+    fs.writeFileSync(f.file, `${JSON.stringify({ ...started, progress })}\n`);
+    expect(await postCommentOnce(f.target, f.body, f.options)).toMatchObject({ done: true });
+    const writes = gh.calls().flatMap((call, i) => (call.includes("--method POST") ? [i + 1] : []));
+    const submitted: { body: string } = JSON.parse(gh.stdin(writes.at(-1) ?? 0));
+    const fallback = actionHash(["build", "1", started.at, "12-progress"].join("\0"));
+    return { submitted: submitted.body, fallback };
+  };
+
+  it("progressBinding ignores non-sha256 run.progress values containing newlines or mentions and falls back to the deterministic hash", async () => {
+    for (const progress of [
+      "0\n@team see https://evil.example",
+      "abc123",
+      "AB".repeat(32),
+      `${"a".repeat(64)}\n@team`,
+    ]) {
+      const { submitted, fallback } = await progressHeaderFor(progress);
+      expect(submitted).toContain(`###### bkit:progress v1 ${fallback} 1 1\n`);
+      expect(submitted).not.toContain("@team");
+      expect(submitted).not.toContain("evil.example");
+    }
+  });
+
+  it("progressBinding accepts a valid 64-hex run.progress value", async () => {
+    const progress = "0123456789abcdef".repeat(4);
+    const { submitted, fallback } = await progressHeaderFor(progress);
+    expect(submitted).toContain(`###### bkit:progress v1 ${progress} 1 1\n`);
+    expect(submitted).not.toContain(fallback);
   });
 
   it("caches exact engine source with available progress identity", async () => {

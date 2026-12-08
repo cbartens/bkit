@@ -123,6 +123,9 @@
         ".bkit/core/.opencode/plugin/bkit-readguard.js",
         ".bkit/core/hooks/readguard-engine.js",
         ".bkit/core/hooks/readguard-payload.js",
+        ".bkit/core/hooks/shell-lex.js",
+        ".bkit/core/hooks/guardrails-cmd.js",
+        ".bkit/core/hooks/guardrails-advice.js",
         ".bkit/core/hooks/antigravity-hook.js",
         ".bkit/core/.opencode/plugin/bkit-rules.js",
         ".bkit/core/hooks/session-rules-advisory.js",
@@ -159,6 +162,8 @@
         ".bkit/core/hooks/guardrails-read.js",
         ".bkit/core/hooks/guardrails-shell.js",
         ".bkit/core/hooks/guardrails-tiers.js",
+        ".bkit/core/hooks/guardrails-context.js",
+        ".bkit/core/hooks/guardrails-retry.js",
         "**/.claude/hooks/bkit-guardrails.cjs",
         "**/.cursor/hooks/bkit-guardrails.cjs",
         "**/.codex/hooks/bkit-guardrails.cjs",
@@ -180,6 +185,15 @@
           "enabled": false
         },
         "boundary/gate-suppression": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "files": [".bkit/core/hooks/guardrails-context.js", ".bkit/core/hooks/guardrails-retry.js"],
+      "_reason": "Hook parts run in a host's guard path and fail open: a failed context lookup or retry-log write must never block or break the call, so each catch returns the documented default. Scoped to these two files and this rule.",
+      "rules": {
+        "defensive.empty-catch": {
           "enabled": false
         }
       }

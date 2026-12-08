@@ -12,6 +12,7 @@ import { runCommand } from "../lib";
 import { LOCKFILE_REGENERATE, PACKAGE_RUNNER } from "../../shared/package-manager";
 import { serializeBkitVersion } from "../../install/version-file";
 import {
+  EXIT_REFUSED,
   INSTALL_RECORD,
   LEDGERS,
   REGISTERS,
@@ -21,6 +22,7 @@ import {
   embedDocs,
   readAnchor,
   replayBuild,
+  restoreBranchRows,
   stampAnchor,
 } from "./branches";
 import { appendRecordCommit, newRecord, writeRecord } from "./ledgers";
@@ -296,6 +298,30 @@ describe("branches rebase: classification", () => {
     "packages/a/Cargo.lock",
   ])("refuses %s", (p) => {
     expect(classifyConflict(p)).toBe("refuse");
+  });
+
+  it("classifies only the feature's own plan files as the plan-log shape", () => {
+    const fid = "994-x";
+    const none = new Map<string, string>();
+    const own = `docs/plans/202611/logs/${fid}`;
+    expect(classifyConflict(`${own}/plan-v2-reviewed.md`, none, fid)).toBe("planlog");
+    expect(classifyConflict(`${own}/deep/er/notes.md`, none, fid)).toBe("planlog");
+    expect(classifyConflict(`docs/plans/202611/${fid}-plan.md`, none, fid)).toBe("planlog");
+    // The ledger check still wins inside the feature's own folder.
+    expect(classifyConflict(`${own}/status.jsonl`, none, fid)).toBe("ledger");
+    // Another feature, a prefix-sharing id, a sibling doc: no plan-log shape.
+    expect(classifyConflict("docs/plans/202611/logs/995-y/plan-v2-reviewed.md", none, fid)).toBe(
+      "refuse",
+    );
+    expect(classifyConflict(`docs/plans/202611/logs/${fid}-more/plan.md`, none, fid)).toBe(
+      "refuse",
+    );
+    expect(classifyConflict(`docs/plans/202611/${fid}-more-plan.md`, none, fid)).toBe("refuse");
+    expect(classifyConflict(`docs/plans/202611/${fid}-design.md`, none, fid)).toBe("refuse");
+    // Without a feature id, nothing is a plan log.
+    expect(classifyConflict(`${own}/plan-v2-reviewed.md`)).toBe("refuse");
+    expect(classifyConflict(`${own}/plan-v2-reviewed.md`, none)).toBe("refuse");
+    expect(classifyConflict(`docs/plans/202611/${fid}-plan.md`)).toBe("refuse");
   });
 
   it("matches ledger globs as whole paths: `**` spans any depth, `.` is literal, no prefix match", () => {
@@ -999,6 +1025,385 @@ describe("branches rebase: behaviour", { timeout: GIT_TIMEOUT }, () => {
     expect(keys.sort()).toEqual(["A", "B", "B3", "C"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// rebase — a plan-closed branch with a leftover push
+// ---------------------------------------------------------------------------
+
+describe(
+  "branches rebase: plan-closed branch with a leftover push",
+  { timeout: GIT_TIMEOUT },
+  () => {
+    const PC_FID = "994-x";
+    const PC_LOG = `docs/plans/202611/logs/${PC_FID}/plan-v2-reviewed.md`;
+    const PC_PLAN = `docs/plans/202611/${PC_FID}-plan.md`;
+    const PC_RULE = "plan file of this feature";
+
+    /** `branch` carries `featCommits` one by one; `main` holds the plan close's copy. Rebase stopped. */
+    function planClosed(
+      name: string,
+      branch: string,
+      featCommits: Record<string, string>[],
+      main: Record<string, string>,
+    ): string {
+      const dir = makeRepo(name);
+      git(dir, "checkout", "-q", "-b", branch);
+      featCommits.forEach((files, i) => commit(dir, files, `feat ${i + 1}`));
+      git(dir, "checkout", "-q", "main");
+      commit(dir, main, "plan close");
+      git(dir, "checkout", "-q", branch);
+      git(dir, "rebase", "main");
+      return dir;
+    }
+
+    it("takes the rebase target's copy of a plan log both sides added, and completes the rebase", async () => {
+      const dir = planClosed("pc-add", `feat/${PC_FID}`, [{ [PC_LOG]: "branch copy\n" }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({
+        outcome: "resolved",
+        resolved: [{ path: PC_LOG, how: "dev" }],
+        refused: null,
+      });
+      expect(read(dir, PC_LOG)).toBe("dev copy\n");
+      expect(inRebase(dir)).toBe(false);
+      expect(r.err).toContain(`RESOLVED ${PC_LOG} — took the rebase target's copy`);
+    });
+
+    it("takes the target's copy in each round when the branch changed the plan log in a later commit", async () => {
+      const dir = planClosed(
+        "pc-later",
+        `feat/${PC_FID}`,
+        [{ [PC_LOG]: "v1\n" }, { [PC_LOG]: "v2\n" }],
+        { [PC_LOG]: "dev copy\n" },
+      );
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ outcome: "resolved", refused: null });
+      expect(read(dir, PC_LOG)).toBe("dev copy\n");
+      expect(inRebase(dir)).toBe(false);
+      const kept = Array.from(
+        r.err.matchAll(
+          new RegExp(
+            `RESOLVED ${PC_LOG.replace(/[.]/g, "\\.")} — .*the branch's differing copy is kept at (\\S+)`,
+            "g",
+          ),
+        ),
+        (m) => m[1]!,
+      );
+      expect(kept).toHaveLength(2);
+      // `commit` appends, so the second commit's copy is both lines.
+      expect(kept.map((k) => fs.readFileSync(path.resolve(dir, k), "utf-8"))).toEqual([
+        "v1\n",
+        "v1\nv2\n",
+      ]);
+    });
+
+    it("completes the rebase when the branch ends on the same plan-log bytes as the target, emptying its commit", async () => {
+      const branch = `feat/${PC_FID}`;
+      const dir = makeRepo("pc-same");
+      git(dir, "checkout", "-q", "-b", branch);
+      commit(dir, { [PC_LOG]: "v1\n" }, "feat 1");
+      // Replace (not append) so the branch tip ends on the target's exact bytes.
+      fs.writeFileSync(path.join(dir, PC_LOG), "dev copy\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "feat 2");
+      git(dir, "checkout", "-q", "main");
+      commit(dir, { [PC_LOG]: "dev copy\n" }, "plan close");
+      expect(git(dir, "rev-parse", `${branch}:${PC_LOG}`).out).toBe(
+        git(dir, "rev-parse", `main:${PC_LOG}`).out,
+      );
+      git(dir, "checkout", "-q", branch);
+      git(dir, "rebase", "main");
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ outcome: "resolved", refused: null });
+      expect(read(dir, PC_LOG)).toBe("dev copy\n");
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("settles the feature's plan file on the target's copy and still unions status.jsonl in the same pass", async () => {
+      const status = `docs/plans/202611/logs/${PC_FID}/status.jsonl`;
+      const dir = planClosed(
+        "pc-mixed",
+        `feat/${PC_FID}`,
+        [{ [PC_PLAN]: "branch plan\n", [status]: '{"key":"B","ts":2}\n' }],
+        { [PC_PLAN]: "dev plan\n", [status]: '{"key":"C","ts":3}\n' },
+      );
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ outcome: "resolved", refused: null });
+      expect(r.json?.resolved).toEqual(
+        expect.arrayContaining([
+          { path: PC_PLAN, how: "dev" },
+          { path: status, how: "union" },
+        ]),
+      );
+      expect(read(dir, PC_PLAN)).toBe("dev plan\n");
+      const keys = read(dir, status)
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => (JSON.parse(l) as { key: string }).key);
+      expect(keys.sort()).toEqual(["B", "C"]);
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("refuses another feature's plan log and names the rule in the reason", async () => {
+      const other = "docs/plans/202611/logs/995-y/plan-v2-reviewed.md";
+      const dir = planClosed("pc-other", `feat/${PC_FID}`, [{ [other]: "branch copy\n" }], {
+        [other]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({ outcome: "refused", refused: other, aborted: true });
+      expect(r.json?.reason).toContain(PC_RULE);
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("refuses a code conflict beside the plan logs, leaving the plan log unresolved", async () => {
+      const dir = planClosed(
+        "pc-code",
+        `feat/${PC_FID}`,
+        [{ [PC_LOG]: "branch copy\n", "src.txt": "feat\n" }],
+        { [PC_LOG]: "dev copy\n", "src.txt": "main\n" },
+      );
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({ outcome: "refused", refused: "src.txt", aborted: true });
+      expect(r.json?.resolved).toEqual([]);
+      expect(r.json?.reason).toContain(PC_RULE);
+      expect(r.err).not.toContain(`RESOLVED ${PC_LOG}`);
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("keeps a differing branch copy larger than 1 MiB aside and names it", async () => {
+      const big = `${"x".repeat(1024 * 1024 + 4096)}\nbranch edit\n`;
+      const dir = planClosed("pc-big", `feat/${PC_FID}`, [{ [PC_LOG]: big }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(read(dir, PC_LOG)).toBe("dev copy\n");
+      const named = /the branch's differing copy is kept at (\S+)/.exec(r.err);
+      expect(named).not.toBeNull();
+      expect(fs.statSync(path.resolve(dir, named![1]!)).size).toBe(Buffer.byteLength(big));
+    });
+
+    it("names the kept branch copy in the rebase log by an outbox-relative path, never an absolute one", async () => {
+      const logFile = `docs/plans/202611/logs/${PC_FID}/rebase-resolve-log.md`;
+      const dir = planClosed("pc-rel", `feat/${PC_FID}`, [{ [PC_LOG]: "branch copy\n" }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase", `--log-file=${logFile}`]);
+      expect(r.code).toBe(0);
+      const line = read(dir, logFile)
+        .split("\n")
+        .find((l) => l.includes(`RESOLVED ${PC_LOG}`));
+      expect(line).toBeDefined();
+      const named = /the branch's differing copy is kept at (\S+)/.exec(line!);
+      expect(named).not.toBeNull();
+      expect(path.isAbsolute(named![1]!)).toBe(false);
+      expect(named![1]!).toMatch(
+        new RegExp(
+          `^\\.git/bkit-outbox/${PC_FID}/dropped-logs/.+/${PC_LOG.replace(/[.]/g, "\\.")}$`,
+        ),
+      );
+      expect(fs.readFileSync(path.resolve(dir, named![1]!), "utf-8")).toBe("branch copy\n");
+      expect(read(dir, logFile)).not.toContain(dir);
+    });
+
+    it("gives a branch not named feat/{fid} no plan-log rule", async () => {
+      const dir = planClosed("pc-branch", "feat", [{ [PC_LOG]: "branch copy\n" }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({ outcome: "refused", refused: PC_LOG, aborted: true });
+      expect(r.json?.reason).toContain(PC_RULE);
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("does not silently drop a later branch edit to the plan file when dev changed an adjacent line", async () => {
+      const gap = Array.from({ length: 8 }, (_, i) => `filler ${i}\n`).join("");
+      const base = `- [ ] TASK 1\n  detail one\n${gap}- [ ] TASK 3\n  detail three\n`;
+      const dir = makeRepo("pc-adjacent");
+      commit(dir, { [PC_PLAN]: base }, "plan close base");
+      git(dir, "checkout", "-q", "-b", `feat/${PC_FID}`);
+      write(dir, PC_PLAN, `- [x] TASK 1\n  detail one\n${gap}- [x] TASK 3\n  detail three\n`);
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "build ticks");
+      git(dir, "checkout", "-q", "main");
+      write(
+        dir,
+        PC_PLAN,
+        `- [ ] TASK 1\n  detail one edited on dev\n${gap}- [ ] TASK 3\n  detail three\n`,
+      );
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "dev edit");
+      git(dir, "checkout", "-q", `feat/${PC_FID}`);
+      git(dir, "rebase", "main");
+      const r = await run(dir, ["rebase"]);
+      const tick = "[x] TASK 3";
+      const keptPaths = Array.from(r.err.matchAll(/\S*dropped-logs\S*/g), (m) =>
+        path.resolve(dir, m[0].replace(/^[`'"(]+|[`'",.)]+$/g, "")),
+      )
+        .filter((t) => fs.existsSync(t))
+        .filter((t) => fs.statSync(t).isFile());
+      const planKept = read(dir, PC_PLAN).includes(tick);
+      const copyKept = keptPaths.some((t) => fs.readFileSync(t, "utf-8").includes(tick));
+      // Refused (code 3), or the tick survives in the plan file or in a kept copy that r.err names.
+      expect([r.code === 3, planKept, copyKept]).toContain(true);
+    });
+
+    it("refuses and aborts the rebase when the branch's differing plan-log copy cannot be kept aside", async () => {
+      const dir = planClosed("pc-blocked", `feat/${PC_FID}`, [{ [PC_LOG]: "branch copy\n" }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      // A regular file where the feature's outbox folder goes makes the save fail with ENOTDIR.
+      write(dir, `.git/bkit-outbox/${PC_FID}`, "not a folder\n");
+      write(dir, "logs/.rebase-failed", "stale");
+      const r = await run(dir, [
+        "rebase",
+        "--sentinel=logs/.rebase-failed",
+        "--log-file=logs/rebase-resolve-log.md",
+      ]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({
+        outcome: "refused",
+        refused: PC_LOG,
+        aborted: true,
+        sentinel: "logs/.rebase-failed",
+      });
+      expect(r.json?.reason).toContain("the branch's differing copy could not be kept aside");
+      expect(inRebase(dir)).toBe(false);
+      expect(read(dir, "logs/.rebase-failed")).toBe("");
+      const logged = read(dir, "logs/rebase-resolve-log.md");
+      expect(logged).toContain(
+        `[bkit-rebase] REFUSE ${PC_LOG} — the branch's differing copy could not be kept aside`,
+      );
+      expect(logged).toContain("[bkit-rebase] ABORTED");
+    });
+
+    it("removes only the glob-named plan log dev deleted and keeps the feature's other logs", async () => {
+      const logs = `docs/plans/202611/logs/${PC_FID}`;
+      const glob = `${logs}/n*.md`;
+      const others = { [`${logs}/notes.md`]: "notes\n", [`${logs}/n1.md`]: "one\n" };
+      const dir = makeRepo("pc-glob");
+      commit(dir, { [glob]: "base\n", ...others }, "logs base");
+      git(dir, "checkout", "-q", "-b", `feat/${PC_FID}`);
+      commit(dir, { [glob]: "branch edit\n" }, "feat 1");
+      git(dir, "checkout", "-q", "main");
+      git(dir, "--literal-pathspecs", "rm", "-q", "--", glob);
+      git(dir, "commit", "-q", "-m", "plan close");
+      git(dir, "checkout", "-q", `feat/${PC_FID}`);
+      git(dir, "rebase", "main");
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ outcome: "resolved", resolved: [{ path: glob, how: "dev" }] });
+      const tracked = git(dir, "ls-tree", "-r", "--name-only", "HEAD").out.split("\n");
+      expect(tracked).not.toContain(glob);
+      for (const [f, body] of Object.entries(others)) {
+        expect(tracked).toContain(f);
+        expect(fs.existsSync(path.join(dir, f))).toBe(true);
+        expect(read(dir, f)).toBe(body);
+      }
+    });
+
+    it("gives a branch whose feat/ suffix is not a feature id no plan-log rule", async () => {
+      const other = "docs/plans/202611/logs/995-y/x-plan.md";
+      const dir = planClosed("pc-slug", "feat/logs/995-y/x", [{ [other]: "branch copy\n" }], {
+        [other]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(3);
+      expect(r.json).toMatchObject({ outcome: "refused", refused: other, aborted: true });
+      expect(r.json?.reason).toContain(PC_RULE);
+      expect(read(dir, other)).not.toBe("dev copy\n");
+      expect(inRebase(dir)).toBe(false);
+    });
+
+    it("names the plan log whose rebase-target copy emptied the commit on the SKIPPED line", async () => {
+      const dir = planClosed("pc-skip", `feat/${PC_FID}`, [{ [PC_LOG]: "branch copy\n" }], {
+        [PC_LOG]: "dev copy\n",
+      });
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ outcome: "resolved", skippedCommits: 1 });
+      expect(r.err).toContain(
+        `SKIPPED a commit emptied by taking the rebase target's copy of ${PC_LOG}`,
+      );
+      expect(r.err).not.toContain("its changes were already on the target");
+    });
+
+    it("names a plan log the branch deleted and dev edited on the SKIPPED line", async () => {
+      const dir = makeRepo("pc-deleted");
+      commit(dir, { [PC_LOG]: "base\n" }, "log base");
+      git(dir, "checkout", "-q", "-b", `feat/${PC_FID}`);
+      git(dir, "rm", "-q", "--", PC_LOG);
+      git(dir, "commit", "-q", "-m", "feat 1");
+      git(dir, "checkout", "-q", "main");
+      commit(dir, { [PC_LOG]: "dev edit\n" }, "plan close");
+      git(dir, "checkout", "-q", `feat/${PC_FID}`);
+      git(dir, "rebase", "main");
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({
+        outcome: "resolved",
+        skippedCommits: 1,
+        resolved: [{ path: PC_LOG, how: "dev" }],
+      });
+      expect(read(dir, PC_LOG)).toBe("base\ndev edit\n");
+      expect(r.err).toContain(
+        `SKIPPED a commit emptied by taking the rebase target's copy of ${PC_LOG}`,
+      );
+      expect(r.err).not.toContain("its changes were already on the target");
+    });
+
+    it("takes dev's copy of only the glob-named plan log and still unions the ledger its name matches", async () => {
+      const logs = `docs/plans/202611/logs/${PC_FID}`;
+      const glob = `${logs}/s*.jsonl`;
+      const status = `${logs}/status.jsonl`;
+      const dir = planClosed(
+        "pc-glob-keep",
+        `feat/${PC_FID}`,
+        [{ [glob]: "branch\n", [status]: '{"key":"B","ts":2}\n' }],
+        { [glob]: "dev\n", [status]: '{"key":"C","ts":3}\n' },
+      );
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      // `s*.jsonl` sorts first, so its checkout runs while status.jsonl is still conflicted.
+      expect(r.json?.resolved).toEqual([
+        { path: glob, how: "dev" },
+        { path: status, how: "union" },
+      ]);
+      expect(read(dir, glob)).toBe("dev\n");
+      const keys = read(dir, status)
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => (JSON.parse(l) as { key: string }).key);
+      expect(keys.sort()).toEqual(["B", "C"]);
+    });
+
+    it("keeps every differing branch copy of one rebase under one dropped-logs/{time}/ folder", async () => {
+      const dir = planClosed(
+        "pc-one-dir",
+        `feat/${PC_FID}`,
+        [{ [PC_LOG]: "branch copy\n" }, { [PC_PLAN]: "branch plan\n" }],
+        { [PC_LOG]: "dev copy\n", [PC_PLAN]: "dev plan\n" },
+      );
+      const r = await run(dir, ["rebase"]);
+      expect(r.code).toBe(0);
+      const folders = Array.from(
+        r.err.matchAll(/the branch's differing copy is kept at \S*\/dropped-logs\/([^/]+)\//g),
+        (m) => m[1],
+      );
+      expect(folders).toHaveLength(2);
+      expect(new Set(folders).size).toBe(1);
+    });
+  },
+);
 
 // ---------------------------------------------------------------------------
 // anchor-stamp / anchor-read
@@ -3026,6 +3431,217 @@ describe("branches sync feature reconciliation", { timeout: GIT_TIMEOUT }, () =>
     expect(sha(f.origin, "refs/heads/feat/1-x")).toBe(remote);
     expect(fs.existsSync(path.join(f.clone, "unpublished.txt"))).toBe(false);
   });
+
+  const FEATURE_SENTINEL = "docs/plans/202611/logs/1-x/.rebase-failed";
+
+  it("--reconcile-feature writes --sentinel when a feature merge leaves pending conflicts (24)", async () => {
+    const { clone, other } = published("feature-sentinel-pending");
+    commit(clone, { "src.txt": "laptop\n" }, "feat: laptop edit");
+    const local = sha(clone);
+    const remote = cloudCommit(other, { "src.txt": "cloud\n" });
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(pending.code).toBe(24);
+    expect(pending.json).toMatchObject({
+      outcome: "pending",
+      merged: false,
+      pending: ["src.txt"],
+      target: remote,
+      remoteHead: remote,
+      head: local,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(git(clone, "rev-parse", "MERGE_HEAD").out).toBe(remote);
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature writes --sentinel when a feature merge or pre-merge check is refused", async () => {
+    const lockfile = "uv.lock";
+    const tool = LOCKFILE_REGENERATE[lockfile]![0]!;
+    const bin = stubBin({ [tool]: "exit 1" });
+    const diverged = published("feature-sentinel-refused-merge");
+    commit(diverged.clone, { [lockfile]: "laptop pin\n" }, "feat: laptop pin");
+    const local = sha(diverged.clone);
+    const remote = cloudCommit(diverged.other, { [lockfile]: "cloud pin\n" });
+    const refusedMerge = await run(
+      diverged.clone,
+      ["sync", "--reconcile-feature", "--fid=1-x", `--sentinel=${FEATURE_SENTINEL}`],
+      { PATH: withBin(bin) },
+    );
+    expect(refusedMerge.code).toBe(11);
+    expect(refusedMerge.json).toMatchObject({
+      outcome: "refused",
+      merged: false,
+      aborted: true,
+      head: local,
+      remoteHead: remote,
+      target: remote,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(fs.existsSync(path.join(diverged.clone, ".git/MERGE_HEAD"))).toBe(false);
+    expect(fs.existsSync(path.join(diverged.clone, FEATURE_SENTINEL))).toBe(true);
+
+    const dirty = published("feature-sentinel-refused-precheck");
+    const dirtyBefore = sha(dirty.clone);
+    write(dirty.clone, "src.txt", "uncommitted work\n");
+    const precheck = await reconcile(dirty.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(precheck.code).toBe(EXIT_REFUSED);
+    expect(sha(dirty.clone)).toBe(dirtyBefore);
+    expect(read(dirty.clone, "src.txt")).toBe("uncommitted work\n");
+    expect(fs.existsSync(path.join(dirty.clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature clears a stale --sentinel and emits sentinel null when clean", async () => {
+    const { clone, other } = published("feature-sentinel-clean");
+    const remote = cloudCommit(other, { "cloud.txt": "cloud clean\n" });
+    write(clone, FEATURE_SENTINEL, "");
+    const result = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json).toMatchObject({
+      head: remote,
+      reconciledHead: remote,
+      remoteHead: remote,
+      basePath: "A",
+      sentinel: null,
+    });
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(false);
+    expect(git(clone, "status", "--porcelain").out).toBe("");
+  });
+
+  it("--reconcile-feature writes --sentinel and emits sentinel when bkit:generate fails after merging (25)", async () => {
+    const { clone, other } = published("feature-sentinel-generate-fail");
+    commit(
+      clone,
+      {
+        "package.json": JSON.stringify({
+          name: "x",
+          scripts: { "bkit:generate": 'node -e "process.exit(1)"' },
+        }),
+      },
+      "chore: failing generate script",
+    );
+    const remote = cloudCommit(other, { "cloud.txt": "cloud work\n" });
+    const r = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(r.code).toBe(25);
+    expect(r.json).toMatchObject({
+      outcome: "merged",
+      merged: true,
+      generated: false,
+      remoteHead: remote,
+      target: remote,
+      sentinel: FEATURE_SENTINEL,
+    });
+    expect(fs.existsSync(path.join(clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature writes --sentinel when ship-eligibility refuses unpublished local dev ancestry", async () => {
+    const remoteCase = unpublishedDev("remote-inherited-sentinel");
+    const remoteHead = remoteCase.importDev();
+    const remoteRefused = await reconcile(remoteCase.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(remoteRefused.code).toBe(7);
+    expect(remoteRefused.err).toContain(remoteCase.inherited.slice(0, 7));
+    expect(remoteRefused.err).toMatch(/unpublished|unpushed/);
+    expect(sha(remoteCase.clone)).toBe(remoteCase.local);
+    expect(sha(remoteCase.origin, "refs/heads/feat/1-x")).toBe(remoteHead);
+    expect(fs.existsSync(path.join(remoteCase.clone, FEATURE_SENTINEL))).toBe(true);
+
+    const localCase = unpublishedDev("local-inherited-sentinel");
+    expect(git(localCase.clone, "merge", "--no-edit", "dev").ok).toBe(true);
+    const localHead = sha(localCase.clone);
+    const localRefused = await reconcile(localCase.clone, `--sentinel=${FEATURE_SENTINEL}`);
+    expect(localRefused.code).toBe(7);
+    expect(localRefused.err).toContain(localCase.inherited.slice(0, 7));
+    expect(localRefused.err).toMatch(/unpublished|unpushed/);
+    expect(sha(localCase.clone)).toBe(localHead);
+    expect(fs.existsSync(path.join(localCase.clone, FEATURE_SENTINEL))).toBe(true);
+  });
+
+  it("--reconcile-feature does not write --sentinel through a leaf link to a file outside the repository that the pending merge checked out", async () => {
+    const { clone, other } = published("feature-sentinel-leaf-link");
+    const outside = tmp("feature-sentinel-leaf-outside");
+    const victim = path.join(outside, "victim.txt");
+    fs.writeFileSync(victim, "precious content\n");
+    commit(clone, { "src.txt": "laptop\n" }, "feat: laptop edit");
+    // The remote feature commit conflicts on src.txt and adds the marker path as a link out of the repository.
+    fs.appendFileSync(path.join(other, "src.txt"), "cloud\n");
+    fs.mkdirSync(path.dirname(path.join(other, FEATURE_SENTINEL)), { recursive: true });
+    fs.symlinkSync(victim, path.join(other, FEATURE_SENTINEL));
+    git(other, "add", "-A");
+    expect(git(other, "commit", "-q", "-m", "feat: cloud work with link").ok).toBe(true);
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
+  });
+
+  it("--reconcile-feature does not empty an ignored in-repository file through a leaf link the pending merge checked out at --sentinel", async () => {
+    const { clone, other } = published("feature-sentinel-leaf-link-inside");
+    commit(clone, { "src.txt": "laptop\n", ".gitignore": "local.env\n" }, "feat: laptop edit");
+    fs.writeFileSync(path.join(clone, "local.env"), "precious content\n");
+    // The remote feature commit conflicts on src.txt and adds the marker path as a link to local.env.
+    fs.appendFileSync(path.join(other, "src.txt"), "cloud\n");
+    fs.mkdirSync(path.dirname(path.join(other, FEATURE_SENTINEL)), { recursive: true });
+    fs.symlinkSync(
+      path.relative(path.dirname(FEATURE_SENTINEL), "local.env"),
+      path.join(other, FEATURE_SENTINEL),
+    );
+    git(other, "add", "-A");
+    expect(git(other, "commit", "-q", "-m", "feat: cloud work with inside link").ok).toBe(true);
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+
+    const pending = await reconcile(clone, `--sentinel=${FEATURE_SENTINEL}`);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(path.join(clone, "local.env"), "utf-8")).toBe("precious content\n");
+  });
+
+  /** A folder mode does not stop root from writing, so the read-only fixture needs a non-root user. */
+  const unlessRoot = async (fn: () => Promise<void>): Promise<void> => {
+    if (process.getuid?.() === 0) return;
+    await fn();
+  };
+
+  it("sync --reconcile-feature reports a failed --sentinel write as sentinelError when unrelated uncommitted work refuses reconciliation", async () => {
+    await unlessRoot(async () => {
+      const { clone } = published("feature-sentinel-error-dirty");
+      const readOnly = path.join(clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      write(clone, "src.txt", "uncommitted work\n");
+      try {
+        const refused = await reconcile(clone, "--sentinel=read-only-logs/.rebase-failed");
+        expect(refused.code, refused.err).toBe(EXIT_REFUSED);
+        expect(typeof refused.json?.sentinelError).toBe("string");
+        expect(String(refused.json?.sentinelError)).not.toBe("");
+        expect(refused.json?.sentinel).toBeNull();
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
+  });
+
+  it("sync --reconcile-feature reports a failed --sentinel write as sentinelError when the feature carries unpublished dev work", async () => {
+    await unlessRoot(async () => {
+      const f = unpublishedDev("feature-sentinel-error-unpublished");
+      expect(git(f.clone, "merge", "--no-edit", "dev").ok).toBe(true);
+      const readOnly = path.join(f.clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      try {
+        const refused = await reconcile(f.clone, "--sentinel=read-only-logs/.rebase-failed");
+        expect(refused.code, refused.err).not.toBe(0);
+        expect(refused.err).toMatch(/unpublished|unpushed/);
+        expect(typeof refused.json?.sentinelError).toBe("string");
+        expect(String(refused.json?.sentinelError)).not.toBe("");
+        expect(refused.json?.sentinel).toBeNull();
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
+  });
 });
 
 describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
@@ -3319,16 +3935,21 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
       pending: ["src.txt"],
       resolved: [{ path: "docs/knowledge.jsonl", how: "union" }],
       aborted: false,
-      sentinel: null,
+      sentinel: SENTINEL,
     });
     expect(inMerge(clone)).toBe(true);
-    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
     expect(first.err).toContain("PENDING src.txt");
     // Run again with nothing resolved: still pending, merge still in progress.
     const again = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
     expect(again.code).toBe(24);
-    expect(again.json).toMatchObject({ outcome: "pending", pending: ["src.txt"] });
+    expect(again.json).toMatchObject({
+      outcome: "pending",
+      pending: ["src.txt"],
+      sentinel: SENTINEL,
+    });
     expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
     // The hand resolution: fix the file, stage it, run again.
     write(clone, "src.txt", "code v0\nbranch\ndev\n");
     git(clone, "add", "src.txt");
@@ -3338,9 +3959,11 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
       outcome: "merged",
       merged: true,
       pending: [],
+      sentinel: null,
       head: sha(clone),
     });
     expect(inMerge(clone)).toBe(false);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
     expect(subject(clone)).toBe(MERGE_MSG);
     expect(read(clone, "src.txt")).toBe("code v0\nbranch\ndev\n");
     expect(ledgerKeys(clone, "docs/knowledge.jsonl")).toEqual(["A", "B", "C"]);
@@ -3518,6 +4141,276 @@ describe("branches sync", { timeout: GIT_TIMEOUT }, () => {
     expect((await run(clone, ["sync", "--merge-docs", "--head=HEAD"])).code).toBe(2);
     expect((await run(clone, ["sync", "--head=nope"])).code).toBe(2);
   });
+
+  it("--merge writes --sentinel and emits sentinel when bkit:generate fails after the merge (25)", async () => {
+    const { origin, clone } = feature("merge-generate-fail");
+    commit(
+      clone,
+      {
+        "package.json": JSON.stringify({
+          name: "x",
+          scripts: { "bkit:generate": 'node -e "process.exit(1)"' },
+        }),
+      },
+      "chore: failing generate script",
+    );
+    landOnDev(origin, { "src.txt": "moved\n" });
+    const r = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(r.code).toBe(25);
+    expect(r.json).toMatchObject({
+      outcome: "merged",
+      merged: true,
+      generated: false,
+      sentinel: SENTINEL,
+    });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+  });
+
+  it("--merge preserves an existing --sentinel when fetch or --target validation fails during a pending merge", async () => {
+    const { origin, clone } = feature("merge-preserve-sentinel");
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+    const first = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(first.code).toBe(24);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    const badTarget = await run(clone, [
+      "sync",
+      "--merge",
+      "--target=not-a-commit",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(badTarget.code).toBe(2);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    const emptyTarget = await run(clone, [
+      "sync",
+      "--merge",
+      "--target=",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(emptyTarget.code).toBe(2);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    git(clone, "remote", "set-url", "origin", path.join(tmp("gone"), "missing"));
+    const fetchFailed = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(fetchFailed.code).toBe(10);
+    expect(inMerge(clone)).toBe(true);
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+  });
+
+  it("sync writes --sentinel under a linked folder inside the repository", async () => {
+    const { origin, clone } = feature("sync-sentinel-linked-folder");
+    fs.mkdirSync(path.join(clone, "real-logs"), { recursive: true });
+    fs.symlinkSync(path.join(clone, "real-logs"), path.join(clone, "linked-logs"));
+    const linkedSentinel = "linked-logs/.rebase-failed";
+
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${linkedSentinel}`]);
+    expect(pending.err).not.toContain("must not traverse a symlink or non-file target");
+    expect(pending.code, pending.err).toBe(24);
+    expect(pending.json).toMatchObject({ outcome: "pending", sentinel: linkedSentinel });
+    expect(fs.existsSync(path.join(clone, "real-logs/.rebase-failed"))).toBe(true);
+  });
+
+  /** A folder mode does not stop root from writing, so the read-only fixture needs a non-root user. */
+  const whenNonRoot = async (fn: () => Promise<void>): Promise<void> => {
+    if (process.getuid?.() === 0) return;
+    await fn();
+  };
+
+  it("sync reports a failed --sentinel write as sentinelError and keeps its exit code", async () => {
+    await whenNonRoot(async () => {
+      const { origin, clone } = feature("sync-sentinel-write-fails");
+      const readOnly = path.join(clone, "read-only-logs");
+      fs.mkdirSync(readOnly, { recursive: true });
+      fs.chmodSync(readOnly, 0o555);
+      const roSentinel = "read-only-logs/.rebase-failed";
+
+      commit(clone, { "src.txt": "branch\n" }, "feat: code");
+      landOnDev(origin, { "src.txt": "dev\n" });
+
+      try {
+        const pending = await run(clone, ["sync", "--merge", `--sentinel=${roSentinel}`]);
+        expect(pending.code, pending.err).toBe(24);
+        expect(pending.json).toMatchObject({ outcome: "pending", sentinel: null });
+        expect(typeof pending.json?.sentinelError).toBe("string");
+        expect(String(pending.json?.sentinelError)).not.toBe("");
+        expect(fs.existsSync(path.join(readOnly, ".rebase-failed"))).toBe(false);
+      } finally {
+        fs.chmodSync(readOnly, 0o755);
+      }
+    });
+  });
+
+  it("--merge does not write --sentinel through a leaf link to a file outside the repository that the merge target checked out", async () => {
+    const { origin, clone } = feature("sync-sentinel-leaf-link-merge");
+    const outside = tmp("sentinel-leaf-outside");
+    const victim = path.join(outside, "victim.txt");
+    fs.writeFileSync(victim, "precious content\n");
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+
+    // origin/dev conflicts on src.txt and carries a link at the --sentinel path.
+    const devClone = tmp("sentinel-leaf-dev");
+    expect(git(devClone, "clone", "-q", "-b", "dev", origin, ".").ok).toBe(true);
+    fs.appendFileSync(path.join(devClone, "src.txt"), "dev\n");
+    fs.mkdirSync(path.dirname(path.join(devClone, SENTINEL)), { recursive: true });
+    fs.symlinkSync(victim, path.join(devClone, SENTINEL));
+    git(devClone, "add", "-A");
+    expect(git(devClone, "commit", "-q", "-m", "dev change with link").ok).toBe(true);
+    expect(git(devClone, "push", "-q", "origin", "dev").ok).toBe(true);
+
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("precious content\n");
+  });
+
+  it("--merge does not empty an ignored in-repository file through a leaf link the merge target checked out at --sentinel", async () => {
+    const { origin, clone } = feature("sync-sentinel-leaf-link-inside-merge");
+    commit(clone, { "src.txt": "branch\n", ".gitignore": "local.env\n" }, "feat: code");
+    fs.writeFileSync(path.join(clone, "local.env"), "precious content\n");
+
+    // origin/dev conflicts on src.txt and carries a link at the --sentinel path to local.env.
+    const devClone = tmp("sentinel-leaf-inside-dev");
+    expect(git(devClone, "clone", "-q", "-b", "dev", origin, ".").ok).toBe(true);
+    fs.appendFileSync(path.join(devClone, "src.txt"), "dev\n");
+    fs.mkdirSync(path.dirname(path.join(devClone, SENTINEL)), { recursive: true });
+    fs.symlinkSync(
+      path.relative(path.dirname(SENTINEL), "local.env"),
+      path.join(devClone, SENTINEL),
+    );
+    git(devClone, "add", "-A");
+    expect(git(devClone, "commit", "-q", "-m", "dev change with inside link").ok).toBe(true);
+    expect(git(devClone, "push", "-q", "origin", "dev").ok).toBe(true);
+
+    const pending = await run(clone, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+
+    expect(pending.code, pending.err).toBe(24);
+    expect(fs.readFileSync(path.join(clone, "local.env"), "utf-8")).toBe("precious content\n");
+  });
+
+  it("sync rejects --sentinel resolving outside the repository root before deleting or writing", async () => {
+    const { clone } = feature("sync-sentinel-outside");
+    const outsideDir = tmp("sentinel-outside");
+    const externalFile = path.join(outsideDir, "keep.txt");
+    fs.writeFileSync(externalFile, "must survive\n");
+    const relOutside = path.relative(clone, externalFile);
+    fs.mkdirSync(path.join(clone, "docs/plans"), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(clone, "docs/plans/escape"));
+    fs.symlinkSync(externalFile, path.join(clone, "docs/plans/leaf-link"));
+
+    for (const bad of [
+      externalFile,
+      relOutside,
+      "",
+      ".",
+      clone,
+      "docs/plans/escape/keep.txt",
+      "docs/plans/leaf-link",
+    ]) {
+      const mergeAttempt = await run(clone, ["sync", "--merge", `--sentinel=${bad}`]);
+      expect(mergeAttempt.code, `merge sentinel=${bad}`).toBe(2);
+      expect(fs.existsSync(externalFile)).toBe(true);
+      expect(fs.readFileSync(externalFile, "utf-8")).toBe("must survive\n");
+
+      const reconcileAttempt = await run(clone, [
+        "sync",
+        "--reconcile-feature",
+        "--fid=1-x",
+        `--sentinel=${bad}`,
+      ]);
+      expect(reconcileAttempt.code, `reconcile sentinel=${bad}`).toBe(2);
+      expect(fs.existsSync(externalFile)).toBe(true);
+      expect(fs.readFileSync(externalFile, "utf-8")).toBe("must survive\n");
+    }
+    expect(fs.lstatSync(path.join(clone, "docs/plans/leaf-link")).isSymbolicLink()).toBe(true);
+  });
+
+  it("sync rejects --sentinel traversing a regular-file ancestor with usage exit 2", async () => {
+    const { clone } = feature("sync-sentinel-enotdir-eloop");
+    fs.mkdirSync(path.join(clone, "docs/plans"), { recursive: true });
+    fs.symlinkSync(path.join(clone, "src.txt"), path.join(clone, "docs/plans/file-link"));
+
+    for (const bad of [
+      "src.txt/.rebase-failed",
+      "src.txt/nested/.rebase-failed",
+      path.join(clone, "src.txt/.rebase-failed"),
+      "docs/plans/file-link/.rebase-failed",
+    ]) {
+      const mergeAttempt = await run(clone, ["sync", "--merge", `--sentinel=${bad}`]);
+      expect(mergeAttempt.code, `merge sentinel=${bad}`).toBe(2);
+      expect(mergeAttempt.err).toContain("--sentinel");
+
+      const reconcileAttempt = await run(clone, [
+        "sync",
+        "--reconcile-feature",
+        "--fid=1-x",
+        `--sentinel=${bad}`,
+      ]);
+      expect(reconcileAttempt.code, `reconcile sentinel=${bad}`).toBe(2);
+      expect(reconcileAttempt.err).toContain("--sentinel");
+    }
+    expect(read(clone, "src.txt")).toBe("code v0\n");
+  });
+
+  it("sync accepts an in-repo relative --sentinel when invoked from a symlinked checkout root", async () => {
+    const { origin, clone } = feature("sync-sentinel-symlink-root");
+    const alias = path.join(tmp("sync-symlink-holder"), "checkout");
+    fs.symlinkSync(clone, alias);
+    fs.mkdirSync(path.join(clone, "sub"), { recursive: true });
+    const subAlias = path.join(alias, "sub");
+    const subSentinel = `../${SENTINEL}`;
+
+    commit(clone, { "src.txt": "branch\n" }, "feat: code");
+    landOnDev(origin, { "src.txt": "dev\n" });
+
+    const pending = await run(alias, ["sync", "--merge", `--sentinel=${SENTINEL}`]);
+    expect(pending.code, pending.err).toBe(24);
+    expect(pending.json).toMatchObject({ outcome: "pending", sentinel: SENTINEL });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    write(clone, "src.txt", "code v0\nbranch\ndev\n");
+    git(clone, "add", "src.txt");
+    const merged = await run(subAlias, ["sync", "--merge", `--sentinel=${subSentinel}`]);
+    expect(merged.code, merged.err).toBe(0);
+    expect(merged.json).toMatchObject({ outcome: "merged", sentinel: null });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
+
+    expect(git(clone, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+    const other = tmp("sync-symlink-cloud");
+    expect(git(other, "clone", "-q", "-b", "feat/1-x", origin, ".").ok).toBe(true);
+    commit(other, { "src.txt": "cloud\n" }, "feat: cloud");
+    expect(git(other, "push", "-q", "origin", "HEAD:feat/1-x").ok).toBe(true);
+    commit(clone, { "src.txt": "local\n" }, "feat: local");
+
+    const recPending = await run(alias, [
+      "sync",
+      "--reconcile-feature",
+      "--fid=1-x",
+      `--sentinel=${SENTINEL}`,
+    ]);
+    expect(recPending.code, recPending.err).toBe(24);
+    expect(recPending.json).toMatchObject({ outcome: "pending", sentinel: SENTINEL });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(true);
+
+    write(clone, "src.txt", "code v0\nbranch\ndev\nlocal\ncloud\n");
+    git(clone, "add", "src.txt");
+    const recClean = await run(subAlias, [
+      "sync",
+      "--reconcile-feature",
+      "--fid=1-x",
+      `--sentinel=${subSentinel}`,
+    ]);
+    expect(recClean.code, recClean.err).toBe(0);
+    expect(recClean.json).toMatchObject({ sentinel: null });
+    expect(fs.existsSync(path.join(clone, SENTINEL))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -3625,6 +4518,71 @@ describe("shared landed comparison", { timeout: GIT_TIMEOUT }, () => {
     expect(git(clone, "ls-tree", "HEAD", "src.txt").out).toMatch(/^120000 /);
     const comparison = await import("./worktrees");
     expect(comparison.notOnDev(clone, "feat/1-x")).toContain("src.txt");
+  });
+
+  it("a later dev commit on the same file does not turn a landed branch back into unlanded", async () => {
+    const { origin, clone } = withOrigin("land-later");
+    git(clone, "switch", "-q", "-c", "feat/1-x");
+    commit(clone, { "src.txt": "code v1\n" }, "feat: change src");
+    landOnDev(origin, { "src.txt": "code v1\n" }, "dev carries the branch change");
+    landOnDev(origin, { "src.txt": "later dev edit\n" }, "later dev edit");
+    expect(git(clone, "fetch", "-q", "origin").ok).toBe(true);
+    expect(sha(clone, "HEAD:src.txt")).not.toBe(sha(clone, "origin/dev:src.txt"));
+    const comparison = await import("./worktrees");
+    expect(comparison.notOnDev(clone, "feat/1-x")).toEqual([]);
+  });
+
+  it("names only the file whose branch version never reached dev", async () => {
+    const { origin, clone } = withOrigin("land-partial");
+    git(clone, "switch", "-q", "-c", "feat/1-x");
+    commit(clone, { "a.txt": "a one\n", "src.txt": "branch only\n" }, "feat: two files");
+    landOnDev(origin, { "a.txt": "a one\n" }, "dev carries a.txt");
+    landOnDev(origin, { "a.txt": "a later\n" }, "later dev edit of a.txt");
+    expect(git(clone, "fetch", "-q", "origin").ok).toBe(true);
+    const comparison = await import("./worktrees");
+    expect(comparison.notOnDev(clone, "feat/1-x")).toEqual(["src.txt"]);
+  });
+
+  it("a deleted file that dev deleted and a later commit re-added counts as landed", async () => {
+    const { origin, clone } = withOrigin("land-deleted");
+    git(clone, "switch", "-q", "-c", "feat/1-x");
+    expect(git(clone, "rm", "-q", "src.txt").ok).toBe(true);
+    expect(git(clone, "commit", "-qm", "feat: delete src").ok).toBe(true);
+    const other = tmp("other-del");
+    git(other, "clone", "-q", "-b", "dev", origin, ".");
+    expect(git(other, "rm", "-q", "src.txt").ok).toBe(true);
+    expect(git(other, "commit", "-qm", "dev deletes src").ok).toBe(true);
+    expect(git(other, "push", "-q", "origin", "dev").ok).toBe(true);
+    landOnDev(origin, { "src.txt": "re-added\n" }, "later re-add");
+    expect(git(clone, "fetch", "-q", "origin").ok).toBe(true);
+    expect(git(clone, "ls-tree", "origin/dev", "src.txt").out).not.toBe("");
+    const comparison = await import("./worktrees");
+    expect(comparison.notOnDev(clone, "feat/1-x")).toEqual([]);
+  });
+
+  it("names a path under a directory named : when dev deleted, re-added and later edited the top-level file", async () => {
+    const { origin, clone } = withOrigin("land-colon-readded");
+    git(clone, "switch", "-q", "-c", "feat/1-x");
+    commit(clone, { ":/src.txt": "branch colon file\n" }, "feat: add file under colon dir");
+    const other = tmp("other-colon-del");
+    git(other, "clone", "-q", "-b", "dev", origin, ".");
+    expect(git(other, "rm", "-q", "src.txt").ok).toBe(true);
+    expect(git(other, "commit", "-qm", "dev deletes src").ok).toBe(true);
+    expect(git(other, "push", "-q", "origin", "dev").ok).toBe(true);
+    landOnDev(origin, { "src.txt": "code v0\n" }, "dev re-adds src with its original content");
+    landOnDev(origin, { "src.txt": "later dev edit\n" }, "later dev edit of src");
+    expect(git(clone, "fetch", "-q", "origin").ok).toBe(true);
+    const comparison = await import("./worktrees");
+    expect(comparison.notOnDev(clone, "feat/1-x")).toEqual([":/src.txt"]);
+  });
+
+  it("a path under a directory named : that dev never touched is not reported landed", async () => {
+    const { clone } = withOrigin("land-colon-untouched");
+    git(clone, "switch", "-q", "-c", "feat/1-x");
+    commit(clone, { ":/src.txt": "branch colon file\n" }, "feat: add file under colon dir");
+    expect(git(clone, "fetch", "-q", "origin").ok).toBe(true);
+    const comparison = await import("./worktrees");
+    expect(comparison.notOnDev(clone, "feat/1-x")).toEqual([":/src.txt"]);
   });
 });
 
@@ -4351,5 +5309,146 @@ describe("branches regenerate", { timeout: GIT_TIMEOUT }, () => {
     expect((await run(clone, ["regenerate", "--attempt=0"])).code).toBe(2);
     git(clone, "checkout", "-q", "-B", "dev");
     expect((await run(clone, ["regenerate"])).code).toBe(2);
+  });
+});
+
+describe("branches scan-diff --since-step", { timeout: GIT_TIMEOUT }, () => {
+  const STEP = "build-plan-gaps-remediate";
+  const REL = "docs/plans/202611/logs/1-x/status.jsonl";
+  const row = (r: Record<string, unknown>) => `${JSON.stringify(r)}\n`;
+  /** A feature branch whose run has started and finished one earlier step; returns the run file. */
+  function runWithEarlierStep(name: string) {
+    const { clone } = featureBranch(name);
+    commit(
+      clone,
+      { [REL]: row({ type: "workflow-started", workflow: "build", at: "2026-11-01T10:00:00Z" }) },
+      "run start",
+    );
+    commit(
+      clone,
+      {
+        [REL]: row({
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-gaps",
+          status: "DONE",
+          at: "2026-11-01T10:05:00Z",
+          parentSha: sha(clone),
+          artifacts: [],
+        }),
+      },
+      "earlier step",
+    );
+    return { clone, file: path.join(clone, REL) };
+  }
+  /** What `steps finish` does: append the step's row, then commit it with whatever is in the tree. */
+  const finish = (clone: string) =>
+    commit(
+      clone,
+      {
+        [REL]: row({
+          type: "step-done",
+          workflow: "build",
+          step: STEP,
+          status: "DONE",
+          at: "2026-11-01T10:10:00Z",
+          parentSha: sha(clone),
+          artifacts: [],
+        }),
+      },
+      "step finish",
+    );
+  const scan = (clone: string, file: string) =>
+    run(clone, ["scan-diff", `--since-step=${STEP}`, "--code", `--file=${file}`]);
+
+  it("scan-diff --since-step --code exits 0 when the subagent committed its fix before steps finish", async () => {
+    const { clone, file } = runWithEarlierStep("since-committed");
+    commit(clone, { "src/fix.ts": "fix\n" }, "subagent fix");
+    finish(clone);
+    const r = await scan(clone, file);
+    expect(r.code).toBe(0);
+    expect(r.json).toEqual({ found: true, paths: ["src/fix.ts"] });
+  });
+
+  it("scan-diff --since-step --code exits 0 when the fix was left uncommitted and the finish commit holds it", async () => {
+    const { clone, file } = runWithEarlierStep("since-uncommitted");
+    write(clone, "src/fix.ts", "fix\n");
+    finish(clone);
+    const r = await scan(clone, file);
+    expect(r.code).toBe(0);
+    expect(r.json).toEqual({ found: true, paths: ["src/fix.ts"] });
+  });
+
+  it("scan-diff --since-step --code exits 1 when the step changed only logs", async () => {
+    const { clone, file } = runWithEarlierStep("since-logs");
+    commit(clone, { "docs/plans/202611/logs/1-x/note.md": "note\n" }, "subagent logs");
+    finish(clone);
+    const r = await scan(clone, file);
+    expect(r.code).toBe(1);
+    expect(r.json).toEqual({ found: false, paths: [] });
+  });
+
+  it("scan-diff --since-step --code exits 0 when a refused finish wrote a takeover row after the subagent committed its fix", async () => {
+    const { clone, file } = runWithEarlierStep("since-takeover");
+    commit(clone, { "src/fix.ts": "fix\n" }, "subagent fix");
+    fs.appendFileSync(
+      file,
+      row({
+        type: "step-done",
+        workflow: "build",
+        step: "build-takeover",
+        status: "DONE",
+        at: "2026-11-01T10:08:00Z",
+        parentSha: sha(clone),
+        uncommitted: true,
+        artifacts: [],
+      }),
+    );
+    finish(clone);
+    const r = await scan(clone, file);
+    expect(r.code).toBe(0);
+    expect(r.json).toEqual({ found: true, paths: ["src/fix.ts"] });
+  });
+});
+
+describe("restoreBranchRows", { timeout: GIT_TIMEOUT }, () => {
+  it("restoreBranchRows writes nothing through a symlinked ledger", () => {
+    const dir = makeRepo("restore-symlink");
+    const outside = tmp("restore-symlink-outside");
+    const planted = path.join(outside, "planted");
+    git(dir, "checkout", "-q", "-b", "feat");
+    fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+    fs.symlinkSync(planted, path.join(dir, "docs/evil.jsonl"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "feat: a symlinked ledger");
+    git(dir, "checkout", "-q", "main");
+    write(dir, "src.txt", "code v1\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "main: moves on");
+    const merge = git(dir, "merge", "--no-ff", "--no-commit", "-X", "ours", "feat");
+    expect(merge.ok, merge.err).toBe(true);
+    expect(fs.lstatSync(path.join(dir, "docs/evil.jsonl")).isSymbolicLink()).toBe(true);
+    restoreBranchRows(dir, "feat");
+    expect(fs.existsSync(planted)).toBe(false);
+  });
+
+  it("restoreBranchRows puts back a row in a ledger whose name git quotes", () => {
+    const dir = makeRepo("restore-quoted");
+    const quoted = 'docs/q"x.jsonl';
+    write(dir, quoted, '{"key":"r0"}\n');
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base: a quoted ledger");
+    git(dir, "checkout", "-q", "-b", "feat");
+    fs.appendFileSync(path.join(dir, quoted), '{"key":"r1"}\n');
+    git(dir, "commit", "-q", "-am", "feat: a row");
+    git(dir, "checkout", "-q", "main");
+    fs.appendFileSync(path.join(dir, quoted), '{"key":"r2"}\n');
+    git(dir, "commit", "-q", "-am", "main: another row");
+    const merge = git(dir, "merge", "--no-ff", "--no-commit", "-X", "ours", "feat");
+    expect(merge.ok, merge.err).toBe(true);
+    expect(read(dir, quoted)).not.toContain('"r1"');
+    restoreBranchRows(dir, "feat");
+    expect(read(dir, quoted)).toContain('"r1"');
+    expect(git(dir, "diff", "--cached", "--name-only", "-z").out).toContain(quoted);
   });
 });

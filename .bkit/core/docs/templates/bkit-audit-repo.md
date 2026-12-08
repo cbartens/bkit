@@ -33,8 +33,8 @@ Every task leaves a worktree, branch, stash or scratch directory behind, and rem
 - Host branch rulesets (e.g., GitHub rulesets, GitLab protected branches).
 - Secret scanning push protection (e.g., GitHub secret scanning, GitLab secret push protection).
 - Secret scanners (e.g., gitleaks, TruffleHog); record versions.
-- Repository size tool (e.g., git-sizer); record version.
-- Workspace dependency-version linter (e.g., sherif, syncpack); record version.
+- Repository size tool (e.g., git-sizer); record the version.
+- Workspace dependency-version linter (e.g., sherif, syncpack); record the version.
 - RFC 9116 `security.txt`.
 
 ### Scope
@@ -217,9 +217,9 @@ Every task leaves a worktree, branch, stash or scratch directory behind, and rem
 Within a severity, list live credentials first, then RESCUE, before REMOVE.
 
 <!-- prettier-ignore -->
-| ID | Severity | Verdict | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Verdict | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

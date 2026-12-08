@@ -551,7 +551,8 @@ function fences(t) {
     const order = Math.min(1, (x - X0) / (X1 - X0 - 120));
     const ang = (rnd() * 2 - 1) * Math.PI * 0.75 * (1 - order) ** 1.5 + (CY - y) * 0.004 * order;
     const c = agentCol(x);
-    b += `<line x1="${(x - Math.cos(ang) * 30).toFixed(1)}" y1="${(y - Math.sin(ang) * 30).toFixed(1)}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${c}" stroke-width="3" stroke-linecap="round" opacity="0.55"/>`;
+    // The line points the way the agent heads: out in front of the dot, like the output's line
+    b += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.cos(ang) * 30).toFixed(1)}" y2="${(y + Math.sin(ang) * 30).toFixed(1)}" stroke="${c}" stroke-width="3" stroke-linecap="round" opacity="0.55"/>`;
     b += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${c}"/>`;
   }
   for (const [x, side] of bounces) {
@@ -2458,9 +2459,12 @@ function modelMatrix() {
     );
   }
   const launch = {};
-  for (const [cmd, pin] of rows(slice("\n### Orchestrators", "\n## Design Phase"), "/")) {
+  for (const [cmd, pin, , , , , , , , effort] of rows(
+    slice("\n### Orchestrators", "\n## Design Phase"),
+    "/",
+  )) {
     pins[family(pin)] = pin;
-    cell(pin, "medium").orchestrators.push(`/bkit-${cmd.slice(1)}`);
+    cell(pin, effort).orchestrators.push(`/bkit-${cmd.slice(1)}`);
     (launch[pin] ??= []).push(`/bkit-${cmd.slice(1)}`);
   }
   const fable = src.match(/Fable, by hand \| `claude --model (claude-fable-[\w-]+)`/)?.[1];
@@ -2489,7 +2493,21 @@ function models(t) {
       );
   const col = (p) => (p === "other" ? t.muted : t[p]);
   const order = Object.keys(FAMILIES).filter((f) => pins[f]);
-  const top = RY + order.length * RH + 62,
+  // A cell stacks one line per orchestrator, then the agent count and its rows of 11 dots.
+  const cellH = (c) =>
+    !c
+      ? 0
+      : 36 +
+        16 * c.orchestrators.length +
+        (c.agents.length
+          ? (c.orchestrators.length ? 4 : 0) + 16 + 13 * (Math.ceil(c.agents.length / 11) - 1) + 24
+          : 0);
+  const rowH = order.map((f) =>
+    Math.max(RH, ...EFFORTS.map(([api]) => cellH(cells[`${f}:${api}`]))),
+  );
+  const rowY = rowH.map((_, r) => RY + rowH.slice(0, r).reduce((n, h) => n + h, 0));
+  const rowsBottom = RY + rowH.reduce((n, h) => n + h, 0);
+  const top = rowsBottom + 62,
     PH = 150,
     H = top + PH;
   let b = `<rect x="0.5" y="0.5" width="${W - 1}" height="${footH(H) - 1}" rx="18" fill="${t.bg}" stroke="${t.border}"/>`;
@@ -2527,7 +2545,8 @@ function models(t) {
   b += `<line x1="${X0}" y1="${RY - 6}" x2="${W - X0}" y2="${RY - 6}" stroke="${t.text}" stroke-width="1.5"/>`;
 
   order.forEach((f, r) => {
-    const y = RY + r * RH;
+    const y = rowY[r],
+      h = rowH[r];
     b += text(X0, y + 42, name(pins[f]), { size: 24, weight: 700, fill: t.text });
     b += text(X0, y + 66, pins[f], { size: 13, fill: t.muted, font: MONO });
     b += text(X0, y + 90, FAMILIES[f].role, { size: 15, fill: t.muted });
@@ -2540,7 +2559,7 @@ function models(t) {
         if (note) b += text(x + 14, y + 42, note, { size: 14, fill: t.muted });
         return;
       }
-      b += `<rect x="${x + 4}" y="${y + 8}" width="${CW - 8}" height="${RH - 16}" rx="10" fill="${t.surface}" stroke="${t.border}"/>`;
+      b += `<rect x="${x + 4}" y="${y + 8}" width="${CW - 8}" height="${h - 16}" rx="10" fill="${t.surface}" stroke="${t.border}"/>`;
       let ly = y + 36;
       if (uses) {
         b += text(x + 16, ly, "You, by hand:", { size: 13, weight: 700, fill: t.design });
@@ -2571,12 +2590,12 @@ function models(t) {
         });
       }
     });
-    b += `<line x1="${X0}" y1="${y + RH}" x2="${W - X0}" y2="${y + RH}" stroke="${t.border}"/>`;
+    b += `<line x1="${X0}" y1="${y + h}" x2="${W - X0}" y2="${y + h}" stroke="${t.border}"/>`;
   });
 
   // Dot legend: one dot per agent, coloured by the phase that runs it.
   let lx = X0;
-  const ly = RY + order.length * RH + 30;
+  const ly = rowsBottom + 30;
   b += text(lx, ly, "One dot per agent:", { size: 14, fill: t.muted });
   lx += 136;
   for (const [p, label, w] of [
@@ -2597,7 +2616,11 @@ function models(t) {
       "Pick the model at launch",
       Object.entries(launch).flatMap(([pin, cmds]) => [
         [`claude --model ${pin}`, MONO, t.text],
-        [`→ ${cmds.join("  ")}`, MONO, t.muted],
+        ...Array.from({ length: Math.ceil(cmds.length / 3) }, (_, k) => [
+          `${k ? "\u00a0" : "→"} ${cmds.slice(3 * k, 3 * k + 3).join(" ")}`,
+          MONO,
+          t.muted,
+        ]),
       ]),
     ],
     [
@@ -2634,7 +2657,8 @@ function models(t) {
       EFFORTS.map(([api, label]) => {
         const c = cells[`${f}:${api}`];
         if (!c) return null;
-        const who = [...c.orchestrators, c.agents.length ? `${c.agents.length} agents` : ""].filter(
+        const n = c.agents.length;
+        const who = [...c.orchestrators, n ? `${n} agent${n === 1 ? "" : "s"}` : ""].filter(
           Boolean,
         );
         return `${name(pins[f])} at ${label}: ${who.join(", ")}`;

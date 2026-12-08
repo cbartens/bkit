@@ -1,6 +1,6 @@
 # Authoring Rules
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 > [!CAUTION]
 > **Purpose:** How to write the files bkit's agents read (prompts, workflows, doc templates and docs) so that every model bkit runs on follows them the same way.
@@ -48,7 +48,7 @@ One prompt text runs on every model bkit pins. `bkit install` renders the same s
 | --- | --- | --- |
 | 1 | Claude | Anthropic Claude Opus 5.5 and Claude Sonnet 5.5 |
 | 1 | Codex | OpenAI GPT-6.1 Sol and GPT-6 Astra |
-| 1 | Antigravity | Google Gemini 4 Argon |
+| 1 | Antigravity | Google Gemini 4 Neon and Gemini 4 Carbon |
 | 2 | Cursor | Cursor Composer 2.5 and xAI Grok 4.5 |
 | 2 | OpenCode, Ollama | DeepSeek V4.1 Flash, with a tier-1 model on the key gates |
 
@@ -178,9 +178,6 @@ This section applies to `.bkit/core/prompts/*.md`, `.bkit/core/workflows/*.md`, 
 - **Shared wording:** Change a sentence that two or more shipped files carry word for word only in its one home, `.bkit/instructions.md` § Clauses.
   - Why: The sync tool writes the clause into every file that carries it, so the copies cannot drift.
   - A shared line with per-file detail is a `{{slot}}` template in that section. The slot matches each file's own detail, so the sync tool leaves that detail in place.
-  - After the edit, run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` first. It reports what would change and writes nothing.
-  - Run `pnpm instructions:sync`, which writes the change into every file, only when that report shows the change you expect.
-  - Checked by: `.bkit/core/engine/tools/instructions.test.ts`.
 
 - **Current state:** Describe how things work now, and leave out history: what an older version did, why it changed, or which incident caused it.
   - Why: An agent acts on what it reads, so a sentence about old behaviour gets followed as if it were current. Decisions go in `docs/decisions.jsonl`, and incidents in `docs/knowledge.jsonl`.
@@ -236,21 +233,23 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Two docs covering one topic is a bug. Pick one home, and link to it from the other.
 
 - **Index:** Give each new doc one row in `.agents/docs.md`, with the phases that read it and a one-line scope, and copy no text from the doc into it.
-  - Why: The index is how agents find docs. Every prompt's Process starts by reading `.agents/docs.md` and loading the docs it lists for the task.
+  - Why: The index is how agents find docs. Every prompt's Process starts by reading `.agents/docs.md` and loading the documents its phase or task needs.
 
 - **Mermaid for diagrams:** Draw every diagram of flow, order, dependency or relationship as Mermaid; directory trees and command output stay plain text.
   - Why: Mermaid renders on GitHub and reads as text to an agent, while ASCII art breaks when edited and misreads in a diff. A doc needs no chart, but a chart it has follows this rule.
   - Say in one sentence what the arrows mean, and use node names from the doc's tables.
   - Keep a chart to about 15 nodes, and split larger ones with `subgraph` or a second chart.
   - Use only `flowchart`, `sequenceDiagram`, `erDiagram` or `stateDiagram-v2`, quote every label, and set no colours, `style` or `classDef`.
+  - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/templates/tracker/bkit-tracker-guide.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
   - Example: `.bkit/core/.bkit/templates.md` § Project docs — adoption order.
+  - Checked by: `.bkit/core/engine/audits/templates/templates-content.test.ts`.
 
 - **Project-doc starters:** A starter in `.bkit/templates/docs/*.md` opens with a rules box holding **Purpose**, the rules, **Not here** and **Update when**.
   - Why: A person or the `bkit-utility-update-documentation` prompt fills a starter, and each works from the starter alone, so the starter carries the steps and the rules.
   - **Purpose** says what the doc holds and the question it answers, with no "Read before …" clause, because the phase columns of `.agents/docs.md` say when to read it.
   - **Not here** names what belongs elsewhere and where. **Update when** names the events that change the doc.
   - A section marked `> **bkit practice:**` keeps its heading text and stays a separate section from the project's blanks.
-  - Example: `.bkit/templates/docs/components.md`.
+  - Example: `.bkit/templates/docs/areas.md`.
 
 - **Starter facts only:** In a starter in `.bkit/templates/docs/*.md`, write the current state with no history, take every fact from code, config or an approved spec, and never copy template example text as a fact.
   - Why: Agents act on what a doc says, so a stale or invented line causes wrong work.
@@ -287,15 +286,18 @@ Every prompt and workflow has the same parts, in this order:
   - When the closest case breaks a rule in this file, follow the rule, not the case.
 
 - **Header blocks:** After `**Role:**` and `**Scope:**`, every prompt and workflow has three blocks, in this order: `**Protocol:**`, `**Contract:**`, `**Rules:**`, each opening with its fixed lead-in line from `.bkit/instructions.md` and then one bullet per line.
-  - Why: Fixed blocks let an agent find what a file asks of it at a glance, and let `pnpm instructions:sync` maintain the shared lines.
+  - Why: Fixed blocks let an agent find what a file asks of it at a glance, and let the sync tool maintain the shared lines.
   - Protocol holds a line only if it would read the same in a file with a different job. Prompts order it `**Rules file:**`, `**Order:**`, `**No improv:**`. Workflows add `**Narrate:**`, ``**`Failures`:**``, `**Placeholders:**`, `**Commands:**`, `**Timeouts:**` and `**CI wait turn-loop:**`.
   - Contract is the deal between the agent and whoever runs it: the orchestrator for a prompt, and for a workflow the person who started it plus the bkit engine. It opens with `**Read / Update / Create:**`, `**Mandate:**` and `**No commits:**`, then holds every line specific to this agent's job. A workflow's tracker groups sit inside it.
   - Rules holds bkit rules from `.agents/rules.md`, word for word and in `rules.md` order, and nothing else.
+  - Rules leaves out a rule that a shared clause already states, or that its agent cannot act on:
+    - The docs step is a shared clause, and it states `**Review docs first:**`.
+    - `**No commits:**` stands in for `**Pushes:**`, and for `**Commits:**` unless the line permits `git add`.
+    - A prompt without `Bash` leaves out `**Edit tools:**`.
   - Which block a line goes in — first match wins:
-    - **If** it says what a bkit rule says, in any words → it is that rule. Carry the rule word for word in Rules, and delete the paraphrase.
+    - **If** it says what a bkit rule says, in any words → it is that rule. Carry the rule word for word in Rules, and keep in the line only what this job adds: the command, the file, the output field or the verdict.
     - **If** it is about this agent's job → Contract.
     - **Else** → Protocol.
-  - Checked by: `.bkit/core/engine/tools/instructions.test.ts` checks block order, the shared lines and `**Rules file:**`. `.bkit/core/engine/tools/instructions.ts` fails a Protocol or Contract bullet that copies a bkit rule's text.
 
 - **Placeholders say who fills them:** Mark every value filled in later with the marker for whoever fills it.
   - Why: Different readers fill different markers at different times. A marker that names the wrong one leaves a literal placeholder in a command or a commit message. In a workflow, a flag still holding a literal `{PLACEHOLDER}` exits 2.
@@ -307,7 +309,7 @@ Every prompt and workflow has the same parts, in this order:
     | `{VAR}` | The orchestrator, before it uses or passes on the text | `docs/plans/{YYYYMM}/{FID}-plan.md` |
     | `$VAR` | Bash, when the block runs. Assign it in the same fenced block, because shell state does not carry from one block to the next. | `VERDICT="{VERDICT}"`, then `$VERDICT` |
     | `{lower words}` | The agent writing the output, as it writes | `BLOCKED — TASK {n}: {title} — {reason}` |
-    | `{{VAR}}` | `bkit install` | `<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->` |
+    | `{{VAR}}` | `bkit install` | `<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->` |
     | `{lower.dotted}` | A config key read from `package.json` | `{bkit.workflows.tasks}` |
     | `<shape>` | Nobody: it describes a value's type inside an output template | `<integer >= 0>` |
     | `[…]` | The agent filling a template or output section. The bracket says what goes there. | `[The problem or feature, and why it is needed. Initially set to PENDING.]` |
@@ -321,9 +323,8 @@ Every prompt and workflow has the same parts, in this order:
 
 - **Cross-file alignment:** When you change an instruction, change every prompt and workflow that carries it in the same edit.
   - Why: Two files that disagree make the pipeline contradict itself: one agent writes what the next one rejects.
-  - A bkit rule: edit `.agents/rules.md`. The rule's `- carry:` line in `.bkit/instructions.md` names the prompts that copy it into their `**Rules:**` block. Then run the check and the sync that § All Agent-Read Files, **Shared wording** names.
+  - A bkit rule: edit `.agents/rules.md`. The rule's `- carry:` line in `.bkit/instructions.md` names the prompts that copy it into their `**Rules:**` block.
   - A shared sentence: follow **Shared wording**.
-  - Checked by: `.bkit/core/engine/tools/instructions.test.ts`.
 
 - **Long inputs before instructions:** When a prompt embeds a long input (a diff, a log, a document), put it above the instructions that act on it, with the question last.
   - Why: Answers improve when the long context comes first and the question last.
@@ -547,7 +548,7 @@ A doc template is the skeleton of a document an agent fills in: the plan (`docs/
     <!-- prettier-ignore -->
     | Excluded item | Why `Exempt` | Where it belongs |
     | --- | --- | --- |
-    | [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design non-goal, a follow-up issue or a future phase] |
+    | [the excluded feature or fix] | [why it only adds to the plan's goal] | [a design `Out of Scope` item, a follow-up issue or a future phase] |
     | [e.g., bulk status change] | [e.g., single changes meet the goal, and bulk changes add to it] | [e.g., follow-up #N] |
     ```
 
@@ -556,7 +557,7 @@ A doc template is the skeleton of a document an agent fills in: the plan (`docs/
 
 - **Owner sections are marked:** Mark a section the owner must read and confirm with 👤 in its heading, a `> [!CAUTION]` box saying so, and a `### 👤 ✅ Human Confirmation` checkbox.
   - Why: The owner reads only the 👤 sections ("You only need 👤-marked sections", `docs/templates/bkit-plan.md` § Acceptance Scenario), so they must be easy to find.
-  - Agents NEVER tick a human-confirmation box. A box an agent ticks fakes the owner's approval.
+  - Agents NEVER tick a human-confirmation box. Only the owner ticks it; an agent's tick does not count as approval.
   - Example (`docs/templates/bkit-plan.md` § Breaking Changes & Naming Review): the 👤 heading, the box and the checkbox, in that order.
     ```markdown
     ## 👤 ⚠️ Breaking Changes & Naming Review
@@ -637,7 +638,7 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     ```markdown
     2. Launch these subagents in parallel using `Agent` tool:
        **Subagent:** Invoke `@bkit-design-brainstorm-ideate-1` using `Agent` tool:
-       Context: You are a subagent in the Design phase, running in parallel with two other agents. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+       Context: You are a subagent in the Design phase running in parallel with two other agents. Your working directory is `{WORKTREE_PATH}`: resolve every path against it, and use it for every file operation that follows.
        Read: `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`.
        Create: `docs/plans/{YYYYMM}/logs/{FID}/design-brainstorm-ideate-1.md`.
     ```
@@ -665,7 +666,7 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     Default if unanswered: {what happens}
     ```
   - Number questions from `Q1`, and letter options `A)`, `B)`, `C)` in order, one option per line.
-  - Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
+  - **Plain English:** Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
   - `Default if unanswered:` takes one phrase from this closed set, and joins two with `; `: `the run waits for you`, `taken as A when nobody can be asked`, `the run stops when nobody can be asked`, `the plan assumes A`, `the plan stops at Gate 1 until you answer`, `the design assumes A`, `written as a needs-decision deferral`.
   - A point that never has a recommendation drops the "yes" half of the question and of the reply line.
   - A question no agent can settle (a hard blocker) has `Recommended: none — {why}` in place of a recommendation, and "yes" never answers it.
@@ -718,8 +719,6 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
 ## Before You Save
 
 - Re-read every added or edited passage once for token efficiency, cutting filler, repetition and wording with a shorter equivalent. Keep the original wording wherever shortening would lose meaning, clarity or compliance with the applicable rules.
-- Run `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` after you change a rule, a clause or this file, and read what it reports. It writes nothing (§ All Agent-Read Files, **Shared wording**).
-- Run the tests named in the `Checked by:` lines of the rules you touched.
 - Read the change once as a tier-1 model would: check each capital word against the test in § All Agent-Read Files, **Capitals only for invariants**, and check that the done condition and the early stops are named.
 - Read it once more as a tier-2 model would: for each step, check that the order, the inputs and the output are all stated.
 

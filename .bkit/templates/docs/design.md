@@ -1,6 +1,6 @@
 > Starter document. `bkit install` does not write this file and does not overwrite a copy. Copy it to `docs/design.md`, fill it in, then delete this introduction.
 >
-> **Fill these first:** `docs/components.md`.
+> **Fill these first:** `docs/areas.md`.
 >
 > **Finish against:** `docs/technology.md`, once it names the styling tool; the token table in `## Machine-checked reference` waits for it.
 >
@@ -42,7 +42,7 @@
 >
 > **bkit practice:** `## Machine-checked reference` keeps its heading and its two rules, because the gates audit and the CI workflow cite it. Sections marked **bkit practice** keep their heading text and stay separate sections. Do not rename, merge or compress them, because bkit's CI template, advisories and audits cite them by name.
 >
-> **Not here:** Test lanes and design assertions go in `docs/testing.md`. The styling tool and its version go in `docs/technology.md`. Component ownership goes in `docs/components.md`.
+> **Not here:** Test lanes and design assertions go in `docs/testing.md`. The styling tool and its version go in `docs/technology.md`. Area ownership goes in `docs/areas.md`.
 >
 > **Update when:** A token, a font, a shared component or an accessibility rule is added, changed or removed.
 

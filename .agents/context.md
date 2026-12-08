@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 # Context
 
@@ -133,16 +133,18 @@ Declare apex domains only, one bare domain per line, with no `#` group headers a
 
 ## Allowed MCP servers
 
-These are the MCP servers whose every tool, reads and writes alike, agents run without a prompt on every host. Declare them in `<!-- mcp-servers:start --> … <!-- mcp-servers:end -->` after `<!-- bkit:end -->`, one server name per line. `#` comments are allowed. `bkit install` / `bkit upgrade` render each name `<s>` into:
+Declare the MCP servers whose tools (reads and writes alike) agents may run without interactive prompts in `<!-- mcp-servers:start --> … <!-- mcp-servers:end -->` after `<!-- bkit:end -->`, one server name per line. `#` comments are allowed. `bkit install` / `bkit upgrade` render each name `<s>` into Claude, Cursor CLI and OpenCode rules, while Codex and Antigravity configure approval in their own host settings:
 
 <!-- prettier-ignore -->
 | Host | File | Rule |
 | --- | --- | --- |
 | Claude | `.claude/settings.json` `permissions.allow` | `mcp__<s>__*` + `mcp__claude_ai_<s>__*` |
+| Codex | `.codex/config.toml` `[mcp_servers.<s>]` (consumer-owned) | `default_tools_approval_mode = "approve"` (checked against `mcp-servers` by `codex-mcp-approval`) |
+| Antigravity | UI Permission Grants (user-level) | Grant tool permissions per server in the Antigravity UI |
 | Cursor CLI / cloud agents | `.cursor/cli.json` (generated — do not hand-edit) | `Mcp(<s>:*)` |
 | OpenCode | `.opencode/opencode.json` `permission` | `"<s>_*": "allow"` |
 
-- Spell each name exactly as the host's tool ids do, and list every spelling in use: `.mcp.json` / `.cursor/mcp.json` / `opencode.json` keys (`sentry`) and claude.ai connector names (`Sentry`).
+- Spell each name exactly as its host config or tool ids do, and list every spelling in use: `.mcp.json` / `.codex/config.toml` / `.cursor/mcp.json` / `opencode.json` keys (`sentry`) and claude.ai connector names (`Sentry`).
 - A name dropped from the block is pruned from Claude on the next install.
 - Personal connectors (mail, calendar, drive) belong in user settings, NEVER here.
 - **If** you declare no server → add `<!-- mcp-servers:none intentional -->` after `<!-- bkit:end -->`.
@@ -277,7 +279,7 @@ QUERY="${QUERY:-}"
 [ -n "$QUERY" ] \
   || { echo "[context-fetch:tavily] skipped — QUERY unset; substitute error-signature keywords into this block before running it" >&2; exit 0; }
 [ -n "${BKIT_TAVILY_API_KEY:-}" ] \
-  || { echo "[context-fetch:tavily] skipped — BKIT_TAVILY_API_KEY unset. FALLBACK: run this same query with your host's own web tools (Claude WebSearch + WebFetch; Cursor / OpenCode equivalent) and record url + verbatim quote per claim. No such tool available => external signal is UNCHECKED this attempt, NEVER 'no known upstream issue'." >&2; exit 0; }
+  || { echo "[context-fetch:tavily] skipped — BKIT_TAVILY_API_KEY unset. FALLBACK: run this same query with your host's own web tools (Claude WebSearch + WebFetch; Codex, Antigravity, Cursor or OpenCode equivalent) and record url + verbatim quote per claim. No such tool available => external signal is UNCHECKED this attempt, NEVER 'no known upstream issue'." >&2; exit 0; }
 RESP=$(mktemp)
 # include_answer stays false, because a generated summary has no quotable source and cannot
 # satisfy the url + verbatim-quote rule. include_raw_content:true adds the full page text
@@ -308,6 +310,7 @@ rm -f "$RESP"
 # The setup script runs as root, so uv's default $HOME-relative paths land in /root (mode 0700),
 # which the session user cannot read. Pin the tool venv and its bin dir to world-readable paths.
 command -v serena >/dev/null 2>&1 || {
+  command -v uv >/dev/null 2>&1 || { echo "serena unavailable: uv not installed" >&2; exit 1; }
   UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
     uv tool install serena-agent==1.7.0 && chmod -R a+rX /opt/uv-tools
 }

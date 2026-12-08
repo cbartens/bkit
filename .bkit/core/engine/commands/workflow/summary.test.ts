@@ -3,13 +3,17 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
+import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
 
 /** A `read` that serves these files and nothing else. */
+/** Run 1's start row from before the engine marked it (no `decisionLayout`), so a folder's old decision files read as written. */
+const PRE_MARKER_START = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`;
+/** Reads `files`; a `status.jsonl` the test does not give holds `PRE_MARKER_START`. */
 const reader =
   (files: Record<string, string>) =>
   (rel: string): string | null =>
-    files[rel] ?? null;
+    files[rel] ?? (rel.endsWith("status.jsonl") ? PRE_MARKER_START : null);
 
 describe("refOf", () => {
   it("gives #N for a numeric issue segment", () => {
@@ -501,10 +505,10 @@ describe("buildSummary", () => {
       input({
         ...params,
         rows: [challenge],
-        decisionFiles: ["decision.md"],
+        decisionFiles: ["log/build-decision-1-1.md"],
         read: reader({
           ...files,
-          "decision.md":
+          "log/build-decision-1-1.md":
             "Status: DECIDED\n\n**Q1 — Gap:** a.ts:10\nDecision: Accept — known limitation",
         }),
       }),
@@ -686,6 +690,395 @@ describe("buildSummary", () => {
     });
   });
 
+  describe("a fix round answered by the gate re-run", () => {
+    const LOG = "docs/plans/202611/logs/1065-gate-rerun";
+    const DEC = `${LOG}/build-decision-1-1.md`;
+    const FIX_LOG = `${LOG}/build-plan-gaps-remediate-holistic-1-1-log.md`;
+    let minute = 0;
+    const at = () => `2026-11-19T04:${String(minute++).padStart(2, "0")}:00Z`;
+    const step = (name: string, verdict: string | undefined, extra: object = {}) => ({
+      type: "step-done",
+      workflow: "build",
+      step: name,
+      status: "DONE",
+      at: at(),
+      ...(verdict === undefined ? {} : { verdict }),
+      attempt: 1,
+      ...extra,
+    });
+    /** `sourceChanged` null = a `decisions counts` call without `--source-changed`. */
+    const decision = (from: string, group?: number, sourceChanged: boolean | null = false) => ({
+      file: [
+        "Question: VERIFY_GAPS",
+        `From: ${from}`,
+        ...(group === undefined ? [] : [`Group: ${group}`]),
+        `Pause step: ${from === "holistic" ? 10 : 8}`,
+        "Plan: docs/plans/202611/1065-gate-rerun-plan.md",
+        "",
+      ].join("\n"),
+      rows: [
+        step("build-decision", undefined, { artifacts: [DEC], route: from }),
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: at(),
+          file: DEC,
+          ...(sourceChanged === null ? {} : { sourceChanged }),
+          gate: "FAIL",
+          loop: {
+            title: from === "holistic" ? "Holistic verify" : "Verify",
+            question: "try the red gate again?",
+            options: ["Try again", "Stop"],
+            recommended: "Try again",
+            reason: "the gate failed outside the change",
+            attempt: "1",
+            max: "2",
+          },
+        },
+      ],
+    });
+    const answer = (by: string) => ({
+      type: "decision-answer",
+      workflow: "build",
+      at: at(),
+      file: DEC,
+      q: 1,
+      answer: "Try again — the owner resumed the run, so the gate runs again first (2026-11-19)",
+      by,
+    });
+    const run = (rows: SummaryInput["rows"], decisionFile: string) => {
+      const started = {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-11-19T03:00:00Z",
+        decisionLayout: "rows",
+      };
+      const all = [started, ...rows];
+      return buildSummary(
+        input({
+          rows: all,
+          decisionFiles: [DEC],
+          read: reader({
+            [DEC]: decisionFile,
+            [`${LOG}/status.jsonl`]: all.map((r) => JSON.stringify(r)).join("\n") + "\n",
+            [FIX_LOG]: "BLOCKED: the gate failed on load from other builds\nFixed: 0\n",
+          }),
+        }),
+      );
+    };
+    const resolvedOf = (s: ReturnType<typeof buildSummary>) =>
+      s.markdown.split("## Resolved Findings")[1]?.split("## ")[0] ?? "";
+
+    function retry(from: "verify" | "holistic", by: "owner" | "headless") {
+      const grouped = from === "verify";
+      const group = grouped ? { group: 2 } : {};
+      const gate = grouped ? "build-group-gate" : "build-holistic-gate";
+      const fixer = grouped ? "build-plan-gaps-remediate" : "build-plan-gaps-remediate-holistic";
+      const pause = decision(from, group.group);
+      const file = pause.file + `${grouped ? "Verify" : "Holistic"} attempt: 3\n\n`;
+      const rows = {
+        red: step(gate, "FAIL", { ...group, attempt: 3 }),
+        fixer: step(fixer, "FAIL", { ...group, attempt: 3 }),
+        counts: { ...pause.rows[1]!, at: at() },
+        answer: {
+          ...answer(by),
+          answer:
+            by === "owner"
+              ? "Try again — the owner's choice (owner, 2026-11-19)"
+              : "Try again — recommended; applied without asking (GITHUB_ACTION)",
+          ...(by === "headless" ? { assumed: false, runtime: "GITHUB_ACTION" } : {}),
+        },
+        recorded: step("build-decision", undefined, { artifacts: [DEC], route: "retry" }),
+        green: step(gate, "PASS", { ...group, attempt: 3 }),
+        tests: step("build-run-tests", "PASS", { failures: 0 }),
+      };
+      return { file, rows, gate, label: grouped ? `${fixer} (group 2)` : fixer };
+    }
+
+    it.each([
+      ["owner", []],
+      ["headless", ["build-plan-tests", "build-tests-red"]],
+    ] as const)(
+      "a gate-only Try again by %s clears the no-code fixer's FAIL when its gate passes directly",
+      (by, pendingTakeovers) => {
+        for (const from of ["verify", "holistic"] as const) {
+          minute = 0;
+          const { rows, file, label, gate } = retry(from, by);
+          const { red, fixer, counts, answer, recorded, green, tests } = rows;
+          const takeovers = pendingTakeovers.map((name) =>
+            step(name, "PASS", { group: 4, at: recorded.at }),
+          );
+          const s = run([red, fixer, counts, answer, recorded, ...takeovers, green, tests], file);
+          expect(resolvedOf(s)).toContain(
+            `${label} FAIL, resolved by ${gate} on the gate re-run (\`${DEC}\`)`,
+          );
+          expect(s.verdict).not.toBe("FAIL");
+        }
+      },
+    );
+
+    it("keeps a fix round red when a retry lacks a qualifying pause or a direct passing gate for that attempt", () => {
+      minute = 0;
+      const { rows, file, label } = retry("verify", "owner");
+      type Row = SummaryInput["rows"][number];
+      const stays = (
+        description: string,
+        changed: Partial<Record<keyof typeof rows, Row | null>>,
+        {
+          file: decisionFile = file,
+          beforeDecision = [],
+          beforeGate = [],
+        }: {
+          file?: string;
+          beforeDecision?: Row[];
+          beforeGate?: Row[];
+        } = {},
+      ) => {
+        const { red, fixer, counts, answer, recorded, green, tests } = { ...rows, ...changed };
+        const history = [
+          red,
+          fixer,
+          counts,
+          answer,
+          ...beforeDecision,
+          recorded,
+          ...beforeGate,
+          green,
+          tests,
+        ].filter((r): r is Row => r !== null);
+        expect(run(history, decisionFile).reasons, description).toContain(`${label} FAIL`);
+      };
+      const gap = [
+        "**Q2 — Task 2:** Accept this gap?",
+        "A) Accept — leave it as it is",
+        "B) Fix now — fix it now",
+        "Recommended: A) Accept — the owner can defer this",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      ].join("\n");
+      stays(
+        "mixed when counted",
+        {},
+        {
+          file: file + gap,
+          beforeDecision: [{ ...rows.answer, q: 2, answer: "Accept — the owner's choice" }],
+        },
+      );
+      for (const answer of ["Stop", "Accept"])
+        stays(answer, { answer: { ...rows.answer, answer } });
+      for (const sourceChanged of [true, undefined])
+        stays("no unchanged-source evidence", { counts: { ...rows.counts, sourceChanged } });
+      stays("different route", { recorded: { ...rows.recorded, route: "verify" } });
+      stays("different artifact", {
+        recorded: { ...rows.recorded, artifacts: ["other-decision.md"] },
+      });
+      stays("missing decision", { recorded: null });
+      stays("no red gate", { red: null });
+      stays("other red attempt", { red: { ...rows.red, attempt: 2 } });
+      stays("other red group", { red: { ...rows.red, group: 1 } });
+      stays("other pause group", {}, { file: file.replace("Group: 2", "Group: 1") });
+      stays(
+        "other pause attempt",
+        {},
+        { file: file.replace("Verify attempt: 3", "Verify attempt: 2") },
+      );
+      for (const attempt of [4, undefined])
+        stays("no matching gate attempt", { green: { ...rows.green, attempt } });
+      stays("other green group", { green: { ...rows.green, group: 1 } });
+      stays(
+        "intervening code step",
+        {},
+        { beforeGate: [step("build-plan-tasks", "PASS", { group: 2 })] },
+      );
+      stays(
+        "red re-run followed by a later pass",
+        {},
+        { beforeGate: [{ ...rows.green, verdict: "FAIL" }] },
+      );
+    });
+
+    it("a holistic fix round FAIL is answered by the holistic gate passing on the re-run", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const s = run(
+        [
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-holistic-gate", "FAIL"),
+          step("build-plan-gaps-remediate-holistic", "FAIL", {
+            artifacts: [FIX_LOG],
+            strategy: "STANDARD",
+          }),
+          ...pause.rows,
+          answer("rerun"),
+          step("build-holistic-gate", "PASS"),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate-holistic FAIL, resolved by build-holistic-gate on the gate re-run (\`${DEC}\`)`,
+      );
+      expect(s.verdict).not.toBe("FAIL");
+    });
+
+    it("a group fix round FAIL with no passing holistic verify after it is answered by that group's gate passing on the re-run", () => {
+      minute = 0;
+      const pause = decision("verify", 1);
+      const groupRows = () => [
+        step("build-plan-verify", "PASS", { group: 1, failures: 0 }),
+        step("build-group-gate", "FAIL", { group: 1 }),
+        step("build-plan-gaps-remediate", "FAIL", { group: 1, strategy: "STANDARD" }),
+        ...pause.rows,
+        answer("rerun"),
+        step("build-group-gate", "PASS", { group: 1 }),
+      ];
+      const s = run([...groupRows(), step("build-run-tests", "PASS", { failures: 0 })], pause.file);
+      expect(s.reasons).not.toContain("build-plan-gaps-remediate (group 1) FAIL");
+      expect(resolvedOf(s)).toContain(
+        `build-plan-gaps-remediate (group 1) FAIL, resolved by build-group-gate on the gate re-run (\`${DEC}\`)`,
+      );
+      expect(s.verdict).not.toBe("FAIL");
+
+      minute = 0;
+      const withHolistic = run(
+        [
+          ...groupRows(),
+          step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+          step("build-run-tests", "PASS", { failures: 0 }),
+        ],
+        pause.file,
+      );
+      expect(resolvedOf(withHolistic)).toContain(
+        "build-plan-gaps-remediate (group 1) FAIL, resolved by build-plan-verify-holistic",
+      );
+    });
+
+    it("a fix round FAIL whose pause saw source change, or recorded no source-changed fact, stays FAIL", () => {
+      for (const sourceChanged of [true, null]) {
+        minute = 0;
+        const pause = decision("holistic", undefined, sourceChanged);
+        const s = run(
+          [
+            step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+            step("build-holistic-gate", "FAIL"),
+            step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+            ...pause.rows,
+            answer("rerun"),
+            step("build-holistic-gate", "PASS"),
+          ],
+          pause.file,
+        );
+        expect(s.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
+        expect(s.verdict).toBe("FAIL");
+      }
+    });
+
+    it("a pause for the other loop, a gate whose last run is not a clean PASS, or a re-run before the fix round leaves the FAIL", () => {
+      const fixRound = () => [
+        step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+        step("build-holistic-gate", "FAIL"),
+        step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+      ];
+      const stays = (s: ReturnType<typeof buildSummary>) => {
+        expect(s.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
+        expect(s.verdict).toBe("FAIL");
+      };
+
+      minute = 0;
+      const otherLoop = decision("verify", 1);
+      stays(
+        run(
+          [...fixRound(), ...otherLoop.rows, answer("rerun"), step("build-holistic-gate", "PASS")],
+          otherLoop.file,
+        ),
+      );
+
+      for (const last of [
+        { verdict: "PASS", extra: { failures: 2 } },
+        { verdict: "CONCERNS", extra: {} },
+      ]) {
+        minute = 0;
+        const pause = decision("holistic");
+        stays(
+          run(
+            [
+              ...fixRound(),
+              ...pause.rows,
+              answer("rerun"),
+              step("build-holistic-gate", last.verdict, last.extra),
+            ],
+            pause.file,
+          ),
+        );
+      }
+
+      minute = 0;
+      const early = decision("holistic");
+      stays(
+        run(
+          [
+            step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+            step("build-holistic-gate", "FAIL"),
+            ...early.rows,
+            answer("rerun"),
+            step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+            step("build-holistic-gate", "PASS"),
+          ],
+          early.file,
+        ),
+      );
+    });
+
+    it("a fix round FAIL with no later passing gate, or a pause not closed by the re-run, stays FAIL", () => {
+      minute = 0;
+      const pause = decision("holistic");
+      const head = () => [
+        step("build-plan-verify-holistic", "PASS", { failures: 0 }),
+        step("build-holistic-gate", "FAIL"),
+        step("build-plan-gaps-remediate-holistic", "FAIL", { artifacts: [FIX_LOG] }),
+        ...pause.rows,
+      ];
+      const stillRed = run(
+        [...head(), answer("rerun"), step("build-holistic-gate", "FAIL")],
+        pause.file,
+      );
+      expect(stillRed.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(stillRed.verdict).toBe("FAIL");
+
+      minute = 0;
+      const noRerun = run(
+        [...head(), answer("owner"), step("build-holistic-gate", "PASS")],
+        pause.file,
+      );
+      expect(noRerun.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
+      expect(noRerun.verdict).toBe("FAIL");
+    });
+
+    it("a group fix round FAIL followed by another group's passing gate stays FAIL", () => {
+      minute = 0;
+      const head = () => [
+        step("build-group-gate", "FAIL", { group: 1 }),
+        step("build-plan-gaps-remediate", "FAIL", { group: 1 }),
+      ];
+      const own = decision("verify", 1);
+      const otherGate = run(
+        [...head(), ...own.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 2 })],
+        own.file,
+      );
+      expect(otherGate.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
+      expect(otherGate.verdict).toBe("FAIL");
+
+      minute = 0;
+      const other = decision("verify", 2);
+      const otherPause = run(
+        [...head(), ...other.rows, answer("rerun"), step("build-group-gate", "PASS", { group: 1 })],
+        other.file,
+      );
+      expect(otherPause.reasons).toContain("build-plan-gaps-remediate (group 1) FAIL");
+      expect(otherPause.verdict).toBe("FAIL");
+    });
+  });
+
   describe("a holistic pause", () => {
     const DEC = "log/build-decision-1-1.md";
     const row = (step: string, verdict: string, extra: object = {}) => ({
@@ -727,7 +1120,7 @@ describe("buildSummary", () => {
             decisionRow,
           ],
           decisionFiles: [DEC],
-          read: (p: string) => (p === DEC ? decision : null),
+          read: reader({ [DEC]: decision }),
         }),
       );
 
@@ -934,6 +1327,125 @@ describe("buildSummary", () => {
       );
   });
 
+  const diagnoseCase = (workflow: "build" | "debug") => {
+    const tests = (attempt: number, verdict: string, failures: number, scope?: string) =>
+      scopedRun(`${workflow}-run-tests`, attempt, verdict, failures, scope);
+    const diagnose = {
+      type: "step-done",
+      step: `${workflow}-failure-diagnose`,
+      verdict: "FAIL",
+      attempt: 1,
+    };
+    return { tests, diagnose, scope: "src/a.test.ts" };
+  };
+
+  it("a build-failure-diagnose FAIL resolved by a later passing test run on the same scope is historical", () => {
+    const { tests, diagnose, scope } = diagnoseCase("build");
+    const answered = buildSummary(
+      input({ rows: [tests(1, "FAIL", 1, scope), diagnose, tests(2, "PASS", 0, scope)] }),
+    );
+    expect(answered.reasons).not.toContain("build-failure-diagnose FAIL");
+    expect(answered.reasons).toContain(
+      "build-failure-diagnose FAIL, tests passed since (build-run-tests)",
+    );
+    expect(answered.markdown).not.toContain(
+      "build-failure-diagnose FAIL, resolved by build-run-tests",
+    );
+    expect(answered.verdict).toBe("CONCERNS");
+  });
+
+  it("a debug-failure-diagnose FAIL resolved by a later passing test run on the same scope is historical", () => {
+    const { tests, diagnose, scope } = diagnoseCase("debug");
+    const answered = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [tests(1, "FAIL", 1, scope), diagnose, tests(2, "PASS", 0, scope)],
+      }),
+    );
+    expect(answered.reasons).toContain("debug-failure-diagnose FAIL");
+    expect(answered.reasons).not.toContain(
+      "debug-failure-diagnose FAIL, tests passed since (debug-run-tests)",
+    );
+    expect(answered.markdown).not.toContain(
+      "debug-failure-diagnose FAIL, resolved by debug-run-tests",
+    );
+    expect(answered.verdict).toBe("FAIL");
+  });
+
+  it("a debug-failure-diagnose FAIL answered by a later same-scope pass still holds the debug summary at FAIL", () => {
+    const { tests, diagnose, scope } = diagnoseCase("debug");
+    const summary = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [
+          scopedRun("debug-run-tests", 1, "FAIL", 1, "src/a.test.ts"),
+          diagnose,
+          scopedRun("debug-run-tests", 2, "PASS", 0, "src/a.test.ts"),
+        ],
+      }),
+    );
+    expect(tests(2, "PASS", 0, scope).scope).toBe("src/a.test.ts");
+    expect(summary.verdict).toBe("FAIL");
+    expect(summary.reasons).toContain("debug-failure-diagnose FAIL");
+  });
+
+  it("a diagnose FAIL with no later passing same-scope test run is still a FAIL", () => {
+    for (const workflow of ["build", "debug"] as const) {
+      const { tests, diagnose, scope } = diagnoseCase(workflow);
+      const summary = buildSummary(
+        input({
+          workflow,
+          rows: [tests(1, "FAIL", 1, scope), diagnose, tests(2, "PASS", 0, "other/scope")],
+        }),
+      );
+      expect(summary.verdict).toBe("FAIL");
+      expect(summary.reasons).toContain(`${workflow}-failure-diagnose FAIL`);
+      expect(summary.reasons).not.toContain(
+        `${workflow}-failure-diagnose FAIL, tests passed since (${workflow}-run-tests)`,
+      );
+    }
+  });
+
+  it("a diagnose FAIL followed by a passing run on a different scope still counts", () => {
+    for (const workflow of ["build", "debug"] as const) {
+      const { tests, diagnose, scope } = diagnoseCase(workflow);
+      const summary = buildSummary(
+        input({
+          workflow,
+          rows: [tests(1, "FAIL", 1, scope), diagnose, tests(2, "PASS", 0, "other/scope")],
+        }),
+      );
+      expect(summary.reasons).toContain(`${workflow}-failure-diagnose FAIL`);
+    }
+  });
+
+  it("a diagnose FAIL followed by a passing run with no scope still counts", () => {
+    for (const workflow of ["build", "debug"] as const) {
+      const { tests, diagnose, scope } = diagnoseCase(workflow);
+      const summary = buildSummary(
+        input({
+          workflow,
+          rows: [tests(1, "FAIL", 1, scope), diagnose, tests(2, "PASS", 0)],
+        }),
+      );
+      expect(summary.reasons).toContain(`${workflow}-failure-diagnose FAIL`);
+    }
+  });
+
+  it("a debug-failure-soak FAIL followed by a passing same-scope run still counts", () => {
+    const tests = (attempt: number, verdict: string, failures: number, scope?: string) =>
+      scopedRun("debug-run-tests", attempt, verdict, failures, scope);
+    const soak = { type: "step-done", step: "debug-failure-soak", verdict: "FAIL", attempt: 1 };
+    const scope = "src/a.test.ts";
+    const summary = buildSummary(
+      input({
+        workflow: "debug",
+        rows: [tests(1, "FAIL", 1, scope), soak, tests(2, "PASS", 0, scope)],
+      }),
+    );
+    expect(summary.reasons).toContain("debug-failure-soak FAIL");
+  });
+
   it("a debug fix FAIL after a CI-sourced round is not resolved by a local pass", () => {
     const tests = (attempt: number, verdict: string, failures: number, scope: string) =>
       scopedRun("debug-run-tests", attempt, verdict, failures, scope);
@@ -983,6 +1495,52 @@ describe("buildSummary", () => {
       input({ rows: [gate(42, 3, "small", true), gate(900, 20, "large", false)] }),
     );
     expect(large.markdown).not.toContain("challenge-1 skipped");
+  });
+
+  it("the Challenge section lists out-of-goal deferrals apart from LOW ones", () => {
+    const by = { workflow: "build", step: "build-challenge" };
+    const s = buildSummary(
+      input({
+        deferrals: [
+          {
+            key: "682-summary-verb-challenge-low-src-c-ts-1",
+            reason: "low-severity",
+            severity: "LOW",
+            status: "OPEN",
+            description: "Minor naming slip",
+            by,
+          },
+          {
+            key: "682-summary-verb-challenge-out-of-goal-src-a-ts-10",
+            reason: "out-of-goal",
+            severity: "MEDIUM",
+            status: "OPEN",
+            description: "Odd retry path",
+            by,
+          },
+          {
+            key: "682-summary-verb-challenge-out-of-goal-src-b-ts-4",
+            reason: "out-of-goal",
+            severity: "HIGH",
+            status: "CLOSED",
+            description: "Unnamed attacker path",
+            by,
+          },
+        ],
+      }),
+    );
+    const section = s.markdown.split("## Challenge")[1]!.split("\n## ")[0]!;
+    expect(section).toContain(
+      "- LOW, deferred: 682-summary-verb-challenge-low-src-c-ts-1 — Minor naming slip",
+    );
+    expect(section).toContain(
+      "- Out of goal, MEDIUM, deferred: 682-summary-verb-challenge-out-of-goal-src-a-ts-10 — Odd retry path",
+    );
+    expect(section).toContain(
+      "- Out of goal, HIGH, closed: 682-summary-verb-challenge-out-of-goal-src-b-ts-4 — Unnamed attacker path",
+    );
+    expect(section).not.toContain("LOW, deferred: 682-summary-verb-challenge-out-of-goal");
+    expect(section).not.toContain("LOW, closed: 682-summary-verb-challenge-out-of-goal");
   });
 
   it("debug with Reproduced: NO recommends a repro re-run, not FAIL", () => {
@@ -1403,6 +1961,39 @@ describe("buildSummary", () => {
     );
   });
 
+  it.each([
+    ["VERIFY_GAPS", "verify", 2, false],
+    ["TESTS_LOOP", "tests", 2, false],
+    ["CHALLENGE", "challenge", 1, true],
+  ])(
+    "an uncounted %s pause from %s in a run the engine marked is listed as no decision recorded only when the resume reads it: numbered from Q%s",
+    (question, from, first, listed) => {
+      const rel = "log/build-decision-1-1.md";
+      const pause = [
+        `Question: ${question}`,
+        `From: ${from}`,
+        "",
+        `**Q${first} — Gap:** accept it?`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — minor",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n");
+      const start = { type: "workflow-started", workflow: "build", at: "2026-11-19T00:00:00Z" };
+      const s = buildSummary(
+        input({
+          decisionFiles: [rel],
+          read: reader({
+            [rel]: pause,
+            "log/status.jsonl": `${JSON.stringify({ ...start, decisionLayout: "rows" })}\n`,
+          }),
+        }),
+      );
+      expect(s.markdown.includes(`\`${rel}\`: no decision recorded`)).toBe(listed);
+    },
+  );
+
   it("buildSummary reads a lettered decision in a per-line file as Accept", () => {
     const decision = [
       "Status: ASSUMED",
@@ -1438,6 +2029,27 @@ describe("buildSummary", () => {
     expect(s.markdown).toContain("1 item(s) accepted at the Decision Pause");
     expect(s.markdown).toContain("1 item(s) accepted without the owner");
     expect(s.markdown).toContain("- Accepted: log/build-decision-1-1.md: Decision: Accept");
+  });
+
+  it("includes a design artifact's warning record in the design summary", () => {
+    const record = JSON.stringify({
+      topic: "architecture",
+      gap: "starter-only",
+      recommendedPath: "docs/architecture.md",
+      alternativeEvidence: "The package layout under src/.",
+      action: "Document the module boundaries.",
+    });
+    const artifact = "log/design-v1-draft.md";
+    const summary = buildSummary(
+      input({
+        workflow: "design",
+        rows: [{ type: "step-done", step: "design-generate", artifacts: [artifact] }],
+        read: reader({
+          [artifact]: "## Documentation Warnings\n\n```jsonl\n" + record + "\n```\n",
+        }),
+      }),
+    );
+    expect(summary.markdown).toContain("**architecture** (starter-only) — `docs/architecture.md`");
   });
 
   it("reads pretty-printed and one-line warning records from a jsonl fence", () => {
@@ -1687,14 +2299,12 @@ describe("buildSummary", () => {
       path.resolve(__dirname, "../../../docs/templates/bkit-plan.md"),
       "utf8",
     );
-    const filled = template.replace(/(## Documentation Warnings\n\n)\[[^\n]*\]/, "$1None");
-    expect(filled).not.toBe(template);
     const s = buildSummary(
       input({
         rows: [
           { type: "step-done", step: "plan-write", verdict: "PASS", artifacts: ["log/plan.md"] },
         ],
-        read: reader({ "log/plan.md": filled }),
+        read: reader({ "log/plan.md": template }),
       }),
     );
     expect(s.markdown).not.toContain("**security** (starter-only)");
@@ -1756,7 +2366,7 @@ describe("buildSummary", () => {
       step("build-plan-verify", group, "PASS", { failures: 0, artifacts: [VERIFY] }),
     ];
     const verifyFile = (tasks: string) => `Verdict: PASS\nTasks: ${tasks}\n<!-- verdict:end -->`;
-    /** A decision file in the layout `decisions compose` writes; gap items are Q1.. or Q2.. after a loop item. */
+    /** A decision file in the layout the orchestrator writes; gap items are Q1.. or Q2.. after a loop item. */
     const pauseFile = (opts: {
       from?: string;
       group?: string;
@@ -2076,4 +2686,398 @@ describe("buildSummary", () => {
       expect(resolvedOf(fixed)).toContain("task 42 verified");
     });
   });
+});
+
+describe("buildSummary", () => {
+  const LOG = "docs/plans/202611/logs/412-export-csv";
+  const DEC = `${LOG}/build-decision-1-1.md`;
+  const GRILL = `${LOG}/design-grill-1.md`;
+  const SECTION = "## Decisions Taken Without You";
+  const donePlan = [
+    "<!-- bkit:group 1 start -->",
+    "### GROUP 1: Do",
+    "<!-- bkit:task 1 start -->",
+    "- [x] **TASK 1:** Do.",
+    "  - **DONE WHEN:** d.",
+    "  - **TEST FIRST:**",
+    "    - `a.test.ts` `t1`",
+    "<!-- bkit:task 1 end -->",
+    "<!-- bkit:group 1 end -->",
+  ].join("\n");
+  const input = (over: Partial<SummaryInput>): SummaryInput => ({
+    workflow: "build",
+    fid: "412-export-csv",
+    ref: "#412",
+    rows: [],
+    plans: [{ path: "docs/plans/p-plan.md", text: donePlan }],
+    deferrals: [],
+    deferralsAdded: 0,
+    decisionFiles: [],
+    read: () => null,
+    ...over,
+  });
+  const sectionOf = (markdown: string) =>
+    markdown.split(`${SECTION}\n`)[1]?.split("\n## ")[0]?.trim() ?? "";
+
+  /** What `decisions record --from-grill` writes for one assumed grill answer. */
+  const grillRow = (over: Record<string, unknown> = {}) => ({
+    type: "decision-answer",
+    workflow: "design",
+    at: "2026-11-30T01:00:00Z",
+    point: "design.grill",
+    question: "Q2 Storage",
+    chose: "keep one JSONL file per export",
+    reason: "recommended answer; nobody was asked",
+    why: "headless",
+    runtime: "GITHUB_ACTION",
+    artifact: GRILL,
+    assumed: true,
+    ...over,
+  });
+  /** What `decisions apply --by=headless --point=...` writes for one settled item. */
+  const buildRow = (q: number, over: Record<string, unknown> = {}) => ({
+    type: "decision-answer",
+    workflow: "build",
+    at: "2026-11-30T02:00:00Z",
+    file: DEC,
+    q,
+    answer: "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
+    by: "headless",
+    assumed: true,
+    runtime: "GITHUB_ACTION",
+    point: "build.challenge",
+    why: "headless",
+    question: "Task 3 [src/a.ts:10]",
+    chose: "A) Accept",
+    reason: "the caller already caps it",
+    ...over,
+  });
+  const debugRow = () => ({
+    type: "decision-answer",
+    workflow: "debug",
+    at: "2026-11-30T03:00:00Z",
+    point: "debug.fix",
+    question: "Loop Question",
+    chose: "another fix attempt",
+    reason: "progress is stuck",
+    why: "ask:false",
+    runtime: "LOCAL",
+    artifact: `${LOG}/debug-loop-1.md`,
+  });
+
+  it("puts Decisions Taken Without You right after the Verdict block in every workflow", () => {
+    for (const workflow of ["plan", "design", "build", "debug", "ship"] as const) {
+      const md = buildSummary(input({ workflow })).markdown;
+      const headings = [...md.matchAll(/^## .*/gm)].map((m) => m[0]);
+      expect(headings.slice(0, 3), workflow).toEqual(["## Verdict", SECTION, "## Steps"]);
+    }
+  });
+
+  it("reads None when the run took no choice without the owner", () => {
+    for (const workflow of ["plan", "design", "build", "debug", "ship"] as const) {
+      const md = buildSummary(input({ workflow })).markdown;
+      expect(sectionOf(md), workflow).toBe("None");
+    }
+  });
+
+  it("renders a build row with its point, choice, reason, why, runtime and file", () => {
+    const md = buildSummary(input({ rows: [buildRow(1)] })).markdown;
+    const section = sectionOf(md);
+    expect(section).toContain("build.challenge");
+    expect(section).toContain("Task 3 [src/a.ts:10]");
+    expect(section).toContain("taken as A) Accept");
+    expect(section).toContain("the caller already caps it");
+    expect(section).toContain("(headless, GITHUB_ACTION)");
+    expect(section).toContain(`(\`${DEC}\`)`);
+  });
+
+  it("marks a build row that needs confirmation", () => {
+    const section = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
+    expect(section).toContain("Needs your confirmation: ship asks.");
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    expect(sectionOf(buildSummary(input({ rows: [fix] })).markdown)).not.toContain(
+      "Needs your confirmation",
+    );
+  });
+
+  it("renders a grill row as the design assumes", () => {
+    const md = buildSummary(input({ workflow: "design", rows: [grillRow()] })).markdown;
+    expect(sectionOf(md)).toBe(
+      `- design.grill Q2 Storage: the design assumes keep one JSONL file per export (headless, GITHUB_ACTION). Needs your confirmation at the plan's Acceptance Scenario box. (\`${GRILL}\`)`,
+    );
+    expect(md).not.toContain(" — recommended answer; nobody was asked");
+  });
+
+  it("lists automatic Fix now and Try again rows and keeps the verdict PASS", () => {
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    const again = buildRow(1, {
+      point: "build.verify",
+      answer: "Try again — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      question: "Verify",
+      chose: "B) Try again",
+      reason: "the gate failed outside the change",
+    });
+    const s = buildSummary(input({ rows: [fix, again] }));
+    expect(sectionOf(s.markdown)).toContain("taken as B) Fix now");
+    expect(sectionOf(s.markdown)).toContain("taken as B) Try again");
+    expect(s.verdict).toBe("PASS");
+  });
+
+  it("lists a headless Fix now once after its fix task is recorded", () => {
+    const fix = buildRow(2, {
+      answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",
+      assumed: false,
+      chose: "B) Fix now",
+      reason: "a secret reaches the log",
+    });
+    // `decisions apply --fix-task` alone appends the recorded row again: a fresh `at`, plus the task.
+    const withTask = { ...fix, at: "2026-11-30T02:05:00Z", fixTask: 7 };
+    const md = buildSummary(input({ rows: [fix, withTask] })).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.startsWith("- build.challenge"));
+    expect(lines).toHaveLength(1);
+    const other = buildRow(3, {
+      chose: "B) Fix now",
+      assumed: false,
+      question: "Task 9 [src/z.ts:1]",
+    });
+    const two = buildSummary(input({ rows: [fix, withTask, other] })).markdown;
+    expect(
+      sectionOf(two)
+        .split("\n")
+        .filter((l) => l.startsWith("- build.challenge")),
+    ).toHaveLength(2);
+  });
+
+  it("makes a design CONCERNS for assumed grill answers", () => {
+    const s = buildSummary(input({ workflow: "design", rows: [grillRow()] }));
+    expect(s.verdict).toBe("CONCERNS");
+    expect(s.reasons.join("\n")).toContain("grill answer(s) assumed without the owner");
+    expect(s.nextStep).toContain("/bkit-plan");
+  });
+
+  const legacyFile = [
+    "Status: ASSUMED",
+    "**Q1 — Gap:** accept it?",
+    "Options: A) Accept / B) Fix now",
+    "Recommended: A) Accept — minor",
+    "Decision: A) Accept — fine by me",
+    "",
+    "**Q2 — Other gap:** accept it?",
+    "Options: A) Accept / B) Fix now",
+    "Recommended: A) Accept — minor",
+    "Decision: A) Accept (assumed) — minor (ask:false, LOCAL, 2026-10-28)",
+    "",
+  ].join("\n");
+  const decisionStep = { type: "step-done", step: "build-decision", attempt: 1, artifacts: [DEC] };
+
+  it("lists build's assumed accepts once, not under Risks and Action Items", () => {
+    const row = buildRow(2, { question: "Other gap", reason: "minor" });
+    const md = buildSummary(
+      input({
+        rows: [decisionStep, row],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    ).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.includes("Other gap"));
+    expect(lines).toHaveLength(1);
+    expect(md).not.toContain("Assumed, not confirmed:");
+    expect(md.split("## Risks and Action Items")[1]).not.toContain("Other gap");
+  });
+
+  it("lists legacy assumed accepts when no row covers them", () => {
+    const md = buildSummary(
+      input({
+        rows: [decisionStep],
+        decisionFiles: [DEC],
+        read: reader({ [DEC]: legacyFile }),
+      }),
+    ).markdown;
+    const section = sectionOf(md);
+    expect(section).not.toBe("None");
+    expect(section).toContain("Other gap");
+    expect(section).toContain(DEC);
+    expect(section).not.toContain("Gap: ");
+  });
+
+  it("lists a union-merged duplicate row once", () => {
+    const md = buildSummary(input({ rows: [buildRow(1), buildRow(1)] })).markdown;
+    const lines = sectionOf(md)
+      .split("\n")
+      .filter((l) => l.startsWith("- build.challenge"));
+    expect(lines).toHaveLength(1);
+  });
+
+  {
+    const shipInput = (over: Partial<SummaryInput>) => input({ workflow: "ship", ...over });
+    const items = [
+      "Question: CHALLENGE",
+      "From: challenge",
+      "",
+      "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the caller already caps it",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+      "**Q2 — Task 4 [src/b.ts:2]:** MEDIUM: the log line names a user. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the log line is internal",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+      "**Q3 — Task 5 [src/c.ts:7]:** MEDIUM: the cache never expires. Accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the cache is small",
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+    ].join("\n");
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-11-30T01:59:00Z",
+      file: DEC,
+    };
+    const shipAnswer = (q: number, at: string, extra: Record<string, unknown>) => ({
+      type: "decision-answer",
+      workflow: "ship",
+      at,
+      file: DEC,
+      q,
+      by: "owner",
+      ...extra,
+    });
+    const status = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    const buildRows = [
+      buildRow(1),
+      buildRow(2, { question: "Task 4 [src/b.ts:2]", reason: "the log line is internal" }),
+      buildRow(3, { question: "Task 5 [src/c.ts:7]", reason: "the cache is small" }),
+    ];
+    const atShip = [
+      shipAnswer(1, "2026-11-30T05:00:00Z", {
+        answer: "Accept — confirmed by the owner at ship (owner, 2026-11-30)",
+      }),
+      shipAnswer(2, "2026-11-30T05:01:00Z", {
+        answer: "Accept (assumed) — the log line is internal",
+        assumed: true,
+        rejected: true,
+      }),
+      shipAnswer(2, "2026-11-30T05:02:00Z", {
+        by: "ship",
+        answer: "Accept (assumed) — the log line is internal",
+        assumed: true,
+        rejected: true,
+        deferred: "needs-decision",
+      }),
+      shipAnswer(3, "2026-11-30T05:03:00Z", {
+        by: "ship",
+        answer: "Accept (assumed) — the cache is small",
+        assumed: true,
+        deferred: "needs-decision",
+      }),
+    ];
+    const files = (rows: object[]) =>
+      reader({ [DEC]: items, [`${LOG}/status.jsonl`]: status(rows) });
+
+    it("ship lists the feature's earlier design, build and debug rows", () => {
+      const s = buildSummary(
+        shipInput({
+          rows: [],
+          featureRows: [grillRow(), buildRow(1), debugRow()],
+        }),
+      );
+      const section = sectionOf(s.markdown);
+      expect(section).toContain("design.grill");
+      expect(section).toContain("build.challenge");
+      expect(section).toContain("debug.fix");
+      expect(section).not.toBe("None");
+    });
+
+    it("ship gives each rolled-up assumed accept its state at ship", () => {
+      const all = [counts, ...buildRows, ...atShip];
+      const read = files(all);
+      const folded = decisionItems(read, DEC);
+      expect(folded.map((i) => [i.n, i.assumed, i.rejected, i.deferred])).toEqual([
+        [1, false, false, false],
+        [2, true, true, true],
+        [3, true, false, true],
+      ]);
+      const section = sectionOf(
+        buildSummary(shipInput({ featureRows: buildRows, decisionFiles: [DEC], read })).markdown,
+      );
+      const line = (title: string) =>
+        section
+          .split("\n")
+          .filter((l) => l.includes(title))
+          .join("\n");
+      expect(line("Task 3 [src/a.ts:10]")).toContain("Confirmed by you at ship.");
+      expect(line("Task 4 [src/b.ts:2]")).toContain("Rejected by you at ship");
+      expect(line("Task 4 [src/b.ts:2]")).toContain("needs-decision deferral");
+      expect(line("Task 5 [src/c.ts:7]")).toContain("Not confirmed");
+      expect(line("Task 5 [src/c.ts:7]")).toContain("written as a needs-decision deferral.");
+    });
+
+    it("ship lists unconfirmed items in the section with no separate heading", () => {
+      const legacy = [
+        "Status: ASSUMED",
+        "**Q1 — Other gap:** accept it?",
+        "Options: A) Accept / B) Fix now",
+        "Recommended: A) Accept — minor",
+        "Decision: A) Accept (assumed) — minor (ask:false, LOCAL, 2026-10-28)",
+        "",
+      ].join("\n");
+      const s = buildSummary(shipInput({ decisionFiles: [DEC], read: reader({ [DEC]: legacy }) }));
+      expect(s.markdown).not.toContain("## Ship Completed with Assumed Items");
+      expect(sectionOf(s.markdown)).toContain("Other gap");
+      expect(sectionOf(s.markdown)).toContain(DEC);
+      expect(s.verdict).toBe("CONCERNS");
+    });
+
+    it("lists a rolled-up grill row and keeps a PASS ship at PASS", () => {
+      const s = buildSummary(shipInput({ featureRows: [grillRow()] }));
+      expect(sectionOf(s.markdown)).toContain("the design assumes");
+      expect(s.verdict).toBe("PASS");
+    });
+
+    it("ship reports state unknown, not confirmed, for an assumed accept no answer row settles", () => {
+      // The decision file has its counts row but no answer row after it, so the fold leaves Q1 undecided.
+      const read = files([counts]);
+      expect(decisionItems(read, DEC).find((i) => i.n === 1)?.decision).toBeNull();
+      const section = sectionOf(
+        buildSummary(shipInput({ featureRows: [buildRow(1)], decisionFiles: [DEC], read }))
+          .markdown,
+      );
+      const line = section
+        .split("\n")
+        .filter((l) => l.includes("Task 3 [src/a.ts:10]"))
+        .join("\n");
+      expect(line).not.toContain("Confirmed by you at ship.");
+      expect(line).toContain("state unknown (");
+    });
+
+    it("ship renders state unknown for a rolled-up build row whose decision file is gone", () => {
+      const gone = `${LOG}/build-decision-9-9.md`;
+      const s = buildSummary(
+        shipInput({ featureRows: [buildRow(1, { file: gone })], read: () => null }),
+      );
+      const section = sectionOf(s.markdown);
+      expect(section).toContain(`state unknown (${gone} not found)`);
+    });
+  }
 });

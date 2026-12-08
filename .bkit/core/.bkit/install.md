@@ -34,7 +34,8 @@ Install the latest `@cbartens/bkit` in this repo and finish setup.
 3. Read `.bkit/advisories.md` end-to-end. For every `[advisory]`/`[blocker]`: apply its **Action** unless truly N/A. If you skip, state advisory id and why. Then § Setup tips: follow each tip's **Agent steps** unless the person declines it.
 4. Read `.bkit/templates.md`, then compare each template in `.bkit/templates/` (CI workflows, git hooks, lint and Vale configs, Cursor config, dependency updaters, etc.) with this repo. bkit never applies templates, so adoption is your job: adopt unless adoption would break existing functionality. For any template not adopted, state which and why.
 5. Reconcile every permanent skill through `.agents/skills.md` § Install / Update, including the project's own rows. Verify each skill file and installer-generated lock entry, and review its activation boundaries.
-6. Re-run `bkit check` (or `pnpm bkit check`). Fix remaining drift/advisories you can. End with: resolved version, advisories applied, advisories skipped (with reasons), templates adopted/skipped (with reasons), skills reconciled or incomplete (with errors).
+6. Re-run `bkit check` (or `pnpm bkit check`). Fix any remaining drift or advisories you can.
+7. Print the summary only in the current chat or terminal. Include the resolved version, which advisories you applied or skipped (with reasons for skips), which templates you adopted or skipped (with reasons), and which skills you reconciled or could not reconcile (with errors). Keep the summary out of `docs/` and its index, `.agents/docs.md`.
 ````
 
 ### Upgrade — already installed
@@ -49,9 +50,10 @@ Upgrade `@cbartens/bkit` to the latest version in this repo and finish the resyn
    ```
    Do **not** only `pnpm add @cbartens/bkit@latest` — that refreshes the package without resyncing managed files.
 2. Read `.bkit/advisories.md` end-to-end. For every `[advisory]`/`[blocker]`: apply its **Action** unless truly N/A. If you skip, state advisory id and why. Then § Setup tips: follow each tip's **Agent steps** unless the person declines it.
-3. Read the template changes `bkit upgrade` printed (or `git diff .bkit/templates`), then `.bkit/templates.md`. bkit never applies templates, so adoption is your job: adopt each change unless it would break existing functionality. For any change not adopted, state which and why.
+3. Read the template changes `bkit upgrade` printed (or `git diff .bkit/templates`), then `.bkit/templates.md`. bkit never applies templates, so adoption is your job: adopt each change unless it would break existing functionality. Adopt a changed `tracker/bkit-tracker-guide.md` by refreshing the local `How to organise work in the tracker` issue from it, keeping the issue's identity, its key and URL and its deliberate local edits. Adopt renamed `.github/ISSUE_TEMPLATE/` starters by migrating the adopted forms. For any change not adopted, state which and why.
 4. Reconcile every permanent skill through `.agents/skills.md` § Install / Update, including the project's own rows. Verify each skill file and installer-generated lock entry, and review its activation boundaries.
-5. Re-run `bkit check` (or `pnpm bkit check`). Fix remaining drift/advisories you can. End with: resolved version, advisories applied, advisories skipped (with reasons), templates adopted/skipped (with reasons), skills reconciled or incomplete (with errors).
+5. Re-run `bkit check` (or `pnpm bkit check`). Fix any remaining drift or advisories you can.
+6. Print the summary only in the current chat or terminal. Include the resolved version, which advisories you applied or skipped (with reasons for skips), which templates you adopted or skipped (with reasons), and which skills you reconciled or could not reconcile (with errors). Keep the summary out of `docs/` and its index, `.agents/docs.md`.
 ````
 
 ## Install
@@ -200,14 +202,21 @@ Every `--auto` variant works with GitHub, Linear or Jira as the tracker; only `t
 
 ## JSON ownership model — deep-containment
 
-`.claude/settings.json` and `.cursor/hooks.json` are managed through **deep-containment**: bkit declares a scope (the full template JSON tree) that must be present as a subset of the consumer's document. Consumer-added keys outside the template tree survive every `bkit install` byte-identically, with no special key or wrapper required.
+`.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json` and `.agents/plugins/bkit/{plugin,hooks}.json` are managed through **deep-containment**: bkit declares a scope (the full template JSON tree) that must be present as a subset of the consumer's document. Consumer-added keys outside the template tree survive every `bkit install` byte-identically, with no special key or wrapper required.
 
 ```json
 // .claude/settings.json
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "bash .claude/hooks/bkit-preflight.sh" }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/bkit-preflight.sh"
+          }
+        ]
+      }
     ],
     "Stop": [{ "hooks": [{ "type": "command", "command": "postflight.sh" }] }]
   },
@@ -221,7 +230,7 @@ In this example, `hooks.SessionStart` is bkit-declared scope (from the template)
 
 - Consumer keys outside the template tree survive every `bkit install` byte-identically.
 - `bkit install` uses `deepContains(template, consumer)`, which checks that every template leaf is present. On drift, it deep-merges with the template winning, and consumer-only siblings are preserved.
-- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. A second install is a no-op.
+- Lists merge too. A list of plain values (such as `permissions.allow`) keeps the template's entries in template order, then appends consumer-only entries. Before the merge, bkit removes each exact entry on its retired list (`RETIRED_SETTINGS_ENTRIES`, registered in `docs/migrations.md`), and the install or upgrade output names each entry it removed, then says once per file how to keep a removed grant: in your personal `.claude/settings.local.json`, or, for an MCP connector grant (`mcp__claude_ai_<server>__…`), for the whole team, by listing its server in the `mcp-servers` block of `.agents/context.md`. bkit then derives `mcp__claude_ai_<server>__*` for Claude, which pre-approves every tool on that server, reads and writes (§ MCP servers in `.bkit/providers.md`). A removed grant that the server wildcard derived from that block covers is named as covered by it instead. `bkit check` reports a retired entry still held as a `retired-settings-entry` advisory. When the file already holds the whole template, bkit removes those entries without a merge, so key and entry order stay as they are. An entry that only starts like a retired entry is kept, and only `bkit upgrade` warns about it, once per run. A retired value that the `mcp-servers` block derives is kept and not reported. Only `permissions.allow` entries may be listed; any other path throws. A list of objects (hook groups) replaces a consumer group that holds a hook `command` the template group also holds, and keeps every other consumer group after the template's groups. Before `deepContains` and during merge, bkit also strips any `bkit-*` hook entry whose template moved it to another event (such as `bkit-rules.cjs` moving from `PreToolUse` to `SessionStart` in `.agents/plugins/bkit/hooks.json`), dropping emptied groups while keeping consumer hooks. A second install is a no-op.
 - `bkit check` surfaces the `tier2-json-drift` advisory when `deepContains` fails, and exits 1 (CI drift gate). It writes nothing. The consumer reviews and re-runs `bkit install` to reconverge.
 - `.cursor/hooks.json` uses Cursor v1 keyed-object schema: `{"version": 1, "hooks": {"sessionStart": [...], "sessionStop": [...]}}`.
 
@@ -255,7 +264,7 @@ After the writes, bkit re-runs the credential and environment checks, because so
 | `bkit-managed-duplicate` | A managed markdown file holds an older unmarked copy of its block outside `bkit:start`/`bkit:end`: the block's `# ` title plus 10+ of its long lines verbatim, fenced code ignored. Install never updates that copy. Names each file and title line; delete the copy. |
 | `gh-mcp-token-unset-shell` / `gh-mcp-token-empty-shell` | `BKIT_GH_TOKEN` (GitHub MCP auth) unset / empty in shell while a `github` MCP server is configured — the whole tracker/PR/board MCP surface fails to connect. Suppressed in CI. |
 | `tracker-setup-none` / `-github` / `-linear` / `-jira` / `-unknown` | Optional post-install decision — which issue tracker is wired (`bkit.tracker.default`). `none` nudges `bkit install --tracker=…`. `-unknown` is a blocker: the value names no tracker bkit knows (for example `GitHub`), and the session-start tracker guard fails on it. See [§ Optional post-install decisions](#optional-post-install-decisions). |
-| `github-project-board-sync-unconfigured` | GitHub tracker active but Projects v2 board sync is half-configured (`bkit.tracker.github.project` empty, absent or not a board URL, and/or `.mcp.json` lacks the `projects` toolset) — sync silently no-ops. Silence with `bkit.tracker.github.project: false`. |
+| `github-project-board-sync-unconfigured` | GitHub tracker active but Projects v2 board sync is half-configured (`bkit.tracker.github.project` empty, absent or not a board URL, and/or `.mcp.json` lacks the `projects` toolset when Claude is installed) — sync silently no-ops. Silence with `bkit.tracker.github.project: false`. |
 | `github-project-token-scope` | A board is configured but `BKIT_GH_TOKEN` cannot reach it: a classic token lacks the `project` scope, or a fine-grained token's board query returns nothing. Board moves fall back to the MCP. Checked live via `gh`; skipped on cloud / CI. |
 | `dep-updater-absent` | No Renovate or Dependabot config. Copy one example and own it. `bkit.dependencies.updater: "none"` silences this. See [§ Optional post-install decisions](#optional-post-install-decisions). |
 | `dep-updater-both` | Both updater configs are present. Keep one. |
@@ -380,7 +389,10 @@ bkit has no advisory for it, and `bkit tips` suggests it. Setup: `.bkit/template
 **How to decide:**
 
 1. Run `bkit install --claude --cursor` (or whichever modules you want). If you have not decided yet, the post-install banner lists `tracker-setup-none`, `dep-updater-absent` and `cloud-router-none`.
-2. Pick a tracker: `bkit install --tracker=github` (or `linear` / `jira`). It needs no host flag, and it re-renders every installed host. The choice is persisted to `bkit.tracker.default`, and future installs preserve it (switching is free).
+2. Pick a tracker: `bkit install --tracker=github` (or `linear` / `jira`). It needs no host flag, and it re-renders every installed host. The choice is persisted to `bkit.tracker.default`, and future installs preserve it (switching is free). When a tracker is connected, `bkit install` and `bkit upgrade` also print the optional adoption sentence from `.bkit/trackers.md` § Set up the tracker without making remote tracker calls:
+   - Adopting the `How to organise work in the tracker` guide is optional and waits for explicit approval of a read-only proposal. With `none` or when adoption is declined, no remote setup runs.
+   - Ordinary reruns ("follow our tracker guide") use the local guide issue as written.
+   - A changed guide template (`.bkit/templates/tracker/bkit-tracker-guide.md`) or issue-form starter (`bkit-feature.yml`, `bkit-task.yml`, `bkit-bug.yml`) is adopted like any other template change (§ Upgrade — already installed, step 3). `bkit install` and `bkit upgrade` never write the local guide issue and never overwrite or rename local copies in `.github/ISSUE_TEMPLATE/`.
 3. Copy one updater example (table above). Land the Renovate config on the default branch before installing the App. The next `bkit install` / `bkit upgrade` sets `bkit.dependencies.updater` to it.
 4. Enable cloud agents: `bkit install --auto=claude|opencode|codex|cursor` (codex also needs `--codex`). The choice is persisted to `bkit.cloud.agent`, and install prints the secrets + permissions + dashboard checklist (`bkit-auto-setup`). The shipped `bkit-cloud.yml` carries a claude job (`BKIT_ANTHROPIC_API_KEY` repo secret or federation repo variables, see `.bkit/cloud.md` § Claude — workload identity federation), an OpenCode job (the provider's `BKIT_` key) and a codex job (`BKIT_OPENAI_API_KEY`); only the recorded agent's job starts.
 5. **To opt out and silence the nudge**, set the field to `"none"` in `package.json` (`bkit.tracker.default` / `bkit.dependencies.updater` / `bkit.cloud.agent`). The advisory then stays quiet. The `""` that install seeds means undecided, and keeps the nudge.
@@ -459,7 +471,8 @@ Use `bkit doctor` to:
 - Surface the `bkit-version-pin-stale` advisory (installed version ahead of `.bkit/version`).
 - Preview all the advisories `bkit install` would show after install, without triggering writes.
 - Verify the environment is ready before `bkit install` on a new machine.
-- Detect macOS GUI-isolation (`bkit cursor` / `bkit opencode`): see `.bkit/providers.md` § macOS GUI-isolation.
+- Check Antigravity host diagnostics (`agy` binary on `PATH` and `.agents/plugins/bkit/hooks.json` presence) when Antigravity is installed.
+- Detect macOS GUI-isolation (`bkit cursor` / `bkit opencode` / `bkit antigravity`): see `.bkit/providers.md` § macOS GUI-isolation.
 
 `bkit doctor` always exits 0. When it finds advisories, it prints them in the same checklist banner format as `bkit install`. When it finds none, it prints `[bkit-doctor] No advisories found.`
 
@@ -498,7 +511,7 @@ bkit uninstall --nuke --yes
 | --- | --- |
 | `fully-managed` | Always deleted (bkit owns 100% of the file). |
 | `markered-text` | bkit block stripped; consumer content above / below preserved. File deleted if only whitespace remains — or, for a bkit-seeded markdown file (`AGENTS.md`/`CLAUDE.md`), if only its `# Title` heading husk remains. |
-| `byte-equal-text` | Deleted only if current hash matches the hash `.bkit/version` recorded when bkit last wrote it (`canonicalHashes`). Consumer modifications → preserved. `canonicalHashes` is internal state `bkit check` does not verify: a hand-edited or corrupted entry makes uninstall keep that file as consumer-modified (`--force` deletes it anyway) and upgrade's whole-file diff report a conflict instead of updating it. Rendered `.bkit/*.md` skip that diff: upgrade always re-renders them, and `bkit check` flags a hand edit. |
+| `byte-equal-text` | Deleted only if current hash matches the hash `.bkit/version` recorded when bkit last wrote it (`canonicalHashes`). Consumer modifications → preserved. Entries for rendered `.bkit/*.md` docs, `.bkit/allowlist.json` and host mirrors equal the file after every install and upgrade, even when the file did not change in that run, and `bkit check` exits 1 and names the file when one differs. Upgrade always re-renders these, so they skip the whole-file diff. An entry may differ from the file for `package.json`, `.mcp.json` and `.cursor/mcp.json`, and for block-merged files, because the owner's content shares the file, and for a whole-file payload file the owner edited: upgrade keeps its hash, so a template change shows as a conflict. A wrong entry makes uninstall keep that file as consumer-modified (`--force` deletes it anyway). Not recorded: `.agents/*` (a recorded entry is dropped), template copies and ledgers. |
 | `json` | bkit's keys stripped; consumer keys preserved. `.mcp.json` / `.cursor/mcp.json`: only bkit's tracker entry is removed, and only while it still equals the template. `.opencode/opencode.json`: every `mcp` tracker entry (`github`, `linear`, `jira`) and every `provider` block of a supported provider is removed while it still equals what install renders — all the earlier installs left, not just the active one; an edited entry is kept whole. File deleted when nothing is left. |
 
 ### Idempotency
@@ -507,13 +520,15 @@ Running `bkit uninstall` twice is safe, because later runs skip absent files and
 
 ### What a full uninstall preserves
 
-A bare uninstall removes bkit-managed files and strips bkit-managed blocks, but it is not a guaranteed zero-footprint wipe. In `docs/`, bkit's block (managed marker included) is stripped from every installed `docs/*.md`, a file holding nothing else is deleted, and the owned `docs/templates/bkit-*.md` are deleted. It deliberately leaves:
+A bare uninstall removes bkit-managed files and strips bkit-managed blocks, but it is not a guaranteed zero-footprint wipe. In `docs/`, the owned `docs/templates/bkit-*.md` are deleted, and the project docs stay with their index rows (§ Project document ownership). The area map `docs/areas.md` is deleted while it is still byte-equal to the starter install copied from `.bkit/templates/docs/areas.md`, and the `docs/areas.md` row bkit registered in `.agents/docs.md` goes with it, as it does when you already deleted the map. `.agents/docs.md` is deleted once nothing but bkit's empty `## Project Documents` table is left in it. It deliberately leaves:
 
-- everything outside `bkit:start` / `bkit:end` in `docs/*.md`, `.agents/context.md`, `.agents/skills.md` and the other managed-block files;
+- everything outside `bkit:start` / `bkit:end` in `.agents/context.md`, `.agents/skills.md` and the other managed-block files, except that `docs/areas.md` row in `.agents/docs.md`;
+- a `docs/areas.md` that differs from the starter, such as an edited map or one migrated from a legacy `docs/components.md`, with its `.agents/docs.md` row, even with `--force` or `--nuke`, because it holds your text;
+- every other `Project Documents` row in `.agents/docs.md`, a reworded `docs/areas.md` row included;
 - your own files in `docs/` and `docs/templates/`;
 - every file you copied from `.bkit/templates/`;
 - any owned whole-file the consumer modified (hash mismatch → preserved);
-- generated artefacts that are not manifest-tracked (`.bkit/advisories.md`, `.bkit/friction.jsonl`, the newest-release cache `.git/bkit-latest-version.json`).
+- generated artefacts that are not manifest-tracked (`.bkit/advisories.md`, `.bkit/friction.jsonl`, the `bkit stats` report `.bkit/stats.md`, the newest-release cache `.git/bkit-latest-version.json`).
 
 Use `--nuke` to force-remove every manifest-listed bkit file regardless of consumer modifications. The generated artefacts are still yours to delete by hand.
 

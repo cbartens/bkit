@@ -40,7 +40,7 @@
 > - Hold topology and boundaries only. Library lists and operational rules go in the domain docs.
 > - Cite the repository evidence for each fact: a path, a configuration file or a CI job.
 >
-> **Not here:** The chosen libraries go in `docs/technology.md`. Each environment's branch, URL and release trigger go in `docs/deployments.md` § Environments. Purpose-based responsibilities go in `docs/components.md`.
+> **Not here:** The chosen libraries go in `docs/technology.md`. Each environment's branch, URL and release trigger go in `docs/deployments.md` § Environments. Purpose-based responsibilities go in `docs/areas.md`.
 >
 > **Update when:** A package, runtime or kind of file is added or removed, a boundary shifts, or an environment is added or removed.
 

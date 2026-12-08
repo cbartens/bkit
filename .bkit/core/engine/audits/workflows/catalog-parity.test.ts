@@ -11,7 +11,23 @@ import * as path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { getBkitDocsRoot, getPromptsRoot, getWorkflowsRoot } from "../../shared/package-roots";
 import { applyCodexSkill } from "../../install/modules/codex";
-import { applyAntigravitySkill, applyOpencodeCommand, applyT1, applyT2 } from "../../render/hosts";
+import {
+  applyAntigravityPrompt,
+  applyAntigravitySkill,
+  applyCodexAgent,
+  applyEffortRemap,
+  applyOpencodeAgent,
+  applyOpencodeCommand,
+  applyT1,
+  applyT2,
+  applyT3,
+} from "../../render/hosts";
+import {
+  buildAntigravityModelLookup,
+  buildOpencodeModelLookup,
+  parseEffortMap,
+  parseModelLookup,
+} from "../../render/models";
 import { substituteWorkflow } from "../../render/trackers";
 
 const PROMPTS_INDEX = path.join(getBkitDocsRoot(), "prompts.md");
@@ -102,6 +118,21 @@ const isPhase = (workflow: ReportingWorkflow) => workflow.name !== "bkit-auto";
 const isLinear = (workflow: ReportingWorkflow) => workflow.tracker === "linear";
 const isJira = (workflow: ReportingWorkflow) => workflow.tracker === "jira";
 
+const REVIEW_COMPLETIONS: Record<string, { step: string; agents: string[] }> = {
+  "bkit-plan": {
+    step: "plan-review",
+    agents: ["bkit-plan-review-1", "bkit-plan-review-2", "bkit-plan-scope-check"],
+  },
+  "bkit-design": {
+    step: "design-review",
+    agents: ["bkit-design-review-1", "bkit-design-review-2"],
+  },
+  "bkit-build": {
+    step: "build-challenge",
+    agents: ["bkit-build-challenge-1", "bkit-build-challenge-2"],
+  },
+};
+
 function reportingCommands(body: string): string[] {
   return [...body.matchAll(/```bash\n([\s\S]*?)```/g)].flatMap((match) =>
     (match[1] ?? "")
@@ -123,6 +154,43 @@ function commentGates(body: string): string[] {
 describe("rendered workflow comment contracts", () => {
   beforeAll(() => {
     renderedReportingWorkflows();
+  });
+
+  it("preserves interrupted reviewer recovery across host and tracker renders", () => {
+    const rendered = renderedReportingWorkflows().filter(({ name }) => name in REVIEW_COMPLETIONS);
+    expect(rendered).toHaveLength(3 * 4 * 5);
+    for (const { body, label, name } of rendered) {
+      const recovery = body
+        .split(/\n## /)[0]!
+        .split(/\n- \*\*/)
+        .filter((block) => /interrupt|turn[ -](?:cap|limit)/i.test(block))
+        .join(" ")
+        .replace(/[*`\n]/g, " ")
+        .replace(/\s+/g, " ");
+      expect(recovery, label).toMatch(/(?:current|this).{0,80}(?:dispatch|invocation)/i);
+      expect(recovery, label).toMatch(/(?:one|once|1).{0,100}(?:continuation|resume|re.?ask)/i);
+      expect(recovery, label).toMatch(
+        /(?:shar|same).{0,100}(?:allowance|budget|continuation|re.?ask)|(?:allowance|budget).{0,100}(?:shar|same)/i,
+      );
+      expect(recovery, label).toMatch(/(?:same|existing|prior).{0,80}(?:report|output|artifact)/i);
+      expect(recovery, label).toMatch(/(?:preserv|retain|keep).{0,100}findings/i);
+      expect(recovery, label).toMatch(
+        /(?:second|again|repeat|exhaust|already used).{0,160}Failure Path/i,
+      );
+
+      const { step, agents: expectedAgents } = REVIEW_COMPLETIONS[name]!;
+      const finish = body
+        .split("\n")
+        .filter((line) => line.includes("steps finish"))
+        .find((line) => line.includes(`--step=${step}`));
+      expect(finish, label).toBeDefined();
+      const agents = [...finish!.matchAll(/--agent=([\w-]+)/g)].map((match) => match[1]);
+      const artifacts = [...finish!.matchAll(/--artifact=([^\s]+)/g)].map((match) => match[1]);
+      expect(agents, label).toEqual(expectedAgents);
+      expect(artifacts, label).toHaveLength(expectedAgents.length);
+      for (const [index, agent] of expectedAgents.entries())
+        expect(artifacts[index], label).toContain(`${agent.replace("bkit-", "")}.md`);
+    }
   });
 
   it("reuses the complete immutable rendered workflow matrix", () => {
@@ -232,5 +300,108 @@ describe("rendered workflow comment contracts", () => {
       expect(clause, label).not.toMatch(/Omit `--session-dir`/);
       expect(clause, label).toMatch(/keep `--session-dir` on the call/);
     }
+  });
+});
+
+describe("#1079 — guide adoption conditions across host and tracker renders", () => {
+  interface RenderedAuditPrompt {
+    readonly host: "claude" | "cursor" | "codex" | "antigravity" | "opencode";
+    readonly tracker: "github" | "linear" | "jira" | "none";
+    readonly label: string;
+    readonly body: string;
+    readonly orphans: readonly string[];
+  }
+
+  function renderAuditPromptMatrix(): RenderedAuditPrompt[] {
+    const source = fs.readFileSync(path.join(getPromptsRoot(), "bkit-audit-generate.md"), "utf8");
+    const effortMap = parseEffortMap(PROMPTS_INDEX);
+    const cursorLookup = parseModelLookup(PROMPTS_INDEX);
+    const codexLookup = buildOpencodeModelLookup(PROMPTS_INDEX, "openai");
+    const antigravityLookup = buildAntigravityModelLookup(PROMPTS_INDEX);
+    const opencodeLookup = buildOpencodeModelLookup(PROMPTS_INDEX, "openrouter");
+
+    return (["github", "linear", "jira", "none"] as const).flatMap((tracker) => {
+      const resolved = substituteWorkflow(source, tracker);
+      const variants: Array<{
+        host: RenderedAuditPrompt["host"];
+        body: string;
+      }> = [
+        { host: "claude", body: applyEffortRemap(resolved.output, effortMap, "claude") },
+        { host: "cursor", body: applyT3(resolved.output, cursorLookup, effortMap) },
+        { host: "codex", body: applyCodexAgent(resolved.output, codexLookup, effortMap) },
+        {
+          host: "antigravity",
+          body: applyAntigravityPrompt(resolved.output, antigravityLookup, effortMap),
+        },
+        {
+          host: "opencode",
+          body: applyOpencodeAgent(resolved.output, opencodeLookup, effortMap, "openrouter"),
+        },
+      ];
+      return variants.map((v) => ({
+        host: v.host,
+        tracker,
+        label: `bkit-audit-generate/${tracker}/${v.host}`,
+        body: v.body,
+        orphans: resolved.orphans,
+      }));
+    });
+  }
+
+  function collectAuditParityProblems(renders: readonly RenderedAuditPrompt[]): string[] {
+    const problems: string[] = [];
+    for (const r of renders) {
+      if (r.orphans.length > 0) problems.push(`${r.label}: orphans ${r.orphans.join(",")}`);
+      if (r.tracker === "none") {
+        if (!r.body.includes("_No tracker connected, skip step._")) {
+          problems.push(`${r.label}: missing no-tracker skip stub`);
+        }
+        if (/mcp__(?:github|linear|jira)__/.test(r.body)) {
+          problems.push(`${r.label}: leaked wired MCP call in tracker=none render`);
+        }
+        if (!r.body.includes("Audit reports:")) {
+          problems.push(`${r.label}: missing Audit reports reference`);
+        }
+        continue;
+      }
+      if (!r.body.includes("How to organise work in the tracker")) {
+        problems.push(`${r.label}: dropped How to organise work in the tracker condition`);
+      }
+      if (!/(?:Project Rules|bkit:end)/.test(r.body)) {
+        problems.push(`${r.label}: dropped project-owned rules pointer boundary`);
+      }
+      if (!/(?:Feature[\s\S]{0,160}Area|Area[\s\S]{0,160}Feature)/.test(r.body)) {
+        problems.push(`${r.label}: missing adopted Feature/Area delivery parent ownership`);
+      }
+      if (!r.body.includes("Audit reports:")) {
+        problems.push(`${r.label}: missing durable Audit reports link`);
+      }
+      if (!/sub-issues/i.test(r.body)) {
+        problems.push(`${r.label}: dropped non-adopted sub-issues fallback`);
+      }
+      if (r.body.includes("standing audit parent issue that runs {TPL}")) {
+        problems.push(`${r.label}: kept restrictive unadopted-only GitHub search query`);
+      }
+      if (/bkit\.tracker\.(?:guide|adopted|adoptGuide)/.test(r.body)) {
+        problems.push(`${r.label}: broadened adoption condition to a tracker config flag`);
+      }
+    }
+    return problems;
+  }
+
+  it("all host and tracker renders preserve guide adoption conditions", () => {
+    const renders = renderAuditPromptMatrix();
+    expect(renders).toHaveLength(4 * 5);
+    expect(collectAuditParityProblems(renders)).toEqual([]);
+
+    const rulesDoc = fs.readFileSync(path.resolve(".bkit/core/.agents/rules.md"), "utf8");
+    const managedEnd = rulesDoc.lastIndexOf("<!-- bkit:end -->");
+    const managedRules = rulesDoc.slice(0, managedEnd);
+    expect(managedRules).toContain("How to organise work in the tracker");
+    expect(managedRules).toMatch(/Project Rules[\s\S]{0,260}How to organise work in the tracker/i);
+    expect(managedRules).toMatch(/`area`[\s\S]{0,160}`audit`[\s\S]{0,160}`manage`/);
+
+    const workflows = renderedReportingWorkflows();
+    expect(workflows).toHaveLength(6 * 4 * 5);
   });
 });

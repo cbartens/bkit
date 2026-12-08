@@ -13,8 +13,16 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  adoptedProjectDocPath,
+  type ProjectDocTopic,
+  projectDocRow,
+  syncProjectDocs,
+  topicOfPath,
+} from "../../install/project-docs";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
@@ -68,20 +76,37 @@ const FILES = [...new Set([...manifestMarkdown(), ...PAYLOAD_DOCS])]
   .filter((f) => fs.existsSync(path.join(REPO_ROOT, f)))
   .sort();
 
+/** Unfenced lines (0-based index), respecting CommonMark nested fence character and length. */
+function unfencedLines(raw: string): { index: number; line: string }[] {
+  const out: { index: number; line: string }[] = [];
+  let openChar = "";
+  let openTicks = 0;
+  raw.split("\n").forEach((line, index) => {
+    if (openTicks === 0) {
+      const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (m && (m[1][0] !== "`" || !m[2].includes("`"))) {
+        openChar = m[1][0];
+        openTicks = m[1].length;
+        return;
+      }
+      out.push({ index, line });
+      return;
+    }
+    const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+    if (m && m[1][0] === openChar && m[1].length >= openTicks) {
+      openChar = "";
+      openTicks = 0;
+    }
+  });
+  return out;
+}
+
 /** Offending lines, with the fenced-code blocks stripped out first. */
 function offenders(rel: string, re: RegExp): string[] {
   const raw = fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
-  const out: string[] = [];
-  let inFence = false;
-  raw.split("\n").forEach((line, i) => {
-    if (/^\s*(`{3,})/.test(line)) {
-      inFence = !inFence;
-      return;
-    }
-    if (inFence) return;
-    if (re.test(line)) out.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
-  });
-  return out;
+  return unfencedLines(raw)
+    .filter(({ line }) => re.test(line))
+    .map(({ index, line }) => `${rel}:${index + 1}: ${line.trim().slice(0, 120)}`);
 }
 
 describe("shipped docs carry no internal identifiers", () => {
@@ -89,6 +114,23 @@ describe("shipped docs carry no internal identifiers", () => {
     expect(FILES.length).toBeGreaterThan(8);
     expect(FILES).toContain(".bkit/core/.bkit/workflows.md");
     expect(FILES).toContain(".bkit/core/.bkit/cloud.md");
+  });
+
+  it("strips nested shorter fences and resumes scanning after the matching outer fence", () => {
+    const md = [
+      "before #12",
+      "````markdown",
+      "```mermaid",
+      "style delivery fill:#f0f3f7,stroke:#8491a3",
+      "```",
+      "inside outer #34",
+      "````",
+      "after #56",
+    ].join("\n");
+    expect(unfencedLines(md)).toEqual([
+      { index: 0, line: "before #12" },
+      { index: 7, line: "after #56" },
+    ]);
   });
 
   for (const rel of FILES) {
@@ -208,11 +250,9 @@ const TOPICS = [
   "noise",
   "setup",
 ] as const;
-const TOPIC_PATH = new RegExp(`docs/(?:${TOPICS.join("|")}|components)\\.md`);
+const TOPIC_PATH = new RegExp(`docs/(?:${TOPICS.join("|")}|areas)\\.md`);
 const OUTCOMES = ["added", "retained", "corrected", "not-applicable"] as const;
 const COVERAGE_HEADING = "## Documentation Consultation Coverage";
-const WARNING_HEADING = "## Documentation Warnings";
-const WARNING_FIELDS = ["topic", "gap", "recommendedPath", "alternativeEvidence", "action"];
 
 const readRepo = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
 
@@ -308,9 +348,8 @@ const REQUIRED_NAMED: Record<string, string[]> = {
     "docs/observability.md",
     "docs/deployments.md",
   ],
-  ".bkit/core/workflows/bkit-design.md": ["docs/architecture.md"],
-  ".bkit/core/workflows/bkit-debug.md": ["docs/testing.md", "docs/noise.md"],
-  ".bkit/core/prompts/bkit-audit-generate.md": ["docs/architecture.md"],
+  ".bkit/core/prompts/bkit-debug-failure-diagnose.md": ["docs/noise.md"],
+  ".bkit/core/prompts/bkit-design-review-2.md": ["docs/observability.md", "docs/deployments.md"],
 };
 
 function missingNamedRefs(): string[] {
@@ -318,6 +357,26 @@ function missingNamedRefs(): string[] {
     const text = readRepo(rel);
     return refs.filter((r) => !text.includes(r)).map((r) => `${rel}: no reference to ${r}`);
   });
+}
+
+/** Index phase columns, in the order `projectDocRow` writes them. */
+const PHASES = ["Design", "Plan", "Build", "Debug", "Ship"] as const;
+
+/** Default marks for newly registered project documents. */
+const INDEX_ALWAYS_READ: Record<(typeof PHASES)[number], ProjectDocTopic[]> = {
+  Design: ["architecture", "technology", "security"],
+  Plan: ["architecture", "technology", "security", "testing"],
+  Build: ["architecture", "security", "testing"],
+  Debug: ["testing"],
+  Ship: [],
+};
+
+function indexMarkProblems(): string[] {
+  return PHASES.flatMap((phase, i) =>
+    INDEX_ALWAYS_READ[phase]
+      .filter((topic) => projectDocRow(topic).split("|")[i + 2].trim() !== "●")
+      .map((topic) => `docs/${topic}.md is not always-read in ${phase}`),
+  );
 }
 
 describe("documentation responsibility inventory", () => {
@@ -336,19 +395,120 @@ describe("documentation responsibility inventory", () => {
     expect(coverageProblems(".bkit/core/.bkit/prompts.md", PROMPT_SOURCES)).toEqual([]);
     expect(missingNamedRefs()).toEqual([]);
   });
+
+  it("newly registered project documents have the expected phase marks", () => {
+    expect(projectDocRow("noise").split("|")[5].trim()).toBe("●");
+    expect(indexMarkProblems()).toEqual([]);
+  });
+
+  const requiredTopics = tableRowsUnder(readRepo(".bkit/core/.bkit/prompts.md"), COVERAGE_HEADING)
+    .filter(
+      ([source, , outcome]) =>
+        /\/prompts\/bkit-(?:design|debug)-/.test(source) && outcome !== "not-applicable",
+    )
+    .map(([source, topics]) => [source.replaceAll("`", ""), pathsIn(topics)] as const);
+  it.each(requiredTopics)(
+    "%s includes its task topics in the reading instruction",
+    (file, topics) => {
+      expect(topics.length).toBeGreaterThan(0);
+      const instruction = docStep(file).split("\n")[0]!;
+      expect(pathsIn(instruction)).toEqual(expect.arrayContaining(topics));
+      expect(instruction).toMatch(/\.md` when (?:they are )?present\./);
+    },
+  );
+
+  it("design checks a missing topic, a differently marked document and an indexed equivalent", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-doc-topics-"));
+    try {
+      const index = path.join(root, ".agents/docs.md");
+      fs.mkdirSync(path.dirname(index));
+      fs.mkdirSync(path.join(root, "docs"));
+      const text =
+        readRepo(".bkit/core/.agents/docs.md").trimEnd() +
+        "\n" +
+        [
+          "| `docs/technology.md` | — | — | — | — | — | Runtime choices. |",
+          "| `docs/threats.md` | — | — | — | — | — | Equivalent to docs/security.md. |",
+        ].join("\n") +
+        "\n";
+      expect(text).toContain(
+        "Assess every topic the step names, regardless of its row or phase mark. Read the recommended document or its indexed equivalent when present.",
+      );
+      fs.writeFileSync(index, text);
+      fs.writeFileSync(
+        path.join(root, "docs/technology.md"),
+        "# Runtime\n\nThe server uses Node.\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "docs/threats.md"),
+        "# Trust boundaries\n\nRequests cross the API gateway.\n",
+      );
+      expect(syncProjectDocs(root, { dryRun: false }).registered).toEqual([]);
+      expect(fs.readFileSync(index, "utf8")).toBe(text);
+
+      const instruction = docStep(".bkit/core/prompts/bkit-design-generate.md").split("\n")[0]!;
+      const resolved = pathsIn(instruction).map((rel) => {
+        const topic = topicOfPath(rel);
+        expect(topic, rel).not.toBeNull();
+        return [rel, adoptedProjectDocPath(root, topic!)];
+      });
+      expect(resolved).toEqual([
+        ["docs/architecture.md", null],
+        ["docs/technology.md", "docs/technology.md"],
+        ["docs/security.md", "docs/threats.md"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["bkit-design-generate", ["data-schema", "design", "observability", "deployments"]],
+    ["bkit-debug-failure-diagnose", ["observability", "architecture"]],
+  ] as const)("%s also checks the topics relevant to its surface", (prompt, topics) => {
+    const condition = docStep(`.bkit/core/prompts/${prompt}.md`)
+      .split("\n")
+      .find((line) => line.startsWith("   - When "));
+    expect(condition).toBeDefined();
+    expect(pathsIn(condition!)).toEqual(topics.map((topic) => `docs/${topic}.md`));
+  });
+
+  it("the standalone audit's reading step assesses all four core topics without a phase", () => {
+    const [core, surface] = docStep(".bkit/core/prompts/bkit-audit-generate.md").split("\n");
+    expect(core).toContain("**Always assess:**");
+    expect(pathsIn(core!)).toEqual([
+      "docs/architecture.md",
+      "docs/technology.md",
+      "docs/security.md",
+      "docs/testing.md",
+    ]);
+    expect(surface).toMatch(/applicable/i);
+    expect(pathsIn(surface!)).toEqual([
+      "docs/data-schema.md",
+      "docs/design.md",
+      "docs/observability.md",
+      "docs/deployments.md",
+      "docs/noise.md",
+      "docs/setup.md",
+    ]);
+  });
 });
 
-/** Prompts and templates that produce a report with documentation gaps. */
-const WARNING_PRODUCERS = [
-  ".bkit/core/prompts/bkit-plan-generate.md",
-  ".bkit/core/prompts/bkit-build-plan-convert.md",
-  ".bkit/core/prompts/bkit-plan-update.md",
-  ".bkit/core/prompts/bkit-audit-generate.md",
-  ".bkit/core/prompts/bkit-utility-update-documentation.md",
-  ".bkit/core/prompts/bkit-ship-update-docs.md",
-  ".bkit/core/docs/templates/bkit-audit-documentation.md",
-  ".bkit/core/docs/templates/bkit-audit-adoption.md",
-];
+function docStep(file: string): string {
+  const steps = readRepo(file)
+    .split(/^(?=\d+\. )/m)
+    .filter((step) => /^\d+\. Read `\.agents\/docs\.md`/.test(step));
+  expect(steps, file).toHaveLength(1);
+  return steps[0]!;
+}
+
+function pathsIn(text: string): string[] {
+  return [...text.matchAll(/`(docs\/[^\s`]+\.md)`/g)].map((m) => m[1]!);
+}
+
+/** The index rule for a recommended project document that is missing, empty or still the starter. */
+const MISSING_DOC_RULE =
+  "- **If** a recommended project document is missing, empty or still the starter (it opens with `> Starter document.`) → work from what the repository shows. Outside `/bkit-*` workflows, also tell the user which document it is.";
 
 /** Workflows that carry the producers' warnings through their summary or return. */
 const WARNING_CARRIERS = [
@@ -370,18 +530,11 @@ const MAINTENANCE = [
 
 function contractProblems(): string[] {
   const problems: string[] = [];
-  for (const rel of WARNING_PRODUCERS) {
-    const text = readRepo(rel);
-    if (!text.includes(WARNING_HEADING)) problems.push(`${rel}: no "${WARNING_HEADING}" section`);
-    if (!text.includes("```jsonl")) problems.push(`${rel}: no jsonl warning record`);
-    for (const f of WARNING_FIELDS)
-      if (!text.includes(f)) problems.push(`${rel}: warning record lacks field ${f}`);
-    if (!/continue/i.test(text) || !/warn/i.test(text))
-      problems.push(`${rel}: no warn-and-continue behaviour`);
-  }
+  if (!readRepo(".bkit/core/.agents/docs.md").includes(`> ${MISSING_DOC_RULE}`))
+    problems.push(".agents/docs.md: no rule for a missing or starter-only project document");
   const plan = readRepo(".bkit/core/docs/templates/bkit-plan.md");
-  for (const heading of ["## Documentation Consultation", WARNING_HEADING])
-    if (!plan.includes(heading)) problems.push(`bkit-plan.md template: no "${heading}"`);
+  if (!plan.includes("## Documentation Consultation"))
+    problems.push('bkit-plan.md template: no "## Documentation Consultation"');
   for (const rel of WARNING_CARRIERS)
     if (!readRepo(rel).includes("Documentation Warnings"))
       problems.push(`${rel}: does not carry Documentation Warnings`);
@@ -427,7 +580,7 @@ describe("documentation warning contracts", () => {
 // Section citations of the project-document starters
 // ---------------------------------------------------------------------------
 
-const STARTER_TOPICS = [...TOPICS, "components", "capabilities"];
+const STARTER_TOPICS = [...TOPICS, "areas", "capabilities"];
 const CITATION_SKIP_DIRS = new Set(["__fixtures__", "dist", "node_modules"]);
 
 /** Every shipped file under `.bkit/core/` and `.bkit/templates/`, relative to the repo root. */
@@ -444,17 +597,13 @@ function shippedFiles(dir: string): string[] {
 
 /** The `##`, `###` and `####` headings of a starter, outside fenced blocks. */
 function starterHeadings(topic: string): string[] {
-  let inFence = false;
   const out: string[] = [];
-  for (const line of readRepo(`.bkit/templates/docs/${topic}.md`).split("\n")) {
-    if (/^\s*(`{3,})/.test(line)) inFence = !inFence;
-    else if (!inFence) {
-      const m = /^#{2,4}\s+(.+?)\s*$/.exec(line);
-      if (m) {
-        out.push(normaliseCitation(m[1]));
-        const bare = normaliseCitation(m[1].replace(/\s*[([].*$/, ""));
-        if (bare) out.push(bare);
-      }
+  for (const { line } of unfencedLines(readRepo(`.bkit/templates/docs/${topic}.md`))) {
+    const m = /^#{2,4}\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      out.push(normaliseCitation(m[1]));
+      const bare = normaliseCitation(m[1].replace(/\s*[([].*$/, ""));
+      if (bare) out.push(bare);
     }
   }
   return out;
@@ -506,5 +655,21 @@ describe("starter section citations", () => {
     expect(shippedFiles(".bkit/templates").length).toBeGreaterThan(20);
     expect(starterHeadings("testing").length).toBeGreaterThan(3);
     expect(unresolvedCitations()).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The shipped authoring doc names no bkit-repo-only command
+// ---------------------------------------------------------------------------
+
+/** Commands and files that exist only in the bkit repo, never in a consumer repo. */
+const BKIT_ONLY_COMMANDS =
+  /instructions\.ts|instructions:sync|instructions:show|instructions\.test\.ts/;
+
+describe("shipped authoring doc", () => {
+  it("the shipped authoring.md names no command that exists only in the bkit repo", () => {
+    const rel = ".bkit/core/.bkit/authoring.md";
+    expect(fs.existsSync(path.join(REPO_ROOT, rel))).toBe(true);
+    expect(allLines(rel, BKIT_ONLY_COMMANDS)).toEqual([]);
   });
 });

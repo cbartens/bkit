@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 import {
   activeSpans,
   activityIndex,
@@ -56,6 +57,7 @@ import {
   runUsageIndex,
   runWindows,
   scan,
+  SCHEMA,
   scanRuns,
   shellPlanReads,
   slugFromRemote,
@@ -891,6 +893,90 @@ await test("codex: $bkit-build, parentSha, failed command, duplicate token event
   assert.equal(row.session.prompts, 1, "the injected <skill> message is not a prompt");
   assert.equal(row.session.hostVersion, "0.146.0");
   assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("codex: a zstd-compressed rollout is read like a plain one", async () => {
+  const dir = path.join(home, ".codex", "sessions", "2026", "10", "19");
+  const plain = path.join(dir, `rollout-2026-10-19T01-00-00-${CODEX_ID}.jsonl`);
+  fs.writeFileSync(`${plain}.zst`, zstdCompressSync(fs.readFileSync(plain)));
+  fs.rmSync(plain);
+  age(path.join(home, ".codex"));
+  const rowsOf = () => readLedger(statsFile).filter((r) => r.key === `codex:${CODEX_ID}`).length;
+  const before = rowsOf();
+  const res = await scanHosts(["codex"]);
+  assert.equal(res.byPlatform.codex.found, 1);
+  assert.equal(rowsOf(), before + 1, "the compressed copy is a new file size, so a new row");
+  const row = rowOf(`codex:${CODEX_ID}`);
+  assert.deepEqual(row.bkit.workflows, ["build"]);
+  assert.equal(row.usage.byModel["gpt-5.5-codex"].tokens.read, 22500);
+  assert.equal(row.agents.byAgent.explorer.n, 1, "the plain subagent rollout still folds in");
+  assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("rescan re-reads a counted chat and appends a row only when the result changed", async () => {
+  const file = path.join(tmp, "rescan.jsonl");
+  const key = `codex:${CODEX_ID}`;
+  const stale = readLedger(statsFile).filter((r) => r.key === key).at(-1);
+  fs.writeFileSync(file, line({ ...stale, bkit: { ...stale.bkit, via: [], workflows: [] } }));
+  const run = (rescan) =>
+    scan({ hosts: hostsFor(home, ["codex"]), statsFile: file, settleHours: 24, rescan });
+  const rowsOf = () => readLedger(file).filter((r) => r.key === key);
+  assert.equal((await run(false)).byPlatform.codex.appended, 0, "same size: skipped");
+  assert.equal((await run(true)).byPlatform.codex.appended, 1);
+  assert.deepEqual(rowsOf().at(-1).bkit.workflows, ["build"]);
+  const again = await run(true);
+  assert.equal(again.byPlatform.codex.appended, 0, "nothing changed: no new row");
+  assert.equal(again.byPlatform.codex.unchanged, 1);
+  assert.equal(rowsOf().length, 2);
+});
+
+await test("codex: a guardian reviewer subagent is named codex-guardian and its tokens count", async () => {
+  const dir = path.join(home, ".codex", "sessions", "2026", "10", "19");
+  fs.writeFileSync(
+    path.join(dir, "rollout-2026-10-19T01-05-00-guardian-1.jsonl"),
+    [
+      line({
+        timestamp: at(4),
+        type: "session_meta",
+        payload: {
+          id: "guardian-1",
+          cwd: repoDir,
+          parent_thread_id: CODEX_ID,
+          source: { subagent: { other: "guardian" } },
+        },
+      }),
+      line({ timestamp: at(4), type: "turn_context", payload: { cwd: repoDir, model: "gpt-5.5-codex-mini" } }),
+      line({
+        timestamp: at(5),
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { total_tokens: 300 },
+            last_token_usage: { input_tokens: 300, cached_input_tokens: 0, output_tokens: 10, total_tokens: 310 },
+          },
+        },
+      }),
+    ].join(""),
+  );
+  age(path.join(home, ".codex"));
+  await scanHosts(["codex"]);
+  const row = rowOf(`codex:${CODEX_ID}`);
+  assert.equal(row.agents.byAgent["codex-guardian"].n, 1);
+  assert.equal(row.agents.byAgent["?"], undefined);
+  assert.deepEqual(validateTotals(row), { ok: true });
+});
+
+await test("chatClass leaves host reviewer agents out of the bkit-or-other agent count", () => {
+  const row = (byAgent) => ({
+    schema: SCHEMA,
+    kind: "chat",
+    bkit: { via: ["command", "subagent"], workflows: ["build"] },
+    agents: { byAgent },
+  });
+  const n = (k) => ({ n: k });
+  assert.equal(chatClass(row({ "codex-guardian": n(40), "bkit-build-plan-tasks": n(3) })), "workflow");
+  assert.equal(chatClass(row({ worker: n(5), "bkit-build-plan-tasks": n(3) })), "workbench");
 });
 
 await test(
@@ -2864,6 +2950,107 @@ await test("outcome readers keep a direct chat's outcome rows apart from workflo
   assert.deepEqual(c.outcomeOnly, [], "a direct chat's row is no run-log mismatch");
 });
 
+// Workflow starts: every host's invocation shape, anywhere in the prompt ------------------------
+
+const startsOf = (...prompts) => {
+  const t = new Tally();
+  for (const p of prompts) t.userText(p, ms(1));
+  return t.workflows.map(({ workflow, issue }) => [workflow, issue]);
+};
+const block = (wf, args) =>
+  `<command-message>bkit-${wf}</command-message>\n<command-name>/bkit-${wf}</command-name>` +
+  (args === undefined ? "" : `\n<command-args>${args}</command-args>`);
+const link = (wf) => `[$bkit-${wf}](/Users/me/app/.agents/skills/bkit-${wf}/SKILL.md)`;
+
+await test("workflow starts: a Claude slash command names its issue as #N, N, URL or branch", () => {
+  assert.deepEqual(startsOf(block("build", "#748")), [["build", 748]]);
+  assert.deepEqual(startsOf(block("plan", "714")), [["plan", 714]]);
+  assert.deepEqual(
+    startsOf(block("build", "from https://github.com/acme/widget/issues/1036#issuecomment-9")),
+    [["build", 1036]],
+  );
+  assert.deepEqual(startsOf(block("debug", "feat/1043-brand-every-consumer")), [["debug", 1043]]);
+  assert.deepEqual(startsOf(block("debug", "#826 https://github.com/acme/widget/actions/runs/5")), [
+    ["debug", 826],
+  ]);
+});
+
+await test("workflow starts: a start that names a PR, a CI run or nothing is a run with no issue", () => {
+  assert.deepEqual(startsOf(block("debug", "https://github.com/acme/widget/actions/runs/5")), [
+    ["debug", null],
+  ]);
+  assert.deepEqual(startsOf(block("auto")), [["auto", null]]);
+  assert.deepEqual(startsOf("/bkit-debug https://github.com/acme/widget/pull/12"), [["debug", null]]);
+});
+
+await test("workflow starts: a Codex skill link anywhere in the prompt, one entry per link", () => {
+  assert.deepEqual(startsOf(`${link("build")} #1301\n`), [["build", 1301]]);
+  assert.deepEqual(
+    startsOf(`continue ${link("build")} workflow for #826 and ignore time outs`),
+    [["build", 826]],
+  );
+  assert.deepEqual(startsOf(`${link("plan")}\` #787\``), [["plan", 787]]);
+  assert.deepEqual(startsOf(`${link("design")} #787 ${link("design")} #826\n${link("build")} #724`), [
+    ["design", 787],
+    ["design", 826],
+    ["build", 724],
+  ]);
+  assert.deepEqual(startsOf(`something to fix here in codex? --- ${link("debug")} #666 run [https://x/actions/runs/1]`), [
+    ["debug", 666],
+  ]);
+});
+
+await test("workflow starts: a typed command anywhere in the prompt, with $ or /", () => {
+  assert.deepEqual(startsOf("$bkit-plan 650"), [["plan", 650]]);
+  assert.deepEqual(startsOf("/bkit-plan #825"), [["plan", 825]]);
+  assert.deepEqual(startsOf("ok, now /bkit-debug #826 — fix the awake wrapper"), [["debug", 826]]);
+  assert.deepEqual(startsOf("first line\n/bkit-ship feat/9-x"), [["ship", 9]]);
+});
+
+await test("workflow starts: prose that names a workflow is not a start", () => {
+  assert.deepEqual(
+    startsOf(
+      "the /bkit-ship workflow closes the issue",
+      "brief: `/bkit-build #9 publish=false` (everything else stays)",
+      "see .cursor/commands/bkit-ship.md and `bkit-design`",
+      "then rerun bkit-build #826.",
+      "the bkit-build-plan-tasks agent and /bkit-build-plan-tasks #4",
+    ),
+    [],
+  );
+});
+
+await test("workflow starts: a Skill tool call names a workflow, with or without a plugin prefix", () => {
+  const t = new Tally();
+  t.skillCall("bkit-build", "#1043 publish=false", ms(1));
+  t.skillCall("bkit:bkit-debug", "feat/7-x", ms(2));
+  t.skillCall("bkit-plan", "bkit repo #12", ms(3));
+  t.skillCall("bkit-ship", undefined, ms(4));
+  t.skillCall("brainstorming", "#5", ms(5));
+  t.skillCall("bkit-build-plan-tasks", "#5", ms(6));
+  assert.deepEqual(
+    t.workflows.map(({ workflow, issue, at }) => [workflow, issue, at]),
+    [
+      ["build", 1043, ms(1)],
+      ["debug", 7, ms(2)],
+      ["plan", 12, ms(3)],
+      ["ship", null, ms(4)],
+    ],
+  );
+});
+
+await test("a chat that started a workflow with no issue still counts as running it", () => {
+  const repo = { slug: "acme/widget", root: null };
+  const main = tallied([1, 2]);
+  main.workflows = [{ workflow: "debug", issue: null, at: ms(1) }];
+  const row = chatRow("claude-code", "s9", main, [], repo, [], { files: 1, bytes: 1 });
+  assert.deepEqual(row.bkit.via, ["command"]);
+  assert.deepEqual(row.bkit.workflows, ["debug"]);
+  assert.equal(row.issue.id, null);
+  assert.deepEqual(row.issue.all, []);
+  assert.equal(chatClass(row), "workflow");
+});
+
 // Per-run tokens, context at turn 10, plan reads, owner waits -----------------------------------
 
 /** Tally counts of `n` model calls at minutes `mins`, each sending `read` context. */
@@ -3079,10 +3266,228 @@ await test("report shows per-run tokens and owner waits", () => {
   assert.match(md, /\| design \| done \| 21 \| 3\.0 \(1\.0 \/ 2\.0\) \| 1 \+ open \| 13 \| 60 \|/);
 });
 
+await test("chatRow and runRows stamp privacy-safe one-sentence summaries", () => {
+  const mainCounts = counts({
+    cwd: "/secret/path/acme/widget",
+    turns: 3,
+    workflows: [{ workflow: "build", issue: 650 }],
+    mentions: [650],
+    models: {
+      "claude-opus-4-6": {
+        turns: 3,
+        input: 100,
+        cacheWrite: 0,
+        cacheRead: 0,
+        output: 50,
+        outputEst: 0,
+        read: 100,
+      },
+    },
+  });
+  const chatSettled = chatRow(
+    "claude-code",
+    "s-priv",
+    mainCounts,
+    [],
+    { slug: "acme/widget", root: repoDir },
+    [],
+    { files: 1, bytes: 20, settled: true },
+  );
+  const chatOpen = chatRow(
+    "claude-code",
+    "s-priv-open",
+    mainCounts,
+    [],
+    { slug: "acme/widget", root: repoDir },
+    [],
+    { files: 1, bytes: 20, settled: false },
+  );
+  for (const c of [chatSettled, chatOpen]) {
+    assert.equal(typeof c.summary, "string");
+    assert.match(c.summary, /^\S[^\r\n]*$/);
+    assert.match(c.summary, /claude-code/i);
+    assert.match(c.summary, /3/);
+    assert.match(c.summary, /build/i);
+    for (const leak of [
+      "acme",
+      "widget",
+      "secret",
+      "650",
+      "feat/",
+      "/secret",
+      "prompt text",
+      repoDir,
+    ]) {
+      assert.ok(!c.summary.includes(leak), `chat summary leaked ${leak}: ${c.summary}`);
+    }
+  }
+  assert.notEqual(chatSettled.summary, chatOpen.summary);
+
+  const runs = runRows(logDir, { slug: "acme/widget", root: repoDir }, []);
+  assert.ok(runs.length >= 3);
+  for (const r of runs) {
+    assert.equal(typeof r.summary, "string");
+    assert.match(r.summary, /^\S[^\r\n]*$/);
+    assert.match(r.summary, new RegExp(r.by.workflow, "i"));
+    assert.ok(r.summary.includes(String(r.run.n)));
+    assert.ok(r.summary.includes(r.ending));
+    assert.ok(r.summary.includes(r.run.fid));
+    const withoutFp = r.summary.replaceAll(r.run.fid, "");
+    for (const leak of ["acme", "widget", "secret", "650", logDir, repoDir]) {
+      assert.ok(!withoutFp.includes(leak), `run summary leaked ${leak}: ${r.summary}`);
+    }
+  }
+
+  const scanned = readLedger(statsFile).filter((r) => r.kind === "chat" || r.kind === "run");
+  assert.ok(scanned.length >= 6);
+  for (const r of scanned) {
+    assert.equal(typeof r.summary, "string");
+    assert.match(r.summary, /^\S[^\r\n]*$/);
+  }
+});
+
+await test("writableRows skips a chat or run row missing a summary", () => {
+  const goodChat = {
+    ...writtenChat(),
+    summary: "Claude-code chat with 2 turns on build (settled).",
+  };
+  const goodRun = {
+    ...writtenRun(),
+    summary: "Build run #2 for fp:000000000000 ended done.",
+  };
+
+  const missingChat = structuredClone(goodChat);
+  delete missingChat.summary;
+  const blankChat = { ...structuredClone(goodChat), summary: "   " };
+  const multilineChat = { ...structuredClone(goodChat), summary: "First sentence.\nSecond line." };
+
+  const missingRun = structuredClone(goodRun);
+  delete missingRun.summary;
+  const blankRun = { ...structuredClone(goodRun), summary: "" };
+  const multilineRun = { ...structuredClone(goodRun), summary: "First sentence.\rSecond line." };
+
+  const said = [];
+  const kept = writableRows(
+    [
+      goodChat,
+      missingChat,
+      blankChat,
+      multilineChat,
+      goodRun,
+      missingRun,
+      blankRun,
+      multilineRun,
+    ],
+    (m) => said.push(m),
+  );
+  assert.deepEqual(kept, [goodChat, goodRun]);
+  assert.equal(said.length, 6);
+  for (const line of said) {
+    assert.match(line, /^\[bkit-telemetry\] (chat|run) row \S+ not written: .*summary/i);
+  }
+});
+
 /** The Cursor transcript has no folder, so its issue is fingerprinted under the "none" repo. */
 function fingerprintNone(n) {
   return issueFp("none", n);
 }
+
+await test("counts post-compaction .agents/rules.md re-reads beside compactions", () => {
+  const mainTally = new Tally();
+  mainTally.at(T0);
+  mainTally.turn("m1", {
+    model: "claude-opus-5-5",
+    effort: "high",
+    usage: { input: 100, cacheWrite: 0, cacheRead: 0, output: 20 },
+    at: T0,
+  });
+  // Initial pre-compaction read does not count as a post-compaction re-read.
+  mainTally.toolUse("u1", "Read", { readPath: "/repo/.agents/rules.md" });
+
+  // First compaction followed by two reads before the next compaction counts once.
+  mainTally.compaction();
+  mainTally.toolUse("u2", "Read", { readPath: "/repo/.agents/rules.md" });
+  mainTally.toolUse("u3", "Bash", { shell: "cat .agents/rules.md" });
+
+  // Second compaction with no `.agents/rules.md` read leaves re-reads at 1.
+  mainTally.compaction();
+  mainTally.toolUse("u4", "Read", { readPath: "/repo/src/index.ts" });
+  mainTally.at(T0 + 60_000);
+
+  const mainCounts = mainTally.done();
+  assert.equal(mainCounts.compactions, 2);
+  assert.equal(mainCounts.compactionRulesRereads, 1);
+
+  const subTally = new Tally();
+  subTally.at(T0 + 10_000);
+  subTally.turn("s1", {
+    model: "claude-sonnet-5",
+    effort: "medium",
+    usage: { input: 50, cacheWrite: 0, cacheRead: 0, output: 10 },
+    at: T0 + 10_000,
+  });
+  subTally.compaction();
+  subTally.toolUse("su1", "Bash", { shell: "sed -n '1,120p' .agents/rules.md" });
+  subTally.at(T0 + 20_000);
+
+  const subCounts = subTally.done();
+  assert.equal(subCounts.compactions, 1);
+  assert.equal(subCounts.compactionRulesRereads, 1);
+
+  const row = chatRow(
+    "claude-code",
+    "s-compact-reread",
+    mainCounts,
+    [{ agentType: "bkit-build-code", counts: subCounts }],
+    { slug: "acme/widget", root: null },
+    [],
+    { files: 1, bytes: 100, settled: true },
+  );
+
+  assert.equal(row.usage.main.compactions, 2);
+  assert.equal(row.usage.main.compactionRulesRereads, 1);
+  assert.equal(row.agents.byAgent["bkit-build-code"].usage.compactions, 1);
+  assert.equal(row.agents.byAgent["bkit-build-code"].usage.compactionRulesRereads, 1);
+  assert.equal(row.usage.total.compactions, 3);
+  assert.equal(row.usage.total.compactionRulesRereads, 2);
+  assert.deepEqual(validateTotals(row), { ok: true });
+
+  const bad = structuredClone(row);
+  bad.usage.total.compactionRulesRereads = 3;
+  const badCheck = validateTotals(bad);
+  assert.equal(badCheck.ok, false);
+  assert.match(badCheck.reason, /usage\.total\.compactionRulesRereads/);
+});
+
+await test("ignores non-read shell commands mentioning .agents/rules.md after compaction", () => {
+  const tally = new Tally();
+  tally.at(T0);
+  tally.turn("m1", {
+    model: "claude-opus-5-5",
+    effort: "high",
+    usage: { input: 100, cacheWrite: 0, cacheRead: 0, output: 20 },
+    at: T0,
+  });
+
+  tally.compaction();
+  tally.toolUse("u1", "Bash", { shell: "git status .agents/rules.md" });
+  tally.toolUse("u2", "Bash", { shell: "git diff .agents/rules.md" });
+  tally.toolUse("u3", "Bash", { shell: "ls -la .agents/rules.md" });
+  tally.toolUse("u4", "Bash", { shell: "sed -i 's/a/b/' .agents/rules.md" });
+  tally.toolUse("u5", "Bash", { shell: 'echo ".agents/rules.md"' });
+  tally.at(T0 + 30_000);
+
+  assert.equal(tally.done().compactions, 1);
+  assert.equal(tally.done().compactionRulesRereads, 0);
+
+  tally.compaction();
+  tally.toolUse("u6", "Bash", { shell: "cat .agents/rules.md" });
+  tally.at(T0 + 60_000);
+
+  const finalCounts = tally.done();
+  assert.equal(finalCounts.compactions, 2);
+  assert.equal(finalCounts.compactionRulesRereads, 1);
+});
 
 fs.rmSync(tmp, { recursive: true, force: true });
 endRoot();

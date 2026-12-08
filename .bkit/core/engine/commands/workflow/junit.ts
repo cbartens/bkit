@@ -3,6 +3,7 @@
 // `tests.ts`, `steps.ts` or `runs.ts`, so any of them may import it.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -110,17 +111,286 @@ export function runGateUnderLock(
 
 /**
  * The failing plus erroring cases across every `*.xml` under `dir`: `[]` for reports with
- * none, null when there is no report.
+ * none, null when there is no report. Preserves recursive enumeration order.
  */
 export function reportFailures(dir: string): JunitCase[] | null {
-  const xml = (fs.readdirSync(dir, { recursive: true }) as string[]).filter(
-    (f) => f.endsWith(".xml") && fs.statSync(path.join(dir, f)).isFile(),
-  );
+  const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!dirStat?.isDirectory()) return null;
+  const xml = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => {
+    if (!f.endsWith(".xml")) return false;
+    const relSegments = f.split(path.sep).filter(Boolean);
+    if (relSegments.length === 0 || relSegments.includes(".") || relSegments.includes("..")) {
+      return false;
+    }
+    let cur = dir;
+    for (const seg of relSegments.slice(0, -1)) {
+      cur = path.join(cur, seg);
+      if (!fs.lstatSync(cur, { throwIfNoEntry: false })?.isDirectory()) return false;
+    }
+    const full = path.join(dir, ...relSegments);
+    return fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() === true;
+  });
   if (xml.length === 0) return null;
   return xml
     .flatMap((f) => parseJunit(fs.readFileSync(path.join(dir, f), "utf-8")))
     .filter((c) => c.state === "failure" || c.state === "error");
 }
+
+export interface FailureReports {
+  all: JunitCase[];
+  distinct: JunitCase[];
+  /** Only reports containing failed cases, with the hashes observed by this read. */
+  hashes: Map<string, string>;
+}
+
+export interface OutputProvenance {
+  /** Normalized POSIX path relative to checkout `top`, or null when outside `top`. */
+  repoRel: string | null;
+  /** Resolved path on disk when written. */
+  resolvedPath: string;
+  /** True when the path already existed in the tested snapshot before the gate wrote it. */
+  preExisted: boolean;
+  /** SHA-256 of the command-written file bytes, or null when not written. */
+  sha256: string | null;
+  bytes: number | null;
+}
+
+export interface CapturedReportEntry {
+  rel: string;
+  sealedRel: string;
+  sha256: string;
+  bytes: number;
+  output: OutputProvenance;
+  failures: JunitCase[];
+}
+
+export interface LocalGateManifest {
+  kind: "bkit-local-gate-evidence";
+  version: 1;
+  id: string;
+  row: {
+    workflow: string;
+    workflowStartedAt: string | null;
+    step: string;
+    attempt: number | null;
+    run: number;
+    source: "local";
+    verdict: string | null;
+    exitCode: number;
+    failures: number | null;
+    scope: string;
+    log: string;
+    resolvedLog: string;
+    artifact: string | null;
+    tested: string | null;
+    failedTests: string[] | null;
+    failedTestsTruncated: boolean;
+  };
+  rawLog: {
+    sealedRel: string;
+    sha256: string;
+    bytes: number;
+    output: OutputProvenance;
+  };
+  artifactOutput: OutputProvenance | null;
+  clampOutput?: OutputProvenance | null;
+  reportsComplete: boolean;
+  reports: CapturedReportEntry[];
+}
+
+/** The most failing-test names one `test-run` row keeps. */
+export const FAILED_TESTS_CAP = 100;
+
+/**
+ * The `failedTests` row fields for `names`: unique, sorted, at most `FAILED_TESTS_CAP`, with
+ * `failedTestsTruncated` when cut; none when `names` is empty.
+ */
+export function failedTestsField(names: readonly string[]): {
+  failedTests?: string[];
+  failedTestsTruncated?: true;
+} {
+  const unique = [...new Set(names.filter((n) => n !== ""))].sort();
+  if (unique.length === 0) return {};
+  return unique.length > FAILED_TESTS_CAP
+    ? { failedTests: unique.slice(0, FAILED_TESTS_CAP), failedTestsTruncated: true }
+    : { failedTests: unique };
+}
+
+function resolveSegments(target: string, preserveLeaf: boolean, depth = 0): string {
+  const abs = path.resolve(target);
+  if (depth > 40) return abs;
+  const parsed = path.parse(abs);
+  const segments = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  if (segments.length === 0) return abs;
+  const limit = preserveLeaf ? segments.length - 1 : segments.length;
+  let cur = parsed.root;
+  for (let i = 0; i < limit; i++) {
+    const next = path.join(cur, segments[i]!);
+    const lst = fs.lstatSync(next, { throwIfNoEntry: false });
+    if (lst === undefined) {
+      return path.join(cur, ...segments.slice(i));
+    }
+    if (lst.isDirectory()) {
+      cur = next;
+      continue;
+    }
+    if (lst.isSymbolicLink()) {
+      const linkTarget = path.resolve(cur, fs.readlinkSync(next));
+      return resolveSegments(
+        path.join(linkTarget, ...segments.slice(i + 1)),
+        preserveLeaf,
+        depth + 1,
+      );
+    }
+    return path.join(next, ...segments.slice(i + 1));
+  }
+  return preserveLeaf ? path.join(cur, segments[segments.length - 1]!) : cur;
+}
+
+/** Resolve existing ancestor directories without dereferencing `target` itself. */
+export function resolvePreservingLeaf(target: string): string {
+  return resolveSegments(target, true);
+}
+
+/** Normalized POSIX path inside `top`, or null when `fullPath` lies outside `top`. */
+export function checkoutRelPath(top: string, fullPath: string): string | null {
+  const realTop = resolveSegments(top, false);
+  const rel = path.relative(realTop, resolvePreservingLeaf(fullPath));
+  if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+    return null;
+  const posixRel = rel.split(path.sep).join("/");
+  return posixRel.split("/").includes("..") ? null : posixRel;
+}
+
+/**
+ * The reason `targetPath` is not a safe write target for a file or folder of `kind`, or null:
+ * a file as an ancestor folder, a non-regular leaf (or a file where a folder belongs), or
+ * the checkout root.
+ */
+export function publishTargetProblem(
+  top: string,
+  targetPath: string,
+  kind: "file" | "dir",
+): string | null {
+  const abs = path.resolve(targetPath);
+  const parsed = path.parse(abs);
+  const absSegments = abs.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let parentExists = true;
+  let walk = parsed.root;
+  for (const seg of absSegments.slice(0, -1)) {
+    walk = path.join(walk, seg);
+    const lst = fs.lstatSync(walk, { throwIfNoEntry: false });
+    if (lst === undefined) {
+      parentExists = false;
+      break;
+    }
+    if (lst.isDirectory()) continue;
+    if (lst.isSymbolicLink()) {
+      const targetStat = fs.statSync(walk, { throwIfNoEntry: false });
+      if (targetStat?.isDirectory()) continue;
+    }
+    return `refusing to traverse non-directory ancestor at ${targetPath}`;
+  }
+  const leafStat = parentExists ? fs.lstatSync(abs, { throwIfNoEntry: false }) : undefined;
+  if (leafStat !== undefined) {
+    if (kind === "file" ? !leafStat.isFile() : !leafStat.isDirectory()) {
+      return `refusing to overwrite symlink or non-${kind === "file" ? "regular file" : "directory"} at ${targetPath}`;
+    }
+  }
+  if (resolvePreservingLeaf(abs) === resolveSegments(top, false)) {
+    return `refusing to overwrite checkout root at ${targetPath}`;
+  }
+  return null;
+}
+
+export interface InventoryReport {
+  rel: string;
+  sealedRel: string;
+  rawBytes: Buffer;
+  sha256: string;
+  bytes: number;
+  cases: JunitCase[];
+  failures: JunitCase[];
+}
+
+export const fileHash = (file: string): string =>
+  createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+function listContainedXmlFiles(dir: string): { fsRel: string; rel: string }[] {
+  const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!dirStat || !dirStat.isDirectory()) return [];
+  const results: { fsRel: string; rel: string }[] = [];
+  const visit = (relSegments: string[]) => {
+    const currentDir = path.join(dir, ...relSegments);
+    for (const name of fs.readdirSync(currentDir)) {
+      if (name === "" || name === "." || name === "..") continue;
+      const nextSegments = [...relSegments, name];
+      const full = path.join(dir, ...nextSegments);
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isDirectory()) {
+        visit(nextSegments);
+      } else if (st.isFile() && name.endsWith(".xml")) {
+        results.push({
+          fsRel: nextSegments.join(path.sep),
+          rel: nextSegments.join("/"),
+        });
+      }
+    }
+  };
+  visit([]);
+  return results;
+}
+
+/** Inventory every regular `*.xml` report under `dir` (including passing-only XML) in deterministic order. */
+export function inventoryJunitReports(dir: string): InventoryReport[] {
+  const entries = listContainedXmlFiles(dir).sort((a, b) =>
+    a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0,
+  );
+  return entries.map(({ fsRel, rel }) => {
+    const rawBytes = fs.readFileSync(path.join(dir, fsRel));
+    const sha256 = createHash("sha256").update(rawBytes).digest("hex");
+    const cases = parseJunit(rawBytes.toString("utf8"));
+    const failures = cases.filter((c) => c.state === "failure" || c.state === "error");
+    return {
+      rel,
+      sealedRel: `reports/${rel}`,
+      rawBytes,
+      sha256,
+      bytes: rawBytes.byteLength,
+      cases,
+      failures,
+    };
+  });
+}
+
+/** Preserve every formal occurrence; a copied report contributes only once to a legacy summary. */
+export function readFailureReports(dir: string): FailureReports | null {
+  const xml = listContainedXmlFiles(dir);
+  if (xml.length === 0) return null;
+  const hashes = new Map<string, string>();
+  const seen = new Map<string, JunitCase[]>();
+  const all = xml.flatMap(({ fsRel }) => {
+    const bytes = fs.readFileSync(path.join(dir, fsRel));
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const copy = seen.get(hash);
+    const failures =
+      copy ??
+      parseJunit(bytes.toString("utf8")).filter(
+        (c) => c.state === "failure" || c.state === "error",
+      );
+    seen.set(hash, failures);
+    if (failures.length > 0) hashes.set(fsRel, hash);
+    return failures;
+  });
+  return { all, distinct: [...seen.values()].flat(), hashes };
+}
+
+/** The case identity stored in the formal failedTests list. */
+export const caseLabel = (c: JunitCase) => {
+  const where = c.file ?? c.classname;
+  return where === null || where === "" ? c.name : `${where} > ${c.name}`;
+};
 
 export type CaseState = "passed" | "failure" | "error" | "skipped";
 export interface JunitCase {
@@ -192,13 +462,22 @@ export function runTestFile(
   top: string,
   test: string,
   log: string,
-): { exitCode: number; cases: JunitCase[] | null } {
+): {
+  command: string[];
+  exitCode: number;
+  cases: JunitCase[] | null;
+  lockStatus: LockStatus | null;
+} {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-report-"));
   const report = path.join(dir, "junit.xml");
-  const exitCode = runToLog([...scriptCommand(BKIT_TEST_FILE_SCRIPT), test], top, log, {
+  const statusFile = path.join(dir, "lock-status");
+  const command = [...scriptCommand(BKIT_TEST_FILE_SCRIPT), test];
+  const exitCode = runToLog(command, top, log, {
     [REPORT_ENV]: report,
+    [LOCK_STATUS_FILE_ENV]: statusFile,
   });
+  const lockStatus = readLockStatus(statusFile);
   const cases = fs.existsSync(report) ? parseJunit(fs.readFileSync(report, "utf-8")) : null;
   fs.rmSync(dir, { recursive: true, force: true });
-  return { exitCode, cases };
+  return { command, exitCode, cases, lockStatus };
 }

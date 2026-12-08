@@ -61,6 +61,12 @@ function copiedTemplates(): string[] {
     .sort();
 }
 
+/** The repo's own `node_modules/.bin`, and a PATH that puts it first. */
+function repoBinOnPath(): { bin: string; PATH: string } {
+  const bin = path.join(path.resolve(getPkgRoot()), "node_modules", ".bin");
+  return { bin, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
+}
+
 beforeEach(() => {
   originalCwd = process.cwd();
   // realpath: process.cwd() reports /private/var on macOS, and install's paths come from it.
@@ -239,13 +245,13 @@ describe("formatTemplateChanges marks adopted doc starters", () => {
 
   it("changed doc starter with a project copy is marked adopted", () => {
     writeFile("docs/architecture.md");
-    writeFile("docs/components.md");
-    const lines = changedLines(["docs/architecture.md", "docs/components.md"]);
+    writeFile("docs/areas.md");
+    const lines = changedLines(["docs/architecture.md", "docs/areas.md"]);
     expect(lines.get("docs/architecture.md")).toContain(
       "\u2014 adopted at docs/architecture.md, review your copy",
     );
-    expect(lines.get("docs/components.md")).toContain(
-      "\u2014 adopted at docs/components.md, review your copy",
+    expect(lines.get("docs/areas.md")).toContain(
+      "\u2014 adopted at docs/areas.md, review your copy",
     );
   });
 
@@ -379,8 +385,9 @@ describe("the sample configs do not act as live configs in a consumer", () => {
 
   it("leaves a staged template copy unchanged under plain lint-staged", () => {
     runCore();
-    const repoRoot = path.resolve(getPkgRoot());
-    fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(tmpDir, "node_modules"));
+    // No package manager runs in the scratch project and it has no node_modules: the repo's
+    // own lint-staged runs directly, and its prettier task resolves from the repo's .bin on PATH.
+    const repo = repoBinOnPath();
     fs.writeFileSync(
       path.join(tmpDir, "package.json"),
       JSON.stringify({ name: "c", private: true }),
@@ -418,13 +425,83 @@ describe("the sample configs do not act as live configs in a consumer", () => {
     fs.writeFileSync(abs, bytes, "utf-8");
     expect(git("add", "-f", rel).status).toBe(0);
 
-    const run = spawnSync("pnpm", ["lint-staged"], {
+    const run = spawnSync(path.join(repo.bin, "lint-staged"), [], {
       cwd: tmpDir,
       encoding: "utf-8",
       timeout: 90_000,
-      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined },
+      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, PATH: repo.PATH },
     });
+    expect(fs.existsSync(path.join(tmpDir, "node_modules"))).toBe(false);
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
     expect(fs.readFileSync(abs, "utf-8")).toBe(bytes);
+  });
+});
+
+describe("#1079 — renamed form starters and canonical area starter notices", () => {
+  it("renamed form sources leave adopted chooser copies owner-controlled", () => {
+    runCore();
+
+    const ideaFormPath = path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-idea.yml");
+    const changeFormPath = path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-change.yml");
+    const localIdea = "# consumer idea form\nname: Custom Idea\n";
+    const localChange = "# consumer change form\nname: Custom Change\n";
+    fs.mkdirSync(path.dirname(ideaFormPath), { recursive: true });
+    fs.writeFileSync(ideaFormPath, localIdea, "utf-8");
+    fs.writeFileSync(changeFormPath, localChange, "utf-8");
+
+    const localAreas = "# Areas\n\n## Repository purpose\n\nAdopted canonical area map.\n";
+    fs.mkdirSync(path.join(tmpDir, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "docs", "areas.md"), localAreas, "utf-8");
+
+    const staleIdeaCopy = path.join(tmpDir, COPIES, ".github", "ISSUE_TEMPLATE", "bkit-idea.yml");
+    const staleChangeCopy = path.join(
+      tmpDir,
+      COPIES,
+      ".github",
+      "ISSUE_TEMPLATE",
+      "bkit-change.yml",
+    );
+    const staleAreasCopy = path.join(tmpDir, COPIES, "docs", "areas.md");
+    fs.mkdirSync(path.dirname(staleIdeaCopy), { recursive: true });
+    fs.mkdirSync(path.dirname(staleAreasCopy), { recursive: true });
+    fs.writeFileSync(staleIdeaCopy, "name: Shipped Idea\n", "utf-8");
+    fs.writeFileSync(staleChangeCopy, "name: Shipped Change\n", "utf-8");
+    fs.writeFileSync(staleAreasCopy, "> Starter document.\n\n# Areas\n\nOlder starter.\n", "utf-8");
+
+    const changes = syncTemplateCopies(tmpDir, { dryRun: false, ws: { writes: [] } });
+    const report = formatTemplateChanges(changes, tmpDir);
+
+    expect(fs.readFileSync(ideaFormPath, "utf-8")).toBe(localIdea);
+    expect(fs.readFileSync(changeFormPath, "utf-8")).toBe(localChange);
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(tmpDir, ".github", "ISSUE_TEMPLATE", "bkit-task.yml"))).toBe(
+      false,
+    );
+    expect(
+      fs.existsSync(path.join(tmpDir, COPIES, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml")),
+    ).toBe(true);
+    expect(
+      fs.existsSync(path.join(tmpDir, COPIES, ".github", "ISSUE_TEMPLATE", "bkit-task.yml")),
+    ).toBe(true);
+
+    expect(changes.removed).toContain(path.join(".github", "ISSUE_TEMPLATE", "bkit-idea.yml"));
+    expect(changes.removed).toContain(path.join(".github", "ISSUE_TEMPLATE", "bkit-change.yml"));
+    expect(changes.changed).toContain(path.join("docs", "areas.md"));
+
+    expect(report).toContain(
+      `superseded by ${path.join(COPIES, ".github", "ISSUE_TEMPLATE", "bkit-feature.yml")}`,
+    );
+    expect(report).toContain(
+      "adopt it by migrating your copy at .github/ISSUE_TEMPLATE/bkit-idea.yml to .github/ISSUE_TEMPLATE/bkit-feature.yml",
+    );
+    expect(report).toContain(
+      `superseded by ${path.join(COPIES, ".github", "ISSUE_TEMPLATE", "bkit-task.yml")}`,
+    );
+    expect(report).toContain(
+      "adopt it by migrating your copy at .github/ISSUE_TEMPLATE/bkit-change.yml to .github/ISSUE_TEMPLATE/bkit-task.yml",
+    );
+    expect(report).toContain("adopted at docs/areas.md, review your copy");
   });
 });

@@ -1,6 +1,6 @@
 <!-- bkit:start -->
 
-<!-- bkit:managed v6.2.0 — do not edit; run `bkit upgrade` to refresh -->
+<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->
 
 <!-- Note: @bkit-audit-generate fills this template. The report lives at `docs/audits/{YYYYMM}/{slug}.md`, where `{YYYYMM}` is the UTC month of the run and `{slug}` is this file's name without `bkit-audit-` and `.md`. **If** that month already has `{slug}.md` or `{slug}-{TIMESTAMP}.md` → write `{slug}-{TIMESTAMP}.md`, where `{TIMESTAMP}` is the output of `date -u +%Y%m%dT%H%M%SZ`. NEVER overwrite an earlier report. The report is stamped with a `bkit:anchor` block that records the audited commit (`baseSha`) and branch (`baseRef`). NEVER write or edit that block by hand. When you edit this template, follow `.bkit/authoring.md` § Doc Templates. -->
 
@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER write tracker fields, labels or comments.
+> - NEVER write tracker fields or labels, or any comment except this run's report comment on the audit parent.
 > - NEVER close, merge or open issues.
 > - The report proposes size and priority.
 > - NEVER copy a personal-data value into the report.
@@ -73,6 +73,17 @@ Both rules are load-bearing. Rule 1 decides the band, and Rule 2 moves it one ba
 | Design | `Medium` | Layout, copy, icons, parity, accessibility, anything about how it looks or reads |
 | Everything else | `Low` | New features, test coverage, CI, and tooling, dependency debt, trackers, and milestones |
 
+**If** `Project Rules` links the local guide → rank each role as the guide's `Rank and close issues` section says, instead of by Rule 1 alone:
+
+<!-- prettier-ignore -->
+| Role | Priority |
+| --- | --- |
+| Area | By how early and how heavily core delivery depends on it |
+| Audit | By ongoing domain risk; its findings rank separately as delivery Tasks or Bugs |
+| Feature | Within its delivery milestone: required for the milestone objective, core capability or safeguard, supporting work, narrow improvement |
+| Task or Bug | Rules 1 and 2 |
+| Management thread | No priority |
+
 A defect label is a starting point, not the answer. Read the body, because presentation work and missing tests are often labelled as bugs. Record every override, because those rows are the most likely to be wrong. Name the label correction that matches the body (e.g., drop the defect label from presentation work).
 
 **Rule 2 — when it can be done:** in-flight neighbours move up, and lifecycle-later work moves down.
@@ -118,7 +129,13 @@ Size the work, not the issue body. A long evidence write-up can describe a one-f
 | `L` | Several packages, more than one client, or roughly a week |
 | `XL` | Milestone, full-product inventory, or subsystem not yet built |
 
-Never size a multi-client change as one. Size a standing or umbrella issue for one run, not for the series. Size a milestone for its contents.
+Only Tasks and Bugs, the leaf roles, take a size. Leave Area, Feature, Audit and Management issues unsized (no estimate), and size a milestone for its contents. Never size a multi-client change as one.
+
+### Readiness and Phase
+
+When `Project Rules` links the local guide `How to organise work in the tracker`, it governs roles and readiness. That guide exempts standing `area`, `audit` and `manage` records and the guide record itself from `next:*` readiness labels. Every other issue without a workflow label keeps one `next:*` label, and `next:build` is the default for a change with `Tasks` or settled single-PR work that meets no `/bkit-plan` trigger.
+
+Judge a Feature's phase on feature-wide evidence: its open and closed children, plan and milestone. Child-only evidence, such as one child's artifact, never changes the whole Feature.
 
 ### Pre-Flight / Dependencies
 
@@ -149,7 +166,8 @@ Never size a multi-client change as one. Size a standing or umbrella issue for o
   - For blocked-by, read all three sources: structured links (`Link API`), the body block the build gates on (e.g., GitHub `###### bkit:blocked-by start` / `end`), and body prose ("blocked by #N", "after #N").
   - Flag these:
     - (1) Parent: a child listed in the parent body with no link, or the reverse; an open child with a closed parent.
-      - **If** an open non-standing parent has all its children closed → put it in `Judgement Calls`.
+      - **If** an open non-standing parent has all its children closed → put it in `Judgement Calls`. A Feature closes only when every child is closed and its acceptance criteria hold; standing records stay open.
+      - **If** the local guide applies → also flag a Feature without one Area parent or without one delivery milestone, a child whose milestone differs from its Feature's, and an audit finding filed under the audit instead of under its delivery Feature.
     - (2) Milestone: a closed or past-due milestone with open issues; a body or title that names a milestone while the field is empty; a milestone that breaks how the repo assigns them, read from open and recently closed issues.
       - **If** there is no clear pattern → do not flag it.
     - (3) Blocked-by: a link in prose only; a structured link and a body block that disagree; a closed blocker still listed; a blocked issue in a ready or later lane while its blocker is open; an off-board blocker; a cycle.
@@ -180,7 +198,7 @@ Never size a multi-client change as one. Size a standing or umbrella issue for o
 - [ ] **Proposal complete:** every open item outside Done has a proposed size and priority, or this is a monthly clock pass.
 - [ ] **Proposal set:** the proposal set equals the open-issue list, or this is a monthly clock pass.
 - [ ] **Clock pass proposal:** a monthly clock pass keeps the previous proposal, plus the stale calls, stuck lifts and eight-week moves.
-- [ ] **Tracker untouched:** no tracker field, label, comment, or issue was written.
+- [ ] **Tracker untouched:** no tracker field, label or issue was written, and no comment except this run's report comment on the audit parent.
 - [ ] **Gate 2 — Verified:** every item above holds.
 
 ## Findings
@@ -198,9 +216,9 @@ Within a severity, list security-band mistakes first.
 Ranked issues are not findings; their output is the proposed priority. The findings are stale, duplicate, not-ready, mis-ranked, stuck and off-board issues, and broken links.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

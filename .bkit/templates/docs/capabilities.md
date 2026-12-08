@@ -15,7 +15,7 @@
 > 7. Add this row to the `## Project Documents` table in `.agents/docs.md`: | `docs/capabilities.md` | ● | ● | ● | — | ○ | One row per capability, with its owner module, the literal marker that finds every use of it, and whether anything bypasses the owner. |
 > 8. Check the document against each completion check, then delete this introduction.
 >
-> **Completion checks:** the register has a row for every capability in `scripts/graphify/bkit-graph-drift-rules.json`, every responsibility in `docs/components.md` that owns a capability appears in both documents, and the text between the two marker lines no longer reads `Not built`.
+> **Completion checks:** the register has a row for every capability in `scripts/graphify/bkit-graph-drift-rules.json`, every responsibility in `docs/areas.md` that owns a capability appears in both documents, and the text between the two marker lines no longer reads `Not built`.
 
 # Capabilities
 
@@ -35,7 +35,7 @@
 > - Optional `budgets`: the exact non-owner site count allowed per scope prefix. Measured = declared → `budgeted`.
 > - The generator reads the Overrides block before it writes. A malformed block aborts the run.
 >
-> **Not here:** The purpose-based view of responsibilities goes in `docs/components.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
+> **Not here:** The purpose-based view of responsibilities goes in `docs/areas.md`. Implementation boundaries and deployment topology go in `docs/architecture.md`. Issue state stays in the tracker.
 >
 > **Update when:** A rule in `scripts/graphify/bkit-graph-drift-rules.json` is added, changed or removed, or a code change moves a status. Run `pnpm bkit:graph:refresh` in the same change.
 

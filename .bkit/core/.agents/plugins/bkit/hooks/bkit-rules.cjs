@@ -1,27 +1,30 @@
 #!/usr/bin/env node
-// bkit-rules.cjs — bkit rules-read advisory PreToolUse hook (Google Antigravity).
+// bkit-rules.cjs — bkit rules-read advisory SessionStart hook (Google Antigravity).
 //
-// Antigravity has no session-start event, and its only channel to the model is a `deny`'s
-// reason (bkit's `core/hooks/antigravity-hook.js`). So the advisory is delivered by
-// denying the FIRST tool call once with the advisory as the reason; the agent's retry of
-// the identical call is allowed. The session is never blocked.
+// Antigravity's `SessionStart` hook runs once at the start of every new conversation
+// (including each `invoke_subagent` subagent) and injects a system message directly into
+// the session via `{ injectSteps: [{ systemMessage: { systemMessage } }] }` — live-verified
+// on `agy` 1.5.19 alongside `PreToolUse` in the same `hooks.json`.
+//
+// When invoked on `PreToolUse` (e.g. a consumer keeping an older `PreToolUse` matcher),
+// `bkitAntigravityRules` falls back to the deny-once advisory path so every call stays safe
+// and deduplicated per `conversationId`.
 //
 // bkit generates the advisory text and its once-per-session helper into this hook at
 // install (bkit's `core/hooks/session-rules-advisory.js`), the same source as the opencode
-// and Codex hooks, plus the shared envelope adapter and `adviseOnce` deny-once delivery.
+// and Codex hooks, plus the shared envelope adapter and `adviseOnce` fallback.
 //
-// REGISTRATION: `.agents/plugins/bkit/hooks.json`, matcher
-// `write_to_file|replace_file_content|view_file|run_command` — the broadest PreToolUse
-// matcher, so the session's first call of any kind carries the advisory. See
-// .bkit/providers.md § GateGuard.
+// REGISTRATION: `.agents/plugins/bkit/hooks.json`, `SessionStart` array (flat handler list).
+// See .bkit/providers.md § Rules-read advisory.
 //
 // CONTRACT — do not regress:
-//   - ADVISORY, DELIVERED BY ONE BLOCK: the first call of a session is denied with the
-//     advisory; the retry is allowed.
-//   - FAIL OPEN: one top-level catch emits a bare allow on any error.
-//   - ONCE PER SESSION: the rulesReadAdviceOnce() gate is keyed by `conversationId`, state
-//     in the OS temp dir, GC'd after 24h. A payload carrying no conversation id falls back
-//     to one shared bucket.
+//   - SESSION START INJECTION: emits `{ injectSteps: [{ systemMessage: { systemMessage } }] }`
+//     once per conversation, with no tool denial.
+//   - FAIL OPEN: one top-level catch emits `{}` on any error (or `{ decision: "allow" }` on
+//     a `PreToolUse` payload).
+//   - ONCE PER SESSION: `rulesReadAdviceOnce()` is keyed by `conversationId`, state in the
+//     OS temp dir, GC'd after 24h. A payload carrying no conversation id falls back to one
+//     shared bucket.
 //
 // OWNERSHIP: everything between the markers is bkit-managed and overwritten on every
 // `bkit install` / `bkit upgrade`. Add your own logic in the driver below the block.
@@ -41,6 +44,31 @@ const crypto = require("node:crypto");
 
 // {{BKIT_PART antigravity-hook.js}}
 
+// Pure: takes the parsed hook payload, returns Antigravity's SessionStart `{ injectSteps }`
+// or PreToolUse `{ decision, reason }` response.
+function bkitAntigravityRules(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.hookEventName === "SessionStart" || !payload.toolCall) {
+    const sessionId = payload.conversationId ?? payload.session_id;
+    const advisory = rulesReadAdviceOnce(sessionId);
+    if (!advisory) return {};
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: advisory,
+          },
+        },
+      ],
+    };
+  }
+  const p = fromAntigravityPayload(payload);
+  const advisory = rulesReadAdviceOnce(p.session_id);
+  return advisory
+    ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)
+    : { decision: "allow" };
+}
+
 // bkit:end
 
 function emit(decision) {
@@ -50,16 +78,11 @@ function emit(decision) {
 try {
   const raw = fs.readFileSync(0, "utf-8");
   if (!raw.trim()) {
-    emit({ decision: "allow" });
+    emit({});
   } else {
-    const p = fromAntigravityPayload(JSON.parse(raw));
-    const advisory = rulesReadAdviceOnce(p.session_id);
-    emit(
-      advisory
-        ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)
-        : { decision: "allow" },
-    );
+    const parsed = JSON.parse(raw);
+    emit(bkitAntigravityRules(parsed) ?? {});
   }
 } catch {
-  emit({ decision: "allow" }); // fail open — never block, never error out
+  emit({}); // fail open — never block, never error out
 }

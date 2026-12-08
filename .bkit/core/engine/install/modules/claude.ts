@@ -4,7 +4,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  writeTier1,
   writeTier2,
   writeTier2JsonContained,
   ensureDir,
@@ -26,6 +25,7 @@ import {
 import { type IssueTracker, DEFAULT_ISSUE_TRACKER } from "../manifest.js";
 import { substituteWorkflow } from "../../render/trackers.js";
 import { writeClaudeCloudDoc, resolveClaudeDerivedAllows } from "../cloud-env.js";
+import { renderClaudeSettingsJson } from "../shell-permissions.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import type { ModuleContext } from "./index.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
@@ -108,7 +108,16 @@ export function runClaudeModule(ctx: ModuleContext): void {
   const settingsDst = ".claude/settings.json";
   if (fs.existsSync(settingsSrc)) {
     const prevLen = ws.writes.length;
-    writeTier2JsonContained(settingsSrc, settingsDst, dryRun, ws);
+    const renderedSettings = renderClaudeSettingsJson(fs.readFileSync(settingsSrc, "utf-8"));
+    writeTier2JsonContained(
+      settingsSrc,
+      settingsDst,
+      dryRun,
+      ws,
+      advisories,
+      resolveClaudeDerivedAllows(process.cwd()),
+      renderedSettings,
+    );
     ctx.claudeAllowRecorded = enrichClaudeSettingsAllows(
       settingsDst,
       process.cwd(),
@@ -182,21 +191,6 @@ export function runClaudeModule(ctx: ModuleContext): void {
       reconcileMcpJson(mcpSrc, mcpDst, issueTracker, dryRun, ws);
       if (ws.writes.length > prevLen) {
         console.log(`${logPrefix} ${tag}claude: ${mcpDst}`);
-      }
-    }
-  }
-
-  // .bkit/.env.example — owned (Tier 1): the token-placeholder reference, overwritten on
-  // every install. Real values go in `.bkit/.env`. Not claude-specific, but the claude
-  // module is the default-runs-everywhere module.
-  {
-    const envExampleSrc = path.join(getSharedRoot(), ".bkit", ".env.example");
-    const envExampleDst = path.join(".bkit", ".env.example");
-    if (fs.existsSync(envExampleSrc)) {
-      const prevLen = ws.writes.length;
-      writeTier1(envExampleSrc, envExampleDst, tokens, dryRun, ws);
-      if (ws.writes.length > prevLen) {
-        console.log(`${logPrefix} ${tag}claude: ${envExampleDst}`);
       }
     }
   }

@@ -34,7 +34,7 @@ export function deepContains(template, consumer, pathPrefix = "") {
         for (const key of Object.keys(tObj)) {
             const childPath = pathPrefix ? `${pathPrefix}.${key}` : key;
             const tVal = tObj[key];
-            const cVal = cObj[key];
+            const cVal = Object.hasOwn(cObj, key) ? cObj[key] : undefined;
             if (cVal === undefined) {
                 // If template has null for this key, still ok
                 if (tVal === null)
@@ -94,6 +94,14 @@ function _deepContainsArray(template, consumer, pathPrefix, missing) {
 //   - Arrays: override replaces base (no concat — arrays are treated as atomic values)
 //   - Primitives / null: override replaces base
 // ---------------------------------------------------------------------------
+function setOwnProperty(target, key, value) {
+    Object.defineProperty(target, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+    });
+}
 export function deepMergeJson(base, override) {
     if (override === null || typeof override !== "object" || Array.isArray(override)) {
         return override;
@@ -113,24 +121,25 @@ export function deepMergeJson(base, override) {
     const result = {};
     // 1. Template keys first, in template order (recurse where both sides are plain objects).
     for (const [key, val] of Object.entries(overrideObj)) {
-        const baseVal = baseObj[key];
-        if (key in baseObj &&
+        const hasBase = Object.hasOwn(baseObj, key);
+        const baseVal = hasBase ? baseObj[key] : undefined;
+        if (hasBase &&
             baseVal !== null &&
             typeof baseVal === "object" &&
             !Array.isArray(baseVal) &&
             val !== null &&
             typeof val === "object" &&
             !Array.isArray(val)) {
-            result[key] = deepMergeJson(baseVal, val);
+            setOwnProperty(result, key, deepMergeJson(baseVal, val));
         }
         else {
-            result[key] = val;
+            setOwnProperty(result, key, val);
         }
     }
     // 2. Consumer-only keys preserved, appended after the template's keys.
     for (const [key, val] of Object.entries(baseObj)) {
-        if (!(key in result)) {
-            result[key] = val;
+        if (!Object.hasOwn(result, key)) {
+            setOwnProperty(result, key, val);
         }
     }
     return result;
@@ -160,10 +169,10 @@ function groupCommands(group) {
     }
     return out;
 }
-// The bkit hook file a command runs (`bkit-gateguard.cjs`, `bkit-preflight.sh`, ...), so an
-// older spelling of the same bkit hook is still recognised as bkit's own.
+// The bkit hook file a command runs (`bkit-gateguard.cjs`, `bkit-preflight.sh`, ...), matched
+// only as a standalone basename so consumer hooks embedding a bkit filename stay untouched.
 function bkitHookFile(command) {
-    return /\bbkit-[a-z0-9-]+\.(?:cjs|js|sh)\b/.exec(command)?.[0];
+    return /(?<![A-Za-z0-9_.-])bkit-[a-z0-9-]+\.(?:cjs|js|sh)(?![A-Za-z0-9_./\\-])/.exec(command)?.[0];
 }
 function mergeManagedList(base, override) {
     const objectLists = [...base, ...override].every((e) => isPlainObject(e));
@@ -202,6 +211,12 @@ function mergeManagedList(base, override) {
             const target = merged.find((t) => groupCommands(t).some((c) => cmds.some((bc) => bc === c || (bkitHookFile(c) !== undefined && bkitHookFile(c) === bkitHookFile(bc)))));
             if (!target || !Array.isArray(target.hooks))
                 continue;
+            // The guardrails group matches `Bash|Read`; a consumer hook in its old `Bash` group must not start firing on `Read`.
+            const isGuardrails = cmds.some((c) => bkitHookFile(c) === "bkit-guardrails.cjs");
+            if (isGuardrails && group.matcher !== target.matcher) {
+                kept.push({ ...group, hooks: extras });
+                continue;
+            }
             const have = new Set(target.hooks.map((h) => JSON.stringify(h)));
             const add = extras.filter((h) => !have.has(JSON.stringify(h)));
             target.hooks = [...target.hooks, ...add];
@@ -212,19 +227,108 @@ function mergeManagedList(base, override) {
     const extras = base.filter((e) => !seen.has(JSON.stringify(e)));
     return [...override, ...extras];
 }
+/**
+ * Strip `bkit-*` hook commands from `doc.hooks.<event>` when `template.hooks` places that
+ * exact `bkit-*` hook file under another event and no longer under `<event>`. Emptied groups
+ * are dropped; consumer-added hooks in the same or sibling groups stay intact.
+ */
+function pruneMovedBkitHooks(doc, template) {
+    if (!isPlainObject(doc) || !isPlainObject(template))
+        return doc;
+    if (!isPlainObject(doc.hooks) || !isPlainObject(template.hooks))
+        return doc;
+    const templateFilesByEvent = new Map();
+    const allTemplateHookFiles = new Set();
+    for (const [event, entries] of Object.entries(template.hooks)) {
+        if (!Array.isArray(entries))
+            continue;
+        const files = new Set();
+        for (const entry of entries) {
+            if (!isPlainObject(entry))
+                continue;
+            for (const cmd of groupCommands(entry)) {
+                const file = bkitHookFile(cmd);
+                if (file !== undefined) {
+                    files.add(file);
+                    allTemplateHookFiles.add(file);
+                }
+            }
+        }
+        templateFilesByEvent.set(event, files);
+    }
+    if (allTemplateHookFiles.size === 0)
+        return doc;
+    let docChanged = false;
+    const nextHooksMap = {};
+    for (const [event, existingEntries] of Object.entries(doc.hooks)) {
+        if (!Array.isArray(existingEntries)) {
+            setOwnProperty(nextHooksMap, event, existingEntries);
+            continue;
+        }
+        const keepInEvent = templateFilesByEvent.get(event);
+        const isMovedCommand = (cmd) => {
+            const file = bkitHookFile(cmd);
+            return (file !== undefined && allTemplateHookFiles.has(file) && !(keepInEvent?.has(file) ?? false));
+        };
+        let eventChanged = false;
+        const nextEntries = [];
+        for (const entry of existingEntries) {
+            if (!isPlainObject(entry)) {
+                nextEntries.push(entry);
+                continue;
+            }
+            if (Array.isArray(entry.hooks)) {
+                const filteredHooks = entry.hooks.filter((h) => !(isPlainObject(h) && typeof h.command === "string" && isMovedCommand(h.command)));
+                const topMoved = typeof entry.command === "string" && isMovedCommand(entry.command);
+                if (filteredHooks.length !== entry.hooks.length || topMoved) {
+                    eventChanged = true;
+                    if (filteredHooks.length > 0) {
+                        const updated = { ...entry, hooks: filteredHooks };
+                        if (topMoved)
+                            delete updated.command;
+                        nextEntries.push(updated);
+                    }
+                    else if (!topMoved && typeof entry.command === "string") {
+                        const updated = { ...entry };
+                        delete updated.hooks;
+                        nextEntries.push(updated);
+                    }
+                    continue;
+                }
+                nextEntries.push(entry);
+                continue;
+            }
+            if (typeof entry.command === "string" && isMovedCommand(entry.command)) {
+                eventChanged = true;
+                continue;
+            }
+            nextEntries.push(entry);
+        }
+        if (!eventChanged) {
+            setOwnProperty(nextHooksMap, event, existingEntries);
+            continue;
+        }
+        docChanged = true;
+        if (nextEntries.length > 0 || Object.hasOwn(template.hooks, event)) {
+            setOwnProperty(nextHooksMap, event, nextEntries);
+        }
+    }
+    return docChanged ? { ...doc, hooks: nextHooksMap } : doc;
+}
 export function mergeManagedJson(base, override) {
     if (Array.isArray(override)) {
         return Array.isArray(base) ? mergeManagedList(base, override) : override;
     }
     if (!isPlainObject(override) || !isPlainObject(base))
         return override;
+    const baseObj = pruneMovedBkitHooks(base, override);
     const result = {};
     for (const [key, val] of Object.entries(override)) {
-        result[key] = key in base ? mergeManagedJson(base[key], val) : val;
+        setOwnProperty(result, key, Object.hasOwn(baseObj, key) ? mergeManagedJson(baseObj[key], val) : val);
     }
-    for (const [key, val] of Object.entries(base)) {
-        if (!(key in result))
-            result[key] = val;
+    for (const [key, val] of Object.entries(baseObj)) {
+        if (!Object.hasOwn(result, key))
+            setOwnProperty(result, key, val);
     }
     return result;
 }
@@ -273,19 +377,336 @@ export function trackerEntryInSync(existing, owned) {
         return false;
     return deepContains(mergeTrackerEntry(existing, owned), existing).ok;
 }
+/** The `rm` root-delete commands with a `/*` root that v6.2.0 shipped as host deny rows. */
+const OVER_BROAD_ROOT_RM_ARGS = ["rm -rf", "rm -fr"].flatMap((rm) => ["/*", "~/*", "$HOME/*", "${HOME}/*"].map((root) => `${rm} ${root}`));
+/**
+ * Exact `"deny"` and `"ask"` keys a release shipped in `.opencode/opencode.json`
+ * `permission.bash` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
+ * template still ships the key. Register: docs/migrations.md.
+ */
+export const RETIRED_OPENCODE_BASH_ENTRIES = {
+    ...Object.fromEntries([
+        "sudo *",
+        "doas *",
+        "brew install*",
+        "pnpm publish*",
+        "npm publish*",
+        "bun publish*",
+        "curl *",
+        "wget *",
+        "git push*",
+        "git -* push*",
+        "git push * --force-with-lease*",
+        "git reset*",
+        "git -* reset*",
+        "git reset --hard*",
+        "git clean -fd*",
+        "git clean -fdx*",
+        "git filter-branch*",
+        "git checkout -- .*",
+        "git restore .*",
+        "git stash*",
+        "git -* stash*",
+        "git stash drop*",
+        "git stash clear*",
+        "git rebase -i*",
+        "gh repo delete*",
+        "gh pr close*",
+        "gh pr merge*",
+        "gh release delete*",
+        "git reset *--hard*",
+        "git -* reset *--hard*",
+        "git clean -*f*",
+        "git checkout *.",
+        "git checkout * . *",
+        "git restore *.",
+        "git restore * . *",
+        "git rebase * -i",
+        "git rebase * -i *",
+        "git rebase *--interactive*",
+        "git * --no-verify",
+        "git * --no-verify *",
+        "git commit -n*",
+        "git commit * -n",
+        "git commit * -n *",
+        "*bkit*tests jump*",
+        "*cli.js tests jump*",
+        "*cli.ts tests jump*",
+    ].map((key) => [key, "ask"])),
+    // v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
+    ...Object.fromEntries(["chmod -R 777 /*", ...OVER_BROAD_ROOT_RM_ARGS].map((key) => [key, "deny"])),
+};
+/**
+ * Exact `"ask"` keys a release shipped in `.opencode/opencode.json` `permission.read` and
+ * `permission.webfetch` and a later one dropped, pruned by `reconcileOpencodeJson` unless the
+ * template still ships the key. Register: docs/migrations.md.
+ */
+export const RETIRED_OPENCODE_PERMISSION_ENTRIES = {
+    read: { "*.env": "ask", "*.env.*": "ask" },
+    webfetch: { "*": "ask" },
+};
+/** Every `permissions.ask` row the v6.2.0 release shipped in `.claude/settings.json`. */
+const V620_CLAUDE_ASK_ROWS = [
+    "Bash(sudo:*)",
+    "Bash(doas:*)",
+    "Bash(brew install:*)",
+    "Bash(pnpm publish:*)",
+    "Bash(npm publish:*)",
+    "Bash(bun publish:*)",
+    "Bash(git reset --hard:*)",
+    "Bash(git clean -fd:*)",
+    "Bash(git clean -fdx:*)",
+    "Bash(git filter-branch:*)",
+    "Bash(git checkout -- .:*)",
+    "Bash(git restore .:*)",
+    "Bash(git stash drop:*)",
+    "Bash(git stash clear:*)",
+    "Bash(git rebase -i:*)",
+    "Bash(gh repo delete:*)",
+    "Bash(gh pr close:*)",
+    "Bash(gh release delete:*)",
+    "Bash(git reset *--hard*)",
+    "Bash(git -* reset *--hard*)",
+    "Bash(git clean -*f*)",
+    "Bash(git checkout *.)",
+    "Bash(git checkout * . *)",
+    "Bash(git restore *.)",
+    "Bash(git restore * . *)",
+    "Bash(git rebase * -i)",
+    "Bash(git rebase * -i *)",
+    "Bash(git rebase *--interactive*)",
+    "Bash(git * --no-verify)",
+    "Bash(git * --no-verify *)",
+    "Bash(git commit -n*)",
+    "Bash(git commit * -n)",
+    "Bash(git commit * -n *)",
+    "Bash(*bkit*tests jump*)",
+    "Bash(*cli.js tests jump*)",
+    "Bash(*cli.ts tests jump*)",
+    "Read(./.env)",
+    "Read(./.env.*)",
+    "Read(./**/.env)",
+    "Read(./**/.env.*)",
+    "Read(./.bkit/.env)",
+];
+export const RETIRED_SETTINGS_ENTRIES = [
+    // v6.2.0, dropped in v6.3.0: the shipped permission files carry no ask rule.
+    ...V620_CLAUDE_ASK_ROWS.map((value) => ({
+        file: ".claude/settings.json",
+        path: "permissions.ask",
+        value,
+    })),
+    // v6.2.0, dropped in v6.3.0: `*` matches any text, so these denied more than the hook.
+    ...OVER_BROAD_ROOT_RM_ARGS.map((cmd) => ({
+        file: ".claude/settings.json",
+        path: "permissions.deny",
+        value: `Bash(${cmd})`,
+    })),
+    // v4.12.0-v6.2.0, dropped in v6.3.0: a lease push is a hard deny, and Claude evaluates deny before allow.
+    {
+        file: ".claude/settings.json",
+        path: "permissions.allow",
+        value: "Bash(git push --force-with-lease:*)",
+    },
+    // v3.0.0-v5.4.0, dropped in v5.5.0.
+    { file: ".claude/settings.json", path: "permissions.allow", value: "mcp__claude_ai_Linear__*" },
+    // v0.4.0-v2.2.3 (get_issue, list_issues, save_issue, list_comments, save_comment from v0.4.0;
+    // the rest from v2.0.5), all last shipped in v2.2.3.
+    ...[
+        "list_teams",
+        "list_projects",
+        "list_issues",
+        "list_issue_labels",
+        "list_issue_statuses",
+        "get_issue",
+        "get_issue_status",
+        "save_issue",
+        "list_comments",
+        "save_comment",
+    ].map((tool) => ({
+        file: ".claude/settings.json",
+        path: "permissions.allow",
+        value: `mcp__claude_ai_Linear__${tool}`,
+    })),
+];
+const REGISTERED_RETIRED_ENTRIES = new Set(RETIRED_SETTINGS_ENTRIES);
+/**
+ * Arbitrary caller-supplied entries may retire `permissions.allow` only; an exact bkit-shipped
+ * entry registered in `RETIRED_SETTINGS_ENTRIES` may also retire a superseded `permissions.deny`
+ * or `permissions.ask` row.
+ */
+function assertRetirableEntry(entry) {
+    if (entry.path !== "permissions.allow" && !REGISTERED_RETIRED_ENTRIES.has(entry)) {
+        throw new Error(`[bkit] retired settings entry "${entry.value}" names ${entry.path}; only permissions.allow entries can be retired`);
+    }
+}
+function matchesRetiredFile(rel, file) {
+    const norm = rel.replace(/\\/g, "/");
+    return norm === file || norm.endsWith("/" + file);
+}
+function arrayAt(doc, dotted) {
+    let cur = doc;
+    for (const key of dotted.split(".")) {
+        if (cur === null || typeof cur !== "object" || Array.isArray(cur))
+            return undefined;
+        cur = cur[key];
+    }
+    return Array.isArray(cur) ? cur : undefined;
+}
+const retiredStem = (entry) => entry.value.replace(/\*$/, "");
+/**
+ * Retired entries still present (`retired`), and entries that only start like one
+ * (`edited`: kept, each reported once against the retired entry with the longest stem).
+ */
+export function findRetiredSettingsEntries(rel, doc, template, list = RETIRED_SETTINGS_ENTRIES) {
+    const retired = [];
+    const edited = [];
+    for (const entry of list)
+        assertRetirableEntry(entry);
+    const forFile = list.filter((e) => matchesRetiredFile(rel, e.file));
+    for (const dotted of new Set(forFile.map((e) => e.path))) {
+        const held = arrayAt(doc, dotted);
+        if (!held)
+            continue;
+        const onPath = forFile.filter((e) => e.path === dotted);
+        const shipped = template === undefined ? [] : (arrayAt(template, dotted) ?? []);
+        for (const item of held) {
+            if (typeof item !== "string")
+                continue;
+            const finding = (e) => ({
+                file: e.file,
+                path: e.path,
+                value: item,
+                retired: e.value,
+            });
+            const exact = onPath.find((e) => e.value === item);
+            if (exact) {
+                retired.push(finding(exact));
+                continue;
+            }
+            if (shipped.includes(item))
+                continue;
+            const like = onPath
+                .filter((e) => item.startsWith(retiredStem(e)))
+                .sort((a, b) => retiredStem(b).length - retiredStem(a).length)[0];
+            if (like)
+                edited.push(finding(like));
+        }
+    }
+    return { retired, edited };
+}
+/**
+ * Report what {@link writeTier2JsonContained} found, naming each retired value once. A
+ * `bkit check` dry run gets one advisory; any other run prints one line per removed entry
+ * and then, once for the file, how to keep a removed grant. A look-alike is printed only
+ * when no advisory list is passed (`bkit upgrade`), so one upgrade run names it once and
+ * `bkit check` / `bkit install` never report it.
+ */
+function reportRetiredSettingsEntries(dstPath, found, dryRun, advisories, derivedKeep) {
+    const retired = [...new Map(found.retired.map((e) => [e.value, e])).values()];
+    if (dryRun && advisories) {
+        if (retired.length === 0)
+            return;
+        advisories.push({
+            id: "retired-settings-entry",
+            severity: "advisory",
+            detect: `${dstPath}: retired entries bkit removes: ${retired.map((e) => `"${e.value}" (${e.path})`).join(", ")}.`,
+            action: "Run bkit upgrade to remove a retired entry.",
+        });
+        return;
+    }
+    for (const e of retired) {
+        console.log(dryRun
+            ? `[bkit] ${e.file}: would remove "${e.value}" from ${e.path}, an entry bkit retired.`
+            : `[bkit] ${e.file}: removed "${e.value}" from ${e.path}, an entry bkit retired.`);
+    }
+    if (retired.length > 0)
+        console.log(keepRemovedGrantAdvice(retired, derivedKeep, dryRun));
+    if (advisories)
+        return;
+    for (const e of found.edited) {
+        console.warn(`[bkit] ${e.file}: ${e.path} holds "${e.value}", which starts like the retired entry "${e.retired}"; bkit removes exact matches only, so it is kept.`);
+    }
+}
+/**
+ * How to keep a grant bkit removed, as one line for the file. A grant whose server
+ * wildcard the `mcp-servers` block derives (`derivedKeep`) is named as covered by it. Any other grant gets
+ * `.claude/settings.local.json` for one person and, for an MCP connector grant, listing
+ * its server in the `mcp-servers` block for the whole team, which derives its Claude
+ * wildcard (`.bkit/providers.md` § MCP servers).
+ */
+function keepRemovedGrantAdvice(retired, derivedKeep, dryRun) {
+    const serverOf = (value) => /^mcp__claude_ai_(.+?)__/.exec(value)?.[1];
+    const wildcardOf = (server) => `mcp__claude_ai_${server}__*`;
+    const parts = [];
+    const open = [];
+    for (const e of retired) {
+        const server = serverOf(e.value);
+        if (server !== undefined && derivedKeep.includes(wildcardOf(server))) {
+            parts.push(`"${e.value}" ${dryRun ? "would be" : "is"} covered by "${wildcardOf(server)}", which bkit derives from the mcp-servers block in .agents/context.md.`);
+        }
+        else {
+            open.push(e);
+        }
+    }
+    if (open.length > 0) {
+        const grant = dryRun ? "a grant bkit would remove" : "a removed grant";
+        parts.push(`to keep ${grant} for yourself, add it to your personal .claude/settings.local.json.`);
+        const servers = [...new Set(open.flatMap((e) => serverOf(e.value) ?? []))];
+        if (servers.length > 0) {
+            const names = servers.map((s) => `"${s}"`).join(" and ");
+            const wildcards = servers.map((s) => `"${wildcardOf(s)}"`).join(" and ");
+            parts.push(`To allow it for the whole team, list the ${names} server in the mcp-servers block of .agents/context.md and run bkit upgrade; bkit then derives ${wildcards} for Claude, which pre-approves every tool on the server, reads and writes (see .bkit/providers.md § MCP servers).`);
+        }
+    }
+    return `[bkit] ${retired[0].file}: ${parts.join(" ")}`;
+}
+/** The document without the exact retired strings; a document holding none comes back as is. */
+export function pruneRetiredSettingsEntries(rel, doc, list = RETIRED_SETTINGS_ENTRIES) {
+    let out = doc;
+    for (const entry of list) {
+        assertRetirableEntry(entry);
+        if (!matchesRetiredFile(rel, entry.file))
+            continue;
+        const keys = entry.path.split(".");
+        const walk = (node, i) => {
+            if (node === null || typeof node !== "object" || Array.isArray(node))
+                return node;
+            const obj = node;
+            const child = obj[keys[i]];
+            if (child === undefined)
+                return node;
+            if (i === keys.length - 1) {
+                if (!Array.isArray(child) || !child.includes(entry.value))
+                    return node;
+                return { ...obj, [keys[i]]: child.filter((x) => x !== entry.value) };
+            }
+            const next = walk(child, i + 1);
+            return next === child ? node : { ...obj, [keys[i]]: next };
+        };
+        out = walk(out, 0);
+    }
+    return out;
+}
 // ---------------------------------------------------------------------------
 // writeTier2JsonContained — deep-containment JSON helper (BAR-167 Phase 1)
 //
 // Contract:
 //   - dest absent         → write template as-is (first install)
 //   - dest present, valid JSON, template contained → no-op (idempotent)
+//   - dest present, valid JSON, template contained, retired entries held → the document
+//     without them, in the file's own key and entry order
 //   - dest present, valid JSON, containment fails → deepMergeJson(existing, template)
 //     (template wins on key collisions; consumer-only keys outside template tree preserved)
 //   - dest present, malformed JSON → throw; the consumer fixes it by hand
 //   - schemaFlipped: true when a path value changed type during deep-merge
 // ---------------------------------------------------------------------------
-export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws) {
-    const srcRaw = fs.readFileSync(srcPath, "utf-8");
+export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws, advisories, 
+/** Values bkit derives into this file at install time; never pruned or reported as retired. */
+derivedKeep = [], 
+/** Optional rendered template JSON string (e.g. `renderClaudeSettingsJson`). */
+contentOverride) {
+    const srcRaw = contentOverride ?? fs.readFileSync(srcPath, "utf-8");
     const templateRead = parseJson(srcRaw);
     if (!templateRead.ok) {
         throw new Error(`writeTier2JsonContained: template at ${srcPath} is not valid JSON`);
@@ -296,8 +717,10 @@ export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws) {
         ensureDir(path.dirname(dstPath));
         if (!dryRun) {
             fs.writeFileSync(dstPath, JSON.stringify(template, null, 2) + "\n", "utf-8");
-            const srcMode = fs.statSync(srcPath).mode;
-            fs.chmodSync(dstPath, srcMode);
+            if (fs.existsSync(srcPath)) {
+                const srcMode = fs.statSync(srcPath).mode;
+                fs.chmodSync(dstPath, srcMode);
+            }
         }
         ws.writes.push({ path: dstPath, action: "write" });
         return;
@@ -310,20 +733,25 @@ export function writeTier2JsonContained(srcPath, dstPath, dryRun, ws) {
         throw new Error(`[bkit] ${dstPath} is malformed JSON — fix manually before running bkit install`);
     }
     const existing = existingRead.value;
-    // Check if existing already contains the template
-    const containsResult = deepContains(template, existing);
-    if (containsResult.ok) {
-        return; // idempotent — no change needed
+    // Take back entries a release retired and strip bkit hooks moved to another event.
+    const liveList = RETIRED_SETTINGS_ENTRIES.filter((e) => !derivedKeep.includes(e.value));
+    const settingsPruned = pruneRetiredSettingsEntries(dstPath, existing, liveList);
+    const pruned = pruneMovedBkitHooks(settingsPruned, template);
+    const prunedChanged = JSON.stringify(pruned) !== JSON.stringify(existing);
+    const found = findRetiredSettingsEntries(dstPath, existing, template, liveList);
+    // A contained template needs no merge: the pruned document keeps the file's own order.
+    // Otherwise deep-merge with the existing file as base and the template winning conflicts.
+    const containsResult = deepContains(template, pruned);
+    if (!containsResult.ok || prunedChanged) {
+        const next = containsResult.ok ? pruned : mergeManagedJson(pruned, template);
+        const nextStr = JSON.stringify(next, null, 2) + "\n";
+        if (nextStr !== dstRaw) {
+            if (!dryRun)
+                fs.writeFileSync(dstPath, nextStr, "utf-8");
+            ws.writes.push({ path: dstPath, action: "update" });
+        }
     }
-    // Deep-merge: existing base, template override (template wins on conflicts)
-    const merged = mergeManagedJson(existing, template);
-    const mergedStr = JSON.stringify(merged, null, 2) + "\n";
-    if (mergedStr === dstRaw)
-        return; // idempotent guard
-    if (!dryRun) {
-        fs.writeFileSync(dstPath, mergedStr, "utf-8");
-    }
-    ws.writes.push({ path: dstPath, action: "update" });
+    reportRetiredSettingsEntries(dstPath, found, dryRun, advisories, derivedKeep);
 }
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -400,9 +828,35 @@ export const RETIRED_DRIVER_HASHES = {
     ".agents/plugins/bkit/hooks/bkit-guardrails.cjs": [
         "8e5d75f7e1a4527889dafa6a250ae370e2acf1b5fc7d58929dfc759489746e14",
     ],
-    // 5.0.0-6.1.1: emits `additionalContext` only, so the block's `{ verdict: "deny" }` is dropped.
+    // 5.1.0: Claude-shaped `hookSpecificOutput` (5.2.0-6.2.0 `a8923b16…` already emits `{ decision, reason }`).
+    ".agents/plugins/bkit/hooks/bkit-readguard.cjs": [
+        "d85c627a954f805a2f218442f7011c92c6d473afb3e4a6ede0844a025db9c5c9",
+    ],
+    // 6.1.0-6.2.0: `PreToolUse` deny-once driver; `SessionStart` expects `bkitAntigravityRules` `{ injectSteps }`.
+    ".agents/plugins/bkit/hooks/bkit-rules.cjs": [
+        "6956bda14e99fe4578a0baa63279b3191d66062cc3106cea1ccfab63d935922f",
+    ],
+    // 5.0.0-6.1.1: emits `additionalContext` only, so `{ verdict: "deny" }` is dropped.
+    // 6.2.0: emits `permissionDecision` only for `"deny"`, so `{ verdict: "ask" }` is dropped.
     ".claude/hooks/bkit-guardrails.cjs": [
         "dae41b58e61b055c816ef50f35a763949ec99d1c532dccab980c88d21f4c84f3",
+        "e53df0b2169709f9598e32bf669285565fa1b0d972f5e9f0872360261ecc4a2c",
+    ],
+    // 6.2.0: turns every non-deny verdict into advisory context, so a `hold` verdict would run.
+    ".codex/hooks/bkit-guardrails.cjs": [
+        "ec25ae7605b88dcf63910914b42c1149cb36c9ba7deaaf0e0bec272fb331af19",
+    ],
+    // 6.2.0: 2-argument `bkitGuardrails(tool, args)` driver drops `sessionID` on every call.
+    ".opencode/plugin/bkit-guardrails.js": [
+        "1ce76d35288a8827d609c7bdcdf3bf1b7dfdcad5cade7ea7fd9f7bfbf53c6601",
+    ],
+    // 6.1.0-6.2.0: `PreToolUse`-only driver; misses `SessionStart` (`source: "compact"`) advice.
+    ".codex/hooks/bkit-rules.cjs": [
+        "bb7910c523cdcf2c0684a96c1ed2faf5b0bc840c8e0b0016e999a4a1f0784c18",
+    ],
+    // 6.1.0-6.2.0: startup-only driver; subscribes to neither 1.x `session.compacted` nor 2.x `session.compaction.ended`.
+    ".opencode/plugin/bkit-rules.js": [
+        "8eaea2dc56ebe2f651f793e9e7e56e57f51bacf70e9ba8930b604f6a97567466",
     ],
 };
 const ANTIGRAVITY_DRIVER_FIX = {
@@ -413,10 +867,32 @@ const ANTIGRAVITY_DRIVER_FIX = {
 const EDITED_DRIVER_FIXES = {
     ".agents/plugins/bkit/hooks/bkit-gateguard.cjs": ANTIGRAVITY_DRIVER_FIX,
     ".agents/plugins/bkit/hooks/bkit-guardrails.cjs": ANTIGRAVITY_DRIVER_FIX,
+    ".agents/plugins/bkit/hooks/bkit-readguard.cjs": ANTIGRAVITY_DRIVER_FIX,
+    ".agents/plugins/bkit/hooks/bkit-rules.cjs": {
+        isStale: (driver) => !driver.includes("bkitAntigravityRules"),
+        fix: "does not call `bkitAntigravityRules()`, so Antigravity `SessionStart` never receives `{ injectSteps }`. Emit `bkitAntigravityRules(JSON.parse(raw)) ?? {}`, or delete the file and re-run `bkit install --antigravity` to get bkit's driver.",
+    },
     ".claude/hooks/bkit-guardrails.cjs": {
-        // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted".
-        isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver),
-        fix: 'never emits a `permissionDecision`, so Claude Code runs every command the managed block refuses. When `bkitGuardrails()` returns `{ verdict: "deny", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+        // An object key, not the 5.0.0-6.1.1 header's "no `permissionDecision` is ever emitted",
+        // plus `"ask"` verdict handling so v6.2.0 deny-only drivers warn until updated.
+        isStale: (driver) => !/permissionDecision["']?\s*:/.test(driver) || !/["']ask["']/.test(driver),
+        fix: 'drops `deny` or `ask` verdicts from `bkitGuardrails()`. When `result.verdict === "deny" || result.verdict === "ask"`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: result.verdict, permissionDecisionReason: result.reason } }` (`permissionDecision: "deny"` or `"ask"`), or delete the file and re-run `bkit install` to get bkit\'s driver.',
+    },
+    ".codex/hooks/bkit-guardrails.cjs": {
+        isStale: (driver) => !driver.includes('"hold"'),
+        fix: 'does not handle the `hold` verdict, so Codex runs the first call of every ask-tier command (`git reset`, `git stash`, `git push`) instead of blocking it once. When `bkitGuardrails()` returns `{ verdict: "hold", reason }`, emit `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: result.reason } }` as for `deny`, or delete the file and re-run `bkit install` to get bkit\'s driver.',
+    },
+    ".opencode/plugin/bkit-guardrails.js": {
+        isStale: (driver) => !driver.includes("sessionID"),
+        fix: "does not forward `sessionID` to `bkitGuardrails(tool, args, sessionID)`, so held ask-tier and secret-read commands share one bucket across sessions. Pass `hookInput?.sessionID` (v1) and `event?.sessionID` (v2) as the third argument to `bkitGuardrails()`, or delete the file and re-run `bkit install --opencode` to get bkit's driver.",
+    },
+    ".codex/hooks/bkit-rules.cjs": {
+        isStale: (driver) => !driver.includes('"compact"') || !driver.includes('"SessionStart"'),
+        fix: 'does not handle `SessionStart` (`source === "compact"`), so Codex sessions miss the post-compaction `.agents/rules.md` re-read advisory. On `SessionStart`, emit `{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: payload.source === "compact" ? rulesCompactAdvice(payload.session_id) : rulesReadAdviceOnce(payload.session_id) } }`, or delete the file and re-run `bkit install --codex` to get bkit\'s driver.',
+    },
+    ".opencode/plugin/bkit-rules.js": {
+        isStale: (driver) => !driver.includes('"session.compacted"') || !driver.includes('"session.compaction.ended"'),
+        fix: 'does not subscribe to OpenCode 1.x `session.compacted` and 2.x `session.compaction.ended`, so compacted OpenCode sessions miss the post-compaction `.agents/rules.md` re-read advisory. Call `rearmRulesCompactAdvice(sessionID)` from `server().event` (`event.type === "session.compacted"`) and `ctx.event?.subscribe("session.compaction.ended", …)` in `setup(ctx)`, or delete the file and re-run `bkit install --opencode=<provider>` to get bkit\'s driver.',
     },
 };
 /** The text outside a file's single managed block, or null without exactly one block. */

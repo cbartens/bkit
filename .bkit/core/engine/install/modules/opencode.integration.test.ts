@@ -3,10 +3,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WriteSet } from "../write";
 import { parseModelLookup, buildOpencodeModelLookup, parseEffortMap } from "../../render/models";
 import type { PreflightFinding } from "../../checks/before/index";
+import { runClaudeModule } from "./claude";
 import { runOpencodeModule, renderOpencodeJson, reconcileOpencodeJson } from "./opencode";
 import type { ModuleContext } from "./index";
 import { getBkitDocsRoot } from "../../shared/package-roots";
@@ -43,8 +44,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  process.chdir(originalCwd);
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try {
+    process.chdir(originalCwd);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -489,47 +493,188 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     expect(perm.task).toBe("allow");
     expect(typeof perm.bash).toBe("object");
     expect(perm.bash["git push --force*"]).toBe("deny");
-    expect(perm.bash["git push --force-with-lease*"]).toBe("allow");
-    expect(perm.bash["rm -rf /*"]).toBe("deny");
-    expect(perm.bash["chmod -R 777 /*"]).toBe("deny");
-    expect(perm.bash["sudo *"]).toBe("ask");
-    expect(perm.bash["curl *"]).toBe("ask");
-    expect(perm.bash["wget *"]).toBe("ask");
+    expect(perm.bash["git push --force-with-lease*"]).toBe("deny");
+    expect(perm.bash["rm -rf /"]).toBe("deny");
+    expect(perm.bash["rm -rf /*"]).toBeUndefined();
+    expect(perm.bash["chmod -R 777 /"]).toBe("deny");
+    expect(perm.bash["chmod -R 777 /*"]).toBeUndefined();
+    expect(perm.bash["sudo *"]).toBe("deny");
+    expect(perm.bash["gh repo delete*"]).toBe("deny");
+    expect(perm.bash["curl *"]).toBeUndefined();
+    expect(perm.bash["wget *"]).toBeUndefined();
     // Stack hosts (vercel/supabase/…) are NOT shipped — only tooling defaults +
     // consumer `.agents/context.md` allowed-domains (after bkit:end).
     expect(perm.bash["curl *vercel.com*"]).toBeUndefined();
     expect(perm.bash["curl *github.com*"]).toBeUndefined();
     expect(perm.bash["wget *github.com*"]).toBeUndefined();
     expect(Object.keys(perm.bash).filter((k) => /^(curl|wget) \*[^*\s]+\*$/.test(k))).toEqual([]);
-    expect(perm.webfetch["*github.com*"]).toBe("allow");
     expect(perm.websearch).toBe("allow");
-    // webfetch is a URL-keyed map (opencode matches the resource against the requested
-    // URL); the template seeds `{ "*": "ask" }` and the resolved allowlist is layered on
-    // top (last-match-wins) — see injectOpencodeDerivedAllows.
-    expect(perm.webfetch["*"]).toBe("ask");
-    // Destructive-git + delete commands gated to parity with the Claude host
-    // (.claude/settings.json ask-list); opencode is never weaker than the Claude peer.
+    // The fetch tool is allowed outright: the hook refuses an off-allowlist URL once.
+    expect(perm.webfetch).toBe("allow");
+    // No ask row survives in the permission file: the hook refuses these once.
+    for (const cmd of [
+      "git filter-branch*",
+      "git rebase -i*",
+      "gh pr close*",
+      "gh release delete*",
+    ]) {
+      expect(perm.bash[cmd], `${cmd} must not be gated 'ask'`).not.toBe("ask");
+    }
+    // Work-loss commands are denied by the hook alone: no permission-file row for them.
     for (const cmd of [
       "git reset --hard*",
       "git clean -fd*",
-      "git filter-branch*",
       "git checkout -- .*",
       "git restore .*",
       "git stash drop*",
       "git stash clear*",
-      "git rebase -i*",
-      "gh repo delete*",
-      "gh pr close*",
-      "gh release delete*",
     ]) {
-      expect(perm.bash[cmd], `${cmd} must be gated 'ask'`).toBe("ask");
+      expect(perm.bash[cmd], `${cmd} carries no permission row`).toBeUndefined();
     }
-    // last-match-wins: the --force-with-lease allow MUST come after the --force deny,
+    // last-match-wins: the --force-with-lease ask MUST come after the --force deny,
     // else force-with-lease (which matches "git push --force*") would be denied.
     const keys = Object.keys(perm.bash);
     expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
       keys.indexOf("git push --force*"),
     );
+  });
+
+  /** opencode's rule: every glob is tried in key order and the LAST match decides. */
+  function lastMatch(table: Record<string, string>, command: string): string {
+    let verdict = "allow";
+    for (const [glob, v] of Object.entries(table)) {
+      const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+      if (re.test(command)) verdict = v;
+    }
+    return verdict;
+  }
+
+  const PUSH_VERDICTS = {
+    plain: "allow",
+    force: "deny",
+    forceShort: "deny",
+    forceAfterArgs: "deny",
+    lease: "deny",
+  };
+
+  function pushVerdicts(table: Record<string, string>): typeof PUSH_VERDICTS {
+    return {
+      plain: lastMatch(table, "git push origin dev"),
+      force: lastMatch(table, "git push --force origin dev"),
+      forceShort: lastMatch(table, "git push -f origin dev"),
+      forceAfterArgs: lastMatch(table, "git push origin dev --force"),
+      lease: lastMatch(table, "git push --force-with-lease origin dev"),
+    } as typeof PUSH_VERDICTS;
+  }
+
+  it("the rendered config ends on allow for a plain push, deny for a force push and deny for a lease push", () => {
+    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
+    expect(pushVerdicts(parsed.permission.bash)).toEqual(PUSH_VERDICTS);
+    const keys = Object.keys(parsed.permission.bash);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      keys.indexOf("git push *--force*"),
+    );
+    expect(keys.indexOf("git push -f*")).toBeGreaterThan(
+      keys.indexOf("git push * --force-with-lease*"),
+    );
+    expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
+      keys.indexOf("git push --force *"),
+    );
+    expect(parsed.permission.bash["git push*"]).toBeUndefined();
+  });
+
+  it("an old consumer config holding the lease allow value gives the same three verdicts after the merge", () => {
+    // The shape an install of the previous release wrote: the lease key held "allow",
+    // right after the force deny rows, with a consumer-only key after the template's keys.
+    const DST = path.join(".opencode", "opencode.json");
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({
+        permission: {
+          bash: {
+            "git push --force*": "deny",
+            "git push -f*": "deny",
+            "git push --force-with-lease*": "allow",
+            "git push --force *": "deny",
+            "git push * --force": "deny",
+            "my-own-tool*": "ask",
+          },
+        },
+      }),
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const bash = JSON.parse(fs.readFileSync(DST, "utf-8")).permission.bash as Record<
+      string,
+      string
+    >;
+    expect(bash["git push --force-with-lease*"]).toBe("deny");
+    expect(bash["my-own-tool*"]).toBe("ask");
+    expect(pushVerdicts(bash)).toEqual(PUSH_VERDICTS);
+    // The template's key order wins, keeping lease rows after "git push *--force*" and ahead
+    // of "git push -f*" and anywhere-force deny rows so combined force flags stay denied.
+    const keys = Object.keys(bash);
+    expect(keys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      keys.indexOf("git push *--force*"),
+    );
+    expect(keys.indexOf("git push -f*")).toBeGreaterThan(
+      keys.indexOf("git push * --force-with-lease*"),
+    );
+    expect(keys.indexOf("git push --force-with-lease*")).toBeLessThan(
+      keys.indexOf("git push * --force"),
+    );
+  });
+
+  it("force-push flags combined with --force-with-lease stay denied in permission.bash", () => {
+    const combinedForceCommands = [
+      "git push --force-with-lease --force origin main",
+      "git push --force-with-lease -f origin main",
+      "git push --force-with-lease origin +main",
+      "git push --force-with-lease -vf origin main",
+      "git push --force-with-lease origin dev --force",
+    ];
+
+    const rendered = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter"));
+    const renderedBash = rendered.permission.bash as Record<string, string>;
+    for (const cmd of combinedForceCommands) {
+      expect(lastMatch(renderedBash, cmd), `rendered: ${cmd}`).toBe("deny");
+    }
+
+    const DST = path.join(".opencode", "opencode.json");
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({
+        permission: {
+          bash: {
+            "git push --force*": "deny",
+            "git push -f*": "deny",
+            "git push --force-with-lease*": "allow",
+            "git push --force *": "deny",
+            "git push * --force": "deny",
+            "my-own-tool*": "ask",
+          },
+        },
+      }),
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8"));
+    const mergedBash = merged.permission.bash as Record<string, string>;
+    for (const cmd of combinedForceCommands) {
+      expect(lastMatch(mergedBash, cmd), `merged: ${cmd}`).toBe("deny");
+    }
   });
 
   // The other direction: the Claude side is never weaker than opencode.
@@ -541,27 +686,65 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
   //
   // All three hosts run an allowlisted-host fetch unprompted. They differ only on an
   // UNDECLARED host, where Cursor and opencode ask and Claude does not.
+  function sharedClaudeBashEntries(templatePath: string): string[] {
+    const parsed = JSON.parse(fs.readFileSync(templatePath, "utf-8")) as {
+      permissions: { deny: string[] };
+    };
+    return parsed.permissions.deny.filter((entry) => entry.startsWith("Bash("));
+  }
+
+  function renderClaudeSettingsInTempRepo(): {
+    permissions: { deny: string[] };
+  } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-claude-parity-"));
+    const prevCwd = process.cwd();
+    try {
+      fs.writeFileSync(
+        path.join(dir, "package.json"),
+        JSON.stringify({ name: "claude-parity", packageManager: "pnpm@10.4.1" }),
+        "utf-8",
+      );
+      process.chdir(dir);
+      const promptsMd = path.join(getBkitDocsRoot(), "prompts.md");
+      runClaudeModule({
+        dryRun: false,
+        tokens: {
+          DEFAULT_BRANCH: "main",
+          PROJECT_NAME: "claude-parity",
+          REPO_SLUG: "acme/claude-parity",
+        },
+        modelLookup: parseModelLookup(promptsMd),
+        opencodeModelLookup: new Map(),
+        effortMap: parseEffortMap(promptsMd),
+        advisories: [],
+        ws: makeWriteSet(),
+        logPrefix: "[bkit-install]",
+        postDispatch: [],
+        issueTracker: "github",
+      });
+      return JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf-8")) as {
+        permissions: { deny: string[] };
+      };
+    } finally {
+      process.chdir(prevCwd);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   it("claude settings gate every bash class opencode gates (reverse-direction parity)", () => {
-    const claudeSettings = JSON.parse(fs.readFileSync(CLAUDE_SETTINGS_TEMPLATE, "utf-8"));
-    const gated = new Set<string>([
-      ...claudeSettings.permissions.ask,
-      ...claudeSettings.permissions.deny,
-    ]);
-    // opencode `"<cmd> *": "ask"|"deny"` ↔ claude `Bash(<cmd>:*)` / `Bash(<cmd> *)`.
-    for (const cmd of [
-      "sudo",
-      "git reset --hard",
-      "git clean -fd",
-      "git filter-branch",
-      "git checkout -- .",
-      "git restore .",
-      "git stash drop",
-      "git stash clear",
-      "git rebase -i",
-      "gh repo delete",
-      "gh pr close",
-      "gh release delete",
-    ]) {
+    expect(sharedClaudeBashEntries(CLAUDE_SETTINGS_TEMPLATE)).toEqual([]);
+    const renderedOpencode = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter")) as {
+      permission: { bash: Record<string, string> };
+    };
+    const bashKeys = Object.keys(renderedOpencode.permission.bash);
+    expect(bashKeys).toContain("git push *--force*");
+    expect(bashKeys.indexOf("git push --force-with-lease*")).toBeGreaterThan(
+      bashKeys.indexOf("git push *--force*"),
+    );
+    const claudeSettings = renderClaudeSettingsInTempRepo();
+    const gated = new Set<string>(claudeSettings.permissions.deny);
+    // opencode `"<cmd> *": "deny"` ↔ claude `Bash(<cmd>:*)` / `Bash(<cmd> *)`.
+    for (const cmd of ["sudo", "gh repo delete"]) {
       const gatedHere = [...gated].some((p) => p.startsWith(`Bash(${cmd}`));
       expect(gatedHere, `Bash(${cmd}...) must be gated on the Claude host too`).toBe(true);
     }
@@ -574,28 +757,26 @@ describe("renderOpencodeJson — opencode custom-provider format", () => {
     }
   });
 
-  it("injects consumer allowed-domains into the fetch tool and never into shell allows", () => {
+  it("adds no consumer allowed-domain to the fetch tool or to shell allows", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-net-"));
-    fs.mkdirSync(path.join(tmp, ".agents"), { recursive: true });
-    fs.writeFileSync(
-      path.join(tmp, ".agents", "context.md"),
-      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nvercel.com\nsupabase.com\n<!-- allowed-domains:end -->\n",
-      "utf-8",
-    );
-    const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter", tmp));
-    // Shell fetch: no derived allow; `curl *` / `wget *` keep asking.
-    expect(parsed.permission.bash["curl *vercel.com*"]).toBeUndefined();
-    expect(parsed.permission.bash["wget *supabase.com*"]).toBeUndefined();
-    expect(parsed.permission.bash["curl *"]).toBe("ask");
-    expect(parsed.permission.bash["wget *"]).toBe("ask");
-    // Fetch tool — the same bases must reach the webfetch URL map, or a host on the
-    // allowlist still prompts when the agent uses the fetch tool instead of a shell.
-    expect(parsed.permission.webfetch["*vercel.com*"]).toBe("allow");
-    expect(parsed.permission.webfetch["*supabase.com*"]).toBe("allow");
-    // Last-match-wins: the catch-all ask must precede the derived allows.
-    const wfKeys = Object.keys(parsed.permission.webfetch);
-    expect(wfKeys.indexOf("*vercel.com*")).toBeGreaterThan(wfKeys.indexOf("*"));
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.mkdirSync(path.join(tmp, ".agents"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmp, ".agents", "context.md"),
+        "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nvercel.com\nsupabase.com\n<!-- allowed-domains:end -->\n",
+        "utf-8",
+      );
+      const parsed = JSON.parse(renderOpencodeJson(TEMPLATE, "github", "openrouter", tmp));
+      // Shell fetch: no derived allow and no `curl *` / `wget *` row.
+      expect(parsed.permission.bash["curl *vercel.com*"]).toBeUndefined();
+      expect(parsed.permission.bash["wget *supabase.com*"]).toBeUndefined();
+      expect(parsed.permission.bash["curl *"]).toBeUndefined();
+      expect(parsed.permission.bash["wget *"]).toBeUndefined();
+      // Fetch tool: allowed outright, so no per-host URL map exists.
+      expect(parsed.permission.webfetch).toBe("allow");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("ollama: npm driver, cloud baseURL, apiKey via {env:BKIT_OLLAMA_API_KEY}", () => {
@@ -776,5 +957,298 @@ describe("reconcileOpencodeJson — tracker mcp entry keeps consumer extras (#61
     expect(gh.url).toBe(tmpl.url);
     expect(gh.headers["X-MCP-Toolsets"]).toBe(["gists", "issues", ...rest].join(","));
     expect(ws.writes).toEqual([{ path: DST, action: "update" }]);
+  });
+});
+
+describe("reconcileOpencodeJson — retired permission.bash keys", () => {
+  const DST = path.join(".opencode", "opencode.json");
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+  it("prunes retired bkit-shipped permission.bash keys during reconcileOpencodeJson and keeps consumer keys", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              "rm -rf ~/*": "deny",
+              "rm -rf ~/": "deny",
+              "my-custom-tool *": "ask",
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    const ws = makeWriteSet();
+    reconcileOpencodeJson(renderOpencodeJson(TEMPLATE, "github", "openrouter"), DST, false, ws);
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    expect(merged.permission.bash["rm -rf ~/*"]).toBeUndefined();
+    expect(merged.permission.bash["rm -rf ~/"]).toBe("deny");
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.bash["*"]).toBe("allow");
+    expect(merged.permission.bash["curl *"]).toBeUndefined();
+    expect(merged.permission.bash["git push --force-with-lease*"]).toBe("deny");
+  });
+
+  it("reconcileOpencodeJson — retired permission.bash keys › prunes the retired OpenCode ask entries", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              "curl *": "ask",
+              "wget *": "ask",
+              "sudo *": "ask",
+              "git push*": "ask",
+              "my-custom-tool *": "ask",
+            },
+            read: { "*.env": "ask", "*.env.*": "ask", "*.pem": "deny", "my-own.txt": "ask" },
+            webfetch: { "*": "ask" },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: {
+        bash: Record<string, string>;
+        read: Record<string, string>;
+        webfetch: unknown;
+      };
+    };
+    expect(merged.permission.bash["curl *"]).toBeUndefined();
+    expect(merged.permission.bash["wget *"]).toBeUndefined();
+    expect(merged.permission.bash["sudo *"]).not.toBe("ask");
+    expect(merged.permission.bash["git push*"]).toBeUndefined();
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.read["*.env"]).toBeUndefined();
+    expect(merged.permission.read["*.env.*"]).toBeUndefined();
+    expect(merged.permission.read["my-own.txt"]).toBe("ask");
+    expect(merged.permission.webfetch).not.toEqual({ "*": "ask" });
+  });
+
+  it("reconcileOpencodeJson — retired permission.bash keys › prunes the over-broad root and chmod deny keys and keeps consumer keys", () => {
+    // The `/*` root and chmod keys v6.2.0 shipped in permission.bash.
+    const overBroad = [
+      "chmod -R 777 /*",
+      "rm -rf /*",
+      "rm -rf ~/*",
+      "rm -rf $HOME/*",
+      "rm -rf ${HOME}/*",
+      "rm -fr /*",
+      "rm -fr ~/*",
+      "rm -fr $HOME/*",
+      "rm -fr ${HOME}/*",
+    ];
+    // The bare root and chmod keys buildOpencodeShellPermissions still generates.
+    const bare = [
+      "rm -rf /",
+      "rm -rf ~",
+      "rm -rf ~/",
+      "rm -rf $HOME",
+      "rm -rf $HOME/",
+      "rm -rf ${HOME}",
+      "rm -rf ${HOME}/",
+      "rm -fr /",
+      "rm -fr ~",
+      "rm -fr ~/",
+      "rm -fr $HOME",
+      "rm -fr $HOME/",
+      "rm -fr ${HOME}",
+      "rm -fr ${HOME}/",
+      "chmod -R 777 /",
+      "chmod -R 777 / *",
+    ];
+    const consumer = { "rm -rf ./build/*": "deny", "my-custom-tool *": "ask" };
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify(
+        {
+          permission: {
+            bash: {
+              "*": "allow",
+              ...Object.fromEntries(overBroad.map((key) => [key, "deny"])),
+              ...Object.fromEntries(bare.map((key) => [key, "deny"])),
+              ...consumer,
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf-8",
+    );
+    const rendered = renderOpencodeJson(TEMPLATE, "github", "openrouter");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string> };
+    };
+    for (const key of overBroad) {
+      expect(merged.permission.bash[key], `${key} must be pruned`).toBeUndefined();
+    }
+    for (const key of bare) {
+      expect(merged.permission.bash[key], `${key} must stay denied`).toBe("deny");
+    }
+    expect(merged.permission.bash["rm -rf ./build/*"]).toBe("deny");
+    expect(merged.permission.bash["my-custom-tool *"]).toBe("ask");
+    expect(merged.permission.bash["*"]).toBe("allow");
+
+    // A second upgrade changes nothing.
+    const firstRun = fs.readFileSync(DST, "utf-8");
+    reconcileOpencodeJson(rendered, DST, false, makeWriteSet());
+    expect(fs.readFileSync(DST, "utf-8")).toBe(firstRun);
+  });
+
+  it("reconcileOpencodeJson — the shipped config holds no sudo, curl, wget or webfetch ask", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: { "*": "ask" } } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { bash: Record<string, string>; webfetch: unknown };
+    };
+    expect(merged.permission.webfetch).not.toEqual({ "*": "ask" });
+    expect(JSON.stringify(merged.permission.webfetch)).not.toContain('"ask"');
+    for (const key of ["sudo *", "curl *", "wget *"]) {
+      expect(merged.permission.bash[key], `${key} must not be 'ask'`).not.toBe("ask");
+    }
+    expect(JSON.stringify(merged.permission)).not.toContain('"ask"');
+  });
+
+  it("reconcileOpencodeJson — a webfetch map with a non-allow row survives the shipped plain allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    const consumerRules = {
+      "*": "ask",
+      "*a.com*": "allow",
+      "https://b/*": "deny",
+    };
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: consumerRules } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown; websearch: unknown };
+    };
+    // The retired `"*": "ask"` row is pruned; the non-allow row keeps the map.
+    expect(merged.permission.webfetch).toEqual({ "*a.com*": "allow", "https://b/*": "deny" });
+    // Other plain-string template values still apply as before.
+    expect(merged.permission.websearch).toBe("allow");
+  });
+
+  it("reconcileOpencodeJson — the v6.2.0 bkit-written webfetch map (ask plus host allows) becomes the shipped allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    const v620 = {
+      "*": "ask",
+      "*github.com*": "allow",
+      "*registry.npmjs.org*": "allow",
+      "*example.org*": "allow",
+    };
+    fs.writeFileSync(
+      DST,
+      JSON.stringify({ permission: { webfetch: v620 } }, null, 2) + "\n",
+      "utf-8",
+    );
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const merged = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(merged.permission.webfetch).toBe("allow");
+  });
+
+  it("reconcileOpencodeJson — a fresh install and an empty webfetch map get the shipped plain allow", () => {
+    fs.mkdirSync(".opencode", { recursive: true });
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const fresh = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(fresh.permission.webfetch).toBe("allow");
+
+    fs.writeFileSync(DST, JSON.stringify({ permission: { webfetch: {} } }) + "\n", "utf-8");
+    reconcileOpencodeJson(
+      renderOpencodeJson(TEMPLATE, "github", "openrouter"),
+      DST,
+      false,
+      makeWriteSet(),
+    );
+    const healed = JSON.parse(fs.readFileSync(DST, "utf-8")) as {
+      permission: { webfetch: unknown };
+    };
+    expect(healed.permission.webfetch).toBe("allow");
+  });
+});
+
+describe("renderOpencodeJson — fail closed on shell permission or JSON failure", () => {
+  const TEMPLATE = path.resolve(".bkit/shared/.opencode/opencode.json");
+
+  async function renderWhenShellPermissionsThrow(): Promise<string> {
+    vi.resetModules();
+    vi.doMock("../shell-permissions.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../shell-permissions.js")>();
+      return {
+        ...actual,
+        buildOpencodeShellPermissions: () => {
+          throw new Error("hook table load failed");
+        },
+      };
+    });
+    try {
+      const { renderOpencodeJson: isolatedRender } = await import("./opencode");
+      return isolatedRender(TEMPLATE, "github", "openrouter");
+    } finally {
+      vi.doUnmock("../shell-permissions.js");
+      vi.resetModules();
+    }
+  }
+
+  it("renderOpencodeJson fails closed instead of returning allow-all bash permissions when buildOpencodeShellPermissions throws", async () => {
+    await expect(renderWhenShellPermissionsThrow()).rejects.toThrow("hook table load failed");
+
+    const badTemplate = path.join(tmpDir, "bad-opencode.json");
+    fs.writeFileSync(badTemplate, "{ invalid json\n", "utf-8");
+    expect(() => renderOpencodeJson(badTemplate, "github", "openrouter")).toThrow();
   });
 });

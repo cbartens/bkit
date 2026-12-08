@@ -1450,6 +1450,17 @@ export function checkCoverage(store: string, corpus: CorpusFile[]): string[] {
     }
   }
 
+  // Every fit target is a rule or a clause.
+  const fitTargets = new Set([...ruleNames, ...ix.clauses.map((c) => c.name)]);
+  for (const e of ix.local) {
+    const target = e.fit?.match(/^fit `([^`]+)`/)?.[1];
+    if (target !== undefined && !fitTargets.has(target)) {
+      out.push(
+        `${e.file ?? `shared (${e.carriers})`}: ${e.fit} names no rule or clause: ${e.text}`,
+      );
+    }
+  }
+
   // Nothing extra: rule carriers.
   for (const r of ix.rules) {
     const sentences = splitSentences(r.text);

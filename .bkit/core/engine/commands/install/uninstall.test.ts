@@ -1,4 +1,5 @@
 // commands/install/uninstall.test.ts — P2.T3, P2.T5, P2.T7, P2.T8 — uninstall unit tests.
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -18,9 +19,30 @@ import {
   sha256,
   type BkitVersion,
 } from "../../install/version-file";
-import { findTemplateSource, getSharedRoot } from "../../shared/package-roots";
+import {
+  findTemplateSource,
+  getCoreRoot,
+  getSharedRoot,
+  getTemplatesRoot,
+  TEMPLATE_COPIES_DIR,
+} from "../../shared/package-roots";
 import { renderOpencodeJson } from "../../install/modules/opencode";
+import { syncTemplateCopies } from "../../install/template-copies";
+import { syncAreaMap } from "../../install/project-docs";
 import type { WriteSet } from "../../install/write";
+
+/** A scratch root the engine's package-root lookup answers with, or null for the real one. */
+const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
+vi.mock("node:url", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:url")>();
+  const fileURLToPath = (u: string | URL, o?: { windows?: boolean }) => {
+    const s = String(u);
+    if (pkgRootOverride.dir !== null && /\/shared\/package-roots\.(ts|js)$/.test(s))
+      return `${pkgRootOverride.dir}/.bkit/core/engine/shared/package-roots.ts`;
+    return actual.fileURLToPath(u, o);
+  };
+  return { ...actual, fileURLToPath, default: { ...actual, fileURLToPath } };
+});
 
 let tmpDir: string;
 
@@ -281,11 +303,114 @@ describe("buildDecisionTable — markered-text format", () => {
 });
 
 // ---------------------------------------------------------------------------
+// docs/areas.md — the area map install seeds, and its Project Documents row
+// ---------------------------------------------------------------------------
+
+describe("runUninstall — the seeded area map and its index row", () => {
+  const AREA_ROW =
+    "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | A purpose-based view of what the repository does, its major responsibilities and how they work together, readable without inspecting the code. |";
+  const DESIGN_ROW = "| `docs/design.md` | ○ | ○ | ○ | — | — | Our design system. |";
+  const starter = () => fs.readFileSync(path.join(getTemplatesRoot(), "docs", "areas.md"), "utf-8");
+  const indexWith = (...rows: string[]) =>
+    fs.readFileSync(findTemplateSource(".agents/docs.md")!, "utf-8") +
+    rows.map((r) => `${r}\n`).join("");
+
+  it("deletes a pristine area map, and the index once only bkit's row is left in it", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(AREA_ROW));
+    const table = buildDecisionTable(["core"], makeCtx());
+    expect(table.find((r) => r.file === "docs/areas.md")?.decision).toBe("delete");
+    await runUninstall(["core"], makeCtx());
+    expect(fileExists("docs/areas.md")).toBe(false);
+    expect(fileExists(".agents/docs.md")).toBe(false);
+    expect(fileExists("docs")).toBe(false);
+  });
+
+  it("keeps an edited area map byte-identical, and its row with it", async () => {
+    const edited = starter().replace(
+      "[The intended users, problem, result and main limits of the repository.]",
+      "Our billing service.",
+    );
+    writeFile("docs/areas.md", edited);
+    writeFile(".agents/docs.md", indexWith(AREA_ROW));
+    const table = buildDecisionTable(["core"], makeCtx());
+    expect(table.find((r) => r.file === "docs/areas.md")?.decision).toBe("preserve");
+    await runUninstall(["core"], makeCtx({ force: true }));
+    expect(readFile("docs/areas.md")).toBe(edited);
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(AREA_ROW);
+    expect(left).not.toContain("<!-- bkit:start -->");
+  });
+
+  it("removes only bkit's row and keeps the consumer's rows in the index", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(DESIGN_ROW, AREA_ROW));
+    await runUninstall(["core"], makeCtx());
+    expect(fileExists("docs/areas.md")).toBe(false);
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(DESIGN_ROW);
+    expect(left).not.toContain("docs/areas.md");
+    expect(left).not.toContain("<!-- bkit:start -->");
+  });
+
+  it("keeps the index when the consumer wrote anything else outside the block", async () => {
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(AREA_ROW) + "\n## Our notes\n\nRead docs/ first.\n");
+    await runUninstall(["core"], makeCtx());
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain("## Our notes");
+    expect(left).not.toContain(AREA_ROW);
+  });
+
+  it("keeps a row for the area map that the consumer reworded", async () => {
+    const reworded = AREA_ROW.replace("A purpose-based view", "Our view");
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", indexWith(reworded));
+    await runUninstall(["core"], makeCtx());
+    expect(readFile(".agents/docs.md")).toContain(reworded);
+  });
+
+  it("drops bkit's row when the consumer already deleted the area map", async () => {
+    writeFile(".agents/docs.md", indexWith(DESIGN_ROW, AREA_ROW));
+    await runUninstall(["core"], makeCtx());
+    const left = readFile(".agents/docs.md");
+    expect(left).toContain(DESIGN_ROW);
+    expect(left).not.toContain(AREA_ROW);
+  });
+
+  it("keeps a map migrated from a legacy docs/components.md, which holds the consumer's text", async () => {
+    writeFile(
+      "docs/components.md",
+      "# Components\n\nA purpose-based view of what the repository does, for our team.\n\n## Billing\n\nInvoices and refunds.\n",
+    );
+    writeFile(".agents/docs.md", indexWith());
+    expect(syncAreaMap(tmpDir, { dryRun: false }).outcome).toBe("migrated");
+    const migrated = readFile("docs/areas.md");
+    expect(migrated).toContain("Invoices and refunds.");
+    await runUninstall(["core"], makeCtx());
+    expect(readFile("docs/areas.md")).toBe(migrated);
+    expect(readFile(".agents/docs.md")).toContain(AREA_ROW);
+  });
+
+  it("leaves both files alone on a targeted (non-core) uninstall and on a dry run", async () => {
+    const index = indexWith(AREA_ROW);
+    writeFile("docs/areas.md", starter());
+    writeFile(".agents/docs.md", index);
+    const targeted = buildDecisionTable(["claude"], makeCtx());
+    expect(targeted.some((r) => r.file === "docs/areas.md")).toBe(false);
+    await runUninstall(["claude"], makeCtx());
+    await runUninstall(["core"], makeCtx({ dryRun: true }));
+    expect(readFile("docs/areas.md")).toBe(starter());
+    expect(readFile(".agents/docs.md")).toBe(index);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // buildDecisionTable — byte-equal-text files (owned, hash-guarded)
 // ---------------------------------------------------------------------------
 
 describe("buildDecisionTable — byte-equal-text hash guard", () => {
-  // `.bkit/.env.example` is an owned byte-equal-text file (claude module).
+  // `.bkit/.env.example` is an owned byte-equal-text file (core module).
   const OWNED = ".bkit/.env.example";
   const version = (canonicalHashes: Record<string, string>): BkitVersion => ({
     pinnedVersion: "5.0.0",
@@ -296,7 +421,7 @@ describe("buildDecisionTable — byte-equal-text hash guard", () => {
   it("byte-equal-text file: no recorded hash → skip-unknown", () => {
     writeFile(OWNED, "BKIT_GH_TOKEN=\n");
     // No .bkit/version file → no hash recorded
-    const table = buildDecisionTable(["claude"], makeCtx());
+    const table = buildDecisionTable(["core"], makeCtx());
     expect(table.find((r) => r.file === OWNED)!.decision).toBe("skip-unknown");
   });
 
@@ -304,21 +429,21 @@ describe("buildDecisionTable — byte-equal-text hash guard", () => {
     const content = "BKIT_GH_TOKEN=\n";
     writeFile(OWNED, content);
     writeBkitVersionFile(version({ [OWNED]: sha256(content) }));
-    const table = buildDecisionTable(["claude"], makeCtx());
+    const table = buildDecisionTable(["core"], makeCtx());
     expect(table.find((r) => r.file === OWNED)!.decision).toBe("delete");
   });
 
   it("byte-equal-text file: hash mismatch (consumer modified) → skip-modified", () => {
     writeFile(OWNED, "BKIT_GH_TOKEN=consumer\n");
     writeBkitVersionFile(version({ [OWNED]: sha256("BKIT_GH_TOKEN=\n") }));
-    const table = buildDecisionTable(["claude"], makeCtx());
+    const table = buildDecisionTable(["core"], makeCtx());
     expect(table.find((r) => r.file === OWNED)!.decision).toBe("skip-modified");
   });
 
   it("byte-equal-text with --force → decision=delete regardless of hash", () => {
     writeFile(OWNED, "BKIT_GH_TOKEN=consumer\n");
     writeBkitVersionFile(version({ [OWNED]: sha256("BKIT_GH_TOKEN=\n") }));
-    const table = buildDecisionTable(["claude"], makeCtx({ force: true }));
+    const table = buildDecisionTable(["core"], makeCtx({ force: true }));
     const entry = table.find((r) => r.file === OWNED)!;
     expect(entry.decision).toBe("delete");
     expect(entry.reason).toContain("--force");
@@ -329,8 +454,18 @@ describe("buildDecisionTable — byte-equal-text hash guard", () => {
     const versionFilePath = path.join(tmpDir, ".bkit", "version");
     fs.mkdirSync(path.dirname(versionFilePath), { recursive: true });
     fs.writeFileSync(versionFilePath, "0.6.0\n", "utf-8");
-    const table = buildDecisionTable(["claude"], makeCtx());
+    const table = buildDecisionTable(["core"], makeCtx());
     expect(table.find((r) => r.file === OWNED)!.decision).toBe("skip-unknown");
+  });
+
+  it("a targeted host uninstall leaves the core-owned file out of the table", () => {
+    const content = "BKIT_GH_TOKEN=\n";
+    writeFile(OWNED, content);
+    writeBkitVersionFile(version({ [OWNED]: sha256(content) }));
+    for (const host of ["claude", "cursor"] as const) {
+      const table = buildDecisionTable([host], makeCtx());
+      expect(table.find((r) => r.file === OWNED)).toBeUndefined();
+    }
   });
 
   it("an adopted template is never in the table, whatever its content", () => {
@@ -499,7 +634,7 @@ describe("runUninstall — round-trip", () => {
 
   it("preserves byte-equal-text file when hash unknown", async () => {
     writeFile(".bkit/.env.example", "BKIT_GH_TOKEN=\n");
-    await runUninstall(["claude"], makeCtx());
+    await runUninstall(["core"], makeCtx());
     expect(fileExists(".bkit/.env.example")).toBe(true);
   });
 
@@ -511,7 +646,7 @@ describe("runUninstall — round-trip", () => {
       canonicalHashes: { ".bkit/.env.example": sha256(content) },
       claudeAllowDerived: [],
     });
-    await runUninstall(["claude"], makeCtx());
+    await runUninstall(["core"], makeCtx());
     expect(fileExists(".bkit/.env.example")).toBe(false);
   });
 
@@ -522,7 +657,7 @@ describe("runUninstall — round-trip", () => {
       canonicalHashes: { ".bkit/.env.example": sha256("BKIT_GH_TOKEN=\n") },
       claudeAllowDerived: [],
     });
-    await runUninstall(["claude"], makeCtx());
+    await runUninstall(["core"], makeCtx());
     expect(readFile(".bkit/.env.example")).toBe("BKIT_GH_TOKEN=consumer\n");
   });
 });
@@ -1227,3 +1362,95 @@ describe.each(["claude", "cursor", "codex"] as const)(
     });
   },
 );
+
+// ---------------------------------------------------------------------------
+// runUninstall — bkit's own repository keeps `.bkit/templates/` and the payload
+// links. The package root is a scratch git checkout; the engine's package-root
+// lookup answers with it.
+// ---------------------------------------------------------------------------
+
+describe("runUninstall — bkit's own repository", () => {
+  const roots = { core: getCoreRoot(), shared: getSharedRoot(), templates: getTemplatesRoot() };
+  const dirs: string[] = [];
+  const links = [path.join(".bkit", "core"), path.join(".bkit", "shared")];
+
+  afterEach(() => {
+    pkgRootOverride.dir = null;
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const git = (cwd: string, ...args: string[]) => {
+    const res = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd,
+      encoding: "utf-8",
+    });
+    expect(res.status, res.stderr).toBe(0);
+  };
+
+  function tmp(): string {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-uninstall-own-")));
+    dirs.push(d);
+    return d;
+  }
+
+  /** A package root checkout whose payload folders link to the real ones; the lookup answers with it. */
+  function fixturePkgRoot(): string {
+    const root = tmp();
+    git(root, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(root, "README.md"), "x\n");
+    git(root, "add", "README.md");
+    git(root, "commit", "-q", "-m", "init");
+    fs.mkdirSync(path.join(root, ".bkit"));
+    fs.symlinkSync(roots.core, path.join(root, ".bkit", "core"));
+    fs.symlinkSync(roots.shared, path.join(root, ".bkit", "shared"));
+    fs.symlinkSync(roots.templates, path.join(root, TEMPLATE_COPIES_DIR));
+    pkgRootOverride.dir = root;
+    return root;
+  }
+
+  /** `.bkit/templates/` with one copy, and the two payload links. */
+  function seedInstall(dir: string): void {
+    fs.mkdirSync(path.join(dir, TEMPLATE_COPIES_DIR), { recursive: true });
+    fs.writeFileSync(path.join(dir, TEMPLATE_COPIES_DIR, "a.md"), "a\n");
+    fs.symlinkSync(roots.core, path.join(dir, ".bkit", "core"));
+    fs.symlinkSync(roots.shared, path.join(dir, ".bkit", "shared"));
+  }
+
+  function linkedWorktree(root: string): string {
+    const wt = path.join(tmp(), "wt");
+    git(root, "worktree", "add", "-q", "-b", "wt", wt);
+    return wt;
+  }
+
+  it("leaves .bkit/templates/ and the payload links in a linked worktree of the package root", async () => {
+    const wt = linkedWorktree(fixturePkgRoot());
+    seedInstall(wt);
+    const result = await runUninstall(["core"], makeCtx({ cwd: wt }));
+    expect(result.deleted).not.toContain(TEMPLATE_COPIES_DIR);
+    expect(fs.existsSync(path.join(wt, TEMPLATE_COPIES_DIR, "a.md"))).toBe(true);
+    for (const rel of links) expect(fs.lstatSync(path.join(wt, rel)).isSymbolicLink()).toBe(true);
+  });
+
+  it("still deletes .bkit/templates/ and the payload links in an ordinary consumer folder", async () => {
+    fixturePkgRoot();
+    const consumer = tmp();
+    seedInstall(consumer);
+    const result = await runUninstall(["core"], makeCtx({ cwd: consumer }));
+    expect(result.deleted).toContain(TEMPLATE_COPIES_DIR);
+    expect(fs.existsSync(path.join(consumer, TEMPLATE_COPIES_DIR))).toBe(false);
+    for (const rel of links) expect(fs.existsSync(path.join(consumer, rel))).toBe(false);
+  });
+
+  it("install and uninstall agree on a linked worktree: neither changes .bkit/templates/", async () => {
+    const wt = linkedWorktree(fixturePkgRoot());
+    seedInstall(wt);
+    const ws: WriteSet = { writes: [] };
+    expect(syncTemplateCopies(wt, { dryRun: true, ws })).toEqual({
+      changed: [],
+      added: [],
+      removed: [],
+    });
+    const result = await runUninstall(["core"], makeCtx({ cwd: wt, dryRun: true }));
+    expect(result.deleted.filter((p) => p.startsWith(TEMPLATE_COPIES_DIR))).toEqual([]);
+  });
+});

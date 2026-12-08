@@ -3,11 +3,11 @@
 //
 // Twin of `.claude/hooks/bkit-readguard.cjs`: same engine and payload adapter (bkit's
 // `core/hooks/readguard-engine.js` / `readguard-payload.js`). Reads arrive as `view_file`
-// (`AbsolutePath`, optional `StartLine` / `EndLine`) and shell as `run_command`
-// (`CommandLine`, `Cwd`). When an agent re-reads a line range of a file it already read in
-// this conversation, and the file has not changed since, it delivers a note so the agent
-// uses the earlier output. Plain shell forms only: `cat FILE`, `sed -n 'A,Bp' FILE`,
-// `head` / `tail` with a line count.
+// (`AbsolutePath`, IDE/CLI) or `read_file` (`Path`, App 2.0), with optional `StartLine` /
+// `EndLine`, and shell arrives as `run_command` (`CommandLine`, `Cwd`). When an agent
+// re-reads a line range of a file it already read in this conversation, and the file has
+// not changed since, it delivers a note so the agent uses the earlier output. Plain shell
+// forms only: `cat FILE`, `sed -n 'A,Bp' FILE`, `head` / `tail` with a line count.
 //
 // Antigravity's hook contract, live-verified on the agy CLI (bkit's
 // `core/hooks/antigravity-hook.js`): stdin `{ conversationId, toolCall: { name, args } }`,
@@ -15,15 +15,15 @@
 // is delivered by denying the repeat read once; the agent's retry goes through.
 //
 // REGISTRATION: `.agents/plugins/bkit/hooks.json`, PreToolUse matcher
-// `view_file|run_command`. Antigravity has no compaction hook, so the log is never
-// cleared on a summary; the note tells the agent to re-read when the earlier output is
-// no longer in its context. See .bkit/providers.md § ReadGuard.
+// `view_file|read_file|run_command`. Antigravity has no compaction hook, so the log is
+// never cleared on a summary; the note tells the agent to re-read when the earlier output
+// is no longer in its context. See .bkit/providers.md § ReadGuard.
 //
 // CONTRACT — do not regress:
 //   - ADVISORY, DELIVERED BY ONE BLOCK: a repeat read is denied once with the note; the
 //     identical retry is allowed.
 //   - FAIL OPEN: one top-level catch emits a bare allow on any error.
-//   - PER CONVERSATION: Antigravity has no native subagents.
+//   - PER CONVERSATION: each `invoke_subagent` run gets its own `conversationId`.
 //   - STATE: OS temp dir, GC'd after 24h. Never writes into the consumer repo.
 //
 // MODES (BKIT_READGUARD): unset → advisory [DEFAULT] | "off" → no-op.
@@ -41,6 +41,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+
+// {{BKIT_PART shell-lex.js}}
 
 // {{BKIT_PART readguard-engine.js}}
 

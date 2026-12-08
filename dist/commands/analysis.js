@@ -19,7 +19,7 @@
 //
 // All computation is advisory + inform-only; never gates any workflow.
 // See DE-34 for the shared-entrypoint + crash-isolation contract.
-import { AGENT_CONTEXT_CAP, UNJUSTIFIED_REASON, foldFrom, } from "../ledgers/telemetry.js";
+import { AGENT_CONTEXT_CAP, UNJUSTIFIED_REASON, compactionBoundsProblem, foldFrom, } from "../ledgers/telemetry.js";
 // ---------------------------------------------------------------------------
 // Counts / rates summary
 // ---------------------------------------------------------------------------
@@ -273,7 +273,153 @@ export function computeDeferralDiscipline(rows) {
         b.total - a.total ||
         a.writer.localeCompare(b.writer));
 }
-export function computeRunFigures(outcomeRows, counterRows, complianceRows) {
+function isObjectRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function measuredCompactionPair(scope) {
+    if (!scope)
+        return null;
+    const { compactions: c, compactionRulesRereads: r } = scope;
+    if (typeof c === "number" &&
+        Number.isInteger(c) &&
+        c >= 0 &&
+        typeof r === "number" &&
+        Number.isInteger(r) &&
+        r >= 0 &&
+        r <= c) {
+        return [c, r];
+    }
+    return null;
+}
+function outcomeCompactionPair(r) {
+    if (!isObjectRecord(r) || compactionBoundsProblem("outcome", r) !== undefined) {
+        return null;
+    }
+    if (r.context !== undefined &&
+        (!isObjectRecord(r.context) ||
+            compactionBoundsProblem("outcome.context", r.context) !== undefined)) {
+        return null;
+    }
+    const scope = r.compactions !== undefined || r.compactionRulesRereads !== undefined ? r : r.context;
+    return measuredCompactionPair(scope);
+}
+function chatAgentUsageBlocks(agents) {
+    if (agents === undefined)
+        return [];
+    if (!isObjectRecord(agents))
+        return null;
+    const byAgent = agents["byAgent"];
+    if (byAgent === undefined)
+        return [];
+    if (!isObjectRecord(byAgent))
+        return null;
+    const blocks = [];
+    for (const [name, entry] of Object.entries(byAgent)) {
+        if (!isObjectRecord(entry))
+            return null;
+        const usage = entry["usage"];
+        if (usage === undefined)
+            continue;
+        if (!isObjectRecord(usage) ||
+            compactionBoundsProblem(`agents.byAgent.${name}.usage`, usage) !== undefined) {
+            return null;
+        }
+        blocks.push(usage);
+    }
+    return blocks;
+}
+function chatByRunEntryValid(label, entry) {
+    if (!isObjectRecord(entry) || compactionBoundsProblem(label, entry) !== undefined) {
+        return false;
+    }
+    for (const sub of ["main", "agents"]) {
+        const block = entry[sub];
+        if (block !== undefined &&
+            (!isObjectRecord(block) || compactionBoundsProblem(`${label}.${sub}`, block) !== undefined)) {
+            return false;
+        }
+    }
+    return true;
+}
+function chatByRunValid(byRun) {
+    if (byRun === undefined || byRun === null)
+        return true;
+    if (Array.isArray(byRun)) {
+        return byRun.every((item, i) => chatByRunEntryValid(`usage.byRun[${i}]`, item));
+    }
+    if (!isObjectRecord(byRun))
+        return false;
+    return Object.entries(byRun).every(([key, entry]) => chatByRunEntryValid(`usage.byRun.${key}`, entry));
+}
+function componentSumMatches(totalVal, parts, key) {
+    if (!parts.some((p) => p[key] !== undefined))
+        return true;
+    let sum = 0;
+    for (const p of parts) {
+        const v = p[key];
+        if (v === undefined)
+            continue;
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0)
+            return false;
+        sum += v;
+    }
+    return sum === totalVal;
+}
+function chatCompactionPair(c) {
+    if (!isObjectRecord(c.usage))
+        return null;
+    const total = c.usage["total"];
+    if (!isObjectRecord(total) || compactionBoundsProblem("usage.total", total) !== undefined) {
+        return null;
+    }
+    const main = c.usage["main"];
+    if (main !== undefined &&
+        (!isObjectRecord(main) || compactionBoundsProblem("usage.main", main) !== undefined)) {
+        return null;
+    }
+    if (!chatByRunValid(c.usage["byRun"]))
+        return null;
+    const agentBlocks = chatAgentUsageBlocks(c.agents);
+    if (agentBlocks === null)
+        return null;
+    const pair = measuredCompactionPair({
+        compactions: total["compactions"],
+        compactionRulesRereads: total["compactionRulesRereads"],
+    });
+    if (!pair)
+        return null;
+    const parts = [...(main ? [main] : []), ...agentBlocks];
+    if (!componentSumMatches(pair[0], parts, "compactions"))
+        return null;
+    if (!componentSumMatches(pair[1], parts, "compactionRulesRereads"))
+        return null;
+    return pair;
+}
+/** Sum post-compaction `.agents/rules.md` re-reads across outcome and optional chat rows. */
+export function computeCompactionRereads(outcomeRows, chatRows = []) {
+    let compactions = 0;
+    let rereads = 0;
+    for (const r of outcomeRows) {
+        const pair = outcomeCompactionPair(r);
+        if (pair) {
+            compactions += pair[0];
+            rereads += pair[1];
+        }
+    }
+    for (const c of chatRows) {
+        const pair = chatCompactionPair(c);
+        if (pair) {
+            compactions += pair[0];
+            rereads += pair[1];
+        }
+    }
+    return {
+        compactions,
+        rereads,
+        rate: compactions > 0 ? rereads / compactions : null,
+    };
+}
+export function computeRunFigures(outcomeRows, counterRows, complianceRows, chatRows = []) {
     return {
         outcomes: outcomeRows.length,
         compliance: complianceRows.length,
@@ -283,6 +429,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows) {
         versionCompliance: computeVersionCompliance(complianceRows),
         challengeGate: computeChallengeGate(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
+        compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
     };
 }
 function runFigureLines(label, f) {
@@ -314,9 +461,16 @@ function runFigureLines(label, f) {
             lines.push(`  v${v.version}: ${(v.passRate * 100).toFixed(1)}% pass (${v.totalRuns} runs)`);
         }
     }
+    const { compactions, rereads, rate } = f.compactionRereads;
+    lines.push(`[bkit-analysis] (${label}) Post-compaction rules re-reads: ${rereads}/${compactions} (${rate !== null ? `${(rate * 100).toFixed(1)}%` : "n/a"})`);
     return lines;
 }
-/** Analyse the folded rows of `paths`, leaving out rows of `skipKinds`. */
+/**
+ * Analyse the folded rows of `paths`, leaving out rows of `skipKinds`.
+ * Folds whole rows in memory rather than querying `--brief` because the report
+ * aggregates numeric `time`, `lines`, `steps`, `counter`, `rule`, `build` and
+ * `reason` payloads that `--brief` omits.
+ */
 export function runAnalysis(paths, skipKinds = new Set()) {
     const { state, rowCount, malformedLineCount } = foldFrom(paths);
     const events = [...state.values()].filter((ev) => !skipKinds.has(ev.kind));
@@ -324,6 +478,7 @@ export function runAnalysis(paths, skipKinds = new Set()) {
         outcome: [],
         counter: [],
         compliance: [],
+        chat: [],
     });
     const bySource = {
         workflow: grouped(),
@@ -341,14 +496,17 @@ export function runAnalysis(paths, skipKinds = new Set()) {
         else if (ev.kind === "compliance") {
             g.compliance.push(ev);
         }
+        else if (ev.kind === "chat") {
+            g.chat.push(ev);
+        }
         else if (ev.kind === "deferral") {
             deferralRows.push(ev);
         }
     }
     const counts = computeCounts(events);
     const runs = {
-        workflow: computeRunFigures(bySource.workflow.outcome, bySource.workflow.counter, bySource.workflow.compliance),
-        utility: computeRunFigures(bySource.utility.outcome, bySource.utility.counter, bySource.utility.compliance),
+        workflow: computeRunFigures(bySource.workflow.outcome, bySource.workflow.counter, bySource.workflow.compliance, bySource.workflow.chat),
+        utility: computeRunFigures(bySource.utility.outcome, bySource.utility.counter, bySource.utility.compliance, bySource.utility.chat),
     };
     const deferralDiscipline = computeDeferralDiscipline(deferralRows);
     const reportLines = [

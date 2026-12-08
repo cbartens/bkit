@@ -162,6 +162,7 @@ PUSH_BRANCH_SHA=""
 PUSH_SHAS=""
 PUSH_UPDATES=""
 PUSH_SHARED_SHAS=""
+PUSH_MAIN_SHAS=""
 PUSH_BRANCH_REMOTE_SHA=""
 if [ ! -t 0 ]; then
   while read -r _push_local_ref push_local_sha push_remote_ref push_remote_sha; do
@@ -180,6 +181,7 @@ if [ ! -t 0 ]; then
         case "$push_remote_ref" in
           refs/heads/dev|refs/heads/main) PUSH_SHARED_SHAS="$PUSH_SHARED_SHAS $push_local_sha" ;;
         esac
+        [ "$push_remote_ref" = "refs/heads/main" ] && PUSH_MAIN_SHAS="$PUSH_MAIN_SHAS $push_local_sha"
         ;;
     esac
   done
@@ -261,12 +263,12 @@ case "$BRANCH" in
             echo "[pre-push] HEAD on '$BRANCH' carries a CI-suppressing token and PR #$OPEN_PR is open, but every file changed since the remote head $PUSH_BRANCH_REMOTE_SHA is bookkeeping — the PR's checks at that head still cover the code; allowing." >&2
           else
             echo "[pre-push] BLOCKED: HEAD on '$BRANCH' carries a CI-suppressing token and PR #$OPEN_PR is open — its checks would stay vacuously green." >&2
-            echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && git push" >&2
+            echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && pnpm bkit branches push --mode=feature" >&2
             exit 1
           fi
         elif [ "$PR_LOOKUP_FULL" = "1" ]; then
           echo "[pre-push] BLOCKED: HEAD on '$BRANCH' carries a CI-suppressing token and $PR_LOOKUP — an open PR for this branch cannot be ruled out." >&2
-          echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && git push" >&2
+          echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && pnpm bkit branches push --mode=feature" >&2
           exit 1
         fi
       else
@@ -292,9 +294,13 @@ fi
 # the open-PR guard above (workflows push `[skip ci]` code heads mid-run).
 for push_sha in $PUSH_SHARED_SHAS; do
   if pnpm -s bkit ci skip-token --ref="$push_sha" < /dev/null > /dev/null; then
-    if ! pnpm -s bkit ci min-push --ref="$push_sha" < /dev/null > /dev/null; then
+    # A push to main also runs the audit check: audit reports may skip CI on dev only.
+    push_target=""
+    case " $PUSH_MAIN_SHAS " in *" $push_sha "*) push_target="--target=main" ;; esac
+    # shellcheck disable=SC2086 # the target flag is one fixed word or empty
+    if ! pnpm -s bkit ci min-push --ref="$push_sha" $push_target < /dev/null > /dev/null; then
       echo "[pre-push] BLOCKED: $push_sha carries a CI-suppressing token and changes files outside the min-push paths (what bkit writes, plus bkit.testing.minPushPaths) — that code would land on dev / main with no CI run." >&2
-      echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && git push" >&2
+      echo "[pre-push] Add a clean trigger commit and re-push:  git commit --allow-empty -m \"chore: trigger CI\" && pnpm bkit branches push --mode=feature" >&2
       exit 1
     fi
   fi
@@ -388,11 +394,21 @@ if [ -n "$PUSH_DEV_SHA" ] && [ -f scripts/ci/lanes/bkit-resolve-push-base.mjs ];
   fi
 fi
 
-# bkit repo only: committed `dist/` must equal the `tsc` output of committed source, and
-# actionlint over `.github/workflows/*` (skips when actionlint is absent). A min push
-# skips both: it changes no code.
+# bkit repo only: `dist/` must equal the `tsc` output of the same tree, and actionlint over
+# `.github/workflows/*` (skips when actionlint is absent). The dist check judges the commit pushed
+# to `dev`, else the commit pushed to the checked-out branch; with neither (a tag push, a delete, a
+# branch that is not checked out) it reads the index. A min push skips both: it changes no code.
 if [ "$MIN_PUSH" != "1" ]; then
-  pnpm bkit:check:dist < /dev/null
+  DIST_REF="${PUSH_DEV_SHA:-$PUSH_BRANCH_SHA}"
+  case "$DIST_REF" in
+    *[!0]*) ;;
+    *) DIST_REF="" ;;
+  esac
+  if [ -n "$DIST_REF" ]; then
+    pnpm bkit:check:dist --ref="$DIST_REF" < /dev/null
+  else
+    pnpm bkit:check:dist < /dev/null
+  fi
   pnpm bkit:lint:workflows < /dev/null
 fi
 

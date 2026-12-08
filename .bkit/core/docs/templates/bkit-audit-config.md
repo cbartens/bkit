@@ -11,7 +11,7 @@
 >
 > **Rules:**
 >
-> - NEVER print or copy a secret value.
+> - NEVER print or copy a token, key or secret value.
 > - Record a secret by its name, presence, dates and truncated SHA-256 fingerprint only.
 > - Use dashboards, CLIs and APIs read-only.
 > - NEVER change a setting, secret or DNS record.
@@ -167,9 +167,9 @@ Code is reviewed, but dashboards are not. A dashboard change (hosting, database,
 Within a severity, list secrets and production findings first.
 
 <!-- prettier-ignore -->
-| ID | Severity | Location | Evidence | Expected |
-| --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Location | Evidence | Expected | Key |
+| --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`.
 

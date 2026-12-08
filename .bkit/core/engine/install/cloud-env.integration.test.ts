@@ -109,10 +109,12 @@ describe("T4 — the derived egress set reaches all five surfaces", () => {
 
         // 4 — .claude/settings.json WebFetch grants
         expect(settings.permissions.allow).toContain(`WebFetch(domain:${probe})`);
-
-        // 5 — .opencode/opencode.json permission.webfetch `*{base}*` keys
-        expect(opencode).toContain(probe);
       }
+
+      // 5 — .opencode/opencode.json allows the fetch tool outright; the guard hook judges the host
+      expect(
+        (JSON.parse(opencode) as { permission: { webfetch: string } }).permission.webfetch,
+      ).toBe("allow");
 
       // The installed tracker's server is the one bkit entry in every MCP config.
       const mcpKeys = (rel: string, key: "mcpServers" | "mcp") =>

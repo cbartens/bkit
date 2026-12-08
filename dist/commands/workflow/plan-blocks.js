@@ -29,6 +29,12 @@ export const PLAN_FIELDS = [
 ];
 /** Why every plan reader (`tests`, `tasks`, `ledgers triage`) refuses a plan with no task blocks. */
 export const NO_MARKERS_REASON = "this plan has no task markers; run /bkit-build again to convert it";
+/** Heading title of an engine-appended test-takeover group. */
+export const TAKEOVER_GROUP_TITLE = "Planned tests the build took over";
+/** Heading title of an engine-appended build-challenge group for `round`. */
+export const challengeGroupTitle = (round) => `Challenge round ${round} findings`;
+/** True when `title` names an engine-appended takeover or build-challenge group. */
+export const isEngineAppendedGroupTitle = (title) => title === TAKEOVER_GROUP_TITLE || /^Challenge round \d+ findings$/.test(title);
 const tableCells = (row) => row
     .split("|")
     .slice(1, -1)
@@ -78,7 +84,7 @@ export function reuseInventory(text) {
         const cells = tableCells(lines[i]);
         rows.push({
             line: lines[i],
-            files: [...(cells[file] ?? "").matchAll(/`([^`]+)`/g)].map((m) => path.posix.normalize(m[1])),
+            files: rawSpans(cells[file] ?? "").map((f) => path.posix.normalize(f)),
             decision: decision < 0 ? "" : (cells[decision] ?? ""),
         });
     }
@@ -148,35 +154,66 @@ const SINGLE_FIELDS = new Set([
 ]);
 const MARKER = /^\s*<!--\s*bkit:(group|task)\s+(\d+)\s+(start|end)\s*-->\s*$/;
 const GROUP_HEAD = /^###\s+(?:TASK\s+)?GROUP\s+(\d+):\s*(.*)$/;
-const TASK_HEAD = /^\s*- \[([ xX])\] \*\*TASK (\d+):\*\*\s*(.*)$/;
+export const TASK_HEAD = /^\s*- \[([ xX])\] \*\*TASK (\d+):\*\*\s*(.*)$/;
 const LABEL_LINE = /^(\s*)(?:- )?\*\*([A-Za-z][A-Za-z -]*?):\*\*\s*(.*)$/;
 const SUB_BULLET = /^(\s*)- (.*)$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+/** The open fence after a line; closing fences match its character and minimum length. */
+export function nextFence(line, open) {
+    const mark = FENCE.exec(line)?.[1];
+    // A closing fence carries no info string: only the fence characters and spaces.
+    const closes = open !== null && mark?.startsWith(open) === true && FENCE_CLOSE.test(line);
+    return mark !== undefined && (open === null || closes) ? (open === null ? mark : null) : open;
+}
 const STRAY_TASK = /\*\*\s*task\s+\d+/i;
 /** A bold `**TASK N:**` inside a task block other than its own task line. */
 const INNER_TASK = /(?<!\S)\*\*task\s+\d+\s*:?\s*\*\*/i;
 const STRAY_FIELD = new RegExp(String.raw `\*\*\s*(${[...PLAN_FIELDS, "TEST-ORDER EXCEPTION"].join("|")})\s*(?::\*\*|\*\*\s*:)`, "i");
+/**
+ * One inline code span of a plan line, its text the one capture group: `\`` inside it is a
+ * backtick, so the span ends at the first later backtick no backslash precedes. A span ending
+ * in a backslash therefore runs on to the next unescaped backtick: into the next span on the
+ * line when one follows, else it ends at its own closing backtick.
+ */
+export const CODE_SPAN = /`((?:\\`|[^`])+)`/.source;
+/** A span of two or more backticks, a `CODE_SPAN`, or an empty one-backtick span. */
+export const ANY_SPAN = new RegExp(String.raw `(\x60{2,})[\s\S]*?\1|${CODE_SPAN}|\x60\x60`, "g");
 /** `text` with inline code spans removed: prose naming a label is not the label. */
-const withoutCode = (text) => text.replace(/(`+)[\s\S]*?\1/g, "");
-const spansOf = (text) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+const withoutCode = (text) => text.replace(ANY_SPAN, "");
+/** A `CODE_SPAN` capture as its value: each `\`` read as a backtick. */
+export const spanValue = (captured) => captured.replace(/\\`/g, "`");
+/** `value` as one inline code span that `CODE_SPAN` reads back: each backtick written `\``. */
+export const codeSpan = (value) => `\`${value.replace(/`/g, "\\`")}\``;
+/** The values of the inline code spans in `text`, untrimmed. */
+export const rawSpans = (text) => [...text.matchAll(new RegExp(CODE_SPAN, "g"))].map((m) => spanValue(m[1]));
+/** The values of the inline code spans in `text`, each trimmed. */
+export const spansOf = (text) => rawSpans(text).map((s) => s.trim());
+const SYMBOL_REF = new RegExp(String.raw `^${CODE_SPAN}\s+in\s+${CODE_SPAN}\s*(?::\s*([\s\S]*))?$`);
+const SECTION_REF = new RegExp(String.raw `^(§[^\x60]*?)\s+in\s+${CODE_SPAN}\s*(?::\s*([\s\S]*))?$`);
+const FILE_REF = new RegExp(String.raw `^${CODE_SPAN}\s*(?::\s*([\s\S]*))?$`);
 /** A CREATE / READ / UPDATE / DELETE value, or null when it is none of the forms. */
 export function parseRef(value, line) {
     const v = value.trim();
-    const sym = /^`([^`]+)`\s+in\s+`([^`]+)`\s*(?::\s*([\s\S]*))?$/.exec(v);
+    const sym = SYMBOL_REF.exec(v);
     if (sym)
-        return { symbol: sym[1].trim(), file: sym[2].trim(), what: (sym[3] ?? "").trim(), line };
-    const section = /^(§[^`]*?)\s+in\s+`([^`]+)`\s*(?::\s*([\s\S]*))?$/.exec(v);
+        return {
+            symbol: spanValue(sym[1]).trim(),
+            file: spanValue(sym[2]).trim(),
+            what: (sym[3] ?? "").trim(),
+            line,
+        };
+    const section = SECTION_REF.exec(v);
     if (section)
         return {
             symbol: section[1].trim(),
-            file: section[2].trim(),
+            file: spanValue(section[2]).trim(),
             what: (section[3] ?? "").trim(),
             line,
         };
-    const file = /^`([^`]+)`\s*(?::\s*([\s\S]*))?$/.exec(v);
+    const file = FILE_REF.exec(v);
     if (file)
-        return { file: file[1].trim(), what: (file[2] ?? "").trim(), line };
+        return { file: spanValue(file[1]).trim(), what: (file[2] ?? "").trim(), line };
     return null;
 }
 const testOf = (text, line) => {
@@ -312,11 +349,9 @@ export function parsePlanBlocks(text) {
     };
     for (const [i, raw] of lines.entries()) {
         const n = i + 1;
-        const fenceMark = FENCE.exec(raw)?.[1];
-        // A closing fence carries no info string: only the fence characters and spaces.
-        const closes = fence !== null && fenceMark?.startsWith(fence) === true && FENCE_CLOSE.test(raw);
-        if (fenceMark !== undefined && (fence === null || closes)) {
-            fence = fence === null ? fenceMark : null;
+        const next = nextFence(raw, fence);
+        if (next !== fence) {
+            fence = next;
             fenceLine = n;
             continue;
         }

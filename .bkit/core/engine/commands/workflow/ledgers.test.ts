@@ -5,12 +5,15 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runCommand } from "../lib";
+import { CommandError, runCommand } from "../lib";
 import {
+  EXIT_BAD_REPORT,
   EXIT_ROWS_MISSING,
   EXIT_ROW_REFUSED,
   appendLedgerRows,
   bookPathspecs,
+  checkOnlyBookkeeping,
+  commitBookkeeping,
   commitOwnSet,
   ledgersCommand,
   listRecords,
@@ -167,20 +170,20 @@ describe("bkit ledgers commit (tests/book-commit.bats)", () => {
     const r = repo();
     put(r, "README.md", "x\n");
     commitAll(r);
-    put(r, "docs/plans/202608/logs/446 space/status.jsonl", '{"a":1}\n');
+    put(r, "docs/plans/202608/logs/446-space/my status.jsonl", '{"a":1}\n');
     const res = await run(
       r,
       commitArgs(
         r,
         "--month=202608",
-        "--fid=446 space",
+        "--fid=446-space",
         "--scope=core",
         "--mode=commit",
         "--message=space test",
       ),
     );
     expect(res.code).toBe(0);
-    expect(stat(r)).toContain("446 space/status.jsonl");
+    expect(stat(r)).toContain("446-space/my status.jsonl");
   });
 
   it("nothing changed: exit 0, 'nothing to commit', no new commit", async () => {
@@ -228,6 +231,92 @@ describe("bkit ledgers commit (tests/book-commit.bats)", () => {
     expect(res.code).toBe(4);
     expect(res.err).not.toContain("nothing to commit");
     expect(head(r)).toBe(before);
+  });
+
+  it("a leftover *.bkit-lock in a run's log folder is not staged by the bookkeeping commit", async () => {
+    const r = repo();
+    put(r, "docs/plans/202608/logs/446l/status.jsonl", "{}\n");
+    commitAll(r);
+    add(r, "docs/plans/202608/logs/446l/status.jsonl", '{"more":1}\n');
+    put(r, "docs/plans/202608/logs/446l/status.jsonl.bkit-lock", "");
+    const res = await run(
+      r,
+      commitArgs(
+        r,
+        "--month=202608",
+        "--fid=446l",
+        "--scope=core",
+        "--mode=commit",
+        "--message=lock test",
+      ),
+    );
+    expect(res.code).toBe(0);
+    const files = git(r, "show", "--name-only", "--format=", "HEAD");
+    expect(files).toContain("status.jsonl");
+    expect(files).not.toContain("status.jsonl.bkit-lock");
+    expect(git(r, "ls-files", "--", "*.bkit-lock")).toBe("");
+  });
+
+  it("a --fid that climbs out of the log folder is refused and commits nothing", async () => {
+    const r = repo();
+    put(r, "docs/plans/202608/logs/446-book/status.jsonl", '{"a":1}\n');
+    commitAll(r);
+    put(r, "src/app.ts", "export {};\n");
+    const before = head(r);
+    const res = await run(
+      r,
+      commitArgs(
+        r,
+        "--month=202608",
+        "--fid=../../../..",
+        "--scope=core",
+        "--mode=commit",
+        "--message=climb",
+      ),
+    );
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--fid");
+    expect(head(r)).toBe(before);
+    expect(git(r, "show", "--name-only", "--format=", "HEAD")).not.toContain("src/app.ts");
+  });
+
+  it("a --month that is not six digits is refused and commits nothing", async () => {
+    const r = repo();
+    put(r, "docs/plans/202608/logs/446-book/status.jsonl", '{"a":1}\n');
+    commitAll(r);
+    add(r, "docs/plans/202608/logs/446-book/status.jsonl", '{"a":2}\n');
+    const before = head(r);
+    const res = await run(
+      r,
+      commitArgs(r, "--month=*", "--fid=446-book", "--scope=core", "--mode=commit"),
+    );
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--month");
+    expect(head(r)).toBe(before);
+  });
+
+  it("a tracked *.bkit-lock that was removed is committed as a deletion by the bookkeeping commit", async () => {
+    const r = repo();
+    put(r, "docs/plans/202608/logs/446l/status.jsonl", "{}\n");
+    put(r, "docs/plans/202608/logs/446l/status.jsonl.bkit-lock", "");
+    commitAll(r);
+    fs.rmSync(path.join(r, "docs/plans/202608/logs/446l/status.jsonl.bkit-lock"));
+    add(r, "docs/plans/202608/logs/446l/status.jsonl", '{"more":1}\n');
+    const res = await run(
+      r,
+      commitArgs(
+        r,
+        "--month=202608",
+        "--fid=446l",
+        "--scope=core",
+        "--mode=commit",
+        "--message=lock deletion",
+      ),
+    );
+    expect(res.code).toBe(0);
+    const files = git(r, "show", "--name-status", "--format=", "HEAD");
+    expect(files).toMatch(/^D\s+docs\/plans\/202608\/logs\/446l\/status\.jsonl\.bkit-lock$/m);
+    expect(git(r, "ls-files", "--", "*.bkit-lock")).toBe("");
   });
 
   it("empty pathspec list: exit 6, and an unrelated staged file is not swept into a commit", async () => {
@@ -542,6 +631,46 @@ describe("bkit ledgers commit --path", () => {
     expect(staged(r)).toBe("src.ts");
   });
 
+  it("commits a deleted literal file and a filename beginning with two dots", async () => {
+    const r = planRepo();
+    fs.unlinkSync(path.join(r, "src.ts"));
+    const removed = await run(r, args(r, "--mode=commit", "--path=src.ts", "--message=delete"));
+    expect(removed.code).toBe(0);
+    expect(git(r, "show", "--name-status", "--format=", "HEAD")).toBe("D\tsrc.ts");
+    put(r, "..notes", "literal\n");
+    const added = await run(r, args(r, "--mode=commit", "--path=..notes", "--message=add"));
+    expect(added.code).toBe(0);
+    expect(git(r, "show", "--name-only", "--format=", "HEAD")).toBe("..notes");
+  });
+
+  it("commits a new dangling symlink as one file", async () => {
+    const r = planRepo();
+    fs.symlinkSync("missing-target", path.join(r, "note-link"));
+    const result = await run(r, args(r, "--mode=commit", "--path=note-link", "--message=link"));
+    expect(result.code).toBe(0);
+    expect(git(r, "show", "HEAD:note-link")).toBe("missing-target");
+    expect(git(r, "show", "--name-only", "--format=", "HEAD")).toBe("note-link");
+  });
+
+  it("refuses removed directories and staged directory replacements without changing the index", async () => {
+    const r = planRepo();
+    const dir = "docs/plans/202610";
+    fs.rmSync(path.join(r, dir), { recursive: true });
+    const beforeHead = head(r);
+    const index = path.join(r, ".git/index");
+    const beforeIndex = fs.readFileSync(index);
+    const removed = await run(r, args(r, "--mode=commit", `--path=${dir}`, "--message=directory"));
+    expect(removed.code).toBe(4);
+    expect(fs.readFileSync(index)).toEqual(beforeIndex);
+    put(r, dir, "file replacement\n");
+    git(r, "add", "--", dir);
+    const stagedIndex = fs.readFileSync(index);
+    const replaced = await run(r, args(r, "--mode=commit", `--path=${dir}`, "--message=directory"));
+    expect(replaced.code).toBe(4);
+    expect(fs.readFileSync(index)).toEqual(stagedIndex);
+    expect(head(r)).toBe(beforeHead);
+  });
+
   it("an unchanged path is nothing-to-commit under --mode=commit", async () => {
     const r = planRepo();
     const before = head(r);
@@ -705,6 +834,23 @@ describe("bkit ledgers commit — a run in place on dev that shares its checkout
     expect(res.code).toBe(10);
     expect(res.err).toContain("src/a.txt");
     expect(head(r)).toBe(before);
+  });
+
+  it("a recorded tracked lock deleted during an in-place run does not refuse the bookkeeping commit", async () => {
+    const r = repo();
+    git(r, "switch", "-q", "-c", "dev");
+    put(r, `${LOGS}/status.jsonl`, "{}\n");
+    put(r, `${LOGS}/status.jsonl.bkit-lock`, "");
+    commitAll(r);
+    fs.writeFileSync(path.join(r, `${LOGS}/status.jsonl.bkit-lock`), '{"pid":1}');
+    writeRecord(r, newRecord(r, FID, "dev"));
+    fs.rmSync(path.join(r, `${LOGS}/status.jsonl.bkit-lock`));
+    add(r, `${LOGS}/status.jsonl`, '{"more":1}\n');
+    const res = await run(r, commitArgs(r, ...base, "--mode=commit", "--message=x"));
+    expect(res.code).toBe(0);
+    const files = git(r, "show", "--name-only", "--format=", "HEAD");
+    expect(files).toContain(`${LOGS}/status.jsonl`);
+    expect(files).not.toContain("bkit-lock");
   });
 });
 
@@ -999,6 +1145,42 @@ describe("bkit ledgers only-bookkeeping", () => {
     expect(res.json.outside).toEqual(["src/a.ts"]);
   });
 
+  it("only-bookkeeping refuses a wildcard or climbing --fid instead of passing a source change", async () => {
+    const r = base();
+    commitAll(r);
+    const from = head(r);
+    add(r, "src/a.ts", "b\n");
+    commitAll(r, "source");
+    const res = await run(r, [
+      "only-bookkeeping",
+      `--root=${r}`,
+      "--month=202610",
+      "--fid=../../../..",
+      `--from=${from}`,
+      `--to=${head(r)}`,
+    ]);
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--fid");
+  });
+
+  it("only-bookkeeping refuses --month=* from the command line", async () => {
+    const r = base();
+    commitAll(r);
+    const from = head(r);
+    add(r, "src/a.ts", "b\n");
+    commitAll(r, "source");
+    const res = await run(r, [
+      "only-bookkeeping",
+      `--root=${r}`,
+      "--month=*",
+      "--fid=650-x",
+      `--from=${from}`,
+      `--to=${head(r)}`,
+    ]);
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--month");
+  });
+
   it("another FID's plan file in the range: exit 7", async () => {
     const r = base();
     commitAll(r);
@@ -1110,6 +1292,7 @@ describe("bkit ledgers append", () => {
   const outcome = (o: Record<string, unknown> = {}) => ({
     kind: "outcome",
     by: { workflow: "build", step: "build-close-workflow" },
+    summary: "Workflow build close ended done.",
     run: { parentSha: "a".repeat(40) },
     time: null,
     ending: "done",
@@ -1230,12 +1413,14 @@ describe("bkit ledgers append", () => {
       {
         kind: "compliance",
         by,
+        summary: "Compliance rule no-mirror-edit recorded verdict pass for build.",
         run: { parentSha: sha },
         rule: { id: "no-mirror-edit", verdict: "pass" },
       },
       {
         kind: "counter",
         by,
+        summary: "Workflow build close recorded counter BUILD_ATTEMPT=1.",
         run: { parentSha: sha },
         counter: { name: "BUILD_ATTEMPT", value: 1, source: "shell-bus" },
       },
@@ -1398,6 +1583,181 @@ describe("bkit ledgers append", () => {
       expect(row).not.toHaveProperty("updates");
     }
   });
+
+  it("append writes status OPEN on a friction row given none", async () => {
+    const r = repo();
+    const friction = {
+      kind: "friction",
+      by: { workflow: "ship", step: "ship-close-gate" },
+      key: "f-open",
+      summary: "s",
+      severity: "LOW",
+    };
+    expect((await append(r, "friction", [friction])).code).toBe(0);
+    expect(lines(r, ".bkit/friction.jsonl")[0]).toMatchObject({ status: "OPEN" });
+  });
+
+  it("append writes status OPEN on a deferral row given none", async () => {
+    const r = repo();
+    const deferral = {
+      kind: "deferral",
+      key: "701-deferred-guard",
+      by: { workflow: "build", step: "build-close-workflow" },
+      references: ["701", "src/a.ts"],
+      type: "issue",
+      category: "correctness",
+      severity: "MEDIUM",
+      reason: "scope-declared",
+      summary: "guard a call",
+      description: "the call is unguarded",
+      remediation: "Add the check in src/a.ts beside the guard, then a test in src/a.test.ts.",
+    };
+    const res = await append(r, "deferrals", [deferral]);
+    expect(res.code).toBe(0);
+    expect(lines(r, "docs/deferrals.jsonl")[0]).toMatchObject({ status: "OPEN" });
+  });
+
+  it("append writes status OPEN on a failure row given none", async () => {
+    const r = repo();
+    const { status: _status, ...noStatus } = failure();
+    expect((await append(r, "failures", [noStatus])).code).toBe(0);
+    expect(lines(r, "docs/failures.jsonl")[0]).toMatchObject({ status: "OPEN" });
+  });
+
+  it("append keeps a given status next to a defaulted one", async () => {
+    const r = repo();
+    const { status: _status, ...noStatus } = failure({ key: "no-status" });
+    const res = await append(r, "failures", [
+      failure({ key: "given", status: "TRIAGED" }),
+      noStatus,
+    ]);
+    expect(res.code).toBe(0);
+    const [given, defaulted] = lines(r, "docs/failures.jsonl");
+    expect(given).toMatchObject({ key: "given", status: "TRIAGED" });
+    expect(defaulted).toMatchObject({ key: "no-status", status: "OPEN" });
+  });
+
+  it("append refuses missing or blank summary across all append ledgers and accepts long summaries", async () => {
+    const sha = "a".repeat(40);
+    const longSummary = `One-sentence summary without any character cap ${"x".repeat(280)}.`;
+    const cases: Array<{ ledger: string; file: string; row: Record<string, unknown> }> = [
+      {
+        ledger: "decisions",
+        file: "docs/decisions.jsonl",
+        row: {
+          kind: "decision",
+          key: "1102-dec",
+          by: { workflow: "build", step: "build-decision" },
+        },
+      },
+      {
+        ledger: "deferrals",
+        file: "docs/deferrals.jsonl",
+        row: {
+          kind: "deferral",
+          key: "1102-def",
+          by: { workflow: "build", step: "build-challenge" },
+          type: "issue",
+          category: "correctness",
+          severity: "LOW",
+          reason: "low-severity",
+          description: "deferred detail",
+        },
+      },
+      {
+        ledger: "failures",
+        file: "docs/failures.jsonl",
+        row: {
+          kind: "failure",
+          key: "1102-fail",
+          by: { workflow: "build", step: "build-challenge" },
+          severity: "HIGH",
+          description: "failure detail",
+        },
+      },
+      {
+        ledger: "knowledge",
+        file: "docs/knowledge.jsonl",
+        row: {
+          kind: "knowledge",
+          key: "1102-kn",
+          by: { workflow: "build", step: "build-plan-tests" },
+        },
+      },
+      {
+        ledger: "friction",
+        file: ".bkit/friction.jsonl",
+        row: {
+          kind: "friction",
+          key: "1102-fric",
+          by: { workflow: "build", step: "build-close-workflow" },
+          category: "tool-failure",
+          scope: "bkit-repo",
+          severity: "LOW",
+          description: "friction detail",
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "compliance",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "counter",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          counter: { name: "verifyAttempt", value: 1, source: "shell-bus" },
+        },
+      },
+      {
+        ledger: "stats",
+        file: ".bkit/stats.jsonl",
+        row: {
+          kind: "outcome",
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: sha },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const okRepo = repo();
+      const accepted = await append(okRepo, c.ledger, [{ ...c.row, summary: longSummary }]);
+      expect(accepted.code).toBe(0);
+      expect(lines(okRepo, c.file)[0]).toMatchObject({ summary: longSummary });
+
+      const missingRepo = repo();
+      const missing = await append(missingRepo, c.ledger, [c.row]);
+      expect(missing.code).toBe(EXIT_ROW_REFUSED);
+      expect(missing.err).toContain("summary");
+      expect(fs.existsSync(path.join(missingRepo, c.file))).toBe(false);
+
+      const blankRepo = repo();
+      const blank = await append(blankRepo, c.ledger, [{ ...c.row, summary: "   " }]);
+      expect(blank.code).toBe(EXIT_ROW_REFUSED);
+      expect(blank.err).toContain("summary");
+      expect(fs.existsSync(path.join(blankRepo, c.file))).toBe(false);
+
+      const multilineRepo = repo();
+      const multiline = await append(multilineRepo, c.ledger, [
+        { ...c.row, summary: "First sentence.\nSecond line." },
+      ]);
+      expect(multiline.code).toBe(EXIT_ROW_REFUSED);
+      expect(multiline.err).toContain("summary");
+      expect(fs.existsSync(path.join(multilineRepo, c.file))).toBe(false);
+    }
+  });
 });
 
 describe("bkit ledgers compact", () => {
@@ -1482,6 +1842,225 @@ describe("bkit ledgers compact", () => {
   });
 });
 
+describe("bkit ledgers findings", () => {
+  const TABLE_HEAD = [
+    "| ID | Severity | Title | Location | Evidence | Expected | Key |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  const auditReport = (...rows: string[]) =>
+    [
+      "# Security Audit",
+      "",
+      "## Findings",
+      "",
+      "| Severity | Use |",
+      "| --- | --- |",
+      "| `HIGH` | A sensitive flow left unthrottled |",
+      "",
+      ...TABLE_HEAD,
+      ...rows,
+      "",
+      "## Report",
+      "",
+    ].join("\n");
+  const row = (id: string, sev: string, title: string, loc: string, key: string) =>
+    `| ${id} | ${sev} | ${title} | ${loc} | seen | fix | ${key} |`;
+
+  const failure = (fields: Record<string, unknown>) =>
+    JSON.stringify({
+      schema: 3,
+      ts: 1792720147039,
+      kind: "failure",
+      repo: "o/r",
+      bkit: { version: "6.2.0" },
+      by: { workflow: "debug", step: "debug-failure-diagnose" },
+      status: "OPEN",
+      ...fields,
+    });
+
+  it("prints the totals and the ledger rows from a report", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "audit-security-old-cipher", summary: "Old cipher", severity: "LOW" })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "new"),
+        row("security-2", "LOW", "Verbose error", "src/b.ts:2", "new"),
+        row("security-3", "LOW", "Old cipher", "src/c.ts:7", "audit-security-old-cipher"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ids).toEqual(["security-1", "security-2", "security-3"]);
+    expect(res.json.totals).toEqual({ CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 2 });
+    expect(res.json.ledgerRows).toEqual([
+      {
+        kind: "failure",
+        key: "audit-security-token-logged",
+        summary: "Token logged",
+        severity: "HIGH",
+        description: "Token logged (src/a.ts:10); audit security finding security-1",
+        status: "OPEN",
+      },
+      {
+        kind: "failure",
+        key: "audit-security-verbose-error",
+        summary: "Verbose error",
+        severity: "LOW",
+        description: "Verbose error (src/b.ts:2); audit security finding security-2",
+        status: "OPEN",
+      },
+      {
+        kind: "failure",
+        key: "audit-security-old-cipher",
+        summary: "Old cipher",
+        severity: "LOW",
+        description: "Old cipher (src/c.ts:7); audit security finding security-3",
+        status: "OPEN",
+      },
+    ]);
+  });
+
+  it("prints zero totals and no ledger rows for a report with no findings", async () => {
+    const cwd = tmp();
+    put(cwd, "report.md", auditReport("| None | None | None | None | None | None | None |"));
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ids).toEqual([]);
+    expect(res.json.totals).toEqual({ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 });
+    expect(res.json.ledgerRows).toEqual([]);
+  });
+
+  it("lands a finding on an open row another workflow wrote, keeping that row's fields", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({
+        key: "1338-token-in-request-log",
+        summary: "Token appears in the request log",
+        severity: "MEDIUM",
+        category: "runtime",
+        description: "The auth header is logged whole (src/a.ts:10).",
+        status: "TRIAGED",
+        references: ["1338", "src/a.ts:10"],
+        firstTs: 1792720147000,
+        updates: 2,
+      })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows).toEqual([
+      {
+        kind: "failure",
+        repo: "o/r",
+        key: "1338-token-in-request-log",
+        summary: "Token appears in the request log",
+        severity: "HIGH",
+        category: "runtime",
+        description:
+          "The auth header is logged whole (src/a.ts:10).; audit security finding security-1: Token logged (src/a.ts:10)",
+        status: "TRIAGED",
+        references: ["1338", "src/a.ts:10"],
+      },
+    ]);
+  });
+
+  it("keeps the other row's severity when the audit rates the finding lower", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "1338-token-in-request-log", summary: "Token in log", severity: "HIGH", description: "Logged whole." })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "LOW", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows[0]).toMatchObject({ severity: "HIGH" });
+  });
+
+  it("replaces its own earlier note on another workflow's row, never stacking a second one", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({
+        key: "1338-token-in-request-log",
+        summary: "Token in log",
+        severity: "HIGH",
+        description:
+          "Logged whole.; audit security finding security-4: Token logged (src/a.ts:9); audit testing finding testing-2: No test covers the log (src/a.test.ts:1)",
+      })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "1338-token-in-request-log"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(0);
+    expect(res.json.ledgerRows[0].description).toBe(
+      "Logged whole.; audit testing finding testing-2: No test covers the log (src/a.test.ts:1); audit security finding security-1: Token logged (src/a.ts:10)",
+    );
+  });
+
+  it("refuses a Key that names no row of the failures ledger, naming the finding's ID", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "HIGH", "Token logged", "src/a.ts:10", "new"),
+        row("security-2", "LOW", "Verbose error", "src/b.ts:2", "some-other-key"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(EXIT_BAD_REPORT);
+    expect(res.err).toContain("security-2");
+    expect(res.err).toContain("names no open row");
+  });
+
+  it("refuses a Key that names a closed row", async () => {
+    const cwd = tmp();
+    put(
+      cwd,
+      "docs/failures.jsonl",
+      `${failure({ key: "audit-security-old-cipher", summary: "Old cipher", severity: "LOW", status: "CLOSED" })}\n`,
+    );
+    put(
+      cwd,
+      "report.md",
+      auditReport(
+        row("security-1", "LOW", "Old cipher", "src/c.ts:7", "audit-security-old-cipher"),
+      ),
+    );
+    const res = await run(cwd, ["findings", "--report=report.md", "--slug=security"]);
+    expect(res.code).toBe(EXIT_BAD_REPORT);
+    expect(res.err).toContain("security-1");
+    expect(res.err).toContain("names no open row");
+  });
+});
+
 describe("bkit ledgers check", () => {
   const row = (kind: string, key: string) =>
     JSON.stringify({ schema: 2, ts: 1792720147039, kind, key, repo: "o/r", summary: key });
@@ -1523,6 +2102,91 @@ describe("bkit ledgers check", () => {
   it("refuses a plan with no Ledger rows line or an unfilled one", async () => {
     expect((await check(tmp(), "No line here.")).code).toBe(EXIT_ROWS_MISSING);
     expect((await check(tmp(), "**Ledger rows:** PENDING")).code).toBe(EXIT_ROWS_MISSING);
+  });
+
+  const unfilled = (res: Awaited<ReturnType<typeof check>>) =>
+    `${res.err}${JSON.stringify(res.json ?? null)}`.includes("**Ledger rows:** is unfilled");
+
+  it("reads bare keys, and a trailing full stop is not part of a key", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "1338-skip-line")}\n`);
+    put(r, "docs/deferrals.jsonl", `${row("deferral", "1338-later")}\n`);
+    const res = await check(r, "**Ledger rows:** 1338-skip-line, 1338-later.");
+    expect(res.code).toBe(0);
+    expect(res.json).toEqual({
+      plan: "plan.md",
+      keys: ["1338-skip-line", "1338-later"],
+      missing: [],
+    });
+  });
+
+  it("names a bare key no row carries and exits EXIT_ROWS_MISSING", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "1338-skip-line")}\n`);
+    const res = await check(r, "**Ledger rows:** 1338-skip-line, 1338-nowhere");
+    expect(res.code).toBe(EXIT_ROWS_MISSING);
+    expect(res.json).toMatchObject({
+      keys: ["1338-skip-line", "1338-nowhere"],
+      missing: ["1338-nowhere"],
+    });
+  });
+
+  it("reads every entry of a line that mixes backticked and bare keys", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "1338-skip-line")}\n`);
+    const res = await check(r, "**Ledger rows:** `1338-skip-line`, 1338-nowhere");
+    expect(res.code).toBe(EXIT_ROWS_MISSING);
+    expect(res.json).toMatchObject({
+      keys: ["1338-skip-line", "1338-nowhere"],
+      missing: ["1338-nowhere"],
+    });
+  });
+
+  it("keeps PENDING, an empty value and the template's bracketed text unfilled", async () => {
+    const template =
+      '**Ledger rows:** [The backticked `key` of every `docs/decisions.jsonl` and `docs/deferrals.jsonl` row written for this plan, comma-separated. **If** none → write "None". Initially set to `PENDING`.]';
+    for (const line of ["**Ledger rows:** PENDING", "**Ledger rows:**", template]) {
+      const res = await check(tmp(), line);
+      expect(res.code, line).toBe(EXIT_ROWS_MISSING);
+      expect(unfilled(res), line).toBe(true);
+    }
+  });
+
+  it("keeps a line unfilled when a prose entry sits next to a backticked key", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "real-a")}\n`);
+    const res = await check(r, "**Ledger rows:** `real-a`, never-written (deferred to v7)");
+    expect(res.code).toBe(EXIT_ROWS_MISSING);
+    expect(unfilled(res)).toBe(true);
+  });
+
+  it("keeps a line unfilled when an entry holds a backtick but no backticked key", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "real-a")}\n${row("decision", "real-b")}\n`);
+    for (const line of ["**Ledger rows:** never-written`, real-b", "**Ledger rows:** ``, real-a"]) {
+      const res = await check(r, line);
+      expect(res.code, line).toBe(EXIT_ROWS_MISSING);
+      expect(unfilled(res), line).toBe(true);
+    }
+  });
+
+  it("reads a backticked key with a note in round brackets in the same entry", async () => {
+    const r = tmp();
+    put(r, "docs/decisions.jsonl", `${row("decision", "real-a")}\n${row("decision", "old-a")}\n`);
+    const res = await check(r, "**Ledger rows:** `real-a` (supersedes `old-a`)");
+    expect(res.code).toBe(0);
+    expect(res.json).toMatchObject({ keys: ["real-a", "old-a"], missing: [] });
+  });
+
+  it("keeps a sentence of prose unfilled", async () => {
+    for (const line of [
+      "**Ledger rows:** The rows are written in the next step.",
+      "**Ledger rows:** Written in the next step, probably.",
+    ]) {
+      const res = await check(tmp(), line);
+      expect(res.code, line).toBe(EXIT_ROWS_MISSING);
+      expect(unfilled(res), line).toBe(true);
+    }
   });
 });
 
@@ -1611,6 +2275,68 @@ describe("bkit ledgers triage", () => {
     expect(lines(r)).toHaveLength(1);
   });
 
+  it("triage keeps an out-of-goal deferral exempt", async () => {
+    // Both rows hold all four tests (an existing in-scope path, a reason that is not
+    // hard-blocked or needs-decision, no Out of Scope declaration), so only the writer
+    // step separates the Exempt row from the judged one.
+    const r = triageRepo([
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        by: { workflow: "build", step: "build-challenge" },
+      }),
+      deferral({
+        key: "701-hand-written-out-of-goal",
+        reason: "out-of-goal",
+        by: { workflow: "plan", step: "plan-generate" },
+      }),
+    ]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json.rows.map((x: { key: string; bucket: string }) => [x.key, x.bucket])).toEqual([
+      ["701-challenge-out-of-goal-challenge", "Exempt"],
+      ["701-hand-written-out-of-goal", "Lazy"],
+    ]);
+    expect(res.json.rows[0].tests).toEqual([]);
+    expect(held(res.json.rows[1])).toEqual([
+      "bounded-remediation",
+      "in-scope-surface",
+      "no-external-blocker",
+      "own-declaration",
+    ]);
+    expect(res.json.written).toBe(1);
+    const wrote = lines(r);
+    expect(wrote).toHaveLength(3);
+    const adjudicated = wrote[2] as Record<string, unknown>;
+    expect(adjudicated["key"]).toBe("701-hand-written-out-of-goal");
+    expect(adjudicated["reason"]).toBe("unjustified");
+  });
+
+  it("triage keeps an out-of-goal row exempt after a same-key update by another step", async () => {
+    const r = triageRepo([
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        by: { workflow: "build", step: "build-challenge" },
+      }),
+      deferral({
+        key: "701-challenge-out-of-goal-challenge",
+        reason: "out-of-goal",
+        ts: 1793000000002,
+        by: { workflow: "utility", step: "bkit-utility-update-deferrals" },
+        remediation: "Add the check in src/a.ts beside the guard, then a test in src/b.ts.",
+      }),
+    ]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json.rows.map((x: { key: string; bucket: string }) => [x.key, x.bucket])).toEqual([
+      ["701-challenge-out-of-goal-challenge", "Exempt"],
+    ]);
+    expect(res.json.rows[0].tests).toEqual([]);
+    expect(res.json.written).toBe(0);
+    expect(lines(r)).toHaveLength(2);
+  });
+
   it("triage keeps an own-cycle deferral exempt", async () => {
     const r = triageRepo([
       deferral({ key: "701-new-architecture", reason: "own-cycle", status: "OPEN" }),
@@ -1627,6 +2353,22 @@ describe("bkit ledgers triage", () => {
     ]);
     expect(res.json.written).toBe(0);
     expect(lines(r)).toHaveLength(1);
+  });
+
+  it("triage does not count a pulled in Out of Scope row as a declaration", async () => {
+    const r = triageRepo([deferral({ references: ["701", "Pulled-in guard work"] })]);
+    put(
+      r,
+      PLAN_FILE,
+      PLAN.replace(
+        "| Something else entirely | declared before work | `docs/elsewhere.md` |",
+        "| Pulled-in guard work | pulled in: Success Criteria row 1 | the runbook |",
+      ),
+    );
+    commitAll(r, "pulled in row");
+    const res = await triage(r);
+    expect(res.json.rows[0]).toMatchObject({ bucket: "Lazy" });
+    expect(held(res.json.rows[0])).toContain("own-declaration");
   });
 
   it("triage marks an unjustified deferral lazy", async () => {
@@ -1792,6 +2534,46 @@ describe("bkit ledgers triage", () => {
       "701-declared",
       "701-own-declaration",
     ]);
+  });
+
+  it("triage backfills summary when adjudicating an older summaryless deferral row", async () => {
+    const legacy = deferral({ key: "701-legacy-guard" }) as Record<string, unknown>;
+    delete legacy["summary"];
+    const blank = deferral({ key: "701-blank-guard", summary: "   " });
+    const kept = deferral({ key: "701-kept-guard", summary: "Existing deferral summary." });
+
+    const r = triageRepo([legacy, blank, kept]);
+    const res = await triage(r);
+    expect(res.code).toBe(0);
+    expect(res.json).toMatchObject({ total: 3, written: 3 });
+
+    const wrote = lines(r).slice(3);
+    expect(wrote).toHaveLength(3);
+
+    expect(wrote[0]).toMatchObject({
+      key: "701-legacy-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(wrote[0]!["summary"])).toContain("701-engine-work-build");
+    expect(String(wrote[0]!["summary"])).toContain("701-legacy-guard");
+
+    expect(wrote[1]).toMatchObject({
+      key: "701-blank-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: expect.stringMatching(/^\S[^\r\n]*$/),
+    });
+    expect(String(wrote[1]!["summary"])).toContain("701-engine-work-build");
+    expect(String(wrote[1]!["summary"])).toContain("701-blank-guard");
+
+    expect(wrote[2]).toMatchObject({
+      key: "701-kept-guard",
+      reason: "unjustified",
+      status: "TRIAGED",
+      summary: "Existing deferral summary.",
+    });
   });
 });
 
@@ -2074,6 +2856,91 @@ describe("bkit ledgers append --invocation", () => {
     expect(fs.readFileSync(path.join(r, "docs/knowledge.jsonl"), "utf-8")).toContain('"x"');
   });
 
+  it("the correction-events file has mode 0600", async () => {
+    const r = repo();
+    const out: string[] = [];
+    await runCommand(
+      [
+        "status",
+        "invocation",
+        "--standalone=audit",
+        "--name=bkit-audit-example",
+        "--agent=bkit-build-plan-tests",
+        "--observed-model=m",
+        "--json",
+      ],
+      COMMANDS,
+      {
+        classicVerbs: new Set(["status"]),
+        cwd: r,
+        io: { stdout: (t) => out.push(t), stderr: () => {} },
+      },
+    );
+    const id = (JSON.parse(out.join("")) as { invocation: string }).invocation;
+    const invoke = [`--invocation=${id}`];
+    const rejected = await appendWith(
+      r,
+      "knowledge",
+      [knowledge({ key: "x", ts: "2026-11-09T10:00:00Z" })],
+      [...invoke, "--operation=op-1"],
+    );
+    expect(rejected.code).toBe(EXIT_ROW_REFUSED);
+    const fixed = await appendWith(
+      r,
+      "knowledge",
+      [knowledge({ key: "x" })],
+      [...invoke, "--operation=op-2", "--correction-of=op-1"],
+    );
+    expect(fixed.code).toBe(0);
+    const events = path.join(r, ".git/bkit-outbox/invocation-context", `${id}.corrections.jsonl`);
+    expect(fs.existsSync(events)).toBe(true);
+    expect(fs.statSync(events).mode & 0o777).toBe(0o600);
+  });
+
+  it("a correction-events file left at 0644 is 0600 after a corrected append", async () => {
+    const r = repo();
+    const out: string[] = [];
+    await runCommand(
+      [
+        "status",
+        "invocation",
+        "--standalone=audit",
+        "--name=bkit-audit-example",
+        "--agent=bkit-build-plan-tests",
+        "--observed-model=m",
+        "--json",
+      ],
+      COMMANDS,
+      {
+        classicVerbs: new Set(["status"]),
+        cwd: r,
+        io: { stdout: (t) => out.push(t), stderr: () => {} },
+      },
+    );
+    const id = (JSON.parse(out.join("")) as { invocation: string }).invocation;
+    const events = path.join(r, ".git/bkit-outbox/invocation-context", `${id}.corrections.jsonl`);
+    fs.writeFileSync(events, "", { mode: 0o644 });
+    fs.chmodSync(events, 0o644);
+    expect(fs.statSync(events).mode & 0o777).toBe(0o644);
+    const invoke = [`--invocation=${id}`];
+    const rejected = await appendWith(
+      r,
+      "knowledge",
+      [knowledge({ key: "x", ts: "2026-11-09T10:00:00Z" })],
+      [...invoke, "--operation=op-1"],
+    );
+    expect(rejected.code).toBe(EXIT_ROW_REFUSED);
+    const fixed = await appendWith(
+      r,
+      "knowledge",
+      [knowledge({ key: "x" })],
+      [...invoke, "--operation=op-2", "--correction-of=op-1"],
+    );
+    expect(fixed.code).toBe(0);
+    expect(fixed.json.correction).toMatchObject({ used: 1 });
+    expect(fs.statSync(events).mode & 0o777).toBe(0o600);
+  });
+
   it("issues the same operation for rows whose keys are reordered", async () => {
     const r = buildRepo();
     const id = await issue(r, ["--agent=bkit-build-plan-tests"]);
@@ -2174,6 +3041,130 @@ describe("bkit ledgers query", () => {
     expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
   });
 
+  it("query --brief lists each winner as key, status and summary only; --key still prints the whole row", async () => {
+    const r = fixture();
+    const whole = await q(r, "--status=ACTIVE");
+    const brief = await q(r, "--status=ACTIVE", "--brief");
+    expect(brief.code).toBe(0);
+    expect(brief.json.total).toBe(whole.json.total);
+    expect(brief.json.rows).toEqual(
+      whole.json.rows.map((x: { key: string; status: string; summary: string }) => ({
+        key: x.key,
+        status: x.status,
+        summary: x.summary,
+      })),
+    );
+    // The paging, the diagnostics and the coverage are those of the whole-row scan.
+    expect(brief.json.diagnostics).toEqual(whole.json.diagnostics);
+    expect(brief.json.coverage).toEqual(whole.json.coverage);
+    expect(brief.json.snapshot).toBe(whole.json.snapshot);
+
+    const one = await q(r, "--key=k1");
+    expect(one.json.rows).toHaveLength(1);
+    expect(Object.keys(one.json.rows[0]).length).toBeGreaterThan(3);
+  });
+
+  it("query --brief leaves out a field the stored row does not carry", async () => {
+    const r = repo();
+    put(
+      r,
+      "docs/deferrals.jsonl",
+      `${JSON.stringify({ schema: 3, ts: 1001, kind: "deferral", key: "701-old", repo: "o/r", summary: "old" })}\n`,
+    );
+    const res = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=deferrals",
+      "--status=OPEN",
+      "--brief",
+    ]);
+    expect(res.code).toBe(0);
+    expect(res.json.rows).toEqual([{ key: "701-old", summary: "old" }]);
+  });
+
+  it("query --brief lists a row that has no summary by the start of its description, never blank", async () => {
+    const r = repo();
+    const row = (key: string, ts: number, fields: Record<string, unknown>) =>
+      JSON.stringify({
+        schema: 3,
+        ts,
+        kind: "deferral",
+        key,
+        repo: "o/r",
+        status: "OPEN",
+        ...fields,
+      });
+    const long = `${"The retry path drops the lock. ".repeat(8)}end`;
+    put(
+      r,
+      "docs/deferrals.jsonl",
+      `${[
+        row("702-short", 1001, { description: "  The sweep skips renamed files.  " }),
+        row("703-long", 1002, { description: long }),
+        row("704-blank-summary", 1003, { summary: "  ", description: "Blank summary." }),
+        row("705-both", 1004, { summary: "kept", description: "not shown" }),
+        row("706-neither", 1005, {}),
+      ].join("\n")}\n`,
+    );
+    const res = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=deferrals",
+      "--status=OPEN",
+      "--brief",
+    ]);
+    expect(res.code).toBe(0);
+    expect(long.length).toBeGreaterThan(200);
+    expect(res.json.rows).toEqual([
+      { key: "702-short", status: "OPEN", summary: "The sweep skips renamed files." },
+      { key: "703-long", status: "OPEN", summary: `${long.slice(0, 200)}…` },
+      { key: "704-blank-summary", status: "OPEN", summary: "Blank summary." },
+      { key: "705-both", status: "OPEN", summary: "kept" },
+      { key: "706-neither", status: "OPEN" },
+    ]);
+  });
+
+  it("query --status=OPEN returns a deferral winner that has no status, printed as stored", async () => {
+    const r = repo();
+    const stored = JSON.stringify({
+      schema: 3,
+      ts: 1001,
+      kind: "deferral",
+      key: "701-old-deferral",
+      repo: "o/r",
+      bkit: { version: "6.0.0" },
+      by: { workflow: "build", step: "build-close-workflow" },
+      summary: "an old deferral written before status existed",
+      severity: "MEDIUM",
+    });
+    put(r, "docs/deferrals.jsonl", `${stored}\n`);
+    const res = await run(r, ["query", `--root=${r}`, "--ledger=deferrals", "--status=OPEN"]);
+    expect(res.code).toBe(0);
+    expect(res.json.rows.map((x: { key: string }) => x.key)).toEqual(["701-old-deferral"]);
+    expect(res.json.rows[0]).not.toHaveProperty("status");
+  });
+
+  it("a negative --cursor offset is refused", async () => {
+    const r = fixture();
+    const page1 = await q(r, "--status=ACTIVE", "--limit=2");
+    expect(page1.code).toBe(0);
+    const good = JSON.parse(
+      Buffer.from(page1.json.nextCursor as string, "base64url").toString("utf-8"),
+    ) as { s: string; f: string; o: number };
+    const negative = Buffer.from(JSON.stringify({ ...good, o: -1 })).toString("base64url");
+
+    const refused = await q(r, "--status=ACTIVE", "--limit=2", `--cursor=${negative}`);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toMatch(/cursor/i);
+    expect(refused.json).toBeUndefined();
+
+    // An offset beyond the end is still an empty page, not an error.
+    const beyond = Buffer.from(JSON.stringify({ ...good, o: 99 })).toString("base64url");
+    const empty = await q(r, "--status=ACTIVE", "--limit=2", `--cursor=${beyond}`);
+    expect(empty.code).toBe(0);
+    expect(empty.json.rows).toEqual([]);
+  });
+
   it("marks a page with a next cursor as not clean", async () => {
     const r = repo();
     put(r, FILE, `${dec("k1", 1001, "ACTIVE")}\n${dec("k2", 1002, "ACTIVE")}\n`);
@@ -2195,6 +3186,183 @@ describe("bkit ledgers query", () => {
     const whole = await q(r, "--limit=5");
     expect(whole.json.nextCursor).toBeNull();
     expect(whole.json.coverage).toMatchObject({ clean: true, status: "clean" });
+  });
+
+  it("query brief lists issues and stats ledgers including older summaryless rows and opens stats rows by key", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/issues.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 1001,
+          kind: "feature",
+          key: "900-legacy",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship", step: "ship-close-workflow" },
+          category: "correctness",
+          description: "Legacy feature description without summary.",
+          status: "SHIPPED",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 1002,
+          kind: "feature",
+          key: "1102-ledgers",
+          repo: "o/r",
+          bkit: { version: "6.2.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          category: "correctness",
+          summary: "Require one-sentence summaries across all 11 ledger kinds.",
+          description: "Build closed for 1102-ledgers",
+          status: "BUILT",
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const issuesBrief = await run(r, ["query", `--root=${r}`, "--ledger=issues", "--brief"]);
+    expect(issuesBrief.code).toBe(0);
+    expect(issuesBrief.json.file).toBe(".bkit/issues.jsonl");
+    expect(issuesBrief.json.rows).toEqual([
+      {
+        key: "900-legacy",
+        status: "SHIPPED",
+        summary: "Legacy feature description without summary.",
+      },
+      {
+        key: "1102-ledgers",
+        status: "BUILT",
+        summary: "Require one-sentence summaries across all 11 ledger kinds.",
+      },
+    ]);
+
+    const issuesOne = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=issues",
+      "--key=1102-ledgers",
+    ]);
+    expect(issuesOne.code).toBe(0);
+    expect(issuesOne.json.rows).toHaveLength(1);
+    expect(issuesOne.json.rows[0]).toMatchObject({
+      kind: "feature",
+      key: "1102-ledgers",
+      category: "correctness",
+    });
+
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 2001,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2002,
+          kind: "counter",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          counter: { name: "verifyAttempt", value: 2, source: "shell-bus" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2003,
+          kind: "outcome",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha1" },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2004,
+          kind: "chat",
+          key: "claude-code:s1",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "claude-code", id: "s1" },
+          time: { start: 0, end: 60_000, totalMinutes: 1 },
+          issue: { id: null, all: [], mentioned: [] },
+          run: { parentShas: [] },
+          scan: { files: 1, bytes: 100, settled: true },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 2005,
+          kind: "run",
+          key: "fp:000000000000:build:1000",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "scan" },
+          run: {
+            fid: "fp:000000000000",
+            issue: null,
+            n: 1,
+            parentSha: "sha1",
+            parentShas: ["sha1"],
+          },
+          time: { start: 0, end: 60_000, totalMinutes: 1 },
+          ending: "done",
+          scan: { rows: 5, afterEnd: 0, settled: true },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const statsBrief = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(statsBrief.code).toBe(0);
+    expect(statsBrief.json.rows).toHaveLength(5);
+    expect(statsBrief.json.rows.map((x: { key: string }) => x.key)).toEqual([
+      "compliance o/r build sha1 no-mirror-edit",
+      "counter o/r build sha1 verifyAttempt",
+      "outcome o/r build sha1",
+      "claude-code:s1",
+      "fp:000000000000:build:1000",
+    ]);
+    for (const brief of statsBrief.json.rows as Array<Record<string, unknown>>) {
+      expect(brief).toMatchObject({
+        key: expect.stringMatching(/^\S[^\r\n]*$/),
+        summary: expect.stringMatching(/^\S[^\r\n]*$/),
+      });
+    }
+
+    const compKey = "compliance o/r build sha1 no-mirror-edit";
+    const openedComp = await run(r, ["query", `--root=${r}`, "--ledger=stats", `--key=${compKey}`]);
+    expect(openedComp.code).toBe(0);
+    expect(openedComp.json.rows).toHaveLength(1);
+    expect(openedComp.json.rows[0]).toMatchObject({
+      kind: "compliance",
+      rule: { id: "no-mirror-edit", verdict: "pass" },
+    });
+
+    const outcomeKey = "outcome o/r build sha1";
+    const openedOutcome = await run(r, [
+      "query",
+      `--root=${r}`,
+      "--ledger=stats",
+      `--key=${outcomeKey}`,
+    ]);
+    expect(openedOutcome.code).toBe(0);
+    expect(openedOutcome.json.rows).toHaveLength(1);
+    expect(openedOutcome.json.rows[0]).toMatchObject({
+      kind: "outcome",
+      ending: "done",
+    });
   });
 });
 
@@ -2271,6 +3439,56 @@ describe("bkit ledgers append --operation", () => {
     expect(b).toMatchObject({ firstTs: a!["ts"], updates: 2, summary: "parser drops two lines" });
     expect(b!["ts"]).toBeGreaterThan(a!["ts"] as number);
     expect(update.json.receipt.rows[0].ts).toBe(b!["ts"]);
+  });
+
+  it("a replayed operation whose rows are gone is not reported as recorded", async () => {
+    const r = repo();
+    const ledgerFile = path.join(r, "docs/failures.jsonl");
+    const first = await appendOp(r, [failure()], "op-gone");
+    expect(first.code).toBe(0);
+
+    // The ledger loses the rows the receipt names.
+    fs.writeFileSync(ledgerFile, "");
+
+    const replay = await appendOp(r, [failure()], "op-gone");
+    expect(replay.code).not.toBe(0);
+    expect(replay.err).toContain("op-gone");
+    expect(replay.json).toBeUndefined();
+    expect(fs.readFileSync(ledgerFile, "utf-8")).toBe("");
+  });
+
+  it("a replayed operation whose rows a rebase moved is still reported as recorded", async () => {
+    const r = repo();
+    const ledgerFile = path.join(r, "docs/failures.jsonl");
+    const first = await appendOp(r, [failure()], "op-1");
+    expect(first.code).toBe(0);
+    const bytes = fs.readFileSync(ledgerFile, "utf-8");
+
+    // A merge=union rebase leaves upstream lines first, then ours.
+    const foreign = `${JSON.stringify({ schema: 3, key: "upstream-row", ts: 1 })}\n`;
+    fs.writeFileSync(ledgerFile, foreign + bytes);
+
+    const replay = await appendOp(r, [failure()], "op-1");
+    expect(replay.code).toBe(0);
+    expect(replay.json.receipt).toMatchObject({ operation: "op-1", replayed: true });
+    expect(replay.json.appended).toBe(0);
+    expect(fs.readFileSync(ledgerFile, "utf-8")).toBe(foreign + bytes);
+  });
+
+  it("a replayed operation whose rows are gone says it was recorded and must not be retried under a new id", async () => {
+    const r = repo();
+    const ledgerFile = path.join(r, "docs/failures.jsonl");
+    const first = await appendOp(r, [failure()], "op-gone");
+    expect(first.code).toBe(0);
+    fs.writeFileSync(ledgerFile, "");
+
+    const replay = await appendOp(r, [failure()], "op-gone");
+    expect(replay.code).not.toBe(0);
+    expect(replay.err).toContain("op-gone");
+    expect(replay.err).toContain("recorded earlier");
+    expect(replay.err).toContain("new operation id");
+    expect(replay.err).not.toContain("nothing recorded");
+    expect(fs.readFileSync(ledgerFile, "utf-8")).toBe("");
   });
 
   it("keeps ledger operation intents and receipts out of committed book paths", () => {
@@ -2380,5 +3598,272 @@ describe("parked run commits", () => {
     removeParkedCommits(cwd, FID);
     expect(fs.existsSync(parkedFile(cwd))).toBe(false);
     expect(() => removeParkedCommits(cwd, FID)).not.toThrow();
+  });
+});
+
+describe("the bookkeeping sinks check month and fid for every caller", () => {
+  function refusal(fn: () => unknown): CommandError {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof CommandError) return e;
+      throw e;
+    }
+    throw new Error("expected a CommandError, got a return value");
+  }
+
+  it("checkOnlyBookkeeping refuses a climbing fid from any caller", () => {
+    const r = repo();
+    put(r, "README.md", "x\n");
+    commitAll(r, "base");
+    const from = head(r);
+    put(r, "src/a.ts", "a\n");
+    commitAll(r, "change");
+    const to = head(r);
+    const err = refusal(() =>
+      checkOnlyBookkeeping(r, { month: "202610", fid: "../../../..", from, to }),
+    );
+    expect(err.code).toBe(2);
+    expect(err.message).toContain("../../../..");
+  });
+
+  it("commitBookkeeping refuses a climbing fid from any caller", () => {
+    const r = repo();
+    put(r, "docs/plans/202608/logs/446-book/status.jsonl", "{}\n");
+    commitAll(r);
+    put(r, "src/app.ts", "app\n");
+    const before = head(r);
+    const err = refusal(() =>
+      commitBookkeeping(
+        {
+          root: r,
+          month: "202608",
+          fid: "../../../..",
+          scope: "core",
+          mode: "commit",
+          message: "climb",
+        },
+        () => {},
+      ),
+    );
+    expect(err.code).toBe(2);
+    expect(err.message).toContain("../../../..");
+    expect(head(r)).toBe(before);
+    expect(staged(r)).toBe("");
+  });
+});
+
+describe("bkit ledgers query --brief stats fallback and composite key edge cases", () => {
+  it("query brief synthesizes clean single-line fallback summaries for schema-1 null ordinals and blank or multiline stats fields", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          ts: 3001,
+          kind: "run",
+          key: "fp:000000000000:build:3001",
+          repo: "fp:000000000000",
+          workflow: "build",
+          fid: "fp:000000000000",
+          ending: "done",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3002,
+          kind: "counter",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "", step: "build-close-workflow" },
+          run: { parentSha: "sha-cnt" },
+          counter: { name: "   ", value: null },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3003,
+          kind: "chat",
+          key: "codex:s-blank",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "", id: "s-blank" },
+          scan: { settled: false },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3004,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "   ", step: "build-close-workflow" },
+          run: { parentSha: "sha-comp-blank" },
+          rule: { id: "", verdict: "  " },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3005,
+          kind: "outcome",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship\n  retry", step: "ship-close-workflow" },
+          run: { parentSha: "sha2\r\n  next" },
+          time: null,
+          ending: "   ",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3006,
+          kind: "compliance",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build\n  close", step: "build-close-workflow" },
+          run: { parentSha: "sha-comp-nl" },
+          rule: { id: "no-mirror\n  edit", verdict: "fail\r\n  late" },
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3007,
+          kind: "run",
+          key: "fp:000000000000:build:3007",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "debug\n  1", step: "scan" },
+          run: { fid: "fp:111\r\n  222", issue: null, n: 2, parentSha: null, parentShas: [] },
+          ending: "close\n  failed",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 3008,
+          kind: "chat",
+          key: "claude-code:s\n  1",
+          repo: "fp:000000000000",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "chat-stats", step: "scan" },
+          session: { platform: "claude\r\n  code", id: "s1" },
+          scan: { settled: true },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const res = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(res.code).toBe(0);
+    const summaries: string[] = res.json.rows.map((row: { summary: string }) => row.summary);
+    expect(summaries).toEqual([
+      "Workflow build run for fp:000000000000 ended done.",
+      "Workflow workflow close recorded counter counter=?.",
+      "Agent chat codex:s-blank (open).",
+      "Compliance rule rule recorded verdict unknown for workflow.",
+      "Workflow ship retry close ended done at sha2 next.",
+      "Compliance rule no-mirror edit recorded verdict fail late for build close.",
+      "Workflow debug 1 run #2 for fp:111 222 ended close failed.",
+      "Claude code chat claude-code:s 1 (settled).",
+    ]);
+    for (const s of summaries) {
+      expect(s).toMatch(/^\S[^\r\n]*$/);
+      expect(s).not.toContain("#null");
+      expect(s).not.toContain("=null");
+    }
+  });
+
+  it("query brief and key filter resolve null or empty key on composite stats rows to composite identity", async () => {
+    const r = repo();
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      [
+        JSON.stringify({
+          schema: 3,
+          ts: 4001,
+          kind: "compliance",
+          key: null,
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha-null" },
+          rule: { id: "no-mirror-edit", verdict: "pass" },
+          summary: "Compliance rule no-mirror-edit recorded verdict pass for build.",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 4002,
+          kind: "counter",
+          key: "",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "build", step: "build-close-workflow" },
+          run: { parentSha: "sha-empty" },
+          counter: { name: "verifyAttempt", value: 1, source: "shell-bus" },
+          summary: "Workflow build close recorded counter verifyAttempt=1.",
+        }),
+        JSON.stringify({
+          schema: 3,
+          ts: 4003,
+          kind: "outcome",
+          key: "   ",
+          repo: "o/r",
+          bkit: { version: "6.0.0" },
+          by: { workflow: "ship", step: "ship-close-workflow" },
+          run: { parentSha: "sha-ws" },
+          time: null,
+          ending: "done",
+          ledgers: { deferrals: { repo: 0 }, failures: { repo: 0 }, friction: {} },
+          summary: "Workflow ship close ended done at sha-ws.",
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const expectedKeys = [
+      "compliance o/r build sha-null no-mirror-edit",
+      "counter o/r build sha-empty verifyAttempt",
+      "outcome o/r ship sha-ws",
+    ];
+    const brief = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    expect(brief.code).toBe(0);
+    expect(brief.json.rows.map((row: { key: unknown }) => row.key)).toEqual(expectedKeys);
+
+    for (const compositeKey of expectedKeys) {
+      const opened = await run(r, [
+        "query",
+        `--root=${r}`,
+        "--ledger=stats",
+        `--key=${compositeKey}`,
+      ]);
+      expect(opened.code).toBe(0);
+      expect(opened.json.rows).toHaveLength(1);
+    }
+  });
+});
+
+describe("bkit ledgers query --brief — linear-time stats fallback sanitization", () => {
+  it("query brief synthesizes stats fallback summaries for large whitespace-padded fields in linear time without ReDoS", async () => {
+    const r = repo();
+    const paddedRuleId = `no-mirror\n  edit${" ".repeat(60_000)}`;
+    put(
+      r,
+      ".bkit/stats.jsonl",
+      JSON.stringify({
+        schema: 3,
+        ts: 5001,
+        kind: "compliance",
+        repo: "o/r",
+        bkit: { version: "6.0.0" },
+        by: { workflow: "build", step: "build-close-workflow" },
+        run: { parentSha: "sha-redos" },
+        rule: { id: paddedRuleId, verdict: "fail" },
+      }) + "\n",
+    );
+
+    const start = performance.now();
+    const res = await run(r, ["query", `--root=${r}`, "--ledger=stats", "--brief"]);
+    const elapsedMs = performance.now() - start;
+
+    expect(res.code).toBe(0);
+    expect(elapsedMs).toBeLessThan(500);
+    expect(res.json.rows).toHaveLength(1);
+    expect(res.json.rows[0].summary).toBe(
+      "Compliance rule no-mirror edit recorded verdict fail for build.",
+    );
   });
 });

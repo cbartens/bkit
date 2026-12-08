@@ -142,16 +142,19 @@ ignored_paths:
   # language server reaches first: `serena project health-check` picked
   # alreadyWarned() out of gateguard as the repo's sample symbol.
   - ".claude/**"
+  - ".codex/**"
   - ".cursor/**"
   - ".opencode/**"
   # bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install payload stays out.
   - ".bkit/shared/**"
   - ".bkit/templates/**"
+  - ".bkit/core/.agents/**"
   - ".bkit/core/.claude/**"
   - ".bkit/core/.codex/**"
   - ".bkit/core/.cursor/**"
   - ".bkit/core/.opencode/**"
   - ".agents/skills/**"
+  - ".agents/plugins/**"
   # Committed compiler output that duplicates TypeScript source. Drop the
   # line if this repo has none.
   - "dist/**"

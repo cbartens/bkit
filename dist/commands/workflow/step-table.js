@@ -204,6 +204,7 @@ export const DECISION_ROUTES = {
             retry: {
                 "build-plan-verify": "build-plan-gaps-remediate",
                 "build-group-gate": "build-plan-gaps-remediate",
+                "build-plan-gaps-remediate": "build-plan-gaps-remediate",
                 "build-plan-verify-holistic": "build-plan-gaps-remediate-holistic",
                 "build-holistic-gate": "build-plan-gaps-remediate-holistic",
                 "build-plan-gaps-remediate-holistic": "build-plan-gaps-remediate-holistic",

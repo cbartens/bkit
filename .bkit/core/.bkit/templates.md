@@ -8,7 +8,7 @@
 > **Rules:**
 >
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
-> - `bkit install` and `bkit upgrade` never write these files and never overwrite a copy, with one exception: they rewrite an adopted copy where bkit's exact shipped old text matches (the brand migrations, `docs/migrations.md`), never otherwise.
+> - `bkit install` and `bkit upgrade` never write these files and never overwrite a copy, with two exceptions, both in `docs/migrations.md`: they rewrite an adopted copy where bkit's exact shipped old text matches (the brand migrations), and they establish `docs/areas.md`, by migrating a legacy responsibility map into it or by copying `.bkit/templates/docs/areas.md` when the project has neither (§ Area map — purpose and responsibilities). They write these files in no other case.
 > - Adapt the app roots, the workspace package scope and the rules JSON. The examples use `apps/web`, `apps/mobile`, `packages/api` and `@scope`.
 
 ## What each template is for
@@ -31,15 +31,17 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Cloud-agent workflow + SessionStart hook | CI result starts a cloud agent: ship on green, debug on red; hook installs the cloud toolchain. | Every next step needs a local session. |
 | Context-fetch blocks | `/bkit-debug` reads real CI logs, runtime errors and web results. | Debug guesses from code; real errors stay hidden. |
 | Secrets sync | One local file → every secret store; proves copies match without printing values. | Hand-copied secrets drift: "works for me, broken in production". |
-| Issue forms | Three forms (idea, well-defined change, bug) asking for what design, plan / build and debug read first. | Issues arrive as a title and a line; agents guess at scope, "done" and repro steps. |
+| Issue forms | Three forms (Feature, Task, Bug) asking for what design, plan / build and debug read first. | Issues arrive as a title and a line; agents guess at scope, "done" and repro steps. |
+| Tracker guide | The body of the `How to organise work in the tracker` issue: roles, parents, milestones, filing and closing rules for a connected tracker. | Agents file, nest and close issues each by their own habit; the board drifts. |
 | graphify | Code map (`docs/capabilities.md`) agents check before building something again. | Agents rediscover structure each run; ripple effects missed. |
-| Component map | Purpose-based overview of the repository's responsibilities and main journeys. | Readers have to infer what the system does from implementation details. |
+| Area map | Purpose-based overview of the repository's areas, responsibilities and main journeys. | Readers have to infer what the system does from implementation details. |
 | Dependabot / Renovate | Small grouped update PRs; pinned Actions; security fixes skip the queue. | Updates pile into one large risky upgrade. |
 | Trivy | Fails CI on a known-vulnerable package in any language, a risky container or cluster setting, or a committed secret; a daily run catches advisories with no fix yet. | A vulnerable package or leaked key merges unnoticed; an advisory with no fixed release never shows up anywhere. |
 | Prettier tables | One edited cell = one changed row in the diff. | A one-word table edit diffs as the whole table. |
 | tmp/ prune | Each push deletes scratch files agents left in `tmp/` untouched for a week. | `tmp/` keeps growing; old logs and scratch files are never cleared. |
 | Disk prune | Your own cleanup steps (build caches, Docker, simulators) run on commit, on push, and before a worktree is made on a low disk. bkit deletes nothing itself. | Caches fill the disk until no worktree can be made; every workflow stops. |
 | Machine lock | Named locks run one gate at a time across repositories; the unnamed lock protects local services every worktree shares. A second run waits and names the holder, and `run` stops a command that holds the tests lock past the hold limit. | Test gates compete for CPU, a reset stops the stack under another worktree's test run, or a hung gate holds the lock and every push waits. |
+| Changed-files gate | Reference `bkit:gate:changed` script with commented patterns for usage-based test selection, runner-config widening, batched execution and scoped integration runs. | Per-group gates fall back to the full test suite or cold-start one process per file. |
 | Cursor editor + cloud agent | Format-on-save, recommended extensions, Cursor cloud-agent image. | Cursor edits miss project formatting; no Cursor cloud agent. |
 | Launchd GUI env | macOS apps opened from the Dock get the same tokens as the terminal. | Dock-launched editors start signed out. |
 
@@ -65,15 +67,17 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Renovate self-hosted runner | `.bkit/templates/.github/workflows/bkit-renovate.yml` | `.github/workflows/bkit-renovate.yml` | that file |
 | Dependabot | `.bkit/templates/.github/dependabot.yml` | `.github/dependabot.yml` | that file |
 | Trivy | `.bkit/templates/.github/workflows/bkit-trivy.yml` | `.github/workflows/bkit-trivy.yml` | that file; `.trivyignore.yaml` once you accept a finding |
-| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`, merge `bkit-serena.mcp.json` into `.mcp.json` | `project.yml` only |
+| Serena | `.bkit/templates/scripts/serena/`, `.bkit/templates/.serena/project.yml` | `scripts/serena/`, `.serena/project.yml`; wire per host from `scripts/serena/bkit-serena.{mcp.json,codex.toml,opencode.json,antigravity.json}` or `agy mcp add` (§ Serena) | `project.yml` (plus `scripts/serena/` when referenced from `.mcp.json`) |
 | Issue forms | `.bkit/templates/.github/ISSUE_TEMPLATE/` | `.github/ISSUE_TEMPLATE/` | the forms you use |
+| Tracker guide | `.bkit/templates/tracker/bkit-tracker-guide.md` | the body of the `How to organise work in the tracker` tracker issue (`.bkit/trackers.md` § Set up the tracker) | nothing; the guide lives in the tracker |
 | graphify | `.bkit/templates/scripts/graphify/`, `.bkit/templates/.graphifyignore`, `.bkit/templates/docs/capabilities.md` | same paths at the repo root | `docs/capabilities.md` |
-| Component map | `.bkit/templates/docs/components.md` | `docs/components.md` | the populated document |
+| Area map | `.bkit/templates/docs/areas.md` | `docs/areas.md` | the populated document |
 | Secrets sync | `.bkit/templates/scripts/secrets/` | `scripts/secrets/` | both files; never `bkit-secrets-state.json` |
 | Prettier tables | `.bkit/templates/scripts/prettier/bkit-insert-ignore.mjs` | `scripts/prettier/` | that file |
 | tmp/ prune | `.bkit/templates/scripts/cleanup/bkit-tmp-prune.mjs` | `scripts/cleanup/` | that file |
 | Disk prune | `.bkit/templates/scripts/cleanup/bkit-disk-prune.mjs`, `bkit-disk-prune.machine.mjs` | `scripts/cleanup/bkit-disk-prune.mjs`, `~/.config/bkit/disk-prune.mjs` | `scripts/cleanup/bkit-disk-prune.mjs` only |
 | Machine lock | `.bkit/templates/scripts/ci/bkit-machine-lock.sh`, `bkit-test-awake.mjs` | `scripts/ci/` | both files |
+| Changed-files gate | `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` | `scripts/ci/bkit-gate-changed.mjs` | that file, adapted to your stack |
 | Local test sleep prevention | `.bkit/templates/scripts/ci/bkit-test-awake.mjs`, `bkit-test-awake.test.mjs` | `scripts/ci/` | both files |
 | Context-fetch blocks | `.bkit/templates/context/bkit-<provider>.md` | below `<!-- bkit:end -->` in `.agents/context.md` | the blocks you use |
 | Cloud SessionStart hook | `.bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh` | `.claude/hooks/bkit-cloud-bootstrap.sh` | that file; it compares `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` with `.bkit/allowlist.json` and warns on a mismatch, and `bkit check` raises `cloud-bootstrap-fingerprint-missing` for a copy that never reads the variable |
@@ -127,7 +131,7 @@ For selected CI, `context fetch --ci-selection-file` supplies the four `BKIT_CI_
 | `bkit-expo.md` | Expo EAS Build + EAS Workflows (Maestro) | `runtime`, `e2e` | `runtime`: newest 50 builds' status + errored-build log lines (capped per build); `e2e`: recent and FAILURE run lists, failed jobs' per-flow exceptions, JUnit (capped), screenshots, Maestro commands, hierarchy dumps, XCUITest + JS console | `EXPO_TOKEN` / `EXPO_APP_DIR`, `EAS_PLATFORM`, `EAS_PROFILE`, `EAS_N`, `EAS_LOG_N` (`runtime`); `EAS_WF_FILE`, `EAS_WF_N`, `EAS_WF_FAIL_N`, `EAS_JUNIT_N` (`e2e`) | `expo.dev`, `googleapis.com` (`runtime`), `eascdn.net` (`e2e`) | `eas` (yes) |
 | `bkit-serena.md` | Serena MCP server | — | nothing: provision only, installs `serena` in cloud | — | — | `uv` (yes) |
 
-The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, so list only servers you trust with that.
+The MCP names these files list are `sentry` / `Sentry`, `vercel` / `Vercel`, `supabase` / `Supabase`, `inngest` and `serena`. Every tool on a listed server runs without a prompt, writes included, on Claude, Cursor CLI and OpenCode (pair each listed server with `default_tools_approval_mode = "approve"` in `.codex/config.toml` on Codex and UI Permission Grants on Antigravity), so list only servers you trust with that.
 
 Placeholders: each one sits on a commented assignment line or an env default in the block. Replace it in your copy:
 
@@ -150,7 +154,7 @@ Adopt:
 1. Copy the file's blocks below `<!-- bkit:end -->` in `.agents/context.md`: each fetch block you want, its provision block, and its `allowed-domains` and `mcp-servers` blocks. Several blocks of each kind merge.
 2. Replace the placeholders. Commit non-secret selectors inline so cloud agents inherit them.
 3. Set the secret env vars locally (app env via `.envrc`, not `.bkit/.env`) and in each cloud dashboard (`.bkit/cloud.md`).
-4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach every host's allow rules.
+4. Run `bkit install`. The provision recipes reach `.claude/bkit-cloud.md`'s setup script and `.codex/bkit-cloud.md`'s install script (`.cursor/environment.json` `install` and the Claude session hook run them through `bkit context provision`). The domains reach the cloud allowlist and the local fetch permissions, and the MCP names reach Claude, Cursor CLI and OpenCode allow rules (and drive the `codex-mcp-approval` check on `.codex/config.toml`; Antigravity uses UI Permission Grants).
 
 - **If** credentials are missing, or the block hits an API / auth error → it self-skips with `exit 0` and `[context-fetch:<name>] skipped — …` on stderr. `/bkit-debug` narrates that as not checked, never as clean.
 - `TRUNCATED` on stdout means the page cap or a failed later page stopped the read. Raise the block's `*_MAX_PAGES` knob.
@@ -203,7 +207,7 @@ pnpm add -D prettier@^3.5.3 slop-scan@^0.3.0 lint-staged@^17.0.0 husky@^9.1.7
   - ESLint: `"bkit:lint:file": "eslint --max-warnings=0"`.
   - Ruff: `"bkit:lint:file": "ruff check"`.
 - `bkit:gate:changed` checks only the files an agent step changed: the tests that import them, the tests that name their paths, and static checks on them; exit 0 when clean. `bkit tests changed` appends the repo-relative paths and never calls it with none. It is not seeded, and `gate-changed-script-missing` fires until it is declared; undeclared, agents run the whole `bkit:gate:static` / `bkit:gate:static-unit` instead.
-  - Vitest + ESLint: a script running `vitest related --run "$@" && eslint --max-warnings=0 --no-error-on-unmatched-pattern "$@"`, plus a text search of the test files for each path.
+  - Copy `.bkit/templates/scripts/ci/bkit-gate-changed.mjs` as a starting point. Its comments document five patterns for monorepos and multi-runner stacks: select by usage rather than whole packages (widen on `package.json` / `tsconfig*.json` or runner `setupFiles` / `globalTeardown` changes), classify non-package paths explicitly instead of falling back to every test, batch by runner and package with `--maxWorkers="$BKIT_TEST_WORKERS"` (sharing one runner-command builder with `bkit:test:file` and writing JUnit XML into `$BKIT_TEST_REPORT_DIR`), run every stage before failing, and scope integration / database tests to selected files.
 
 ## Local test sleep prevention
 
@@ -321,6 +325,7 @@ chmod +x .husky/pre-commit .husky/pre-push
   - With a PR open, `bkit ci bookkeeping-push --from=<remote head>` lets the push through when every file changed since the head the remote holds is on ship's `--scope=pr` allow-list. Such a push adds nothing that CI has not tested at that head.
   - A rewritten head or a code file still blocks.
   - On `dev` / `main`, the skip-CI check uses the complete branch diff, independently of local gate receipts. Code cannot skip CI merely because its local gate passed.
+  - Audit reports and audit templates' project sections may skip CI on `dev` only. For a push to `main` the hook adds `--target=main` to `bkit ci min-push`, which also diffs against `origin/main` and refuses those files with the trigger-commit fix; an unresolved `origin/main` is not proven.
 - PR conflict check:
   - A fast check, run before `bkit check` and the gate. One `gh pr list --head <branch> --state open` lookup (every branch but `dev` / `main`) gives the PR number and its base; the `[skip ci]` guard reads the number from it.
   - **If** the branch has an open PR → the hook fetches the base from `origin`, then runs `git merge-tree --write-tree --name-only` on `origin/<base>` and the pushed commit. Conflicts → the push is blocked, naming the files and the fix. This holds for a min push too, because a conflicting PR never starts CI.
@@ -348,7 +353,7 @@ chmod +x .husky/pre-commit .husky/pre-push
 pnpm add -D prettier@^3.5.3
 ```
 
-1. Copy `.bkit/templates/prettierignore.example` to `.prettierignore` before the first `prettier --write`. bkit writes `.claude/`, `.cursor/`, `.opencode/`, `.mcp.json`, `.bkit/.env.example` and `docs/roadmap.md` in its own layout, so prettier reformatting them fights the next `bkit install` (`bkit check` drift).
+1. Copy `.bkit/templates/prettierignore.example` to `.prettierignore` before the first `prettier --write`. bkit writes `.claude/`, `.codex/`, `.agents/plugins/bkit/`, `.cursor/`, `.opencode/`, `.mcp.json`, `.bkit/.env.example` and `docs/roadmap.md` in its own layout, so prettier reformatting them fights the next `bkit install` (`bkit check` drift).
 2. Add `format:check` (§ Gate tool scripts). Reference: https://prettier.io/docs/install.
 
 - Keep the `.bkit/templates/` line.
@@ -458,7 +463,7 @@ direnv allow
 
 ## Launchd GUI environment — tokens for Dock-launched apps
 
-Dock / Spotlight launches start under `launchd`, which never runs the login shell or direnv, so GUI apps (OpenCode desktop, Cursor) start without `BKIT_*`, and provider calls fail on authentication. The template set pairs a loader script with a machine-local env file. The LaunchAgent runs the loader at login, and again on every write to that file.
+Dock / Spotlight launches start under `launchd`, which never runs the login shell or direnv, so macOS GUI hosts (Claude desktop, Codex, Antigravity, OpenCode desktop, Cursor) start without `BKIT_*`, and provider or MCP calls fail on authentication. The template set pairs a loader script with a machine-local env file. The LaunchAgent runs the loader at login, and again on every write to that file.
 
 <!-- prettier-ignore -->
 | File | Copy from | To | Commit |
@@ -497,14 +502,14 @@ launchctl getenv BKIT_OPENROUTER_API_KEY    # bootstrap proof
   - A key must match `[A-Za-z0-9_]`.
   - Matching surrounding quotes are stripped from the value.
 - `launchctl setenv` reaches apps launched after the load. A running app keeps its environment until relaunch, for set and unset alike.
-- **Exposure:** `launchctl setenv` makes every loaded token visible to every app started in the login session, not only the app that needs it. Load only tokens you accept that for. Prefer `bkit cursor` / `bkit opencode` (per-process env) where possible.
+- **Exposure:** `launchctl setenv` makes every loaded token visible to every app started in the login session, not only the app that needs it. Load only tokens you accept that for. Prefer `bkit cursor` / `bkit opencode` / `bkit antigravity` (per-process env) where possible.
 - Remove: `launchctl bootout gui/$UID ~/Library/LaunchAgents/ai.bkit.launchd.plist`.
 
 ## Cursor — `settings.json`, `environment.json`, `Dockerfile`
 
 These are the editor defaults (`settings.json`: prettier format-on-save, extension recommendations) and the Cursor Cloud Agent image (`environment.json` → `Dockerfile` + per-snapshot `install`). Cloud agents run bkit workflows. `bkit install --auto=cursor` (needs `--tracker=linear`) points at the two cloud files. Reference: https://cursor.com/docs/cloud-agent/setup.
 
-- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball. Adapt `FROM`, the Node version and the repo extras outside the toolchain section.
+- `Dockerfile`: the `bkit toolchain` section installs what bkit's workflows use (git, jq, python3, pinned and sha256-checked gh and Vale, corepack-pinned pnpm). Node 24 is installed outside it from a sha256-checked nodejs.org tarball, and the final section switches to the non-root `ubuntu` user. Adapt `FROM`, the Node version and any root-only repo extras above that `USER` line.
 - `environment.json` `install`: `pnpm install --frozen-lockfile`, then `vale sync` when `.vale.ini` exists.
 - Secrets: Cloud Agents dashboard → Runtime Secrets (`.bkit/cloud.md`).
 - Traps:
@@ -530,10 +535,10 @@ Renovate (self-hosted): also copy `bkit-renovate.yml`, then set its platform tok
 gh secret set BKIT_GH_TOKEN
 ```
 
-- The examples ignore `.bkit/templates/**`, `.agents/skills/**` (bkit rewrites them), `docs/plans/**` and the `tests` / `__fixtures__` trees. Your copied workflows (`bkit-ci.yml`, `bkit-cloud.yml`) stay in scope so their pins refresh.
+- The examples ignore `.bkit/templates/**`, `.agents/skills/**` and `.agents/plugins/bkit/**` (bkit rewrites them), `docs/plans/**` and the `tests` / `__fixtures__` trees. Your copied workflows (`bkit-ci.yml`, `bkit-cloud.yml`) stay in scope so their pins refresh.
 - The examples extend `config:best-practices`:
-  - Major bumps wait for a tick on the Dependency Dashboard (`dependencyDashboardApproval`).
-  - `lockFileMaintenance` runs monthly.
+  - Routine updates and `lockFileMaintenance` wait for a tick on the Dependency Dashboard (`dependencyDashboardApproval: true`), and every approved PR merges manually (`automerge: false`). Security vulnerability PRs (`osvVulnerabilityAlerts: true`) bypass dashboard approval and open immediately.
+  - The Dependabot example sets `open-pull-requests-limit: 0` so routine version-update PRs stay off by default while Dependabot security updates still open PRs. Raise the limit to opt into scheduled version-update PRs.
   - Renovate never rebases an open PR by itself (`rebaseWhen: "never"`). A PR that conflicts waits until you tick its rebase checkbox.
 - A `# renovate: datasource=<ds> depName=<name>` comment above a pinned CLI version (Dockerfile, `bkit-cloud.md`, workflows) lets the example `customManagers` entry bump it.
 - For checksum-paired pins (Vale, gh, jq, Node, actionlint), update the sha256 by hand in the same PR. `Check Pinned Checksums` in `bkit-ci.yml` (`bkit ci pins`) fails the PR until the Dockerfile's hashes match.
@@ -587,7 +592,7 @@ vulnerabilities:
 misconfigurations:
   - id: DS-0002
     paths:
-      - .cursor/Dockerfile
+      - Dockerfile
     statement: Why it stays.
     expired_at: 2026-11-18
 ```
@@ -597,7 +602,7 @@ misconfigurations:
 - Keep `--include-dev-deps`. Without it, Trivy drops npm / yarn / pnpm dev dependencies, and a dev-tooling lockfile scans zero packages and passes.
 - The pin is the image tag plus its `sha256:` digest, and Renovate bumps both.
 - Never use `aquasecurity/trivy-action` or `setup-trivy` by tag, because those tags are known to have pointed at a credential stealer. Never use releases 0.69.4-0.69.6.
-- The `.cursor/Dockerfile` template runs as root, which raises `DS-0002`. Add a non-root `USER` or accept it.
+- The `.cursor/Dockerfile` template ends with `USER ubuntu`, so it passes `DS-0002` out of the box. Keep root-only install steps above that line.
 - It reads Dockerfiles, not built images.
   - **If** an image you build has OS packages → add a step after your build that runs the same pinned image with `image <your-image-ref>`.
 - Results print in the job log. Security-tab upload (SARIF) is free on public repos only.
@@ -618,11 +623,16 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 - Trust the project: add its path to `trusted_project_path_patterns` in `~/.serena/serena_config.yml`.
   - **If** the project is untrusted → Serena ignores all of `ls_specific_settings` (`typescript_version`, indexing waits), with only a log `WARNING`. Lookups still answer on the bundled defaults.
 - Adapt `ignored_paths` to the repo. Index the code a change touches. Skip committed build output and byte-copied payloads, because each indexed copy answers every reference twice.
-- `.mcp.json` (Claude) calls `scripts/serena/bkit-serena-mcp.sh`, which finds the binary when a GUI app has no login-shell `PATH`.
-- Codex: in `.codex/config.toml`, add `[mcp_servers.serena]` with `command` set to the absolute path to `serena` and `args = ["start-mcp-server", "--context", "codex", "--project-from-cwd"]`. bkit writes no `.codex/config.toml`.
-- Cursor's `.cursor/mcp.json` cannot use that wrapper. Point `command` at `${HOME}/.local/bin/serena`, and pass `--context ide`.
-- OpenCode: in `.opencode/opencode.json`, set `mcp.serena` to `{ "type": "local", "command": ["<absolute path to serena>", "start-mcp-server", "--context", "ide", "--project-from-cwd"] }`. `bkit upgrade` keeps custom `mcp` entries.
-- List `serena` in the `.agents/context.md` `mcp-servers` block, so every host runs its tools without a prompt, because workflow subagents cannot answer one.
+- Copy `.bkit/templates/scripts/serena/` to `scripts/serena/` and `.bkit/templates/.serena/project.yml` to `.serena/project.yml`. Every snippet checks `$HOME/.local/bin/serena`, `/usr/local/bin/serena` and `PATH` in order via `/bin/bash -c` (or `bkit-serena-mcp.sh`), so macOS Dock-launched GUI apps and cloud sessions find `serena` without a login-shell `PATH`:
+  - Claude: merge `scripts/serena/bkit-serena.mcp.json` into `.mcp.json` (calls `${CLAUDE_PROJECT_DIR:-.}/scripts/serena/bkit-serena-mcp.sh` with `start-mcp-server --context claude-code --project-from-cwd`).
+  - Codex: merge `[mcp_servers.serena]` from `scripts/serena/bkit-serena.codex.toml` into `.codex/config.toml` (`--context codex --project-from-cwd` and `default_tools_approval_mode = "approve"`). bkit writes no `.codex/config.toml`.
+  - Antigravity: register in `~/.gemini/config/mcp_config.json` with `agy mcp add`, or merge `scripts/serena/bkit-serena.antigravity.json` into `~/.gemini/config/mcp_config.json` or an enabled custom `.agents/plugins/<name>/mcp_config.json` (`--context ide --project-from-cwd`; `bkit install --antigravity` writes no `mcp_config.json`):
+    ```bash
+    agy mcp add serena -- /bin/bash -c 'for candidate in "$HOME/.local/bin/serena" /usr/local/bin/serena; do if [ -x "$candidate" ]; then exec "$candidate" "$@"; fi; done; if command -v serena >/dev/null 2>&1; then exec serena "$@"; fi; echo "serena not found in \$HOME/.local/bin, /usr/local/bin, or PATH" >&2; exit 127' bkit-serena start-mcp-server --context ide --project-from-cwd
+    ```
+  - Cursor: merge `mcpServers.serena` from `scripts/serena/bkit-serena.antigravity.json` (`--context ide --project-from-cwd`) into `.cursor/mcp.json`.
+  - OpenCode: merge `mcp.serena` from `scripts/serena/bkit-serena.opencode.json` into `.opencode/opencode.json` (`type: "local"`, `--context ide --project-from-cwd`). `bkit upgrade` keeps custom `mcp` entries.
+- List `serena` in the `.agents/context.md` `mcp-servers` block so Claude, Cursor CLI and OpenCode run its tools without a prompt, keep `default_tools_approval_mode = "approve"` on `[mcp_servers.serena]` in `.codex/config.toml` (`codex-mcp-approval` checks it), and grant tool permissions in Antigravity's UI Permission Grants, because workflow subagents cannot answer interactive prompts.
 - bkit code-reading subagents carry `mcp__serena__*` in `tools:`.
   - **If** Serena is not wired → Claude drops the entry, and the agent runs on text search.
 
@@ -644,29 +654,30 @@ The PyPI name is `serena-agent`, and the CLI is `serena`. PyPI `serena` is an un
 
 ## Issue forms — `.github/ISSUE_TEMPLATE/`
 
-Issues are the first input every workflow reads. Each way work starts has one form, and each form's intro names its next command. The section names, syntax and machine-read lines are in `.bkit/trackers.md` § Issue shapes. These forms serve the GitHub tracker alone, because Linear and Jira have their own templates. Reference: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms.
+Issues are the first input every workflow reads. Three shipped starters expose **Feature**, **Task** and **Bug** chooser entries with native GitHub `type` values, matching lowercase role labels (`feature`, `task`, `bug`) and an opening link placeholder for the project's local `How to organise work in the tracker` guide before the first input. The section names, syntax and machine-read lines are in `.bkit/trackers.md` § Issue shapes. Linear and Jira teams follow the same headings, evidence prompts and machine-read lines while mapping metadata to native fields (`.bkit/trackers.md` § Set up the tracker). Reference: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms.
 
 <!-- prettier-ignore -->
-| Form | Use when | Next step | Asks for |
-| --- | --- | --- | --- |
-| `bkit-idea.yml` | How it should work is still open | `/bkit-design #N` | problem, outcome, success criteria, constraints and non-goals, decisions already made, open questions |
-| `bkit-change.yml` | What to build and "done" are known | `/bkit-plan #N`, or `/bkit-build #N` with no plan | the plan in short: narrative, success criteria, edge cases, test matrix, tasks with `DONE WHEN` + `TEST FIRST` as task group and task blocks showing every plan task field (`CREATE` / `READ` / `UPDATE` / `DELETE`, `DEPENDS ON`, `DONE WHEN`, `TEST FIRST`, `TEST EXCEPTION`), breaking changes and names, out of scope |
-| `bkit-bug.yml` | Something does not work | a test or CI run already fails → `/bkit-debug #N`; nothing fails yet → `/bkit-debug #N [repro]` | failing test or CI run, what happened, what should, repro steps, how often, affected area, where and when, evidence |
+| Form | Chooser, `type` & `labels` | Use when | Next step | Asks for |
+| --- | --- | --- | --- | --- |
+| `bkit-feature.yml` | **Feature** · `type: Feature` · `["feature"]` | Framing an observable user outcome; a settled or plan-ready Feature can also use the change headings from `bkit-task.yml` while keeping `type: Feature` and `feature` | `/bkit-design #N` when open-ended exploration or a multi-PR split needing `Suggested Plans` remains; `/bkit-build #N` (default for settled single-PR work of `<= 10` tasks) after settling 1-3 bounded questions upfront; `/bkit-plan #N` when a planning trigger applies | problem, outcome, success criteria, constraints and non-goals, decisions already made, open questions |
+| `bkit-task.yml` | **Task** · `type: Task` · `["task"]` | What to build and "done" are known (after settling any 1-3 bounded questions or obvious defaults upfront) | `/bkit-build #N` (default for settled single-PR work, including the `<= 10`-task tie-breaker), or `/bkit-plan #N` when reserved planning triggers apply: multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review (`.bkit/workflows.md` § When to Run) | the plan in short: narrative, success criteria, edge cases, test matrix, tasks packed into the fewest groups within `bkit.workflows.tasks` caps (`maxPerGroup` default 5, `maxTestsPerGroup` default 25, `maxTestsPerTask` default 10, `maxTestFilesPerTask` default 3) without splitting off a 0-test docs or rebuild tail group when the preceding group has room (`CREATE` / `READ` / `UPDATE` / `DELETE`, `DEPENDS ON`, `DONE WHEN`, `TEST FIRST`, `TEST EXCEPTION`), breaking changes and names, out of scope |
+| `bkit-bug.yml` | **Bug** · `type: Bug` · `["bug"]` | Something does not work | a test or CI run already fails → `/bkit-debug #N`; nothing fails yet → `/bkit-debug #N [repro]` (`[soak]` if intermittent) | failing test or CI run (`none yet` if needed), what happened, what should happen, repro steps, how often, affected area, where and when, evidence |
 
-- Every form ends with References. The change form shows the lines workflows read: `**Parent design:**` and `**Audit reports:**` (plan), and the blocked-by block (build). Other references are not fetched. Write exact paths, ledger `key`s and `#N — title`.
-- A change issue is the plan's source when no design or audit report exists. Its narrative, success criteria, edge cases, test rows and tasks carry over verbatim.
+- Every form opens with `Filing guide: [How to organise work in the tracker](<guide URL>).` before the first input. Replace `<guide URL>` (and add the issue key) once the project adopts its local tracker guide, or delete the line if the project does not adopt one.
+- Every form ends with References. `bkit-task.yml` shows the lines workflows read: `**Parent design:**` and `**Audit reports:**` (plan), and the blocked-by block (build). Other references are not fetched. Write exact paths, ledger `key`s and `#N — title`.
+- A change-shape issue (`bkit-task.yml`, or a settled `Feature` written with change headings) is the plan's source when no design or audit report exists. Its narrative, success criteria, edge cases, test rows and tasks carry over verbatim.
   - `/bkit-build` with no plan first writes `{FID}-plan.md` from them (`@bkit-build-plan-convert`). Then it builds the tasks, and checks that each `TEST FIRST` test failed before its code.
   - An existing `{FID}-plan.md` wins, and the issue text is not read.
   - Nothing ticks the boxes.
 - Debug commits to the branch it runs on, so start it on the branch the fix lands on.
-- Copy the folder and commit it on the default branch, because GitHub reads forms from there only. Blank issues stay enabled.
-- `labels:` applies `enhancement` / `bug` only when the repo has them. Missing labels are skipped, never created.
-- Never add `bkit:*` labels, because workflows own them.
-- **If** the repo has existing forms → copy only the `bkit-*` files you want. The names never collide.
+- Copy `.bkit/templates/.github/ISSUE_TEMPLATE/` to `.github/ISSUE_TEMPLATE/` and land it on the default branch, because GitHub's **Issues → New issue** chooser loads forms from the default branch only. Until the three forms reach the default branch, file a plain blank issue or API issue with the literal `###` headings and set `type` and `labels` explicitly. Blank issues stay enabled.
+- Check that the `Feature`, `Task` and `Bug` issue types and `feature`, `task` and `bug` labels exist in the organisation or repository; GitHub skips a missing label instead of creating it. Never add `bkit:*` labels in a form, because workflows own them.
+- **Migrating existing forms.** `bkit upgrade` refreshes `.bkit/templates/.github/ISSUE_TEMPLATE/` and reports added `bkit-feature.yml` / `bkit-task.yml` and removed `bkit-idea.yml` / `bkit-change.yml` without touching `.github/ISSUE_TEMPLATE/`. Adopt the change like any other template, and migrate every copy, unchanged copies included: carry any customised fields into `bkit-feature.yml` and `bkit-task.yml`, replace `[How to organise work in the tracker](<guide URL>)` when adopted, delete superseded `.github/ISSUE_TEMPLATE/bkit-idea.yml` and `bkit-change.yml` so duplicate chooser entries do not remain, and verify after merge to the default branch that **Issues → New issue** lists **Feature**, **Task** and **Bug** once each and saves the expected native `type` and role label.
+- **If** the repo has other forms → copy only the `bkit-*` files you want. The names never collide.
 
 ## Project documents — starters and the index
 
-Twelve project docs ship as starters in `.bkit/templates/docs/`: architecture, technology, security, data-schema, testing, deployments, observability, design, noise and setup, plus components (§ Component map — purpose and responsibilities) and capabilities (§ graphify — map). Copy a starter to `docs/{topic}.md` and add a matching row to `.agents/docs.md` `## Project Documents` in the same change; install and upgrade refresh only the starter, never your copy. A doc you keep under another name takes a row whose Scope says `Equivalent to docs/{topic}.md`, and install then adds no second row. A prompt that reads one of these docs applies it only when the doc is present and warns when it is not. Fill the starters in the order of § Project docs — adoption order.
+Twelve project docs ship as starters in `.bkit/templates/docs/`: architecture, technology, security, data-schema, testing, deployments, observability, design, noise and setup, plus areas (§ Area map — purpose and responsibilities) and capabilities (§ graphify — map). `bkit install` and `bkit upgrade` create or migrate `docs/areas.md` and register its row in `.agents/docs.md` `## Project Documents` while preserving authored content. For the other starters, copy a starter to `docs/{topic}.md` and add a matching row to `.agents/docs.md` `## Project Documents` in the same change; install and upgrade refresh only the starter, never your copy. A doc you keep under another name takes a row whose Scope says `Equivalent to docs/{topic}.md`, and install then adds no second row. A prompt that reads one of these docs applies it only when the doc is present and warns when it is not. Fill the starters in the order of § Project docs — adoption order.
 
 ## Project docs — adoption order
 
@@ -676,9 +687,9 @@ Fill the project docs in waves, because each doc reads facts the earlier ones re
 | Wave | Doc | Fill these first |
 | --- | --- | --- |
 | 1 | `docs/idea.md` | — |
-| 2 | `docs/components.md` | `docs/idea.md` |
-| 3 | `docs/technology.md` | `docs/components.md` |
-| 3 | `docs/design.md` | `docs/components.md` |
+| 2 | `docs/areas.md` | `docs/idea.md` |
+| 3 | `docs/technology.md` | `docs/areas.md` |
+| 3 | `docs/design.md` | `docs/areas.md` |
 | 4 | `docs/architecture.md` | `docs/technology.md` |
 | 4 | `docs/setup.md` | `docs/technology.md` |
 | 5 | `docs/security.md` | `docs/architecture.md` |
@@ -693,9 +704,9 @@ A solid arrow means the first doc must exist before the second is started. A dot
 
 ```mermaid
 flowchart LR
-    IDEA["idea.md"] --> COMP["components"]
-    COMP --> TECH["technology"]
-    COMP --> DES["design"]
+    IDEA["idea.md"] --> AREAS["areas"]
+    AREAS --> TECH["technology"]
+    AREAS --> DES["design"]
     TECH -.-> DES
     TECH --> ARCH["architecture"]
     TECH --> SET["setup"]
@@ -725,7 +736,7 @@ The dotted arrows:
 - **data-schema → deployments:** the migrations-at-deploy-time section waits for the schema.
 - **data-schema → security:** the "Where stored" column of the PII table in `docs/security.md` is finished against `docs/data-schema.md`.
 
-`docs/idea.md` is the owner's free-form notes. It has no template, is not indexed in `.agents/docs.md`, and stays after `docs/components.md` exists. The components starter reads these facts from it:
+`docs/idea.md` is the owner's free-form notes. It has no template, is not indexed in `.agents/docs.md`, and stays after `docs/areas.md` exists. The areas starter reads these facts from it:
 
 - Who the users are, the problem they have and the result they get.
 - The platforms the app runs on.
@@ -734,13 +745,13 @@ The dotted arrows:
 - The scale the app must handle.
 - The hard external requirements, such as a law, a contract or a partner's interface.
 
-**If** `docs/idea.md` is absent → the components starter takes the same facts from the README, an approved specification or the owner's answers.
+**If** `docs/idea.md` is absent → the areas starter takes the same facts from the README, an approved specification or the owner's answers.
 
-## Component map — purpose and responsibilities
+## Area map — purpose and responsibilities
 
-Follow the removable population guide in `.bkit/templates/docs/components.md` to create `docs/components.md`. It covers evidence gathering for existing and planned repositories, component selection, example rows, document registration and completion checks.
+Follow the removable population guide in `.bkit/templates/docs/areas.md` to fill in `docs/areas.md`. It covers evidence gathering for existing and planned repositories, area selection and neighbouring handoffs, optional tracker links, example rows, document registration and completion checks.
 
-The project owns the populated document. Installation and upgrades refresh the template source without overwriting the adopted copy. Neither graphify nor Floorplan is required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
+The project owns the populated document. Installation and upgrades establish `docs/areas.md` (migrating a legacy responsibility map when present or creating the starter on a fresh project) and refresh `.bkit/templates/docs/areas.md` without overwriting the adopted copy. Neither graphify nor Floorplan is required; the template's rules header defines the boundaries between the purpose-based overview and other documentation.
 
 ## graphify — map
 
@@ -791,7 +802,7 @@ graphify-out/
   - It reads `PUSH_DEV_SHA`, `BRANCH` and `PUSH_BRANCH_SHA` from the bkit pre-push template's stdin loop. **If** your hook copy is older → re-copy that loop and the `Capability register` call from `.bkit/templates/.husky/pre-push`. Until you do, the script checks the checked-out branch at `HEAD`.
 - `.github/workflows/bkit-ci.yml` ships `Check Capability Register`. It installs the `spec` release and runs the pinned `check-at HEAD`, and a stale register fails CI. It self-skips without `scripts/graphify/bkit-graphify.sh`.
   - It runs on every push and pull request, on the checked-out commit. On a PR, that is GitHub's test merge into the base, so a branch behind its base syncs, refreshes and commits to clear a red.
-- graphify's MCP server is opt-in. Install `graphifyy[mcp]` (`mcp` + `starlette`; the HTTP transport also needs `uvicorn`), and pass the graph path explicitly, because `graphify-mcp` defaults to `graphify-out/graph.json`, not the pinned `docs/graphify-out/graph.json`. Snapshot-dated answers suit audit / orientation, never build or debug.
+- graphify's MCP server is opt-in across all five hosts (`.mcp.json`, `.codex/config.toml`, `~/.gemini/config/mcp_config.json` or `.agents/plugins/<name>/mcp_config.json`, `.cursor/mcp.json`, `.opencode/opencode.json`). Install `graphifyy[mcp]` (`mcp` + `starlette`; the HTTP transport also needs `uvicorn`), and pass the graph path explicitly, because `graphify-mcp` defaults to `graphify-out/graph.json`, not the pinned `docs/graphify-out/graph.json`. Snapshot-dated answers suit audit / orientation, never build or debug.
 - `.graphifyignore` merges `.gitignore`.
 - Keep `package.json` in the corpus. Excluding it drops the workspace `name` fields that graphify resolves package imports with, and the graph still looks complete.
 - Keep `tsconfig.json` out, because graphify reads `paths` regardless.
@@ -881,6 +892,7 @@ The local gitignored env files are the source of truth. `bkit-secrets.mjs sync` 
 - Delete unused entries under `stores`. A store that no row names is skipped.
 - `.gitignore`: `scripts/secrets/bkit-secrets-state.json`.
 - The `.bkit/.env` overlay holds agent / bkit tooling secrets only. App and stack credentials stay in the app env files.
+- Scope is remote deployment and cloud-agent stores only: `github` Actions secrets feed the Claude, Codex and OpenCode `bkit-cloud.yml` runner jobs, `cursor` feeds Cursor Cloud Agents, and Claude on the web or Codex Cloud interactive environment secrets go in `manual` (no public write API). Local hosts read `.bkit/.env` directly via `direnv`, `bkit cursor` / `bkit opencode` / `bkit antigravity` or `launchd`, never through `bkit-secrets.mjs`.
 - Cursor store:
   - The option `environment` (name) or `environmentId` picks the Cloud Agents environment (ids from `GET /v1/environments`).
   - The token is `CURSOR_API_KEY` (or `BKIT_CURSOR_API_KEY`).
@@ -990,6 +1002,9 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
   - Branches stay.
   - It keeps a locked worktree, or one committed to in 2 days, and notes the rest.
 - Adapt: keep a step only when what it deletes comes back by itself. These are left out on purpose: named Docker volumes (local databases), runtimes and SDKs, and the whole pnpm store (`node_modules` hard-link into it).
+- macOS clutter the steps leave out (caches, logs and temporary files outside build tools, leftovers of uninstalled apps): run Mole (`brew install mole`) by hand, `mo clean --dry-run` first, then `mo clean`.
+  - Keep `mo clean` out of the step files: Mole's own whitelist, not the step, decides what it deletes, and deleted logs do not come back.
+  - Keep `mo purge` out as well: it deletes build output in every project folder it scans, including checkouts in use.
 - Wiring: it is the last block of each Husky template.
   - `pre-commit` → `--mode=min --auto`.
   - `pre-push` → `--mode=max --auto`, after every gate (workflow pushes too).

@@ -4,7 +4,13 @@ import * as path from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { testLockDecision, testWorkers } from "../../../../../vitest.test-lock";
+import {
+  STALE_TEST_DIR_MAX_AGE_MS,
+  STALE_TEST_DIR_PREFIXES,
+  sweepStaleTestDirs,
+  testLockDecision,
+  testWorkers,
+} from "../../../../../vitest.test-lock";
 
 const probeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-workers-"));
 afterAll(() => fs.rmSync(probeRoot, { recursive: true, force: true }));
@@ -121,5 +127,100 @@ describe("raw Vitest lock decisions", () => {
   it("a watch-mode run takes no lock", () => {
     expect(decision({ watch: true })).toBe(false);
     expect(decision({ watch: false })).toBe(true);
+  });
+});
+
+/** A `remove` that records each target, throws the mapped error for it, and deletes the rest. */
+function removeUnless(failures: Map<string, Error>, attempted: string[]): (target: string) => void {
+  return (target) => {
+    attempted.push(target);
+    const failure = failures.get(target);
+    if (failure) throw failure;
+    fs.rmSync(target, { recursive: true, force: true });
+  };
+}
+
+describe("sweepStaleTestDirs", () => {
+  const NOW = Date.UTC(2026, 11, 4, 12, 0, 0);
+  const HOUR = 60 * 60 * 1000;
+
+  /** A folder named `name` under `root` whose mtime is `ageMs` before NOW. */
+  function aged(root: string, name: string, ageMs: number): string {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "file"), "x");
+    const when = new Date(NOW - ageMs);
+    fs.utimesSync(dir, when, when);
+    return dir;
+  }
+
+  function sweepRoot(): string {
+    return fs.mkdtempSync(path.join(probeRoot, "sweep-"));
+  }
+
+  it("names the two test folder prefixes and the 24h age limit", () => {
+    expect(STALE_TEST_DIR_PREFIXES).toEqual(["bkit-test-xdg-", "bkit-modules-test-"]);
+    expect(STALE_TEST_DIR_MAX_AGE_MS).toBe(24 * HOUR);
+  });
+
+  it("sweepStaleTestDirs removes stale bkit-test-xdg and bkit-modules-test dirs older than 24h while keeping fresh dirs, unrelated dirs, and symlinks", () => {
+    const root = sweepRoot();
+    const outside = aged(sweepRoot(), "outside-target", 48 * HOUR);
+    const staleXdg = aged(root, "bkit-test-xdg-111", 25 * HOUR);
+    const staleModules = aged(root, "bkit-modules-test-abc", 30 * HOUR);
+    const freshXdg = aged(root, "bkit-test-xdg-222", 1 * HOUR);
+    const edgeModules = aged(root, "bkit-modules-test-edge", 24 * HOUR);
+    const unrelated = aged(root, "bkit-other-dir", 72 * HOUR);
+    const staleFile = path.join(root, "bkit-test-xdg-file");
+    fs.writeFileSync(staleFile, "x");
+    fs.utimesSync(staleFile, new Date(NOW - 72 * HOUR), new Date(NOW - 72 * HOUR));
+    const link = path.join(root, "bkit-test-xdg-link");
+    fs.symlinkSync(outside, link);
+    fs.lutimesSync(link, new Date(NOW - 72 * HOUR), new Date(NOW - 72 * HOUR));
+
+    sweepStaleTestDirs(root, NOW, STALE_TEST_DIR_MAX_AGE_MS);
+
+    expect(fs.existsSync(staleXdg)).toBe(false);
+    expect(fs.existsSync(staleModules)).toBe(false);
+    expect(fs.existsSync(freshXdg)).toBe(true);
+    expect(fs.existsSync(edgeModules)).toBe(true);
+    expect(fs.existsSync(unrelated)).toBe(true);
+    expect(fs.existsSync(staleFile)).toBe(true);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(outside, "file"))).toBe(true);
+  });
+
+  it("sweepStaleTestDirs ignores missing or racing entries without throwing", () => {
+    expect(() =>
+      sweepStaleTestDirs(path.join(probeRoot, "does-not-exist"), NOW, STALE_TEST_DIR_MAX_AGE_MS),
+    ).not.toThrow();
+
+    const root = sweepRoot();
+    const first = aged(root, "bkit-test-xdg-1", 48 * HOUR);
+    const second = aged(root, "bkit-test-xdg-2", 48 * HOUR);
+    const third = aged(root, "bkit-test-xdg-3", 48 * HOUR);
+    const attempted: string[] = [];
+    const remove = removeUnless(
+      new Map([
+        [first, Object.assign(new Error("gone"), { code: "ENOENT" })],
+        [second, Object.assign(new Error("denied"), { code: "EPERM" })],
+      ]),
+      attempted,
+    );
+
+    expect(() => sweepStaleTestDirs(root, NOW, STALE_TEST_DIR_MAX_AGE_MS, remove)).not.toThrow();
+    expect([...attempted].sort()).toEqual([first, second, third]);
+    expect(fs.existsSync(third)).toBe(false);
+  });
+
+  it("sweepStaleTestDirs rethrows an error that is not a missing-entry or permission race", () => {
+    const root = sweepRoot();
+    aged(root, "bkit-test-xdg-1", 48 * HOUR);
+    const remove = (): void => {
+      throw Object.assign(new Error("disk on fire"), { code: "EIO" });
+    };
+    expect(() => sweepStaleTestDirs(root, NOW, STALE_TEST_DIR_MAX_AGE_MS, remove)).toThrow(
+      /disk on fire/,
+    );
   });
 });

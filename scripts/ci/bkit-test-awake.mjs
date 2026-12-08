@@ -22,7 +22,7 @@ function psBinary() {
   return "/bin/ps";
 }
 
-function processTable() {
+function processTable(onFailure = () => {}) {
   const result = spawnSync(
     psBinary(),
     ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="],
@@ -32,7 +32,15 @@ function processTable() {
       env: { ...process.env, LC_ALL: "C" },
     },
   );
-  if (result.error || result.status !== 0) return null;
+  if (result.error || result.status !== 0) {
+    const stderr = String(result.stderr ?? "")
+      .trim()
+      .slice(-1024);
+    onFailure(
+      `status=${result.status} signal=${result.signal ?? "none"} error=${result.error?.code ?? "none"} stderr=${stderr}`,
+    );
+    return null;
+  }
   const processes = new Map();
   for (const row of result.stdout.split("\n")) {
     const match = row.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
@@ -90,11 +98,21 @@ function inTerminalForeground() {
 
 /** Send `signal` through a shell chain and wait for its descendants; a null signal only waits. */
 async function cancelShell(child, signal) {
-  let processes = processTable();
+  const failures = [];
+  const recordFailure = (detail) => failures.push(detail);
+  let processes = processTable(recordFailure);
+  if (!processes) {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await delay(50);
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    processes = processTable(recordFailure);
+  }
   const root = processes?.get(child.pid);
   if (!root) {
     if (!processes)
-      console.error("bkit-test-awake: could not inspect shell commands; waiting for completion");
+      console.error(
+        `bkit-test-awake: could not inspect shell commands; waiting for completion (${failures.join("; ")})`,
+      );
     if (signal) child.kill(signal);
     return;
   }

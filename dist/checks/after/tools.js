@@ -341,16 +341,16 @@ export function buildDepUpdaterSetupAdvisory(cwd) {
 // Project documentation adoption and population
 // ---------------------------------------------------------------------------
 /**
- * `docs/components.md` is checked beside the ten topics, at its own path only: an indexed
- * equivalent does not count for it, and `bkit upgrade` adds no index row for it.
+ * `docs/areas.md` is checked beside the ten topics, at its own path only: an indexed
+ * equivalent does not count for it, and `syncProjectDocs` adds no index row for it.
  */
-const COMPONENTS_DOC = "components";
-const COMPONENTS_DOC_PATH = `docs/${COMPONENTS_DOC}.md`;
+const AREAS_DOC = "areas";
+const AREAS_DOC_PATH = `docs/${AREAS_DOC}.md`;
 /** How every hand-filled starter's introduction opens. A filled document no longer has it. */
 const STARTER_OPENER = "> Starter document.";
 /** Text of a starter: the package copy first, then the consumer's own copy. */
 function readStarterText(cwd, name) {
-    const rel = name === COMPONENTS_DOC ? `.bkit/templates/${COMPONENTS_DOC_PATH}` : starterPath(name);
+    const rel = name === AREAS_DOC ? `.bkit/templates/${AREAS_DOC_PATH}` : starterPath(name);
     for (const base of [getPkgRoot(), cwd]) {
         const read = readTextFile(path.join(base, rel));
         if (read.ok)
@@ -386,7 +386,7 @@ function assessDocText(cwd, name, text) {
  * the index missing, a document absent, empty, an untouched starter, still opening with the
  * starter's introduction, present but unindexed, or unreadable. A document the index lists at
  * another path (same basename, or a Scope cell `Equivalent to docs/<topic>.md`) counts for its
- * topic. `docs/components.md` is reported too when it is absent or unfilled. Findings are
+ * topic. `docs/areas.md` is reported too when it is absent or unfilled. Findings are
  * advisories only and read no file outside the repository. A document that differs from every
  * starter is a candidate for the agent to assess; the mechanical read makes no claim about
  * what it covers.
@@ -403,18 +403,18 @@ export function detectProjectDocs(cwd) {
     const duplicates = [];
     const ambiguous = [];
     const cleanup = [];
-    const componentsState = inspectRepoFile(cwd, COMPONENTS_DOC_PATH);
-    if (componentsState === "absent")
-        missing.push(COMPONENTS_DOC_PATH);
-    else if (componentsState !== "regular") {
-        ambiguous.push(`${COMPONENTS_DOC_PATH} (${componentsState.unsafe})`);
+    const areasState = inspectRepoFile(cwd, AREAS_DOC_PATH);
+    if (areasState === "absent")
+        missing.push(AREAS_DOC_PATH);
+    else if (areasState !== "regular") {
+        ambiguous.push(`${AREAS_DOC_PATH} (${areasState.unsafe})`);
     }
     else {
-        const read = readTextFile(path.join(cwd, COMPONENTS_DOC_PATH));
+        const read = readTextFile(path.join(cwd, AREAS_DOC_PATH));
         if (!read.ok)
-            ambiguous.push(`${COMPONENTS_DOC_PATH} (it could not be read)`);
-        else if (assessDocText(cwd, COMPONENTS_DOC, read.text) !== "candidate") {
-            unpopulated.push(COMPONENTS_DOC_PATH);
+            ambiguous.push(`${AREAS_DOC_PATH} (it could not be read)`);
+        else if (assessDocText(cwd, AREAS_DOC, read.text) !== "candidate") {
+            unpopulated.push(AREAS_DOC_PATH);
         }
     }
     for (const topic of PROJECT_DOC_TOPICS) {

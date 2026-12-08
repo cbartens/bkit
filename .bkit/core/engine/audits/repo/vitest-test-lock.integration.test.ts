@@ -27,6 +27,7 @@ beforeEach(() => {
       vi.stubEnv(key, "");
   }
   vi.stubEnv("LOCAL_STACK_LOCK_OWNER_tests", "");
+  vi.stubEnv("LOCAL_STACK_LOCK_WHO", "");
   vi.stubEnv("XDG_CACHE_HOME", tmp);
   vi.stubEnv("CI", "");
   vi.stubEnv("BKIT_TEST_SLOTS", "1");
@@ -123,9 +124,9 @@ function tenLocalCores(): void {
 }
 
 /** Start the global setup and report whether it has settled yet. */
-function startSetup() {
+function startSetup(filters: string[] = []) {
   const state = { settled: false };
-  const pending = Promise.resolve(setup(PROJECT)).then(
+  const pending = Promise.resolve(setup({ vitest: { config: {}, filenamePattern: filters } })).then(
     (value) => {
       state.settled = true;
       return { value, error: null };
@@ -182,6 +183,26 @@ setInterval(() => undefined, 1000);
 }
 
 describe("raw Vitest global setup against wrapped gates", () => {
+  it("globalSetup sweeps stale bkit-test-xdg directories even when the tests lock is skipped", async () => {
+    const sweepRoot = path.join(tmp, "sweep-root");
+    fs.mkdirSync(sweepRoot);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    const stale = path.join(sweepRoot, "bkit-test-xdg-999999");
+    const fresh = path.join(sweepRoot, "bkit-test-xdg-888888");
+    fs.mkdirSync(stale);
+    fs.mkdirSync(fresh);
+    fs.utimesSync(stale, old, old);
+    vi.stubEnv("TMPDIR", sweepRoot);
+    vi.stubEnv("CI", "1");
+
+    teardown = await setup({ vitest: { config: {}, filenamePattern: [] } });
+
+    expect(teardown).toBeUndefined();
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.existsSync(holderFile)).toBe(false);
+  });
+
   it("the global setup fails the Vitest run at once when its lock holder exits before teardown", async () => {
     const { outcome, output } = await idleRunAfterSetup({
       ...independentEnv(),
@@ -241,6 +262,34 @@ describe("raw Vitest global setup against wrapped gates", () => {
       `pid ${process.env.LOCAL_STACK_LOCK_OWNER_tests}`,
     );
     expect(probe().status).toBe(75);
+  });
+
+  it("publishes the helper identity while the generator's renderer suite waits for a slot", async () => {
+    const who = "bkit helper renderer invocation";
+    vi.stubEnv("LOCAL_STACK_LOCK_WHO", who);
+    const held = await holder();
+    const started = startSetup([".bkit/core/engine/render"]);
+    try {
+      const queue = await vi.waitFor(
+        () => {
+          const result = spawnSync("bash", [SCRIPT, "queue", "--json"], { encoding: "utf8" });
+          expect(result.status, result.stderr).toBe(0);
+          const observed = JSON.parse(result.stdout);
+          expect(observed.entries).toHaveLength(1);
+          return observed;
+        },
+        { timeout: BUDGET.hookTimeout, interval: 20 },
+      );
+      expect(queue.entries).toMatchObject([{ who, state: "waiting" }]);
+      expect(queue.holders).toMatchObject([{ who: "wrapped gate holder", state: "running" }]);
+    } finally {
+      stopHolder(held.child);
+      await held.done;
+      const acquired = await started.pending;
+      teardown = acquired.value;
+      expect(acquired.error).toBeNull();
+    }
+    expect(slotHeldBy(who)).toBe("tests.lock.holder");
   });
 
   it("with slots unset on 10 cores, the global setup takes tests.2.lock beside a tests.lock holder", async () => {

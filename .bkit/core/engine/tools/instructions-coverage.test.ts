@@ -177,6 +177,19 @@ describe("checkCoverage", () => {
     expect(checkCoverage(typo, FILES)).toContain("clause `order`: `gone` names no rule");
   });
 
+  it("a fit tag naming no rule or clause fails", () => {
+    const storeWithFitTag = (target: string): string =>
+      STORE_MD.replace(
+        "Keep the local line.",
+        `[fit \`${target}\` 0.70; keep: says something else] Keep the local line.`,
+      );
+    expect(checkCoverage(storeWithFitTag("order"), FILES)).toEqual([]);
+    expect(checkCoverage(storeWithFitTag("rule"), FILES)).toEqual([]);
+    expect(checkCoverage(storeWithFitTag("gone"), FILES)).toContain(
+      ".bkit/core/prompts/p-one.md: fit `gone` 0.70 names no rule or clause: Keep the local line.",
+    );
+  });
+
   it("two entries 80% alike are flagged", () => {
     const twin = STORE_MD.replace(
       "## Local Instructions",

@@ -67,7 +67,7 @@ Guides disagree. The guide for the model that runs the prompt wins. A prompt tha
 #### Core
 
 - [ ] **Permissions:** every blocked call is recorded.
-- [ ] **Code Search:** Steps 2, 4-9 — text search, and the language server for call sites (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown or string literals, and tool descriptions are often strings in schema files. Language-server hits under-report. **If** a result is empty → treat it as inconclusive, corroborate it with text search, and name the tool. Fallback: text search only, and name the tool for each claim.
+- [ ] **Code Search:** Steps 2, 4-9 — text search, and the language server for call sites (e.g., ripgrep, Serena, `tsserver`). Prompts are often markdown or string literals, and tool descriptions are often strings in schema files. Language-server hits under-report. An empty language-server result is inconclusive, so corroborate it with text search. Fallback: text search only, and name the tool for each claim.
 - [ ] **Web:** Steps 3, 10 — each maker's prompting guide (e.g., WebFetch, WebSearch). Fallback: record guide practice as unread; Steps 4-7 cite the previous report's guide version and say so.
 
 #### Conditional
@@ -118,9 +118,9 @@ Guides disagree. The guide for the model that runs the prompt wins. A prompt tha
 Within a severity, list write paths first, then prompts whose model changed. A departure recorded in `docs/decisions.jsonl` with a reason is not a finding.
 
 <!-- prettier-ignore -->
-| ID | Severity | Prompt | Location | Evidence | Expected | Verify |
-| --- | --- | --- | --- | --- | --- | --- |
-| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| ID | Severity | Title | Prompt | Location | Evidence | Expected | Verify | Key |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
 
 **If** the run finds nothing → write one row: `None`. `Verify` = the eval that confirms the fix, or `unverified`.
 

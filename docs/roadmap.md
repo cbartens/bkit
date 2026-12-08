@@ -13,7 +13,7 @@
 <!-- bkit:roadmap-notes-pre start -->
 ## Notes
 
-_(above the bkit list — yours, never overwritten)_
+Apply [#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080) when ranking or moving tracker work.
 <!-- bkit:roadmap-notes-pre end -->
 
 <!-- bkit:roadmap-status start -->
@@ -23,7 +23,7 @@ _(above the bkit list — yours, never overwritten)_
 
 ## bkit
 
-_(refreshed 2026-11-17T05:27:06Z)_
+_(refreshed 2026-12-08T07:51:41Z)_
 
 ### Design
 
@@ -31,6 +31,7 @@ _(refreshed 2026-11-17T05:27:06Z)_
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
 | 254-add-pi-dev | 254-add-pi-dev | 1794046179322 |
+| 260-milestone-orchestrator-autonomous | 260-milestone-orchestrator-autonomous | 1795084825933 |
 | 764-map-each-five | 764-map-each-five | 1793669052601 |
 | 80-audit-workflow | 80-audit-workflow | 1785311294164 |
 | 924-every-workflow-land | 924-every-workflow-land | 1794553962276 |
@@ -49,20 +50,76 @@ _(refreshed 2026-11-17T05:27:06Z)_
 | 887-review-doc-starters | 887-review-doc-starters | 1794617898860 |
 | 894-show-progress-line | 894-show-progress-line | 1794294803514 |
 | 895-one-question-format | 895-one-question-format | 1794222208628 |
-| 902-show-every-choice | 902-show-every-choice | 1794355307817 |
 
 ### Build
 
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1002-build-one-planned | 1002-build-one-planned | 1796127785025 |
+| 1006-make-shell-hooks | Feature 1006-make-shell-hooks reached BUILT after build close. | 1796263464774 |
+| 1008-plan-design-owner | 1008-plan-design-owner | 1795009591204 |
+| 1016-three-prompt-engine | 1016-three-prompt-engine | 1795699920268 |
+| 1018-subagent-commits-makes | 1018-subagent-commits-makes | 1794994522115 |
+| 1019-git-rules-shell | Feature 1019-git-rules-shell reached BUILT after build close. | 1796172699102 |
+| 1020-two-small-check | 1020-two-small-check | 1794962637613 |
+| 1028-gate-fails-workflow | 1028-gate-fails-workflow | 1794967440896 |
+| 1030-later-scope-passing | 1030-later-scope-passing | 1794972956727 |
+| 1031-pre-push-refuses | 1031-pre-push-refuses | 1795085318006 |
+| 1032-verbose-ci-head | 1032-verbose-ci-head | 1795152243724 |
+| 1035-ledger-commit-outbox | 1035-ledger-commit-outbox | 1795003365889 |
+| 1036-build-resume-commits | 1036-build-resume-commits | 1795164287838 |
+| 1038-retry-failed-gate | 1038-retry-failed-gate | 1795690077292 |
+| 1039-ledger-query-status | 1039-ledger-query-status | 1794984068525 |
+| 1042-ship-s-pr | 1042-ship-s-pr | 1795145667439 |
+| 1048-pre-push-dist | 1048-pre-push-dist | 1795072108927 |
+| 1050-host-made-worktrees | 1050-host-made-worktrees | 1795081458715 |
+| 1051-build-code-step | 1051-build-code-step | 1795136027376 |
+| 1052-helper-timers-build | Feature 1052-helper-timers-build reached BUILT after build close. | 1796170022358 |
+| 1053-upgrade-leaves-stale | 1053-upgrade-leaves-stale | 1795011926108 |
+| 1054-plan-review-use | 1054-plan-review-use | 1795605987335 |
+| 1055-worktree-removal-says | 1055-worktree-removal-says | 1795006893761 |
+| 1056-finish-derived-artifact | 1056-finish-derived-artifact | 1795606808880 |
+| 1057-ledger-commit-leftovers | Feature 1057-ledger-commit-leftovers reached BUILT after build close. | 1796133854453 |
+| 1058-cleanup-check-reads | 1058-cleanup-check-reads | 1795066034776 |
+| 1061-takeover-unbuilt-planned | 1061-takeover-unbuilt-planned | 1795052683803 |
+| 1062-code-step-re | Feature 1062-code-step-re reached BUILT after build close. | 1796194241427 |
+| 1063-fix-loop-pause | 1063-fix-loop-pause | 1795064387258 |
+| 1079-feature-ship-opt | Feature 1079-feature-ship-opt reached BUILT after build close. | 1796298937571 |
+| 1102-ledgers-summaries-good | 1102-ledgers-summaries-good | 1796119568059 |
+| 1103-shell-cancellation-test | 1103-shell-cancellation-test | 1796113973865 |
+| 1104-ship-conflict-failure | Feature 1104-ship-conflict-failure reached BUILT after build close. | 1796175244792 |
+| 1117-retire-stale-antigravity | 1117-retire-stale-antigravity | 1795955478002 |
+| 1118-fix-antigravity-readguard | 1118-fix-antigravity-readguard | 1795951794447 |
+| 1119-fix-antigravity-skill | 1119-fix-antigravity-skill | 1795955439717 |
+| 1120-add-bkit-antigravity | 1120-add-bkit-antigravity | 1795961343464 |
+| 1121-enable-tracker-advisories | 1121-enable-tracker-advisories | 1795975641049 |
+| 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
+| 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
+| 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
+| 1169-cut-hardening-stops | Feature 1169-cut-hardening-stops reached BUILT after build close. | 1796716301996 |
+| 1171-use-each-host | Feature 1171-use-each-host reached BUILT after build close. | 1796619283249 |
+| 1172-word-agent-instructions | Feature 1172-word-agent-instructions reached BUILT after build close. | 1796564364104 |
+| 1173-skip-gateguard-checklists | Feature 1173-skip-gateguard-checklists reached BUILT after build close. | 1796545004401 |
+| 1177-build-challenge-judge | Feature 1177-build-challenge-judge reached BUILT after build close. | 1796625737126 |
+| 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
+| 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
+| 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |
+| 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |
 | 860-move-deterministic-bookkeeping | 860-move-deterministic-bookkeeping | 1794438325395 |
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
 | 891-build-gate-stuck | 891-build-gate-stuck | 1794381380980 |
 | 901-challenge-merge-breaks | 901-challenge-merge-breaks | 1794380576794 |
+| 902-show-every-choice | Feature 902-show-every-choice reached BUILT after build close. | 1796307424117 |
 | 914-build-planned-test | 914-build-planned-test | 1794815291907 |
 | 918-ad-hoc-agent | 918-ad-hoc-agent | 1794476513474 |
+| 919-worktree-setup-tries | 919-worktree-setup-tries | 1794997902102 |
+| 947-compaction-agents-skip | Feature 947-compaction-agents-skip reached BUILT after build close. | 1796203718464 |
+| 958-agents-orchestrator-write | 958-agents-orchestrator-write | 1795096572680 |
+| 985-install-settings-merge | 985-install-settings-merge | 1795102946893 |
+| 992-ledger-commands-six | 992-ledger-commands-six | 1794952547396 |
+| 994-build-cannot-start | 994-build-cannot-start | 1795100423603 |
 
 ### Debug
 
@@ -73,6 +130,7 @@ _(none)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1129-tighten-design-plan | 1129-tighten-design-plan | 1796087274025 |
 | 1011-rules-ship-project | 1011-rules-ship-project | 1794893226286 |
 | 957-workflows-skip-re | 957-workflows-skip-re | 1794774301354 |
 | 921-tests-lock-default | 921-tests-lock-default | 1794772838726 |
@@ -82,7 +140,6 @@ _(none)_
 | 920-build-agents-run | 920-build-agents-run | 1794637457684 |
 | 917-docs-node-test | 917-docs-node-test | 1794615636061 |
 | 915-min-push-ignores | 915-min-push-ignores | 1794610198037 |
-| 929-hung-test-never | 929-hung-test-never | 1794608796745 |
 <!-- bkit:roadmap-status end -->
 
 <!-- bkit:roadmap-analysis start -->

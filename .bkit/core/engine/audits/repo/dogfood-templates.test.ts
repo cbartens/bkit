@@ -6,7 +6,8 @@
 //   adapt       — an adaptation `.bkit/templates.md` sanctions (app roots, rows, lanes, stubs);
 //   bkit-only   — a need of this repo with no consumer equivalent.
 // Any difference not listed here fails. Context-fetch files (`context/`) are pasted as blocks
-// into `.agents/context.md`, not copied as files, so they have no entry.
+// into `.agents/context.md`, and the tracker guide (`tracker/`) is pasted as the body of a tracker
+// issue; neither is copied as a file, so they have no entry.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -41,6 +42,26 @@ type Entry =
   | { status: "distinct"; what: string };
 
 const identical: Entry = { status: "adopted", edits: [] };
+
+function localIssueForm(
+  _role: "Feature" | "Task" | "Bug",
+  edits: Edit[] = [],
+  copyAs?: string,
+): Entry {
+  return {
+    status: "adopted",
+    ...(copyAs === undefined ? {} : { copyAs }),
+    edits: [
+      {
+        kind: "placeholder",
+        what: "link the local filing guide before the first input",
+        fill: "[How to organise work in the tracker](<guide URL>)",
+        with: "[#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080)",
+      },
+      ...edits,
+    ],
+  };
+}
 
 const CI_UNIT_HEADER_TEMPLATE = `  # Unit lane. Parallel sibling of bkit-tests-static. Integration, E2E, deploy-await,
   # and remote db push move out of this job when you adopt the scaffold below.
@@ -272,9 +293,45 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   ".github/dependabot.yml": { status: "not-adopted", what: "this repo uses Renovate" },
-  ".github/ISSUE_TEMPLATE/bkit-idea.yml": identical,
-  ".github/ISSUE_TEMPLATE/bkit-change.yml": identical,
-  ".github/ISSUE_TEMPLATE/bkit-bug.yml": identical,
+  ".github/ISSUE_TEMPLATE/bkit-feature.yml": localIssueForm(
+    "Feature",
+    [
+      {
+        kind: "adapt",
+        what: "retain pre-release chooser name and description until approved form migration",
+        fill: "name: Feature\ndescription: One observable user outcome. Route by readiness to design, build or plan.",
+        with: "name: New idea or problem\ndescription: Something to build where how it should work is still open. Use design when material questions remain.",
+      },
+      {
+        kind: "adapt",
+        what: "retain pre-release design intro until approved form migration",
+        region: {
+          template: [
+            "        Choose the next command from what is still open:\n",
+            "  - type: textarea\n    id: problem\n",
+          ],
+          copy: [
+            "        If material questions remain, run `/bkit-design #<issue number>`.",
+            "  - type: textarea\n    id: problem\n",
+          ],
+        },
+      },
+    ],
+    ".github/ISSUE_TEMPLATE/bkit-idea.yml",
+  ),
+  ".github/ISSUE_TEMPLATE/bkit-task.yml": localIssueForm(
+    "Task",
+    [
+      {
+        kind: "adapt",
+        what: "retain pre-release chooser name until approved form migration",
+        fill: "name: Task",
+        with: "name: Well-defined change",
+      },
+    ],
+    ".github/ISSUE_TEMPLATE/bkit-change.yml",
+  ),
+  ".github/ISSUE_TEMPLATE/bkit-bug.yml": localIssueForm("Bug"),
   ".husky/pre-commit": {
     status: "adopted",
     edits: [
@@ -358,6 +415,10 @@ const ADOPTED: Record<string, Entry> = {
     status: "not-adopted",
     what: "ships with the opt-in guard",
   },
+  "scripts/ci/bkit-gate-changed.mjs": {
+    status: "not-adopted",
+    what: "bkit's own changed-files gate lives at scripts/gate/bkit-gate-changed.mjs with bkit-specific runners (node --test, bats, text ceiling)",
+  },
   "scripts/ci/bkit-machine-lock.sh": identical,
   "scripts/ci/bkit-test-awake.mjs": identical,
   "scripts/ci/bkit-test-awake.test.mjs": identical,
@@ -420,13 +481,13 @@ const ADOPTED: Record<string, Entry> = {
         kind: "bkit-only",
         what: "the core hook sources share their mirrors' opt-outs",
         fill: '      "files": [\n        "**/.claude/hooks/bkit-gateguard.cjs",\n',
-        with: '      "files": [\n        ".bkit/core/.claude/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.cursor/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.codex/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.opencode/plugin/bkit-gateguard.js",\n        ".bkit/core/hooks/gateguard-engine.js",\n        ".bkit/core/hooks/gateguard-edit-payload.js",\n        ".bkit/core/.claude/hooks/bkit-readguard.cjs",\n        ".bkit/core/.cursor/hooks/bkit-readguard.cjs",\n        ".bkit/core/.codex/hooks/bkit-readguard.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-readguard.cjs",\n        ".bkit/core/.opencode/plugin/bkit-readguard.js",\n        ".bkit/core/hooks/readguard-engine.js",\n        ".bkit/core/hooks/readguard-payload.js",\n        ".bkit/core/hooks/antigravity-hook.js",\n        ".bkit/core/.opencode/plugin/bkit-rules.js",\n        ".bkit/core/hooks/session-rules-advisory.js",\n        ".bkit/core/.codex/hooks/bkit-rules.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs",\n        "**/.claude/hooks/bkit-gateguard.cjs",\n',
+        with: '      "files": [\n        ".bkit/core/.claude/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.cursor/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.codex/hooks/bkit-gateguard.cjs",\n        ".bkit/core/.opencode/plugin/bkit-gateguard.js",\n        ".bkit/core/hooks/gateguard-engine.js",\n        ".bkit/core/hooks/gateguard-edit-payload.js",\n        ".bkit/core/.claude/hooks/bkit-readguard.cjs",\n        ".bkit/core/.cursor/hooks/bkit-readguard.cjs",\n        ".bkit/core/.codex/hooks/bkit-readguard.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-readguard.cjs",\n        ".bkit/core/.opencode/plugin/bkit-readguard.js",\n        ".bkit/core/hooks/readguard-engine.js",\n        ".bkit/core/hooks/readguard-payload.js",\n        ".bkit/core/hooks/shell-lex.js",\n        ".bkit/core/hooks/guardrails-cmd.js",\n        ".bkit/core/hooks/guardrails-advice.js",\n        ".bkit/core/hooks/antigravity-hook.js",\n        ".bkit/core/.opencode/plugin/bkit-rules.js",\n        ".bkit/core/hooks/session-rules-advisory.js",\n        ".bkit/core/.codex/hooks/bkit-rules.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs",\n        "**/.claude/hooks/bkit-gateguard.cjs",\n',
       },
       {
         kind: "bkit-only",
         what: "the core hook sources share their mirrors' opt-outs",
         fill: '      "files": [\n        "**/.claude/hooks/bkit-guardrails.cjs",\n',
-        with: '      "files": [\n        ".bkit/core/.claude/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.cursor/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.codex/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs",\n        ".bkit/core/hooks/guardrails-deny.js",\n        ".bkit/core/hooks/guardrails-read.js",\n        ".bkit/core/hooks/guardrails-shell.js",\n        ".bkit/core/hooks/guardrails-tiers.js",\n        "**/.claude/hooks/bkit-guardrails.cjs",\n',
+        with: '      "files": [\n        ".bkit/core/.claude/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.cursor/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.codex/hooks/bkit-guardrails.cjs",\n        ".bkit/core/.agents/plugins/bkit/hooks/bkit-guardrails.cjs",\n        ".bkit/core/hooks/guardrails-deny.js",\n        ".bkit/core/hooks/guardrails-read.js",\n        ".bkit/core/hooks/guardrails-shell.js",\n        ".bkit/core/hooks/guardrails-tiers.js",\n        ".bkit/core/hooks/guardrails-context.js",\n        ".bkit/core/hooks/guardrails-retry.js",\n        "**/.claude/hooks/bkit-guardrails.cjs",\n',
       },
       {
         kind: "bkit-only",
@@ -463,8 +524,8 @@ const ADOPTED: Record<string, Entry> = {
       {
         kind: "bkit-only",
         what: ".bkit/core/engine and .bkit/core/hooks are source; dist/ is committed",
-        fill: ".agents/skills/\n.bkit/\n",
-        with: ".agents/skills/\n# bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install\n# payload and the committed compiler output stay out.\n.bkit/shared/\n.bkit/templates/\n.bkit/core/.claude/\n.bkit/core/.codex/\n.bkit/core/.cursor/\n.bkit/core/.opencode/\ndist/\n",
+        fill: ".agents/skills/\n.agents/plugins/\n.bkit/\n",
+        with: ".agents/skills/\n.agents/plugins/\n# bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install\n# payload and the committed compiler output stay out.\n.bkit/shared/\n.bkit/templates/\n.bkit/core/.agents/\n.bkit/core/.claude/\n.bkit/core/.codex/\n.bkit/core/.cursor/\n.bkit/core/.opencode/\ndist/\n",
       },
     ],
   },
@@ -476,7 +537,7 @@ const ADOPTED: Record<string, Entry> = {
         kind: "bkit-only",
         what: ".bkit/core/engine and .bkit/core/hooks are source",
         fill: '  - ".bkit/**"\n',
-        with: '  # bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install payload stays out.\n  - ".bkit/shared/**"\n  - ".bkit/templates/**"\n  - ".bkit/core/.claude/**"\n  - ".bkit/core/.codex/**"\n  - ".bkit/core/.cursor/**"\n  - ".bkit/core/.opencode/**"\n',
+        with: '  # bkit repo only: .bkit/core/engine and .bkit/core/hooks are source; the install payload stays out.\n  - ".bkit/shared/**"\n  - ".bkit/templates/**"\n  - ".bkit/core/.agents/**"\n  - ".bkit/core/.claude/**"\n  - ".bkit/core/.codex/**"\n  - ".bkit/core/.cursor/**"\n  - ".bkit/core/.opencode/**"\n',
       },
       {
         kind: "adapt",
@@ -637,13 +698,13 @@ const ADOPTED: Record<string, Entry> = {
       },
     ],
   },
-  "docs/components.md": {
+  "docs/areas.md": {
     status: "adopted",
     edits: [
       {
         kind: "adapt",
         what: "remove the template's copy instructions",
-        region: { template: ["> Starter document.", "# Components"], copy: ["", ""] },
+        region: { template: ["> Starter document.", "# Areas"], copy: ["", ""] },
       },
       {
         kind: "adapt",
@@ -844,6 +905,9 @@ const ADOPTED: Record<string, Entry> = {
   "scripts/slop/bkit-slop-type-suppression.mjs": identical,
   "scripts/serena/bkit-serena-mcp.sh": identical,
   "scripts/serena/bkit-serena.mcp.json": identical,
+  "scripts/serena/bkit-serena.codex.toml": identical,
+  "scripts/serena/bkit-serena.opencode.json": identical,
+  "scripts/serena/bkit-serena.antigravity.json": identical,
   "scripts/launchd/bkit-launchd-env.sh": identical,
   "scripts/launchd/bkit-launchd.plist": {
     status: "not-adopted",
@@ -917,7 +981,7 @@ function templatePaths(): string[] {
   const root = getTemplatesRoot();
   return listFilesRecursive(root)
     .map((abs) => remapTemplateDest(path.relative(root, abs)).split(path.sep).join("/"))
-    .filter((rel) => !rel.startsWith("context/"))
+    .filter((rel) => !rel.startsWith("context/") && !rel.startsWith("tracker/"))
     .sort();
 }
 
@@ -935,7 +999,23 @@ describe("this repo adopts its own templates", () => {
   const templatesRoot = getTemplatesRoot();
 
   it("every template has an entry, and every entry is a template", () => {
-    expect(Object.keys(ADOPTED).sort()).toEqual(templatePaths());
+    const paths = templatePaths();
+    expect(paths).toContain(".github/ISSUE_TEMPLATE/bkit-feature.yml");
+    expect(paths).toContain(".github/ISSUE_TEMPLATE/bkit-task.yml");
+    expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-idea.yml");
+    expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-change.yml");
+    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-feature.yml"]).toMatchObject({
+      status: "adopted",
+      copyAs: ".github/ISSUE_TEMPLATE/bkit-idea.yml",
+    });
+    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-task.yml"]).toMatchObject({
+      status: "adopted",
+      copyAs: ".github/ISSUE_TEMPLATE/bkit-change.yml",
+    });
+    expect(paths).toContain("docs/areas.md");
+    expect(paths).not.toContain("docs/components.md");
+    expect(ADOPTED["docs/areas.md"]).toMatchObject({ status: "adopted" });
+    expect(Object.keys(ADOPTED).sort()).toEqual(paths);
   });
 
   const copyPathOf = (rel: string) => {
@@ -996,8 +1076,16 @@ describe("this repo adopts its own templates", () => {
 
   const OWN_TESTS = new Set([...GRAPHIFY_BRANDED, ...BRANDED_WORKFLOWS]);
   it.each(entriesWith("adopted").filter(([rel]) => !OWN_TESTS.has(rel)))("%s", (rel, entry) => {
-    const { copy } = expectCopyMatchesTemplate(rel, entry);
+    const { template, copy } = expectCopyMatchesTemplate(rel, entry);
     expect(copy.length).toBeGreaterThan(0);
+    // The static and unit jobs of bkit-ci.yml each carry the manual-run verbose marker step, in the template and the copy.
+    const step = "- name: Read Verbose Marker (Manual Run)";
+    const expected: Record<string, number> = {
+      ...Object.fromEntries(entriesWith("adopted").map(([r]) => [r, 0])),
+      ".github/workflows/bkit-ci.yml": 2,
+    };
+    expect(template.split(step).length - 1).toBe(expected[rel]);
+    expect(copy.split(step).length - 1).toBe(expected[rel]);
   });
 
   it("scripts/graphify/bkit-graphify.sh", () => {
@@ -1053,5 +1141,43 @@ describe("this repo adopts its own templates", () => {
     expect(copy.length).toBeGreaterThan(0);
     expect(unprefixedDisplayNames(template)).toEqual([]);
     expect(unprefixedDisplayNames(copy)).toEqual([]);
+  });
+
+  it("adopts the multi-host Serena snippets and .codex / .agents/plugins ignore rules in repo root copies", () => {
+    for (const rel of [
+      "scripts/serena/bkit-serena-mcp.sh",
+      "scripts/serena/bkit-serena.mcp.json",
+      "scripts/serena/bkit-serena.codex.toml",
+      "scripts/serena/bkit-serena.opencode.json",
+      "scripts/serena/bkit-serena.antigravity.json",
+    ]) {
+      expect(ADOPTED[rel], rel).toEqual(identical);
+      expect(fs.existsSync(path.join(repo, rel)), rel).toBe(true);
+      expect(fs.existsSync(path.join(templatesRoot, rel)), rel).toBe(true);
+      expect(fs.readFileSync(path.join(repo, rel), "utf-8"), rel).toBe(
+        fs.readFileSync(path.join(templatesRoot, rel), "utf-8"),
+      );
+    }
+
+    const serena = parseYamlText(
+      fs.readFileSync(path.join(repo, ".serena/project.yml"), "utf-8"),
+    ) as { ignored_paths: string[] };
+    expect(serena.ignored_paths).toEqual(
+      expect.arrayContaining([".codex/**", ".agents/plugins/**", ".bkit/core/.agents/**"]),
+    );
+
+    const graphifyLines = fs
+      .readFileSync(path.join(repo, ".graphifyignore"), "utf-8")
+      .split("\n")
+      .map((line) => line.trim());
+    expect(graphifyLines).toEqual(
+      expect.arrayContaining([".agents/plugins/", ".bkit/core/.agents/"]),
+    );
+
+    const vale = fs.readFileSync(path.join(repo, ".vale.ini"), "utf-8");
+    expect(vale).toContain("[**/.agents/plugins/**/skills/**/*.md]");
+
+    const renovate = fs.readFileSync(path.join(repo, ".github/renovate.json5"), "utf-8");
+    expect(renovate).toMatch(/ignorePaths:\s*\[[\s\S]*?"\.agents\/plugins\/bkit\/\*\*"/);
   });
 });

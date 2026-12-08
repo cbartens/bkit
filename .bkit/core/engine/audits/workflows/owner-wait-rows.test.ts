@@ -12,6 +12,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { ASK_POINTS } from "../../shared/settings";
+
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const WORKFLOWS_DIR = path.join(REPO_ROOT, ".bkit/core/workflows");
 const REASONS = new Set(["decision", "grill", "draft", "loop", "foreign-path", "assumed", "merge"]);
@@ -87,6 +89,185 @@ describe("a wait before the run's status file exists", () => {
     for (const w of preStatusWaits) {
       expect(w.startAt, `${w.where} does not sit before workflows start`).toBeGreaterThan(w.at);
       expect(w.line, w.where).not.toContain("owner-pause");
+    }
+  });
+});
+
+describe("every ask point records the choice it takes without asking", () => {
+  const lines = (name: string) => workflows.find((w) => w.name === name)!.content.split("\n");
+  const indent = (l: string) => l.length - l.trimStart().length;
+  /** The lines of the section that opens on `heading`, up to the next `## ` heading. */
+  const section = (name: string, heading: RegExp) => {
+    const all = lines(name);
+    const start = all.findIndex((l) => /^## /.test(l) && heading.test(l));
+    expect(start, `no section ${heading} in ${name}`).toBeGreaterThanOrEqual(0);
+    const rest = all.slice(start + 1);
+    const end = rest.findIndex((l) => /^## /.test(l));
+    return end < 0 ? rest : rest.slice(0, end);
+  };
+  const loopQuestion = () => section("bkit-debug.md", /Loop Question/);
+  const LOOP_RECORD = /"\{BKIT\}" decisions record .*--chose="B\) Try again"/;
+  const FIX_POINT_LINE =
+    /^\s*if \[ "\{LOOP_POINT\}" = "fix" \]; then set -- --point=debug\.fix --question="Q1 — Fix"; fi$/;
+  const SOAK_POINT_LINE = /^\s*set -- --point=debug\.soak --question="Q1 — Soak"$/;
+  const ARTIFACT_LINE =
+    /^\s*if \[ -n "\{LOOP_ARTIFACT\}" \]; then set -- "\$@" --artifact="\{LOOP_ARTIFACT\}"; fi$/;
+
+  /**
+   * How each point leaves its record: the workflow's line that writes it, or `null` for
+   * `ship.merge`, which goes only to the Failure Path.
+   */
+  const RECORD_LINE: Record<(typeof ASK_POINTS)[number], { file: string; line: RegExp } | null> = {
+    "design.grill": { file: "bkit-design.md", line: /decisions record .*--from-grill=/ },
+    "build.verify": {
+      file: "bkit-build.md",
+      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+    },
+    "build.holistic": {
+      file: "bkit-build.md",
+      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+    },
+    "build.challenge": {
+      file: "bkit-build.md",
+      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+    },
+    "build.tests": {
+      file: "bkit-build.md",
+      line: /decisions apply --by=headless .*--point=\{PAUSE_POINT\}/,
+    },
+    "debug.fix": { file: "bkit-debug.md", line: FIX_POINT_LINE },
+    "debug.soak": { file: "bkit-debug.md", line: SOAK_POINT_LINE },
+    "ship.merge": null,
+  };
+
+  it("bkit-build.md passes its ask point to decisions apply --by=headless", () => {
+    const apply = lines("bkit-build.md").filter((l) =>
+      /"\{BKIT\}" decisions apply --by=headless --file=/.test(l),
+    );
+    expect(apply.length).toBeGreaterThan(0);
+    for (const l of apply) expect(l).toContain("--point={PAUSE_POINT}");
+  });
+
+  const RECORD_CMD = '"{BKIT}" decisions record';
+  const recordLines = (body: string[]) => body.filter((l) => l.includes(RECORD_CMD));
+
+  it("bkit-debug.md records an ask-off Loop Question choice before it narrates", () => {
+    const body = loopQuestion();
+    const records = recordLines(body);
+    expect(records, "exactly one decisions record per choice").toHaveLength(1);
+    const recordAt = body.findIndex((l) => l.includes(RECORD_CMD));
+    expect(body[recordAt]).toMatch(LOOP_RECORD);
+    expect(body[recordAt]).toContain('--reason="{LOOP_TREND_LINE}"');
+    expect(body[recordAt]).toContain('"$@"');
+    expect(body[recordAt]).not.toMatch(/--artifact=\{LOOP_ARTIFACT\}/);
+    const fixAt = body.findIndex((l) => FIX_POINT_LINE.test(l));
+    const soakAt = body.findIndex((l) => SOAK_POINT_LINE.test(l));
+    const artifactAt = body.findIndex((l) => ARTIFACT_LINE.test(l));
+    expect(soakAt, "no soak set -- line").toBeGreaterThanOrEqual(0);
+    expect(fixAt, "no fix set -- line").toBeGreaterThan(soakAt);
+    expect(artifactAt, "no quoted optional --artifact line").toBeGreaterThan(fixAt);
+    expect(recordAt).toBeGreaterThan(artifactAt);
+    const narrateAt = body.findIndex((l) => l.includes("taken without asking"));
+    expect(narrateAt).toBeGreaterThanOrEqual(0);
+    expect(recordAt).toBeLessThan(narrateAt);
+    const askAt = body.findIndex((l) => /^3\. Ask the owner/.test(l));
+    expect(askAt).toBeGreaterThanOrEqual(0);
+    expect(recordAt).toBeLessThan(askAt);
+  });
+
+  it("bkit-debug.md records on the would-have-asked branch and never on a routine continue", () => {
+    const body = loopQuestion();
+    const routineAt = body.findIndex((l) => /`LOOP_LIMIT` is not held/.test(l));
+    const recordAt = body.findIndex((l) => l.includes(RECORD_CMD));
+    expect(routineAt).toBeGreaterThanOrEqual(0);
+    expect(recordAt, "no record line in the Loop Question").toBeGreaterThanOrEqual(0);
+    expect(body[routineAt]).not.toContain("decisions record");
+    expect(body[routineAt]).toContain("`LOOP_ROUTINE` = true");
+    expect(recordAt).toBeGreaterThan(routineAt);
+    const guardAt = body.findIndex((l) =>
+      /`LOOP_ASK` = false \*\*and\*\* `LOOP_ROUTINE` is not held → record the choice/.test(l),
+    );
+    expect(guardAt, "no not-routine guard arm above the record").toBeGreaterThanOrEqual(0);
+    expect(guardAt).toBeLessThan(recordAt);
+    expect(body.slice(guardAt + 1, recordAt).some((l) => /^\s*```bash/.test(l))).toBe(true);
+    const askAt = body.findIndex((l) => /^3\. Ask the owner/.test(l));
+    expect(recordAt).toBeLessThan(askAt);
+  });
+
+  it("bkit-debug.md records the choice when the progress read fails", () => {
+    const body = loopQuestion();
+    const failed = body.filter((l) => /exit non-zero/.test(l));
+    const askOff = failed.filter((l) => /`LOOP_ASK` = false/.test(l));
+    expect(askOff, "no exit non-zero, LOOP_ASK = false arm").toHaveLength(1);
+    expect(askOff[0]).not.toContain("Failure Path");
+    expect(askOff[0]).toContain("`LOOP_TREND_LINE` = `progress could not be read`");
+    expect(askOff[0]).toMatch(/→ step 2\.?$/);
+    const askOn = failed.filter((l) => /`LOOP_ASK` = true/.test(l));
+    expect(askOn).toHaveLength(1);
+    expect(askOn[0]).toContain("Failure Path");
+    expect(
+      recordLines(body),
+      "one record per choice, no second record on the failed read",
+    ).toHaveLength(1);
+    const readAt = body.findIndex((l) => l === askOff[0]);
+    const recordAt = body.findIndex((l) => l.includes(RECORD_CMD));
+    expect(readAt).toBeLessThan(recordAt);
+  });
+
+  it("bkit-debug.md holds LOOP_ARTIFACT as a docs/plans/{YYYYMM}/logs/{FID}/ path", () => {
+    const body = loopQuestion();
+    const held = body.filter((l) => /Hold .*as `LOOP_ARTIFACT`/.test(l));
+    expect(held, "one line holds LOOP_ARTIFACT").toHaveLength(1);
+    expect(held[0]).toContain("docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md");
+    expect(held[0]).toContain("docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md");
+  });
+
+  it("bkit-design.md records its assumed grill answers only when nobody was asked", () => {
+    const all = lines("bkit-design.md");
+    const bulletAt = all.findIndex((l) => /^\s*- \*\*If\*\* nobody was asked →/.test(l));
+    expect(bulletAt).toBeGreaterThanOrEqual(0);
+    const after = all.slice(bulletAt + 1).findIndex((l) => l.includes("--from-grill"));
+    expect(after, "no `--from-grill` line after the bullet").toBeGreaterThanOrEqual(0);
+    const recordAt = bulletAt + 1 + after;
+    expect(all[recordAt]).toContain("decisions record");
+    const bulletIndent = indent(all[bulletAt]!);
+    for (const l of all.slice(bulletAt + 1, recordAt + 1).filter((x) => x.trim() !== ""))
+      expect(indent(l), `not nested under the bullet: ${l}`).toBeGreaterThan(bulletIndent);
+  });
+
+  /** Each point of `points` without an entry in `classified`, as a violation line. */
+  const unclassified = (points: readonly string[], classified: Record<string, unknown>) =>
+    points.filter((p) => !(p in classified)).map((p) => `${p} has no record classification`);
+
+  it("classifies every ASK_POINTS entry", () => {
+    expect(unclassified(ASK_POINTS, RECORD_LINE)).toEqual([]);
+  });
+
+  it("RED-PROOF: a synthetic point list with an unclassified point fires", () => {
+    expect(unclassified([...ASK_POINTS, "build.synthetic"], RECORD_LINE)).toEqual([
+      "build.synthetic has no record classification",
+    ]);
+  });
+
+  it("ship.merge goes only to the Failure Path", () => {
+    const ship = lines("bkit-ship.md");
+    const asks = ship.map((l, i) => ({ l, i })).filter(({ l }) => /`MERGE_ASK` = true/.test(l));
+    expect(asks.length).toBeGreaterThan(0);
+    for (const { i } of asks)
+      expect(ship[i + 1], `bkit-ship.md:${i + 2}`).toContain("**Failure Path**");
+    expect(ship.filter((l) => l.includes("taken without asking"))).toEqual([]);
+  });
+
+  it("finds the record line of every classified point (not vacuous)", () => {
+    expect(Object.keys(RECORD_LINE).sort()).toEqual([...ASK_POINTS].sort());
+    const recorded = ASK_POINTS.filter((p) => RECORD_LINE[p] !== null);
+    expect(recorded.length).toBeGreaterThan(0);
+    for (const point of recorded) {
+      const { file, line } = RECORD_LINE[point]!;
+      expect(
+        lines(file).some((l) => line.test(l)),
+        `${point}: no record line matching ${line} in ${file}`,
+      ).toBe(true);
     }
   });
 });

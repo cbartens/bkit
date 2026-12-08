@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { useGateRunner } from "../../../../../vitest.gate-fixture";
 
 import { runCommand } from "../lib";
@@ -99,6 +99,66 @@ const gitIn = (cwd: string, ...args: string[]) =>
     encoding: "utf-8",
   }).stdout.trim();
 
+/**
+ * Link `link` to the stable fixture dispatcher and select the shell `body` for it
+ * (docs/testing.md § Executable fixtures). A newly created executable pays a cold first
+ * start that grows to seconds on a loaded machine; the dispatcher is already warm.
+ */
+function dispatchTo(link: string, body: string): void {
+  const script = `${link}.body.sh`;
+  fs.writeFileSync(script, body);
+  fs.symlinkSync(FIXTURE_GH, link);
+  env({ BKIT_FAKE_TOOL_SCRIPT: script });
+}
+
+/** A `gh` first on PATH that runs the node program `source` (argv as for `node gh.js`). */
+function nodeGhBin(bin: string, source: string): void {
+  fs.mkdirSync(bin, { recursive: true });
+  const program = path.join(bin, "gh.js");
+  fs.writeFileSync(program, source);
+  dispatchTo(path.join(bin, "gh"), `exec "${process.execPath}" "${program}" "$@"\n`);
+  env({ PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` });
+}
+
+/** Template trees `repoTemplates` built; removed once the file's tests are done. */
+const templateDirs: string[] = [];
+afterAll(() => {
+  for (const d of templateDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+/**
+ * Fixture repositories built once per file for each distinct `options`, then copied: building
+ * one per test spends up to a dozen git processes each time. The returned function hands a
+ * test a fresh copy (`root`) plus the facts `build` returned (commit shas). A copied
+ * checkout's `.git/config` names a local remote by the template's path, so that path is
+ * rewritten to the copy's.
+ */
+function repoTemplates<T extends object, O = void>(
+  build: (root: string, options: O) => T,
+  prefix = "bkit-runs-",
+): (options: O) => T & { root: string } {
+  const built = new Map<string, { root: string; facts: T }>();
+  return (options) => {
+    const key = JSON.stringify(options) ?? "";
+    let template = built.get(key);
+    if (template === undefined) {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-runs-template-")));
+      templateDirs.push(root);
+      template = { root, facts: build(root, options) };
+      built.set(key, template);
+    }
+    const copy = tmp(prefix);
+    fs.cpSync(template.root, copy, { recursive: true });
+    const checkouts = [copy, ...fs.readdirSync(copy).map((name) => path.join(copy, name))];
+    const from = template.root;
+    for (const config of checkouts.map((dir) => path.join(dir, ".git", "config"))) {
+      if (fs.existsSync(config))
+        fs.writeFileSync(config, fs.readFileSync(config, "utf-8").replaceAll(from, copy));
+    }
+    return { ...template.facts, root: copy };
+  };
+}
+
 async function cli(cwd: string, argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
@@ -156,10 +216,9 @@ function verificationProvenanceFixture() {
   const bin = path.join(f.cwd, "provenance-bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(callsFile, "");
-  fs.writeFileSync(
-    path.join(bin, "gh"),
-    `#!${process.execPath}
-const fs=require("node:fs"), args=process.argv.slice(2);
+  nodeGhBin(
+    bin,
+    `const fs=require("node:fs"), args=process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(callsFile)},JSON.stringify(args)+"\\n");
 const data=JSON.parse(fs.readFileSync(${JSON.stringify(dataFile)},"utf8"));
 const endpoint=args.find(value=>value.startsWith("/repos/")) || "";
@@ -174,9 +233,7 @@ if(endpoint.includes("/201/jobs")) {
   emit({total_count:1,workflow_runs:[{id:201,workflow_id:456,head_sha:${JSON.stringify(f.head)},head_branch:"fix/ci",event:"push",status:"completed",conclusion:"success",repository:{full_name:"example/example"},head_repository:{full_name:"example/example"}}]});
 } else {process.stderr.write("unexpected provenance fixture endpoint "+endpoint);process.exit(3)}
 `,
-    { mode: 0o755 },
   );
-  env({ PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   fs.writeFileSync(
     f.selection,
     JSON.stringify({
@@ -249,10 +306,9 @@ it("requires selected other-workflow success at the exact pushed head", async ()
   const bin = path.join(f.cwd, "gate-bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(callsFile, "");
-  fs.writeFileSync(
-    path.join(bin, "gh"),
-    `#!${process.execPath}
-const fs = require("node:fs");
+  nodeGhBin(
+    bin,
+    `const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
 const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, "utf8"));
@@ -268,9 +324,7 @@ if (endpoint.includes("/jobs")) {
   emit({total_count: runs.length, workflow_runs: runs});
 } else { process.stderr.write("unhandled gate fixture " + endpoint); process.exit(1); }
 `,
-    { mode: 0o755 },
   );
-  env({ PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   fs.writeFileSync(
     f.selection,
     JSON.stringify({
@@ -355,15 +409,19 @@ type LocateData = {
   lookupCount?: number;
 };
 
+/** fix/ci: an ancestor commit, then the head; origin names example/example on GitHub. */
+const locateRepo = repoTemplates((repo) => {
+  gitIn(repo, "init", "-q", "-b", "fix/ci");
+  gitIn(repo, "commit", "-q", "--allow-empty", "-m", "before");
+  const ancestor = gitIn(repo, "rev-parse", "HEAD");
+  gitIn(repo, "commit", "-q", "--allow-empty", "-m", "current");
+  gitIn(repo, "remote", "add", "origin", "https://github.com/example/example.git");
+  return { ancestor, head: gitIn(repo, "rev-parse", "HEAD") };
+}, "bkit-locate-");
+
 /** Unit boundary: real temporary git repository and a fixture-only GitHub executable. */
 function locateFixture() {
-  const cwd = tmp("bkit-locate-");
-  gitIn(cwd, "init", "-q", "-b", "fix/ci");
-  gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "before");
-  const ancestor = gitIn(cwd, "rev-parse", "HEAD");
-  gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "current");
-  const head = gitIn(cwd, "rev-parse", "HEAD");
-  gitIn(cwd, "remote", "add", "origin", "https://github.com/example/example.git");
+  const { root: cwd, ancestor, head } = locateRepo();
   fs.mkdirSync(path.join(cwd, ".github/workflows"), { recursive: true });
   fs.writeFileSync(path.join(cwd, ".github/workflows/consumer-ci.yml"), "name: CI\n");
   fs.writeFileSync(
@@ -411,10 +469,9 @@ function locateFixture() {
   const dataFile = path.join(bin, "data.json");
   const callsFile = path.join(bin, "calls.jsonl");
   fs.writeFileSync(callsFile, "");
-  fs.writeFileSync(
-    path.join(bin, "gh"),
-    `#!${process.execPath}
-const fs = require("node:fs");
+  nodeGhBin(
+    bin,
+    `const fs = require("node:fs");
 const path = require("node:path");
 const dir = __dirname;
 const args = process.argv.slice(2);
@@ -467,9 +524,7 @@ if (/\\/actions\\/runs/.test(endpoint)) {
 }
 process.stderr.write("unhandled fixture endpoint " + endpoint); process.exit(1);
 `,
-    { mode: 0o755 },
   );
-  env({ PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` });
   const save = () => fs.writeFileSync(dataFile, JSON.stringify(data));
   save();
   return {
@@ -981,11 +1036,12 @@ describe("bkit runs gate", () => {
   });
   const deployFailed: Job = { name: "deploy", status: "completed", conclusion: "failure" };
 
-  function freshBaseFixture() {
-    const origin = tmp("bkit-fresh-base-origin-");
-    gitIn(origin, "init", "-q", "--bare", "-b", "dev");
-    const cwd = tmp("bkit-fresh-base-local-");
-    gitIn(cwd, "init", "-q", "-b", "dev");
+  /** A bare origin on dev, a local feature branch one commit past it, and a dev clone. */
+  const freshBaseTemplate = repoTemplates((root) => {
+    const origin = path.join(root, "origin");
+    gitIn(root, "init", "-q", "--bare", "-b", "dev", origin);
+    const cwd = path.join(root, "local");
+    gitIn(root, "init", "-q", "-b", "dev", cwd);
     fs.mkdirSync(path.join(cwd, "docs"));
     fs.writeFileSync(path.join(cwd, "docs/architecture.md"), "base docs\n");
     gitIn(cwd, "add", "docs/architecture.md");
@@ -996,9 +1052,15 @@ describe("bkit runs gate", () => {
     fs.writeFileSync(path.join(cwd, "feature.ts"), "export const feature = true;\n");
     gitIn(cwd, "add", "feature.ts");
     gitIn(cwd, "commit", "-qm", "feat: validated code");
-    const head = gitIn(cwd, "rev-parse", "HEAD");
-    const seed = tmp("bkit-fresh-base-seed-");
-    gitIn(seed, "clone", "-q", "-b", "dev", origin, ".");
+    gitIn(root, "clone", "-q", "-b", "dev", origin, path.join(root, "seed"));
+    return { head: gitIn(cwd, "rev-parse", "HEAD") };
+  }, "bkit-fresh-base-");
+
+  function freshBaseFixture() {
+    const { root, head } = freshBaseTemplate();
+    const origin = path.join(root, "origin");
+    const cwd = path.join(root, "local");
+    const seed = path.join(root, "seed");
     fixtureRun(head, { status: "completed", conclusion: "success" }, [
       capstone("completed", "success"),
     ]);
@@ -1245,16 +1307,14 @@ describe("bkit runs gate", () => {
     return { run, job, write, gate: () => f.run("--fresh-base", `--facts-file=${facts}`) };
   }
 
-  it("rejects MCP green runs from another repository or workflow at the same head", async () => {
+  it("rejects MCP green runs from another workflow at the same head", async () => {
     const f = scopedMcpCiFixture();
     f.write([f.run], { total_count: 1, jobs: [f.job] });
     const control = await f.gate();
     expect(control.code, control.err).toBe(0);
     expect(control.json.passed).toBe(true);
     for (const run of [
-      { ...f.run, repository: { full_name: "foreign/repo" } },
       { ...f.run, path: ".github/workflows/unrelated.yml" },
-      { ...f.run, repository: undefined },
       { ...f.run, path: undefined, workflow_id: undefined },
     ]) {
       f.write([run], { total_count: 1, jobs: [f.job] });
@@ -1277,14 +1337,56 @@ describe("bkit runs gate", () => {
     expect(control.json).toMatchObject({ passed: true, runId: 1900 });
     for (const job of [
       { ...f.job, run_id: 9999 },
-      { ...f.job, run_url: "https://api.github.com/repos/example/example/actions/runs/9999" },
       { ...f.job, head_sha: "a".repeat(40) },
-      { ...f.job, run_url: "https://api.github.com/repos/foreign/repo/actions/runs/1900" },
       { ...f.job, run_id: undefined },
-      { ...f.job, run_url: undefined },
       { ...f.job, head_sha: undefined },
     ]) {
       f.write([f.run], pages(job));
+      const refused = await f.gate();
+      expect(refused.code, JSON.stringify(job)).not.toBe(0);
+      expect(refused.json).toMatchObject({ passed: false });
+    }
+  });
+
+  it("accepts MCP green-run facts without repository names or URLs and still rejects a run at another head or workflow", async () => {
+    const f = scopedMcpCiFixture();
+    const bareRun = {
+      id: f.run.id,
+      workflow_id: f.run.workflow_id,
+      path: f.run.path,
+      head_sha: f.run.head_sha,
+      head_branch: f.run.head_branch,
+      event: f.run.event,
+      status: f.run.status,
+      conclusion: f.run.conclusion,
+    };
+    const bareJob = {
+      id: f.job.id,
+      name: f.job.name,
+      status: f.job.status,
+      conclusion: f.job.conclusion,
+      run_id: f.job.run_id,
+      head_sha: f.job.head_sha,
+    };
+    f.write([bareRun], { total_count: 1, jobs: [bareJob] });
+    const accepted = await f.gate();
+    expect(accepted.code, accepted.err).toBe(0);
+    expect(accepted.json).toMatchObject({ passed: true, runId: 1900 });
+    for (const run of [
+      { ...bareRun, head_sha: "a".repeat(40) },
+      { ...bareRun, path: ".github/workflows/unrelated.yml" },
+      { ...bareRun, path: undefined, workflow_id: undefined },
+    ]) {
+      f.write([run], { total_count: 1, jobs: [bareJob] });
+      const refused = await f.gate();
+      expect(refused.code, JSON.stringify(run)).not.toBe(0);
+      expect(refused.json).toMatchObject({ passed: false });
+    }
+    for (const job of [
+      { ...bareJob, run_id: 9999 },
+      { ...bareJob, head_sha: "a".repeat(40) },
+    ]) {
+      f.write([bareRun], { total_count: 1, jobs: [job] });
       const refused = await f.gate();
       expect(refused.code, JSON.stringify(job)).not.toBe(0);
       expect(refused.json).toMatchObject({ passed: false });
@@ -1863,8 +1965,7 @@ describe("bkit runs gate", () => {
 
   describe("--validated carry-forward (17)", { timeout: localLimit(20_000) }, () => {
     /** Tags double as fixture SHAs: green-capstone / failed are the validated commit. */
-    function carryRepo() {
-      const repo = tmp();
+    const carryTemplate = repoTemplates((repo) => {
       gitIn(repo, "init", "-q");
       fs.mkdirSync(path.join(repo, "src"));
       fs.mkdirSync(path.join(repo, "docs/plans/202610/logs/452g"), { recursive: true });
@@ -1883,8 +1984,9 @@ describe("bkit runs gate", () => {
       gitIn(repo, "add", "-A");
       gitIn(repo, "commit", "-q", "-m", "code2");
       gitIn(repo, "tag", "code-head");
-      return repo;
-    }
+      return {};
+    });
+    const carryRepo = () => carryTemplate().root;
     const FID = ["--month=202610", "--fid=452g"];
 
     it("bookkeeping-only commits on a green head pass without CI at the head", async () => {
@@ -2047,10 +2149,9 @@ describe("bkit runs mirror", () => {
   function recordingGh() {
     const bin = tmp();
     const calls = path.join(bin, "calls");
-    fs.writeFileSync(
+    dispatchTo(
       path.join(bin, "gh"),
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\nexec "${FIXTURE_GH}" "$@"\n`,
-      { mode: 0o755 },
+      `printf '%s\\n' "$*" >> "${calls}"\nexec "${FIXTURE_GH}" "$@"\n`,
     );
     env({ PATH: `${bin}:${process.env.PATH}` });
     return () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf-8") : "");
@@ -2420,9 +2521,8 @@ describe("bkit runs wait", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit runs dispatch", { timeout: localLimit(20_000) }, () => {
-  /** A feature branch pushed to a bare remote, its head the close-workflow commit. */
-  function closeRepo(opts: { headMessage?: string; ciFile?: boolean; capstone?: string } = {}) {
-    const root = tmp();
+  type CloseOptions = { headMessage?: string; ciFile?: boolean; capstone?: string };
+  const closeTemplate = repoTemplates((root, opts: CloseOptions) => {
     const remote = path.join(root, "remote.git");
     const cwd = path.join(root, "work");
     gitIn(root, "init", "-q", "--bare", remote);
@@ -2450,6 +2550,13 @@ describe("bkit runs dispatch", { timeout: localLimit(20_000) }, () => {
     );
     gitIn(cwd, "remote", "add", "origin", remote);
     gitIn(cwd, "push", "-q", "-u", "origin", "feat/1-x");
+    return {};
+  });
+  /** A feature branch pushed to a bare remote, its head the close-workflow commit. */
+  function closeRepo(opts: CloseOptions = {}) {
+    const { root } = closeTemplate(opts);
+    const remote = path.join(root, "remote.git");
+    const cwd = path.join(root, "work");
     const remoteHead = () => gitIn(remote, "rev-parse", "feat/1-x");
     return { cwd, remoteHead };
   }
@@ -2458,9 +2565,7 @@ describe("bkit runs dispatch", { timeout: localLimit(20_000) }, () => {
   function failingPushHook(cwd: string) {
     const hook = path.join(cwd, ".git", "hooks", "pre-push");
     fs.mkdirSync(path.dirname(hook), { recursive: true });
-    fs.writeFileSync(hook, "#!/bin/sh\necho 'pre-push gate refused' >&2\nexit 1\n", {
-      mode: 0o755,
-    });
+    dispatchTo(hook, "echo 'pre-push gate refused' >&2\nexit 1\n");
   }
 
   /** The gate's options; its saved state lives beside the checkout, one file per repo. */
@@ -2762,8 +2867,7 @@ describe(
      * A clone on `dev` of a bare origin: one pushed base commit, a foreign local commit,
      * then (with `record`) a shared-checkout record and one commit the run made.
      */
-    function devRepo(o: { record: boolean }) {
-      const root = tmp();
+    const devTemplate = repoTemplates((root, o: { record: boolean }) => {
       const remote = path.join(root, "remote.git");
       const cwd = path.join(root, "work");
       gitIn(root, "init", "-q", "--bare", "-b", "dev", remote);
@@ -2789,6 +2893,13 @@ describe(
       if (o.record) writeRecord(cwd, newRecord(cwd, FID, "dev"));
       gitIn(cwd, "commit", "-q", "--allow-empty", "-m", `chore(${FID}): run commit`);
       if (o.record) appendRecordCommit(cwd, FID, gitIn(cwd, "rev-parse", "HEAD"));
+      return {};
+    });
+
+    function devRepo(o: { record: boolean }) {
+      const { root } = devTemplate(o);
+      const remote = path.join(root, "remote.git");
+      const cwd = path.join(root, "work");
       const remoteTip = () => gitIn(remote, "rev-parse", "dev");
       const remoteLog = () => gitIn(remote, "log", "--format=%s", "dev").split("\n");
       return { root, remote, cwd, remoteTip, remoteLog };
@@ -3280,11 +3391,13 @@ describe("bkit runs gate — PR heads, snapshot and audit rows", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit runs revalidate", () => {
+  const shipTemplate = repoTemplates((repo) => {
+    gitIn(repo, "init", "-q", "-b", "feat/7-x");
+    gitIn(repo, "commit", "-q", "--allow-empty", "-m", "code");
+    return { code: gitIn(repo, "rev-parse", "HEAD") };
+  });
   function shipRepo() {
-    const cwd = tmp();
-    gitIn(cwd, "init", "-q", "-b", "feat/7-x");
-    gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "code");
-    const code = gitIn(cwd, "rev-parse", "HEAD");
+    const { root: cwd, code } = shipTemplate();
     const file = path.join(cwd, "status.jsonl");
     fs.writeFileSync(file, "");
     return { cwd, code, file };
@@ -3509,12 +3622,15 @@ describe("bkit runs revalidate", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit runs context", () => {
+  const autoTemplate = repoTemplates((repo) => {
+    gitIn(repo, "init", "-q", "-b", "dev");
+    gitIn(repo, "commit", "-q", "--allow-empty", "-m", "base");
+    gitIn(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+    gitIn(repo, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    return {};
+  });
   function autoRepo() {
-    const cwd = tmp();
-    gitIn(cwd, "init", "-q", "-b", "dev");
-    gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "base");
-    gitIn(cwd, "remote", "add", "origin", "https://github.com/o/r.git");
-    gitIn(cwd, "update-ref", "refs/remotes/origin/dev", "HEAD");
+    const { root: cwd } = autoTemplate();
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({ bkit: { tracker: { default: "github" } } }),
@@ -3671,10 +3787,9 @@ describe("bkit runs context", () => {
         "process.stdout.write(JSON.stringify(out));",
       ].join("\n"),
     );
-    fs.writeFileSync(
+    dispatchTo(
       path.join(dir, "gh"),
       [
-        "#!/bin/sh",
         `printf '%s\\n' "$*" >> "${dir}/calls"`,
         `case "$1 $2" in`,
         `  "pr view") cat "${dir}/pr.json" ;;`,
@@ -3682,9 +3797,8 @@ describe("bkit runs context", () => {
         "  *) exit 1 ;;",
         "esac",
       ].join("\n"),
-      { mode: 0o755 },
     );
-    env({ PATH: `${dir}:${process.env.PATH}`, BKIT_FAKE_TOOL_SCRIPT: undefined });
+    env({ PATH: `${dir}:${process.env.PATH}` });
     return {
       runListArgs: () =>
         fs
@@ -3817,9 +3931,7 @@ describe(
   "bkit runs dispatch — the verdict row and the close transport",
   { timeout: localLimit(20_000) },
   () => {
-    /** A pushed feature branch whose run's status log holds the run's invocation. */
-    async function pushedRepo() {
-      const root = tmp();
+    const pushedTemplate = repoTemplates((root) => {
       const remote = path.join(root, "remote.git");
       const cwd = path.join(root, "work");
       gitIn(root, "init", "-q", "--bare", remote);
@@ -3829,6 +3941,11 @@ describe(
       gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "chore(1-x): close-workflow");
       gitIn(cwd, "remote", "add", "origin", remote);
       gitIn(cwd, "push", "-q", "-u", "origin", "feat/1-x");
+      return {};
+    });
+    /** A pushed feature branch whose run's status log holds the run's invocation. */
+    async function pushedRepo() {
+      const cwd = path.join(pushedTemplate().root, "work");
       const { status: file, id } = await issueInvocation(cwd);
       return { cwd, file, id };
     }
@@ -3884,6 +4001,7 @@ describe(
         {
           kind: "outcome",
           by: { workflow: "build", step: "build-close-workflow" },
+          summary: `Workflow build close ended done at ${sha}.`,
           run: { parentSha: sha },
           time: null,
           ending: "done",
@@ -3960,16 +4078,21 @@ describe("bkit runs handoff", { timeout: localLimit(30_000) }, () => {
     branch: "feat/1-x",
   };
 
+  /** feat/1-x with one commit (and with `ciFile`, a declared bkit-ci.yml). */
+  const handoffTemplate = repoTemplates((repo, o: { ciFile?: boolean }) => {
+    gitIn(repo, "init", "-q", "-b", "feat/1-x");
+    if (o.ciFile) {
+      fs.mkdirSync(path.join(repo, ".github/workflows"), { recursive: true });
+      fs.writeFileSync(path.join(repo, ".github/workflows/bkit-ci.yml"), "name: bkit-ci\n");
+    }
+    gitIn(repo, "add", "-A");
+    gitIn(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    return {};
+  }, "bkit-handoff-");
+
   /** A real repo with a run's status log and an engine-issued invocation bound to it. */
   async function handoffRepo(o: { ciFile?: boolean } = {}) {
-    const cwd = tmp("bkit-handoff-");
-    gitIn(cwd, "init", "-q", "-b", "feat/1-x");
-    if (o.ciFile) {
-      fs.mkdirSync(path.join(cwd, ".github/workflows"), { recursive: true });
-      fs.writeFileSync(path.join(cwd, ".github/workflows/bkit-ci.yml"), "name: bkit-ci\n");
-    }
-    gitIn(cwd, "add", "-A");
-    gitIn(cwd, "commit", "-q", "--allow-empty", "-m", "init");
+    const { root: cwd } = handoffTemplate(o);
     const { status, id } = await issueInvocation(cwd);
     return { cwd, status, id };
   }

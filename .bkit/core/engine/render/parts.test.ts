@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { listFilesRecursive } from "../install/template-copies";
@@ -138,5 +139,39 @@ describe("shipped hook templates", () => {
       const res = syntaxCheck(rel, out);
       expect(res.status, `${rel}: ${res.stderr}`).toBe(0);
     }
+  });
+
+  it("unrendered CJS guardrails templates exit non-zero and emit no allow JSON when run directly", () => {
+    const cjsGuardrails = [
+      ".claude/hooks/bkit-guardrails.cjs",
+      ".cursor/hooks/bkit-guardrails.cjs",
+      ".codex/hooks/bkit-guardrails.cjs",
+      ".agents/plugins/bkit/hooks/bkit-guardrails.cjs",
+    ];
+    const dangerousPayload = {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "git push --force origin main" },
+      command: "git push --force origin main",
+      conversationId: "unrendered-guard-check",
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git push --force origin main" },
+      },
+    };
+    for (const rel of cjsGuardrails) {
+      const res = spawnSync(process.execPath, [path.join(root, rel)], {
+        input: JSON.stringify(dangerousPayload),
+        encoding: "utf-8",
+      });
+      expect(res.status, rel).not.toBeNull();
+      expect(res.status, rel).not.toBe(0);
+      expect(res.stdout.trim(), rel).toBe("");
+    }
+  });
+
+  it("unrendered OpenCode guardrails template rejects when imported directly", async () => {
+    const unrendered = path.join(root, ".opencode/plugin/bkit-guardrails.js");
+    await expect(import(pathToFileURL(unrendered).href)).rejects.toThrow();
   });
 });

@@ -295,6 +295,40 @@ export type Step = {
   source?: string;
 };
 
+export interface LocalEvidenceRef {
+  version: 1;
+  id: string;
+  manifest: string;
+  sha256: string;
+}
+
+/** Validate an additive local gate evidence reference bounded under `gate-evidence/{id}/`. */
+export function isValidLocalEvidenceRef(value: unknown): value is LocalEvidenceRef {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  if (v.version !== 1) return false;
+  if (
+    typeof v.id !== "string" ||
+    v.id === "" ||
+    v.id === "." ||
+    v.id === ".." ||
+    !/^[A-Za-z0-9._-]+$/.test(v.id)
+  )
+    return false;
+  if (typeof v.manifest !== "string" || v.manifest.includes("\\")) return false;
+  const parts = v.manifest.split("/");
+  if (
+    parts.length < 3 ||
+    parts[0] !== "gate-evidence" ||
+    parts[1] !== v.id ||
+    parts
+      .slice(2)
+      .some((seg) => seg === "" || seg === "." || seg === ".." || !/^[A-Za-z0-9._-]+$/.test(seg))
+  )
+    return false;
+  return typeof v.sha256 === "string" && /^[0-9a-f]{64}$/.test(v.sha256);
+}
+
 /** Validate the bounded CI evidence variant without relaxing local exit codes. */
 export function testRunProblem(value: unknown): string | null {
   if (!value || typeof value !== "object") return "test-run must be an object";
@@ -310,6 +344,7 @@ export function testRunProblem(value: unknown): string | null {
     return "failedTestsTruncated must be a boolean";
   if (r.source === "ci") {
     if (r.tested !== undefined) return "a CI evidence round records no tested snapshot";
+    if (r.localEvidence !== undefined) return "a CI evidence round records no localEvidence";
     if (
       r.workflow !== "debug" ||
       r.step !== "debug-run-tests" ||
@@ -344,6 +379,8 @@ export function testRunProblem(value: unknown): string | null {
     return "invalid failure count";
   if (r.tested !== undefined && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(r.tested)))
     return "tested must be a full commit sha";
+  if (r.localEvidence !== undefined && !isValidLocalEvidenceRef(r.localEvidence))
+    return "invalid localEvidence reference";
   return null;
 }
 
@@ -381,7 +418,14 @@ export type WorkflowRun = {
 // One appended line of `status.jsonl`. `step-done` carries the full `Step` shape
 // plus the routing `type`/`workflow`; the rest are workflow-level transitions.
 export type StatusEvent =
-  | { type: "workflow-started"; workflow: string; at: string }
+  // `decisionLayout`: a build run whose pause answers are rows (`open-decision.ts`).
+  | {
+      type: "workflow-started";
+      workflow: string;
+      at: string;
+      progress?: string;
+      decisionLayout?: string;
+    }
   | ({ type: "step-done"; workflow: string } & Step)
   | ({ type: "workflow-meta"; workflow: string; at: string } & Record<string, unknown>)
   // `parentSha`: HEAD at close, the run's join key (`run.parentSha` on its ledger rows).
@@ -437,7 +481,13 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
   const runs: WorkflowRun[] = [];
   for (const e of ordered) {
     if (e.type === "workflow-started") {
-      runs.push({ workflow: e.workflow, startedAt: e.at, status: "IN_PROGRESS", steps: [] });
+      runs.push({
+        workflow: e.workflow,
+        startedAt: e.at,
+        status: "IN_PROGRESS",
+        steps: [],
+        ...(typeof e.progress === "string" ? { progress: e.progress } : {}),
+      });
     } else if (e.type === "step-done") {
       const i = lastIndexOfWorkflow(runs, e.workflow);
       if (i < 0) {
@@ -467,6 +517,104 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // Any status.jsonl row. The fold reads only StatusEvent types; the log also carries
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
+
+/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
+export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "decision-counts",
+  "decision-answer",
+]);
+
+/** The loop question a `decision-counts` row holds. */
+export type DecisionCountsLoop = {
+  title: string;
+  question?: string;
+  options: string[];
+  recommended: string | null;
+  reason: string;
+  /** The attempt the loop is on and its limit, as the pause's `attempt X of Y` line gives them. */
+  attempt?: string;
+  max?: string;
+  /** The `loopProgress` numbers the `## Progress` block prints. */
+  progress?: {
+    problems: string;
+    gateFailures?: string;
+    codeChanged: boolean | null;
+    lastStrategy: string | null;
+    nextStrategy: string;
+    finalSpent: boolean;
+    minutesPerRound: number | null;
+    trend: string;
+  };
+};
+
+/** The engine's counts for one decision file, appended by `decisions counts`. */
+export type DecisionCountsRow = {
+  type: "decision-counts";
+  workflow: string;
+  at: string;
+  file: string;
+  sourceChanged?: boolean;
+  gate?: string;
+  loop?: DecisionCountsLoop;
+  baseCheck?: Record<string, unknown>;
+} & Record<string, unknown>;
+
+/** One answer to one question of a decision file, appended by `decisions apply`. `decisions record` appends `DecisionRecordRow` under the same type. */
+export type DecisionAnswerRow = {
+  type: "decision-answer";
+  workflow: string;
+  at: string;
+  file: string;
+  q: number;
+  answer: string;
+  by: string;
+  assumed?: boolean;
+  rejected?: boolean;
+  /** `needs-decision` once ship deferred the assumed item. */
+  deferred?: string | boolean;
+  fixTask?: number;
+  reasonFile?: string;
+  runtime?: string;
+} & Record<string, unknown>;
+
+/** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
+export type DecisionRecordRow = {
+  type: "decision-answer";
+  workflow: string;
+  at: string;
+  point: string;
+  question: string;
+  chose: string;
+  reason: string;
+  why: string;
+  runtime: string;
+  artifact?: string;
+  assumed?: boolean;
+} & Record<string, unknown>;
+
+/**
+ * Parse NDJSON status text in file order. A line that is not a JSON object comes back as
+ * `{ line, problem }` (1-based among the non-blank lines), never as "no rows". Imports nothing
+ * from `commands/`, so a reader of decision rows needs no command module.
+ */
+export function parseStatusLines(
+  text: string,
+  _label: string,
+): { rows: StatusRow[] } | { line: number; problem: "not JSON" | "not a JSON object" } {
+  const rows: StatusRow[] = [];
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  for (const [i, l] of lines.entries()) {
+    const parsed = parseJson(l);
+    if (!parsed.ok) return { line: i + 1, problem: "not JSON" };
+    if (typeof parsed.value !== "object" || parsed.value === null)
+      return { line: i + 1, problem: "not a JSON object" };
+    rows.push(parsed.value as StatusRow);
+  }
+  return { rows };
+}
 
 /**
  * The `invocation` row a run's `status.jsonl` carries for one engine-issued workflow-mode
@@ -674,6 +822,11 @@ function engineActions(file: string): EngineActionRow[] {
   return out;
 }
 
+/** Every engine-action row of `file` with this key, in file order. */
+export function actionHistory(file: string, key: string): EngineActionRow[] {
+  return engineActions(file).filter((r) => r.key === key);
+}
+
 /**
  * The row recording this action already done (same key, same hash), or undefined.
  * Same key with a different hash is a deliberate edit: act again.
@@ -724,9 +877,29 @@ export function ledgerOperationsFile(root: string, prepare = false): string | nu
   return file;
 }
 
-/** Create the private directory chain of `file`'s parent (0700). */
-function privateDir(file: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+/** Create the private directory chain of `file`'s parent (0700), and narrow a parent that already existed. */
+export function privateDir(file: string): void {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+}
+
+/**
+ * The landed effect of a receipted operation: offset and bytes from the receipt, the block from
+ * the operation's intent (or from `detail.block` of an old receipt). Undefined when unknown.
+ */
+export function ledgerEffect(
+  file: string,
+  operation: string,
+): { offset: number; bytes: number; block: string } | undefined {
+  const receipt = engineActions(file)
+    .filter((r) => r.key === ledgerOpKey(operation))
+    .at(0) as { detail?: { offset?: unknown; bytes?: unknown; block?: unknown } } | undefined;
+  const d = receipt?.detail;
+  if (d === undefined || typeof d.offset !== "number" || typeof d.bytes !== "number")
+    return undefined;
+  const block = typeof d.block === "string" ? d.block : ledgerIntent(file, operation)?.block;
+  return block === undefined ? undefined : { offset: d.offset, bytes: d.bytes, block };
 }
 
 /** Intents on `target` of this root with no receipt; none when there is no store. */
@@ -787,7 +960,8 @@ export function ledgerOperation(
 /**
  * Record the receipt of a finished ledger operation. A known operation with the same
  * hash returns its original row unchanged; one with another hash throws and writes nothing.
- * `detail` rides on the row so a replay can return the original effect.
+ * `detail` rides on the row so a replay can return the original effect: the offset and byte
+ * count of the landed block. The block itself lives once, in the operation's intent row.
  */
 export function recordLedgerOperation(
   file: string,
