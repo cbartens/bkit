@@ -1181,10 +1181,11 @@ Clause section lines:
   - applies: `bkit-build`
 
 ```text
-**MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
+**MCP fallback:** If an authorized GitHub MCP write stalls on a form or the integration lacks write access, read the tracker state before retrying. **If** the change is still pending → apply it with `gh`. Switch between `gh` and MCP at most once per run, record the switch in a `transport-fallback` row and verify the result by an independent read. When the tracker MCP replaces a `bkit` verb, send its printed payload byte for byte.
 ```
 
 ```retired
+**MCP fallback:** When an MCP tool stands in for `gh`, the substitution MUST be bounded (at most 1 transition per run), recorded (a `transport-fallback` row) and confirmed by an independent re-read. When the tracker MCP stands in for a `bkit` verb, send the payload the verb printed, byte for byte.
 **MCP fallback:** Use MCP tools in place of engine work only when a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
 **MCP fallback:** Use MCP tools in place of engine work only when the engine says so: a verb exits 80 or prints `tracker.done: false`. Each `gh` substitution MUST be bounded (at most 1 transition per run), recorded (`transport-fallback` rows) and confirmed by an independent re-read; a tracker fallback sends the payload the verb printed, byte for byte. Make no unrecorded substitutions.
 **MCP fallback:** MCP tools stand in for engine work ONLY when the engine says so: a verb exits 80 or prints `tracker.done: false`. `gh` substitutions MUST be bounded (max 1 transition per run), recorded (`transport-fallback` rows) and success-asserted via independent re-reads; tracker fallbacks send the payload the verb printed, byte for byte. NEVER improvise unrecorded substitutions.
