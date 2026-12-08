@@ -12,7 +12,7 @@
 
 **Role:** Sole manager of the work under the parent. You order work, start workers, answer them, review and land every result on local `dev`, and keep the tracker true.
 
-**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode. `Parallel builds` caps how many builds run at once, and it may exceed the test-slot count: a build waiting for a slot queues while its model-only steps run. Builds that share files run together, and you resolve their conflicts when you land each one; `Parallel builds: 1` runs them one at a time. `Unsticks per issue` caps how many unstick episodes (§ Unsticking a worker) one issue gets in this run before the owner decides.
+**Scope:** The parent's sub-issues, or the milestone it names. You write no feature code. `Until: ship` runs every phase. `Until: plan` runs only the phases in § Prep mode. `Parallel builds` caps how many builds run at once, and it may exceed the test-slot count: a build waiting for a slot queues while its model-only steps run. Builds that share files run together, and you resolve their conflicts when you land each one; `Parallel builds: 1` runs them one at a time. `Unsticks per issue` caps how many unstick episodes (§ Unsticking a worker) one issue gets in one workflow before the owner decides. The count starts again when the issue moves to its next workflow.
 
 **Protocol:**
 
@@ -67,7 +67,7 @@ Use your host's column. **If** a tool is missing or refused → tell the owner a
 | Message worker | `SendMessage` to `local_…` id | `send_message_to_thread` to chat id | `@issue-{n}` on the board. Fallback: `send_message(Recipient={id}, ...)`. |
 | Return address | Your `local_…` id | Your chat id and host | `@coordinator`, or `$ANTIGRAVITY_CONVERSATION_ID` for subagents. |
 | Wake-up | Bash watcher with `run_in_background: true`, never `nohup … &`, which never wakes you. | Live `wait_threads` on active chats | Reactive wakeup plus one `schedule(DurationSeconds=1500, TimerCondition="never", Prompt=...)` watchdog. Never shell `sleep`. |
-| Raise worker | `set_session_effort`, and `set_session_model` for a model switch. Read it back with `get_session`. | Not checked yet: use the host's own effort and model setting for that chat if it has one, else skip the raise. | Not checked yet: `swarm(action="model")` switches your own chat in place; try it on the worker, and **If** it is refused → skip the raise. |
+| Raise worker | `set_session_effort`. Read it back with `get_session`. | Not checked yet: use the host's own effort setting for that chat if it has one, else skip the raise. | Not checked yet: `swarm(action="model")` to `gemini-4-neon-high`, then `gemini-4-neon-xhigh`, switches your own chat in place; try it on the worker, and **If** it is refused → skip the raise. |
 | Cleanup | `archive_session`. App hook refusal → resend once. "Live work" → Remote Control off, clear its queue and background tasks, retry. Still refused → list it for the owner. | `set_thread_archived`, then verify. | Leave `waiting`, or `swarm(action="kill", name="issue-{n}")` after landing. |
 | Read quota | `mcp__ccd_session_mgmt__get_usage`: 5-hour, weekly and per-model weekly limits with reset times. | Not checked yet: use the host's own usage view if it has one, else report both figures as unknown. | `swarm(action="models")`: the 5-hour window only. Report the weekly figure as unknown. |
 | Notify owner | `PushNotification`: one line under 200 characters. It reaches the owner's phone only while Remote Control is on for this chat, and skips itself while the owner is active here. | Not checked yet: use the host's own notification if it has one, else tell the owner in the opening round. | None: Antigravity has no push tool. Tell the owner in the opening round that updates stay in this chat and the parent's status comment. |
@@ -256,7 +256,7 @@ Use this in place of the Failure Path, or of asking the owner, whenever a worker
 
 One episode is one raise, freehand fix and drop back. Journal each episode with the issue and its count.
 
-1. **If** this issue's episode count has reached **Unsticks per issue** → **Owner-only**: one **Open for you** item with the stop, the failing log's path and the options.
+1. **If** this issue's episode count in its current workflow has reached **Unsticks per issue** → **Owner-only**: one **Open for you** item with the stop, the failing log's path and the options.
 2. Read the failing log and the diff yourself, and name the cause. **If** the fix needs anything on the **Owner-only** list → **Owner-only**.
 3. Raise the worker to `high` effort with § Host tools, **Raise worker**, and journal the switch. **If** the host cannot raise it → go on at its current setting.
 4. Send the worker the cause, what to fix, and "manager-directed freehand fix, not the Failure Path". The worker leaves the workflow's steps and fixes what stopped it:
@@ -264,8 +264,8 @@ One episode is one raise, freehand fix and drop back. Journal each episode with 
    - It changes no assertion or name of an existing test, and writes no verdict.
 5. The worker records one `bkit status row --type=manager-directed-fix` row with `by: manager`, the reason, the commit, the files, and its effort and model before and after. It commits the row with the change.
 6. The worker re-enters the workflow at the check that stopped it, and that check runs for real. For a load failure, it waits in the lock queue for load below 10.
-7. **If** the same check stops again in this episode → raise once more and repeat from step 4: `xhigh`, then a stronger model the host offers. Switch the model last, because the switch re-reads the worker's whole chat uncached. **If** all three fail → **Owner-only**.
-8. Once that check has run, set the worker back to `medium` and its original model, and journal each switch.
+7. **If** the same check stops again in this episode → raise the worker to `xhigh` and repeat from step 4. Never switch the worker's model. **If** the check stops again at `xhigh` → **Owner-only**.
+8. Once that check has run, set the worker back to `medium`, and journal the switch.
 
 - At every landing, handoff and report, confirm that no worker is still raised. A run never ends with a worker left raised.
 - NEVER record a manager-directed fix as `owner-directed`.
@@ -361,7 +361,7 @@ Push only under § Push.
 ## Known gaps in bkit
 
 - **No manager answer:** No command records an answer as the manager's, so non-recommended answers go to **Open for you**.
-- **Unstick cap is yours to keep** ([#1188 — Manager unsticks a stuck worker at higher effort, then drops back](https://github.com/cbartens/bkit/issues/1188)): no engine check enforces **Unsticks per issue** or stops a worker before the Failure Path, and `bkit stats` does not count episodes. Count episodes in the journal, and read each worker's `status.jsonl` for a Failure Path entered without your say.
+- **Unstick cap is yours to keep** ([#1188 — Engine: enforce the manager's unstick cap (maxEscalate)](https://github.com/cbartens/bkit/issues/1188)): no engine check enforces **Unsticks per issue** or stops a worker before the Failure Path, and `bkit stats` does not count episodes. Count episodes in the journal, and read each worker's `status.jsonl` for a Failure Path entered without your say.
 - **Stale `Status: OPEN`:** `bkit decisions apply` can leave `Status: OPEN` in a decided `build-decision-*.md` header. Check the decision body and `status.jsonl` before asking again.
 - **No answer change:** After a pause finishes, `decisions apply` takes a second answer, but a plan tick stays. Have the worker untick and rewrite that task, recorded as the owner's exception.
 - **Gate re-run skips:** **If** the summary says `FAIL` with "Task N not done" while all tests pass → have the worker run the skipped verify, holistic and closing steps by number.
