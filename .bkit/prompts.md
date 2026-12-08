@@ -277,7 +277,21 @@ The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they di
 - Fable never runs an orchestrator or the manager (§ Effort → Claude model mapping).
 - Cursor sets effort in the model-ID suffix and offers only `-high` on `cursor-grok-4.5-high`, so the manager and the workflow orchestrators share that ID.
 
-**Reasoning depth — `medium` for the five workflow orchestrators.** Orchestration is procedural (verdict extraction, worst-of-N, gate verification, failure-path branching), not deep reasoning, and every subagent carries its own effort. Reserve `high` on a workflow orchestrator for one-off debugging of steps that mis-extract verdicts or malform `status.jsonl`.
+**Reasoning depth — `medium` for the five workflow orchestrators.** Orchestration is procedural (verdict extraction, worst-of-N, gate verification, failure-path branching), not deep reasoning, and every subagent carries its own effort. Raise a workflow orchestrator above `medium` only to unstick it (the table below), or for one-off debugging of steps that mis-extract verdicts or malform `status.jsonl`.
+
+**Raising a stuck workflow orchestrator.** In a manager run, the manager raises a stuck workflow orchestrator instead of letting it enter its **Failure Path**:
+
+- The raise changes effort only, one step at a time, and only when the step before did not unstick it.
+- The model never changes, because each orchestrator already runs its host's top model and Fable never runs an orchestrator.
+- Once the check that stopped the orchestrator has run again, the manager sets it back to `medium`.
+
+<!-- prettier-ignore -->
+| Host | Normal | First raise | Second raise | Then | How the manager raises it |
+| --- | --- | --- | --- | --- | --- |
+| Claude | `claude-opus-5-5` at `medium` | `high` | `xhigh` | The owner decides | `set_session_effort` on the orchestrator's session, read back with `get_session`. An effort change keeps the session's cache. |
+| Codex | `gpt-6.2-astra` at `medium` | `high` | `xhigh` | The owner decides | The chat's own effort setting, where Codex offers one. **If** it offers none → skip the raise. |
+| Antigravity | `gemini-4-neon-medium` | `gemini-4-neon-high` | `gemini-4-neon-xhigh` | The owner decides | `swarm(action="model")` on the orchestrator's chat. Effort is part of the model ID, so each raise re-reads the chat without the cache. **If** it is refused → skip the raise. |
+| Cursor, OpenCode | | | | | No raise: the manager unsticks orchestrators on Claude, Codex and Antigravity only. |
 
 **Inlining-drift risk.** An orchestrator can inline subagent work when the work looks tractable (review / scope-check). `.agents/rules.md` § Orchestrator Rules (**Subagent work**) and the per-command CAUTION box guard against it.
 
