@@ -11,6 +11,8 @@ body:
       value: |
         Filing guide: [How to organise work in the tracker](<guide URL>).
 
+        If someone must act before work can proceed, name each person and what they need to do. Follow the guide’s “Human assignees” section at handoff.
+
         Choose the next command from what is still open:
         - `/bkit-design #<issue number>` when open-ended exploration or a multi-PR split needing `Suggested Plans` remains. Design asks only about what this issue leaves open.
         - `/bkit-build #<issue number>` (default for settled single-PR work of `<= 10` tasks) after settling 1-3 bounded questions or obvious defaults upfront. A settled Feature can also use the change headings from `bkit-task.yml` while keeping `type: Feature` and `feature`.
