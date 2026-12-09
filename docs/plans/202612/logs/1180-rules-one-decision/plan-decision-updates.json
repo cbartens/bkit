@@ -1,0 +1,21 @@
+[
+  {
+    "kind":"decision",
+    "key":"801-used-up-limit-asks-and-grants-allowance",
+    "summary":"Asked exhausted limits keep recorded owner allowances; unattended exhausted limits take their question's recommended answer, including resumable Stop.",
+    "rationale":"The owner-approved shared-order scope changes the former unattended Failure Path rule. The 7 December answer, reaffirmed in the 9 December planning input, requires the same recommendation for asked and unattended routes. Existing counter grants and non-resetting counts remain unchanged.",
+    "alternatives":"Reset the count on each answer; keep the old unattended Failure Path. The owner chose recommendation parity with resumable Stop.",
+    "references":["#801",".bkit/workflows.md § Ask points",".bkit/core/engine/commands/workflow/counters.ts",".bkit/core/engine/commands/workflow/challenge.ts","https://github.com/cbartens/bkit/issues/1180","docs/plans/202612/logs/1180-rules-one-decision/plan-input-1.md"],
+    "status":"ACTIVE"
+  },
+  {
+    "kind":"decision",
+    "key":"902-debug-ask-off-reads-progress",
+    "summary":"With ask false, debug reads progress once and records the question's recommended option when it would ask; routine continues write no row.",
+    "description":"The Loop Question keeps one progress read before routing. A stuck or worse trend, exhausted limit or unread progress uses the same recommended option as the asked question and records its deciding step and reason. Recommended Stop produces a resumable handover. Improving routine continues remain unrecorded.",
+    "rationale":"The owner-approved shared-order scope changes the former fixed Try again answer, while preserving the existing routine-continue exclusion and single-read contract. The 7 December owner answer and 9 December planning mandate are the evidence for the departure.",
+    "alternatives":"Read progress twice, record every routine continue, or keep an unattended Try again that differs from the asked recommendation; rejected because the existing single-read/routine-continue contracts and the approved recommendation parity decide the choice.",
+    "references":["902",".bkit/core/workflows/bkit-debug.md § Loop Question","https://github.com/cbartens/bkit/issues/902 (owner decisions comment 2026-11-10T06:57:50Z) § 3 Routine continues","docs/plans/202611/logs/902-show-every-choice/plan-v2-reviewed.md § Architecture & Component Changes",".bkit/core/engine/audits/workflows/workflow-shape.test.ts:1905-1916","https://github.com/cbartens/bkit/issues/1180","docs/plans/202612/logs/1180-rules-one-decision/plan-input-1.md"],
+    "status":"ACTIVE"
+  }
+]
