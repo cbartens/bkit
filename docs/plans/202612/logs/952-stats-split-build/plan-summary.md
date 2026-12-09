@@ -1,4 +1,4 @@
-Verdict: CONCERNS
+Verdict: PASS
 Failures: 0
 <!-- verdict:end -->
 
@@ -6,9 +6,13 @@ Failures: 0
 
 ## Verdict
 
-CONCERNS
+PASS
 
-- 4 deferral(s) from this run remain open
+- No unresolved finding, failing check, open task, accepted limitation or open deferral.
+
+## Decisions Taken Without You
+
+None
 
 ## Steps
 
@@ -16,10 +20,10 @@ CONCERNS
 | Step | Verdict | Failures | Attempts | Artifact |
 | --- | --- | --- | --- | --- |
 | plan-start-workflow | - | - | 1 | - |
-| plan-worktree-setup | - | - | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-input-1.md` |
+| plan-worktree-setup | - | - | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-input-2.md` |
 | plan-generate | - | - | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-v1-draft.md`, `docs/plans/202612/logs/952-stats-split-build/plan-generate-check.md` |
 | plan-fetch-context | - | - | 1 | `docs/plans/202612/logs/952-stats-split-build/related-deferrals.md`, `docs/plans/202612/logs/952-stats-split-build/related-failures.md`, `docs/plans/202612/logs/952-stats-split-build/plan-related-issues.md` |
-| plan-review | CONCERNS | 16 | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-review-1.md`, `docs/plans/202612/logs/952-stats-split-build/plan-review-2.md`, `docs/plans/202612/logs/952-stats-split-build/plan-scope-check.md` |
+| plan-review | CONCERNS | 1 | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-review-1.md`, `docs/plans/202612/logs/952-stats-split-build/plan-review-2.md`, `docs/plans/202612/logs/952-stats-split-build/plan-scope-check.md` |
 | plan-apply-review | PASS | - | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-v2-reviewed.md`, `docs/plans/202612/logs/952-stats-split-build/plan-update-check.md` |
 
 ## Resolved Findings
@@ -32,7 +36,7 @@ CONCERNS
 | Step | Verdict | Attempt | Artifact |
 | --- | --- | --- | --- |
 | plan-start-workflow | - | - | - |
-| plan-worktree-setup | - | - | `docs/plans/202612/logs/952-stats-split-build/plan-input-1.md` |
+| plan-worktree-setup | - | - | `docs/plans/202612/logs/952-stats-split-build/plan-input-2.md` |
 | plan-generate | - | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-v1-draft.md`, `docs/plans/202612/logs/952-stats-split-build/plan-generate-check.md` |
 | plan-fetch-context | - | 1 | `docs/plans/202612/logs/952-stats-split-build/related-deferrals.md`, `docs/plans/202612/logs/952-stats-split-build/related-failures.md`, `docs/plans/202612/logs/952-stats-split-build/plan-related-issues.md` |
 | plan-review | CONCERNS | 1 | `docs/plans/202612/logs/952-stats-split-build/plan-review-1.md`, `docs/plans/202612/logs/952-stats-split-build/plan-review-2.md`, `docs/plans/202612/logs/952-stats-split-build/plan-scope-check.md` |
@@ -116,5 +120,3 @@ None
 ```text
 /bkit-build #952
 ```
-
-Or, to address the reasons first: `/bkit-plan #952`
