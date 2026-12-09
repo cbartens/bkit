@@ -12,11 +12,10 @@ Plan: `docs/plans/202611/logs/836-record-host-model/plan-v2-reviewed.md`. Caps: 
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Evidence contracts, fold and caller identity | 3 | 14 | 6.1 |
-| 2 | Native readers and durable bounded checkpoints | 3 | 21 | 10.2 |
-| 3 | Lifecycle and five-host dispatch transport | 2 | 9 | 6.1 |
-| 4 | Commit operation attribution | 2 | 7 | 5.1 |
-| 5 | Reporting, documentation and actual-boundary completion | 4 | 4 | 6.9 |
+| 1 | Evidence contracts, fold and caller identity | 3 | 14 | 8.5 |
+| 2 | Native readers and acknowledged bounded checkpoints | 3 | 22 | 14.9 |
+| 3 | Lifecycle, dispatch and commit operation attribution | 4 | 20 | 19.1 |
+| 4 | Reporting, boundary proof and final documentation | 4 | 5 | 10.0 |
 
 ## Tasks
 
@@ -25,18 +24,18 @@ Plan: `docs/plans/202611/logs/836-record-host-model/plan-v2-reviewed.md`. Caps: 
 | --- | --- | --- | --- |
 | 1 | 1 | 4 | 2 |
 | 2 | 1 | 5 | 2 |
-| 3 | 1 | 5 | 2 |
+| 3 | 1 | 5 | 3 |
 | 4 | 2 | 6 | 1 |
-| 5 | 2 | 6 | 1 |
+| 5 | 2 | 7 | 1 |
 | 6 | 2 | 9 | 2 |
-| 7 | 3 | 5 | 2 |
-| 8 | 3 | 4 | 2 |
-| 9 | 4 | 3 | 1 |
-| 10 | 4 | 4 | 1 |
-| 11 | 5 | 4 | 2 |
-| 12 | 5 | 0 | 0 |
-| 13 | 5 | 0 | 0 |
-| 14 | 5 | 0 | 0 |
+| 7 | 3 | 6 | 2 |
+| 8 | 3 | 6 | 3 |
+| 9 | 3 | 3 | 1 |
+| 10 | 3 | 5 | 2 |
+| 11 | 4 | 5 | 3 |
+| 12 | 4 | 0 | 0 |
+| 13 | 4 | 0 | 0 |
+| 14 | 4 | 0 | 0 |
 
 ## Problems
 

@@ -8,7 +8,11 @@ Failures: 0
 
 CONCERNS
 
-- plan-review CONCERNS
+- 5 deferral(s) from this run remain open
+
+## Decisions Taken Without You
+
+None
 
 ## Steps
 
@@ -16,29 +20,54 @@ CONCERNS
 | Step | Verdict | Failures | Attempts | Artifact |
 | --- | --- | --- | --- | --- |
 | plan-start-workflow | - | - | 1 | - |
-| plan-worktree-setup | - | - | 1 | `docs/plans/202611/logs/836-record-host-model/plan-input-1.md` |
+| plan-worktree-setup | - | - | 1 | `docs/plans/202611/logs/836-record-host-model/plan-input-2.md` |
 | plan-generate | - | - | 1 | `docs/plans/202611/logs/836-record-host-model/plan-v1-draft.md`, `docs/plans/202611/logs/836-record-host-model/plan-generate-check.md` |
-| plan-fetch-context | - | - | 1 | `docs/plans/202611/logs/836-record-host-model/related-deferrals.md`, `docs/plans/202611/logs/836-record-host-model/related-failures.md`, `docs/plans/202611/logs/836-record-host-model/related-issues.md` |
+| plan-fetch-context | - | - | 1 | `docs/plans/202611/logs/836-record-host-model/related-deferrals.md`, `docs/plans/202611/logs/836-record-host-model/related-failures.md`, `docs/plans/202611/logs/836-record-host-model/plan-related-issues.md` |
 | plan-review | CONCERNS | 6 | 1 | `docs/plans/202611/logs/836-record-host-model/plan-review-1.md`, `docs/plans/202611/logs/836-record-host-model/plan-review-2.md`, `docs/plans/202611/logs/836-record-host-model/plan-scope-check.md` |
 | plan-apply-review | PASS | - | 1 | `docs/plans/202611/logs/836-record-host-model/plan-v2-reviewed.md`, `docs/plans/202611/logs/836-record-host-model/plan-update-check.md` |
 
+## Resolved Findings
+
+- plan-review CONCERNS, resolved by plan-apply-review
+
+## Assessment History
+
+<!-- prettier-ignore -->
+| Step | Verdict | Attempt | Artifact |
+| --- | --- | --- | --- |
+| plan-start-workflow | - | - | - |
+| plan-worktree-setup | - | - | `docs/plans/202611/logs/836-record-host-model/plan-input-2.md` |
+| plan-generate | - | 1 | `docs/plans/202611/logs/836-record-host-model/plan-v1-draft.md`, `docs/plans/202611/logs/836-record-host-model/plan-generate-check.md` |
+| plan-fetch-context | - | 1 | `docs/plans/202611/logs/836-record-host-model/related-deferrals.md`, `docs/plans/202611/logs/836-record-host-model/related-failures.md`, `docs/plans/202611/logs/836-record-host-model/plan-related-issues.md` |
+| plan-review | CONCERNS | 1 | `docs/plans/202611/logs/836-record-host-model/plan-review-1.md`, `docs/plans/202611/logs/836-record-host-model/plan-review-2.md`, `docs/plans/202611/logs/836-record-host-model/plan-scope-check.md` |
+| plan-apply-review | PASS | 1 | `docs/plans/202611/logs/836-record-host-model/plan-v2-reviewed.md`, `docs/plans/202611/logs/836-record-host-model/plan-update-check.md` |
+
 ## Acceptance Scenario
 
+> [!CAUTION]
+> The owner reads and confirms this testable contract. The implementation and verification follow it.
+
 ### Narrative
+
 After a workflow finishes, I can tell from the repository which hosts and models did the work, including subagents and resumed sessions, and where the available evidence has gaps. I can also see the host responsible for each workflow commit in its `bkit-host` trailer.
+
 ### Success Criteria
+
 1. Every start or resume on each supported host produces a session record with that host when the current caller is established, or explicit `unknown` when it cannot be distinguished.
 2. Committed records contain chat fingerprints and normalized model facts, with no raw chat ids, local host paths or transcript content.
 3. The run log, outcome and `bkit stats` show observed orchestrator and subagent models across recorded sessions, including switches; configured fallback models are labelled unverified and incomplete coverage is explicit.
 4. Every workflow-created commit carries exactly one lowercase `bkit-host` trailer naming the committing operation's host, or `unknown`.
 5. Missing, unreadable, unsupported, busy or oversized host records leave visible reporting gaps and never fail or indefinitely delay workflow completion.
+
 ### Process Sketch
+
 - **WHEN** Codex runs inside a Claude Code shell **→ THEN** current-caller evidence identifies Codex, or reports uncertainty without selecting the inherited Claude chat.
 - **WHEN** the host cannot be determined **→ THEN** the session and commit trailer explicitly say `unknown`.
 - **WHEN** models change during a run **→ THEN** the final report includes observed models and their coverage.
 - **WHEN** a subagent's actual model is unavailable **→ THEN** its dispatch-time configured model is shown as unverified, or configuration is explicitly unavailable.
 - **WHEN** another host resumes the run **→ THEN** earlier persisted evidence remains represented and subsequent commits name their committing host.
 - **WHEN** local host records cannot be read **→ THEN** the run completes within a bounded collection budget with the gap visible.
+
 ### Concrete Example
 
 **Setup:** A maintainer starts a workflow in Codex from a Claude Code shell, then resumes it on another host with the committed run log available.
@@ -50,6 +79,7 @@ After a workflow finishes, I can tell from the repository which hosts and models
 3. The maintainer resumes on another host and closes → committed evidence from the earlier machine remains in the outcome and stats; each new commit names its own operation's host.
 
 **Outcome:** The repository answers which hosts and models worked on this run and identifies any unsupported or uncollected interval.
+
 ### Edge Cases
 
 <!-- prettier-ignore -->
@@ -67,29 +97,41 @@ After a workflow finishes, I can tell from the repository which hosts and models
 
 ## Open Questions
 
-- **Assumption:** `session`, optional outcome fields and append-only status records can be extended additively → changing existing identities or rewriting old rows would break legacy reads and harvest joins.
-- **Assumption:** The host requesting a remote squash is the committing operation's host → a literal server-process interpretation would change the trailer contract.
-- **Assumption:** Actual supported host entrypoints and an authorized disposable remote target can be exercised during build → unavailable access leaves Tasks 12/13 incomplete and prevents a five-host completion claim.
-- **Open Question:** Should implementation proceed with explicit unknown/partial results on entrypoints whose live evidence cannot be verified in the design spike?
-  - **Options:** A) Proceed with shared components and per-route capability gates, requiring live proof before claiming five-host completion — permits useful progress while keeping the requested outcome pending. · B) Block implementation until all five hosts and supported entrypoints are live-verified — stronger pre-build confidence but needs access to every host.
-  - **Recommended:** A), because it preserves progress and the five-host completion requirement.
-  - **Default if unanswered:** A).
-- **Open Question:** Should unproven Codex call semantics and unavailable Cursor/Antigravity/Claude/OpenCode live captures remain capability gates rather than be promoted from session-level model records?
-  - **Options:** A) Keep the gates and retain selected/session models separately until sanitized fixtures plus live evidence establish run/agent ownership — honest coverage with unfinished capabilities visible. · B) Pause the affected readers until a dedicated live verification round supplies that evidence — less implementation rework but delays them.
-  - **Recommended:** A), because the evidence categories already preserve the weaker facts without claiming actual usage.
-  - **Default if unanswered:** A).
-- **Open Question:** How should database-backed readers proceed while no no-host-write acquisition route is proven?
-  - **Options:** A) Develop shared decoding/reporting and investigate a host-provided coherent export or enforced no-write source route, keeping affected live reads disabled and five-host acceptance pending — preserves the original constraint but leaves a load-bearing gate. · B) Pause database-backed implementation until such a route is demonstrated — avoids speculative reader work but blocks those hosts earlier.
-  - **Recommended:** A), because the spike disproves a route rather than the whole metadata pipeline.
-  - **Default if unanswered:** A). Neither option authorizes host sidecar mutations, permission changes or an unsafe DB/WAL copy.
-- **Open Question:** Should the newly specified attachment/resume/acknowledgement protocol be implemented with its full crash, replacement, parser-context and overlap fixture matrix before enabling run-observed aggregation?
-  - **Options:** A) Require the matrix before enabling aggregation — gives the previously blocked spike claim a concrete implementation gate. · B) Run a separate disposable protocol spike before implementation — buys earlier feedback but duplicates a small portion of protocol work.
-  - **Recommended:** A), because the design now defines the policy the original spike could not exercise.
-  - **Default if unanswered:** A).
-- **Open Question:** Should remote CLI/MCP merge paths remain gated until exact payload and resulting squash-message verification succeeds?
-  - **Options:** A) Require both integration checks during implementation before claiming trailer parity — preserves the accepted lowercase requirement beyond the local formatter. · B) Arrange a separate disposable remote integration exercise first — earlier API confidence but needs an authorized remote target.
-  - **Recommended:** A), because the local fixture result does not establish remote delivery.
-  - **Default if unanswered:** A).
+> [!CAUTION]
+> The owner confirms these assumptions and resolves or accepts the open choices.
+
+- **Assumption:** The current engine-issued invocation remains the one identity for each step or agent call → a second issuance or a separately reconstructed dispatch would split attribution and replay ownership.
+- **Assumption:** Additive optional fields preserve old records and the author meaning of `by.model` → mandatory fields or historical rewrites would break existing consumers.
+- **Assumption:** The host requesting a remote squash is the committing operation's host, as the source design decides → attributing the server's process instead changes the accepted trailer meaning.
+- **Assumption:** Build verification can obtain explicitly authorized synthetic host sessions and a disposable remote target → without them the required proof tasks remain incomplete and five-host completion cannot be claimed. This planning run uses no private chats or remote account writes.
+
+- **Q1 — Capability proof:** Should shared implementation proceed while some real host entrypoints remain unverified?
+  - A) Proceed with shared components and per-route capability gates, requiring live proof before claiming five-host completion — useful progress keeps unfinished capabilities visible.
+  - B) Block implementation until all five hosts and supported entrypoints are live-verified — earlier confidence requires access to every host.
+  - Recommended: A), because it preserves progress and the five-host completion requirement.
+  - Default if unanswered: the plan assumes A.
+- **Q2 — Model evidence:** Should selected models remain weaker evidence until real calls and ownership are proven?
+  - A) Keep the gates and retain selected/session models separately until sanitized fixtures plus live evidence establish run/agent ownership — useful partial facts remain honest.
+  - B) Pause affected readers until a dedicated live verification round supplies that evidence — less rework delays the readers.
+  - Recommended: A), because the evidence categories preserve weaker facts without claiming actual usage.
+  - Default if unanswered: the plan assumes A.
+- **Q3 — Safe acquisition:** How should database-backed readers proceed while no coherent source route with zero host writes is proven?
+  - A) Develop shared decoding/reporting and investigate a host-provided coherent export or enforced no-write source route, keeping affected live reads disabled and five-host acceptance incomplete — preserves the original constraint with a visible capability gate.
+  - B) Pause database-backed implementation until such a route is demonstrated — avoids speculative reader work but blocks those hosts earlier.
+  - Recommended: A), because the spike disproves one route rather than the whole metadata pipeline.
+  - Default if unanswered: the plan assumes A. Neither option permits host sidecar mutations, permission changes or copying a changing database and its write-ahead log as a substitute for coherent acquisition.
+- **Q4 — Checkpoint proof:** Should the complete crash, replacement, parser-context and overlap matrix run before enabling run-observed aggregation?
+  - A) Require that matrix during implementation before enabling aggregation — exercises the now-defined protocol.
+  - B) Run a separate disposable protocol spike first — earlier feedback duplicates some implementation work.
+  - Recommended: A), because the design now defines the policy the original spike could not exercise.
+  - Default if unanswered: the plan assumes A.
+- **Q5 — Remote trailer proof:** Should both exact transport payloads and resulting remote commit messages remain required?
+  - A) Require both integration checks during implementation before claiming trailer parity — preserves the lowercase requirement through the real boundary.
+  - B) Arrange a separate disposable remote integration exercise first — earlier API confidence requires an authorized target.
+  - Recommended: A), because local formatter fixtures do not establish remote delivery.
+  - Default if unanswered: the plan assumes A.
+
+The source design answered the earlier fallback, collection, trailer and operation-host questions. The five questions above carry its still-open options and recommendations; the newer refresh instruction selects shared-engine reuse without changing those capability gates.
 
 ## Risks and Action Items
 

@@ -1,10 +1,10 @@
 <!-- bkit:anchor
-baseSha: 4c5ad3d564965fe0f1c2c5f5d0340d7fa3228d1e
+baseSha: 525787f01a66df5a400b5929a0850e3175eff1bc
 baseRef: origin/dev
 designPath: docs/plans/202611/836-record-host-model-design.md
 designBaseSha: 60e805249d8845b89fd7b17e9831923e10d91cac
-bkitVersion: 6.0.0
-bkitLatest: 6.0.0
+bkitVersion: 6.3.0
+bkitLatest: 6.2.0
 -->
 Verdict: PASS
 <!-- verdict:end -->
@@ -12,34 +12,55 @@ Verdict: PASS
 # Record Host and Model Implementation Plan
 
 > [!CAUTION]
-> **Purpose:** Implement the reviewed host, model and commit-attribution contract in the existing workflow engine.
-> **Rules:** Preserve the source design's capability gates. Human confirmation boxes remain for the owner.
+> **Purpose:** Implement five-host workflow, model and commit attribution by extending the shared engine bookkeeping.
+> **Rules:** Preserve partial evidence and the source design's capability gates. Leave human confirmation boxes for the owner.
 
 ## Context & Goals
 
-The current engine records only ambient Claude session identity and omits execution models from outcomes. Extend the existing status log, lifecycle commands, commit helpers and outcome reporting to make attribution inspectable across all five hosts, resumes and subagents. The source is `docs/plans/202611/836-record-host-model-design.md`; this plan covers WS-1 through WS-6 as one deliverable. Dependencies are WS-2 after WS-1, WS-3 after WS-1/WS-2, WS-4 after WS-1/WS-2/WS-3, WS-5 after WS-2, and WS-6 after all preceding workstreams. No prerequisite external plan is required.
+The current engine already issues invocation identities containing host and configured/reported model fields, and provides locked confirmed ledger appends and operation replay. Session discovery still trusts ambient Claude/Antigravity identifiers and outcomes lack whole-run execution evidence. Extend the existing status log, lifecycle commands, commit helpers and outcome reporting to make attribution inspectable across all five hosts, resumes and subagents. The source is `docs/plans/202611/836-record-host-model-design.md`; this plan covers WS-1 through WS-6 as one deliverable. Dependencies are WS-2 after WS-1, WS-3 after WS-1/WS-2, WS-4 after WS-1/WS-2/WS-3, WS-5 after WS-2, and WS-6 after all preceding workstreams. The 9 November overlap direction requires extending the landed shared bookkeeping rather than creating another invocation, append or replay mechanism. No prerequisite external plan is required.
 
 **Related Issues:**
 
-- #526 — Telemetry: record per-workflow OpenCode cost in stats.jsonl (state not re-read) — https://github.com/cbartens/bkit/issues/526
-- #721 — Model registry (state not re-read) — https://github.com/cbartens/bkit/issues/721
-- #752 — Provider support (state not re-read) — https://github.com/cbartens/bkit/issues/752
+- #526 — Telemetry: record per-workflow OpenCode cost in stats.jsonl (open) — https://github.com/cbartens/bkit/issues/526
+- #721 — Model audit (open) — https://github.com/cbartens/bkit/issues/721
+- #752 — Area: Agent hosts and model providers (open) — https://github.com/cbartens/bkit/issues/752
+- #860 — Move deterministic bookkeeping and safe recovery into the engine (closed) — https://github.com/cbartens/bkit/issues/860
+- #1083 — Area: Project memory, records and ledgers (open) — https://github.com/cbartens/bkit/issues/1083
+- #1080 — How to organise work in the tracker (open) — https://github.com/cbartens/bkit/issues/1080
+- #1095 — Manage: Areas milestone (open) — https://github.com/cbartens/bkit/issues/1095
+- #754 — Area: Workflow analysis, stats and harvest (open) — https://github.com/cbartens/bkit/issues/754
+- #995 — Uniform subagent Context (open) — https://github.com/cbartens/bkit/issues/995. Tasks 3/7/8/10 extend existing invocation attribution on the shared surfaces; its wider Context standardization and unresolved `steps finish --invocation` choices remain with that issue's owner. Coordinate shared edits without a second issuer or workflow.
+- #1200 — Cross-host quota, token and cost reporting (open) — https://github.com/cbartens/bkit/issues/1200. #1201/#526 share its usage contract; #836 supplies attribution linkage without expanding `outcome.usage` or collecting quota/cost data.
+- #1203 — Statistics correctness and freshness (open) — https://github.com/cbartens/bkit/issues/1203. Preserve distinct facts and attempts here; broader recurrence and report freshness remain in that issue.
+- #845 — Stats review (open) — https://github.com/cbartens/bkit/issues/845; #43 — Behavioral evaluation (open) — https://github.com/cbartens/bkit/issues/43. Both can consume this plan's attribution and missingness evidence.
+- #862 — Large-module responsibility review (open) — https://github.com/cbartens/bkit/issues/862. Extend current owners here; broad module extraction remains separate.
+
 ## 👤 ⚠️ Acceptance Scenario
+
+> [!CAUTION]
+> The owner reads and confirms this testable contract. The implementation and verification follow it.
+
 ### Narrative
+
 After a workflow finishes, I can tell from the repository which hosts and models did the work, including subagents and resumed sessions, and where the available evidence has gaps. I can also see the host responsible for each workflow commit in its `bkit-host` trailer.
+
 ### Success Criteria
+
 1. Every start or resume on each supported host produces a session record with that host when the current caller is established, or explicit `unknown` when it cannot be distinguished.
 2. Committed records contain chat fingerprints and normalized model facts, with no raw chat ids, local host paths or transcript content.
 3. The run log, outcome and `bkit stats` show observed orchestrator and subagent models across recorded sessions, including switches; configured fallback models are labelled unverified and incomplete coverage is explicit.
 4. Every workflow-created commit carries exactly one lowercase `bkit-host` trailer naming the committing operation's host, or `unknown`.
 5. Missing, unreadable, unsupported, busy or oversized host records leave visible reporting gaps and never fail or indefinitely delay workflow completion.
+
 ### Process Sketch
+
 - **WHEN** Codex runs inside a Claude Code shell **→ THEN** current-caller evidence identifies Codex, or reports uncertainty without selecting the inherited Claude chat.
 - **WHEN** the host cannot be determined **→ THEN** the session and commit trailer explicitly say `unknown`.
 - **WHEN** models change during a run **→ THEN** the final report includes observed models and their coverage.
 - **WHEN** a subagent's actual model is unavailable **→ THEN** its dispatch-time configured model is shown as unverified, or configuration is explicitly unavailable.
 - **WHEN** another host resumes the run **→ THEN** earlier persisted evidence remains represented and subsequent commits name their committing host.
 - **WHEN** local host records cannot be read **→ THEN** the run completes within a bounded collection budget with the gap visible.
+
 ### Concrete Example
 
 **Setup:** A maintainer starts a workflow in Codex from a Claude Code shell, then resumes it on another host with the committed run log available.
@@ -51,6 +72,7 @@ After a workflow finishes, I can tell from the repository which hosts and models
 3. The maintainer resumes on another host and closes → committed evidence from the earlier machine remains in the outcome and stats; each new commit names its own operation's host.
 
 **Outcome:** The repository answers which hosts and models worked on this run and identifies any unsupported or uncollected interval.
+
 ### Edge Cases
 
 <!-- prettier-ignore -->
@@ -65,518 +87,854 @@ After a workflow finishes, I can tell from the repository which hosts and models
 | A native identifier or model string is malformed. | Validate before path/query construction; exclude control characters and models longer than 256 characters. |
 | A checkpoint append is failed, uncertain, truncated or followed by a crash. | Do not advance beyond a complete flushed and parsed acknowledgement; replay idempotently. |
 | SQLite acquisition would create or change a host sidecar. | Leave that live reader disabled with `acquisition-unsupported` until a coherent no-write route is proven. |
+
 ### Derived Test Matrix
 
-`Unit`, `Integration` and `@live` are the tiers in `docs/testing.md`. Fixture tests prove local protocol behavior; live capability checks prove actual host and remote boundaries. Each row names the task that lands its test or executable verification.
+Tier names follow `docs/testing.md`. Pure decisions/source-render audits use Unit. Real local command, process, filesystem, SQLite and Git boundaries use Integration. Actual native-host and remote service proof uses @live (golden); the repository has no automatic live CI lane. Synthetic metadata and offline transport fixtures never discharge live capability proof.
 
 <!-- prettier-ignore -->
 | Test description | Type | Target file | Task |
 | --- | --- | --- | --- |
-| A mixed legacy/new stream validates run-linked evidence and explicit unknown/null while legacy absence remains not recorded; private or malformed values are rejected. | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 1 |
-| Execution outcomes validate normalized facts, basis/scope and bounded coverage without changing `by.model`. | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 1 |
-| Evidence union deduplicates facts/attempts, resolves only recovered ranges, and excludes observation rows from timing. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 2 |
-| Engine and harvest exclude the same new observation events and preserve elapsed step totals in the same change. | Integration | `scripts/harvest/bkit-harvest.test.mjs` | 2 |
-| Caller resolution rejects inherited ids, mismatched receipts, equal-strength conflicts and unbound skill declarations. | Unit | `.bkit/core/engine/commands/workflow/host-evidence.test.ts` | 3 |
-| Real process/receipt boundaries enforce ancestry budget, selector ownership, symlink-safe private cache and concurrency isolation. | Integration | `.bkit/core/engine/commands/workflow/host-evidence.integration.test.ts` | 3 |
-| Five host adapters preserve exact ids, format capabilities, selection context and explicit child links with conservative call/scope classification. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
-| Child collection enforces combined budgets, kills/reaps hangs and cleans only owned private artifacts on success/error/timeout/recovery. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
-| Permitted SQLite acquisition is coherent and leaves source DB/sidecar hashes and inventories unchanged, including concurrent writers and minimum Node 24.0.0. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
-| Checkpoint acknowledgement covers crash-before-append, crash-before-cache, uncertain/truncated writes, competing collectors, first attachment, failed baseline, resume, replacement, carried parser context and overlapping ownership. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
-| Real journal/runtime/counter/test/challenge and other status writers serialize against evidence appends while preserving their existing error policies. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
-| Refused step commits roll back their attempt under attempted concurrent evidence/journal writes, preserve acknowledged facts and retry once; successful commits establish checkpoint durability in order. | Integration | `.bkit/core/engine/commands/workflow/steps.test.ts` | 6 |
-| Start/resume, completed steps, handover/failure and close persist bounded evidence with explicit unknown sessions and effective dispatch/return configuration. | Integration | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 7 |
-| Dispatch resolution snapshots the effective installed role and invocation overrides before spawn and reports unavailable configuration without guessing. | Unit | `.bkit/core/engine/render/models.test.ts` | 7 |
-| Rendered hosts and every normal/retry/no-plan/per-group/remediation spawn route transport current-runtime declarations and pre-spawn effective dispatch snapshots. | Integration | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
-| Git trailer normalization is idempotent, lowercase, singular, allowlisted and preserves bodies, other trailers, co-authors and CI semantics. | Integration | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 9 |
-| All local commit/replay/failure/handover/close/landing paths and CLI/MCP squash payloads preserve operation context and assert their final messages. | Integration | `.bkit/core/engine/commands/workflow/branches.test.ts` | 10 |
-| Close/restate preserve execution across CI enrichment and stats render legacy absence, explicit unknown, role/model unions, fallbacks and coverage from outcomes only. | Integration | `.bkit/core/engine/commands/stats.test.ts` | 11 |
-| Harvest consistency remains compatible with new privacy-safe outcome summaries. | Integration | `scripts/harvest/bkit-harvest.test.mjs` | 11 |
-| Every supported host normal entrypoint proves platform/session route, direct/nested/concurrent ownership and documented model capability using actual native records. | @live | `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md` | 12 |
-| Real CLI and MCP remote squash payloads yield exactly one lowercase operation-host trailer in the resulting commit. | @live | `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md` | 13 |
+| rejects malformed complete checkpoints while accepting valid unknown sessions. | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 1 |
+| rejects inconsistent invocation run linkage while accepting legacy records. | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 1 |
+| validates execution evidence without changing row author models. | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 1 |
+| rejects private and malformed execution metadata. | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 1 |
+| unions model facts across hosts roles switches and resumes. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 2 |
+| deduplicates facts batches and attempts under replay and union. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 2 |
+| resolves only acknowledged recovered coverage ranges. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 2 |
+| excludes execution observation events from step durations. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 2 |
+| excludes new execution observations from harvest step durations. | Unit | `scripts/harvest/bkit-harvest.test.mjs` | 2 |
+| rejects leaked host ids and unbound runtime declarations. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 3 |
+| applies evidence precedence conflicts and platform chat separation. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 3 |
+| rejects malformed native selectors and unavailable handoffs. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 3 |
+| preserves exact issued invocation authority with optional host provenance. | Unit | `.bkit/core/engine/commands/lib.test.ts` | 3 |
+| binds native caller evidence only to the exact issued invocation. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 3 |
+| decodes linked Claude model calls and child metadata. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| keeps Codex selections session scoped without proven call semantics. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| decodes exact OpenCode session and child model records. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| decodes Cursor positions without inventing run boundaries. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| decodes Antigravity metadata with supported linkage only. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| reports format capability and rejects unsafe normalized models. | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| shares all collection limits across linked sessions and children. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| kills reaps and cleans a hung collector within the deadline. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| creates private symlink safe artifacts and reclaims only dead owners. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| cleans owned snapshots on success error timeout and recovered crash. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| refuses unproven live SQLite acquisition before opening the store. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| proves permitted SQLite routes coherent without source footprint changes. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| reads linked compressed Codex rollouts within shared collection limits. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 5 |
+| replays after crash before append and rebuilds after append before cache. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| does not acknowledge uncertain truncated or malformed writes. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| serializes competing collectors and ordinary status writers. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| distinguishes first attachment failed baseline and same source resume. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| recovers source replacement with stable identities and carried model context. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| keeps overlapping workflow and dispatch events ambiguously scoped. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| preserves acknowledged progress when private caches disappear. | Integration | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | 6 |
+| rolls back a refused step commit while evidence and journal writers contend. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 6 |
+| commits completed step checkpoints before reporting portable evidence. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 6 |
+| resolves effective installed dispatch model and invocation override. | Unit | `.bkit/core/engine/render/models.test.ts` | 7 |
+| records every start and resume with known or explicit unknown identity. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| snapshots effective dispatch configuration and explicit return boundaries. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| checkpoints completed steps cooperative handover failure and close. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| continues lifecycle on bounded collection failure while preserving prior facts. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| gives invocation aware author guidance and preserves configured override appends. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 7 |
+| records one issued invocation before every normal no plan group retry and remediation spawn. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
+| carries runtime context and checkpoints across every lifecycle route. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
+| renders runtime declarations independently of visible skill host. | Unit | `.bkit/core/engine/render/hosts.test.ts` | 8 |
+| preserves effective dispatch overrides and unsupported native selector capability. | Unit | `.bkit/core/engine/render/hosts.test.ts` | 8 |
+| transports supported native metadata without changing hook decisions or consumer drivers. | Integration | `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` | 8 |
+| instructs invocation bound authors to preserve reported and configured model distinctions. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
+| normalizes duplicate case variants to one lowercase operation host trailer. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 9 |
+| keeps host trailer formatting byte idempotent with unrelated message content. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 9 |
+| asserts final local messages and emits explicit unknown for unresolved caller. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 9 |
+| attributes step scoped bookkeeping trigger failure handover roadmap and close commits. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 10 |
+| attributes throwaway landing replay and resolution to the current operation. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 10 |
+| preserves exact trailer bodies through PR CLI and MCP fallback payloads. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 10 |
+| refuses malformed final local and remote messages before publication. | Integration | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | 10 |
+| transports the exact normalized MCP merge body in every host workflow. | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 10 |
+| reports execution per run from outcomes without private host reads. | Unit | `.bkit/core/engine/commands/stats.test.ts` | 11 |
+| distinguishes legacy not recorded from explicit unknown coverage. | Unit | `.bkit/core/engine/commands/stats.test.ts` | 11 |
+| preserves exact model role and coverage attempt summaries. | Unit | `.bkit/core/engine/commands/stats.test.ts` | 11 |
+| persists execution through close restatement and CI enrichment. | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 11 |
+| keeps execution consistency aligned with outcomes. | Integration | `scripts/harvest/bkit-harvest.test.mjs` | 11 |
+| Every required supported host normal entrypoint proves native caller/session binding, direct/both-nesting/concurrent ownership and documented model/acquisition capability. | @live (golden) | `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md` | 12 |
+| Both real CLI and MCP transports preserve exact operation-host trailers in the resulting remote squash commit. | @live (golden) | `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md` | 13 |
+
 ### 👤 ✅ Human Confirmation
+
 - [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+
 ## 👤 ⚠️ Breaking Changes & Naming Review
-No breaking ledger migration, historical rewrite, mandatory launcher or runtime dependency is planned. New optional fields and events are additive; old absence means `not recorded`. New interface names to implement are `bkit workflows evidence` and `--host`, with dispatch/return mode flags finalized in existing command specs. The two new helper files are `host-evidence.ts` and `model-evidence.ts`; proposed row names are `agent-dispatch`, `agent-return`, `model-evidence`, and optional outcome `execution`. The exact Git trailer is lowercase `bkit-host`, with one value from `claude-code|codex|cursor|opencode|antigravity|unknown`.
+
+> [!CAUTION]
+> The owner reads and confirms the proposed names and additive contract changes.
+
+No historical ledger/commit rewrite, mandatory launcher, new runtime dependency or database migration. Existing `status invocation --host`, `--configured-model`, `--observed-model`, `--invocation`, invocation events and private receipts retain their ownership and scope. Extend them additively; declarations remain separate from causally observed facts.
+
+Proposed new public behavior is `bkit workflows evidence` and an invocation-linked return boundary; register their final fields/flags in the existing command specs before callers use them. New durable shapes are complete `model-evidence` records and optional outcome `execution`. The source design's proposed separate `agent-dispatch` identity is represented by the existing enriched `invocation` event under the newer overlap direction. No `host-evidence.ts` module, second invocation issuer or new replay ledger is introduced.
+
+The new collector is `model-evidence.ts`; its boundary suite is `model-evidence.integration.test.ts`. The Git key is exactly lowercase `bkit-host`, with `claude-code|codex|cursor|opencode|antigravity|unknown`. Existing caller signatures affected by context propagation retain explicit tests for old permitted callers and current refusal behavior. No public or third-party caller requires an old parallel identity API.
 ### 👤 ✅ Human Confirmation
 - [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+
 ## 👤 ⚠️ Open Questions & Assumptions
 
-- **Assumption:** `session`, optional outcome fields and append-only status records can be extended additively → changing existing identities or rewriting old rows would break legacy reads and harvest joins.
-- **Assumption:** The host requesting a remote squash is the committing operation's host → a literal server-process interpretation would change the trailer contract.
-- **Assumption:** Actual supported host entrypoints and an authorized disposable remote target can be exercised during build → unavailable access leaves Tasks 12/13 incomplete and prevents a five-host completion claim.
-- **Open Question:** Should implementation proceed with explicit unknown/partial results on entrypoints whose live evidence cannot be verified in the design spike?
-  - **Options:** A) Proceed with shared components and per-route capability gates, requiring live proof before claiming five-host completion — permits useful progress while keeping the requested outcome pending. · B) Block implementation until all five hosts and supported entrypoints are live-verified — stronger pre-build confidence but needs access to every host.
-  - **Recommended:** A), because it preserves progress and the five-host completion requirement.
-  - **Default if unanswered:** A).
-- **Open Question:** Should unproven Codex call semantics and unavailable Cursor/Antigravity/Claude/OpenCode live captures remain capability gates rather than be promoted from session-level model records?
-  - **Options:** A) Keep the gates and retain selected/session models separately until sanitized fixtures plus live evidence establish run/agent ownership — honest coverage with unfinished capabilities visible. · B) Pause the affected readers until a dedicated live verification round supplies that evidence — less implementation rework but delays them.
-  - **Recommended:** A), because the evidence categories already preserve the weaker facts without claiming actual usage.
-  - **Default if unanswered:** A).
-- **Open Question:** How should database-backed readers proceed while no no-host-write acquisition route is proven?
-  - **Options:** A) Develop shared decoding/reporting and investigate a host-provided coherent export or enforced no-write source route, keeping affected live reads disabled and five-host acceptance pending — preserves the original constraint but leaves a load-bearing gate. · B) Pause database-backed implementation until such a route is demonstrated — avoids speculative reader work but blocks those hosts earlier.
-  - **Recommended:** A), because the spike disproves a route rather than the whole metadata pipeline.
-  - **Default if unanswered:** A). Neither option authorizes host sidecar mutations, permission changes or an unsafe DB/WAL copy.
-- **Open Question:** Should the newly specified attachment/resume/acknowledgement protocol be implemented with its full crash, replacement, parser-context and overlap fixture matrix before enabling run-observed aggregation?
-  - **Options:** A) Require the matrix before enabling aggregation — gives the previously blocked spike claim a concrete implementation gate. · B) Run a separate disposable protocol spike before implementation — buys earlier feedback but duplicates a small portion of protocol work.
-  - **Recommended:** A), because the design now defines the policy the original spike could not exercise.
-  - **Default if unanswered:** A).
-- **Open Question:** Should remote CLI/MCP merge paths remain gated until exact payload and resulting squash-message verification succeeds?
-  - **Options:** A) Require both integration checks during implementation before claiming trailer parity — preserves the accepted lowercase requirement beyond the local formatter. · B) Arrange a separate disposable remote integration exercise first — earlier API confidence but needs an authorized remote target.
-  - **Recommended:** A), because the local fixture result does not establish remote delivery.
-  - **Default if unanswered:** A).
+> [!CAUTION]
+> The owner confirms these assumptions and resolves or accepts the open choices.
+
+- **Assumption:** The current engine-issued invocation remains the one identity for each step or agent call → a second issuance or a separately reconstructed dispatch would split attribution and replay ownership.
+- **Assumption:** Additive optional fields preserve old records and the author meaning of `by.model` → mandatory fields or historical rewrites would break existing consumers.
+- **Assumption:** The host requesting a remote squash is the committing operation's host, as the source design decides → attributing the server's process instead changes the accepted trailer meaning.
+- **Assumption:** Build verification can obtain explicitly authorized synthetic host sessions and a disposable remote target → without them the required proof tasks remain incomplete and five-host completion cannot be claimed. This planning run uses no private chats or remote account writes.
+
+- **Q1 — Capability proof:** Should shared implementation proceed while some real host entrypoints remain unverified?
+  - A) Proceed with shared components and per-route capability gates, requiring live proof before claiming five-host completion — useful progress keeps unfinished capabilities visible.
+  - B) Block implementation until all five hosts and supported entrypoints are live-verified — earlier confidence requires access to every host.
+  - Recommended: A), because it preserves progress and the five-host completion requirement.
+  - Default if unanswered: the plan assumes A.
+- **Q2 — Model evidence:** Should selected models remain weaker evidence until real calls and ownership are proven?
+  - A) Keep the gates and retain selected/session models separately until sanitized fixtures plus live evidence establish run/agent ownership — useful partial facts remain honest.
+  - B) Pause affected readers until a dedicated live verification round supplies that evidence — less rework delays the readers.
+  - Recommended: A), because the evidence categories preserve weaker facts without claiming actual usage.
+  - Default if unanswered: the plan assumes A.
+- **Q3 — Safe acquisition:** How should database-backed readers proceed while no coherent source route with zero host writes is proven?
+  - A) Develop shared decoding/reporting and investigate a host-provided coherent export or enforced no-write source route, keeping affected live reads disabled and five-host acceptance incomplete — preserves the original constraint with a visible capability gate.
+  - B) Pause database-backed implementation until such a route is demonstrated — avoids speculative reader work but blocks those hosts earlier.
+  - Recommended: A), because the spike disproves one route rather than the whole metadata pipeline.
+  - Default if unanswered: the plan assumes A. Neither option permits host sidecar mutations, permission changes or copying a changing database and its write-ahead log as a substitute for coherent acquisition.
+- **Q4 — Checkpoint proof:** Should the complete crash, replacement, parser-context and overlap matrix run before enabling run-observed aggregation?
+  - A) Require that matrix during implementation before enabling aggregation — exercises the now-defined protocol.
+  - B) Run a separate disposable protocol spike first — earlier feedback duplicates some implementation work.
+  - Recommended: A), because the design now defines the policy the original spike could not exercise.
+  - Default if unanswered: the plan assumes A.
+- **Q5 — Remote trailer proof:** Should both exact transport payloads and resulting remote commit messages remain required?
+  - A) Require both integration checks during implementation before claiming trailer parity — preserves the lowercase requirement through the real boundary.
+  - B) Arrange a separate disposable remote integration exercise first — earlier API confidence requires an authorized target.
+  - Recommended: A), because local formatter fixtures do not establish remote delivery.
+  - Default if unanswered: the plan assumes A.
+
+The source design answered the earlier fallback, collection, trailer and operation-host questions. The five questions above carry its still-open options and recommendations; the newer refresh instruction selects shared-engine reuse without changing those capability gates.
 ### 👤 ✅ Human Confirmation
 - [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+
 ## Alternative Approaches & Recommendations
 
-Use current-invocation evidence plus bounded ancestry corroboration, narrow host readers and acknowledged status checkpoints. Fixed environment precedence, latest-marker selection, visible skill paths and repository/time overlap cannot prove the caller. Hooks alone and ancestry alone both have unsupported entrypoints. Keep launcher environment behavior. Configured dispatch models are useful only as explicitly unverified fallback. Node's built-in SQLite preserves the zero-runtime-dependency package, but `readOnly`/backup alone is disproven as a safe live acquisition route; implement decoding first and enable each route only after its safety proof. Keep all five design question defaults at A until the owner answers.
+<!-- prettier-ignore -->
+| Approach | Recommendation and reason |
+| --- | --- |
+| Extend the engine-issued invocation | Selected by the refresh instruction. Host/native proof and configured-model snapshots enrich its existing event/receipt. The existing invocation remains workflow-call authority; a selected host/model is not automatically observed execution. |
+| Add separate host receipts or agent-dispatch identities | Rejected. Existing `Invocation`, `InvocationEvent`, `INVOCATION_FLAG` and private outbox reconstruction already own run/step/agent identity. Native binding is optional evidence attached to that context. |
+| Reuse locked confirmed append and operation receipts | Selected. `withTargetLock`, `appendHeld`, `writePrepared`, operation intents/receipts and action keys already implement the shared policies. Extend their callers and preserve generic action versus strict ledger-request semantics. |
+| Fixed environment precedence, newest marker or visible skill path | Rejected. Inherited variables, cross-host skills and concurrent chats can name another caller. Preserve current launcher environments and use corroborated evidence or explicit unknown. |
+| Existing harvest scanner as shipped reader | Rejected. Adapt only narrow format decoding; broad local scans and retrospective time/issue correlation cannot establish run ownership. |
+| Generic SQLite read-only open or raw live database/WAL copy | Rejected by the recorded spike. Coherence and zero host writes are independent requirements. Keep unproven live routes disabled and visible while developing decoding against synthetic metadata. |
+| Fixtures as five-host or remote completion proof | Rejected. Fixtures prove local contracts. Actual host entrypoints/native event semantics and resulting remote messages require the planned boundary evidence. |
+
+The historical review producer-order concern is resolved by Task 7 supplying effective model resolution before Task 8 wires transports. Tasks 2, 6, 10 and 14 preserve respectively timing parity, all-writer/rollback concurrency, committing leaf transport and the final post-proof documentation refresh.
 ## Out of Scope
-None newly excluded. The source issue/design already bounds out run-cost accounting, expanded token billing, mandatory launchers, broad retrospective scans and historical commit rewrites; they are not prerequisites for the five success criteria. Cost remains the separately referenced cost issue. All six workstreams and their capability proofs remain in this runbook.
+
+<!-- prettier-ignore -->
+| Excluded item | Why `Exempt` or `pulled in` | Where it belongs |
+| --- | --- | --- |
+| Not in scope: run cost. That is #526 — Telemetry: record per-workflow OpenCode cost in stats.jsonl (https://github.com/cbartens/bkit/issues/526). This issue should give #526 the OpenCode session id it needs. | `Exempt` — Cost accounting belongs to the separately tracked telemetry feature; this plan supplies only safe attribution linkage. | #526; `docs/deferrals.jsonl` key `836-run-cost`. |
+| Billing and token accounting expansion | `Exempt` — The attribution contract needs model identity and coverage rather than expanded billing or token totals. | A separately designed telemetry/billing feature; `docs/deferrals.jsonl` key `836-billing-expansion`. |
+| Mandatory host launcher | `Exempt` — The supported native entrypoints remain usable; mandatory startup wrappers change the user's workflow beyond attribution. | A separately approved host-launcher proposal; `docs/deferrals.jsonl` key `836-mandatory-launcher`. |
+| Broad retrospective scan | `Exempt` — Exact linked sources and run-owned evidence suffice; broad historical correlation cannot establish authoritative ownership. | Maintainer-local harvest maintenance; `docs/deferrals.jsonl` key `836-retrospective-scans`. |
+| Historical commit rewrite | `Exempt` — New operation trailers and additive evidence satisfy the goal without rewriting old history. | An explicitly authorized history-maintenance operation; `docs/deferrals.jsonl` key `836-historical-rewrites`. |
+
+These are the issue/design's existing exclusions, not dropped attribution work. All six workstreams, partial-evidence handling and capability proofs remain in the runbook. The first row preserves the issue's non-goal word for word. No in-scope audit finding is excluded.
+
+The broader #995 Context redesign and its unresolved owner choices stay with #995. The existing billing/token exclusion covers #1200 accounting. Unrelated timeout remediation and changes to host permission policy remain independent work; attribution retains current deadlines and refusals. These related-work boundaries remove no required attribution task and create no new deferral. This planning merge authorizes no implementation, new credentials, private-chat access, CI lane, remote publication or additional workflow.
 ## Suggested Scope Expansion
 
 <!-- prettier-ignore -->
 | Candidate | Source | Overlaps | Recommendation |
 | --- | --- | --- | --- |
-| OpenCode run cost | #526 — Telemetry: record per-workflow OpenCode cost in stats.jsonl (state not re-read), https://github.com/cbartens/bkit/issues/526 | Exact private OpenCode session association | Keep separate; this plan records attribution, not cost. |
-| Model registry | #721 — Model registry (state not re-read), https://github.com/cbartens/bkit/issues/721 | Effective configured-model snapshots | Reuse current lookup only; no registry redesign. |
-| Provider support | #752 — Provider support (state not re-read), https://github.com/cbartens/bkit/issues/752 | Host/gateway separation | Preserve exact gateway identifiers; no provider expansion. |
+| OpenCode run cost | Open #526 | Exact session linkage and telemetry | Keep in its own feature; expose only the privacy-safe attribution relationship here. |
+| Model audit | Open #721 | Configured model lookup and actual-versus-configured evidence | Reuse installed configuration; no model-audit redesign. |
+| Agent hosts and providers | Open #752 | Host/gateway distinctions and native capabilities | Share proven capability facts; provider expansion remains outside this plan. |
+| Uniform subagent Context | `plan-related-issues.md`: open #995 | Tasks 3/7/8/10 and shared invocation/dispatch clauses | Coordinate the already-required attribution edits. Leave wider Context standardization and unanswered engine choices with #995; do not create another issuer or workflow. |
+| Cross-host quota, token and cost reporting | `plan-related-issues.md`: open #1200, shared #1201/#526 usage contract | Native session linkage, close/status and outcome/stats projection | Share attribution interfaces. Keep usage collection and `outcome.usage` in their existing work; #836 is their attribution prerequisite. |
+| Statistics correctness and freshness | `plan-related-issues.md`: open #1203 | Folds, recurrence and generated stats | Preserve distinct fact/attempt counts here; reproduce broader recurrence, finder/closer and freshness defects in #1203. |
+| Stats review and behavioral evaluation | `plan-related-issues.md`: open #845/#43 | Host/model evidence and missingness | Reuse the resulting evidence in those reviews; no harvest campaign, benchmark or comparative trial here. |
+| Large-module responsibility review | `plan-related-issues.md`: open #862 | Steps, ledgers, lifecycle, run-facts and harvest | Keep broad extraction separate and preserve the cycle-free ledger/journal boundary. |
+| Manual ledger attribution and repeated context flags | `related-failures.md`: `audit-deterministic-bookkeeping-manual-ledger-attribution`, `audit-deterministic-bookkeeping-repeated-run-context-flags` | Invocation transport and #995 | Reconcile historical descriptions against landed engine behavior before proposing further work; no second context mechanism. |
+| Codex cloud session guard | `docs/deferrals.jsonl`: `719-codex-cloud-session-start-guard` (TRIAGED) | Cloud entrypoint metadata | Share sanitized host proof; keep tracker guard behavior separate. |
+| Local/cloud close verification | `docs/deferrals.jsonl`: `341-live-run-verification-mode-1-and-mode-3`, `384-mode-3-bookkeeping-e2e-deferred-to-341-live-run` (TRIAGED) | Actual lifecycle and remote close | Reuse evidence only when it proves the same boundary. Attribution alone does not verify every close behavior. |
+| Rule loading and acknowledgement | `docs/deferrals.jsonl`: `700-provider-auto-load-rules`, `700-first-action-deny-gate`, `700-rules-content-hash-acknowledgement` (OPEN) | Native host/session hooks | Preserve hook facts and keep rule-loading/deny policy separate. |
+| Raw test-runner hooks and OpenCode guardrails | `docs/deferrals.jsonl`: `724-host-hook-catches-raw-test-runners`, `opencode-has-no-script-hook-so-two-gates-are-inexpressible-there` (TRIAGED) | Tool-hook capability inventory | Share verified transport facts; no runner rewriting or permission expansion. |
+| Cursor hook ask-rate measurement | `docs/deferrals.jsonl`: `381-cursor-hook-ask-rate-signal` (OPEN) | Safe hook diagnostics | Keep measurement separate. |
+| Dispatch-count authority | `docs/deferrals.jsonl`: `363-dev-dispatch-cap-self-resettable-by-controlled-principal` (OPEN) | Invocation/status/publication paths | Preserve current authority; changes require a separate owner decision. |
+| Shared-bookkeeping follow-up findings | `docs/deferrals.jsonl`: `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-commands-workflow-ledgers-ts-1920`, `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-commands-workflow-ledgers-ts-1709`, `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-commands-workflow-ledgers-ts-1688`, `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-commands-workflow-ledgers-ts-1521`, `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-ledgers-status-ts-868`, `860-move-deterministic-bookkeeping-challenge-low-bkit-core-engine-commands-lib-ts-635` (legacy missing status reads as OPEN) | Pagination, replay privacy, target locks and worktree fingerprints | Review each against current dev in its own cycle. Current source already uses private operation intents/receipts and ignores `*.bkit-lock`; do not turn stale ledger wording into duplicate mechanisms or broaden privacy changes silently. |
+| Existing command timeouts under concurrent audit load | `docs/failures.jsonl`: `runs-test-ci-refuses-not-open-pr-timeout-under-full-suite`, `runs-context-issue-less-timeout-under-audits`, `runs-context-label-read-timeout-under-audits`, `runs-revalidate-pr-head-auth-timeout-under-audits`, `ci-scripts-resolve-push-base-standalone-test-timeout-under-full-gate` (TRIAGED) | Command/gate suites | Preserve assertions and hard collector deadlines; record recurrences in their own failure cycle. |
+| Status completeness promotion and interleaved run boundaries | `related-deferrals.md`: `384-promote-status-hole-detector-from-advisory-to-gate`, `58-status-jsonl-run-boundary-keys-on-last-run-overall` | Status folds and lifecycle | Keep gate promotion and global boundary policy in existing work; use the engine-resolved run for attribution. |
+| Counter meaning and historical timing rows | `related-deferrals.md`: `58-counter-row-countername-value-pairing-unverified`, `952-backfill-older-outcome-rows` | Outcome projection and legacy absence | Preserve current meanings and missingness; no backfill or counter renaming. |
+| Old private progress-cache cleanup | `related-deferrals.md`: `1008-leftover-outbox-invocation-cache-files` | Git-common private storage | Keep abandoned progress-cache cleanup separate from the active invocation receipt owner. |
+| Dev replay/push policy and recovery tooling | `related-deferrals.md`: `849-debug-on-dev-prefer-plain-push`, `849-local-dev-recovery-tool` | Newly authored replay commits in Task 10 | Attribute existing operations without changing push/recovery policy. |
+| Run replay and explanatory panels | `related-deferrals.md`: `504-run-replay-viewer`, `504-how-this-was-built-panel` | Run records | Keep as downstream consumers; no viewer or panel is needed for CLI attribution. |
+| Out-of-goal challenge counts | `related-deferrals.md`: `1177-oos-run-facts-out-of-goal-counts` | `run-facts.ts` aggregation | Keep challenge-count expansion in its follow-up. |
+| Antigravity retry-store handling | `related-deferrals.md`: `1118-fix-antigravity-readguard-challenge-low-bkit-core-hooks-antigravity-hook-js-77` | Task 8 hook module | Preserve refusal/retry semantics; leave the separate LOW finding with its existing owner decision. |
+| Rebase refusal-marker handling | `related-deferrals.md`: `1169-rebase-verb-marker-write-throws-after-refusal` | Task 10 branch command module | Keep marker-error remediation separate from commit attribution. |
+| Harvest cadence and token medians | `related-deferrals.md`: `952-harvest-schedule-and-token-medians` | Record retention and reporting | Keep scheduling/token reporting in its follow-up; linked checkpoints cover this plan's cross-machine requirement. |
+| Publication-lock and tracker timing failures | `related-failures.md`: `publication-lock-test-fails-under-load-30ms-ps-budget`, `tracker-test-comment-budget-flaky-under-machine-load`, `tracker-new-comment-budget-shell-observation-flake` | Real-process tests and lock owners | Preserve attribution deadlines and existing assertions; leave outstanding timing choices with their owners. Closed replay/dispatcher failures are historical evidence. |
 
-The review's related-issues search returned `None.`. The supplied failure context is clamped to seven of 21 matching rows; the other 14 were not reviewed. The related ledger candidates below remain advisory and do not add runbook scope.
-
-<!-- prettier-ignore -->
-| Candidate | Source | Overlaps | Recommendation |
-| --- | --- | --- | --- |
-| Codex Cloud session-start guard | `docs/deferrals.jsonl`, `719-codex-cloud-session-start-guard` | Native cloud entrypoint proof | Share sanitized capability evidence; keep tracker guards separate. |
-| Local/cloud workflow-close verification | `docs/deferrals.jsonl`, `341-live-run-verification-mode-1-and-mode-3` | Actual lifecycle and remote close exercises | Reuse only evidence of the same boundary; attribution does not prove every close behavior. |
-| Provider rule auto-loading | `docs/deferrals.jsonl`, `700-provider-auto-load-rules` | Host configuration/context delivery | Keep rule loading outside attribution. |
-| First-action rule-read gate | `docs/deferrals.jsonl`, `700-first-action-deny-gate` | Per-session/tool hooks | Reuse native hook facts without adding deny behavior. |
-| Rule-content acknowledgement | `docs/deferrals.jsonl`, `700-rules-content-hash-acknowledgement` | Session receipts | Keep rule-read acknowledgement distinct from current-caller proof. |
-| Raw-test-runner host hooks | `docs/deferrals.jsonl`, `724-host-hook-catches-raw-test-runners` | Native hook capability matrix | Keep command rewriting and machine-wide test locking separate. |
-| OpenCode guardrails and Codex read-tool wiring | `docs/deferrals.jsonl`, `opencode-has-no-script-hook-so-two-gates-are-inexpressible-there`, `codex-read-tier-gates-not-wired-file-read-tool-name-unverified` | Native tool contracts | Reuse verified capability facts; permission enforcement remains separate. |
-| Cursor hook diagnostics | `docs/deferrals.jsonl`, `381-cursor-hook-ask-rate-signal` | Safe hook diagnostics | Keep permission-ask measurement separate. |
-| Publish override and dispatch-count authority | `docs/deferrals.jsonl`, `715-retire-lite-workflows-challenge-low-bkit-core-engine-commands-workflow-status-ts-269`, `363-dev-dispatch-cap-self-resettable-by-controlled-principal` | Status and publication paths | Preserve current publication gates; authority changes need their own decision. |
-| CI command timeouts under concurrent load | `docs/failures.jsonl`, `runs-test-ci-refuses-not-open-pr-timeout-under-full-suite`, `runs-context-issue-less-timeout-under-audits`, `runs-context-label-read-timeout-under-audits`, `runs-revalidate-pr-head-auth-timeout-under-audits`, `ci-scripts-resolve-push-base-standalone-test-timeout-under-full-gate` | Command and gate suites | Record recurrences; preserve assertions and collector deadlines. |
+The current related-issues artifact includes #995/#1200/#1203/#845/#862/#43; the earlier no-additional-match result is historical only. Current `related-deferrals.md` kept 37 of 42 lines and `related-failures.md` kept 23 of 42; omitted bodies were not available and remain unread. Separately, the historical failure artifact kept seven of 21 matches, leaving 14 bodies unread. The canonical brief's earlier full-ledger queries do not make these supplied excerpts complete. Closed publish-override and Codex read-tool rows are context, not open candidates. Candidates are advice for the owner and add no tasks or deferral rows. The closed overlap issue's shared capabilities are selected by the newer direction and are not candidates. The author-model instruction conflict (`jsonl-doc-subagent-by-model-conflicts-with-invocation`) is already required by Tasks 7/8/14 under this review and therefore is not a scope-expansion candidate; the wider ledger-prompt sweep remains with its owner.
 ## Security & Privacy
-- [x] **User Input:** Validate host enums, receipt selectors, source ids, ranges, normalized model strings and complete child-result batches at the receiving command. Use argument-array subprocesses and bound SQL parameters.
-- [x] **PII:** Persist only fingerprints and allowlisted model metadata. Exclude raw ids, native paths, consumer task names, transcripts, arguments, prompts, SQL values and raw exceptions from committed rows, outcomes, diagnostics and trailers.
-- [x] **Host Store Safety:** Enable a source route only after coherent acquisition and no-host-write proof. Do not create host files/sidecars, change permissions or request checkpointing.
-- [x] **Private Artifacts:** Use owner-only, symlink-safe directories/files and ownership-scoped cleanup/reclamation. Never delete another live collector's data.
-- **Not applicable:** New API routes, application DB policies, role-gated mutations, redirects, webhooks and new secrets are absent.
+
+- [x] **User Input:** Validate host enums, native selectors, source ids/ranges, child results, model strings and evidence provenance at the receiving boundary. Use argv subprocesses and bound SQL parameters. Models reject control characters and values longer than 256 characters.
+- [x] **PII:** Persist only fingerprints and allowlisted metadata. Native ids, personal checkout names, absolute paths, prompts, transcript text, command arguments, SQL values and raw exceptions stay out of committed events, outcomes, reports, diagnostics and trailers.
+- [x] **Host Store Safety:** A read-only connection name does not establish zero writes. Enable each route only after coherence and unchanged-footprint proof; keep unsupported routes disabled. Honor every host refusal.
+- [x] **Private Artifacts:** Use existing private invocation/operation stores and owner-only symlink-safe scratch state. Cleanup is parent-owned and restricted to proven owned/dead-owner artifacts.
+- **Not applicable:** No new API route, application DB access policy, role-gated mutation, redirect, webhook, secret or notification. Preserve existing publication/authority rules; incomplete optional model evidence never authorizes an action otherwise refused.
 ## Pre-Flight / Dependencies
 ### Core
-- [x] **Package Management:** `package.json` declares Node `>=24` and `pnpm@10.34.7`; `pnpm-lock.yaml` is accessible. No runtime dependency is proposed.
-- [x] **Dependency Versions:** `pnpm bkit:deps:outdated` ran on 2026-11-03 and exited 1 with outdated results: oxlint-tsgolint `7.0.2004` → `7.0.2005`, @types/node `24.19.2` → `26.6.5`, vite `6.4.5` → `8.3.5`. These are not evidence of a build blocker and no upgrade is included. Versions checked: Node `24.16.0`, pnpm `10.34.7`, Git `2.56.0`. Minimum Node `24.0.0` support remains a required acquisition test.
-- [x] **Existing-Solution Search (reuse over duplicate):** See Reuse Inventory for scoped source/symbol searches and built-in APIs.
-- [x] **User Context:** Source design, input, engine and harvest files are readable. The five optioned design questions remain visible with their defaults; no unavailable live host is claimed verified.
-- [x] **Project Context:** Folded `docs/decisions.jsonl` and `docs/knowledge.jsonl` were searched; no existing decision key for this feature was found. Existing Antigravity hook-contract and shell-input validation lessons apply.
-- [x] **Testing & Quality:** Pure folds use Unit; real local Git, process, filesystem and SQLite fixture boundaries use Integration; actual host and remote API proofs use @live. The current repository has no live CI lane, so these required proofs are executable build tasks rather than fictional CI coverage.
-- [x] **Prerequisite Plans:** None. All six source workstreams are included here.
+
+- [x] **Package Management:** `package.json` and `pnpm-lock.yaml` are readable, and a read-only importer comparison found matching declared dependency specifiers; Node is declared `>=24`, pnpm is pinned to `10.34.9`, and no dependency change is proposed.
+- [x] **Dependency Versions:** `pnpm bkit:deps:outdated` ran on 9 December 2026 and exited 1 with its outdated table: @vitest/coverage-v8 and vitest `5.1.0 → 5.1.2`; lint-staged `17.6.0 → 17.6.3`; oxlint-tsgolint `7.0.2006 → 7.0.2009`; oxlint `1.92.0 → 1.96.0`; prettier `3.9.10 → 3.10.1`; @types/node `24.19.2 → 26.6.11`; cross-spawn `7.0.6 → 8.0.0`; vite `6.4.5 → 8.4.0`. Checked local versions: Node `24.16.0`, pnpm `10.34.9`, Git `2.56.0`, gh `2.102.0`. No build-blocking mismatch is established; no upgrades are included. Minimum Node `24.0.0` acquisition compatibility remains planned proof.
+- [x] **Existing-Solution Search (reuse over duplicate):** The Reuse Inventory records exact text and symbol searches and existing owners.
+- [x] **User Context:** Assigned input, canonical plan/design, historical reviews and required source files are accessible. Live host access and remote publication are unnecessary for planning. GitHub CLI reads failed with `error connecting to api.github.com`; configured GitHub MCP subsequently supplied current referenced issue metadata.
+- [x] **Project Context:** Existing host/model decisions, shared bookkeeping, hook/installed-driver lessons, timing parity, compressed Codex records, host-owned reviewers and full-history model inheritance were consulted. Current deferral/failure extracts retain 37/42 and 23/42 lines; their omitted bodies remain unread, separately from the historical seven-of-21 failure reading.
+- [x] **Project Documents:** Architecture, technology, security and testing were assessed through `.agents/docs.md`; schema, observability and deployment topics were also assessed.
+- [x] **Prerequisite Plans:** None. The shared bookkeeping from the closed overlap issue is already present on current dev; all six design workstreams remain in this plan.
+
 ### Conditional
-- [x] **Secrets & Env Vars:** No new credential or environment setting. Existing authentication is needed only for the explicitly authorized disposable remote proof; never copy secrets into evidence.
-- [x] **Schema State:** No application database or migration. Host-owned schemas are external read-only formats and remain acquisition-gated.
-- [x] **Architecture & UI:** `docs/architecture.md` places workflow helpers beside `run-facts.ts`; no UI is introduced.
-- [x] **Observability:** `docs/observability.md` owns `[bkit-telemetry]`; Task 14 records the design's safe reason-to-action contract.
-- [x] **Notifications:** None; no alert, toast or notification system is introduced.
+
+- [x] **Secrets & Env Vars:** Not applicable to implementation design; no new credential or environment setting. Actual remote proof requires a separately authorized disposable target, never new credentials inferred by this plan.
+- [x] **Schema State:** Repository JSONL and private invocation/operation schemas match `docs/data-schema.md`; host database formats are external versioned inputs, never writable application schema.
+- [x] **Architecture & UI:** Existing command/ledger/host boundaries and file placement apply. No UI is introduced.
+- [x] **Observability:** Existing telemetry diagnostics and local evidence/correlation apply. Collection failures preserve valid partial facts and sanitized reasons.
+- [x] **Deployments & Setup:** Existing publication, matching-head, source-to-dist and install/upgrade contracts remain in force. No CI workflow, deployment or developer setup edit is proposed.
+- [x] **Notifications:** Not applicable; no alerts, toasts or notification system.
+
 ### 🔒 Gate 1: Prerequisites Check
-- [ ] **Acceptance Scenario confirmed:** The owner has ticked its confirmation above.
-- [ ] **Breaking Changes confirmed:** The owner has ticked its confirmation above.
-- [ ] **Open Questions confirmed:** The owner has ticked its confirmation above.
-- [x] **Security & Privacy checked:** Applicable metadata-validation and privacy safeguards are specified below.
-- [x] **Reuse Inventory complete:** Each introduced capability has a search and decision.
-- [x] **Reuse reasons:** Each new helper/test/evidence artifact has a reason.
+
+- [ ] **Acceptance Scenario confirmed:** Its human confirmation above is checked by the owner.
+- [ ] **Breaking Changes confirmed:** Its human confirmation above is checked by the owner.
+- [ ] **Open Questions confirmed:** Its human confirmation above is checked by the owner.
+- [x] **Security & Privacy checked:** Applicable safeguards are specified in that section.
+- [x] **Reuse Inventory complete:** Every capability records its searches and owner.
+- [x] **Reuse reasons:** Each new file has an allowed reason.
 - [ ] **Gate 1 — Verified:** Every applicable item above is checked.
+
+## Documentation Consultation
+
+<!-- prettier-ignore -->
+| Topic | Recommended path | Applies | Source used (path and section) | Coverage | Gap and action |
+| --- | --- | --- | --- | --- | --- |
+| Architecture | `docs/architecture.md` | Yes — shared engine and host boundaries | Re-consulted same path § Package boundaries, Knowledge / Decisions JSONL Ledgers, File placement | Covered | Task 6 owns completed-step collection and transaction together; preserve the ledger/journal dependency direction and existing invocation owner. |
+| Technology | `docs/technology.md` | Yes — Node, TypeScript, Git and host transforms | Re-consulted same path § Stack, Build & Output, Conventions | Covered | Task 5 proves bounded compressed-source acquisition on minimum Node with built-ins; add no dependency or broad scanner. |
+| Security | `docs/security.md` | Yes — untrusted host metadata and private locators | Re-consulted same path § Trust boundaries, Input validation, Shell Injection, PII | Covered | Tasks 1/5 reject malformed linked evidence and bound compressed/expanded input; preserve fingerprints, argv, private state and host refusals. |
+| Testing | `docs/testing.md` | Yes — persistence, process and external boundaries | Re-consulted same path § Tiers this project has, Where tests live, Which tier does a behaviour need?, Test data, Test first | Covered | Replace preservation-only reds with validation failures; add real compressed-file and invocation-append regressions plus the receiving-instruction source check. Actual host/remote proof remains planned. |
+| Persistent schema | `docs/data-schema.md` | Yes — session/invocation/checkpoint/outcome fields | Re-consulted same path § Checkout records, Private outbox records; `.bkit/core/.bkit/jsonl.md` § Who Wrote It | Covered | Tasks 1/7/8 retain legacy records and reported-versus-configured row-author meaning; repair the invocation-aware authoring instructions without a new schema or identity. |
+| Observability | `docs/observability.md` | Yes — collection reasons and counts | Re-consulted same path § Correlation, Bookkeeping effects and receipts, Log Format, `[bkit-telemetry]` prefix | Covered | Task 7 aligns the author-model diagnostic with invocation truth; keep sanitized reasons, valid partial facts and separate gap/attempt counts. |
+| Deployments | `docs/deployments.md` | Yes — commit/remote transport and rollback | Same path § Branch protection, Dev rollback runbook | Covered | Preserve current checks, matching-head and publication permissions. No CI edit. |
+| Setup | `docs/setup.md` | No — no prerequisite or environment change | `docs/technology.md` § Stack and checked CLI versions | Not applicable | No new service, secret or install prerequisite. |
+| Design | `docs/design.md` | No — CLI metadata/reporting only | `docs/architecture.md` § System context | Not applicable | No layout, UI component or style change. |
+| Notifications | None indexed in `.agents/docs.md` | No — no notification | `docs/observability.md` § Alerts | Not applicable | Existing stderr diagnostics suffice. |
+
+Every task touching an assessed topic reads its recommended document. Documentation updates appear in their owning tasks.
 ## Data Schema Integration
-Extend repository JSONL contracts additively. There is no application database or migration. Host databases are external versioned sources, never bkit-owned writable schema.
+
+Extend existing repository JSONL contracts additively. No application database, historical rewrite or migration is introduced. Native host databases remain external, read-only versioned sources.
+
 ### Data Schema Usage
-**Input (Read):** Existing active-run/session records, dispatched agent configuration, exact linked native model metadata and already acknowledged source cursors. **Output (Write):** Existing `status.jsonl` and optional outcome `execution`; private gitignored locator/receipt/snapshot state contains raw locators only while needed.
+
+- **Input (Read):** Engine-issued invocation and active-run records, fingerprinted sessions, effective installed dispatch configuration, acknowledged evidence and exact linked native metadata.
+- **Output (Write):** The same `status.jsonl` invocation/session history plus evidence/return events and optional outcome `execution`. The existing private invocation receipt and operation-intent/receipt store remain their respective owners. Raw native locators stay private and never become committed invocation fields.
+
 ### Data Schema Changes
-Allow new sessions with the existing platform vocabulary plus `unknown` and nullable fingerprint, active-run linkage and identity reason. Add `agent-dispatch`, `agent-return`, and complete `model-evidence` batches with stable predecessor/batch/event/attempt identities, fingerprinted source generation/range, carried model-selection context, capabilities and coverage. Basis is `observed-call|session-record|configured`; scope is `run|session|dispatch`. Coverage is `complete|partial|unavailable` with the design's closed reason vocabulary. Optional outcome `execution` summarizes hosts, observed models by role, session records, unverified configuration and coverage/attempt totals without detailed fingerprints or task names. Old rows remain byte-unchanged; absence means `not recorded`.
+
+- Extend the existing `invocation` event/receipt with optional provenance and parent/child/return linkage needed for attribution. Its existing `host`, `configuredModel` and `observedModel` remain distinct. A declaration or selected model without actual-call proof stays unverified/session-scoped.
+- Existing `session` rows gain run/invocation linkage and identity reason, permit `platform: unknown` and nullable fingerprint, and are emitted at start/resume even when identity is unavailable.
+- One return event references the existing invocation id. It records an exposed return boundary without minting another dispatch identity. An absent return leaves that interval open.
+- A complete `model-evidence` event carries run/invocation linkage, stable source/batch/predecessor/event/attempt fingerprints, source generation/range, carried model-selection context, parser/capability version, validated facts, coverage and attempt summary. These fingerprints deduplicate source facts; they do not replace the engine invocation or operation id.
+- Preserve `basis: observed-call|session-record|configured` separately from `scope: run|session|dispatch`. Actual run usage requires both call and ownership proof; configuration remains unverified even when strings match.
+- Coverage is `complete|partial|unavailable`, limited to its source/range and supported capability, with `missing|unreadable|unsupported|ambiguous|busy|limited|not-flushed|no-model-record|unlinked-agent|configuration-unavailable|acquisition-unsupported|persistence-failed|source-replaced`. Failed reads cannot imply `no-model-record` or erase older valid facts.
+- Optional outcome `execution` contains distinct hosts, observed models by role, session records, unverified configuration, current uncovered ranges and separate attempt/error/budget/persistence totals. Keep detailed fingerprints, task names, native ids and source paths out. Old absence means `not recorded`; `by.model` continues to identify the row author.
+
 ## Reuse Inventory
 
-Search evidence below records reproducible commands run from the repository root. Serena `find_symbol(name_path_pattern="hostChat", relative_path=".bkit/core/engine/commands/workflow/run-facts.ts", include_body=true)` and the equivalent query for `appendLine` in `.bkit/core/engine/ledgers/status.ts` confirmed the existing main-checkout symbols; working-tree reads corroborated the relevant definitions. `rg -l --hidden -g '*.ts' 'hostChat|chatFingerprint|model.evidence|checkpoint|receipt' .bkit/core/engine/commands/workflow .bkit/core/engine/render .bkit/core/engine/ledgers` located existing candidates. The design spike's captured Node SQLite and Git trailer probes establish built-in prior art; their linked vendor contracts and negative acquisition result remain authoritative.
+The current worktree was checked with these searches. Exact paths omitted in short commands resolve to the row's File cell; brace lists name their explicit members. Serena definitions/references used its active main-checkout TypeScript server; `activate_project` returned `Tool 'activate_project' is not active`. Worktree text reads corroborated the relevant definitions. No missing symbol result alone establishes absence.
 
 <!-- prettier-ignore -->
 | Capability | File | Search performed | Existing candidates | Decision | Justification |
 | --- | --- | --- | --- | --- | --- |
-| Status and outcome contracts | `.bkit/core/engine/ledgers/status.ts`, `.bkit/core/engine/ledgers/telemetry.ts` | Symbol overview and `rg 'OutcomePayload\|StatusEvent'`; read codecs | Existing row types/codecs | EXTEND | Add evidence without a parallel ledger. Tasks 1/6. |
-| Evidence fold, readers and projection | `.bkit/core/engine/commands/workflow/run-facts.ts` | Symbol overview; `rg 'hostChat\|runChats\|agentContextBlock\|MARK_ROWS'`; harvest format lookup | Existing Claude context and session reader | EXTEND | Extend adapters and one fold; keep old context semantics. Tasks 2/4/11. |
-| Current-caller resolver | `.bkit/core/engine/commands/workflow/host-evidence.ts` | Exact evidence-name command and Serena query in the introduction above; opened `hostChat` and native-hook/host-transform candidates | `run-facts.ts` has the Claude ambient-id shortcut, not a five-host scoped resolver | NEW | Reason (a): no scoped five-host caller/session resolver exists. Task 3 replaces the shortcut through its existing caller. |
-| Resolver behavior tests | `.bkit/core/engine/commands/workflow/host-evidence.test.ts`, `.bkit/core/engine/commands/workflow/host-evidence.integration.test.ts` | `rg --files --hidden .bkit/core/engine/commands/workflow -g '*evidence*' -g '*run-facts*' -g '*steps*'`; opened `run-facts.test.ts` fixture setup and `steps.test.ts` real-Git setup | Existing run-facts and step suites supply fixture style; no resolver suite exists | NEW | Reason (a): new resolver needs isolated pure and real-process/filesystem coverage. Task 3. |
-| Bounded collection and acknowledgement | `.bkit/core/engine/commands/workflow/model-evidence.ts` | Evidence-name command above; `rg -l --hidden -g '*.ts' -e appendFileSync -e 'appendFile\(' .bkit/core/engine/ledgers .bkit/core/engine/commands/workflow`; opened status formatter, direct status destinations and harvest `openDb` at lines 2490-2530 | Status has only a formatter; harvest has a broad local scanner and disproven live acquisition policy | NEW | Reason (a): no shipped run-scoped coordinator owns bounded collection and acknowledged progress. Tasks 5/6 extend the shared persistence boundary rather than adding a separate log. |
-| Collection/checkpoint boundary tests | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | `rg --files --hidden .bkit/core/engine/commands/workflow -g '*evidence*' -g '*run-facts*' -g '*steps*'`; opened step rollback lines 540-594 and the real-process/Git fixtures | Existing real-process/Git fixtures are reusable patterns; no collector acknowledgement suite exists | NEW | Reason (a): real child/process/SQLite/crash boundaries need a dedicated suite beside the new coordinator. Tasks 5/6. |
-| Serialized status persistence | `.bkit/core/engine/ledgers/status.ts`, `.bkit/core/engine/ledgers/journal.ts`, `.bkit/core/engine/commands/workflow/status.ts`, `.bkit/core/engine/commands/workflow/runtime.ts`, `.bkit/core/engine/commands/workflow/counters.ts`, `.bkit/core/engine/commands/workflow/tests.ts`, `.bkit/core/engine/commands/workflow/challenge.ts`, `.bkit/core/engine/commands/workflow/prs.ts`, `.bkit/core/engine/commands/workflow/runs.ts`, `.bkit/core/engine/commands/workflow/workflows.ts`, `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/engine/commands/workflow/worktrees.ts`, `.bkit/core/engine/commands/workflow/branches.ts`, `.bkit/core/engine/commands/workflow/ledgers.ts` | Direct-append command above; `rg -n -m 12 'appendFileSync\|appendFile\('` on its production hits, then opened each status destination and `steps.ts` append/commit/rollback | Existing per-command status appends, row union/replay and step transaction | EXTEND | One compatible serialized status-write boundary covers active status destinations; unrelated friction, clamp, snapshot and markdown outputs retain their writers. Task 6. |
-| Lifecycle and CLI | `.bkit/core/engine/commands/workflow/workflows.ts`, `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/engine/commands/workflow/status.ts` | Read `recordChat`, command specs/imports, step/status boundaries | Existing lifecycle commands | EXTEND | Register proposed evidence/dispatch mode and use existing writers. Task 7. |
-| Host declaration and dispatch transport | `.bkit/core/engine/render/hosts.ts`, `.bkit/core/engine/render/models.ts`, `.bkit/core/hooks/antigravity-hook.js`, `.bkit/core/.claude/hooks/bkit-preflight.sh`, `.bkit/core/.cursor/hooks/bkit-preflight.sh` | Test-file command above; `rg -n -m 8 'export function\|resolve\|override' .bkit/core/engine/render/models.ts`; opened lookup/override and host transforms | Existing host-specific boundaries and effective pin resolution | EXTEND | Task 7 supplies dispatch resolution; Task 8 consumes it for supported causal transport instead of fabricating a universal hook. |
-| Workflow spawn and fallback instructions | `.bkit/core/workflows/bkit-design.md`, `.bkit/core/workflows/bkit-plan.md`, `.bkit/core/workflows/bkit-build.md`, `.bkit/core/workflows/bkit-debug.md`, `.bkit/core/workflows/bkit-ship.md`, `.bkit/core/workflows/bkit-auto.md`, `.bkit/core/prompts/bkit-ship-conflict-resolve.md` | `rg -l 'branches sync\|commit\|no.commit' .bkit/core/prompts/bkit-ship-conflict-resolve.md .bkit/core/prompts/bkit-build-plan-tasks.md`; opened conflict-resolve lines 58-110 and build-plan-tasks no-commit contract | Six workflow spawn/commit sources; conflict-resolve invokes committing `branches sync --merge`; build-plan-tasks does not commit | EXTEND | Tasks 8/10 cover every existing invocation and direct/leaf commit path. Task 10 owns the specific conflict-resolve prompt edit; no build-plan-tasks prompt change is promised. |
-| Workflow transport audit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/render/hosts.test.ts` | Read existing shape/render tests | Existing source/render boundary suites | EXTEND | Exercise operation context, dispatch and exact fallback body propagation. Task 8. |
-| Git message normalization | `.bkit/core/engine/commands/workflow/ledgers.ts` | `rg -l 'commitOwnSet\|ownPathCommit\|commitBookkeeping\|retriggerCommit'`; opened helper/test sources | Existing scoped commit helpers; Git `interpret-trailers` prior art in design spike | EXTEND | Add one formatter/assertion with existing helpers, not a new commit system. Task 9. |
-| All commit and remote message paths | `.bkit/core/engine/commands/workflow/branches.ts`, `.bkit/core/engine/commands/workflow/prs.ts`, `.bkit/core/engine/commands/workflow/runs.ts`, `.bkit/core/engine/commands/workflow/roadmap.ts` | Enumerated commit call sites and opened command boundaries | Existing landing/replay/PR/trigger paths | EXTEND | Carry operation context and exact bodies through existing transports. Task 10. |
-| Reporting and harvest compatibility | `.bkit/core/engine/commands/analysis.ts`, `.bkit/core/engine/commands/stats.ts`, `scripts/harvest/bkit-harvest.mjs` | `rg -l 'MARK_ROWS' .bkit/core/engine/commands/workflow/run-facts.ts scripts/harvest/bkit-harvest.mjs scripts/harvest/bkit-harvest.test.mjs`; opened outcome-only report and harvest timing/parity references | Existing figures/table and consistency readers | EXTEND | Task 2 changes both timing classifiers together; Task 11 adds outcome-only reporting/consistency. |
-| Host capability proof artifact | `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md` | `rg --files docs/plans/202611/logs/836-record-host-model`; opened `design-spike.md` claims P1-P4 and probe paths | Design spike supplies partial/blocked evidence, not implementation proof | NEW | Reason (a): implementation-specific native evidence and unresolved routes need one sanitized build record. Task 12. |
-| Remote message proof artifact | `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md` | Same feature-log enumeration; `rg -n -m 8 -e BLOCKED -e P5 -e remote docs/plans/202611/logs/836-record-host-model/design-spike.md`; opened P5 and its Git probe | Local formatter fixtures explicitly created no remote merge | NEW | Reason (a): CLI and MCP result verification has not been performed. Task 13. |
+| One call identity, dispatch snapshot and caller proof | `.bkit/core/engine/commands/lib.ts`, `.bkit/core/engine/commands/workflow/status.ts`, `.bkit/core/engine/ledgers/status.ts` | `rg -l --hidden -g '*.ts' 'invocation\|operationId\|requestHash' .bkit/core/engine/commands .bkit/core/engine/ledgers`; read `Invocation`, `resolveInvocation`, issuance and `InvocationEvent` | Exact issued `--invocation` binds run/step/agent/worktree and already carries host/configured/reported model | EXTEND | Tasks 1/3/7/8 enrich the existing event and receipt. No second issuer, receipt bus or agent-dispatch identity. |
+| Five-host caller/session evidence | `.bkit/core/engine/commands/workflow/run-facts.ts` | Serena `find_symbol(hostChat, run-facts.ts, include_body=true)` and `find_referencing_symbols(hostChat)`; `rg -n -m 6 'hostChat\|chatFingerprint\|invocation' run-facts.ts workflows.ts` within the workflow directory; read lines 343-377 and `recordChat` | Existing `hostChat` and `chatFingerprint`; sole production caller `recordChat` | EXTEND | Task 3 replaces the ambient shortcut behind its existing seam and supplements validated invocation context with causal native evidence. |
+| Caller decision and boundary tests | `.bkit/core/engine/commands/workflow/run-facts.test.ts`, `.bkit/core/engine/commands/lib.test.ts`, `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | `rg --files --hidden .bkit/core/engine/commands/workflow -g '*integration*' -g '*evidence*' -g '*run-facts*'`; read existing invocation and lifecycle fixtures | Existing invocation refusal, run-facts and real command/consumer fixtures | EXTEND | Task 3 keeps decision tests with their owners and adds real process/receipt checks to the existing integration suite. |
+| Additive evidence/outcome codecs | `.bkit/core/engine/ledgers/status.ts`, `.bkit/core/engine/ledgers/telemetry.ts` | `rg -n -m 5 'OutcomePayload\|modelSource\|configuredModel' telemetry.ts`; read `StatusEvent`, `InvocationEvent` and telemetry validation | Existing schema, author provenance and status parsing | EXTEND | Task 1 adds optional evidence without weakening authoritative invocation validation or author meaning. |
+| Invocation-aware row-author instructions and diagnostics | `.bkit/core/.bkit/jsonl.md`, `.bkit/core/engine/ledgers/telemetry.ts`, `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | `rg -l --hidden -g '*.ts' 'withInvocationBy\|frontmatter\|parseStatusLines'` over the named ledger sources; read `withInvocationBy`, `writerProblem`, catalog § Who Wrote It and existing lifecycle/source-contract suites | Existing engine fills reported author metadata and refuses conflicting assertions; the catalog's blanket frontmatter instruction and diagnostic disagree | EXTEND | Tasks 7/8 repair the existing diagnostic/catalog and extend existing append/source checks; Task 14 preserves the final contract. No duplicate model or identity mechanism. |
+| Fold, native decoders and current timing parity | `.bkit/core/engine/commands/workflow/run-facts.ts`, `scripts/harvest/bkit-harvest.mjs`, `scripts/harvest/bkit-harvest.test.mjs` | `rg -l 'MARK_ROWS' .bkit/core/engine/commands/workflow/run-facts.ts scripts/harvest/bkit-harvest.mjs scripts/harvest/bkit-harvest.test.mjs`; read existing classifier, host readers and spike P2/P3 | Existing session/context reader, five-host maintainer format readers and parity assertion | EXTEND | Tasks 2/4/11 adapt decoding and projection; both timing classifiers change together. No shipped dependency on the broad scanner. |
+| Locked confirmed status persistence | `.bkit/core/engine/ledgers/status.ts`, `.bkit/core/engine/ledgers/journal.ts`, the inventoried workflow status destinations | Serena `find_symbol(withTargetLock)`, `find_referencing_symbols(appendLocked)`; `rg -l --hidden -g '*.ts' -e appendFileSync -e 'appendFile\\(' .bkit/core/engine/commands/workflow .bkit/core/engine/ledgers`; capped reads of each production destination | Existing `withTargetLock`, `appendLocked`, `appendHeld`, `writePrepared`; friction and decisions already use them, ordinary status writes still bypass them | EXTEND | Task 6 routes bypasses and covers the step transaction using the same target lock. Do not rebuild confirmed append or change unrelated outputs. |
+| Operation request identity and replay | `.bkit/core/engine/commands/workflow/ledgers.ts`, `.bkit/core/engine/ledgers/status.ts` | Read `appendOperationId`, ledger intent/effect/receipt functions, `actionKey`, `actionHash` and append replay branch; `rg -n -m 25 'operation\|prepared\|confirmed\|with.*Lock\|rollback' ledgers.ts steps.ts` | Engine-issued/request-derived operation ids, strict immutable request hash, private intents/receipts and existing generic engine actions | EXTEND | Tasks 6/9/10 reuse these policies and pass the issued invocation. Evidence identities do not create another operation store. |
+| Bounded linked-source coordinator | `.bkit/core/engine/commands/workflow/model-evidence.ts` | `rg --files --hidden .bkit/core/engine/commands/workflow -g '*evidence*' -g '*run-facts*'`; `rg -l --hidden -g '*.ts' -e model.evidence -e checkpoint -e receipt .bkit/core/engine/commands/workflow .bkit/core/engine/ledgers`; opened run-facts, invocation, append and harvest candidates; `docs/capabilities.md` § Register | Existing modules cover identity, decoding and persistence; no linked-source, bounded child collector exists | NEW | Reason (a): no shipped coordinator candidate owns process-wide collection budgets and cleanup. Tasks 5/6 use existing identity and append owners. |
+| Collector boundary tests | `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` | Same file enumeration; read existing workflows/shared-checkout integration fixtures and the spike's synthetic SQLite procedure | Reusable real process/Git fixture patterns; no test suite exercises this absent coordinator | NEW | Reason (a): the new coordinator has no existing contract suite; Task 5 creates it and Task 6 extends it. |
+| Lifecycle and dispatch model resolution | `.bkit/core/engine/commands/workflow/workflows.ts`, `.bkit/core/engine/commands/workflow/steps.ts`, `.bkit/core/engine/render/models.ts` | Read `recordChat`, step append/rollback, model lookup and override parsing; `rg -n -m 8 'export function\|resolve\|override' .bkit/core/engine/render/models.ts` | Existing lifecycle, installed lookup/override and invocation issuance | EXTEND | Task 6 wires completed steps with its transaction; Task 7 supplies remaining lifecycle boundaries and effective configuration before Task 8 consumes it. |
+| Five-host transport | `.bkit/core/engine/render/hosts.ts`, `.bkit/core/hooks/antigravity-hook.js`, `.bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs`, `.bkit/core/.claude/hooks/bkit-preflight.sh`, `.bkit/core/.cursor/hooks/bkit-preflight.sh`, six `.bkit/core/workflows/bkit-{design,plan,build,debug,ship,auto}.md` sources | `rg -n -m 4 'host\|model\|invocation\|spawn_agent\|merge_pull_request'` on those workflows/render audits; capped hook reads for native payload, one-JSON output and deny/retry | Existing issuer/flag flow, host transforms and native events | EXTEND | Task 8 fills supported transport gaps while preserving single hook output, existing driver ownership and host refusals. |
+| Git trailer and committing paths | `.bkit/core/engine/commands/workflow/ledgers.ts`, `branches.ts`, `prs.ts`, `runs.ts`, `roadmap.ts` in that directory | `rg -n -m 8 'commitOwnSet\|ownPathCommit\|commitBookkeeping\|retriggerCommit'` on those files; read existing constructors, remote bodies and spike P5 | Shared scoped commits, existing action keys and Git trailer built-ins | EXTEND | Tasks 9/10 add one formatter/assertion and operation-host transport. |
+| Shared dispatch and fallback clauses | `.bkit/instructions.md` | `rg -n -m 6 '###.*[Gg]h\|empty body\|gh→MCP' .bkit/instructions.md`; read § workflow-gh-fallback | Existing repository-only canonical clause | EXTEND | Tasks 8/10 change this owner and sync the carriers rather than hand-editing repeated text. |
+| Committing leaf and source transport audit | `.bkit/core/prompts/bkit-ship-conflict-resolve.md`, `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`, `.bkit/core/engine/render/hosts.test.ts` | `rg -n -m 3 -e 'No commits' -e 'no.commit' -e 'git commit' .bkit/core/prompts/bkit-build-plan-tasks.md`; read conflict resolver lines 50-110 and existing shape/render tests | Conflict resolver calls committing `branches sync --merge`; build-task leaf forbids commits | EXTEND | Task 10 updates the actual committing leaf; no unowned promise to modify all prompts. Task 8 extends the audits. |
+| Native hook and existing-install behavior | `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` | `rg --files --hidden .bkit/core/engine -g '*hooks*' -g '*advisory*' -g '*host*integration*' -g '*preflight*integration*'`; read the current hook integration fixture setup and preflight regression cases | Existing native-envelope subprocess and generated-template suites | EXTEND | Task 8 adds real metadata/output and existing-driver checks to the established Integration suite. |
+| Real Git attribution, rollback and publication payload tests | `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` | `rg --files --hidden .bkit/core/engine/commands/workflow -g '*ledgers*test*' -g '*branches*test*' -g '*integration*'`; read shared-checkout and branches-lock real-origin setups | Existing chain-of-command fixtures with real local Git/bare origin | EXTEND | Tasks 6/9/10 use the existing Integration suite rather than add new boundary cases to unit filenames. |
+| Outcome-only reporting | `.bkit/core/engine/commands/analysis.ts`, `.bkit/core/engine/commands/stats.ts`, `scripts/harvest/bkit-harvest.mjs` | Capped definition/reader searches; opened outcome rendering, close/restate and harvest projection | Existing reports and consistency readers | EXTEND | Task 11 consumes the acknowledged fold only; stats opens no native host store. |
+| Actual host proof record | `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md` | `rg --files docs/plans/202611/logs/836-record-host-model`; read design spike claims P1-P4 | Existing spike records blocked/partial evidence, no implemented route proof | NEW | Reason (a): Task 12 needs one implementation-specific sanitized proof record for every required entrypoint. |
+| Actual remote proof record | `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md` | Same log enumeration; read design spike P5 and its local-only result | Local formatter concept is proven only on four fixtures | NEW | Reason (a): Task 13 needs resulting-commit evidence for both real remote transports. |
+
+Framework built-ins are Node filesystem/crypto/child-process primitives and Git trailer handling; Node SQLite is conditional on the exact proven acquisition route and minimum-runtime support. The supplied design/reviews' public vendor references and recorded spike evidence establish the prior-art boundary; no new external package survey is claimed. No dependency can infer native ownership merely from selected model names.
 ## Architecture & Component Changes
-**Ledger rows:** `836-host-model-design-01`, `836-host-model-design-02`, `836-host-model-design-03`, `836-host-model-design-04`, `836-host-model-design-05`, `836-host-model-design-06`, `836-host-model-design-07`, `836-host-model-design-08`, `836-host-model-design-09`, `836-host-model-design-10`, `836-host-model-design-11`, `836-host-model-design-12`, `836-host-model-design-13`, `836-host-model-design-14`, `836-host-model-design-15`, `836-host-model-design-16`, `836-host-model-design-17`, `836-host-model-design-18`, `836-host-model-status-transaction`.
+
+Existing files are extended unless marked `[NEW]`. No whole existing artifact is superseded.
+
+**Ledger rows:** `836-host-model-design-01`, `836-host-model-design-02`, `836-host-model-design-03`, `836-host-model-design-04`, `836-host-model-design-05`, `836-host-model-design-06`, `836-host-model-design-07`, `836-host-model-design-08`, `836-host-model-design-09`, `836-host-model-design-10`, `836-host-model-design-11`, `836-host-model-design-12`, `836-host-model-design-13`, `836-host-model-design-14`, `836-host-model-design-15`, `836-host-model-design-16`, `836-host-model-design-17`, `836-host-model-design-18`, `836-host-model-status-transaction`, `836-host-model-shared-bookkeeping`, `836-run-cost`, `836-billing-expansion`, `836-mandatory-launcher`, `836-retrospective-scans`, `836-historical-rewrites`.
+
 ### Database Migrations
-None. No migration is proposed or authorized.
-### Runtime and Telemetry
 
-#### [MODIFY] `.bkit/core/engine/ledgers/status.ts` and `.bkit/core/engine/ledgers/telemetry.ts`
+None. Additive JSONL fields require no migration. Any later required installed-driver migration needs an owner decision based on exact code-read shape and rewrite count; this plan authorizes none.
 
-Existing files. Add the Data Schema Integration contract and validate the entire bounded batch at the receiving command, with active-run linkage, conservative privacy allowlists and old-row compatibility. Keep `by.model` as the author field.
+### Caller and dispatch context
 
-#### [MODIFY] `.bkit/core/engine/commands/workflow/run-facts.ts`
+#### [MODIFY] `.bkit/core/engine/commands/lib.ts`, `.bkit/core/engine/commands/workflow/status.ts`, `.bkit/core/engine/commands/workflow/run-facts.ts` and `.bkit/core/engine/ledgers/status.ts`
 
-Existing file. Replace ambient-only attribution through the new shared resolver, retain `chatFingerprint`, and extend native format decoding and evidence folding. Each host adapter reports format/capabilities and exact source event/child links. Codex turn selection stays `session-record` unless actual-call semantics are proven; incomplete ownership stays session-scoped. Deduplicate normalized facts and attempts separately; only recovered source/ranges clear gaps. Exclude all observation events from step timing.
+Keep `Invocation`, `InvocationEvent`, `status invocation`, `INVOCATION_FLAG` and `ctx.invocation` as the one call identity. Extend issuance/reconstruction/validation together for optional attribution provenance, effective configuration and parent/return relationships. Preserve runless audit/utility authority and stale, cross-worktree, scope and conflict refusals.
 
-#### [NEW] `.bkit/core/engine/commands/workflow/host-evidence.ts`
+Native proof supplements that existing private receipt with an exact exposed native session/tool selector, command/workspace relation and live process marker when supported. It creates no alternate invocation file or issuer. Only fingerprints and safe provenance enter committed events. Receipt reconstruction cannot recreate missing raw native proof: keep that linkage unavailable until independently revalidated. An engine-issued context proves bkit's declared call scope; it does not alone prove which native host/chat executed it.
 
-Reuse reason (a) is recorded above. Resolve bound native receipt, corroborated declaration, unique bounded nearest ancestry, then `unknown`, in that order. Equal-strength conflicts become unknown. A platform without proven native chat ownership keeps a null fingerprint. Process probing reads no arguments, follows at most 16 verified ancestors and spends at most 250 ms. Private atomic receipts under the Git common directory require the exact invocation selector, native call/session relation, command digest, workspace and live-process marker; consume only that invocation and reject inherited nonces. Unsupported selector transport remains unavailable. No newest-marker or environment-precedence shortcut.
+Extend `hostChat` behind its existing caller to resolve bound native evidence, corroborated current-runtime declaration, unique bounded ancestry, then `unknown`. Equal-strength conflict yields unknown. Keep independently known platform when chat ownership is unavailable. Use only native ids for that established platform and causally proven command; reject inherited ids/nonces, rendered-source paths, newest markers and time/repository overlap. Read executable names/parent ids only, at most 16 ancestors and 250 ms, verify continuity and retain no arguments. No launcher environment cleanup.
+
+#### [MODIFY] `.bkit/core/engine/render/models.ts`, lifecycle, renders, hooks and workflow sources in Reuse Inventory
+
+Resolve installed role/gateway, configured override and known per-call override before issuance/spawn. Extend the existing invocation snapshot rather than write a second `agent-dispatch` record. A return references that invocation; a spawn without a proven child or return remains explicit incomplete configuration evidence. Cover normal, resume, no-plan, groups, retries, review re-asks, parallel dispatch and remediation routes without creating an invocation for a nonexistent spawn.
+
+For Codex, retain the existing `fork_turns: "none"` render behavior for model overrides. A full-history fork can inherit the parent model despite a role pin: distinguish the configured pin, effective inheritance and host-reported model; none alone proves an observed call. Native host-owned reviewers marked `other: guardian` are not bkit-dispatched children without an issued invocation and causal child linkage.
+
+The invocation-bound ledger append already supplies row-author attribution and refuses conflicting assertions. Task 7 preserves that behavior and corrects its diagnostic; Task 8 corrects the catalog instruction that currently tells every subagent to copy frontmatter `model:`. With an invocation, let the engine fill reported `by.model`, keep the pin in `by.configuredModel`, and leave unavailable reported models absent; the existing unbound fallback stays explicit. Do not promote author attribution to run-observed usage or adopt #995's broader unresolved Context choices.
+
+Hook metadata uses only supported causal transport. Preserve one native JSON output, control-character safety, Antigravity deny-once/identical-retry semantics and consumer-owned driver regions. Exercise fresh and existing installs. If correct delivery needs a migration or unsupported host action, stop that route for the owner rather than silently overwrite a driver or count unknown-only support as completion.
+
+### Evidence collection and persistence
+
+#### [MODIFY] `.bkit/core/engine/commands/workflow/run-facts.ts` and `.bkit/core/engine/ledgers/telemetry.ts`
+
+Add the schema, five narrow decoders and one acknowledged evidence fold. Keep exact gateway-qualified models and explicit child relations. Codex turn selection remains `session-record` until actual-call semantics are proven. Preserve useful partial readings when later sources fail or a bound is exhausted. A later success clears only the source/range it actually recovers. Distinct gaps and attempt/error/budget counts are separate and replay-safe. Engine and harvest timing classifiers change in the same task.
+
+Task 1 adds validation for new complete-checkpoint shapes and consistent run/invocation linkage at their consuming boundary; the generic status parser remains permissive for legacy/unrelated rows. Reject incomplete declared-complete records, malformed ranges and mismatched linkage. Valid unknown/null sessions and old records retain byte-equivalent field round trips as companion assertions, rather than preservation-only red tests.
+
+Retain the known Codex compressed-rollout fix: exact linked sources may be `.jsonl` or `.jsonl.zst`. Task 4 decodes the decompressed stream with carried model-selection and ownership context; Task 5 selects and reads a real linked compressed fixture through bounded acquisition. Compressed input and expanded bytes share the existing byte budget, records share the record cap, and decompression shares the child deadline. Corrupt/truncated or over-budget input retains prior valid facts and a sanitized partial gap; this permits no broader retrospective scan.
 
 #### [NEW] `.bkit/core/engine/commands/workflow/model-evidence.ts`
 
-Reuse reason (a) is recorded above. One child process shares the entire checkpoint budget across linked sessions and subagents: 8 seconds total, 2 seconds per adapter, 256 candidates, 32 MiB source bytes, 10,000 model-bearing records and 1,000 normalized entries. Lock acquisition shares this budget and stops after 250 ms. The parent terminates at deadline, allows at most 250 ms, then kills and reaps. Parent-owned snapshots use symlink-safe repo `tmp/`, directories `0700`, files `0600`, random ownership tokens and dead-owner-only reclamation.
+Reuse reason (a): no shipped linked-source collector candidate exists. Use existing identity, operation replay and persistence owners. One child process shares 8 seconds total, 2 seconds per adapter, 256 candidates, 32 MiB source bytes, 10,000 model-bearing records and 1,000 normalized entries across all linked sessions/children. At the first exhausted bound retain valid facts and return partial/limited. At deadline terminate, allow 250 ms, then kill and reap. No deadline is enlarged to accommodate test load.
 
-Before any host SQLite source is opened, prove a coherent export, immutable/quiescent complete snapshot or enforced no-write connection for that exact route. Source DB/WAL/SHM hashes and directory inventory remain unchanged. Do not use generic `readOnly`, existing sidecars or a copied changing DB/WAL pair as proof. No safe route means `acquisition-unsupported` and disabled live acquisition.
+The parent owns symlink-safe scratch directories under repo `tmp/` (`0700`, files `0600`) and cleanup on success/error/timeout. Ownership ties to the existing invocation plus a private artifact ownership token, not another workflow identity. Reclaim only this feature's artifacts after proving the owner process dead; never another live invocation or a host store.
 
-Serialize run/source collection and status appends through one compatible boundary in `ledgers/status.ts`; its existing `appendLine` remains a formatter. Task 6 routes the inventoried ordinary status writers and status union/replay destinations through that boundary while preserving each caller's failure policy. Collector lock waits remain inside 250 ms and the shared collection deadline. Keep the leaf ledger dependency direction; the status persistence boundary does not import workflow commands or the journal.
+No live SQLite open occurs until its exact route proves coherent contents and unchanged database/WAL/SHM hashes and directory inventory, with absent/existing sidecars and concurrent checkpoints on Node 24.0.0 and current runtime. Generic `readOnly`, existing sidecars, coherent backup samples or copying a changing database/WAL pair are insufficient. A safe host export or proven immutable/coherent snapshot may qualify. Unproven routes remain disabled with `acquisition-unsupported`; preserve earlier facts. No permission changes or host checkpoint requests.
 
-Under the lock re-read the acknowledged predecessor; validate, append, flush and parse-confirm one complete record before replacing the disposable cursor. Recover caches from the log. Failed/uncertain/truncated writes never acknowledge; do not rewrite existing status bytes. Preserve first attachment, failed baseline, resumed cursors, source generations, carried selection context, stable event identities and ambiguous overlapping ownership exactly as the design specifies.
+#### [MODIFY] `.bkit/core/engine/ledgers/status.ts`, `.bkit/core/engine/ledgers/journal.ts` and the status destinations inventoried in Task 6
 
-Task 6 also owns the append-through-step-commit/rollback transaction in `steps.ts`: block interleaving writers until a successful commit or exact rollback completes, without deadlocking the same command's journal. Previously acknowledged facts survive a refused commit; the failed step retains its attempt and a retry appends it once. Collect/acknowledge the completed-step checkpoint in a defined order with that transaction. Mark evidence portable only after the successful commit includes it; local flush does not imply publication. Retain the existing exact rollback policy rather than introducing arbitrary historical row removal.
+Reuse `withTargetLock`, `appendHeld`, `writePrepared` and the existing private operation intent/receipt policy. `appendLine` remains a formatter. Use the existing target lock for predecessor checks and complete evidence appends; no separate source-lock or confirmation implementation. The collector calls the existing lock with at most 250 ms, bounded by its remaining total deadline, and uses the held append to avoid nested locking. Ordinary callers keep their established wait/error policies.
 
-#### [MODIFY] Lifecycle, host rendering and workflow sources named in Reuse Inventory
+Validate the entire child result, re-read the acknowledged predecessor under that lock, reuse/reconcile the operation's prepared bytes and request hash, append and flush through the existing helper, then parse-confirm the expected complete record before advancing a disposable cursor. If another collector advanced the predecessor, recognize its acknowledged batch or recollect from it within the remaining budget. The existing strict request policy refuses the same operation with different bytes; changed facts use a deliberate new operation under the same invocation. Do not mint another replay store.
 
-Existing files. Register the proposed `workflows evidence` interface and host/dispatch/return inputs in their real command specs, with generated CLI documentation. Start/resume always writes a session record. Collect after completed steps, before cooperative/failure handover and before constructing close outcomes. Task 7 extends `render/models.ts` and tests its effective installed-role/configuration plus invocation-override resolution before Task 8 consumes that interface. Every actual spawn records this effective configuration before dispatch; absent configuration stays unavailable. The ordinary commit makes checkpoints portable; local flush alone is not remote durability. Source instructions and all host renders transport operation context without parsing host stores in shell.
+First attachment excludes earlier calls by trustworthy time or successfully captured baseline while carrying selection context. Failed baseline retains its uncovered interval. Resume uses the last acknowledged source position, not the current end. Source replacement/shrink invalidates its generation and retains unrecoverable gaps; stable event identities prevent duplication. Shared-chat overlap without explicit ownership stays session-scoped. Cache loss reconstructs only acknowledged progress. Failed, uncertain or truncated append never advances progress or rewrites old bytes.
 
-#### [MODIFY] Commit helpers and commit paths named in Reuse Inventory
+The same target lock covers step append through commit or exact rollback, preserving prior acknowledged evidence and the current attempt. Order same-command journal writes outside the held region, and use held helpers within it. A refused commit removes only this transaction's exact suffix and leaves the retry to record one attempt. A checkpoint rolled back with that transaction is not acknowledged in the private cache. Only a successful commit carrying the checkpoint makes it portable; a local flush alone is not publication.
 
-Existing files. Extend one Git-based trailer formatter/assertion in `ledgers.ts`; normalize only `bkit-host`, preserving subject/body/co-authors/other trailers/CI markers and a stable final newline. Resolve the current operation independently of run-host union. Pass exact normalized bodies through CLI and printed MCP fallback, including requesting-host attribution for remote squash. Assert the final local message or remote payload immediately before publication. Update direct workflow/leaf instructions too; carry existing commits unchanged.
+Task 6 owns the actual completed-step collector call in `steps.ts` as well as that transaction. It calls the existing coordinator directly with the already-issued invocation, without waiting for Task 7's public evidence command or effective-model resolver. Its real `steps finish` test must pass at the Group 2 gate. Keep low-level ledger/journal helpers independent of command-layer tests/steps; preserve the prior fix preventing a ledgers → tests → steps import cycle.
 
-#### [MODIFY] Stats, analysis and harvest files named in Reuse Inventory
+### Commit attribution and reporting
 
-Existing files. Close folds acknowledged evidence before writing optional `execution`; restate/CI enrichment preserves it. Stats adds one outcome-only per-run table for hosts, observed orchestrator models, observed subagent models, session records, unverified fallbacks and coverage. Legacy absence is `not recorded`; new uncertainty is `unknown`. Harvest consistency and timing exclusions recognize the same contract, without shipping the maintainer-local scanner.
+#### [MODIFY] Existing commit helpers, operation callers and committing prompt in Reuse Inventory
 
-#### [NEW] Resolver and collector tests and implementation proof artifacts named in Reuse Inventory
+Extend shared Git trailer formatting/assertion in `ledgers.ts`; reuse the current invocation and existing action/operation context. Do not replace generic changed-hash action semantics with strict ledger-request semantics. Resolve the host of each newly authored operation, independently of the run-host union. Preserve existing commits.
 
-Reason (a) applies to each new path. Tests own pure versus real local boundaries separately. Build artifacts record sanitized actual-host and resulting-remote-commit evidence, never raw chats or source locators. Existing test suites are extended for the remaining components.
+Normalize only `bkit-host` to one lowercase allowlisted key/value, preserving subject/body, co-authors, unrelated trailers, CI semantics and stable final newline. Assert the final local message or exact CLI/printed MCP body immediately before submission. Cover scoped/step/bookkeeping/trigger/failure/handover/close/roadmap/landing/replay/resolution and remote squash. `bkit-ship-conflict-resolve.md` invokes committing `branches sync --merge` and must carry the current leaf invocation. Remote squash names its requesting workflow host, or unknown.
+
+#### [MODIFY] Existing outcome, stats, analysis and harvest readers in Reuse Inventory
+
+Close checkpoints before projecting optional `execution`. Restatement/CI enrichment preserves it. Stats reads outcomes only and distinguishes observed role models, session records, unverified configuration, partial coverage and legacy absence. Keep `by.model` as row author. The maintainer scanner remains unshipped.
+
+#### [NEW] `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` and both build proof artifacts named in Reuse Inventory
+
+Reason (a) applies to each listed new path: no collector contract suite or implemented host/remote proof record exists. Existing unit, command integration and real Git suites are extended for the other behaviors. Fixtures and prior spikes are not reported as observed feature behavior.
+
 ### Cron Jobs & Scheduled Tasks
+
 None.
+
 ## Supersession Inventory
-None. Extend existing APIs and replace the ambient-only attribution branch in place. No artifact or export is kept as a duplicate alternative and no whole file is superseded.
+
+None. Existing `hostChat`, invocation issuance, confirmed append, operation replay, commit helpers and reporting are extended in place. The historical proposal for a new host-evidence module, duplicate dispatch identity, new append helper and separate operation context never became existing artifacts to delete. Their planned duplication is removed from this runbook; no deprecated parallel path is retained.
 ## Documentation Updates
 
 <!-- prettier-ignore -->
 | Doc | Change required |
 | --- | --- |
-| `.bkit/core/.bkit/jsonl.md` | Document additive events, evidence meaning, active-run linkage, coverage reasons and outcome execution shape. |
-| `.bkit/core/.bkit/cli.md` | Generate registered evidence/dispatch/host flags with `pnpm cli:sync`; add operational contract outside its generated region only when needed. |
-| `.bkit/core/.bkit/workflows.md` | Match all workflow lifecycle, pre-spawn snapshot, direct commit and MCP fallback changes. |
-| `.bkit/core/.bkit/providers.md` | Document actual per-host declaration/receipt/process/model capabilities and unsupported entrypoints. |
-| `.bkit/core/.bkit/prompts.md` | Match any prompt context/commit-transport contract changes. |
-| `docs/architecture.md` | Describe the scoped resolver/collector and private-versus-committed evidence boundary. |
-| `docs/testing.md` | Register new fixture suites, exact minimum-Node/acquisition evidence and actual-host/remote acceptance procedures. |
-| `docs/observability.md` | Record safe diagnostics, per-range gap versus attempt counts and every design reason-to-action row. |
+| `.bkit/core/.bkit/jsonl.md` | Task 8 fixes invocation-aware row-author instructions and configured/reported model distinctions; Task 14 documents the final additive provenance/return/session/evidence/execution and replay contracts without restoring the conflict. |
+| `.bkit/core/.bkit/cli.md` | Task 14 runs `pnpm cli:sync` from registered specs; existing invocation flags remain existing. |
+| `.bkit/core/.bkit/workflows.md` | Tasks 8/10 update its workflow index with each source transport/commit edit; Task 14 completes the final verified contract. |
+| `.bkit/instructions.md` | Tasks 8/10 change shared dispatch/context and fallback clauses in its repository-owned canonical home and syncs its workflow carriers. |
+| `.bkit/core/.bkit/prompts.md` | Task 10 updates its conflict-resolver index for the actual committing leaf's input contract. |
+| `.bkit/core/.bkit/providers.md` | Task 14 records versioned proven/unsupported entrypoint, native linkage and acquisition capabilities after Tasks 12/13. |
+| `docs/architecture.md` | Task 14 records the existing context/append/replay owners, new bounded coordinator and private-versus-committed evidence boundary. |
+| `docs/data-schema.md` | Task 14 records additive invocation/session/evidence/outcome fields and links their canonical detailed schema. |
+| `docs/testing.md` | Task 14 records new suites, synthetic data, minimum-runtime/acquisition proof and actual host/remote procedures. |
+| `docs/observability.md` | Task 14 records the full source-design reason-to-action table, safe correlation and current-gap versus attempt/error/budget counts. |
+| `.agents/docs.md` | Existing topic rows cover these docs; Task 14 preserves their accuracy if a scope description changes. |
 
-Read existing docs before edits. Project additions to `docs/architecture.md`, `docs/testing.md` and `docs/observability.md` go below `bkit:end`; shipped catalog changes use the named `.bkit/core/.bkit/` sources. Task 14 performs the final source-catalog and mirror refresh after Tasks 12/13 finish their capability proofs. Existing domain index rows already cover these docs; keep `.agents/docs.md` accurate if their scope changes. Decision rows were recorded during planning, not assigned as build work.
+Planning decisions and exclusions are recorded during planning, with keys listed above. No build task writes or checks ledger rows. Edit shipped catalogs in their named sources; project documents are now project-owned (see `docs/architecture.md` § Project documents boundary). If an adopted document still has a managed block, put project additions below its `bkit:end`. Preserve other writers' provider-document edits. No new scheduled task or scheduling document applies.
 ## Rollback Strategy
-Code-only — `git revert` is sufficient. Optional execution fields and new status events remain as historical evidence; do not rewrite old ledgers or commits. Disabling a reader preserves earlier acknowledged facts and reports its capability gap. Never roll back by altering host stores or deleting unowned private artifacts. Existing outcomes remain readable by the additive codec; any revert must retain required legacy reads.
+
+Code-only — `git revert` is sufficient. Revert source, matching `dist/` and rendered payload together through the existing branch/review process. New optional records remain historical evidence; preserve old readable rows and avoid rewriting commits/ledgers. Disabling an adapter retains acknowledged facts and reports its gap. Do not roll back by changing a host store, deleting unowned private state or adding an unsafe acquisition path. There is no database deployment risk window.
 ## Agent Execution Runbook
 
-One PR for the full deliverable is sufficient. Groups express dependencies, not release units. Existing fixture suites retain their existing filenames; new real-boundary suites use `.integration.test.ts`. Every logic task owns its listed tests and updates existing tests that its changes break. Rebuild and commit generated `dist/` with each engine source change through the build orchestrator. Tasks 12/13 use built-CLI installations in disposable fixtures for actual-boundary proof; Task 14 performs the final source-to-installed mirror refresh once after proof-driven corrections.
+One PR for the complete deliverable is sufficient. Groups express build order, not merge or release units. Each logic task lands its own tests and fixes tests it breaks. Existing unit filenames retain their current regression coverage; new real-boundary cases use the named Integration suites. Build orchestration keeps matching generated `dist/` with engine edits. No build task writes or checks a ledger row.
+
+The former adjacent lifecycle and commit groups are one group: four tasks and 20 TEST FIRST tests. Groups 1-4 contain respectively 3/14, 3/22, 4/20 and 4/5 tasks/tests. Group caps are five tasks/25 tests; task caps are ten tests/three test files. Task 6 owns completed-step collection before the Group 2 gate; Task 7 produces model resolution before Task 8 consumes it. Tasks 12/13 gather authorized real-boundary proof; Task 14 performs the final capability documentation and one mirror refresh after proof-driven source corrections.
 
 <!-- bkit:group 1 start -->
+
 ### TASK GROUP 1: Evidence contracts, fold and caller identity
 
 <!-- bkit:task 1 start -->
-- [ ] **TASK 1:** Define additive execution and status contracts
-  - **UPDATE:** `.bkit/core/engine/ledgers/status.ts`: Add active-run linked nullable sessions, dispatch/return and complete checkpoint records, capabilities, source generation/range and parser state.
-  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.ts`: Add optional normalized execution outcome fields and full validation, retaining legacy absence and the author meaning of `by.model`.
-  - **UPDATE:** `.bkit/core/engine/ledgers/status.test.ts`: Cover additive and legacy status contracts.
-  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.test.ts`: Cover execution shape, privacy validation and limits.
-  - **DONE WHEN:** New contracts represent every design Data Model field and reason, reject private/malformed values, and the following tests pass without rewriting old rows.
+
+- [ ] **TASK 1:** Extend existing invocation, session and outcome contracts additively
+  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: Extend Invocation attribution/linkage fields and its reconstruction contract without another issuer.
+  - **UPDATE:** `.bkit/core/engine/ledgers/status.ts`: Extend InvocationEvent/session/evidence/return types and the existing parseStatusLines validation path for malformed new complete-checkpoint shapes and inconsistent linkage, keeping legacy/unrelated rows readable.
+  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.ts`: Add optional normalized execution and preserve existing author provenance.
+  - **UPDATE:** `.bkit/core/engine/ledgers/status.test.ts`: Cover mixed legacy/new records and invocation-linked evidence.
+  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.test.ts`: Cover evidence meaning, privacy and bounds.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Match current checkout and private receipt records.
+  - **DONE WHEN:** New shapes represent the design's complete Data Model through the existing invocation identity, reject unsafe metadata, and all four named tests pass. Old rows remain unchanged, legacy absence remains not recorded, and configured/reported author metadata is never automatically promoted to run-observed execution.
   - **TEST FIRST:**
-    - `.bkit/core/engine/ledgers/status.test.ts` `accepts run-linked unknown sessions and complete evidence batches` fails on missing unknown/null or checkpoint fields
-    - `.bkit/core/engine/ledgers/status.test.ts` `validates mixed legacy and new run linked evidence without fabricating old identity` fails on the new validated contract losing explicit unknown/run linkage or treating legacy absence as newly recorded identity; retain the existing readable-legacy assertion in this case
-    - `.bkit/core/engine/ledgers/telemetry.test.ts` `validates execution evidence without changing row author models` fails on missing basis/scope/coverage validation or overloaded author identity
-    - `.bkit/core/engine/ledgers/telemetry.test.ts` `rejects private and malformed execution metadata` fails on unsafe identifiers, control characters, overlong model names or private locator fields being accepted
+    - `.bkit/core/engine/ledgers/status.test.ts` `rejects malformed complete checkpoints while accepting valid unknown sessions` fails on the existing parseStatusLines path accepting a declared-complete checkpoint with missing batch fields, malformed ranges or invalid facts; companion assertions preserve valid unknown/null sessions, return linkage and complete fields without relying on a new import to fail
+    - `.bkit/core/engine/ledgers/status.test.ts` `rejects inconsistent invocation run linkage while accepting legacy records` fails on the existing parseStatusLines path accepting a new checkpoint/return whose run or invocation linkage conflicts with its declared context; companion assertions preserve mixed legacy/new round trips and never fabricate a historical observation
+    - `.bkit/core/engine/ledgers/telemetry.test.ts` `validates execution evidence without changing row author models` fails on basis/scope/coverage being conflated or by.model becoming a run model union
+    - `.bkit/core/engine/ledgers/telemetry.test.ts` `rejects private and malformed execution metadata` fails on raw locators, control characters, overlong models or unsupported evidence shapes being accepted
+
 <!-- bkit:task 1 end -->
 
 <!-- bkit:task 2 start -->
-- [ ] **TASK 2:** Fold whole-run evidence and preserve timing
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Fold by active run and stable identities, separate basis/scope, union known facts and count current gaps versus attempts.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: Exercise mixed sessions, replay/union and range recovery without local source reads.
-  - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: Add new observation types to its timing classifier in the same change as engine `MARK_ROWS`.
-  - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: Extend the existing exact classifier-parity assertion and add elapsed-duration behavior for new observation rows.
+
+- [ ] **TASK 2:** Fold whole-run evidence and update both timing classifiers together
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Add one run/invocation/source fold with conservative evidence scope, recovered ranges and separate fact/attempt totals.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: Cover union, retries, role distinctions and timing.
+  - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: Change its observation classifier in the same task as engine MARK_ROWS.
+  - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: Preserve exact classifier parity and elapsed-duration behavior.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Preserve additive evidence and legacy absence.
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** Known evidence survives retries and failed later reads, only recovered ranges clear gaps, model/attempt counts deduplicate independently, and all listed tests pass with unchanged step durations. Engine and harvest classifiers change together, their existing exact-parity assertion passes, and both readers exclude the new observation rows.
+  - **DONE WHEN:** All five named cases pass; earlier facts survive later failures, only recovered ranges close gaps, replay/union does not inflate facts or attempts, and engine/harvest elapsed step totals remain unchanged.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `unions model facts across hosts roles switches and resumes` fails on earlier sessions or role distinctions being lost
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `deduplicates facts batches and attempts under replay and union` fails on duplicate observations or inflated attempt totals
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `resolves only acknowledged recovered coverage ranges` fails on failed reads erasing gaps or observations
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `excludes execution observation events from step durations` fails on session/dispatch/evidence events shifting elapsed step totals
-    - `scripts/harvest/bkit-harvest.test.mjs` `excludes new execution observations from harvest step durations` fails on new observation rows shifting harvest elapsed totals or classifier parity diverging from the engine
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `unions model facts across hosts roles switches and resumes` fails on earlier sessions, exact model names or role/evidence distinctions being lost
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `deduplicates facts batches and attempts under replay and union` fails on duplicate evidence or inflated attempt/error totals
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `resolves only acknowledged recovered coverage ranges` fails on failed or unrelated later reads erasing gaps or known observations
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `excludes execution observation events from step durations` fails on new return/evidence observations changing elapsed step totals
+    - `scripts/harvest/bkit-harvest.test.mjs` `excludes new execution observations from harvest step durations` fails on new observations changing harvest durations or exact classifier parity diverging
+
 <!-- bkit:task 2 end -->
 
 <!-- bkit:task 3 start -->
-- [ ] **TASK 3:** Establish the current caller without inherited identity shortcuts
-  - **CREATE:** `.bkit/core/engine/commands/workflow/host-evidence.ts`: Implement the design's evidence ordering, platform/chat separation, bounded ancestry and exact private invocation receipt checks.
-  - **CREATE:** `.bkit/core/engine/commands/workflow/host-evidence.test.ts`: Cover pure decision and validation cases.
-  - **CREATE:** `.bkit/core/engine/commands/workflow/host-evidence.integration.test.ts`: Cover actual process/receipt filesystem boundaries.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Route existing identity reads through the resolver and keep the established fingerprint algorithm.
+
+- [ ] **TASK 3:** Establish the current caller through the existing invocation context
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Extend hostChat behind its existing seam with causal evidence ordering and platform/chat separation.
+  - **UPDATE:** `.bkit/core/engine/commands/lib.ts`: Validate/rebuild optional provenance with the existing receipt and exact INVOCATION_FLAG; never reconstruct lost native proof from a fingerprint.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/status.ts`: Enrich existing issuance with validated host/native proof and safe committed summaries.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: Cover pure resolution and malformed native inputs.
+  - **UPDATE:** `.bkit/core/engine/commands/lib.test.ts`: Extend existing invocation refusal/reconstruction coverage.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: Add real process/receipt ownership checks with synthetic metadata.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Keep native locators private and committed invocation fields safe.
   - **DEPENDS ON:** 1
-  - **DONE WHEN:** Stronger evidence defeats leaked variables, conflicting/unbound evidence returns unknown, independently proven platform survives a missing chat join, and real receipt/process tests enforce 16 ancestors/250 ms with no raw arguments retained.
+  - **DONE WHEN:** One engine-issued invocation remains authoritative for each call. Inherited ids, stale/cross-worktree scopes and unbound declarations cannot establish caller/chat ownership. Independently known platform survives missing chat proof; unknown is explicit. Named tests pass with at most 16 ancestors/250 ms, no process arguments and no new invocation receipt directory.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/host-evidence.test.ts` `rejects leaked host ids and unbound runtime declarations` fails on selecting a parent chat or a loaded skill as caller proof
-    - `.bkit/core/engine/commands/workflow/host-evidence.test.ts` `applies evidence precedence conflicts and platform chat separation` fails on equal-strength conflicts being guessed or a known platform being discarded without a chat
-    - `.bkit/core/engine/commands/workflow/host-evidence.test.ts` `rejects malformed selectors ids and unsupported receipt handoffs` fails on unsafe path construction or unproven transports being accepted
-    - `.bkit/core/engine/commands/workflow/host-evidence.integration.test.ts` `bounds real ancestry and verifies live process continuity` fails on an unbounded probe or reused-process identity being trusted
-    - `.bkit/core/engine/commands/workflow/host-evidence.integration.test.ts` `consumes only the exact owned invocation receipt` fails on replayed/inherited nonces, workspace/command mismatches, symlinks or concurrent chat receipts being selected
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `rejects leaked host ids and unbound runtime declarations` fails on selecting an inherited chat or a visible skill as current caller proof
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `applies evidence precedence conflicts and platform chat separation` fails on guessing equal-strength conflicts or discarding a proven host without a chat
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `rejects malformed native selectors and unavailable handoffs` fails on unsafe path/query construction or unsupported selector transport being accepted
+    - `.bkit/core/engine/commands/lib.test.ts` `preserves exact issued invocation authority with optional host provenance` fails on provenance permitting stale/cross-worktree scope or rebuilding absent native binding as verified
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `binds native caller evidence only to the exact issued invocation` fails on a real process/receipt mismatch, inherited nonce, symlink, concurrent chat or reused pid being accepted, or the ancestry budget being exceeded
+
 <!-- bkit:task 3 end -->
+
 <!-- bkit:group 1 end -->
 
 <!-- bkit:group 2 start -->
-### TASK GROUP 2: Native readers and durable bounded checkpoints
+
+### TASK GROUP 2: Native readers and acknowledged bounded checkpoints
 
 <!-- bkit:task 4 start -->
-- [ ] **TASK 4:** Extend narrow native model decoders
-  - **READ:** `scripts/harvest/bkit-harvest.mjs`: Use format knowledge only; do not import its broad scanner or copy its disproven acquisition policy.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Decode allowlisted Claude, Codex, OpenCode, Cursor and Antigravity metadata with explicit format/capability, positions/times and child links.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: Add sanitized in-memory fixture cases for all five native formats.
+
+- [ ] **TASK 4:** Extend narrow five-host metadata decoders
+  - **READ:** `scripts/harvest/bkit-harvest.mjs`: Adapt current format knowledge without importing its broad scanner or acquisition policy.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Decode only allowlisted linked Claude/Codex/OpenCode/Cursor/Antigravity model metadata and explicit child relationships. Feed decompressed linked Codex streams through the same decoder with carried selection context; distinguish native host-owned reviewers from bkit-issued children.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: Use synthetic in-memory format/version fixtures, including decompressed Codex continuation and host-owned reviewer metadata; Task 5 owns real compressed-file acquisition proof.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
   - **DEPENDS ON:** 1, 2, 3
-  - **DONE WHEN:** Five decoder fixture cases preserve exact gateway-qualified models, carried selection context and explicit linkage; unproven actual-call/interval/agent claims remain weaker evidence. Existing Claude context-token semantics pass unchanged.
+  - **DONE WHEN:** All six decoder cases pass, preserve exact gateway-qualified model ids, supported event boundaries and carried selection context, including a linked Codex compressed-stream continuation, and retain existing Claude/Antigravity context semantics. Selected models and unlinked events stay at their proven basis/scope. Host-owned reviewers are not invented bkit dispatches. Recognized lack of model capability is distinct from a failed read; Task 5 must pass its real compressed-file case before Group 2 completes.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes linked Claude model calls and child metadata` fails on losing explicit child relations or existing context semantics
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `keeps Codex selections session scoped without proven call semantics` fails on promoting a turn selection or timestamp alone to actual run usage
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `keeps Codex selections session scoped without proven call semantics` fails on promoting a selected turn model or timestamp alone to actual run usage, losing carried context from a decompressed continuation, or counting a native other: guardian reviewer as a bkit-dispatched child without causal issuance
     - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes exact OpenCode session and child model records` fails on including unrelated sessions or losing native gateway/model names
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes Cursor positions without inventing run boundaries` fails on treating full-chat models as run-observed without a baseline
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes Antigravity metadata with supported linkage only` fails on inventing agent/event ownership from an unlinked model field
-    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `reports format capability and rejects unsafe normalized models` fails on unsupported/malformed input becoming observed facts or `no-model-record` being inferred from a failed read
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes Cursor positions without inventing run boundaries` fails on full-chat models becoming run-observed without a valid baseline
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `decodes Antigravity metadata with supported linkage only` fails on inventing run/agent ownership from an unlinked model field
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `reports format capability and rejects unsafe normalized models` fails on malformed/unsupported metadata becoming observed facts or failed reads becoming no-model-record
+
 <!-- bkit:task 4 end -->
 
 <!-- bkit:task 5 start -->
-- [ ] **TASK 5:** Add bounded child collection and safe source acquisition
-  - **CREATE:** `.bkit/core/engine/commands/workflow/model-evidence.ts`: Coordinate linked sources, one child process, source-route acquisition gates, budgets, private snapshots and parent cleanup.
-  - **CREATE:** `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts`: Use real local source files, fixture databases, child processes and directory/hash ground truth.
+
+- [ ] **TASK 5:** Add bounded child collection using existing identity and persistence owners
+  - **CREATE:** `.bkit/core/engine/commands/workflow/model-evidence.ts`: Coordinate exact linked sources, budgets, acquisition gates and parent-owned cleanup; include bounded linked `.jsonl.zst` selection/decompression using the existing Codex format decoder, never a broad scan. NEW reason (a), no shipped coordinator candidate.
+  - **CREATE:** `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts`: Exercise real synthetic files, databases and child processes; NEW reason (a), no collector contract suite.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/observability.md`: Use safe diagnostics and preserve facts on collection failure.
   - **DEPENDS ON:** 3, 4
-  - **DONE WHEN:** Combined limits and termination grace match Architecture, owned artifacts are private and reclaimed only after proven owner death, and every enabled SQLite route passes coherent-content and unchanged-footprint tests on Node 24.0.0 and the current runtime. Unproven live routes stay disabled; no adapter is presented as proven from fixtures alone.
+  - **DONE WHEN:** All seven named Integration cases pass. Limits match Architecture, partial valid readings survive exhaustion/failure, and parent termination/cleanup stays within 8 seconds plus 250 ms grace. Real linked compressed Codex records retain model/ownership facts and carried context, with compressed/expanded bytes, records and decompression inside the same shared limits; corruption or exhaustion preserves prior facts and a partial gap. Each enabled acquisition route passes coherent-content and unchanged-footprint checks on Node 24.0.0 and current runtime; unproven live routes remain disabled.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `shares all collection limits across linked sessions and children` fails on adapter/subagent fanout multiplying any of the design's total bounds
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `kills reaps and cleans a hung collector within the deadline` fails on synchronous source work surviving the 8 second budget plus 250 ms grace
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `creates private symlink safe artifacts and reclaims only dead owners` fails on loose permissions, escaped paths or deleting a live invocation's files
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `cleans owned snapshots on success error timeout and recovered crash` fails on the parent abandoning its private files or exposing raw diagnostics
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `refuses unproven live SQLite acquisition before opening the store` fails on trusting generic readOnly, existing sidecars or an unsafe changing DB WAL copy
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `proves permitted SQLite routes coherent without source footprint changes` fails on changed DB WAL SHM hashes or directory inventory, incoherent concurrent-writer samples, or a Node 24.0.0 incompatible API
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `shares all collection limits across linked sessions and children` fails on fanout multiplying bounds or a later failure discarding valid partial readings
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `kills reaps and cleans a hung collector within the deadline` fails on source work surviving the total budget and termination grace
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `creates private symlink safe artifacts and reclaims only dead owners` fails on loose permissions, path escapes or deletion of another live invocation's artifacts
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `cleans owned snapshots on success error timeout and recovered crash` fails on parent-owned snapshots being abandoned or private data entering diagnostics
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `refuses unproven live SQLite acquisition before opening the store` fails on generic readOnly, existing sidecars or a changing DB/WAL copy bypassing the acquisition gate
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `proves permitted SQLite routes coherent without source footprint changes` fails on changed DB/WAL/SHM hashes or inventory, incoherent concurrent samples, or use of an API unavailable on Node 24.0.0
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `reads linked compressed Codex rollouts within shared collection limits` fails on a real linked .jsonl.zst fixture being ignored, losing model/ownership or carried context, decompression escaping shared byte/record/deadline limits, or corrupt/truncated/oversized input erasing prior valid facts instead of returning a partial gap
+
 <!-- bkit:task 5 end -->
 
 <!-- bkit:task 6 start -->
-- [ ] **TASK 6:** Acknowledge checkpoint progress only after durable complete persistence
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/model-evidence.ts`: Implement source lock/predecessor checks, parent result validation, append/flush/readback acknowledgement, cursor recovery and first/resume/replacement/overlap policies.
-  - **UPDATE:** `.bkit/core/engine/ledgers/status.ts`: Serialize complete evidence appends with existing status writes without rewriting historical bytes.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/status.ts`: Keep existing malformed-log failure behavior and route safe evidence append diagnostics.
-  - **UPDATE:** `.bkit/core/engine/ledgers/journal.ts`: Route engine-call status writes through the shared boundary while retaining fail-open journal results.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/runtime.ts`: Serialize runtime status rows with their existing error behavior.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.ts`: Serialize counter/status decisions with their existing failure policy.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: Serialize test-run status rows without changing test-log writes or test outcomes.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.ts`: Serialize challenge-gate status rows without changing challenge routing.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/prs.ts`: Serialize transport/status audit appends.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/runs.ts`: Serialize status-directed gate/audit rows while preserving stderr fallback; leave standalone snapshot outputs alone.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Route lifecycle status appends and status reconciliation through the shared boundary.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: Serialize restored journal/status rows where their destination is an active status log.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches.ts`: Serialize status-log union/replay appends without changing unrelated ledger or markdown outputs.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/ledgers.ts`: Route status destinations of ledger union/reconciliation through the same compatible boundary.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: Define the status append-through-commit/rollback transaction and completed-step checkpoint order; prevent competing writers and same-command journal deadlock.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.test.ts`: Cover real refused-commit rollback/retry and successful checkpoint/commit order with attempted concurrent writers.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts`: Exercise the entire design checkpoint failure matrix at the real file/process boundary.
+
+- [ ] **TASK 6:** Integrate acknowledged checkpoints and all status writers with the existing target lock
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/model-evidence.ts`: Reuse target-lock/prepared-write/replay primitives; validate and parse-confirm full batches before cursor changes.
+  - **UPDATE:** `.bkit/core/engine/ledgers/status.ts`: Extend existing withTargetLock/appendHeld/writePrepared use for bounded evidence and status action writes; do not replace appendLine or add another append helper.
+  - **UPDATE:** `.bkit/core/engine/ledgers/journal.ts`: Route engine-call status writes through the same boundary, preserving its nonfatal result policy and existing friction writer.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/status.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/runtime.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/counters.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/prs.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/runs.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/worktrees.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/ledgers.ts`: Route its active-status append/reconciliation destinations through the existing held/locked helpers; preserve unrelated outputs, prior operation semantics and caller errors.
+  - **READ:** `.bkit/core/engine/commands/workflow/decisions.ts`: Preserve the already-confirmed appendStatusRows path and avoid nested locking.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: Invoke completed-step collection directly through the existing coordinator and issued invocation before the protected step append/commit. Hold the same target lock through append, commit and exact rollback, with journal activity outside the held region and checkpoint/cache order explicit. This call site lands here, without depending on Task 7's later public command/model resolver.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts`: Cover the full acknowledgement and crash/replay matrix.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts`: Exercise real refused commit, concurrent writers and successful portable checkpoint ordering.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Retain existing invocation/operation authority and additive evidence.
+  - **READ:** `docs/observability.md`: Distinguish persistence failures, unknown effects and recoverable gaps.
   - **DEPENDS ON:** 2, 5
-  - **DONE WHEN:** Every checkpoint failure-matrix case below passes; cache advancement follows complete flush/parse acknowledgement, concurrent status events cannot interleave checkpoint bytes, and ambiguous ownership never becomes run-observed. All inventoried status destinations use one serialized boundary while caller error policies and dependency direction remain intact. A refused step commit rolls back only its own attempt, preserves acknowledged evidence and retries once; successful checkpoint/step commit order is proven. Failed persistence leaves the previous cursor authoritative.
+  - **DONE WHEN:** All nine named Integration cases pass at the Group 2 gate, including the actual steps finish collector call and successful checkpoint-bearing commit. Ordinary status writers cannot interleave evidence bytes or the step transaction. Existing operation intents reconcile interrupted exact bytes; no new replay store exists. Complete flushed/parsed acknowledgement precedes cache advancement; uncertain/truncated writes preserve prior progress and repair policy. Refused commits preserve acknowledged facts and attempt identity, retry once, and do not deadlock the journal. Successful commits include the checkpoint before portable durability is reported. The low-level ledger/journal modules do not introduce the prior ledgers/tests/steps import cycle.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `replays after crash before append and rebuilds after append before cache` fails on skipped or duplicated facts across either crash boundary
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `does not acknowledge uncertain truncated or malformed writes` fails on cache advancement or silent historical log repair after an unconfirmed append
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `serializes competing collectors and ordinary status writers` fails on stale predecessors, interleaved bytes, lost acknowledgements or collector lock waits beyond 250 ms while racing real journal/runtime/counter/test/challenge and other inventoried status-writer commands
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `distinguishes first attachment failed baseline and same source resume` fails on counting pre-attachment calls, erasing initial gaps or resetting a resumed cursor to source end
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `recovers source replacement with stable identities and carried model context` fails on stale-generation cursors, lost selection context or unreported truncated ranges
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `keeps overlapping workflow and dispatch events ambiguously scoped` fails on attributing time-overlapping calls to two runs without an explicit ownership relation
-    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `preserves acknowledged progress when private caches disappear` fails on cache loss invalidating committed observations or duplicating attempts
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `rolls back a refused step commit while evidence and journal writers contend` fails on an advanced attempt, lost acknowledged evidence, duplicate retry row, human-repair-only tail conflict or same-command journal deadlock
-    - `.bkit/core/engine/commands/workflow/steps.test.ts` `commits completed step checkpoints before reporting portable evidence` fails on acknowledged checkpoint data missing from the successful commit or a local flush being reported as committed durability
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `replays after crash before append and rebuilds after append before cache` fails on skipped/duplicated facts across either crash boundary or private-cache reconstruction
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `does not acknowledge uncertain truncated or malformed writes` fails on advancing a cursor, silently rewriting history or bypassing exact request replay after uncertain persistence
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `serializes competing collectors and ordinary status writers` fails on interleaved/lost rows or stale predecessor acknowledgement while real journal/runtime/counter/test/challenge/invocation/reconciliation writers contend, or collector lock wait exceeding 250 ms
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `distinguishes first attachment failed baseline and same source resume` fails on counting pre-attachment calls, erasing the initial gap or resetting a resumed cursor to source end
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `recovers source replacement with stable identities and carried model context` fails on trusting stale generation, losing model-selection context or hiding unrecoverable truncated ranges
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `keeps overlapping workflow and dispatch events ambiguously scoped` fails on counting time-overlapping calls in two runs without explicit ownership
+    - `.bkit/core/engine/commands/workflow/model-evidence.integration.test.ts` `preserves acknowledged progress when private caches disappear` fails on invalidating persisted facts or inflating attempt totals after cache loss
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `rolls back a refused step commit while evidence and journal writers contend` fails on advanced attempt, lost acknowledged facts, duplicate retry row, tail-only repair or same-command deadlock
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `commits completed step checkpoints before reporting portable evidence` fails on the real steps finish call omitting collection, a successful step commit missing its checkpoint, or local flush being reported as committed durability; exercise the actual call site before Group 2 passes
+
 <!-- bkit:task 6 end -->
+
 <!-- bkit:group 2 end -->
 
 <!-- bkit:group 3 start -->
-### TASK GROUP 3: Lifecycle and five-host dispatch transport
+
+### TASK GROUP 3: Lifecycle, dispatch and commit operation attribution
 
 <!-- bkit:task 7 start -->
-- [ ] **TASK 7:** Integrate sessions evidence and dispatch into lifecycle commands
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Register evidence/dispatch/return and current-host inputs, always record start/resume sessions and checkpoint handover/failure/close.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: Collect at completed-step boundaries while preserving step status and commit ordering.
-  - **UPDATE:** `.bkit/core/engine/render/models.ts`: Resolve effective installed role/configuration plus invocation overrides before snapshotting the dispatch; expose that producer for Task 8.
-  - **UPDATE:** `.bkit/core/engine/render/models.test.ts`: Cover effective installed pins, invocation overrides and unavailable configuration at dispatch time.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.test.ts`: Extend existing real repository lifecycle fixtures.
+
+- [ ] **TASK 7:** Integrate lifecycle collection and produce effective dispatch resolution
+  - **UPDATE:** `.bkit/core/engine/render/models.ts`: Resolve effective installed role/gateway plus explicit invocation overrides before dispatch, distinguishing configured role pins from inherited model behavior when full-history forks prevent overrides.
+  - **UPDATE:** `.bkit/core/engine/render/models.test.ts`: Cover dispatch-time override precedence and unavailable configuration.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Register evidence/return inputs on existing command specs; record every start/resume and collect bounded checkpoints before handover/failure/close.
+  - **READ:** `.bkit/core/engine/commands/workflow/steps.ts`: Preserve Task 6's completed-step collection and protected transaction; remaining lifecycle wiring must not postpone or bypass it.
+  - **READ:** `.bkit/core/engine/commands/workflow/ledgers.ts`: Preserve withInvocationBy model filling, configuredModel separation and explicit conflict refusal.
+  - **UPDATE:** `.bkit/core/engine/ledgers/telemetry.ts`: Correct writerProblem's frontmatter-only author-model guidance to explain invocation-supplied reported attribution and the unbound fallback, without changing writer authority or conflict refusal.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: Cover real command lifecycle using the same issued invocation and synthetic native metadata.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Use the same existing invocation and additive session/return records.
+  - **READ:** `docs/observability.md`: Preserve bounded collection and status failure distinctions.
   - **DEPENDS ON:** 3, 6
-  - **DONE WHEN:** Real lifecycle fixture runs persist correct active-run sessions and effective pre-spawn configuration, checkpoint every stated boundary, keep collection failures fail-open, and preserve status-log errors and prior-machine facts. The actual command spec exposes every new flag used by later tasks.
+  - **DONE WHEN:** All six named cases pass. The effective-model interface exists before Task 8 consumes it; every actual dispatch snapshots configuration once into its invocation before spawn, distinguishing effective inheritance from a role pin. Start/resume always emits known or explicit unknown session state. Every specified collection boundary is reached while collection errors remain bounded/nonfatal, status-authority errors retain their existing policy, and prior-machine facts survive. Real append coverage preserves reported by.model when the configured pin differs, omits unavailable reported models, refuses conflicting assertions and receives invocation-aware guidance instead of an unconditional frontmatter instruction.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `records every start and resume with known or explicit unknown identity` fails on a missing row, wrong active run or inherited Claude identity
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `snapshots effective dispatch configuration and explicit return boundaries` fails on late registry reconstruction, ignored invocation overrides or invented child linkage
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `checkpoints completed steps cooperative handover failure and close` fails on an omitted boundary or claiming an uncommitted checkpoint remotely durable
-    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `continues lifecycle on bounded collection failure while preserving prior facts` fails on host read errors failing close, lost cross-machine evidence or incorrect gap recovery
-    - `.bkit/core/engine/render/models.test.ts` `resolves effective installed dispatch models with invocation overrides` fails on reading only the current registry, ignoring overrides or inventing a model when effective configuration is unavailable
+    - `.bkit/core/engine/render/models.test.ts` `resolves effective installed dispatch model and invocation override` fails on using a later registry reconstruction, ignoring a known runtime override, or presenting a role pin as the effective model when a full-history fork inherits its parent
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `records every start and resume with known or explicit unknown identity` fails on missing session row, wrong active run or inherited host attribution
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `snapshots effective dispatch configuration and explicit return boundaries` fails on duplicated call identity, late configuration lookup or invented child/return linkage
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `checkpoints completed steps cooperative handover failure and close` fails on omitting a lifecycle boundary or describing uncommitted checkpoints as remotely durable
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `continues lifecycle on bounded collection failure while preserving prior facts` fails on failed host reads blocking close or erasing valid cross-machine/partial evidence
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `gives invocation aware author guidance and preserves configured override appends` fails on the real append diagnostic recommending only frontmatter model instead of invocation-supplied attribution; companion real appends retain reported by.model distinct from configuredModel, unavailable-model omission and explicit conflict refusal
+
 <!-- bkit:task 7 end -->
 
 <!-- bkit:task 8 start -->
-- [ ] **TASK 8:** Transport current invocation and effective dispatch across all host renders
-  - **UPDATE:** `.bkit/core/engine/render/hosts.ts`: Render current-runtime declaration transport, not a claim that the loaded file proves its host.
-  - **READ:** `.bkit/core/engine/render/models.ts`: Consume Task 7's existing effective dispatch-resolution interface without re-resolving after spawn.
-  - **UPDATE:** `.bkit/core/hooks/antigravity-hook.js`: Pass exact supported causal invocation metadata without assuming a conversation receipt proves a later command.
-  - **UPDATE:** `.bkit/core/.claude/hooks/bkit-preflight.sh`: Add only causally supported native handoff metadata.
-  - **UPDATE:** `.bkit/core/.cursor/hooks/bkit-preflight.sh`: Add only causally supported native handoff metadata.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Carry session/checkpoint and pre-spawn dispatch context through all invocation/retry paths.
-  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: Carry the same context through generation, parallel review, apply/review loops and owner answers.
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Cover normal/no-plan/group/challenge/remediation/decision-resume paths.
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: Cover diagnosis/reproduce/remediate/soak/retry/handover paths.
-  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Cover review/conflict/failure/retry/close paths.
-  - **UPDATE:** `.bkit/core/workflows/bkit-auto.md`: Carry actual runtime context into routed workflows.
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: Audit every actual spawn and lifecycle route, including parallel dispatch identifiers.
-  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: Exercise five-host render round trips and visible cross-host skill use.
-  - **DEPENDS ON:** 7
-  - **DONE WHEN:** Source/render audits demonstrate current-host declaration and pre-spawn configuration/return bookkeeping on every actual route in all five hosts. Unsupported exact selector transport remains explicitly unavailable; launcher environment behavior and subagent no-commit rules remain intact. Hook receipts preserve one control-character-safe native JSON output document and Antigravity's deny-once/identical-retry behavior with hashed retry records. Run existing `preflight-sh.integration.test.ts` and `antigravity-hook-commands.integration.test.ts` suites, and verify supported handoff on a pre-change installed fixture as well as a fresh install. A driver outside managed markers remains consumer-owned; a required migration is proposed for explicit owner authorization, never silently added. Shared instruction changes use the clause source and indexes, then final mirror refresh occurs in Task 14.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `records dispatch before every normal no plan group retry and remediation spawn` fails on any real invocation missing its own pre-spawn snapshot
-    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `carries runtime host and checkpoints across every lifecycle route` fails on missing host/context transport, skipped handover checkpoint or parallel identifier collision
-    - `.bkit/core/engine/render/hosts.test.ts` `renders runtime declarations independently of visible skill host` fails on rendered source location becoming identity evidence
-    - `.bkit/core/engine/render/hosts.test.ts` `preserves effective dispatch overrides and unsupported receipt capability` fails on guessing unavailable configuration or claiming unproven invocation-selector transport
-<!-- bkit:task 8 end -->
-<!-- bkit:group 3 end -->
 
-<!-- bkit:group 4 start -->
-### TASK GROUP 4: Commit operation attribution
+- [ ] **TASK 8:** Carry the issued invocation and effective configuration through all host routes
+  - **UPDATE:** `.bkit/core/engine/render/hosts.ts`: Extend existing host-specific transforms for supported current-runtime context.
+  - **UPDATE:** `.bkit/core/hooks/antigravity-hook.js`: Preserve shared native envelope/deny-retry semantics while exposing only supported causal metadata.
+  - **UPDATE:** `.bkit/core/.agents/plugins/bkit/hooks/bkit-rules.cjs`: Integrate supported metadata inside the current managed plugin region; preserve SessionStart and fallback behavior.
+  - **UPDATE:** `.bkit/core/.claude/hooks/bkit-preflight.sh`: Preserve one-JSON output and add only causally supported native metadata.
+  - **UPDATE:** `.bkit/core/.cursor/hooks/bkit-preflight.sh`: Preserve control-character-safe native output and supported metadata.
+  - **READ:** `.bkit/core/.codex/hooks/bkit-rules.cjs`: Preserve native session and parent-id limitations; a startup advisory is not command proof.
+  - **READ:** `.bkit/core/.opencode/plugin/bkit-rules.js`: Preserve current 1.x/2.x tool/event contracts and consumer-owned driver.
+  - **READ:** `.bkit/core/hooks/session-rules-advisory.js`: Reuse the current shared advisory boundary without a new session marker.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/core/workflows/bkit-auto.md`: Extend existing invocation transport through every actual normal/resume/retry/group/remediation/re-ask spawn without a second dispatch record.
+  - **UPDATE:** `.bkit/instructions.md`: Change repeated dispatch/context wording only in its canonical shared clause and sync its carriers.
+  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: Fix the unconditional frontmatter-model instruction in Who Wrote It. Invocation-bound authors let the existing engine fill reported attribution, keep configured pins separate, and preserve the explicit unbound fallback; resolve the supplied author-model conflict without expanding into #995's wider Context redesign.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Update its workflow index in the same change.
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: Audit each actual spawn and supported lifecycle context path.
+  - **UPDATE:** `.bkit/core/engine/render/hosts.test.ts`: Test host-rendered context independently of a visible skill's path.
+  - **UPDATE:** `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts`: Drive rendered hooks and fresh/existing install fixtures with synthetic envelopes and real subprocess output.
+  - **READ:** `.bkit/core/engine/audits/hooks/preflight-sh.integration.test.ts`: Preserve existing single-JSON, control-character and fail-closed preflight regression coverage.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **DEPENDS ON:** 7
+  - **DONE WHEN:** All six named source/render/hook cases pass for five hosts. Every actual spawn has one pre-spawn effective invocation snapshot and required return/checkpoint transport. Invocation-aware authoring no longer instructs an overridden model to assert its configured pin as by.model; actual conflict refusal and row-author meaning remain intact. Existing Codex fork_turns: none/followup_task rendering and fresh/existing install driver ownership stay covered, with single JSON output and existing hook retry/control-character suites passing. Unsupported causal selectors stay unavailable. If a driver migration is necessary, report exact shape/rewrite count for owner approval; do not claim that route complete or silently perform one.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `records one issued invocation before every normal no plan group retry and remediation spawn` fails on a missing pre-spawn snapshot, second dispatch identity or collision between parallel calls
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `carries runtime context and checkpoints across every lifecycle route` fails on a handover/return route missing context or checkpoints
+    - `.bkit/core/engine/render/hosts.test.ts` `renders runtime declarations independently of visible skill host` fails on rendered file location being treated as caller proof or managed runtime context being omitted
+    - `.bkit/core/engine/render/hosts.test.ts` `preserves effective dispatch overrides and unsupported native selector capability` fails on guessing unavailable configuration, dropping existing Codex fork_turns: none/followup_task rendering, confusing an inherited model with a configured override, or claiming a session-wide hook proves a later command
+    - `.bkit/core/engine/audits/hooks/session-rules-advisory.integration.test.ts` `transports supported native metadata without changing hook decisions or consumer drivers` fails on missing causal metadata on a supported route, extra or invalid JSON output, changed deny/retry semantics or overwritten existing-install driver logic
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `instructs invocation bound authors to preserve reported and configured model distinctions` fails on the receiving catalog/shared-context instruction still requiring an invocation-bound author to copy frontmatter model into by.model; check both invocation-aware guidance and the explicit unbound fallback, not an exact replacement sentence
+
+<!-- bkit:task 8 end -->
 
 <!-- bkit:task 9 start -->
-- [ ] **TASK 9:** Normalize and assert one lowercase host trailer in shared Git helpers
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/ledgers.ts`: Add shared Git-trailer formatting/assertion and thread current-operation context through scoped/bookkeeping/trigger helpers.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/ledgers.test.ts`: Exercise real Git interpretation and resulting local messages.
+
+- [ ] **TASK 9:** Normalize and assert the lowercase trailer in the shared commit helpers
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/ledgers.ts`: Add one Git-based bkit-host formatter/assertion to existing scoped/bookkeeping/trigger helpers using current invocation/action context.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts`: Assert actual local Git messages and replay/request policy with real temporary repositories.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/deployments.md`: Preserve commit, CI marker and publication behavior.
   - **DEPENDS ON:** 3
-  - **DONE WHEN:** Real Git messages contain exactly one lowercase allowlisted `bkit-host`, formatter passes are byte-idempotent, and invalid final messages are refused without changing other message semantics.
+  - **DONE WHEN:** All three named Integration cases pass. New operation messages contain exactly one lowercase allowlisted bkit-host, including explicit unknown, and repeated formatting is byte-identical. Subject, body, co-authors, unrelated trailers, final newline and CI behavior are preserved. Existing invocation/action/operation IDs are reused and their strict-versus-generic replay policy remains intact. Shared helpers preserve the ledger/journal dependency direction and do not close a ledgers/tests/steps command-layer cycle.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `normalizes duplicate case variants to one lowercase operation host trailer` fails on duplicate/mixed-case host keys or a borrowed run-host value
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `keeps host trailer formatting byte idempotent with unrelated message content` fails on body, co-author, other trailers, CI marker or final-newline drift
-    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `asserts final local messages and emits explicit unknown when caller is unresolved` fails on an invalid/missing final trailer reaching git commit
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `normalizes duplicate case variants to one lowercase operation host trailer` fails on duplicate/mixed-case host keys or borrowed run-host attribution
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `keeps host trailer formatting byte idempotent with unrelated message content` fails on subject/body/co-author/other-trailer/CI/final-newline drift
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `asserts final local messages and emits explicit unknown for unresolved caller` fails on missing/invalid final trailer reaching git commit or another operation replay mechanism being introduced
+
 <!-- bkit:task 9 end -->
 
 <!-- bkit:task 10 start -->
-- [ ] **TASK 10:** Cover every local and remote workflow commit surface
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches.ts`: Carry requesting operation context through throwaway landings, replay/resolution and remote fallback.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/prs.ts`: Submit and print exact normalized nonempty trailer bodies, preserving matching-head and subject checks.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/runs.ts`: Preserve current operation attribution in trigger commits.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/roadmap.ts`: Preserve current operation attribution in mirror commits.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Propagate operation context through failure/handover/close and shared commit helpers.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: Propagate operation context through step commits.
-  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Replace empty-body MCP merge instructions and cover direct commits with exact normalized message transport.
-  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: Match exact fallback body and owner-answer commit transport.
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Match direct build and all fallback message paths.
-  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: Match direct remediation/handover commit messages.
-  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Match ship squash and conflict/replay messages.
-  - **UPDATE:** `.bkit/core/prompts/bkit-ship-conflict-resolve.md`: Carry the current leaf invocation context into both existing `branches sync --merge` calls that can create the resolution merge commit, preserving their authorization and result routing.
-  - **READ:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: Preserve the leaf no-commit contract while carrying current-operation context wherever an existing authorized leaf path actually creates a commit.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches.test.ts`: Exercise the complete commit-surface matrix with real local Git and exact CLI/MCP payload capture at remote transport seams.
-  - **DEPENDS ON:** 8, 9
-  - **DONE WHEN:** Every design Commit surface row is covered by a fixture and its actual final message or exact remote payload is asserted; existing commits retain attribution and newly authored operations resolve their own host. Include the conflict-resolve leaf's `branches sync --merge` invocation in source/transport coverage; keep build-plan-tasks a non-committing leaf. Payload tests preserve matching-head, subject, CI semantics and unrelated trailers, and no empty-body fallback drops the trailer. Retain existing `runs.test.ts` coverage, record any load-related timeout recurrence, and preserve hard collector deadlines and existing assertions.
-  - **TEST FIRST:**
-    - `.bkit/core/engine/commands/workflow/branches.test.ts` `attributes step scoped bookkeeping trigger failure handover roadmap and close commits` fails on any local commit surface omitting the operation trailer
-    - `.bkit/core/engine/commands/workflow/branches.test.ts` `attributes throwaway landing replay and resolution to the current operation` fails on copying a source commit's host or inferring from worktree location
-    - `.bkit/core/engine/commands/workflow/branches.test.ts` `preserves exact trailer bodies through PR CLI and MCP fallback payloads` fails on an empty/different body, changed subject, lost matching-head check or requesting-host loss
-    - `.bkit/core/engine/commands/workflow/branches.test.ts` `refuses malformed final local and remote messages before publication` fails on a last-minute message alteration escaping the shared assertion
-<!-- bkit:task 10 end -->
-<!-- bkit:group 4 end -->
 
-<!-- bkit:group 5 start -->
-### TASK GROUP 5: Reporting, documentation and actual-boundary completion
+- [ ] **TASK 10:** Propagate operation attribution through every committing and remote payload path
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/branches.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/prs.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/runs.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/roadmap.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: Carry the current issued invocation through its local/remote commit surface; assert the final message/exact submitted or printed body while preserving existing authority and matching-head checks.
+  - **UPDATE:** `.bkit/instructions.md`: Change the workflow-gh-fallback shared clause to transport the exact normalized nonempty merge body; sync its carriers.
+  - **UPDATE:** `.bkit/core/workflows/bkit-design.md`: Carry direct commit context and the shared exact CLI/MCP message body through ordinary/failure/close paths.
+  - **UPDATE:** `.bkit/core/workflows/bkit-plan.md`: Carry direct commit context and the shared exact CLI/MCP message body through ordinary/failure/close paths.
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: Carry direct commit context and the shared exact CLI/MCP message body through ordinary/failure/close paths.
+  - **UPDATE:** `.bkit/core/workflows/bkit-debug.md`: Carry direct commit context and the shared exact CLI/MCP message body through ordinary/failure/close paths.
+  - **UPDATE:** `.bkit/core/workflows/bkit-ship.md`: Carry direct commit context and the shared exact CLI/MCP message body through ordinary/failure/close paths.
+  - **UPDATE:** `.bkit/core/prompts/bkit-ship-conflict-resolve.md`: Pass the current leaf invocation into the existing committing branches sync --merge boundary.
+  - **READ:** `.bkit/core/prompts/bkit-build-plan-tasks.md`: Preserve the existing no-commit leaf contract; no parallel direct commit path.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Update changed workflow index rows in the same task.
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: Update the conflict-resolver input/commit-transport contract in its index.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts`: Cover all local commit surfaces and exact CLI/MCP payloads using real local Git and offline command transport fixtures.
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: Verify every rendered fallback carries the exact body.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/deployments.md`: Preserve matching-head, branch/publication and CI marker contracts.
+  - **DEPENDS ON:** 8, 9
+  - **DONE WHEN:** All five named cases pass and every source-design Commit surface has actual local message or exact offline payload evidence. Newly authored landing/replay/resolution commits name their current operation; existing carried commits retain attribution. CLI/MCP payloads preserve subject, matching-head, CI behavior and unrelated trailers. The actual committing leaf is covered, no empty-body fallback remains, and every final message/body is asserted immediately before submission.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `attributes step scoped bookkeeping trigger failure handover roadmap and close commits` fails on any local surface omitting or borrowing operation attribution
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `attributes throwaway landing replay and resolution to the current operation` fails on copying a source trailer or inferring host from worktree location
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `preserves exact trailer bodies through PR CLI and MCP fallback payloads` fails on empty/different bodies, changed subject, lost matching-head or requesting-host attribution
+    - `.bkit/core/engine/commands/workflow/shared-checkout.integration.test.ts` `refuses malformed final local and remote messages before publication` fails on last-minute altered message bypassing the shared assertion
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `transports the exact normalized MCP merge body in every host workflow` fails on a rendered fallback using an empty body or dropping current operation context
+
+<!-- bkit:task 10 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Reporting, boundary proof and final documentation
 
 <!-- bkit:task 11 start -->
-- [ ] **TASK 11:** Project durable execution evidence into outcomes stats and harvest consistency
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Project the acknowledged fold and preserve execution during CI restatement.
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Construct execution only after the final checkpoint.
-  - **UPDATE:** `.bkit/core/engine/commands/analysis.ts`: Build per-run execution figures from outcomes only.
-  - **UPDATE:** `.bkit/core/engine/commands/stats.ts`: Render hosts/observed roles/session records/unverified fallback/coverage with legacy versus explicit uncertainty labels.
-  - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: Align run consistency projection, retaining Task 2's already synchronized timing classifiers and the unshipped scanner boundary.
-  - **UPDATE:** `.bkit/core/engine/commands/stats.test.ts`: Cover report and close/restate round-trip fixtures.
-  - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: Cover execution/outcome consistency and retain Task 2's timing/parity cases.
+
+- [ ] **TASK 11:** Project acknowledged evidence into close outcomes, stats and harvest consistency
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: Project the acknowledged evidence fold and retain execution on restatement.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: Construct execution only after the final bounded checkpoint.
+  - **UPDATE:** `.bkit/core/engine/commands/analysis.ts`: Build per-run figures from outcomes only.
+  - **UPDATE:** `.bkit/core/engine/commands/stats.ts`: Render observed role models, session records, unverified configuration and honest coverage/legacy absence.
+  - **UPDATE:** `scripts/harvest/bkit-harvest.mjs`: Align execution consistency projection while retaining its unshipped scanner boundary.
+  - **UPDATE:** `.bkit/core/engine/commands/stats.test.ts`: Cover new pure report projection and safe outcome-only inputs.
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts`: Cover real close plus CI restatement round trip.
+  - **UPDATE:** `scripts/harvest/bkit-harvest.test.mjs`: Cover consistency for synthetic execution outcomes.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Keep optional execution compatible with existing outcome rows.
+  - **READ:** `docs/observability.md`: Expose safe range coverage and separate attempt counts.
   - **DEPENDS ON:** 2, 7
-  - **DONE WHEN:** Stats reads no private stores, outcomes retain execution after CI enrichment and legacy/new uncertainty differ; observed role models, session records and configured fallbacks stay distinct. All listed tests pass and harvest step durations remain unchanged.
+  - **DONE WHEN:** All five named cases pass. Real close writes execution from acknowledged evidence; restatement/CI enrichment retains it. Stats opens no private host source and distinguishes legacy not-recorded, explicit unknown and partial ranges. Observed role models, selected/session models and configured fallbacks stay separate, harvest consistency matches, and the existing timing-parity tests remain passing.
   - **TEST FIRST:**
-    - `.bkit/core/engine/commands/stats.test.ts` `reports execution per run from outcomes without private host reads` fails on private-file access, missing per-run data or lost observed/fallback separation
+    - `.bkit/core/engine/commands/stats.test.ts` `reports execution per run from outcomes without private host reads` fails on private-file access or loss of observed/session/configured distinctions
     - `.bkit/core/engine/commands/stats.test.ts` `distinguishes legacy not recorded from explicit unknown coverage` fails on fabricated historical unknowns or hidden partial intervals
-    - `.bkit/core/engine/commands/stats.test.ts` `preserves execution through close restatement and CI enrichment` fails on the new close projection losing cross-session execution or admitting private details; keep unchanged restatement spreading as a regression assertion within the case
-    - `scripts/harvest/bkit-harvest.test.mjs` `keeps execution projection consistent with outcomes` fails on divergence from the engine's new execution facts; retain existing timing/parity assertions from Task 2
+    - `.bkit/core/engine/commands/stats.test.ts` `preserves exact model role and coverage attempt summaries` fails on alias merging, role loss or gap counts being confused with attempts
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `persists execution through close restatement and CI enrichment` fails on missing new close projection, lost cross-session evidence or private data in the outcome
+    - `scripts/harvest/bkit-harvest.test.mjs` `keeps execution consistency aligned with outcomes` fails on harvest projection diverging from the engine's evidence meanings
+
 <!-- bkit:task 11 end -->
 
 <!-- bkit:task 12 start -->
-- [ ] **TASK 12:** Prove actual supported host entrypoints and model acquisition capabilities
-  - **CREATE:** `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md`: Record versioned sanitized actual-host proof for every source design Entrypoint capability gate row.
+
+- [ ] **TASK 12:** Prove actual supported host entrypoints and native model capabilities
+  - **CREATE:** `docs/plans/202611/logs/836-record-host-model/build-host-capabilities.md`: Record versioned sanitized actual-host ground truth; NEW reason (a), no implemented capability proof record exists.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Inspect safe committed facts rather than raw private locators.
+  - **READ:** `docs/observability.md`: Record evidence limits and incomplete intervals explicitly.
   - **DEPENDS ON:** 5, 6, 8, 11
-  - **DONE WHEN:** The artifact maps every design entrypoint to actual direct/both-nesting/concurrent-chat evidence, proves a working normal platform/session route for all five hosts and documents model-call versus session-record capabilities. Every enabled database route has actual schema, Node 24.0.0, coherent-content and unchanged-footprint evidence. Unsupported/unavailable routes remain explicitly open and this task remains incomplete; unknown-only normal-path behavior cannot clear five-host acceptance. Use the built CLI to install disposable fresh and pre-change fixtures for these proofs; temporary installation is not the final repository mirror refresh. Any proof-driven source correction returns to its owning Task 3/4/5/6/7/8/11 and repeats its affected tests and actual boundary before the capability can be marked proven. Task 14 documents the resulting final capability state.
-  - **TEST FIRST:** n/a — @live actual-host verification; capture native ground truth and inspect the resulting committed sessions/outcomes/stats without publishing raw ids, paths or transcript text.
+  - **DONE WHEN:** The record maps every source-design entrypoint row to observed platform/session selection, direct/both-nesting/concurrent ownership and model call-versus-session capabilities, and proves a working required normal path on all five hosts. Every enabled database route has actual schema, minimum Node, coherent-content and unchanged-footprint evidence. Required unavailable or refused proof keeps this task incomplete; unknown-only support cannot clear acceptance. If proof requires a source correction, its owning earlier task changes/tests/gates are rerun before this task can pass.
+  - **TEST FIRST:** n/a — @live (golden) host boundary proof. Use explicitly authorized synthetic sessions and allowlisted metadata; actual native session/event linkage and resulting status/outcome/stats are ground truth. Unavailable private records are not read or simulated as verified.
+
 <!-- bkit:task 12 end -->
 
 <!-- bkit:task 13 start -->
-- [ ] **TASK 13:** Prove resulting remote squash messages for both transports
-  - **CREATE:** `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md`: Record exact sanitized submitted body, remote result SHA and inspected resulting message for CLI and MCP routes on an authorized disposable remote target.
-  - **DEPENDS ON:** 10, 11
-  - **DONE WHEN:** Both real CLI and MCP transport exercises preserve subject/matching-head/CI behavior and produce exactly one lowercase allowlisted `bkit-host` naming the requesting workflow operation. The artifact links the resulting commits and verifies their actual messages; missing remote access leaves this task incomplete rather than fixture-only success. Use the built implementation and disposable payload fixtures; return proof-driven corrections to Task 9/10 and repeat the affected local/payload and remote checks before claiming parity. Task 14 captures the final verified transport contract.
-  - **TEST FIRST:** n/a — @live remote API verification; real resulting commit messages are the ground-truth signal.
+
+- [ ] **TASK 13:** Prove real CLI and MCP resulting squash messages
+  - **CREATE:** `docs/plans/202611/logs/836-record-host-model/build-remote-trailers.md`: Record sanitized submitted body, result SHA and inspected resulting message for each authorized disposable transport; NEW reason (a), local fixtures have no remote-result evidence.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/deployments.md`: Use the existing publication authorization and matching-head rules.
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** Both real CLI and MCP exercises on an explicitly authorized disposable remote target preserve subject/matching-head/CI behavior and yield exactly one lowercase allowlisted bkit-host naming the requesting operation. Result commits and inspected messages are recorded. Missing access or authorization keeps this task incomplete and triggers an owner decision; it authorizes no production/account write. Source corrections return to Task 10 with its tests/gates repeated.
+  - **TEST FIRST:** n/a — @live (golden) remote API proof; the resulting remote commit message is the boundary-only signal.
+
 <!-- bkit:task 13 end -->
 
 <!-- bkit:task 14 start -->
-- [ ] **TASK 14:** Document proven contracts and refresh generated artifacts
-  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: Document the additive schema and evidence meanings.
-  - **UPDATE:** `.bkit/core/.bkit/cli.md`: Regenerate registered flags/output documentation through `pnpm cli:sync`.
-  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Match lifecycle/spawn/commit source changes.
-  - **UPDATE:** `.bkit/core/.bkit/providers.md`: State proven and unsupported host entrypoints and model/acquisition capabilities.
-  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: Match any changed prompt context contract.
-  - **UPDATE:** `docs/architecture.md`: Record resolver/collector and persistence boundaries in project-owned text below `bkit:end`.
-  - **UPDATE:** `docs/testing.md`: Record fixture and actual-host/remote proof procedures in project-owned text below `bkit:end`.
-  - **UPDATE:** `docs/observability.md`: Record the design's complete reason-to-action table, safe diagnostic references and gap-versus-attempt totals in project-owned text below `bkit:end`.
-  - **DEPENDS ON:** 8, 10, 11, 12, 13
-  - **DONE WHEN:** Every Documentation Updates row is implemented using Tasks 12/13's final proof results, instruction source/index checks pass, `pnpm build` yields current committed dist, and one final `pnpm tsx .bkit/core/engine/cli.ts upgrade` renders the installed copies. A fresh scratch consumer installed with the built CLI has the documented five-host payload/command footprint and `bkit check` reports no drift. A pre-change installed fixture retains consumer-owned hook drivers and verifies every supported handoff, with any migration requiring explicit owner authorization. The existing deepest static/unit/integration gate remains intact.
-  - **TEST FIRST:** n/a — documentation and generated artifacts; behavior tests belong to Tasks 1-11, actual proofs belong to Tasks 12/13, and fresh/existing-consumer dogfood verifies generated footprint.
+
+- [ ] **TASK 14:** Finalize proof-based documentation and regenerate the distribution
+  - **UPDATE:** `.bkit/core/.bkit/jsonl.md`: Match verified schema, commands, current capability results and changed workflow/prompt contracts; generate the CLI region from specs.
+  - **UPDATE:** `.bkit/core/.bkit/cli.md`: Match verified schema, commands, current capability results and changed workflow/prompt contracts; generate the CLI region from specs.
+  - **UPDATE:** `.bkit/core/.bkit/providers.md`: Match verified schema, commands, current capability results and changed workflow/prompt contracts; generate the CLI region from specs.
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: Match verified schema, commands, current capability results and changed workflow/prompt contracts; generate the CLI region from specs.
+  - **UPDATE:** `.bkit/core/.bkit/prompts.md`: Match verified schema, commands, current capability results and changed workflow/prompt contracts; generate the CLI region from specs.
+  - **READ:** `.bkit/instructions.md`: Preserve shared clause ownership and preview instruction sync before writing its carriers.
+  - **UPDATE:** `docs/architecture.md`: Implement its Documentation Updates row from the proven final source behavior.
+  - **UPDATE:** `docs/data-schema.md`: Implement its Documentation Updates row from the proven final source behavior.
+  - **UPDATE:** `docs/testing.md`: Implement its Documentation Updates row from the proven final source behavior.
+  - **UPDATE:** `docs/observability.md`: Implement its Documentation Updates row from the proven final source behavior.
+  - **READ:** `.agents/docs.md`: Preserve the existing topic index.
+  - **UPDATE:** `.agents/docs.md`: Keep topic scope rows accurate if the documented boundaries change.
+  - **READ:** `docs/architecture.md`: Preserve component ownership and file placement.
+  - **READ:** `docs/technology.md`: Keep the approved runtime, built-ins and source-to-dist conventions.
+  - **READ:** `docs/security.md`: Preserve metadata validation, private state and subprocess boundaries.
+  - **READ:** `docs/testing.md`: Use the lowest sufficient tier and retain real boundary ground truth.
+  - **READ:** `docs/data-schema.md`: Keep the detailed field contract in its existing catalog home.
+  - **READ:** `docs/observability.md`: Include all source-design reason-to-action rows and safe diagnostic correlation.
+  - **READ:** `docs/deployments.md`: Preserve distribution/branch procedures without CI edits.
+  - **DEPENDS ON:** 12, 13
+  - **DONE WHEN:** Every Documentation Updates row is implemented after capability proof and any source corrections; descriptions separate observed behavior from unsupported/planned routes. Shared-instruction/index checks pass, pnpm cli:sync matches specs, pnpm build produces matching dist, and one final source-CLI upgrade refreshes installed copies. A fresh scratch consumer built/installed through node dist/cli.js has the documented five-host command/payload footprint and passes bkit check; an existing-install fixture preserves owned driver regions and receives managed changes. The deepest declared static/unit/integration gate remains intact and passes through the build workflow.
+  - **TEST FIRST:** n/a — documentation, configuration and generated artifacts; behavior tests land with Tasks 1-11, and fresh/existing consumer checks inspect the generated distribution.
+
 <!-- bkit:task 14 end -->
-<!-- bkit:group 5 end -->
+
+<!-- bkit:group 4 end -->
+
+
 ### 🔒 Gate 2: Code Implementation Check
-- [ ] **No bolt-on:** Every new file traces to a Reuse Inventory reason.
-- [ ] **Extensions landed:** Existing components are extended as specified.
-- [ ] **No gate weakened:** Existing tests and publication checks remain intact.
-- [ ] **Red before code:** Each planned Unit/Integration test has its recorded red or existing-test update before its logic task.
-- [ ] **Tests unchanged:** Planned cases match the recorded red test lines.
-- [ ] **Unproven tests:** Only an owner-approved committed test exception clears an unproven planned case.
+
+- [ ] **No bolt-on:** Every new file traces to its Reuse Inventory reason.
+- [ ] **Extensions landed:** Existing invocation, append/confirmation and operation replay owners remain the single shared mechanisms.
+- [ ] **No gate weakened:** Existing authority, host refusal, matching-head and publication checks remain intact.
+- [ ] **Red before code:** Each planned Unit/Integration test has its red or existing-test update recorded before its logic task runs.
+- [ ] **Tests unchanged:** Planned cases match the recorded red lines; a later change to an earlier test repeats its TEST FIRST ownership.
+- [ ] **Unproven tests:** Only an owner-approved committed exception clears a planned test without proven red.
 - [ ] **Gate 2 — Verified:** Every applicable item above is checked.
 
 **Mandatory Tasks (Testing & Documentation):**
 
-- [ ] Match each Derived Test Matrix row to its owning task's completion evidence.
-- [ ] Fix tests broken by these changes and run the deepest declared local gate.
-- [ ] Verify safe diagnostics, private-artifact cleanup and all Documentation Updates.
+- [ ] Match every Derived Test Matrix row to its owning task's passing completion evidence.
+- [ ] Preserve and fix existing tests affected by these changes; run the deepest declared local gate.
+- [ ] Verify bounded sanitized diagnostics, partial evidence, private-artifact cleanup and all Documentation Updates.
+
 ### 🔒 Gate 3: Testing & Documentation Check
-- [ ] **Docs updated:** Every Documentation Updates row is complete.
-- [ ] **Docs index accurate:** Existing domain rows cover the final docs.
+
+- [ ] **Docs updated:** Every Documentation Updates row is implemented in its owning task.
+- [ ] **Docs index accurate:** Existing topic rows match the final boundaries.
 - [ ] **Gate 3 — Verified:** Every applicable item above is checked.
+
 ## Verification Plan
 ### Automated Tests
-- [ ] **Full Local Gate Suite:** Run `pnpm bkit:gate:static-unit-integration` and `bkit check` through the build workflow's gate; retain Unit/Integration output separately.
-- [ ] **Test Synchronization:** Run each task's named cases and update affected existing fixtures, then run `pnpm test:harvest` for the unshipped Node test suite.
-- [ ] **Build Configuration:** Retain `tsconfig.json` exclusion of `**/*.test.ts`, `tmp` and worktrees so tests/private artifacts do not ship.
-- [ ] **Unit:** Verify codec/fold/resolver/decoder/report behaviors with named cases from Tasks 1-4/11.
-- [ ] **Integration:** Verify real Git, local process, receipt/cache/source files, SQLite footprint and complete checkpoint matrix from Tasks 3/5-10.
-- [ ] **Minimum runtime:** Exercise enabled acquisition APIs on Node 24.0.0 as well as the current supported runtime.
-- [ ] **Dogfood:** Build, install all five host payloads into a fresh repo `tmp/` scratch consumer and inspect the documented on-disk/CLI footprint.
-- [ ] **Actual boundaries:** Review Tasks 12/13 artifacts for real host/session/model and resulting remote-message evidence; fixture success does not discharge them. Task 14 records their final results after all affected checks are repeated.
 
-No migrations, browser E2E or deployed application smoke test applies. This repository has no @live CI lane; the plan does not silently claim those owner/environment-dependent proofs ran in CI. Required actual-boundary results remain task completion conditions.
+Planning verification is limited to repository/source inspection, successful canonical ledger read-back, matching manifest/lockfile specifiers, checked local CLI versions and the dependency-outdated report. No implementation, feature tests, live host reads or remote merge exercise ran in this refresh.
+
+This review merge also ran `bkit tests plan-check` with existence refusal: zero plan problems and zero existence findings. That validates the plan's structure and named paths, not any planned feature behavior.
+
+The supplied historical spike observed Codex executable lineage and exact native metadata/child-link fields on one desktop route, and four local trailer fixtures passed. Its causal command/session join and actual per-call model semantics were not proven. Generic SQLite read-only/backup acquisition was disproven by source SHM mutation/creation. The checkpoint protocol and remote transport/results were not executed there. These are evidence limits; every feature proof below is planned work.
+
+- [ ] **Full Local Gate Suite:** The build workflow runs `pnpm bkit:gate:static-unit-integration` and `bkit check`, retains actual tier output and preserves the existing gate chain. Planning uses no machine test slot.
+- [ ] **Unit:** Tasks 1-4/7/8/10/11 exercise new codecs, invocation/caller decisions, folds, native decoding, effective model resolution, source/render transport and outcome projection through their named cases.
+- [ ] **Integration:** Tasks 3/5-11 exercise actual local process, native-envelope subprocess, private filesystem, SQLite, command, Git and close/restate boundaries. Assert source hashes/inventory, exact persisted rows, resulting commit messages and prepared replay bytes rather than only exit status.
+- [ ] **Test Synchronization:** Each logic task fixes affected existing tests. Task 2 changes both timing classifiers together; Tasks 3/6/7 retain invocation authority, receipt replay and compatibility coverage; Task 8 retains Codex fork/followup and named hook/preflight suites; Tasks 9/10 retain matching-head/refusal, foreign-index preservation and generic-versus-strict replay checks. Keep those existing results visible in implementation evidence. Preserve the cycle-free ledger/journal boundary in shared-helper changes. Run `pnpm test:harvest` for the maintainer Node suite, retaining its actual result.
+- [ ] **Minimum Runtime:** Every enabled acquisition API and storage route is proven on Node 24.0.0 and current runtime. Passing on the installed newer runtime or against newer typings alone is insufficient.
+- [ ] **Actual Boundaries:** Tasks 12/13 retain actual host/native event and resulting remote-message evidence. Missing access, host refusal, unsupported causal selectors or safe acquisition leave the owning required task incomplete; fixtures do not replace them.
+Documentation and distribution evidence belongs to Task 14's DONE WHEN: generated contract checks, matching `dist/`, refreshed mirrors and inspected fresh/existing consumer footprints. File footprint alone does not prove a host capability.
+- [ ] **Build Configuration:** Preserve `tsconfig.json` exclusion of `**/*.test.ts`, `tmp` and `.worktrees`; do not ship test-only/scratch/private evidence. New integration files follow the repository suffix convention.
+
+There is no application database migration, browser/mobile UI, deployed-service smoke test or new CI workflow in this plan. The repository has no automated @live lane; required external/native proof is held in Tasks 12/13. A future CI lane needs an explicit owner decision. These verification boxes are advisory; the runbook's checkable DONE WHEN conditions govern completion.
 ### 🔒 Gate 4: Automated Verification Check
-- [ ] **Gate 4 — Verified:** Every applicable automated check has retained command output or boundary evidence. These boxes are advisory; the runbook's completion conditions govern the build.
+
+- [ ] **Gate 4 — Verified:** Applicable automated checks have their actual output or boundary evidence retained. This checklist is advisory and does not replace a runbook completion condition.
 ### Manual Verification
 
 > [!CAUTION]
-> **Owner-run acceptance checks, advisory only.** Unticked checks here do not block approval or merge; required capability proofs are Tasks 12/13.
+> **Owner-run acceptance checks, advisory only.** Unticked boxes here do not block approval or merge. Required boundary proof is already in Tasks 12/13.
 
-- [ ] Run a workflow with a nested host, model switch and subagent; inspect its committed log, outcome and `bkit stats` for observed versus unverified evidence.
-- [ ] Resume on another machine/host with old private files unavailable; verify persisted facts remain and missing intervals are visible.
-- [ ] Inspect ordinary, landing and remote squash commit messages for exactly one lowercase `bkit-host` matching that operation.
-- [ ] Make a local source unavailable or slow; verify bounded completion, sanitized diagnostic and preserved prior acknowledged evidence.
+- [ ] Start a synthetic workflow in a nested host, change model and dispatch a child; inspect safe session/invocation/checkpoint/outcome/stats records for proven versus configured/session evidence.
+- [ ] Resume on another machine/host with earlier private stores unavailable; confirm acknowledged facts survive and missing intervals remain visible.
+- [ ] Inspect ordinary, failure, landing, leaf resolution and remote squash messages for one lowercase operation-host trailer.
+- [ ] Make a synthetic linked source unavailable, busy, unsupported or slow; confirm bounded completion preserves partial readings and reports safe reason/count information.
+
+Stop this planning phase after the draft is written. The build phase supplies the planned tests and actual-boundary proof.
