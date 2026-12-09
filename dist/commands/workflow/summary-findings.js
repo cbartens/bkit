@@ -1,4 +1,4 @@
-import { parseFindings, mergeFindings, normalizeLocation, lowDeferralKey, outOfGoalDeferralKey, findingGoal, snapshotFindings, } from "./challenge.js";
+import { parseFindings, mergeFindings, normalizeLocation, findingKey, matchesChallengeDeferral, findingGoal, snapshotFindings, } from "./challenge.js";
 import { decisionItems } from "./open-decision.js";
 const artifacts = (row) => Array.isArray(row.artifacts)
     ? row.artifacts.filter((p) => typeof p === "string")
@@ -85,24 +85,22 @@ export function challengeResolution(input, row, index, tasks) {
         const matches = tasks.filter((t) => {
             const location = /\*\*Location:\*\*\s*([^\n·]+)/.exec(t.text)?.[1];
             const severity = /\*\*Severity:\*\*\s*(\w+)/.exec(t.text)?.[1];
+            const normalizedLocation = normalizeLocation(location ?? "", input.root ?? process.cwd());
             const rounds = /\*\*Round:\*\*\s*([\d, ]+)/.exec(t.text)?.[1]?.split(",").map(Number) ?? [];
-            return (location !== undefined &&
-                normalizeLocation(location, input.root ?? process.cwd()) === f.location &&
-                severity === f.severity &&
+            return (normalizedLocation !== null &&
+                severity !== undefined &&
+                findingKey(normalizedLocation, severity, t.title) ===
+                    findingKey(f.location, f.severity, f.title) &&
                 rounds.includes(round));
         });
         const label = `build-challenge round ${round}: ${f.severity} ${f.location}`;
         const accepted = input.decisionFiles.some((p) => decisionItems(input.read, p).some((item) => /^Accept\b/.test(item.decision ?? "") &&
             [...item.text.matchAll(/(?<![\w@./-])[\w@./-]*[A-Za-z_][\w@./-]*:\d+/g)].some((m) => normalizeLocation(m[0], input.root ?? process.cwd()) === f.location)));
         const outOfGoal = f.severity !== "LOW" && f.goal === "out";
-        const deferralKey = f.severity === "LOW"
-            ? lowDeferralKey(input.fid, f.location)
-            : outOfGoal
-                ? outOfGoalDeferralKey(input.fid, f.location)
-                : undefined;
-        const rowFor = (status) => deferralKey !== undefined &&
+        const rowFor = (status) => (f.severity === "LOW" || outOfGoal) &&
             input.deferrals.some((d) => d.status === status &&
-                d.key === deferralKey &&
+                typeof d.key === "string" &&
+                matchesChallengeDeferral(d.key, input.fid, f) &&
                 typeof d.source === "string" &&
                 normalizeLocation(d.source, input.root ?? process.cwd()) === f.location);
         if (accepted)

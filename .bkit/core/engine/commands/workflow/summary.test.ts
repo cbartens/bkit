@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -405,6 +406,96 @@ describe("buildSummary", () => {
     expect(s.markdown).toContain("build-plan-verify (group 1) | PASS");
   });
 
+  it("resolves two challenge findings at one line through their own verified tasks", () => {
+    const titles = ["Retry never stops", "Result is discarded"];
+    const tasks = titles.map((title, i) =>
+      [
+        `<!-- bkit:task ${i + 2} start -->`,
+        `- [x] **TASK ${i + 2}:** ${title}`,
+        "  **Severity:** MEDIUM · **Fixable:** true · **Location:** `a.ts:10` · **Round:** 1",
+        "  - **DONE WHEN:** fixed.",
+        `<!-- bkit:task ${i + 2} end -->`,
+      ].join("\n"),
+    );
+    const plan = `<!-- bkit:group 2 start -->\n### TASK GROUP 2: Fixes\n${tasks.join("\n")}\n<!-- bkit:group 2 end -->`;
+    const challenge = {
+      type: "step-done",
+      step: "build-challenge",
+      verdict: "CONCERNS",
+      round: 1,
+      artifacts: ["challenge.md"],
+      challengeFindings: titles.map((title) => ({
+        severity: "MEDIUM",
+        location: "a.ts:10",
+        title,
+      })),
+    };
+    const verify = {
+      type: "step-done",
+      step: "build-plan-verify",
+      verdict: "PASS",
+      group: 2,
+      artifacts: ["verify.md"],
+    };
+    const params = {
+      rows: [challenge, verify],
+      plans: [{ path: "p.md", text: plan }],
+      read: reader({ "verify.md": "Verdict: PASS\nTasks: 2, 3\n<!-- verdict:end -->" }),
+    };
+    const result = buildSummary(input(params));
+    expect(result.verdict).toBe("PASS");
+    expect(result.markdown).toContain("group 2, task 2");
+    expect(result.markdown).toContain("group 2, task 3");
+    const partial = buildSummary(
+      input({
+        ...params,
+        read: reader({ "verify.md": "Verdict: PASS\nTasks: 2\n<!-- verdict:end -->" }),
+      }),
+    );
+    expect(partial.verdict).toBe("CONCERNS");
+    expect(partial.markdown).toContain("group 2, task 2");
+    expect(partial.markdown).not.toContain("group 2, task 3");
+    expect(
+      buildSummary(
+        input({
+          ...params,
+          plans: [{ path: "p.md", text: plan.replaceAll("**Round:** 1", "**Round:** 2") }],
+        }),
+      ).verdict,
+    ).toBe("CONCERNS");
+  });
+
+  it("a closed LOW deferral resolves its finding under the title key or a location-only key", () => {
+    const title = "Retry never stops";
+    const legacy = "682-summary-verb-challenge-low-c-ts-30";
+    const titleKey = `${legacy}-${createHash("sha256").update(title).digest("hex").slice(0, 8)}`;
+    const challenge = {
+      type: "step-done",
+      step: "build-challenge",
+      verdict: "CONCERNS",
+      round: 1,
+      artifacts: ["challenge.md"],
+      challengeFindings: [
+        { severity: "LOW", location: "c.ts:30", title: "  Retry   never stops  " },
+      ],
+    };
+    for (const key of [titleKey, legacy]) {
+      const deferral = { key, source: "./c.ts:30", status: "CLOSED", severity: "LOW" };
+      const result = buildSummary(input({ rows: [challenge], deferrals: [deferral] }));
+      expect(result.verdict).toBe("PASS");
+      expect(result.markdown).toContain("resolved by closed deferral");
+      for (const over of [
+        { source: "c.ts:31" },
+        { status: "OPEN" },
+        { key: `${titleKey}-other` },
+      ]) {
+        expect(
+          buildSummary(input({ rows: [challenge], deferrals: [{ ...deferral, ...over }] })).verdict,
+        ).toBe("CONCERNS");
+      }
+    }
+  });
+
   it("resolves challenge findings only through their matching round's verified tasks", () => {
     const finding = (n: number, severity: string, location: string) =>
       [
@@ -483,8 +574,8 @@ describe("buildSummary", () => {
           {
             ...challenge,
             challengeFindings: [
-              { severity: "CRITICAL", location: "a.ts:10", title: "Old defect" },
-              { severity: "HIGH", location: "b.ts:20", title: "Old second defect" },
+              { severity: "CRITICAL", location: "a.ts:10", title: "Fix a.ts:10." },
+              { severity: "HIGH", location: "b.ts:20", title: "Fix b.ts:20." },
             ],
           },
           verify,

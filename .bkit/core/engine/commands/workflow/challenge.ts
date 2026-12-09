@@ -2,11 +2,11 @@
 //
 // Each reviewer writes its findings as task blocks (`<!-- bkit:task N start -->`) under
 // `## Findings Log`, read through `parsePlanBlocks` like the plan's own tasks. The merge
-// dedupes them by location, drops the ones an earlier Decision Pause accepted, writes the
+// dedupes them by location, severity and normalized title, drops the ones an earlier Decision Pause accepted, writes the
 // CRITICAL / HIGH / MEDIUM ones into the plan as task blocks in new last groups (at most
 // `bkit.workflows.tasks.maxPerGroup` tasks and `maxTestsPerGroup` tests each) and writes each LOW one
 // as a deferral row. Task numbers carry on from the highest in the plan, so they stay
-// unique. A finding at the location and severity of an earlier task that is still open
+// unique. A finding at the location, severity and normalized title of an earlier task that is still open
 // reruns that task (its Round value gains this round) rather than adding a twin; one whose
 // earlier task is done from an earlier round is a new task. It then names the route:
 // `fix` (run the tasks: every one is fixable, in any round), `pause` (a task is not
@@ -22,6 +22,7 @@
 // `challenge-gate` status row.
 
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 
 import { appendLine, statusTimestamp } from "../../ledgers/status.js";
@@ -245,36 +246,36 @@ export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out"
   return f.goal === "out" || f.goal === "unnamed-attacker" ? "out" : "in";
 }
 
-/** How strongly a mark keeps a finding in goal when two reports meet at one location. */
+/** How strongly a mark keeps a repeated finding in goal. */
 const goalStrength = (goal: GoalMark | undefined): number =>
   goal === undefined || goal === "in" ? 2 : goal === "unnamed-attacker" ? 1 : 0;
 
 /**
- * The reports' findings as one list, deduped by location: the worse severity's
- * finding wins, and it is not fixable when either says so. Findings at an accepted
+ * The reports' findings as one list, deduped by location, severity and normalized title.
+ * A repeat keeps the first payload and is not fixable when either says so. Findings at an accepted
  * location are dropped and counted.
  */
 export function mergeFindings(
   reports: Finding[][],
   accepted: ReadonlySet<string>,
 ): { findings: Finding[]; dropped: number } {
-  const byLocation = new Map<string, Finding>();
+  const byFinding = new Map<string, Finding>();
   for (const f of reports.flat()) {
-    const prior = byLocation.get(f.location);
+    const key = findingKey(f.location, f.severity, f.title);
+    const prior = byFinding.get(key);
     if (prior === undefined) {
-      byLocation.set(f.location, f);
+      byFinding.set(key, f);
       continue;
     }
-    const worse = rank(f.severity) < rank(prior.severity) ? f : prior;
     const kept = goalStrength(f.goal) > goalStrength(prior.goal) ? f : prior;
-    const { goal: _drop, ...rest } = worse;
-    byLocation.set(f.location, {
+    const { goal: _drop, ...rest } = prior;
+    byFinding.set(key, {
       ...rest,
       ...(kept.goal ? { goal: kept.goal } : {}),
       fixable: prior.fixable && f.fixable,
     });
   }
-  const all = [...byLocation.values()];
+  const all = [...byFinding.values()];
   const findings = all.filter((f) => !accepted.has(f.location));
   return { findings, dropped: all.length - findings.length };
 }
@@ -563,13 +564,36 @@ function roundTrend(
   };
 }
 
-/** Stable identity shared by the challenge writer and its resolution reader. */
-export const lowDeferralKey = (fid: string, location: string): string =>
-  `${fid}-challenge-low-${location.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.toLowerCase();
+const normalizedTitle = (title: string): string => title.trim().replace(/\s+/g, " ");
+
+const deferralLocationKey = (
+  fid: string,
+  location: string,
+  category: "low" | "out-of-goal",
+): string =>
+  `${fid}-challenge-${category}-${location.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.toLowerCase();
+
+const titleSuffix = (title: string): string =>
+  createHash("sha256").update(normalizedTitle(title)).digest("hex").slice(0, 8);
+
+/** Stable title-qualified identity shared by the LOW writer and its resolution reader. */
+export const lowDeferralKey = (fid: string, location: string, title: string): string =>
+  `${deferralLocationKey(fid, location, "low")}-${titleSuffix(title)}`;
 
 /** Stable identity of an out-of-goal finding's deferral row. */
-export const outOfGoalDeferralKey = (fid: string, location: string): string =>
-  `${fid}-challenge-out-of-goal-${location.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`.toLowerCase();
+export const outOfGoalDeferralKey = (fid: string, location: string, title: string): string =>
+  `${deferralLocationKey(fid, location, "out-of-goal")}-${titleSuffix(title)}`;
+
+/** Match a title-qualified or historical location-only key within the finding's category. */
+export function matchesChallengeDeferral(
+  key: string,
+  fid: string,
+  finding: Pick<Finding, "severity" | "location" | "title">,
+): boolean {
+  const category = finding.severity === "LOW" ? "low" : "out-of-goal";
+  const locationKey = deferralLocationKey(fid, finding.location, category);
+  return key === locationKey || key === `${locationKey}-${titleSuffix(finding.title)}`;
+}
 
 /**
  * `docs/deferrals.jsonl` rows for the findings the merge does not build: a `LOW` finding is
@@ -583,7 +607,9 @@ export function challengeDeferrals(
     const low = f.severity === "LOW";
     return {
       kind: "deferral",
-      key: low ? lowDeferralKey(fid, f.location) : outOfGoalDeferralKey(fid, f.location),
+      key: low
+        ? lowDeferralKey(fid, f.location, f.title)
+        : outOfGoalDeferralKey(fid, f.location, f.title),
       type: "issue",
       category: "correctness",
       severity: f.severity,
@@ -609,8 +635,9 @@ interface MergedTask {
   end: number;
 }
 
-/** The key a finding and an earlier merged task share: location and severity. */
-const findingKey = (location: string, severity: string) => `${location}|${severity}`;
+/** The key a finding and an earlier merged task share: location, severity and normalized title. */
+export const findingKey = (location: string, severity: string, title: string) =>
+  `${location}|${severity}|${normalizedTitle(title)}`;
 
 /** Tasks the merge appended earlier, by `findingKey`, in plan order. */
 function mergedTasks(plan: string, cwd: string): Map<string, MergedTask[]> {
@@ -624,7 +651,7 @@ function mergedTasks(plan: string, cwd: string): Map<string, MergedTask[]> {
       .filter((r) => /^\d+$/.test(r))
       .map(Number);
     if (loc === null || sev === undefined || rounds.length === 0) continue;
-    const key = findingKey(loc, sev);
+    const key = findingKey(loc, sev, t.title);
     out.set(key, [
       ...(out.get(key) ?? []),
       { task: t.task, done: t.done, rounds, line: t.line, end: t.end },
@@ -844,7 +871,7 @@ export const challengeCommand: CommandSpec = {
         if (!fs.existsSync(planAbs))
           throw new CommandError(EXIT.USAGE, `--plan ${planArg} does not exist`);
         const before = fs.readFileSync(planAbs, "utf-8");
-        // Each finding against the earlier tasks at its location and severity: an open one
+        // Each finding against earlier tasks with its location, severity and normalized title: an open one
         // runs again; a done one from this round is this round's re-run and is left alone;
         // otherwise (none, or every match done in an earlier round: the fix did not hold)
         // the finding is a new task.
@@ -853,12 +880,14 @@ export const challengeCommand: CommandSpec = {
         const open: Array<{ f: Finding; at: MergedTask }> = [];
         const deferred: Finding[] = [...low];
         for (const f of outOfGoal) {
-          const at = (merged.get(findingKey(f.location, f.severity)) ?? []).find((t) => !t.done);
+          const at = (merged.get(findingKey(f.location, f.severity, f.title)) ?? []).find(
+            (t) => !t.done,
+          );
           if (at !== undefined) open.push({ f, at });
           else deferred.push(f);
         }
         for (const f of tasks) {
-          const earlier = merged.get(findingKey(f.location, f.severity)) ?? [];
+          const earlier = merged.get(findingKey(f.location, f.severity, f.title)) ?? [];
           const at = earlier.find((t) => !t.done);
           if (at !== undefined) open.push({ f, at });
           else if (!earlier.some((t) => t.rounds.includes(roundN))) fresh.push(f);
@@ -868,7 +897,10 @@ export const challengeCommand: CommandSpec = {
         const known = new Set(
           ledgerRows(path.join(top, "docs", "deferrals.jsonl")).map((r) => String(r.key)),
         );
-        const rows = challengeDeferrals(fid, deferred).filter((r) => !known.has(String(r.key)));
+        const rows = challengeDeferrals(
+          fid,
+          deferred.filter((f) => ![...known].some((key) => matchesChallengeDeferral(key, fid, f))),
+        );
         const lowRows = rows.filter((r) => r.reason === "low-severity").length;
         const outRows = rows.length - lowRows;
 

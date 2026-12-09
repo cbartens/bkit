@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -135,7 +136,7 @@ describe("bkit challenge merge with the real ledger commands", () => {
     // The real merge appended the row to the ledger file.
     const rows = deferralRows(cwd);
     expect(rows).toHaveLength(1);
-    const key = `${FID}-challenge-out-of-goal-src-a-ts-10`;
+    const key = `${FID}-challenge-out-of-goal-src-a-ts-10-${createHash("sha256").update("Odd retry path").digest("hex").slice(0, 8)}`;
     expect(rows[0]).toMatchObject({
       kind: "deferral",
       key,

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { outOfGoalDeferralKey } from "./challenge";
 import { challengeResolution, taskVerified } from "./summary-findings";
 import { parsePlanBlocks } from "./plan-blocks";
 import type { SummaryInput } from "./summary";
+
+const readFiles = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 
 const plan = `<!-- bkit:group 2 start -->
 ### GROUP 2: Fixes
@@ -20,7 +23,9 @@ const finding = {
   verdict: "FAIL",
   round: 1,
   artifacts: ["challenge.md"],
-  challengeFindings: [{ severity: "CRITICAL", location: "src/check.ts:10", title: "Defect" }],
+  challengeFindings: [
+    { severity: "CRITICAL", location: "src/check.ts:10", title: "Fix the finding." },
+  ],
 };
 const verify = {
   type: "step-done",
@@ -63,6 +68,86 @@ describe("task verification evidence", () => {
 });
 
 describe("challenge resolution evidence", () => {
+  it("matches OPEN and CLOSED out-of-goal deferrals by title or a legacy location key", () => {
+    const location = "src/odd.ts:7";
+    const titles = ["Retry never stops", "Result is discarded"];
+    const legacy = "summary-findings-challenge-out-of-goal-src-odd-ts-7";
+    const keys = titles.map(
+      (title) => `${legacy}-${createHash("sha256").update(title).digest("hex").slice(0, 8)}`,
+    );
+    const row = {
+      ...finding,
+      verdict: "CONCERNS",
+      challengeFindings: titles.map((title) => ({
+        severity: "MEDIUM",
+        location,
+        title,
+        goal: "out",
+      })),
+    };
+    const deferrals = keys.map((key, i) => ({
+      key,
+      source: `./${location}`,
+      status: ["OPEN", "CLOSED"][i],
+      severity: "MEDIUM",
+      reason: "out-of-goal",
+    }));
+    const resolve = (over: Partial<SummaryInput> = {}) =>
+      challengeResolution(input({ rows: [row], deferrals, ...over }), row, 0, []);
+    expect(resolve()).toEqual({
+      failures: [],
+      concerns: [`build-challenge round 1: MEDIUM ${location}, out of goal — deferred`],
+      resolved: [`build-challenge round 1: MEDIUM ${location}, resolved by closed deferral`],
+    });
+    for (const [status, concerns, resolved] of [
+      [
+        "OPEN",
+        Array(2).fill(`build-challenge round 1: MEDIUM ${location}, out of goal — deferred`),
+        [],
+      ],
+      [
+        "CLOSED",
+        [],
+        Array(2).fill(`build-challenge round 1: MEDIUM ${location}, resolved by closed deferral`),
+      ],
+    ] as const) {
+      const result = resolve({ deferrals: [{ ...deferrals[0]!, key: legacy, status }] });
+      expect(result?.failures).toEqual([]);
+      expect(result?.concerns).toEqual(concerns);
+      expect(result?.resolved).toEqual(resolved);
+      const low = resolve({
+        deferrals: [
+          {
+            ...deferrals[0]!,
+            key: "summary-findings-challenge-low-src-odd-ts-7",
+            status,
+            severity: "LOW",
+          },
+        ],
+      });
+      expect(low?.resolved).toEqual([]);
+      expect(low?.concerns).toEqual(Array(2).fill(`build-challenge round 1: MEDIUM ${location}`));
+    }
+    const wrongSource = resolve({
+      deferrals: deferrals.map((d) => ({ ...d, source: "src/other.ts:7" })),
+    });
+    expect(wrongSource?.resolved).toEqual([]);
+    expect(wrongSource?.concerns).toEqual(
+      Array(2).fill(`build-challenge round 1: MEDIUM ${location}`),
+    );
+    const accepted = resolve({
+      decisionFiles: ["log/build-decision-1-1.md"],
+      read: readFiles({
+        "log/status.jsonl": `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`,
+        "log/build-decision-1-1.md": `Status: DECIDED\n\n**Q1 — Gap:** ${location}\nDecision: Accept — known limitation`,
+      }),
+    });
+    expect(accepted?.resolved).toEqual([]);
+    expect(accepted?.concerns).toEqual(
+      Array(2).fill(`build-challenge round 1: MEDIUM ${location}, accepted limitation`),
+    );
+  });
+
   it("resolves a recorded finding only through its matching verified task", () => {
     const resolved = challengeResolution(input(), finding, 0, [task]);
     expect(resolved?.failures).toEqual([]);
@@ -107,7 +192,7 @@ describe("challenge resolution evidence", () => {
     const { challengeFindings: _snapshot, ...noSnapshot } = finding;
     const row = { ...noSnapshot, verdict: "CONCERNS" };
     const deferral = {
-      key: outOfGoalDeferralKey("summary-findings", location),
+      key: outOfGoalDeferralKey("summary-findings", location, "Odd retry path"),
       source: location,
       status: "OPEN",
       reason: "out-of-goal",
@@ -143,7 +228,7 @@ describe("challenge resolution evidence", () => {
         rows: [row],
         deferrals: [
           {
-            key: outOfGoalDeferralKey("summary-findings", location),
+            key: outOfGoalDeferralKey("summary-findings", location, "Odd retry path"),
             source: location,
             status: "CLOSED",
             reason: "out-of-goal",

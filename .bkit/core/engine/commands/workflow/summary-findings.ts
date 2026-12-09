@@ -2,8 +2,8 @@ import {
   parseFindings,
   mergeFindings,
   normalizeLocation,
-  lowDeferralKey,
-  outOfGoalDeferralKey,
+  findingKey,
+  matchesChallengeDeferral,
   findingGoal,
   snapshotFindings,
   type Finding,
@@ -130,11 +130,13 @@ export function challengeResolution(
     const matches = tasks.filter((t) => {
       const location = /\*\*Location:\*\*\s*([^\n·]+)/.exec(t.text)?.[1];
       const severity = /\*\*Severity:\*\*\s*(\w+)/.exec(t.text)?.[1];
+      const normalizedLocation = normalizeLocation(location ?? "", input.root ?? process.cwd());
       const rounds = /\*\*Round:\*\*\s*([\d, ]+)/.exec(t.text)?.[1]?.split(",").map(Number) ?? [];
       return (
-        location !== undefined &&
-        normalizeLocation(location, input.root ?? process.cwd()) === f.location &&
-        severity === f.severity &&
+        normalizedLocation !== null &&
+        severity !== undefined &&
+        findingKey(normalizedLocation, severity, t.title) ===
+          findingKey(f.location, f.severity, f.title) &&
         rounds.includes(round)
       );
     });
@@ -149,18 +151,13 @@ export function challengeResolution(
       ),
     );
     const outOfGoal = f.severity !== "LOW" && f.goal === "out";
-    const deferralKey =
-      f.severity === "LOW"
-        ? lowDeferralKey(input.fid, f.location)
-        : outOfGoal
-          ? outOfGoalDeferralKey(input.fid, f.location)
-          : undefined;
     const rowFor = (status: string) =>
-      deferralKey !== undefined &&
+      (f.severity === "LOW" || outOfGoal) &&
       input.deferrals.some(
         (d) =>
           d.status === status &&
-          d.key === deferralKey &&
+          typeof d.key === "string" &&
+          matchesChallengeDeferral(d.key, input.fid, f) &&
           typeof d.source === "string" &&
           normalizeLocation(d.source, input.root ?? process.cwd()) === f.location,
       );

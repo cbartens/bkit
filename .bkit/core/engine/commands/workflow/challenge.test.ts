@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -170,6 +171,178 @@ const deferrals = () => {
 };
 
 describe("bkit challenge merge", () => {
+  it("keeps two findings at one line with different titles", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Retry never stops" }));
+    write(R2, report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Result is discarded" }));
+    const result = await merge(...args([R1, R2]));
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ appended: 2, route: "fix" });
+    expect(
+      parsePlanBlocks(read(PLAN))
+        .tasks.slice(2)
+        .map((t) => t.title),
+    ).toEqual(["Retry never stops", "Result is discarded"]);
+    // Whitespace repeats still fold, while a different severity is its own finding.
+    const repeated = parseFindings(
+      report(
+        { sev: "MEDIUM", loc: "src/a.ts:10", title: "Retry   never stops" },
+        { sev: "MEDIUM", loc: "src/a.ts:10", title: "Retry never stops", fixable: false },
+        { sev: "HIGH", loc: "src/a.ts:10", title: "Retry never stops" },
+      ),
+      R1,
+      cwd,
+    );
+    const folded = mergeFindings([repeated], new Set()).findings;
+    expect(folded.map((f) => [f.severity, f.fixable])).toEqual([
+      ["MEDIUM", false],
+      ["HIGH", true],
+    ]);
+  });
+
+  it("a second finding at the line of an open earlier task gets its own task", async () => {
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "HIGH", loc: "src/a.ts:10", title: "Retry never stops" }));
+    expect((await merge(...args([R1], 1))).json).toMatchObject({ appended: 1, fixTasks: "3" });
+    write(R2, report({ sev: "HIGH", loc: "src/a.ts:10", title: "Result is discarded" }));
+    const second = await merge(...args([R2], 2));
+    expect(second.code).toBe(0);
+    expect(second.json).toMatchObject({ appended: 1, reopened: "", fixTasks: "4" });
+    expect(
+      parsePlanBlocks(read(PLAN))
+        .tasks.slice(2)
+        .map((t) => t.title),
+    ).toEqual(["Retry never stops", "Result is discarded"]);
+    // A different out-of-goal MEDIUM must not borrow the earlier task either.
+    write(PLAN, plan(2));
+    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Retry never stops" }));
+    await merge(...args([R1], 1));
+    write(
+      R2,
+      report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Result is discarded", goal: "out" }),
+    );
+    const outside = await merge(...args([R2], 2));
+    expect(outside.code).toBe(0);
+    expect(outside.json).toMatchObject({ appended: 0, reopened: "", outOfGoal: 1 });
+    expect(deferrals().map((row) => row.summary)).toEqual(["Result is discarded"]);
+  });
+
+  it("keeps each goal for different MEDIUM titles at one line", async () => {
+    for (const reports of [
+      [R1, R2],
+      [R2, R1],
+    ]) {
+      write(PLAN, plan(2));
+      write("docs/deferrals.jsonl", "");
+      write(
+        R1,
+        report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Retry never stops", goal: "in" }),
+      );
+      write(
+        R2,
+        report({ sev: "MEDIUM", loc: "src/a.ts:10", title: "Result is discarded", goal: "out" }),
+      );
+      const result = await merge(...args(reports));
+      expect(result.code).toBe(0);
+      expect(result.json).toMatchObject({ appended: 1, outOfGoal: 1, deferred: 0 });
+      expect(
+        parsePlanBlocks(read(PLAN))
+          .tasks.slice(2)
+          .map((t) => t.title),
+      ).toEqual(["Retry never stops"]);
+      expect(deferrals()).toHaveLength(1);
+      expect(deferrals()[0]).toMatchObject({
+        summary: "Result is discarded",
+        reason: "out-of-goal",
+      });
+    }
+  });
+
+  it("two LOW findings at one line get distinct deferral keys, and a location-only row still counts as written", async () => {
+    write(PLAN, plan(2));
+    const titles = ["Retry never stops", "Result is discarded"];
+    const keys = titles.map(
+      (title) =>
+        `${FID}-challenge-low-src-c-ts-1-${createHash("sha256").update(title).digest("hex").slice(0, 8)}`,
+    );
+    write(R1, report(...titles.map((title): F => ({ sev: "LOW", loc: "src/c.ts:1", title }))));
+    const first = await merge(...args([R1]));
+    expect(first.code).toBe(0);
+    expect(first.json).toMatchObject({ appended: 0, deferred: 2 });
+    expect(deferrals().map((row) => row.key)).toEqual(keys);
+    const stored = read("docs/deferrals.jsonl");
+    write(
+      R1,
+      report(
+        { sev: "LOW", loc: "src/c.ts:1", title: "  Retry   never stops  " },
+        { sev: "LOW", loc: "src/c.ts:1", title: titles[1] },
+      ),
+    );
+    expect((await merge(...args([R1]))).code).toBe(0);
+    expect(read("docs/deferrals.jsonl")).toBe(stored);
+    const legacy = {
+      kind: "deferral",
+      key: `${FID}-challenge-low-src-d-ts-2`,
+      source: "src/d.ts:2",
+      severity: "LOW",
+      reason: "low-severity",
+      summary: "Historical finding",
+    };
+    write("docs/deferrals.jsonl", `${stored}${JSON.stringify(legacy)}\n`);
+    const withLegacy = read("docs/deferrals.jsonl");
+    write(R2, report({ sev: "LOW", loc: "src/d.ts:2", title: "Another finding" }));
+    expect((await merge(...args([R2]))).code).toBe(0);
+    expect(deferrals()).toHaveLength(3);
+    expect(read("docs/deferrals.jsonl")).toBe(withLegacy);
+  });
+
+  it("writes separate out-of-goal MEDIUM deferrals and replays new and legacy keys", async () => {
+    write(PLAN, plan(2));
+    const low = {
+      kind: "deferral",
+      key: `${FID}-challenge-low-src-a-ts-10`,
+      source: "src/a.ts:10",
+      severity: "LOW",
+      reason: "low-severity",
+      summary: "Historical LOW",
+    };
+    const lowBytes = `${JSON.stringify(low)}\n`;
+    write("docs/deferrals.jsonl", lowBytes);
+    const titles = ["Retry never stops", "Result is discarded"];
+    const keys = titles.map(
+      (title) =>
+        `${FID}-challenge-out-of-goal-src-a-ts-10-${createHash("sha256").update(title).digest("hex").slice(0, 8)}`,
+    );
+    write(
+      R1,
+      report(
+        ...titles.map((title): F => ({ sev: "MEDIUM", loc: "src/a.ts:10", goal: "out", title })),
+      ),
+    );
+    const first = await merge(...args([R1]));
+    expect(first.code).toBe(0);
+    expect(first.json).toMatchObject({ appended: 0, deferred: 0, outOfGoal: 2 });
+    expect(deferrals().map((row) => row.key)).toEqual([low.key, ...keys]);
+    expect(read("docs/deferrals.jsonl").startsWith(lowBytes)).toBe(true);
+    const stored = read("docs/deferrals.jsonl");
+    expect((await merge(...args([R1]))).code).toBe(0);
+    expect(read("docs/deferrals.jsonl")).toBe(stored);
+    const legacy = {
+      kind: "deferral",
+      key: `${FID}-challenge-out-of-goal-src-d-ts-2`,
+      source: "src/d.ts:2",
+      severity: "MEDIUM",
+      reason: "out-of-goal",
+      summary: "Historical MEDIUM",
+    };
+    write("docs/deferrals.jsonl", `${stored}${JSON.stringify(legacy)}\n`);
+    const withLegacy = read("docs/deferrals.jsonl");
+    write(R2, report({ sev: "MEDIUM", loc: "src/d.ts:2", title: "Another finding", goal: "out" }));
+    expect((await merge(...args([R2]))).code).toBe(0);
+    expect(deferrals()).toHaveLength(4);
+    expect(read("docs/deferrals.jsonl")).toBe(withLegacy);
+  });
+
   it("merges one report", async () => {
     write(PLAN, plan(2));
     write(
@@ -195,13 +368,17 @@ describe("bkit challenge merge", () => {
     expect(severities(read(PLAN))).toEqual(["HIGH", "MEDIUM"]);
   });
 
-  it("keeps the worse severity", async () => {
+  it("merges a repeat of one finding into one task that is not fixable when either report says so", async () => {
     write(PLAN, plan(2));
-    write(R1, report({ sev: "MEDIUM", loc: "src/a.ts:10" }));
-    write(R2, report({ sev: "HIGH", loc: "./src/a.ts:10" }));
+    write(R1, report({ sev: "HIGH", loc: "src/a.ts:10", title: "Missing field" }));
+    write(
+      R2,
+      report({ sev: "HIGH", loc: "./src/a.ts:10", title: "Missing   field", fixable: false }),
+    );
     const r = await merge(...args([R1, R2]));
     expect(r.code).toBe(0);
     expect(r.json.appended).toBe(1);
+    expect(r.json.route).toBe("pause");
     expect(severities(read(PLAN))).toEqual(["HIGH"]);
   });
 
@@ -814,7 +991,7 @@ describe("bkit challenge merge", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       kind: "deferral",
-      key: `${FID}-challenge-out-of-goal-src-a-ts-10`,
+      key: `${FID}-challenge-out-of-goal-src-a-ts-10-${createHash("sha256").update("Odd retry path").digest("hex").slice(0, 8)}`,
       reason: "out-of-goal",
       severity: "MEDIUM",
       source: "src/a.ts:10",
@@ -936,7 +1113,9 @@ describe("bkit challenge merge", () => {
     expect(second.json).toMatchObject({ outOfGoal: 0, appended: 0, route: "none" });
     const rows = deferrals().filter((row) => row.reason === "out-of-goal");
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.key).toBe(`${FID}-challenge-out-of-goal-src-a-ts-10`);
+    expect(rows[0]!.key).toBe(
+      `${FID}-challenge-out-of-goal-src-a-ts-10-${createHash("sha256").update("Fix src/a.ts:10").digest("hex").slice(0, 8)}`,
+    );
   });
 
   it("a report with no Goal marks merges every finding as in goal and prints unmarked", async () => {
