@@ -180,6 +180,16 @@ export function transitionLabels(current, t) {
                 remove.add(l);
         want(label, true);
     }
+    if (t.next !== undefined) {
+        const label = t.next === undefined || t.next === null || t.next === "none"
+            ? null
+            : `${NEXT_LABEL_PREFIX}${t.next}`;
+        for (const l of have)
+            if (l.startsWith(NEXT_LABEL_PREFIX) && l !== label)
+                remove.add(l);
+        if (label !== null)
+            want(label, true);
+    }
     // A phase starting supersedes any earlier Failure Path.
     const failed = t.failed ?? (t.phase !== undefined ? false : undefined);
     if (failed !== undefined)
@@ -269,6 +279,11 @@ function boardPayload(ctx, status, target) {
 /** The flags of a label transition, checked. */
 function labelTransition(ctx) {
     const phase = str(ctx.flags.phase);
+    const next = str(ctx.flags.next);
+    if (next !== undefined && !["design", "plan", "build", "debug", "ship", "none"].includes(next))
+        throw new CommandError(EXIT.USAGE, "--next must be design, plan, build, debug, ship, or none");
+    if (phase !== undefined && next !== undefined)
+        throw new CommandError(EXIT.USAGE, "--phase cannot be combined with --next");
     if (phase !== undefined && !PHASE_LABELS.includes(`bkit:${phase}`)) {
         throw new CommandError(EXIT.USAGE, "--phase must be design, plan, build, debug, ship, or merged");
     }
@@ -279,7 +294,10 @@ function labelTransition(ctx) {
     if (board !== undefined && !BOARD_STATES.has(board)) {
         throw new CommandError(EXIT.USAGE, "--board must be progress or review");
     }
-    return { t: { phase, failed }, board: board };
+    return {
+        t: { phase, failed, next: next === "none" ? null : next },
+        board: board,
+    };
 }
 /** The printed transition for `current` labels. */
 function transitionOut(ctx, current, t, board) {
@@ -305,7 +323,7 @@ function labelsVerb(ctx) {
 /**
  * `--write`: read the issue's labels, write the transition (and the Linear / Jira
  * state), then move the board item. Each write that fails prints `done: false`
- * with its reason; the workflow sends the printed payload through the MCP instead.
+ * with its reason; unknown labels are null so fallback cannot replace them.
  */
 async function labelsWrite(ctx) {
     const { t, board } = labelTransition(ctx);
@@ -332,14 +350,16 @@ async function labelsWrite(ctx) {
     const read = await attempt("labels", ctx.log, async () => {
         current = await readLabels(target);
     });
-    const out = transitionOut(ctx, current, t, board);
-    const tracker = "done" in read && !read.done
+    const readFailed = "done" in read && !read.done;
+    const transition = transitionOut(ctx, current, t, board);
+    const out = readFailed ? { ...transition, labels: null } : transition;
+    const tracker = readFailed
         ? read
         : await attempt("labels", ctx.log, () => writeLabels(target, {
-            add: out.add,
-            remove: out.remove,
-            labels: out.labels,
-            state: out.trackerState,
+            add: transition.add,
+            remove: transition.remove,
+            labels: transition.labels,
+            state: transition.trackerState,
         }));
     let boardWrite = null;
     const project = readBkitConfig(repoRoot(ctx.cwd)).github;
@@ -835,7 +855,7 @@ export const issuesCommand = {
             run: blockedByVerb,
         },
         labels: {
-            summary: "Label arithmetic for a transition, the tracker state, and the board payload.",
+            summary: "Phase or next-workflow label arithmetic, the tracker state, and the board payload.",
             use: "workflow",
             flags: [
                 { name: "label", type: "string", repeatable: true, help: "a label the issue carries now" },
@@ -845,6 +865,11 @@ export const issuesCommand = {
                     help: "set this phase: design | plan | build | debug | ship | merged (drops next:* and bkit:failed)",
                 },
                 { name: "failed", type: "string", help: "bkit:failed on | off (a phase implies off)" },
+                {
+                    name: "next",
+                    type: "string",
+                    help: "set next workflow: design | plan | build | debug | ship | none (keeps the phase; refuses --phase)",
+                },
                 {
                     name: "board",
                     type: "string",
@@ -866,7 +891,7 @@ export const issuesCommand = {
             output: {
                 add: "labels to add",
                 remove: "labels to remove",
-                labels: "the full label set to write",
+                labels: "the full label set to write; null after a failed read: the fallback reads the issue's labels once and applies `add` / `remove`",
                 changed: "whether add or remove is non-empty",
                 autoRouteSuffix: `"${AUTO_ROUTE_SUFFIX}" when the label set carries ${AUTO_LABEL}, else ""`,
                 trackerState: "Linear or Jira issue state for this transition, from package.json; null under github, none, or no state move",

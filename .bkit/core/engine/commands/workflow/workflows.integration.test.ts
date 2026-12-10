@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -85,6 +86,81 @@ async function summarize(cwd: string) {
 }
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+it("real failure command queues debug only for a debug next step and rejects auto workflow", async () => {
+  const cwd = repo();
+  expect(spawnSync("git", ["init", "-q", "-b", "dev"], { cwd }).status).toBe(0);
+  const invoke = async (args: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand([...args, "--json"], COMMANDS, {
+      cwd,
+      classicVerbs: new Set(),
+      io: { stdout: (text) => out.push(text), stderr: (text) => err.push(text) },
+    });
+    return {
+      code,
+      err: err.join(""),
+      json: parseFailureOutput(out.join("")),
+    };
+  };
+  for (const [target, queued] of [
+    ["/bkit-build 864", []],
+    ["/bkit-debug 864", ["next:debug"]],
+  ] as const) {
+    const started = await invoke([
+      "workflows",
+      "start",
+      "--workflow=build",
+      `--fid=${FID}`,
+      `--month=${MONTH}`,
+    ]);
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json?.lock as { token: string; path: string };
+    const result = await invoke([
+      "workflows",
+      "fail",
+      "--workflow=build",
+      `--fid=${FID}`,
+      `--month=${MONTH}`,
+      `--token=${lock.token}`,
+      `--next-step=${target}`,
+      "--label=bkit:build",
+      "--label=bkit:auto",
+      "--label=customer",
+      "--label=next:ship",
+    ]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json?.labels).toEqual([
+      "bkit:build",
+      "bkit:auto",
+      "customer",
+      "bkit:failed",
+      ...queued,
+    ]);
+    expect(JSON.parse(read(cwd, STATUS).trim().split("\n").at(-1)!)).toMatchObject({
+      type: "workflow-failed",
+      workflow: "build",
+    });
+    expect(fs.existsSync(lock.path)).toBe(false);
+  }
+  const before = read(cwd, STATUS);
+  const invalid = await invoke([
+    "workflows",
+    "fail",
+    "--workflow=auto",
+    `--fid=${FID}`,
+    `--month=${MONTH}`,
+    "--next-step=/bkit-debug 864",
+  ]);
+  expect(invalid.code).toBe(2);
+  expect(invalid.err).toMatch(/workflow/);
+  expect(read(cwd, STATUS)).toBe(before);
+});
+
+function parseFailureOutput(output: string): Record<string, unknown> | null {
+  return output ? (JSON.parse(output) as Record<string, unknown>) : null;
+}
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });

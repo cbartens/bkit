@@ -73,14 +73,15 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
 
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
-- **Labels:** Phase labels `bkit:design`, `bkit:plan`, `bkit:build`, `bkit:debug`, `bkit:ship`, `bkit:merged` (mutually exclusive; a phase start drops the old phase, every `next:*` and `bkit:failed`). Additive labels: `bkit:auto` (the opt-in the cloud gate job reads before it starts a run), `bkit:failed` (Failure Path). `bkit issues labels --write` computes and writes each transition. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
+- **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
 - **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
 
 
+- **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
-- **Limits:** `bkit.workflows.debug.fix` / `.soak` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=` in fenced routing blocks below. `{FIX_ATTEMPT}` (Remediate rows) and `{SOAK_ATTEMPT}` (Soak rows) count across every debug run of the feature (`--all-runs`), before and after merge; there is no limit on runs. `{DEBUG_ATTEMPT}` is the run number, `{NORMAL_ATTEMPT}` the run's test round. A limit used up → fix → SOAK. Soak attempts used up with `ask` = true and not headless → the **Loop Question**, where `Try again` gives soak one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Failure Path**. `ask` = true and not headless → the **Loop Question** before each further attempt; a question never resets a count.
+- **Limits:** `bkit.workflows.debug.fix` / `.soak` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. `{FIX_ATTEMPT}` (Remediate rows) and `{SOAK_ATTEMPT}` (Soak rows) count across every debug run of the feature (`--all-runs`), before and after merge; there is no limit on runs. `{DEBUG_ATTEMPT}` is the run number, `{NORMAL_ATTEMPT}` the run's test round. A limit used up → fix → SOAK. Soak attempts used up with `ask` = true and not headless → the **Loop Question**, where `Try again` gives soak one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Failure Path**. `ask` = true and not headless → the **Loop Question** before each further attempt; a question never resets a count.
 - **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or once the feature's runs hold `debug.fix.maxAttempts` Remediate rows. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
@@ -92,7 +93,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
 
 ## 🤖 Failure Path
 
-1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`. `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{LOG_DIR}` is not held, `--stderr-file` also when no shell command failed; drop `--token` when `{LOCK_TOKEN}` is empty; `--max-exceeded` only when a `counters route` exit 1 (a `MAX_*` limit) sent the run here; `{LABEL_FLAGS}` = one `--label=<name>` per current `LABELS` entry (prior phase label persists). Record the failure, abort any rebase, release the lock, delete the session folder (drop `--session-dir` while `{SESSION_DIR}` is not held) — a `SOAK` run always hands over:
+1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`. `{STDERR_FILE}` = `{LOG_DIR}/{workflow}-stderr.md`, the last 20 lines of stderr — drop `--error-file` and `--stderr-file` while `{LOG_DIR}` is not held, `--stderr-file` also when no shell command failed; drop `--token` when `{LOCK_TOKEN}` is empty; `--max-exceeded` only when a `counters route` exit 1 (a `MAX_*` limit) sent the run here; `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry (prior phase label persists). Record the failure, abort any rebase, release the lock, delete the session folder (drop `--session-dir` while `{SESSION_DIR}` is not held) — a `SOAK` run always hands over:
    ```bash
    "{BKIT}" workflows fail --post --issue="{ISSUE_ID}" --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} --max-exceeded {LABEL_FLAGS} --step-number={N} --step-title="{Step Name}" --sub-step={M} --error-file="{LOG_DIR}/debug-error.md" --stderr-file="{LOG_DIR}/debug-stderr.md" --session-dir="{SESSION_DIR}"
    ```
@@ -276,11 +277,11 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    Route:
    - **If** exit 0 → hold `debugAttempt` as `DEBUG_ATTEMPT`, `debugMode` as `DEBUG_MODE`, `repro` as `REPRO`, `gates` as `GATES`.
    - **Else** → **Failure Path**.
-8. **Skip if** `ISSUE_ID` empty. Set the phase label `bkit:debug`, and drop the prior phase label, `next:*` and `bkit:failed`. `{LABEL_FLAGS}` = one `--label=<name>` per current `LABELS` entry:
+8. **Skip if** `ISSUE_ID` empty. Set the phase label `bkit:debug`, and drop the prior phase label, `next:*` and `bkit:failed`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
    ```bash
    "{BKIT}" issues labels --write --phase=debug --board=progress --issue={ISSUE_ID} --owner-repo={OWNER_REPO} {LABEL_FLAGS}
    ```
-   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`.
+   Hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE`, `board` as `BOARD`. Null → hold `--label` snapshot as `LABELS`.
    **If** `tracker.done` = false **or** `boardWrite.done` = false → apply the printed `labels` / `trackerState` / `board` via the tracker MCP (**Labels** fallback).
 9. **Skip if** `ISSUE_ID` empty. Comment:
    ```bash
@@ -715,7 +716,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    - Closes the run (telemetry, report, artifact links) and commits it.
 
    A feature branch then releases the lock and pushes with the HEAD-Subject Assertion. On `dev`, the run pushes its own commits and keeps the lock until sub-step 7 gates its CI run.
-   `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry when `{PR_OPEN}` = 1 (the subject carries ` bkit [auto route]` on `bkit:auto`), else empty. `{PR_OPEN}` = 0 adds ` bkit [verbose ci]`:
+   `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry when `{PR_OPEN}` = 1 (the subject carries ` bkit [auto route]` on `bkit:auto`), else empty. `{PR_OPEN}` = 0 adds ` bkit [verbose ci]`:
 
    **If** the no-issue warning was emitted → add `--warning="<that warning>"`.
 
@@ -783,7 +784,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    - **If** exit 0 → hold `number` as `PR_NUMBER` and `url` as `PR_URL` (the created or the adopted PR).
    - **If** exit 80 → `create_pull_request` with the printed `title` / `base` / `head` and the content of the printed `bodyFile` as `body` → hold its number as `PR_NUMBER` and its URL as `PR_URL`.
    - **Else** → **Failure Path**.
-6. **If** `TRIGGER_PR` = 1 → commit and push the CI-triggering head. `{LABEL_FLAGS}` = one `--label=<name>` per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
+6. **If** `TRIGGER_PR` = 1 → commit and push the CI-triggering head. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
 
    ```bash
    BKIT_PR_CONFLICT_CHECK=false "{BKIT}" branches push --mode=feature --require-ci --commit="chore({FID}): create-pr bkit [verbose ci]" {LABEL_FLAGS} --file="{STATUS}" --workflow=debug
@@ -864,8 +865,13 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    - **Else**, including a red, skipped, cancelled, absent or unavailable verification → **Failure Path**, naming the original and verifying evidence. A green configured workflow alone does not resolve a different selected workflow.
 
 8. **Skip if** `ISSUE_ID` empty. Move the board item to review:
+   Hold `NEXT` = ship when `PR_NUMBER` is set, or none in direct `dev` mode. Re-read labels; `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
    ```bash
-   "{BKIT}" issues labels --write --board=review --issue={ISSUE_ID} --owner-repo={OWNER_REPO}
+   "{BKIT}" issues fetch --issue="{ISSUE_ID}" --outbox="{OUTBOX}"
+   ```
+   Hold `labels` as `LABELS`; exit 80 → read it via the tracker MCP.
+   ```bash
+   "{BKIT}" issues labels --write --next={NEXT} --board=review --issue={ISSUE_ID} --owner-repo={OWNER_REPO} {LABEL_FLAGS}
    ```
    Hold `trackerState` as `TRACKER_STATE` and `board` as `BOARD`.
    **If** `tracker.done` = false **or** `boardWrite.done` = false → apply the printed `labels` / `trackerState` / `board` via the tracker MCP (**Labels** fallback).

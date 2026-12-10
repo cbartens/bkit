@@ -2209,6 +2209,64 @@ describe("postCommentOnce", () => {
 // ---------------------------------------------------------------------------
 
 describe("label writes", () => {
+  it("writeLabels creates missing next:* label on linear before updating issue labels and state", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "k";
+    const calls = stubFetch(
+      json({
+        data: {
+          issue: {
+            id: "issue-4",
+            team: { id: "team-1", states: { nodes: [{ id: "review", name: "In Review" }] } },
+          },
+          issueLabels: { nodes: [{ id: "stale", name: "next:plan", team: null }] },
+        },
+      }),
+      json({ data: { issueLabelCreate: { success: true, issueLabel: { id: "queue" } } } }),
+      json({ data: { issueUpdate: { success: true } } }),
+      json({ data: { issueUpdate: { success: true } } }),
+    );
+    await writeLabels(trackerTarget(linear(), { issue: "ENG-4" }), {
+      add: ["next:build"],
+      remove: ["next:plan"],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: "In Review",
+    });
+    expect(calls).toHaveLength(4);
+    expect(bodyOf(calls[1]!.init).query).toContain("issueLabelCreate");
+    expect(bodyOf(calls[1]!.init).variables.input).toEqual({
+      name: "next:build",
+      teamId: "team-1",
+    });
+    expect(bodyOf(calls[2]!.init).variables).toEqual({
+      id: "issue-4",
+      input: { addedLabelIds: ["queue"], removedLabelIds: ["stale"] },
+    });
+    expect(bodyOf(calls[3]!.init).variables.input).toEqual({ stateId: "review" });
+    const githubTarget = trackerTarget(github(), { issue: "12" });
+    await writeLabels(githubTarget, {
+      add: ["next:build"],
+      remove: ["next:plan"],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: null,
+    });
+    expect(gh.calls().filter((call) => call.includes("--method DELETE"))).toEqual([
+      "api repos/o/r/issues/12/labels/next%3Aplan --method DELETE",
+    ]);
+    process.env.BKIT_JIRA_API_KEY = "k";
+    const jiraCalls = jiraMcp({});
+    await writeLabels(trackerTarget(jira(), { issue: "PROJ-9" }), {
+      add: ["next:build"],
+      remove: [],
+      labels: ["customer", "bkit:plan", "bkit:auto", "next:build"],
+      state: null,
+    });
+    expect(bodyOf(jiraCalls[2]!.init).params.arguments.fields.labels).toEqual([
+      "customer",
+      "bkit:plan",
+      "bkit:auto",
+      "next:build",
+    ]);
+  });
   it("github: reads names; POSTs the added labels as JSON, DELETEs each removed one", async () => {
     gh.resp("repos/o/r/issues/12", JSON.stringify(["bkit:plan", "next:build"]));
     const t = trackerTarget(github(), { fid: "12-x" });

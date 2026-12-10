@@ -224,7 +224,7 @@ Tracker payloads (issue text, label transitions, comments); --post / --write sen
 | `fetch` | by hand | `--fid` `--issue` `--session-dir` `--outbox` | Read the run's issue into issue-description.md, issue-comments.json and issue-facts.json; prints the facts, never the body. |
 | `related` | workflow | **`--hits-file`** **`--out`** `--top` `--fid` `--issue` | Fetch each hit of the orchestrator's related-issue search and write the related-issues file. |
 | `blocked-by` | by hand | `--fid` `--issue` | The issues blocking the run's issue, with their states and the ones still open. |
-| `labels` | workflow | `--label` `--phase` `--failed` `--board` `--issue` `--owner-repo` `--write` `--fid` | Label arithmetic for a transition, the tracker state, and the board payload. |
+| `labels` | workflow | `--label` `--phase` `--failed` `--next` `--board` `--issue` `--owner-repo` `--write` `--fid` | Phase or next-workflow label arithmetic, the tracker state, and the board payload. |
 | `comment` | workflow | `--kind` `--purpose` `--audit-slug` `--report` `--step-number` `--step-title` `--workflow` `--workflow-heading` `--verdict` `--failures` `--scope` `--group` `--group-count` `--attempt` `--strategy` `--field` `--owner-repo` `--tree` `--pr-number` `--pr-url` `--run-id` `--artifact` `--ref` `--line` `--body-file` `--section` `--sub-step` `--error` `--error-file` `--stderr-file` `--post` `--session-dir` `--fid` `--issue` `--file` | The exact body of a ###### bkit:generated step, failure, handover, or audit comment; workflow steps only, never for ad-hoc comments. |
 
 ### `ledgers`

@@ -784,6 +784,99 @@ describe("bkit workflows start — resume facts", () => {
 // ---------------------------------------------------------------------------
 
 describe("bkit workflows fail", () => {
+  it("workflows fail adds next:debug only when --next-step targets /bkit-debug", async () => {
+    const cwd = repo();
+    for (const workflow of ["design", "plan", "build", "debug", "ship"]) {
+      for (const [target, expected] of [
+        [[], ["next:ship", "bkit:failed"]],
+        [["--next-step="], ["next:ship", "bkit:failed"]],
+        [["--next-step=/bkit-build 12"], ["next:ship", "bkit:failed"]],
+        [["--next-step=/bkit-debugger 12"], ["next:ship", "bkit:failed"]],
+        [["--next-step=/bkit-debug-more 12"], ["next:ship", "bkit:failed"]],
+        [["--next-step=/bkit-debug"], ["bkit:failed", "next:debug"]],
+        [["--next-step=/bkit-debug 12"], ["bkit:failed", "next:debug"]],
+      ] as const) {
+        const result = await run(
+          cwd,
+          wf(
+            "fail",
+            workflow,
+            `--label=bkit:${workflow}`,
+            "--label=bkit:auto",
+            "--label=customer",
+            "--label=next:ship",
+            ...target,
+          ),
+        );
+        expect(result.code, `${workflow} ${target.join(" ")}`).toBe(0);
+        expect(result.json.labels, `${workflow} ${target.join(" ")}`).toEqual([
+          `bkit:${workflow}`,
+          "bkit:auto",
+          "customer",
+          ...expected,
+        ]);
+      }
+    }
+    // A run that took its lock and fails for a non-debug reason still clears the queue label.
+    const started = await run(cwd, wf("start", "build"));
+    const locked = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${started.json.lock.token}`,
+        "--label=bkit:build",
+        "--label=next:ship",
+      ),
+    );
+    expect(locked.code, locked.err).toBe(0);
+    expect(locked.json.labels).toEqual(["bkit:build", "bkit:failed"]);
+  });
+
+  it("workflows fail before the lock keeps the waiting next label", async () => {
+    const result = await run(
+      repo(),
+      wf("fail", "build", "--label=bkit:plan", "--label=next:build"),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.labels).toEqual(["bkit:plan", "next:build", "bkit:failed"]);
+    expect(result.json.add).toEqual(["bkit:failed"]);
+  });
+
+  it("workflows fail adds next:debug alongside bkit:merged and bkit:failed on post-merge red ship CI", async () => {
+    const result = await mergedQueueFailure(["customer", "bkit:ship", "bkit:auto", "next:ship"]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.prState).toBe("MERGED");
+    expect(result.json.labels).toEqual([
+      "customer",
+      "bkit:auto",
+      "bkit:merged",
+      "bkit:failed",
+      "next:debug",
+    ]);
+  });
+
+  it("merged ship failure preserves label order while replacing stale next labels", async () => {
+    const result = await mergedQueueFailure([
+      "first",
+      "bkit:failed",
+      "bkit:auto",
+      "bkit:merged",
+      "next:plan",
+      "last",
+    ]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.labels).toEqual([
+      "first",
+      "bkit:auto",
+      "bkit:merged",
+      "last",
+      "bkit:failed",
+      "next:debug",
+    ]);
+    expect(result.json.add).toEqual(["next:debug"]);
+  });
   it("writes workflow-failed, releases its lock, and reports no handover", async () => {
     const cwd = repo();
     const started = await run(cwd, wf("start", "build"));
@@ -1800,6 +1893,33 @@ describe("bkit workflows fail", () => {
     expect(r.json.handoverNeeded).toBe(true);
   });
 });
+
+async function mergedQueueFailure(labels: string[]) {
+  const cwd = repo();
+  const bin = path.join(cwd, "queue-bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(
+    path.join(bin, "gh"),
+    '#!/bin/sh\necho \'{"number":9,"state":"MERGED","baseRefName":"dev","mergeCommit":{"oid":"abc"}}\'\n',
+    { mode: 0o755 },
+  );
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  try {
+    return await run(
+      cwd,
+      wf(
+        "fail",
+        "ship",
+        "--pr=9",
+        "--next-step=/bkit-debug 12",
+        ...labels.map((label) => `--label=${label}`),
+      ),
+    );
+  } finally {
+    restoreEnvironment("PATH", previous);
+  }
+}
 
 // ---------------------------------------------------------------------------
 
@@ -4297,7 +4417,88 @@ describe("bkit workflows links", () => {
   });
 });
 
+function failedWriteFetch(readSucceeds: boolean, current: string[]) {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const { query } = JSON.parse(String(init.body)) as { query: string };
+    if (
+      readSucceeds &&
+      query.includes("labels") &&
+      !query.includes("comments") &&
+      !query.includes("issueLabels")
+    )
+      return new Response(
+        JSON.stringify({
+          data: { issue: { labels: { nodes: current.map((name) => ({ name })) } } },
+        }),
+      );
+    return new Response("denied", { status: 403 });
+  });
+}
+
 describe("--post on fail / links", () => {
+  it("fail --post fallback withholds the full label set and retains labels read before a write failure", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "fixture";
+    const current = ["customer", "bkit:build", "bkit:auto", "next:ship"];
+    for (const [readSucceeds, expectedLabels, expectedAdd] of [
+      [false, null, ["bkit:failed", "next:debug"]],
+      [
+        true,
+        ["customer", "bkit:build", "bkit:auto", "bkit:failed", "next:debug"],
+        ["bkit:failed", "next:debug"],
+      ],
+    ] as const) {
+      const cwd = repo();
+      write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+      vi.stubGlobal("fetch", failedWriteFetch(readSucceeds, current));
+      const result = await run(
+        cwd,
+        wf(
+          "fail",
+          "build",
+          "--post",
+          "--step-number=7",
+          "--step-title=Implement",
+          "--error=fixture",
+          "--next-step=/bkit-debug",
+        ).map((a) => a.replace(`--fid=${FID}`, "--fid=eng-12-fixture")),
+      );
+      expect(result.code, result.err).toBe(0);
+      expect(result.json.labelsWrite).toMatchObject({ done: false, reason: "scope" });
+      expect(result.json.labels).toEqual(expectedLabels);
+      expect(result.json.add).toEqual(expectedAdd);
+      expect(result.json.trackerState).toBe("In Review");
+    }
+  });
+
+  it("fail --post prints the rule delta and no full set after a failed label read", async () => {
+    process.env.BKIT_LINEAR_API_KEY = "fixture";
+    const cwd = repo();
+    write(cwd, "package.json", JSON.stringify({ bkit: { tracker: { default: "linear" } } }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("denied", { status: 403 })),
+    );
+    const result = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        "--label=bkit:build",
+        "--label=bkit:auto",
+        "--label=next:ship",
+        "--next-step=/bkit-debug",
+        "--post",
+        "--step-number=7",
+        "--step-title=Implement",
+        "--error=fixture",
+      ).map((a) => a.replace(`--fid=${FID}`, "--fid=eng-12-fixture")),
+    );
+    expect(result.code, result.err).toBe(0);
+    expect(result.json.labels).toBeNull();
+    expect(result.json.add).toEqual(["bkit:failed", "next:debug"]);
+    expect(result.json.remove).toEqual(["next:ship"]);
+  });
+
   const saved = process.env.BKIT_LINEAR_API_KEY;
   afterEach(() => {
     vi.unstubAllGlobals();

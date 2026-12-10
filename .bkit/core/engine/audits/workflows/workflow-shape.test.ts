@@ -26,6 +26,154 @@ const ALL = ["auto", ...PHASES] as const;
 const workflow = (name: string) =>
   fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "workflows", `bkit-${name}.md`), "utf-8");
 
+describe("workflow queue handoffs", () => {
+  it("close issues labels lines pass the lifecycle --next value", () => {
+    for (const tracker of ["github", "linear", "jira"] as const) {
+      const closes = Object.fromEntries(
+        PHASES.map((phase) => [
+          phase,
+          stepBody(substituteWorkflow(workflow(phase), tracker).output, /Close Workflow/),
+        ]),
+      );
+      expect(closes.plan).toMatch(
+        /issues labels[^\n]*--next=build[^\n]*--board=review|issues labels[^\n]*--board=review[^\n]*--next=build/,
+      );
+      const buildCloses = reviewQueueLines(closes.build!);
+      expect(buildCloses).toHaveLength(2);
+      for (const line of buildCloses) expect(line).toContain("--next=ship");
+      expect(closes.design).toMatch(/issues labels[^\n]*--next=/);
+      expect(closes.design).toMatch(
+        /(?:0[–-]1|0\s*(?:or|\/|–|-)\s*1|at most (?:one|1)|(?:zero|0).{0,30}(?:one|1))/i,
+      );
+      expect(closes.design).toMatch(/(?:2\+|two or more|(?:>=|≥)\s*2)/i);
+      expect(closes.design).toMatch(/\bnone\b/);
+      expect(closes.design).toMatch(/\bplan\b/);
+      expect(closes.debug).toMatch(/issues labels[^\n]*--next=/);
+      expect(closes.debug).toMatch(/PR_NUMBER|PR.mode/);
+      expect(closes.debug).toMatch(/\bship\b/);
+      expect(closes.debug).toMatch(/\bnone\b/);
+      expect(closes.ship).toMatch(/issues labels[^\n]*--phase=merged/);
+      for (const phase of PHASES) {
+        const rendered = substituteWorkflow(workflow(phase), tracker).output;
+        expect(rendered, `${phase}/${tracker}`).toMatch(/labels: \[\{LABELS\}\]/);
+        expect(closes[phase]).toMatch(
+          /printed.*labels.*trackerState|labels.*trackerState.*printed/,
+        );
+      }
+      const linear = substituteWorkflow(workflow("plan"), "linear").output;
+      expect(linear).toMatch(
+        /save_issue_label[^\n]*save_issue\([^\n]*labels:[^\n]*save_issue\([^\n]*state:/,
+      );
+    }
+  });
+
+  it("build Failure Path passes --next-step and Steps 7-14 hold /bkit-debug as NEXT_STEP", () => {
+    const source = workflow("build");
+    const failure = stepBody(source, /Failure Path/);
+    expect(failure).toMatch(/workflows fail[^\n]*--next-step=/);
+    expect(failure).toMatch(/NEXT_STEP/);
+    expect(failure).toMatch(/(?:drop|omit)[^\n]*--next-step[^\n]*(?:empty|unset|not held)/i);
+    const sections = source.split(/(?=^#{2,3} .*Step \d+ —)/m);
+    for (const number of [7, 8, 9, 10, 11, 12, 13, 14]) {
+      const section = sections.find((text) => new RegExp(`^#{2,3} .*Step ${number} —`).test(text));
+      expect(section, `Step ${number}`).toBeDefined();
+      expect(section, `Step ${number}`).toMatch(
+        /NEXT_STEP[^\n]*\/bkit-debug|\/bkit-debug[^\n]*NEXT_STEP/,
+      );
+    }
+    for (const number of [1, 2, 3, 4, 5, 6]) {
+      const section = sections.find((text) => new RegExp(`^#{2,3} .*Step ${number} —`).test(text));
+      expect(section, `Step ${number}`).toBeDefined();
+      expect(section, `Step ${number}`).not.toMatch(
+        /NEXT_STEP[^\n]*\/bkit-debug|\/bkit-debug[^\n]*NEXT_STEP/,
+      );
+    }
+    expect(source).toMatch(
+      /(?:blocker|missing.plan|lock|auth|argument)[^\n]*(?:NEXT_STEP|next.step)/i,
+    );
+  });
+});
+
+describe("challenge round 1 workflow findings", () => {
+  it("build Failure Path re-runs workflows fail without --next-step on exit 6", () => {
+    const failure = stepBody(workflow("build"), /Failure Path/);
+    expect(failure).toMatch(/exit 6[^\n]*--next-step/);
+    expect(failure).toMatch(/exit 6[^\n]*clear `?NEXT_STEP`?/i);
+  });
+
+  it("close next-label writes carry a current label snapshot for the fallback", () => {
+    for (const tracker of ["github", "linear", "jira"] as const) {
+      for (const phase of ["design", "plan", "build", "debug"] as const) {
+        const close = stepBody(
+          substituteWorkflow(workflow(phase), tracker).output,
+          /Close Workflow/,
+        );
+        const writes = close
+          .replace(/\\\n\s*/g, " ")
+          .split("\n")
+          .filter((line) => line.includes("issues labels --write --next="));
+        expect(writes.length, `${phase}/${tracker}`).toBeGreaterThan(0);
+        for (const line of writes) expect(line, `${phase}/${tracker}`).toContain("{LABEL_FLAGS}");
+      }
+    }
+  });
+
+  it("close next-label snapshots single-quote each label name", () => {
+    for (const tracker of ["github", "linear", "jira"] as const) {
+      for (const phase of ["design", "plan", "build", "debug"] as const) {
+        const close = stepBody(
+          substituteWorkflow(workflow(phase), tracker).output,
+          /Close Workflow/,
+        );
+        const lines = close.split("\n");
+        const writeAt = lines
+          .map((line, i) => (line.includes("issues labels --write --next=") ? i : -1))
+          .filter((i) => i >= 0);
+        expect(writeAt.length, `${phase}/${tracker}`).toBeGreaterThan(0);
+        for (const at of writeAt) {
+          const window = lines.slice(Math.max(0, at - 12), at + 1);
+          const defLine = [...window].reverse().find((l) => l.includes("`{LABEL_FLAGS}` ="));
+          expect(
+            defLine,
+            `${phase}/${tracker}: no {LABEL_FLAGS} definition before the write`,
+          ).toBeDefined();
+          const def = defLine!.slice(defLine!.indexOf("`{LABEL_FLAGS}` ="));
+          expect(def, `${phase}/${tracker}`).toContain("--label='<name>'");
+          expect(def, `${phase}/${tracker}`).toContain("'\\''");
+        }
+      }
+    }
+  });
+
+  it("every rendered {LABEL_FLAGS} definition passes each label as one single-quoted argument", () => {
+    let seen = 0;
+    for (const name of ALL) {
+      for (const tracker of ["github", "linear", "jira"] as const) {
+        const rendered = substituteWorkflow(workflow(name), tracker).output;
+        for (const line of rendered.split("\n")) {
+          let from = line.indexOf("`{LABEL_FLAGS}` =");
+          while (from >= 0) {
+            seen += 1;
+            const next = line.indexOf("`{LABEL_FLAGS}` =", from + 1);
+            const def = line.slice(from, next >= 0 ? next : undefined);
+            expect(def, `${name}/${tracker}`).toContain("--label='<name>'");
+            expect(def, `${name}/${tracker}`).toContain("'\\''");
+            expect(def, `${name}/${tracker}`).not.toContain("--label=<name>");
+            from = next;
+          }
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(15);
+  });
+});
+
+function reviewQueueLines(text: string): string[] {
+  return text
+    .split("\n")
+    .filter((line) => line.includes("issues labels") && line.includes("--board=review"));
+}
+
 describe("interrupted reviewers", () => {
   it("routes a different refused reviewer through its own continuation", () => {
     for (const phase of ["build", "design", "plan"]) {

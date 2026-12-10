@@ -209,7 +209,7 @@ Every phase command (`design`, `plan`, `build`, `debug`, `ship`) shares this ske
 6. Step 2 — Worktree Setup         (`bkit worktrees setup`: create / resume / adopt; create / resume under `bkit.workflows.minFreeGb` free → `max` disk-prune steps first, still under → exit 12 (`.bkit/templates.md` § Disk prune); copy `bkit.workflows.worktree.copy` (default `.env`, `.env.local`), link `.bkit/.env` to the main checkout's copy (bkit's own token file; copied where a symlink is refused), `direnv allow` a `.envrc` identical to the main checkout's, install unless `bkit.workflows.worktree.install` is false; `bkit workflows start` + `bkit runtime row`; save input; `start-workflow` + `worktree-setup` step entries committed on `feat/{FID}`)
 7. Phase-specific steps            (subagent invocations, gates, per-step new comment post)
 8. Summary step                    (`bkit workflows summary` → commit → push (build and debug only) → verdict)
-9. Close Workflow                  (`bkit workflows close`, lock release, state → hand-off via `issue-update-review`; ship terminal `bkit:merged` + In Review via `issue-update-merged` (issue left OPEN — human reviews + closes); non-ship phases update state only, phase label unchanged; **final return** = verbatim `{phase}-summary.md` to user, then a plain-English offer, as the last actions)
+9. Close Workflow                  (`bkit workflows close`, lock release, state → hand-off via `issue-update-review`; ship terminal `bkit:merged` + In Review via `issue-update-merged` (issue left OPEN — human reviews + closes); non-ship phases keep the phase and set the next queue label where applicable; **final return** = verbatim `{phase}-summary.md` to user, then a plain-English offer, as the last actions)
 ```
 
 **Step convention:** every step ends with a `### 🔒 Gate N — {Step Name}` checklist (verify before you proceed) and a new tracker comment with one fenced section (§ Comment Lifecycle).
@@ -255,7 +255,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Foreign path** | Contract | debug | Exit 10 from `steps finish` or `workflows close` on `dev` = a file the run commits was modified before the run → **STOP** and write the `**Action needed — Foreign path:**` line (commit or revert the file, then say "continue"), recording the wait (`owner-pause`, `reason=foreign-path`) and the reply (`owner-answer`), never the **Failure Path**. |
 | **gh MCP fallback** | Contract | design, plan, build, debug, ship | `gh` primary for PR / CI / merge; exit 80 or `runtimeGithubCli` = false → mapped MCP tool, recorded with `bkit prs transport-row`; tracker reads and writes go through `bkit` verbs. One identical line in all five. |
 | **External tools** | Contract | auto | `gh` reads the PR and its CI run inside `bkit runs context`; exit 80 → **Failure Path**; tracker reads and writes go through `bkit` verbs, the tracker MCP only on `tracker.done` = false or exit 80. |
-| **Tracker** / **Labels** / **Comments** | Contract | all 6, once per tracker block | `bkit` verbs read and write the tracker; its MCP tools only when a verb exits 80 or prints `done` = false; writes best-effort, retry once after 5s. Phase labels mutually exclusive; a phase start drops `next:*` and `bkit:failed`; `bkit:auto`, `bkit:failed` additive (§ Tracker Integration); `bkit issues labels --write` writes each transition, the **Labels** line names the MCP fallback call. A step's `bkit` block posts its `comment` with `--post` before its gate and prints `tracker`; `tracker.done` = false → the tracker MCP posts it. Every gate includes `Issue comment attempted (Step N section)` without listing it; never edit prior content (§ Comment Lifecycle). |
+| **Tracker** / **Labels** / **Comments** | Contract | all 6, once per tracker block | `bkit` verbs read and write the tracker; its MCP tools only when a verb exits 80 or prints `done` = false; writes best-effort, retry once after 5s. Phase labels mutually exclusive; a phase start drops `next:*` and `bkit:failed`; close keeps the phase and sets `next:*` where a workflow follows; `bkit:auto`, `bkit:failed` additive (§ Tracker Integration); `bkit issues labels --write` writes each transition, the **Labels** line names the MCP fallback call. A step's `bkit` block posts its `comment` with `--post` before its gate and prints `tracker`; `tracker.done` = false → the tracker MCP posts it. Every gate includes `Issue comment attempted (Step N section)` without listing it; never edit prior content (§ Comment Lifecycle). |
 | **No issue** | Contract | design, plan, build, debug, ship | `ISSUE_ID` empty → run issue-less: no issue-tied tracker read, label, comment or board call; emit the no-issue warning once `FID` is held (§ Best-effort runs (no issue, no plan)). |
 | **Limits** | Contract | build, debug, ship | Each ask point's `ask` and limit from `package.json` `bkit.workflows.<workflow>.<point>`, frozen in the run's `workflow-started` row and read by `bkit counters route --point=` / `bkit counters max --point=` with `--file` and `--workflow` (§ Ask points). |
 | **Modes** | Contract | debug | `PUSH_MODE` (`PR\|LOCAL`) and `DEBUG_MODE` (`NORMAL\|SOAK`), both set at Step 1. |
@@ -825,7 +825,7 @@ Every command has a `🤖 Failure Path` section before Step 1. Any step, tool or
 
 **Standard failure (always):**
 
-1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`, then one call: `bkit workflows fail --workflow= --fid= --month= --token={LOCK_TOKEN} [--max-exceeded] {LABEL_FLAGS} --step-number= --step-title= --sub-step= --error-file="{LOG_DIR}/{workflow}-error.md" [--stderr-file=] [--next-step=]` (ship adds `--pr=`; both file flags are dropped while the log folder is not held: `{LOG_DIR}`, ship `{WORKTREE_PATH}`). An `--error-file` or `--stderr-file` that is missing, is not the run's `{workflow}-error.md` or `{workflow}-stderr.md` in its log folder, links out of it, is not a regular file with one link, or cannot be rewritten is skipped: never read, rewritten or quoted, named in `refusedFiles` (an error file also on the comment's `Error:` line, with the reason), and the failure is still recorded. State is changed only with a `--token`. An empty one counts as absent, because the failure came before Step 1 took the lock. With a token, the call appends `workflow-failed` (nothing when `status.jsonl` does not exist yet), aborts a rebase or merge in progress in the run's worktree, releases the caller's own lock (another owner's stays, reported as `lock.heldBy`), clears the sentinels (`.rebase-failed`; ship `.deferred-blocked`). Exit 6 = a refused `--next-step`: not one `/bkit-*` command line (a `/bkit-` command name, then optional single-space-separated arguments of letters, digits, `#`, `.`, `_` and `-`), or still holding an unsubstituted `{UPPER}` placeholder (refused before any write, no other usage error uses it). Exit 5 = the lock file survived; the printed comment already says `Lock removal failed`. It always prints `labels` (the current labels plus `bkit:failed`; a ship whose `--pr` already MERGED also moves to `bkit:merged`), `trackerState`, `handoverNeeded` (`--max-exceeded`, a sentinel existed, or a debug run in `SOAK`), and the `### Workflow Failure` `comment`. No dev push.
+1. Write the error text with the file tool to `{LOG_DIR}/{workflow}-error.md`, then one call: `bkit workflows fail --workflow= --fid= --month= --token={LOCK_TOKEN} [--max-exceeded] {LABEL_FLAGS} --step-number= --step-title= --sub-step= --error-file="{LOG_DIR}/{workflow}-error.md" [--stderr-file=] [--next-step=]` (ship adds `--pr=`; both file flags are dropped while the log folder is not held: `{LOG_DIR}`, ship `{WORKTREE_PATH}`). An `--error-file` or `--stderr-file` that is missing, is not the run's `{workflow}-error.md` or `{workflow}-stderr.md` in its log folder, links out of it, is not a regular file with one link, or cannot be rewritten is skipped: never read, rewritten or quoted, named in `refusedFiles` (an error file also on the comment's `Error:` line, with the reason), and the failure is still recorded. State is changed only with a `--token`. An empty one counts as absent, because the failure came before Step 1 took the lock. With a token, the call appends `workflow-failed` (nothing when `status.jsonl` does not exist yet), aborts a rebase or merge in progress in the run's worktree, releases the caller's own lock (another owner's stays, reported as `lock.heldBy`), clears the sentinels (`.rebase-failed`; ship `.deferred-blocked`). Exit 6 = a refused `--next-step`: not one `/bkit-*` command line (a `/bkit-` command name, then optional single-space-separated arguments of letters, digits, `#`, `.`, `_` and `-`), or still holding an unsubstituted `{UPPER}` placeholder (refused before any write, no other usage error uses it). Exit 5 = the lock file survived; the printed comment already says `Lock removal failed`. It always prints `labels` (the current phase plus `bkit:failed`, replacing stale `next:*` with `next:debug` only when `--next-step` targets `/bkit-debug`, otherwise clearing queue labels; a ship whose `--pr` already MERGED also moves to `bkit:merged`), `trackerState`, `handoverNeeded` (`--max-exceeded`, a sentinel existed, or a debug run in `SOAK`), and the `### Workflow Failure` `comment`. No dev push.
 2. `--post` posts `comment` and writes the labels and state (`tracker`, `labelsWrite`). If either prints `done` = false, the tracker MCP does that write.
 
 **Conditional handover** — only when `handoverNeeded` **and** a worktree exists. The handover agent `cd`s to `{WORKTREE_PATH}`. `/bkit-debug` decides `DEBUG_MODE` at Step 1, before the worktree exists, so a failure before the worktree goes straight to STOP:
@@ -1436,19 +1436,33 @@ Pluggable via `bkit install --tracker=<github|linear|jira|none>`. `bkit` verbs r
 
 ### Phase labels (mutually exclusive)
 
-Phase labels carry the `bkit:` namespace, so they cannot clash with consumer labels. Workflow code keeps them mutually exclusive: drop the prior phase label from `{LABELS}` before adding the new one. A phase start also drops every `next:*` label (next best workflow for an issue no workflow has started) and `bkit:failed` (a new run supersedes the failed one).
+Phase labels carry the `bkit:` namespace, so they cannot clash with consumer labels. They identify the active or most recently run workflow. A phase start drops the prior phase, every `next:*` queue label and `bkit:failed` (a new run supersedes the failed one).
 
 <!-- prettier-ignore -->
 | Label | Meaning |
 | --- | --- |
-| `bkit:design` | `/bkit-design` running |
-| `bkit:plan` | `/bkit-plan` running |
-| `bkit:build` | `/bkit-build` running |
-| `bkit:debug` | `/bkit-debug` running |
-| `bkit:ship` | `/bkit-ship` running |
+| `bkit:design` | `/bkit-design` active or most recently completed |
+| `bkit:plan` | `/bkit-plan` active or most recently completed |
+| `bkit:build` | `/bkit-build` active or most recently completed |
+| `bkit:debug` | `/bkit-debug` active or most recently completed |
+| `bkit:ship` | `/bkit-ship` active or failed |
 | `bkit:merged` | `/bkit-ship` completed; PR merged to `dev`; issue left **In Review** (open) — a human reviews post-merge and closes manually (bkit never auto-closes) |
 
-The phase label is kept through Close. The tracker state (GitHub `open`, Linear / Jira review state) carries the completion signal, and the label tells reviewers which workflow finished and names the next best one (`bkit:design` → plan, `bkit:plan` → build, `bkit:build` / `bkit:debug` → ship; with `bkit:failed` → debug). Ship exception: Close swaps `bkit:ship` → `bkit:merged`.
+Close keeps the phase label and sets the review status. Independent `next:*` labels identify issues waiting for another workflow, including completed phases. Bare `/bkit-auto` keeps `bkit:*` precedence over `next:*`; queue labels are tracker and board filters.
+
+When `issues labels --write` or `workflows fail --post` cannot read current labels, it prints `labels: null` with `add` / `remove`, whether or not `--label` was passed. The fallback makes one MCP read and writes the labels read plus `add` minus `remove`, else the Step 1 `--label` snapshot plus `add` minus `remove`; with no snapshot it writes `add` alone. It makes no second read, and state and board fallback still apply. A successful read or supplied current labels supports the replacement payload, including an empty array for explicit clearing. A failed write after a successful read retains that read's complete replacement.
+
+<!-- prettier-ignore -->
+| Transition | Queue intent |
+| --- | --- |
+| Design close | `next:plan` for 0–1 suggested plans; none for a split into 2+ child plans. |
+| Plan close | `next:build`. |
+| Build close | `next:ship`, including held local close. |
+| Debug close | `next:ship` in PR mode; none in direct `dev` mode. |
+| Ship close | `--phase=merged` replaces the phase and clears every `next:*`. |
+| Failure | `next:debug` only when `--next-step` targets `/bkit-debug`, in place of other `next:*`. A failure of a run that took its lock otherwise clears `next:*`; a failure before the lock (`workflows fail` without `--token`, `issues labels --failed=on`) keeps the waiting `next:*`. |
+
+Build Steps 7–14 post-code failures (code, test, gate, challenge, verify or CI) pass `/bkit-debug {FID}` as `--next-step`. Steps 1–6 and open-blocker, missing-plan, lock, auth and argument failures omit it. Ship passes its existing debug target on debuggable failures; design, plan, debug and auto failures require human triage and carry no queue label.
 
 ### Additive labels (do not drop phase)
 
@@ -1456,7 +1470,7 @@ The phase label is kept through Close. The tracker state (GitHub `open`, Linear 
 | Label | Added by | When |
 | --- | --- | --- |
 | `bkit:auto` | Human (via tracker UI) at issue creation | Opt-in gate for `/bkit-auto` CI-mode (ship / debug) dispatch: the `bkit_gate` job in `bkit-cloud.yml` starts no agent when it is absent. No workflow removes it; build and debug re-read it after their push and stop nothing. |
-| `bkit:failed` | Failure Path of any workflow | Workflow hit its Failure Path; human triage required. Phase label persists alongside, so reviewers see which workflow failed. Cleared by every phase start (`--phase=*` implies `--failed=off`), including `/bkit-debug` Step 1 and `/bkit-ship` Step 12 `bkit:merged`. |
+| `bkit:failed` | Failure Path of any workflow | Workflow hit its Failure Path; the phase persists. A debug next-step adds `next:debug`; other failures require human triage. Cleared by every phase start (`--phase=*` implies `--failed=off`), including `/bkit-debug` Step 1 and `/bkit-ship` Step 12 `bkit:merged`. |
 
 ### Tracker-specific state
 
@@ -1466,9 +1480,9 @@ Issue state semantics (GitHub `open`/`closed` + Projects v2; Linear / Jira `prog
 | Snippet | When |
 | --- | --- |
 | `issue-update-phase` | Step 1 of every phase. Sets phase label, tracker-specific "active" state. |
-| `issue-update-review` | Close Workflow of `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`. Hand-off state (GitHub no-op — phase label carries signal; Linear / Jira `review`). |
+| `issue-update-review` | Close Workflow of `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`. Keeps the phase, sets the next queue label where applicable and moves the board or issue state to review. |
 | `issue-update-merged` | `/bkit-ship` Step 12. Ship terminal — drop phase labels, add `bkit:merged`; GitHub left **open**, Linear / Jira `review`. bkit never closes / never sets Done — a human closes on acceptance (merge != acceptance). |
-| `issue-update-failed` | Failure Path. Adds `bkit:failed` additive label. |
+| `issue-update-failed` | Failure Path. Adds `bkit:failed` additive label; a failure before the lock keeps the waiting `next:*`. |
 | `issue-update-status` | Step 1 (design/plan/build/debug/ship) → "In progress"; phase Close (design/plan/build/debug) → "In review"; `/bkit-ship` Step 12 → "In review" (never "Done" — the board mirrors the issue, which stays open for human close). GitHub Projects v2 board (`bkit.tracker.github.project`; skipped if unset / absent). Linear / Jira no-op (issue state already carries it). |
 
 ### Comment lifecycle
@@ -1734,11 +1748,14 @@ bkit issues labels --phase=<design|plan|build|debug|ship|merged> --label=… →
 # Additive label (phase label persists alongside):
 bkit issues labels --failed=on|off --label=… → `labels` → `issue-update-failed` tracker snippet
 
+# Next-workflow intent (keeps the phase and replaces prior next:*; none clears it; refuses --phase):
+bkit issues labels --next=<design|plan|build|debug|ship|none> --label=… → `labels` → `issue-update-review` tracker snippet
+
 # Auto-route marker (no transition flag needed):
 bkit issues labels --label=… → `autoRouteSuffix` → `AUTO_ROUTE_SUFFIX` in the fence that commits or dispatches
 ```
 
-Phase labels (`bkit:design`/`bkit:plan`/`bkit:build`/`bkit:debug`/`bkit:ship`/`bkit:merged`) are mutually exclusive: drop the old one before adding the new one. `--phase` also drops every `next:*` label and `bkit:failed` (refuses `--failed=on`), so a started issue carries no stale next-step hint or Failure Path marker. `bkit:failed` skips the drop on its own and lives alongside the phase label. `--board=progress|review` adds the Projects v2 payloads. `trackerState` = the Linear or Jira state the transition moves to: `progress` on a phase start or `--board=progress`, `review` on `bkit:merged`, `bkit:failed` or `--board=review`, named by package.json `bkit.tracker.linear` / `bkit.tracker.jira` `progress` / `review` (defaults `started` / `In Review` on Linear, `In Progress` / `In Review` on Jira); null under github and none.
+Phase labels (`bkit:design`/`bkit:plan`/`bkit:build`/`bkit:debug`/`bkit:ship`/`bkit:merged`) are mutually exclusive: drop the old one before adding the new one. `--phase` also drops every `next:*` label and `bkit:failed` (refuses `--failed=on`), so a started issue carries no stale next-step hint or Failure Path marker. `--next=design|plan|build|debug|ship|none` replaces queue intent while keeping the phase and refuses a simultaneous `--phase`; `none` clears queue labels. `bkit:failed` on its own lives alongside the phase label. `--board=progress|review` adds the Projects v2 payloads. `trackerState` = the Linear or Jira state the transition moves to: `progress` on a phase start or `--board=progress`, `review` on `bkit:merged`, `bkit:failed` or `--board=review`, named by package.json `bkit.tracker.linear` / `bkit.tracker.jira` `progress` / `review` (defaults `started` / `In Review` on Linear, `In Progress` / `In Review` on Jira); null under github and none.
 
 ### Local gate scripts
 

@@ -591,11 +591,25 @@ async function failVerb(ctx: RunContext): Promise<number> {
   const failedSet = (current: string[]) => {
     const labels = transitionLabels(current, transition).labels;
     if (merged && !labels.includes("bkit:failed")) labels.push("bkit:failed");
-    return labels;
+    // A run without its lock failed before its phase started: it keeps the next label it waits under.
+    const debug = nextStep !== undefined && /^\/bkit-debug(?:\s|$)/.test(nextStep);
+    if (!debug && token === undefined) return labels;
+    return transitionLabels(labels, { next: debug ? "debug" : null }).labels;
   };
   const current = list(ctx.flags.label);
-  const labels = failedSet(current);
-  const add = labels.filter((l) => !current.includes(l));
+  const delta = (have: string[]) => {
+    const set = failedSet(have);
+    return {
+      labels: set,
+      add: set.filter((l) => !have.includes(l)),
+      remove: have.filter((l) => !set.includes(l)),
+    };
+  };
+  let { labels, add, remove } = delta(current) as {
+    labels: string[] | null;
+    add: string[];
+    remove: string[];
+  };
   const failedState = trackerState(transition, undefined, readBkitConfig(repoRoot(ctx.cwd)));
 
   // The failure comment, when the step is named.
@@ -640,7 +654,12 @@ async function failVerb(ctx: RunContext): Promise<number> {
         })
       : undefined;
   const labelsWrite =
-    ctx.flags.post === true ? await writeFailedLabels(ctx, fid, failedSet, failedState) : undefined;
+    ctx.flags.post === true
+      ? await writeFailedLabels(ctx, fid, failedSet, failedState, (read) => {
+          if (read === null) labels = null;
+          else ({ labels, add, remove } = delta(read));
+        })
+      : undefined;
 
   ctx.emit({
     row: state.row,
@@ -651,6 +670,7 @@ async function failVerb(ctx: RunContext): Promise<number> {
       token !== undefined &&
       (ctx.flags.maxExceeded === true || state.sentinels.length > 0 || state.soak),
     add,
+    remove,
     labels,
     trackerState: failedState,
     prState,
@@ -674,12 +694,15 @@ async function writeFailedLabels(
   fid: string | undefined,
   failedSet: (current: string[]) => string[],
   state: string | null,
+  onRead: (current: string[] | null) => void,
 ): Promise<TrackerOutcome> {
   const t = trackerTarget(ctx.cwd, { fid, issue: str(ctx.flags.issue) });
   const skip = skipOf(t);
   if (skip) return skip;
+  onRead(null);
   return attempt("labels", ctx.log, async () => {
     const current = await readLabels(t);
+    onRead(current);
     const labels = failedSet(current);
     await writeLabels(t, {
       add: labels.filter((l) => !current.includes(l)),
@@ -2787,8 +2810,9 @@ export const workflowsCommand: CommandSpec = {
         handoverNeeded:
           "--max-exceeded, a sentinel existed, or a debug run in SOAK mode: write the abort handover",
         add: "labels in the set that the issue does not carry yet",
+        remove: "labels the issue carries that the failed set drops",
         labels:
-          "the label set to write: the current labels plus bkit:failed (and bkit:merged for a merged ship PR)",
+          "the full failed label set; null after a failed --post read: the fallback reads the issue's labels once and applies `add` / `remove`",
         trackerState: "the Linear or Jira state for the failed issue (null under github, none)",
         prState: "the --pr PR's state, or null",
         comment:

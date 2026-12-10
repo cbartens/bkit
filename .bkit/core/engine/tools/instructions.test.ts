@@ -58,6 +58,169 @@ import { substituteWorkflow } from "../render/trackers";
  */
 const CORPUS_CASE = { timeout: localLimit(60_000) };
 
+it("tracker-next-labels and workflow Labels clauses stay synced across rules, workflows, and update-tracker", () => {
+  const rules = parseRuleEntries(STORE, "Rules");
+  const next = rules.find((entry) => entry.name === "tracker-next-labels");
+  const labels = parseClauses(STORE).find((entry) => entry.name === "workflow-labels");
+  expect(next).toBeDefined();
+  expect(labels).toBeDefined();
+  expect(next!.text).not.toMatch(/Do not put a `next:\*` label alongside a workflow label/);
+  expect(next!.text).toMatch(/(?:alongside|coexist|independent|orthogonal)/i);
+  const source = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf8");
+  expect(source).toContain(next!.text);
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  expect(utility).toContain(next!.text);
+  const wording = labels!.texts.join("\n");
+  for (const token of ["next:plan", "next:build", "next:ship", "next:debug"])
+    expect(wording).toContain(token);
+  for (const phase of ["auto", "design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${phase}.md`),
+      "utf8",
+    );
+    expect(text, phase).toContain(wording);
+  }
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  expect(auto).toContain('runs context --phase="{PHASE}" --arg="{ARG}"');
+  expect(auto).not.toMatch(/runs context[^\n]*--next=/);
+  expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
+});
+
+it("update-tracker preserves reviewed workflow queues and excludes active merged and standing issues", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const labels = utility.slice(
+    utility.indexOf("   - **Labels:**"),
+    utility.indexOf("   - **Status:**"),
+  );
+  const status = utility.slice(
+    utility.indexOf("   - **Status:**"),
+    utility.indexOf("   - **Status:**") + 2600,
+  );
+  expect(labels).not.toMatch(/workflow label[^\n]*is present[^\n]*remove every `next:\*`/);
+  expect(labels).toMatch(
+    /(?:review|completed)[^\n]*(?:preserve|retain|keep)|(?:preserve|retain|keep)[^\n]*(?:review|completed)/i,
+  );
+  expect(labels).toMatch(
+    /(?:active|in.progress)[^\n]*(?:nonfailed|non-failed|not.failed|without[^\n]*bkit:failed)/i,
+  );
+  for (const token of ["bkit:merged", "area", "audit", "manage"]) expect(labels).toContain(token);
+  expect(labels).toMatch(/(?:preserve|retain|keep)[^\n]*bkit:/i);
+  for (const tracker of ["github", "linear", "jira"] as const) {
+    const rendered = substituteWorkflow(status, tracker).output;
+    expect(rendered, tracker).toMatch(
+      /(?:review[^\n]*(?:retain|preserve|keep)|(?:retain|preserve|keep)[^\n]*review)/i,
+    );
+    expect(rendered, tracker).not.toMatch(
+      /\*\*If\*\* a workflow label is present → (?:the option named )?`\{PROGRESS_STATE\}`/,
+    );
+  }
+});
+
+it("update-tracker keeps the waiting next label on a failed issue", () => {
+  const utility = fs.readFileSync(
+    path.join(REPO_ROOT, ".bkit/core/prompts/bkit-utility-update-tracker.md"),
+    "utf8",
+  );
+  const failed = utility
+    .split("\n")
+    .find((line) => line.includes("**Else if** `bkit:failed` is present"));
+  expect(failed).toBeDefined();
+  expect(failed).not.toMatch(/Remove other `next:\*`/);
+  expect(failed).toMatch(/(?:preserve|keep|retain)[^\n]*`next:\*`/i);
+  expect(failed).toContain("next:debug");
+});
+
+it("workflow-labels-transition fallback applies the delta to one MCP read, else the Step 1 snapshot", () => {
+  const clause = parseClauses(STORE).find((entry) => entry.name === "workflow-labels-transition");
+  expect(clause).toBeDefined();
+  const text = clause!.texts.join("\n");
+  expect(text).not.toMatch(/omit label writes/i);
+  expect(text).toContain("labels: null");
+  expect(text).toMatch(/\badd\b[\s\S]*\bremove\b/);
+  expect(text).toMatch(/one read[^\n]*MCP|MCP[^\n]*one read/i);
+  expect(text).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(text).toMatch(
+    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
+  );
+  expect(text).toMatch(/no (?:further|second) read|no retry/i);
+});
+
+it("auto failure label fallback reads labels before applying the delta", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  const start = auto.indexOf("Add `bkit:failed`");
+  expect(start).toBeGreaterThan(-1);
+  const end = auto.indexOf("**STOP**, no further downstream steps", start);
+  expect(end).toBeGreaterThan(start);
+  const step = auto.slice(start, end);
+  expect(step).toMatch(/one read[^\n]*MCP|MCP[^\n]*one read/i);
+  expect(step).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(step).not.toContain("labels: [{LABELS}]");
+  expect(step).not.toMatch(/null `labels`: apply `add`\/`remove`/);
+});
+
+it("Tracker Integration label fallback matches the workflow-labels-transition clause", () => {
+  const doc = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.bkit/workflows.md"), "utf8");
+  const start = doc.indexOf("## Tracker Integration");
+  expect(start).toBeGreaterThan(-1);
+  const section = doc.slice(start).split("\n## ")[0];
+  expect(section).not.toContain("Omit fallback label writes");
+  expect(section).not.toContain("has no supplied `--label` snapshot");
+  expect(section).toContain("labels: null");
+  expect(section).toMatch(/one (?:MCP )?read|MCP[^\n]*one read/i);
+  expect(section).toMatch(/labels read[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i);
+  expect(section).toMatch(
+    /Step 1[^\n]*`--label`[^\n]*snapshot[^\n]*plus[^\n]*add[^\n]*minus[^\n]*remove/i,
+  );
+});
+
+it("workflow-labels-transition fallback writes only the rule additions from an empty snapshot", () => {
+  const entry = parseClauses(STORE).find((item) => item.name === "workflow-labels-transition");
+  expect(entry).toBeDefined();
+  const text = entry!.texts.join("\n");
+  expect(text).toMatch(/`--label` snapshot plus `add` minus `remove`, else `add` alone/i);
+  expect(text).toMatch(/(?:only|alone)[^\n]*`add`|`add`[^\n]*(?:only|alone)/i);
+  expect(text).toContain("bkit:failed");
+});
+
+it("phase-start label write keeps the snapshot when labels is null", () => {
+  for (const name of ["design", "plan", "build", "debug", "ship"]) {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, `.bkit/core/workflows/bkit-${name}.md`),
+      "utf8",
+    );
+    const from = text.indexOf(`issues labels --write --phase=${name} --board=progress`);
+    expect(from, name).toBeGreaterThan(-1);
+    const hold = text
+      .slice(from)
+      .split("\n")
+      .find((l) => l.includes("Hold `labels` as `LABELS`"));
+    expect(hold, name).toBeDefined();
+    expect(hold, name).toMatch(/Null[^\n]*hold[^\n]*`--label`[^\n]*snapshot[^\n]*as `LABELS`/i);
+    expect(hold, name).not.toContain("keep `--label`");
+  }
+});
+
+it("auto failure fallback is exempt from the Linear and Jira non-empty STATE and LABELS assertion", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  for (const tracker of ["linear", "jira"]) {
+    const block = auto.slice(
+      auto.indexOf(`<!-- bkit:tracker ${tracker} start -->`),
+      auto.indexOf(`<!-- bkit:tracker ${tracker} end -->`),
+    );
+    const header = block.split("\n").find((l) => l.includes("non-empty before tool calls"));
+    expect(header, tracker).toBeDefined();
+    expect(header, tracker).toMatch(
+      /(?:except|exempt|skip|unless|not (?:apply|required))[^\n]*(?:failure fallback|failed fallback|`bkit:failed`)|(?:failure fallback|failed fallback|`bkit:failed`)[^\n]*(?:exempt|not required|no assertion|skips? (?:this|the) (?:check|assert))/i,
+    );
+  }
+});
+
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const STORE = fs.readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8");
 const CLAUSES = parseInstructions(STORE).clauses;
@@ -2108,4 +2271,26 @@ describe("forbidden-step routes in the code-writing prompts", () => {
     expect(tests[0]).toContain("build-decision-");
     expect(tasks[0]).toContain("build-decision-");
   });
+});
+
+it("auto Linear failure fallback writes labels and state in separate calls", () => {
+  const auto = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/workflows/bkit-auto.md"), "utf8");
+  const start = auto.indexOf("Add `bkit:failed`");
+  expect(start).toBeGreaterThan(-1);
+  const end = auto.indexOf("**STOP**, no further downstream steps", start);
+  expect(end).toBeGreaterThan(start);
+  const step = auto.slice(start, end);
+  const linear = step.slice(
+    step.indexOf("<!-- bkit:tracker linear start -->"),
+    step.indexOf("<!-- bkit:tracker linear end -->"),
+  );
+  expect(linear).toContain("mcp__linear__save_issue_label");
+  const calls = [...linear.matchAll(/mcp__linear__save_issue\(\{.*?\}\)/g)].map((m) => m[0]);
+  expect(calls).toHaveLength(2);
+  const labelsCall = calls.findIndex((c) => c.includes("labels: [{LABELS_OUT}]"));
+  const stateCall = calls.findIndex((c) => c.includes('state: "{TRACKER_STATE}"'));
+  expect(labelsCall).toBeGreaterThan(-1);
+  expect(stateCall).toBeGreaterThan(labelsCall);
+  expect(calls[labelsCall]).not.toContain("state:");
+  expect(calls[stateCall]).not.toContain("labels:");
 });

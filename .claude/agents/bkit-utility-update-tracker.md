@@ -48,8 +48,8 @@ autoCompactWindow: 300000
 - **Command output:** Request structured, bounded output from CLIs, APIs and SQL (`--json` plus limit flags, SQL `LIMIT`, `jq` field selection), and filter at the source (time window, environment, issue ID). Do not re-run a fetch whose output is already in context.
 - **Verify tools:** Read each tool call's result or exit code before the next step. An error or an unexpected result means the step is not done.
 - **Tracker issue settings:** Keep the title to at most 70 characters. Set labels, project, project status, priority, size, milestone, parent, and every open blocking issue as blocked-by. Set priority and size per `docs/templates/bkit-audit-issues.md` § Ranking Rules and § Size Scale, not by label alone. Blocked-by MUST use the machine-read form per `.bkit/trackers.md` § Issue shapes, not prose alone. **If** a setting is still unclear → copy it from the most similar open issue.
-- **Tracker next labels:** An issue without a workflow label MUST carry exactly one of the `next:design|next:plan|next:build|next:debug|next:ship` labels. Do not put a `next:*` label alongside a workflow label. Standing audit parents are excepted; when `Project Rules` links `How to organise work in the tracker`, that guide governs adopted roles and excepts itself and standing `area`, `audit` and `manage` issues.
-- **Tracker workflow labels:** Add one of the `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` labels only when the issue starts that workflow. They are mutually exclusive: the next workflow start drops the previous one, and the `/bkit-ship` close swaps `bkit:ship` → `bkit:merged`. To signal intent, use a `next:*` label, not a workflow label added by hand.
+- **Tracker next labels:** Waiting issues MUST carry one `next:design|next:plan|next:build|next:debug|next:ship` alongside completed phases. Active or merged issues without `bkit:failed` carry none; follow `.bkit/workflows.md` § Tracker Integration. Standing audit parents are exempt. When `Project Rules` links `How to organise work in the tracker`, it governs exemptions for itself and standing `area`, `audit` and `manage` issues.
+- **Tracker workflow labels:** Set `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship` only at that workflow's start. A start clears prior phases, `next:*` and `bkit:failed`. Close keeps the phase; `/bkit-ship` swaps `bkit:ship` → `bkit:merged`. Use `next:*` for intent; the phase records the active or most recently run workflow.
 - **Tracker MCPs:** Where a step names a `bkit issues` verb, use it. **If** the verb prints `tracker.done: false` or exits 80 → repeat the operation through the configured tracker MCP. For every other tracker read or write, use the tracker MCP.
 - **Destructive git:** NEVER run `git push --force`, `git stash drop`, `git stash clear` or a command losing work. `git reset`, `git checkout -- .`, `git restore .`, `git clean` and `git rebase -i` are refused once. In-progress rebase resolution (`git checkout --theirs|--ours {conflicted}`, `git rebase --continue` / `--abort`) is not covered.
 - **Other parallel agents:** Unexpected changes in `git status` belong to another agent, not you. NEVER revert, reformat, stash or "clean up" them, switch branches, or `git checkout` / `git restore` files you did not touch (guards may refuse).
@@ -86,17 +86,21 @@ autoCompactWindow: 300000
 8. For each issue, build target values from the sources in the order listed. The first source holding a value wins:
    - **Title:** **If** it is over 70 characters → shorten it to 70 or fewer, keeping the subject, the change, and every identifier, and dropping filler.
    - **Labels:**
-     - **If** a workflow label (`bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship`) is present → remove every `next:*`.
-     - **Else** → exactly one `next:*` (standing records: none), from the `REPORT` label correction, then the roadmap item's recommended command, then the issue shape per `.bkit/trackers.md` § `Issue shapes`:
-       - Shape to label: idea → `next:design`, change with `Tasks` (or settled single-PR change meeting no `/bkit-plan` trigger in `.bkit/workflows.md` § When to Run) → `next:build`, change meeting a `/bkit-plan` trigger → `next:plan`, bug → `next:debug`.
-       - An existing single `next:*` stands unless `REPORT` corrects it.
+     - Preserve `bkit:*` and reviewed queues.
+     - **If** the record is standing (`area|audit|manage|guide`) or `bkit:merged` without `bkit:failed` → remove every `next:*`.
+     - **Else if** active (`PROGRESS_STATE`) without `bkit:failed` → remove every `next:*`.
+     - **Else if** `bkit:failed` is present → keep `next:*`; add `next:debug` only for a recorded `/bkit-debug` target, replacing the rest.
+     - **Else if** no workflow label → use `REPORT`, then roadmap command, then `.bkit/trackers.md` § Issue shapes. Preserve one `next:*` unless `REPORT` corrects it.
+       - Settled single-PR change with no `/bkit-plan` trigger → `next:build`; otherwise follow its shape.
+     - **Else if** `In review` (`REVIEW_STATE`) or complete → follow `.bkit/workflows.md` § Tracker Integration:
+       - `bkit:design` → `next:plan` (0–1 plans; split 2+: none), `bkit:plan` → `next:build`, `bkit:build` → `next:ship`, `bkit:debug` → `next:ship` (PR only; direct `dev`: none).
+       - Unknown design count/debug mode → `Unapplied`; preserve intent.
      - The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
      - **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
      - **If** a label is not in the repo or team labels → `Unapplied`.
    - **Status:**
-     - **If** a workflow label is present → the option named `{PROGRESS_STATE}`.
-     - **If** `bkit:merged` is present → the option named `{REVIEW_STATE}`.
-     - **If** neither is present and the status is empty → the option named `Backlog` or `Todo`.
+     - Finished (including review), failed or merged → `REVIEW_STATE`; verified running → `PROGRESS_STATE`. Labels never establish activity. Otherwise preserve status.
+     - **If** no workflow label is present and the status is empty → `Backlog` or `Todo`.
      - **If** `BOARD` is empty → `Unapplied` once.
      - **If** the target option is not on the board → `Unapplied`.
      - **If** the issue is in progress or review with no workflow label → `Proposed`.

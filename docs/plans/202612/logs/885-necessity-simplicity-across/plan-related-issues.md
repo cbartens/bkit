@@ -92,7 +92,7 @@ Keep this cross-milestone guide open and leave its milestone empty. Keep release
 | Linear | Use role labels and native parent/sub-issues. [Linear parent and sub-issues](https://linear.app/docs/parent-and-sub-issues) | Set the project, its milestone if used, and team issue status. [Project milestones](https://linear.app/docs/project-milestones) |
 | Jira | Use a permitted work type and parent level. If the hierarchy cannot express the area, use the agreed area field or link. Use an administrative type for standing work. [Jira work types and hierarchy](https://support.atlassian.com/jira-cloud-administration/docs/what-are-issue-types) | Set **Fix versions** for releases where enabled, the agreed grouping for standing work, and the workflow status for progress. [Jira versions](https://support.atlassian.com/jira-software-cloud/docs/view-and-manage-versions-in-business-projects/) |
 
-Match area names and scope to [the component breakdown in `docs/components.md`](https://github.com/cbartens/bkit/blob/dev/docs/components.md#component-breakdown). Link the area’s section and applicable migration rules. Use `docs/capabilities.md` for an operation’s implementing module, callers and bypasses across areas.
+Match area names and scope to [the component breakdown in `docs/components.md`](https://github.com/cbartens/bkit/blob/dev/docs/areas.md#component-breakdown). Link the area’s section and applicable migration rules. Use `docs/capabilities.md` for an operation’s implementing module, callers and bypasses across areas.
 
 ## Choose a filing template
 
