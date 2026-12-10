@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-09T23:45:03Z)_
 _(refreshed 2026-12-09T08:13:04Z)_
 
 ### Design
@@ -96,6 +97,7 @@ _(refreshed 2026-12-09T08:13:04Z)_
 | 1121-enable-tracker-advisories | 1121-enable-tracker-advisories | 1795975641049 |
 | 1122-support-antigravity-jsonl | 1122-support-antigravity-jsonl | 1795976483019 |
 | 1123-align-mcp-tool | 1123-align-mcp-tool | 1796016924773 |
+| 1148-local-build-quality | Feature 1148-local-build-quality reached BUILT after build close. | 1796859903682 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
 | 1157-challenge-merge-drops | Feature 1157-challenge-merge-drops reached BUILT after build close. | 1796803984389 |
 | 1169-cut-hardening-stops | Feature 1169-cut-hardening-stops reached BUILT after build close. | 1796716301996 |

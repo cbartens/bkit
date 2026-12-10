@@ -11,12 +11,37 @@ import * as path from "node:path";
 
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
 import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
-import { CommandError, EXIT, git, runGit, wholeNumber, type VerbSpec } from "../lib.js";
+import {
+  CommandError,
+  EXIT,
+  git,
+  resolveActiveRun,
+  runGit,
+  wholeNumber,
+  type VerbSpec,
+} from "../lib.js";
 import { readPackageJson } from "../../shared/package-json.js";
 import { COULD_NOT_RUN_EXIT_CODES, scriptCommand } from "../../shared/package-manager.js";
 import { runGateUnderLock } from "./junit.js";
 import { readRecord } from "./ledgers.js";
-import { stepBase, stepRun } from "./step-base.js";
+import { branchFid, stepBase, stepRun } from "./step-base.js";
+import { activeRunStart } from "./counters.js";
+import { readRuns } from "./status.js";
+
+/** Default slop base from the active run, only while its start commit is an ancestor. */
+export function runStartSlopEnv(
+  top: string,
+  run: { file: string; workflow: string } | undefined,
+): Record<string, string> {
+  if (process.env.SLOP_BASE_REF || run === undefined) return {};
+  if (!fs.existsSync(run.file)) return {};
+  const latest = readRuns(run.file).at(-1);
+  if (latest?.status !== "IN_PROGRESS" || latest.workflow !== run.workflow) return {};
+  const sha = activeRunStart(run.file, run.workflow)?.parentSha;
+  if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) return {};
+  if (!runGit(top, ["merge-base", "--is-ancestor", sha, "HEAD"]).ok) return {};
+  return { SLOP_BASE_REF: sha, BKIT_SLOP_RUN_START_BASE: sha };
+}
 
 /**
  * bkit's own workflow bookkeeping records: plans, logs, audit reports, ledgers, roadmap,
@@ -281,7 +306,14 @@ export const testsChangedVerb: VerbSpec = {
     const log = path.join(dir, "out.log");
     let run;
     try {
+      const fid = branchFid(top);
+      const slopRun =
+        fid === undefined ? stepRun({ cwd: top }) : resolveActiveRun({ cwd: top, fid });
+      const slopEnv = runStartSlopEnv(top, slopRun);
+      if (slopEnv.SLOP_BASE_REF)
+        ctx.log(`slop base: ${slopEnv.SLOP_BASE_REF} — the run's start commit`);
       run = runGateUnderLock(argv, top, log, {
+        ...slopEnv,
         LOCAL_STACK_LOCK_WAIT_S: String(waitS),
         LOCAL_STACK_LOCK_WHO: who,
       });

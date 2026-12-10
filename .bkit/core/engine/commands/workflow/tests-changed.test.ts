@@ -69,6 +69,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(bin, PACKAGE_RUNNER),
     '#!/bin/sh\nfor a in "$@"; do echo "$a" >> "$FAKE_ARGS"; done\necho "ran $1"\n' +
+      'if [ -n "$SLOP_BASE_REF" ]; then echo "slop-base=$SLOP_BASE_REF"; fi\n' +
       'if [ -n "$FAKE_LOCK_GIVEUP" ]; then echo "[machine-lock] a reworded line the engine never reads"; printf "lock=tests\\noutcome=gave-up\\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 75; fi\n' +
       'if [ -n "$FAKE_LOCK_HELD" ]; then printf "lock=tests\\noutcome=held-too-long\\nholder=this gate — /tmp/here (pid 9, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 124; fi\n' +
       'exit "${FAKE_EXIT:-0}"\n',
@@ -76,6 +77,7 @@ beforeEach(() => {
   );
   vi.stubEnv("FAKE_ARGS", argsFile);
   vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("SLOP_BASE_REF", undefined);
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
 });
 afterEach(() => {
@@ -497,6 +499,92 @@ describe("tests changed default base", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
   };
+
+  it("a feature without an active run does not inherit the sole foreign run slop base", async () => {
+    const a = checkout({ [STATIC]: "x" });
+    write("src/b.ts", "local dev\n");
+    const b = commit("local dev start");
+    git("checkout", "-qb", "feat/current");
+    expect(git("branch", "--show-current")).toBe("feat/current");
+    expect(spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd }).status).toBe(0);
+    vi.stubEnv("SLOP_BASE_REF", undefined);
+    vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+    const current = "docs/plans/202612/logs/current/status.jsonl";
+    const foreign = "docs/plans/202612/logs/foreign/status.jsonl";
+    const started = (parentSha: string) => ({
+      type: "workflow-started",
+      workflow: "build",
+      parentSha,
+      at: "2026-12-01T00:00:00Z",
+    });
+    write(foreign, JSON.stringify(started(a)) + "\n");
+    write(
+      current,
+      [started(b), { type: "workflow-done", workflow: "build", at: "2026-12-01T00:01:00Z" }]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    write("src/a.ts", "feature edit\n");
+
+    const closed = await changed([`--fallback=${STATIC}`]);
+    expect(closed.code).toBe(0);
+    expect(closed.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(closed.err).toContain(`ran ${STATIC}`);
+    expect.soft(closed.err, "completed current run").not.toContain("slop-base=");
+    fs.rmSync(path.join(cwd, current));
+    const absent = await changed([`--fallback=${STATIC}`]);
+    expect(absent.code).toBe(0);
+    expect(absent.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(absent.err).toContain(`ran ${STATIC}`);
+    expect.soft(absent.err, "absent current journal").not.toContain("slop-base=");
+
+    write(current, JSON.stringify(started(b)) + "\n");
+    const active = await changed([`--fallback=${STATIC}`]);
+    expect(active.code).toBe(0);
+    expect(active.json).toMatchObject({ files: ["src/a.ts"], gate: STATIC, verdict: "PASS" });
+    expect(active.err).toContain(`slop-base=${b}`);
+    expect(active.err).not.toContain(`slop-base=${a}`);
+  });
+
+  it("tests changed passes the active run's start commit to the gate as SLOP_BASE_REF", async () => {
+    const start = checkout({ [STATIC]: "x" });
+    git("checkout", "-qb", "feat/1-x");
+    appendRow({
+      type: "workflow-started",
+      workflow: "build",
+      parentSha: start,
+      at: "2026-12-01T00:00:00Z",
+    });
+    write("src/a.ts", "feature edit\n");
+    const head = commit("feature changes after run start");
+    expect(spawnSync("git", ["merge-base", "--is-ancestor", start, "HEAD"], { cwd }).status).toBe(
+      0,
+    );
+    const first = await changed([`--fallback=${STATIC}`]);
+    expect(first.code).toBe(0);
+    expect(first.json).toMatchObject({ gate: STATIC, verdict: "PASS", exitCode: 0 });
+    expect(first.err).toContain(`slop-base=${start}`);
+    expect(first.err.split(`slop base: ${start} — the run's start commit`)).toHaveLength(2);
+
+    // --base remains the changed-file selector, independently of the scanner's base.
+    const selection = await changed([`--fallback=${STATIC}`, `--base=${head}`]);
+    expect(selection.code).toBe(0);
+    expect(selection.err).toContain(`slop-base=${start}`);
+    vi.stubEnv("SLOP_BASE_REF", head);
+    const override = await changed([`--fallback=${STATIC}`]);
+    expect(override.code).toBe(0);
+    expect(override.err).toContain(`slop-base=${head}`);
+    expect(override.err).not.toContain("slop base:");
+    vi.stubEnv("SLOP_BASE_REF", "");
+    expect((await changed([`--fallback=${STATIC}`])).err).toContain(`slop-base=${start}`);
+    vi.stubEnv("SLOP_BASE_REF", undefined);
+    fs.rmSync(path.join(cwd, STATUS_REL));
+    const noRun = await changed([`--fallback=${STATIC}`]);
+    expect(noRun.code).toBe(0);
+    expect(noRun.json).toMatchObject({ gate: STATIC, verdict: "PASS" });
+    expect(noRun.err).not.toContain("slop-base=");
+    expect(noRun.err).not.toContain("slop base:");
+  });
   /**
    * A run in flight: its start row in one commit, then a previous step that committed
    * `src/prev.ts` together with its `step-done` row. Returns nothing; HEAD is that commit.

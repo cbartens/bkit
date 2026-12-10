@@ -107,6 +107,7 @@ import {
   snapshotTree,
   deletedFiles,
   importersOf,
+  runStartSlopEnv,
   testsChangedVerb,
 } from "./tests-changed.js";
 import { ORIGIN_DEV, featureBase } from "./feature-base.js";
@@ -3235,12 +3236,21 @@ export const testsCommand: CommandSpec = {
           // The gate's run under the tests lock, kept for the receipt's lock-wait check.
           const lock: { run?: LockedRun } = {};
           const runGate = () => {
+            const slopEnv = runStartSlopEnv(
+              top,
+              status === undefined || workflow === undefined
+                ? undefined
+                : { file: status, workflow },
+            );
+            if (slopEnv.SLOP_BASE_REF)
+              ctx.log(`slop base: ${slopEnv.SLOP_BASE_REF} — the run's start commit`);
             lock.run = runGateUnderLock(
               useChanged ? [...scriptCommand(gate), ...changed] : scriptCommand(gate),
               top,
               execLog,
               {
                 [REPORT_DIR_ENV]: execReports,
+                ...slopEnv,
                 LOCAL_STACK_LOCK_WAIT_S: String(waitS),
                 LOCAL_STACK_LOCK_WHO: who,
               },

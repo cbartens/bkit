@@ -45,6 +45,7 @@ import {
 import { parseJunit, reportFailures, type JunitCase } from "./junit";
 import { gappedTasks } from "./tasks";
 import * as testsJump from "./tests-jump";
+import { runStartSlopEnv } from "./tests-changed";
 
 const dirs: string[] = [];
 const tmp = (prefix: string) => {
@@ -78,6 +79,7 @@ beforeEach(() => {
   fs.writeFileSync(
     path.join(bin, PACKAGE_RUNNER),
     '#!/bin/sh\necho "out: $1 in $(pwd)"\necho "err: $1" >&2\necho "arg: $2"\n' +
+      'if [ -n "$SLOP_BASE_REF" ]; then echo "slop-base=$SLOP_BASE_REF"; fi\n' +
       'printf "wait=%s who=%s\\n" "$LOCAL_STACK_LOCK_WAIT_S" "$LOCAL_STACK_LOCK_WHO"\n' +
       'if [ -n "$FAKE_ARGS_LOG" ]; then echo "$*" >> "$FAKE_ARGS_LOG"; fi\n' +
       'if [ -n "$FAKE_LOCK_GIVEUP" ]; then echo "[machine-lock] a reworded line the engine never reads"; printf "lock=tests\\noutcome=gave-up\\nholder=another agent — /tmp/holder (pid 123, since 12:00:00)\\n" > "$LOCAL_STACK_LOCK_STATUS_FILE"; exit 75; fi\n' +
@@ -92,6 +94,7 @@ beforeEach(() => {
     { mode: 0o755 },
   );
   vi.stubEnv("FAKE_EXIT", "0");
+  vi.stubEnv("SLOP_BASE_REF", undefined);
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   checkout(scripts({ [SHALLOW]: "x", [DEEP]: "y" }));
 });
@@ -113,6 +116,200 @@ async function run(argv: string[], at = cwd, verb = "run") {
 
 const BUILD = [...BKIT_BUILD_GATES.map((g) => `--gate=${g}`), "--log=logs/test.md"];
 const readLog = () => fs.readFileSync(path.join(cwd, "logs/test.md"), "utf-8");
+
+function slopRunFixture() {
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  fs.writeFileSync(path.join(cwd, ".gitignore"), "/status.jsonl\n/logs/\n");
+  git("add", "-A");
+  git("commit", "-qm", "run start");
+  const b = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(cwd, "feature.txt"), "feature\n");
+  git("add", "-A");
+  git("commit", "-qm", "debug start");
+  const c = git("rev-parse", "HEAD");
+  const status = path.join(cwd, "status.jsonl");
+  const invoke = (workflow: string) =>
+    run([
+      `--gate=${SHALLOW}`,
+      "--log=logs/test.md",
+      `--workflow=${workflow}`,
+      `--step=${workflow}-gate`,
+      `--file=${status}`,
+    ]);
+  return { b, c, status, invoke };
+}
+
+it("closed workflow runs do not supply a slop base to the full gate", async () => {
+  const { b, status, invoke } = slopRunFixture();
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+  for (const type of ["workflow-done", "workflow-failed"]) {
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" },
+        { type, workflow: "build", at: "2026-12-01T00:01:00Z" },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    const result = await invoke("build");
+    expect(result.code).toBe(0);
+    expect(readLog()).toContain(`out: ${SHALLOW}`);
+    expect.soft(readLog(), type).not.toContain("slop-base=");
+    expect.soft(result.err, type).not.toContain("slop base:");
+  }
+});
+
+it("a newer debug run prevents a completed build from supplying its slop base", async () => {
+  const { b, c, status, invoke } = slopRunFixture();
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  vi.stubEnv("BKIT_SLOP_RUN_START_BASE", undefined);
+  fs.writeFileSync(
+    status,
+    [
+      { type: "workflow-started", workflow: "build", parentSha: b, at: "2026-12-01T00:00:00Z" },
+      { type: "workflow-done", workflow: "build", at: "2026-12-01T00:01:00Z" },
+      { type: "workflow-started", workflow: "debug", parentSha: c, at: "2026-12-01T00:02:00Z" },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n") + "\n",
+  );
+  const build = await invoke("build");
+  expect(build.code).toBe(0);
+  expect(readLog()).toContain(`out: ${SHALLOW}`);
+  expect.soft(readLog()).not.toContain("slop-base=");
+  expect.soft(build.err).not.toContain("slop base:");
+  const debug = await invoke("debug");
+  expect(debug.code).toBe(0);
+  expect(
+    readLog()
+      .split("\n")
+      .filter((line) => line.startsWith("slop-base=")),
+  ).toEqual([`slop-base=${c}`]);
+});
+
+it("a gate run inside a workflow run gets the run's start commit as SLOP_BASE_REF, and a set SLOP_BASE_REF wins", async () => {
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      "git",
+      ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args],
+      { cwd, encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  const commit = (message: string) => {
+    git("add", "-A");
+    git("commit", "-qm", message);
+    return git("rev-parse", "HEAD");
+  };
+  fs.writeFileSync(path.join(cwd, ".gitignore"), "/status.jsonl\n/logs/\n");
+  const a = commit("remote base");
+  git("update-ref", "refs/remotes/origin/dev", a);
+  fs.writeFileSync(path.join(cwd, "inherited.txt"), "inherited\n");
+  const b = commit("local dev start");
+  git("branch", "dev", b);
+  fs.writeFileSync(path.join(cwd, "feature.txt"), "feature\n");
+  const c = commit("feature work");
+  const status = path.join(cwd, "status.jsonl");
+  const startRow = (parent: unknown, workflow = "build") => {
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({ type: "workflow-started", workflow, parentSha: parent, at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+  };
+  const expectBase = async (
+    expected: string[],
+    workflow = "build",
+    fileArgs = [`--file=${status}`],
+  ) => {
+    const result = await run([
+      `--gate=${SHALLOW}`,
+      "--log=logs/test.md",
+      `--workflow=${workflow}`,
+      `--step=${workflow}-gate`,
+      ...fileArgs,
+    ]);
+    expect(result.code).toBe(0);
+    const baseLines = readLog()
+      .split("\n")
+      .filter((line) => line.startsWith("slop-base="));
+    expect(baseLines).toEqual(expected.map((base) => `slop-base=${base}`));
+    return result;
+  };
+
+  startRow(b);
+  const injected = await expectBase([b]);
+  expect(injected.err.split(`slop base: ${b} — the run's start commit`)).toHaveLength(2);
+  vi.stubEnv("SLOP_BASE_REF", a);
+  const overridden = await expectBase([a]);
+  expect(overridden.err).not.toContain("slop base:");
+  vi.stubEnv("SLOP_BASE_REF", "");
+  await expectBase([b]);
+  vi.stubEnv("SLOP_BASE_REF", undefined);
+  startRow(b, "debug");
+  await expectBase([b], "debug");
+
+  // Moving local dev does not move this run's recorded base, including after a merge.
+  git("checkout", "-qb", "dev-later", b);
+  fs.writeFileSync(path.join(cwd, "later.txt"), "later\n");
+  const later = commit("advance local dev");
+  git("update-ref", "refs/heads/dev", later);
+  git("checkout", "--detach", c);
+  startRow(b);
+  await expectBase([b]);
+  git("merge", "--no-edit", "dev");
+  await expectBase([b]);
+
+  git("checkout", "-qb", "unrelated", a);
+  fs.writeFileSync(path.join(cwd, "other.txt"), "other branch\n");
+  const unrelated = commit("not an ancestor");
+  git("checkout", "--detach", c);
+  for (const invalid of [unrelated, undefined, "", 7]) {
+    startRow(invalid);
+    const guarded = await expectBase([]);
+    expect(guarded.err).not.toContain("slop base:");
+  }
+  startRow(b);
+  await expectBase([], "build", []);
+  fs.writeFileSync(status, "");
+  await expectBase([]);
+});
+
+it("run-start slop defaults reject mutable refs even when they name an ancestor", () => {
+  const committed = spawnSync(
+    "git",
+    [
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "base",
+    ],
+    { cwd },
+  );
+  expect(committed.status).toBe(0);
+  const status = path.join(cwd, "status.jsonl");
+  for (const parentSha of ["HEAD", "HEAD~0", "--help"]) {
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", parentSha, at: "2026-12-01T00:00:00Z" })}\n`,
+    );
+    expect(runStartSlopEnv(cwd, { file: status, workflow: "build" })).toEqual({});
+  }
+});
 
 it("a passing diagnostic leaves the original gate failed and its counts unchanged", async () => {
   fs.appendFileSync(path.join(cwd, ".gitignore"), "\n/status.jsonl\n/gate.log*\n");

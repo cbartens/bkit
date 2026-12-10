@@ -38,7 +38,7 @@ import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runWithReceipt } from "../ci/push-gate.js";
 import { testsBaseVerb } from "./tests-base.js";
-import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, testsChangedVerb, } from "./tests-changed.js";
+import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, runStartSlopEnv, testsChangedVerb, } from "./tests-changed.js";
 import { ORIGIN_DEV, featureBase } from "./feature-base.js";
 import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
 import { readPlanRows } from "./ledgers.js";
@@ -2481,8 +2481,14 @@ export const testsCommand = {
                     // The gate's run under the tests lock, kept for the receipt's lock-wait check.
                     const lock = {};
                     const runGate = () => {
+                        const slopEnv = runStartSlopEnv(top, status === undefined || workflow === undefined
+                            ? undefined
+                            : { file: status, workflow });
+                        if (slopEnv.SLOP_BASE_REF)
+                            ctx.log(`slop base: ${slopEnv.SLOP_BASE_REF} — the run's start commit`);
                         lock.run = runGateUnderLock(useChanged ? [...scriptCommand(gate), ...changed] : scriptCommand(gate), top, execLog, {
                             [REPORT_DIR_ENV]: execReports,
+                            ...slopEnv,
                             LOCAL_STACK_LOCK_WAIT_S: String(waitS),
                             LOCAL_STACK_LOCK_WHO: who,
                         });
