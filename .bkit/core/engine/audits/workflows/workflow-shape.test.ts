@@ -127,8 +127,9 @@ describe("challenge round 1 workflow findings", () => {
         );
         const lines = close.split("\n");
         const writeAt = lines
-          .map((line, i) => (line.includes("issues labels --write --next=") ? i : -1))
-          .filter((i) => i >= 0);
+          .map((line, i) => ({ line, i }))
+          .filter(({ line }) => line.includes("issues labels --write --next="))
+          .map(({ i }) => i);
         expect(writeAt.length, `${phase}/${tracker}`).toBeGreaterThan(0);
         for (const at of writeAt) {
           const window = lines.slice(Math.max(0, at - 12), at + 1);
@@ -151,15 +152,12 @@ describe("challenge round 1 workflow findings", () => {
       for (const tracker of ["github", "linear", "jira"] as const) {
         const rendered = substituteWorkflow(workflow(name), tracker).output;
         for (const line of rendered.split("\n")) {
-          let from = line.indexOf("`{LABEL_FLAGS}` =");
-          while (from >= 0) {
+          for (const tail of line.split("`{LABEL_FLAGS}` =").slice(1)) {
             seen += 1;
-            const next = line.indexOf("`{LABEL_FLAGS}` =", from + 1);
-            const def = line.slice(from, next >= 0 ? next : undefined);
+            const def = `\`{LABEL_FLAGS}\` =${tail}`;
             expect(def, `${name}/${tracker}`).toContain("--label='<name>'");
             expect(def, `${name}/${tracker}`).toContain("'\\''");
             expect(def, `${name}/${tracker}`).not.toContain("--label=<name>");
-            from = next;
           }
         }
       }
