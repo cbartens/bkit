@@ -43,14 +43,9 @@ type Entry =
 
 const identical: Entry = { status: "adopted", edits: [] };
 
-function localIssueForm(
-  _role: "Feature" | "Task" | "Bug",
-  edits: Edit[] = [],
-  copyAs?: string,
-): Entry {
+function localIssueForm(_role: "Feature" | "Task" | "Bug"): Entry {
   return {
     status: "adopted",
-    ...(copyAs === undefined ? {} : { copyAs }),
     edits: [
       {
         kind: "placeholder",
@@ -58,7 +53,6 @@ function localIssueForm(
         fill: "[How to organise work in the tracker](<guide URL>)",
         with: "[#1080 — How to organise work in the tracker](https://github.com/cbartens/bkit/issues/1080)",
       },
-      ...edits,
     ],
   };
 }
@@ -293,44 +287,8 @@ const ADOPTED: Record<string, Entry> = {
     ],
   },
   ".github/dependabot.yml": { status: "not-adopted", what: "this repo uses Renovate" },
-  ".github/ISSUE_TEMPLATE/bkit-feature.yml": localIssueForm(
-    "Feature",
-    [
-      {
-        kind: "adapt",
-        what: "retain pre-release chooser name and description until approved form migration",
-        fill: "name: Feature\ndescription: One observable user outcome. Route by readiness to design, build or plan.",
-        with: "name: New idea or problem\ndescription: Something to build where how it should work is still open. Use design when material questions remain.",
-      },
-      {
-        kind: "adapt",
-        what: "retain pre-release design intro until approved form migration",
-        region: {
-          template: [
-            "        Choose the next command from what is still open:\n",
-            "  - type: textarea\n    id: problem\n",
-          ],
-          copy: [
-            "        If material questions remain, run `/bkit-design #<issue number>`.",
-            "  - type: textarea\n    id: problem\n",
-          ],
-        },
-      },
-    ],
-    ".github/ISSUE_TEMPLATE/bkit-idea.yml",
-  ),
-  ".github/ISSUE_TEMPLATE/bkit-task.yml": localIssueForm(
-    "Task",
-    [
-      {
-        kind: "adapt",
-        what: "retain pre-release chooser name until approved form migration",
-        fill: "name: Task",
-        with: "name: Well-defined change",
-      },
-    ],
-    ".github/ISSUE_TEMPLATE/bkit-change.yml",
-  ),
+  ".github/ISSUE_TEMPLATE/bkit-feature.yml": localIssueForm("Feature"),
+  ".github/ISSUE_TEMPLATE/bkit-task.yml": localIssueForm("Task"),
   ".github/ISSUE_TEMPLATE/bkit-bug.yml": localIssueForm("Bug"),
   ".husky/pre-commit": {
     status: "adopted",
@@ -1004,14 +962,16 @@ describe("this repo adopts its own templates", () => {
     expect(paths).toContain(".github/ISSUE_TEMPLATE/bkit-task.yml");
     expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-idea.yml");
     expect(paths).not.toContain(".github/ISSUE_TEMPLATE/bkit-change.yml");
-    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-feature.yml"]).toMatchObject({
-      status: "adopted",
-      copyAs: ".github/ISSUE_TEMPLATE/bkit-idea.yml",
-    });
-    expect(ADOPTED[".github/ISSUE_TEMPLATE/bkit-task.yml"]).toMatchObject({
-      status: "adopted",
-      copyAs: ".github/ISSUE_TEMPLATE/bkit-change.yml",
-    });
+    for (const form of ["bkit-feature.yml", "bkit-task.yml"]) {
+      const entry = ADOPTED[`.github/ISSUE_TEMPLATE/${form}`];
+      expect(entry).toMatchObject({ status: "adopted" });
+      expect(entry).not.toHaveProperty("copyAs");
+    }
+    for (const superseded of ["bkit-idea.yml", "bkit-change.yml"]) {
+      expect(fs.existsSync(path.join(repo, ".github/ISSUE_TEMPLATE", superseded)), superseded).toBe(
+        false,
+      );
+    }
     expect(paths).toContain("docs/areas.md");
     expect(paths).not.toContain("docs/components.md");
     expect(ADOPTED["docs/areas.md"]).toMatchObject({ status: "adopted" });
