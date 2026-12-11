@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough, Readable, type Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -262,7 +263,7 @@ describe("bkit-text-ceiling lower and raise", () => {
       const r = spawnSync(
         "node",
         [SCRIPT, "raise", "--reason", "x", ...v.extra, "--root", fx.root, "--record", fx.record],
-        { encoding: "utf-8", cwd: fx.root, env: { ...process.env, ...v.env }, input: "RAISE\n" },
+        { encoding: "utf-8", cwd: fx.root, env: { ...process.env, ...v.env }, input: "UPDATE\n" },
       );
       expect(r.status).not.toBe(0);
       expect(r.status).not.toBeNull();
@@ -270,6 +271,36 @@ describe("bkit-text-ceiling lower and raise", () => {
       expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
     }
   });
+
+  it.each([
+    { typed: "UPDATE", confirmed: true },
+    { typed: " UPDATE ", confirmed: true },
+    { typed: "update", confirmed: false },
+    { typed: "RAISE", confirmed: false },
+    { typed: "", confirmed: false },
+  ])(
+    "the typed confirmation accepts only the word UPDATE: '$typed'",
+    async ({ typed, confirmed }) => {
+      const mod: {
+        typedConfirm?: (shown: string, io: { input: Readable; output: Writable }) => unknown;
+      } = await import(pathToFileURL(SCRIPT).href);
+      expect(typeof mod.typedConfirm).toBe("function");
+      const output = new PassThrough();
+      const printed: string[] = [];
+      output.on("data", (chunk: Buffer) => printed.push(chunk.toString("utf-8")));
+      const answer = await Promise.resolve(
+        mod.typedConfirm?.("prompts: ceiling 10 -> 8", {
+          input: Readable.from([`${typed}\n`]),
+          output,
+        }),
+      );
+      expect(answer).toBe(confirmed);
+      const text = printed.join("");
+      expect(text).toContain("Update the text ceilings (owner only):\nprompts: ceiling 10 -> 8\n");
+      expect(text).toContain("Type UPDATE to write the record: ");
+      expect(text).not.toMatch(/raise/i);
+    },
+  );
 
   it("raise at a terminal shows the old and new ceilings and writes only after the typed confirmation", async () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });

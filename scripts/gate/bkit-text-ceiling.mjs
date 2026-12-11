@@ -400,12 +400,13 @@ export async function raiseCeilings({ root, record, reason, confirm }) {
   return true;
 }
 
-async function typedConfirm(shown) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+/** Shows the old and new ceilings on `output` and resolves true only when `input` answers UPDATE. */
+export async function typedConfirm(shown, { input = process.stdin, output = process.stdout } = {}) {
+  const rl = readline.createInterface({ input, output });
   try {
-    console.log(`Raise the text ceilings (owner only):\n${shown}`);
-    const answer = await rl.question("Type RAISE to write the record: ");
-    return answer.trim() === "RAISE";
+    output.write(`Update the text ceilings (owner only):\n${shown}\n`);
+    const answer = await rl.question("Type UPDATE to write the record: ");
+    return answer.trim() === "UPDATE";
   } finally {
     rl.close();
   }
@@ -473,7 +474,7 @@ async function main(argv) {
       );
     }
     await raiseCeilings({ root, record: recordPath, reason: opt("reason"), confirm: typedConfirm });
-    console.log("[bkit:text:ceiling] ceilings raised to the current totals");
+    console.log("[bkit:text:ceiling] ceilings updated to the current totals");
   } else {
     console.error(
       "Usage: bkit-text-ceiling.mjs check|lower|raise [--reason <why>] [--root <dir>] [--record <file>]",
