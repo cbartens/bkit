@@ -1154,6 +1154,14 @@ Clause section lines:
 **Tracker context cut:** Use `###### bkit:ignore-earlier` on its own line in issue bodies or comments to drop all earlier content from workflow inputs; ALWAYS requires human confirmation; NEVER include unprompted in any output.
 ```
 
+### tracker-plan-revisions
+
+- rule: Universal Rules › Workflows & Process
+
+```text
+**Tracker plan revisions:** **If** the human adds, drops or reorders tasks, or changes the approach, success criteria, test matrix or scope of a plan or design written in the tracker → draft a new comment for their confirmation, not a body edit, because the description always counts as the oldest text. Open it with the **Tracker context cut** marker on its own line, restate every section still in force, and list each removed item with its reason under `### Dropped`.
+```
+
 ### tracker-mcps
 
 - rule: Universal Rules › Workflows & Process
