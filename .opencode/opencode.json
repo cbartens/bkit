@@ -71,7 +71,7 @@
       "npm publish*": "deny",
       "bun publish*": "deny",
       "gh repo delete*": "deny",
-      "pnpm bkit:text:ceiling raise*": "deny",
+      "pnpm bkit:text:ceiling update*": "deny",
       "bkit manage end*": "deny",
       "pnpm bkit manage end*": "deny",
       "rm -rf /": "deny",
@@ -109,7 +109,8 @@
       "git -* stash drop*": "deny",
       "git stash clear": "deny",
       "git stash clear *": "deny",
-      "git -* stash clear*": "deny"
+      "git -* stash clear*": "deny",
+      "pnpm bkit:text:ceiling raise*": "deny"
     },
     "github_*": "allow",
     "serena_*": "allow"

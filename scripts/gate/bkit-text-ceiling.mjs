@@ -5,14 +5,14 @@
  * (`.bkit/core/workflows/*.md`, `.bkit/core/prompts/*.md`), kept in a committed record.
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
  *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
- *   raise   --reason "<why>": rewrite both ceilings to the current totals; owner only, refuses unless
- *           stdin and stdout are a terminal and the person types the confirmation
- * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and raise count
+ *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down; owner only,
+ *           refuses unless stdin and stdout are a terminal and the person types the confirmation
+ * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and update count
  *   them as staged in the index, name each file whose unstaged changes they leave out and each
  *   counted file whose staged change is not yet in HEAD, and refuse before any count while a
  *   counted *.md file is unmerged; outside one, they count disk.
  * A record the index holds unmerged is a conflict, whatever the file holds:
- *   check and raise refuse it and name lower.
+ *   check and update refuse it and name lower.
  *   lower refuses when the record is outside --root.
  *   lower reads index stages 1 (base), 2 (ours) and 3 (theirs) and refuses when one is missing or
  *   lacks a whole-number ceiling.
@@ -35,7 +35,7 @@ import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 const FOLDERS = { prompts: ".bkit/core/prompts", workflows: ".bkit/core/workflows" };
-const RAISE = 'pnpm bkit:text:ceiling raise --reason "<why>"';
+const UPDATE = 'pnpm bkit:text:ceiling update --reason "<why>"';
 const RECORD_REL = "scripts/gate/bkit-text-ceiling.json";
 
 class CeilingError extends Error {}
@@ -252,7 +252,7 @@ function settleConflict(root, recordPath, ctx) {
     if (total > allowed) {
       over.push(
         `${name}: ${total} words is above the allowed ${allowed}, ${how}.\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling raise --reason",
+          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
       );
     }
     const kept = merge && t > o ? theirs[name] : ours[name];
@@ -278,7 +278,7 @@ function writeRecord(recordPath, rec) {
 }
 
 /**
- * `staged` names the command (lower, raise) that counts the index inside a git work tree and the
+ * `staged` names the command (lower, update) that counts the index inside a git work tree and the
  * files on disk outside one; without it, the files on disk.
  */
 function load(root, recordPath, { allowConflict = false, staged } = {}) {
@@ -301,7 +301,7 @@ function load(root, recordPath, { allowConflict = false, staged } = {}) {
   return { record, state, empty, noneStaged, unstaged, uncommitted };
 }
 
-/** The notes of lower and raise: unstaged changes left out, and counted changes not yet in HEAD. */
+/** The notes of lower and update: unstaged changes left out, and counted changes not yet in HEAD. */
 function noteStaged(ctx) {
   if (ctx.unstaged.length > 0) {
     console.log(
@@ -319,7 +319,7 @@ function requireFolders(ctx) {
   const out = [];
   if (ctx.noneStaged.length > 0) {
     out.push(
-      `${ctx.noneStaged.join(", ")} holds *.md files on disk but none staged; lower and raise count the staged text, so stage them with git add, then run the command again.`,
+      `${ctx.noneStaged.join(", ")} holds *.md files on disk but none staged; lower and update count the staged text, so stage them with git add, then run the command again.`,
     );
   }
   if (ctx.empty.length > 0) {
@@ -349,7 +349,7 @@ function problems(root, recordPath, ctx) {
         .join("\n");
       out.push(
         `${name}: ${total} words is above the ceiling of ${ceiling}, over the ceiling by ${total - ceiling} words. Files that grew most:\n${grown}\n` +
-          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling raise --reason",
+          "  Shorten the text. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
       );
     } else if (total < ceiling) {
       out.push(
@@ -374,18 +374,18 @@ function next(ctx, reasonFor) {
 }
 
 /**
- * The write path of `raise`. `confirm` receives the old and new ceilings of each folder and
+ * The write path of `update`. `confirm` receives the old and new ceilings of each folder and
  * resolves true only when the person typed the confirmation; the record is written only then.
  * Returns true when written.
  */
-export async function raiseCeilings({ root, record, reason, confirm }) {
+export async function updateCeilings({ root, record, reason, confirm }) {
   const recordPath = path.resolve(record ?? path.join(root, RECORD_REL));
-  const ctx = load(path.resolve(root), recordPath, { staged: "raise" });
+  const ctx = load(path.resolve(root), recordPath, { staged: "update" });
   noteStaged(ctx);
   requireFolders(ctx);
   const why = (reason ?? "").trim();
   if (!why) {
-    throw new CeilingError(`raise refused: a non-empty --reason is required. Usage: ${RAISE}`);
+    throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
   }
   const proposed = next(ctx, why);
   const shown = Object.keys(FOLDERS)
@@ -393,7 +393,7 @@ export async function raiseCeilings({ root, record, reason, confirm }) {
     .join("\n");
   if (!(await confirm(shown))) {
     throw new CeilingError(
-      "raise cancelled: the confirmation was not given; the record is unchanged.",
+      "update cancelled: the confirmation was not given; the record is unchanged.",
     );
   }
   writeRecord(recordPath, proposed);
@@ -456,28 +456,33 @@ async function main(argv) {
     );
     if (above || grew) {
       console.error(
-        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Owner only: ${RAISE}`,
+        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Owner only: ${UPDATE}`,
       );
       process.exit(1);
     }
     writeRecord(recordPath, next(ctx, undefined));
     console.log("[bkit:text:ceiling] ceilings lowered to the current totals");
-  } else if (command === "raise") {
-    const ctx = load(root, recordPath, { staged: "raise" });
+  } else if (command === "update") {
+    const ctx = load(root, recordPath, { staged: "update" });
     requireFolders(ctx);
     if (!(opt("reason") ?? "").trim()) {
-      throw new CeilingError(`raise refused: a non-empty --reason is required. Usage: ${RAISE}`);
+      throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
     }
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       throw new CeilingError(
-        "raise refused: it runs only at a terminal (stdin and stdout) and the owner types the confirmation.",
+        "update refused: it runs only at a terminal (stdin and stdout) and the owner types the confirmation.",
       );
     }
-    await raiseCeilings({ root, record: recordPath, reason: opt("reason"), confirm: typedConfirm });
+    await updateCeilings({
+      root,
+      record: recordPath,
+      reason: opt("reason"),
+      confirm: typedConfirm,
+    });
     console.log("[bkit:text:ceiling] ceilings updated to the current totals");
   } else {
     console.error(
-      "Usage: bkit-text-ceiling.mjs check|lower|raise [--reason <why>] [--root <dir>] [--record <file>]",
+      "Usage: bkit-text-ceiling.mjs check|lower|update [--reason <why>] [--root <dir>] [--record <file>]",
     );
     process.exit(1);
   }

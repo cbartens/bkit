@@ -68,10 +68,10 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["pnpm", "bkit:text:ceiling", "raise"],
+    pattern = ["pnpm", "bkit:text:ceiling", "update"],
     decision = "forbidden",
-    justification = "NEVER raise the text ceiling. Cut words instead.",
-    match = ["pnpm bkit:text:ceiling raise"],
+    justification = "NEVER run the text ceiling update: only the owner does. Cut words instead.",
+    match = ["pnpm bkit:text:ceiling update"],
     not_match = ["pnpm --version"],
 )
 

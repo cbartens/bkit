@@ -46,7 +46,7 @@
       "Shell(npm publish)",
       "Shell(bun publish)",
       "Shell(gh repo delete)",
-      "Shell(pnpm bkit:text:ceiling raise)",
+      "Shell(pnpm bkit:text:ceiling update)",
       "Shell(bkit manage end)",
       "Shell(pnpm bkit manage end)",
       "Shell(rm -rf /)",

@@ -9653,7 +9653,7 @@ NEVER force-push (--force, --force-with-lease, --force-if-includes, -f or a +ref
 ### guardrails-hard-rows
 
 - hook: Guardrails
-- fires: Skipped git hooks, `sudo` / `doas`, package publish, `gh repo delete`, text ceiling raise, `bkit manage end` (hard-deny tier)
+- fires: Skipped git hooks, `sudo` / `doas`, package publish, `gh repo delete`, text ceiling update, `bkit manage end` (hard-deny tier)
 - hosts: All five
 - source: `.bkit/core/hooks/guardrails-deny.js` `shellDenyTable`
 
@@ -9666,7 +9666,7 @@ NEVER publish a package from a run. Ask the user to publish it.
 
 NEVER delete a repository from a run.
 
-NEVER raise the text ceiling. Cut words instead.
+NEVER run the text ceiling update: only the owner does. Cut words instead.
 
 NEVER end a manage run from the shell. The owner ends it.
 ```
@@ -10049,7 +10049,7 @@ Bash(gh repo delete:*)
 - count: 3
 
 ```text
-Bash(pnpm bkit:text:ceiling raise:*)
+Bash(pnpm bkit:text:ceiling update:*)
 Bash(bkit manage end:*)
 Bash(pnpm bkit manage end:*)
 ```
@@ -10225,7 +10225,7 @@ WebSearch
     "npm publish*": "deny",
     "bun publish*": "deny",
     "gh repo delete*": "deny",
-    "pnpm bkit:text:ceiling raise*": "deny",
+    "pnpm bkit:text:ceiling update*": "deny",
     "bkit manage end*": "deny",
     "pnpm bkit manage end*": "deny",
     "rm -rf /": "deny",

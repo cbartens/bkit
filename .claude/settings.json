@@ -236,7 +236,7 @@
       "Bash(npm publish:*)",
       "Bash(bun publish:*)",
       "Bash(gh repo delete:*)",
-      "Bash(pnpm bkit:text:ceiling raise:*)",
+      "Bash(pnpm bkit:text:ceiling update:*)",
       "Bash(bkit manage end:*)",
       "Bash(pnpm bkit manage end:*)",
       "Bash(rm -rf /)",
@@ -276,7 +276,8 @@
       "Bash(git -* stash clear*)",
       "Read(./**/*.pem)",
       "Read(./**/*.p12)",
-      "Read(./**/id_rsa)"
+      "Read(./**/id_rsa)",
+      "Bash(pnpm bkit:text:ceiling raise:*)"
     ],
     "defaultMode": "acceptEdits"
   },

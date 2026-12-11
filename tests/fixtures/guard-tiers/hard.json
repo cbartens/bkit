@@ -94,7 +94,7 @@
   "publishAndAdmin": [
     { "command": "npm publish", "id": "package-publish" },
     { "command": "gh repo delete owner/repo --yes", "id": "gh-repo-delete" },
-    { "command": "pnpm bkit:text:ceiling raise", "id": "text-ceiling-raise" },
+    { "command": "pnpm bkit:text:ceiling update", "id": "text-ceiling-update" },
     { "command": "bkit manage end", "id": "manage-end" }
   ],
   "root": [
