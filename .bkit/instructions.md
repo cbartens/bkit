@@ -875,6 +875,19 @@ Clause section lines:
 **Plans:** Follow `docs/templates/bkit-plan.md` when writing plans.
 ```
 
+### plan-revisions
+
+- rule: Universal Rules › Workflows & Process
+
+```text
+**Plan revisions:** **If** the human changes the tasks, approach, success criteria, test matrix or scope of a plan or design → edit it in place, in its file when one exists, else in the issue body or comment that holds it. **If** it has a tracker issue → post one new comment listing each changed item, each renumbered task's old and new numbers, and each removed item with its reason under `### Dropped`, because the newest text wins over earlier comments that describe the old plan. Ask the human to review the revision, linking the comment.
+```
+
+```retired
+**Tracker plan revisions:** **If** the human adds, drops or reorders tasks, or changes the approach, success criteria, test matrix or scope of a plan or design written in the tracker → post a new comment, not a body edit, because the description always counts as the oldest text. Open it with the **Tracker context cut** marker on its own line, restate every section still in force, and list each removed item with its reason under `### Dropped`. Then send the human its link and ask them to review it.
+**Tracker plan revisions:** **If** the human adds, drops or reorders tasks, or changes the approach, success criteria, test matrix or scope of a plan or design written in the tracker → draft a new comment for their confirmation, not a body edit, because the description always counts as the oldest text. Open it with the **Tracker context cut** marker on its own line, restate every section still in force, and list each removed item with its reason under `### Dropped`.
+```
+
 ### audits
 
 - rule: Universal Rules › Workflows & Process
@@ -1145,26 +1158,14 @@ Clause section lines:
 - rule: Universal Rules › Workflows & Process
 
 ```text
-**Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Add the marker ONLY with human confirmation or under **Tracker plan revisions**, never unprompted in any output.
+**Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Add the marker ONLY with human confirmation, never unprompted in any output.
 ```
 
 ```retired
-**Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Add the marker ONLY with human confirmation, never unprompted in any output.
+**Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Add the marker ONLY with human confirmation or under **Tracker plan revisions**, never unprompted in any output.
 **Tracker context cut:** Put `###### bkit:ignore-earlier` on its own line in an issue body or comment to drop all earlier content from workflow inputs. Without it, earlier content stays, and the newer text wins where two disagree. Using it ALWAYS requires human confirmation; NEVER include it unprompted in any output.
 **Tracker context cut:** Use `###### bkit:ignore-earlier` on its own line in issue bodies or comments to drop all earlier content from workflow inputs (without it, earlier content stays and the newer text wins where two disagree); ALWAYS requires human confirmation; NEVER include unprompted in any output.
 **Tracker context cut:** Use `###### bkit:ignore-earlier` on its own line in issue bodies or comments to drop all earlier content from workflow inputs; ALWAYS requires human confirmation; NEVER include unprompted in any output.
-```
-
-### tracker-plan-revisions
-
-- rule: Universal Rules › Workflows & Process
-
-```text
-**Tracker plan revisions:** **If** the human adds, drops or reorders tasks, or changes the approach, success criteria, test matrix or scope of a plan or design written in the tracker → post a new comment, not a body edit, because the description always counts as the oldest text. Open it with the **Tracker context cut** marker on its own line, restate every section still in force, and list each removed item with its reason under `### Dropped`. Then send the human its link and ask them to review it.
-```
-
-```retired
-**Tracker plan revisions:** **If** the human adds, drops or reorders tasks, or changes the approach, success criteria, test matrix or scope of a plan or design written in the tracker → draft a new comment for their confirmation, not a body edit, because the description always counts as the oldest text. Open it with the **Tracker context cut** marker on its own line, restate every section still in force, and list each removed item with its reason under `### Dropped`.
 ```
 
 ### tracker-mcps
