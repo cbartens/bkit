@@ -75,7 +75,7 @@ body:
 
         A plan file for this issue wins. Once one exists, the build reads its tasks only from the plan, never from here.
 
-        To change the plan after filing, post a new comment instead of editing this issue, because this description always counts as the oldest text. When tasks, approach or scope change, open the comment with a `###### bkit:ignore-earlier` line, which drops everything above it, this description included. Then restate every section still in force, and list each removed task with its reason under `### Dropped`.
+        To change the plan after filing, post a new comment instead of editing this issue, because this description always counts as the oldest text. When tasks are added, dropped or reordered, or the approach, success criteria, test matrix or scope change, open the comment with a `###### bkit:ignore-earlier` line, which drops everything above it, this description included. Then restate every section still in force, and list each removed item with its reason under `### Dropped`.
       placeholder: |
         <!-- bkit:group 1 start -->
         ### TASK GROUP 1: Saving items

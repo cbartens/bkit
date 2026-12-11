@@ -19,6 +19,8 @@ body:
         - `/bkit-plan #<issue number>` when the outcome is settled and a planning trigger applies: multi-step workflow handoff changes, schema or API breaks needing a migration or compatibility plan, `> 10` tasks, or explicit pre-build human review.
 
         Keep the title short. It names the feature folder, and it is not read as input.
+
+        To change this issue after filing, post a new comment instead of editing it, because this description always counts as the oldest text. When tasks are added, dropped or reordered, or the approach, success criteria, test matrix or scope change, open the comment with a `###### bkit:ignore-earlier` line, which drops everything above it, this description included. Then restate every section still in force, and list each removed item with its reason under `### Dropped`.
   - type: textarea
     id: problem
     attributes:
