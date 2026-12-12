@@ -3095,7 +3095,7 @@ describe("shipped task examples", () => {
       "the shipped task form",
       path.resolve(CORE, "../templates/.github/ISSUE_TEMPLATE/bkit-task.yml"),
     ],
-    ["this repo's change form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml")],
+    ["this repo's task form", path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-task.yml")],
   ])("%s shows every plan cap with its settings default", (_name, file) => {
     const named = capsNamed(file);
     expect([...new Set(named.map((n) => n.key))].sort()).toEqual(CAP_KEYS);
@@ -3112,11 +3112,11 @@ describe("shipped task examples", () => {
     expect(named).toEqual(defaultsOf(named));
   });
 
-  it("this repo's change form shows the caps this repo's package.json sets", () => {
+  it("this repo's task form shows the caps this repo's package.json sets", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf-8")) as {
       bkit: { workflows: { tasks: Record<string, number> } };
     };
-    const named = capsNamed(path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-change.yml"));
+    const named = capsNamed(path.join(ROOT, ".github/ISSUE_TEMPLATE/bkit-task.yml"));
     expect(named).toEqual(named.map(({ key }) => ({ key, value: pkg.bkit.workflows.tasks[key] })));
   });
 });
