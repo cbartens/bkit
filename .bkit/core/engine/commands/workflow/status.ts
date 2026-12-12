@@ -44,8 +44,21 @@ import {
   type RunContext,
 } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
-import { gateRerun, openDecision } from "./open-decision.js";
-import { WORKFLOW_STEPS, isResumable, resumePoint } from "./step-table.js";
+import {
+  gateRerun,
+  hasOpenTakeover,
+  type OpenDecision,
+  openDecision,
+  readRunPlan,
+  sourceChangedSinceVerify,
+} from "./open-decision.js";
+import {
+  WORKFLOW_STEPS,
+  isResumable,
+  recoveryTarget,
+  resumePoint,
+  type ResumePoint,
+} from "./step-table.js";
 
 // ---------------------------------------------------------------------------
 // Shared with counters / steps
@@ -419,6 +432,59 @@ function oneOf(v: string, allowed: string[], flag: string): string {
 // ---------------------------------------------------------------------------
 // Command
 // ---------------------------------------------------------------------------
+
+/** The decision rows' prior verification step names, by scope. */
+const HOLISTIC_STEPS = new Set([
+  "build-plan-verify-holistic",
+  "build-holistic-gate",
+  "build-plan-gaps-remediate-holistic",
+]);
+
+/**
+ * Whether the verification an open or just-recorded pause relied on has no commit to compare with:
+ * the full group or whole-build verification has to run again. Null when the verification commit
+ * resolves or no pause relies on one. `target` is the verify step that runs again.
+ */
+function verificationRecovery(
+  runs: WorkflowRun[],
+  point: ResumePoint,
+  open: OpenDecision | null,
+  file: string,
+  root: string,
+): { file: string | null; scope: "group" | "build"; group: number | null; target: string } | null {
+  let scope: "group" | "build" | null = null;
+  let group: number | null = null;
+  let pauseFile: string | null = null;
+  if (open !== null && (open.from === "verify" || open.from === "holistic")) {
+    scope = open.from === "verify" ? "group" : "build";
+    group = open.from === "verify" ? open.group : null;
+    pauseFile = open.file;
+  } else if (open === null && point.after === "build-decision") {
+    const steps = lastRun(runs, "build")?.steps ?? [];
+    const decision = steps.filter((s) => s.step === "build-decision" && s.status === "DONE").at(-1);
+    if ((decision as { route?: unknown } | undefined)?.route !== "continue") return null;
+    const known = new Set(WORKFLOW_STEPS.build.map((s) => s.step));
+    const prior = steps
+      .slice(0, steps.lastIndexOf(decision!))
+      .filter((s) => s.status === "DONE" && s.step !== "build-decision" && known.has(s.step))
+      .at(-1);
+    if (prior === undefined) return null;
+    scope = HOLISTIC_STEPS.has(prior.step) ? "build" : "group";
+    group = scope === "group" ? ((prior.group as number | undefined) ?? point.group) : null;
+  }
+  if (scope === null || (scope === "group" && group === null)) return null;
+  // Only a log inside a git checkout names commits that can be compared.
+  const inside = (p: string) => fs.realpathSync(p);
+  if (!inside(path.dirname(file)).startsWith(inside(root) + path.sep)) return null;
+  if (git(root, ["rev-parse", "--git-dir"]) === null) return null;
+  if (sourceChangedSinceVerify(file, root, group) !== null) return null;
+  return {
+    file: pauseFile,
+    scope,
+    group,
+    target: recoveryTarget(scope, false),
+  };
+}
 
 export const statusCommand: CommandSpec = {
   noun: "status",
@@ -831,6 +897,8 @@ export const statusCommand: CommandSpec = {
           "build: the round Step 11's challenge runs as (1 up to bkit.workflows.build.challenge.maxAttempts), from the build-challenge rows' round field; null for other workflows",
         challengeDone:
           "build: true once the last allowed challenge round has merged, so Step 11 goes on to Step 12; null for other workflows",
+        verificationRecovery:
+          "build: {file, scope: group|build, group} when the open pause, or the recorded continue the run resumes after, relied on a verification whose commit is missing or unresolvable (step and number then name the full verification, or Step 7 while a takeover task is unticked); null otherwise",
         gateRerun:
           "true when the active run's open decision file (as `workflows start` prints it in openDecision) has a Gate: FAIL header, Status: OPEN, From verify, holistic or tests, and the loop question as its only undecided question: re-run that gate instead of asking again; else false",
         rerunFrom:
@@ -861,8 +929,10 @@ export const statusCommand: CommandSpec = {
         const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
         const challengeMax = readBkitConfig(root).asks["build.challenge"].max;
         const runs = fs.existsSync(file) ? readRuns(file) : [];
-        const point = resumePoint(runs, workflow, challengeMax);
-        const current = point.active ? lastRun(runs, workflow) : undefined;
+        const plan = workflow === "build" ? readRunPlan(file) : null;
+        const openTakeover = plan !== null && hasOpenTakeover(plan.text, file);
+        const resumed = resumePoint(runs, workflow, challengeMax, openTakeover);
+        const current = resumed.active ? lastRun(runs, workflow) : undefined;
         const open =
           current === undefined
             ? null
@@ -875,19 +945,40 @@ export const statusCommand: CommandSpec = {
                   .filter((s) => s.step === `${workflow}-decision`)
                   .flatMap((s) => s.artifacts),
               );
+        const rerun = gateRerun(
+          open,
+          open === null
+            ? ""
+            : (rel) => {
+                const abs = path.resolve(root, rel);
+                return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+              },
+          open?.file,
+        );
+        const buildStep = (step: string) => WORKFLOW_STEPS.build.find((s) => s.step === step)!;
+        const at = (step: string, extra: Partial<ResumePoint>): ResumePoint => {
+          const entry = buildStep(step);
+          return { ...resumed, step, number: entry.number, title: entry.title, ...extra };
+        };
+        const recovery =
+          workflow === "build" && resumed.active
+            ? verificationRecovery(runs, resumed, open, file, root)
+            : null;
+        let point = resumed;
+        if (recovery !== null)
+          point = at(openTakeover ? "build-plan-tasks" : recovery.target, {
+            group: recovery.group ?? resumed.group,
+          });
+        else if (rerun.gateRerun && rerun.rerunFrom === "holistic" && openTakeover)
+          point = at("build-plan-tasks", {});
         const round = debugTestRound(runs, workflow);
         ctx.emit({
           ...point,
-          ...gateRerun(
-            open,
-            open === null
-              ? ""
-              : (rel) => {
-                  const abs = path.resolve(root, rel);
-                  return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
-                },
-            open?.file,
-          ),
+          ...rerun,
+          verificationRecovery:
+            recovery === null
+              ? null
+              : { file: recovery.file, scope: recovery.scope, group: recovery.group },
           questions: open?.questions ?? null,
           counted: open?.counted ?? null,
           ...round,

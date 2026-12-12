@@ -2072,3 +2072,295 @@ describe("bkit status invocation", () => {
     });
   });
 });
+
+describe("bkit status resume with an unticked takeover task", () => {
+  const TEST = "src/a.test.ts";
+  const takeoverPlan = (ticked: boolean) =>
+    [
+      "# Plan",
+      "",
+      "## The work",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Group 1 title",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [x] **TASK 1:** Task 1 title.",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails on the stub`,
+      "<!-- bkit:task 1 end -->",
+      "",
+      "<!-- bkit:group 1 end -->",
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### GROUP 2: Planned tests the build took over",
+      "",
+      "<!-- bkit:task 2 start -->",
+      `- [${ticked ? "x" : " "}] **TASK 2:** Take over \`adds a row\` from TASK 1`,
+      "  - **DEPENDS ON:** 1",
+      "  - **DONE WHEN:** passes",
+      "  - **TEST FIRST:**",
+      `    - \`${TEST}\` \`adds a row\` fails until TASK 1's code exists: prior change`,
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+  const takeoverRow = {
+    type: "step-done",
+    workflow: "build",
+    step: "build-takeover",
+    status: "DONE",
+    at: "2026-11-01T00:11:00Z",
+    parentSha: SHA,
+    artifacts: [],
+    task: 2,
+    from: 1,
+    test: TEST,
+    name: "adds a row",
+    reason: "prior change",
+  };
+  const redRow = {
+    type: "step-done",
+    workflow: "build",
+    step: "build-tests-red",
+    status: "DONE",
+    at: "2026-11-01T00:12:00Z",
+    parentSha: SHA,
+    artifacts: [],
+    group: 2,
+    tests: [{ task: 2, test: TEST, testName: "adds a row", state: "red", blob: null }],
+  };
+  /** A red holistic pause: the loop question the only one undecided. */
+  const holisticPause = [
+    "Status: OPEN",
+    "From: holistic",
+    "Group: 1",
+    "Gate: FAIL",
+    "",
+    "build holistic: attempt 3 of 3",
+    "",
+    "## Progress",
+    "",
+    "**Q1 — Holistic loop:** another fix round?",
+    "A) Try again — another fix round runs",
+    "B) Stop — the run ends here",
+    "Recommended: A) Try again — the last round made progress",
+    "",
+  ].join("\n");
+
+  /** A checkout laid out as a feature's logs: status rows, the run plan beside them, and `pause` when given. */
+  function feature(o: { rows: object[]; ticked?: boolean; pause?: string }) {
+    const root = tmp();
+    const logs = path.join(root, "docs/plans/202612/logs/9-x");
+    fs.mkdirSync(logs, { recursive: true });
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(status, o.rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    fs.writeFileSync(
+      path.join(root, "docs/plans/202612/9-x-plan.md"),
+      takeoverPlan(o.ticked === true),
+    );
+    if (o.pause !== undefined) fs.writeFileSync(path.join(logs, "build-decision-1-1.md"), o.pause);
+    return { root, status };
+  }
+  const resume = (f: { root: string; status: string }) =>
+    run(["status", "resume", "--workflow=build", `--file=${f.status}`], f.root);
+  const holisticRows = [
+    started("build", "2026-11-01T00:00:00Z"),
+    done("build", "build-plan-verify-holistic", "2026-11-01T00:10:00Z", { verdict: "FAIL" }),
+    takeoverRow,
+  ];
+
+  it("status resume routes gateRerun=true rerunFrom=holistic to Step 7 when a takeover task is unticked including after build-tests-red", async () => {
+    const plain = await resume(feature({ rows: holisticRows, pause: holisticPause }));
+    expect(plain.code).toBe(0);
+    expect(plain.json).toMatchObject({
+      gateRerun: true,
+      rerunFrom: "holistic",
+      step: "build-plan-tasks",
+      number: 7,
+      title: "Plan Execute",
+    });
+    const recorded = await resume(
+      feature({ rows: [...holisticRows, redRow], pause: holisticPause }),
+    );
+    expect(recorded.json).toMatchObject({
+      gateRerun: true,
+      rerunFrom: "holistic",
+      step: "build-plan-tasks",
+      number: 7,
+    });
+    // Every takeover task ticked: the holistic gate re-runs at Step 10 as before.
+    const built = await resume(
+      feature({ rows: [...holisticRows, redRow], ticked: true, pause: holisticPause }),
+    );
+    expect(built.json).toMatchObject({ gateRerun: true, rerunFrom: "holistic", number: 10 });
+  });
+
+  it("status resume routes a recorded build-decision row with route=continue or holistic to Step 7 while a takeover task is unticked", async () => {
+    const decided = (route: string, extra: object[] = []) => [
+      ...holisticRows,
+      ...extra,
+      done("build", "build-decision", "2026-11-01T00:20:00Z", { route }),
+    ];
+    for (const route of ["continue", "holistic"]) {
+      const r = await resume(feature({ rows: decided(route) }));
+      expect(r.code, route).toBe(0);
+      expect(r.json, route).toMatchObject({
+        step: "build-plan-tasks",
+        number: 7,
+        title: "Plan Execute",
+      });
+      const afterRed = await resume(feature({ rows: decided(route, [redRow]) }));
+      expect(afterRed.json, route).toMatchObject({ step: "build-plan-tasks", number: 7 });
+    }
+    // With every takeover task ticked the recorded routes stand.
+    const cont = await resume(feature({ rows: decided("continue", [redRow]), ticked: true }));
+    expect(cont.json).toMatchObject({ step: "build-challenge", number: 11 });
+    const hol = await resume(feature({ rows: decided("holistic", [redRow]), ticked: true }));
+    expect(hol.json).toMatchObject({ step: "build-plan-verify-holistic", number: 10 });
+  });
+
+  /** `feature`, in a git checkout whose HEAD is the commit a verify row can name. */
+  function recoverable(o: {
+    rows: (sha: string) => object[];
+    pause?: string;
+    ticked?: boolean;
+    resolvable: boolean;
+  }) {
+    const root = tmp();
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      }).stdout.trim();
+    git("init", "-q", "-b", "dev");
+    fs.writeFileSync(path.join(root, "a.ts"), "export const a = 1;\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    const sha = o.resolvable ? git("rev-parse", "HEAD") : "0".repeat(40);
+    const logs = path.join(root, "docs/plans/202612/logs/9-x");
+    fs.mkdirSync(logs, { recursive: true });
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      o
+        .rows(sha)
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    fs.writeFileSync(
+      path.join(root, "docs/plans/202612/9-x-plan.md"),
+      takeoverPlan(o.ticked === true),
+    );
+    if (o.pause !== undefined) fs.writeFileSync(path.join(logs, "build-decision-1-1.md"), o.pause);
+    // The verify step's own commit: the rows land in a commit after the one `sha` names.
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore(9-x): plan-verify attempt 1");
+    return { root, status };
+  }
+  const verifyRow = (sha: string, step: string, extra: Record<string, unknown> = {}) =>
+    done("build", step, "2026-11-01T00:10:00Z", { verdict: "FAIL", parentSha: sha, ...extra });
+  /** An open pause with one answered item and one unanswered one: a mixed pause. */
+  const mixedPause = (from: string) =>
+    [
+      "Status: OPEN",
+      `From: ${from}`,
+      "Group: 1",
+      "Source changed: false",
+      "",
+      "**Q1 — Task 1 gap:** accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — minor",
+      "Decision: Accept — minor",
+      "",
+      "**Q2 — Task 3 gap:** accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — minor",
+      "",
+    ].join("\n");
+
+  it("status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers", async () => {
+    // An open mixed pause whose group verification commit cannot be resolved: the signal comes
+    // before the unanswered question, names the group, and leaves the questions as they are.
+    const mixed = recoverable({
+      resolvable: false,
+      rows: (sha) => [
+        started("build", "2026-11-01T00:00:00Z"),
+        verifyRow(sha, "build-plan-verify", { group: 1 }),
+      ],
+      pause: mixedPause("verify"),
+    });
+    const decisionBefore = fs.readFileSync(
+      path.join(path.dirname(mixed.status), "build-decision-1-1.md"),
+      "utf-8",
+    );
+    const open = await resume(mixed);
+    expect(open.code).toBe(0);
+    expect(open.json).toMatchObject({
+      step: "build-plan-verify",
+      number: 8,
+      verificationRecovery: { scope: "group", group: 1 },
+    });
+    expect(String(open.json.verificationRecovery.file)).toMatch(/build-decision-1-1\.md$/);
+    expect(
+      fs.readFileSync(path.join(path.dirname(mixed.status), "build-decision-1-1.md"), "utf-8"),
+    ).toBe(decisionBefore);
+
+    // The same pause with a resolvable commit asks its question as before: no recovery signal.
+    const known = recoverable({
+      resolvable: true,
+      rows: (sha) => [
+        started("build", "2026-11-01T00:00:00Z"),
+        verifyRow(sha, "build-plan-verify", { group: 1 }),
+      ],
+      pause: mixedPause("verify"),
+    });
+    expect((await resume(known)).json.verificationRecovery).toBeFalsy();
+
+    // A recorded settled decision: continue does not skip the verification whose commit is gone.
+    const recorded = (route: string, step: string, group?: Record<string, unknown>) =>
+      recoverable({
+        resolvable: false,
+        rows: (sha) => [
+          started("build", "2026-11-01T00:00:00Z"),
+          verifyRow(sha, step, group),
+          done("build", "build-decision", "2026-11-01T00:20:00Z", { route, parentSha: sha }),
+        ],
+      });
+    const group = await resume(recorded("continue", "build-plan-verify", { group: 1 }));
+    expect(group.json).toMatchObject({
+      step: "build-plan-verify",
+      number: 8,
+      verificationRecovery: { scope: "group", group: 1 },
+    });
+    const whole = await resume(recorded("continue", "build-plan-verify-holistic"));
+    expect(whole.json).toMatchObject({
+      step: "build-plan-verify-holistic",
+      number: 10,
+      verificationRecovery: { scope: "build" },
+    });
+
+    // Unfinished takeover code is built first; verification follows it.
+    const takeover = recoverable({
+      resolvable: false,
+      rows: (sha) => [
+        started("build", "2026-11-01T00:00:00Z"),
+        verifyRow(sha, "build-plan-verify-holistic"),
+        { ...takeoverRow, parentSha: sha },
+        done("build", "build-decision", "2026-11-01T00:20:00Z", {
+          route: "continue",
+          parentSha: sha,
+        }),
+      ],
+    });
+    expect((await resume(takeover)).json).toMatchObject({
+      step: "build-plan-tasks",
+      number: 7,
+      verificationRecovery: { scope: "build" },
+    });
+  });
+});

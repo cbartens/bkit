@@ -16,12 +16,12 @@ import * as path from "node:path";
 import { parseJson } from "../../shared/json.js";
 import { CommandError, EXIT, git, runGit } from "../lib.js";
 import { EXIT_DIFF_FAILED, fetchRemoteRef } from "./branches.js";
-import { decisionFileHeader, decisionItems } from "./open-decision.js";
+import { acceptedTaskNumbers, decisionProblem, decisionFileHeader, pendingTakeoverGroup, pendingTakeoverGroups, } from "./open-decision.js";
 const DIFF_BASE = "origin/dev";
 import { codeSpan, derivedTestMatrix, NO_MARKERS_REASON, parsePlanBlocks, TAKEOVER_GROUP_TITLE, testTier, } from "./plan-blocks.js";
 import { positiveInt, readStatusRows, str } from "./status.js";
 import { writeStepRow } from "./steps.js";
-import { checkPlanText, doneTasks, readTestFirst, redEntries, redKey, planCaps, sameTestName, TAKEOVER_STEP, } from "./tests.js";
+import { checkPlanText, doneTasks, redEntries, redKey, planCaps, sameTestName, TAKEOVER_STEP, } from "./tests.js";
 /** A task's heading line: the box and the number the tick addresses. */
 const TASK_BOX = /^(\s*)- \[([ xX])\] \*\*TASK (\d+):\*\*/;
 /** A `tests green` report's gap line: `- Task {N} \`{kind}\` — …`. */
@@ -120,29 +120,6 @@ export function gapsShortfall(text) {
         ? `the header says Gaps: ${want} but the Gaps section holds ${read} gap line${read === 1 ? "" : "s"}`
         : null;
 }
-/**
- * The first header fact that stops `--decision` from ticking, or null: `From` is `verify` or
- * `holistic`, no `Gate: FAIL` header, and a verify file's `Group` is `group`. Headers count
- * only in the header block, merged with the `decision-counts` row (`decisionFileHeader`).
- */
-function decisionProblem(header, group) {
-    const from = header.From;
-    if (from === undefined)
-        return "no From header";
-    if (from !== "verify" && from !== "holistic")
-        return `From is "${from}", not verify or holistic`;
-    if (/^FAIL\b/.test(header.Gate ?? ""))
-        return "Gate: FAIL header: the gate is red";
-    if (from === "holistic")
-        return null;
-    if (header.Group === undefined)
-        return "no Group header";
-    if (group === undefined)
-        return "missing required flag --group for a From: verify file";
-    if (header.Group !== String(group))
-        return `Group is "${header.Group}", not group ${group}`;
-    return null;
-}
 /** `task`'s heading line inside its block: its box and number, or null when the block holds none. */
 function headBox(lines, task) {
     for (let i = task.line - 1; i < task.end; i++) {
@@ -196,34 +173,6 @@ function takeoverRows(statusPath) {
         test: r.test,
         name: r.name,
     }));
-}
-/**
- * All takeover groups whose tests half has not run: the plan's tasks a `build-takeover`
- * row names, in ascending group order, holding at least one planned test with no
- * `tests red` entry.
- */
-function pendingTakeoverGroups(text, statusPath) {
-    const named = new Set(takeoverRows(statusPath).map((r) => r.task));
-    const tasks = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
-    const openTasks = new Set(tasks.map((t) => t.task));
-    const groups = [...new Set(tasks.map((t) => t.group))].sort((a, b) => a - b);
-    const reds = redEntries(statusPath, "build");
-    const out = [];
-    for (const group of groups) {
-        const open = readTestFirst(text, group).some((s) => openTasks.has(s.task) &&
-            s.kind === "test" &&
-            s.tests.some((t) => !reds.has(redKey(s.task, t.test, t.name))));
-        if (open)
-            out.push({ group, tasks: tasks.filter((t) => t.group === group).map((t) => t.task) });
-    }
-    return out;
-}
-/**
- * The earliest takeover group whose tests half has not run, or null when every takeover
- * group's tests are recorded.
- */
-function pendingTakeovers(text, statusPath) {
-    return pendingTakeoverGroups(text, statusPath)[0] ?? null;
 }
 /** A plan line's text: one line, no backticks or pipes, so it never breaks a field or a table cell. */
 const planWords = (s) => s.replace(/\s+/g, " ").replace(/[`|]/g, "'").trim();
@@ -586,12 +535,7 @@ export const tasksCommand = {
                     const problem = decisionProblem(decisionFileHeader(readDecision, decisionFile), group);
                     if (problem !== null)
                         throw new CommandError(EXIT.USAGE, `--decision ${decisionArg}: ${problem}, so nothing is ticked`);
-                    // A title names its task only at its start (`Task {N}`): a gap that mentions a task elsewhere ticks nothing.
-                    const accepted = decisionItems(readDecision, decisionFile)
-                        .filter((it) => it.decision !== null && /^Accept\b/.test(it.decision))
-                        .map((it) => /^task\s+(\d+)\b/i.exec(it.title.trim()))
-                        .filter((m) => m !== null)
-                        .map((m) => Number(m[1]));
+                    const accepted = acceptedTaskNumbers(readDecision, decisionFile);
                     named = [
                         ...(named ?? []),
                         ...accepted.filter((n) => candidates.some((t) => t.task === n)),
@@ -722,7 +666,7 @@ export const tasksCommand = {
                 if (ctx.flags.pending !== true)
                     throw new CommandError(EXIT.USAGE, "tasks takeover only reads, with --pending: steps finish adds the takeover tasks");
                 const plan = readPlan(ctx.cwd, planArg);
-                const pending = pendingTakeovers(plan.text, path.resolve(ctx.cwd, statusArg));
+                const pending = pendingTakeoverGroup(plan.text, path.resolve(ctx.cwd, statusArg));
                 if (pending !== null)
                     ctx.log(`takeover group ${pending.group} has tests to record: TASK ${pending.tasks.join(", ")}`);
                 ctx.emit({ plan: planArg, pending });

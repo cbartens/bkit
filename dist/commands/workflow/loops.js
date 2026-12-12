@@ -2,6 +2,7 @@
 // Kept apart from decisions.ts and status.ts so both can import it without an import cycle.
 export const LOOPS = {
     verify: {
+        workflow: "build",
         title: "Verify",
         check: "build-plan-verify",
         fix: "build-plan-gaps-remediate",
@@ -12,6 +13,7 @@ export const LOOPS = {
     },
     // The whole-feature check reopens after each clean round, so its loop starts there. Its allowance is `build.holistic`.
     holistic: {
+        workflow: "build",
         title: "Holistic verify",
         check: "build-plan-verify-holistic",
         fix: "build-plan-gaps-remediate-holistic",
@@ -21,12 +23,29 @@ export const LOOPS = {
         gateTitle: "Holistic gate",
     },
     tests: {
+        workflow: "build",
         title: "Tests",
         check: "build-run-tests",
         fix: "build-failure-diagnose",
         point: "tests",
     },
+    // The debug loop questions have no decision file: `decisions counts --loop=fix|soak` composes them.
+    fix: {
+        workflow: "debug",
+        title: "Fix",
+        check: "debug-run-tests",
+        fix: "debug-failure-remediate",
+        point: "fix",
+    },
+    soak: {
+        workflow: "debug",
+        title: "Soak",
+        check: "debug-run-tests",
+        fix: "debug-failure-soak",
+        point: "soak",
+    },
 };
+const buildLoops = () => Object.values(LOOPS).filter((l) => l.workflow === "build");
 /** Fix steps outside the build loops, and the test step each one's rounds are judged by. */
 const OTHER_FIX_TESTS = {
     "debug-failure-diagnose": "debug-run-tests",
@@ -51,7 +70,7 @@ export function fixTestStep(fix, group) {
     const other = OTHER_FIX_TESTS[fix];
     if (other !== undefined)
         return other;
-    const loop = Object.values(LOOPS).find((l) => l.fix === fix);
+    const loop = buildLoops().find((l) => l.fix === fix);
     if (loop === undefined)
         return undefined;
     return loop.gate === undefined ? loop.check : loopGateStep(loop, group);
@@ -62,6 +81,6 @@ export function fixTestStep(fix, group) {
  * Undefined for a loop with no gate, whose test step is the check itself.
  */
 export function gatedCheckStep(fix) {
-    const loop = Object.values(LOOPS).find((l) => l.fix === fix);
+    const loop = buildLoops().find((l) => l.fix === fix);
     return loop?.gate === undefined ? undefined : loop.check;
 }

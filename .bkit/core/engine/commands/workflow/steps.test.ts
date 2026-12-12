@@ -1834,7 +1834,19 @@ describe("bkit steps finish", () => {
       ].join("\n");
     // Run 1 started before the engine marked its start row, so these old files read as written.
     const started = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`;
-    write(cwd, "logs/status.jsonl", started);
+    const verified = `${JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: "2026-10-01T00:10:00Z",
+      artifacts: [],
+      parentSha: git(cwd, "rev-parse", "HEAD"),
+      group: 1,
+    })}\n`;
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "logs/status.jsonl");
+    git(cwd, "commit", "-q", "-m", "verify step");
     write(cwd, "logs/build-decision-1-1.md", pause(["Gate: FAIL"]));
     write(cwd, "logs/build-decision-1-2.md", pause([]));
     const finishDecision = (n: number) =>
@@ -1849,10 +1861,239 @@ describe("bkit steps finish", () => {
     const refused = await finishDecision(1);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("Gate: FAIL");
-    expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")).toBe(started);
+    expect(fs.readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")).toBe(started + verified);
     const clean = await finishDecision(2);
     expect(clean.code).toBe(0);
     expect(clean.json.row).toMatchObject({ step: "build-decision", route: "continue" });
+  });
+
+  it("steps finish build-decision refuses route=continue when git diff shows modified source despite Source changed false", async () => {
+    const cwd = repo();
+    write(cwd, "a.ts", "export const a = 1;\n");
+    git(cwd, "add", "a.ts");
+    git(cwd, "commit", "-q", "-m", "source");
+    const sha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      "logs/build-decision-1-1.md",
+      [
+        "Status: DECIDED",
+        "From: verify",
+        "Group: 1",
+        "Source changed: false",
+        "",
+        "**Q1 — Task 3 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — minor",
+        "Decision: Accept — minor",
+        "",
+      ].join("\n"),
+    );
+    const started = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`;
+    const verified = `${JSON.stringify({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: "2026-10-01T00:10:00Z",
+      artifacts: [],
+      parentSha: sha,
+      group: 1,
+    })}\n`;
+    const finish = () =>
+      run(cwd, [
+        ...FINISH,
+        "--step=build-decision",
+        "--attempt=1",
+        "--artifact=logs/build-decision-1-1.md",
+        "--field=route=continue",
+        "--commit=none",
+      ]);
+    const statusFile = path.join(cwd, "logs/status.jsonl");
+
+    // No applicable verification row: the evidence is unknown, so the saved false header refuses.
+    write(cwd, "logs/status.jsonl", started);
+    const unknown = await finish();
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toMatch(/verif/i);
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(started);
+
+    // The verify step's own commit holds the row; an uncommitted edit is no source change since it.
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "chore(1-x): plan-verify attempt 1");
+    write(cwd, "a.ts", "export const a = 2;\n");
+    const uncommitted = await finish();
+    expect(uncommitted.code).toBe(0);
+    expect(uncommitted.json.row).toMatchObject({ step: "build-decision", route: "continue" });
+
+    // The same edit committed after the verify step's commit is a source change: the engine's reading wins.
+    write(cwd, "logs/status.jsonl", started + verified);
+    git(cwd, "add", "a.ts");
+    git(cwd, "commit", "-q", "-m", "fix: change a");
+    const changed = await finish();
+    expect(changed.code).toBe(1);
+    expect(changed.err).toMatch(/source/i);
+    expect(fs.readFileSync(statusFile, "utf-8")).toBe(started + verified);
+  });
+
+  it("steps finish --attempt-of=build-decision:next records the decision number counters derive gave after a superseded unfinished pause", async () => {
+    const cwd = repo();
+    const header = (status: string, attempt: number) => [
+      `Status: ${status}`,
+      "Question: VERIFY",
+      "From: verify",
+      "Pause step: 9",
+      "Group: 1",
+      `Verify attempt: ${attempt}`,
+      "Plan: docs/plans/x-plan.md",
+      "",
+    ];
+    // The first pause was left OPEN; a later verification (attempt 2) replaced its findings.
+    write(
+      cwd,
+      "logs/build-decision-1-1.md",
+      [
+        ...header("OPEN", 1),
+        "**Q1 — Task 3 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — minor",
+        "",
+      ].join("\n"),
+    );
+    // The new pause that counters derive named after the superseded one, already answered.
+    write(
+      cwd,
+      "logs/build-decision-1-2.md",
+      [
+        ...header("DECIDED", 2),
+        "**Q1 — Task 4 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — real gap",
+        "Decision: Fix now — real gap",
+        "",
+      ].join("\n"),
+    );
+    const rows = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-verify",
+        status: "DONE",
+        at: "2026-10-01T00:10:00Z",
+        artifacts: [],
+        parentSha: git(cwd, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 1,
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:20:00Z",
+        file: "logs/build-decision-1-1.md",
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-verify",
+        status: "DONE",
+        at: "2026-10-01T00:30:00Z",
+        artifacts: [],
+        parentSha: git(cwd, "rev-parse", "HEAD"),
+        group: 1,
+        attempt: 2,
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:40:00Z",
+        file: "logs/build-decision-1-2.md",
+      },
+    ];
+    const statusText = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    write(cwd, "logs/status.jsonl", statusText);
+
+    const derived = await run(cwd, [
+      "counters",
+      "derive",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-decision",
+      "--position=next",
+    ]);
+    expect(derived.code).toBe(0);
+    expect(derived.json).toMatchObject({ value: 2, count: 0 });
+
+    const r = await run(cwd, [
+      ...FINISH,
+      "--step=build-decision",
+      "--attempt-of=build-decision:next",
+      "--artifact=logs/build-decision-1-<attempt>.md",
+      "--field=route=verify",
+      "--commit=none",
+    ]);
+    expect(r.err).not.toContain("build-decision-1-2.md");
+    expect(r.code).toBe(0);
+    expect(r.json.attempt).toBe(2);
+    expect(r.json.row).toMatchObject({
+      step: "build-decision",
+      route: "verify",
+      attempt: 2,
+      artifacts: ["logs/build-decision-1-2.md"],
+    });
+    const written = fs
+      .readFileSync(path.join(cwd, "logs/status.jsonl"), "utf-8")
+      .split("\n")
+      .filter((l) => l.includes('"step":"build-decision"'));
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0]!)).toMatchObject({
+      attempt: 2,
+      artifacts: ["logs/build-decision-1-2.md"],
+    });
+
+    // A third pause after the settled one takes a new number and never reuses pause 2's.
+    const third = await run(cwd, [
+      "counters",
+      "derive",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-decision",
+      "--position=next",
+    ]);
+    expect(third.code).toBe(0);
+    expect(third.json).toMatchObject({ value: 3, count: 1 });
+    write(
+      cwd,
+      "logs/build-decision-1-3.md",
+      [
+        ...header("DECIDED", 2),
+        "**Q1 — Task 5 gap:** accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — real gap",
+        "Decision: Fix now — real gap",
+        "",
+      ].join("\n"),
+    );
+    // A new parentSha, so the fold never collapses this row into pause 2's row of the same second.
+    git(cwd, "commit", "-q", "--allow-empty", "-m", "chore: later work");
+    const thirdRow = await run(cwd, [
+      ...FINISH,
+      "--step=build-decision",
+      "--attempt-of=build-decision:next",
+      "--artifact=logs/build-decision-1-<attempt>.md",
+      "--field=route=verify",
+      "--commit=none",
+    ]);
+    expect(thirdRow.code, thirdRow.err).toBe(0);
+    expect(thirdRow.json.row).toMatchObject({
+      attempt: 3,
+      artifacts: ["logs/build-decision-1-3.md"],
+    });
   });
 
   it("reads the agent's header, derives the attempt, writes and commits the row, prints the comment", async () => {

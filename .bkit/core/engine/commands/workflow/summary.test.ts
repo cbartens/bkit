@@ -1215,8 +1215,11 @@ describe("buildSummary", () => {
         }),
       );
 
+    const unchanged = (text: string) =>
+      text.replace("Pause step: 10", "Pause step: 10\nSource changed: false");
+
     it("an all-Accept holistic pause settles the holistic FAIL before it", () => {
-      const s = run(pause("Accept — minor", "Accept (assumed) — headless"));
+      const s = run(unchanged(pause("Accept — minor", "Accept (assumed) — headless")));
       expect(s.reasons).not.toContain("build-plan-verify-holistic FAIL");
       expect(s.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
       const resolved = s.markdown.split("## Resolved Findings")[1]!.split("## ")[0]!;
@@ -1230,14 +1233,24 @@ describe("buildSummary", () => {
 
     it("an all-Accept holistic pause with a Decide loop question settles the holistic FAIL", () => {
       const loop = (answer: string) => [
-        "**Q3 — Holistic verify:** the round limit is used up, go on?",
+        "## Progress",
+        "",
+        "Trend: flat",
+        "",
+        "**Q1 — Holistic verify:** the round limit is used up, go on?",
         "Options: A) Decide / B) Try again",
         "Recommended: A) Decide",
         `Decision: ${answer}`,
         "",
       ];
-      const withLoop = (answer: string) =>
-        [pause("Accept — minor", "Accept (assumed) — headless"), ...loop(answer)].join("\n");
+      const withLoop = (answer: string) => {
+        const gaps = unchanged(pause("Accept — minor", "Accept (assumed) — headless")).replace(
+          /\*\*Q(\d) —/g,
+          (_m, n: string) => `**Q${Number(n) + 1} —`,
+        );
+        const at = gaps.indexOf("**Q2 —");
+        return gaps.slice(0, at) + loop(answer).join("\n") + gaps.slice(at);
+      };
       const settled = run(withLoop("Decide"));
       expect(settled.reasons).not.toContain("build-plan-verify-holistic FAIL");
       expect(settled.reasons).not.toContain("build-plan-gaps-remediate-holistic FAIL");
@@ -1257,6 +1270,32 @@ describe("buildSummary", () => {
       expect(s.reasons).toContain("build-plan-gaps-remediate-holistic FAIL");
       expect(s.markdown).not.toContain("every item accepted");
       expect(s.verdict).toBe("FAIL");
+    });
+
+    it("buildSummary delegates pause resolution to settledPause and refuses all-Accept pauses missing Source changed, carrying Gate FAIL, or holding rejected items", () => {
+      const accepted = () => pause("Accept — minor", "Accept (assumed) — headless");
+      const withHeader = (line: string) =>
+        accepted().replace("Pause step: 10", `Pause step: 10\n${line}`);
+      // Control: the same pause with Source changed false is settled.
+      const settled = run(withHeader("Source changed: false"));
+      expect(settled.reasons).not.toContain("build-plan-verify-holistic FAIL");
+      expect(settled.verdict).not.toBe("FAIL");
+
+      const refused = {
+        "no Source changed header": accepted(),
+        "Gate: FAIL header": withHeader("Source changed: false\nGate: FAIL"),
+        "a rejected item": withHeader("Source changed: false").replace(
+          "Decision: Accept — minor\n",
+          "Decision: Accept — minor\nRejected: the owner rejected the assumed accept at ship\n",
+        ),
+      };
+      for (const [name, text] of Object.entries(refused)) {
+        const s = run(text);
+        expect(s.reasons, name).toContain("build-plan-verify-holistic FAIL");
+        expect(s.reasons, name).toContain("build-plan-gaps-remediate-holistic FAIL");
+        expect(s.markdown, name).not.toContain("resolved by the Decision Pause");
+        expect(s.verdict, name).toBe("FAIL");
+      }
     });
 
     it("a holistic pause settled by an accepted pause resolves the whole-run failed rows before it", () => {
@@ -2473,6 +2512,7 @@ describe("buildSummary", () => {
         "Plan: docs/plans/p-plan.md",
         `Group: ${opts.group ?? "9"}`,
         "Verify attempt: 2",
+        "Source changed: false",
         "",
       ];
       let n = 1;

@@ -102,7 +102,7 @@ When a `/bkit-build` run settles or resumes a Decision Pause, or when `/bkit-deb
 <!-- prettier-ignore -->
 | Scenario | Expected Behavior |
 | --- | --- |
-| Decision file header (including old-layout header) claims `Source changed: false`, while git diff since the active run's latest verify row changed a tracked or non-ignored (`--exclude-standard`) untracked source file | `sourceChangedSinceVerify` returns `true`; `decisions counts` records `sourceChanged: true`, and `skipProblem`, `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue` (`continueCheck`) refuse `continue` so the build re-runs `verify` or `holistic` instead. |
+| Decision file header (including old-layout header) claims `Source changed: false`, while a code file (the `branches scan-diff --code` set, minus the run's log folder) changed in a commit between the verification's own commit (its gate row's commit when one follows the verify row) and `HEAD`; untracked and uncommitted files never count | `sourceChangedSinceVerify` returns `true`; `decisions counts` records `sourceChanged: true`, and `skipProblem`, `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue` (`continueCheck`) refuse `continue` so the build re-runs `verify` or `holistic` instead. |
 | The last applicable group or whole-build verification row has no commit, or its commit cannot be resolved, while a saved header or counts row says `Source changed: false` | Automatically rerun the affected group's verification from its first sub-step or whole-build verification from its first sub-step before continuing. Use the fresh result; a new failure follows the existing failure or fix route, and no accepted task is ticked or allowance granted solely to perform this verification. An unticked takeover task is built first. |
 | Caller passes retired `--source-changed` flag to `bkit decisions counts` | CLI rejects `--source-changed` as an unknown flag with exit 2 (`EXIT.USAGE`), and `open-decision.ts` error text no longer mentions `--source-changed`. |
 | `bkit decisions route` is called on an `OPEN` (unsettled) pause without `--rerun`, or on a file failing `pauseProblem` | Refuses with exit 6 (`EXIT_BAD_DECISION`), writes no grant or plan tick, and prints `problem`. |
@@ -147,6 +147,26 @@ When a `/bkit-build` run settles or resumes a Decision Pause, or when `/bkit-deb
 | `bkit-build.md` consumes missing-evidence recovery before Resume's Open decision and Decision Pause's question branches, performs full applicable verification, and uses its fresh verdict without synthesizing `PASS`, answering the old mixed pause or reusing a saved answer | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
 | `bkit-build.md` Decision Pause has fewer condition lines than 72 (`dev`) and 76 (`138a8e9e1`), and `DECISION_ROUTES` in `step-table.ts` is the sole copy of the route table across workflows and `.bkit/workflows.md` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
 | `bkit-debug.md` Loop Question composes `Q1` through `bkit decisions counts --loop` instead of inline `counters progress` prose (with `LOOP_FIX` removed and Debug's rendered options guarded against non-change re-runs) | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 5 |
+| has no coverage findings | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 6 |
+| bkit-build: the none render matches its baseline byte for byte | Unit | `.bkit/core/engine/render/trackers.test.ts` | 6 |
+| bkit-build Limits line names decisions route as the allowance grant | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 6 |
+| Take over status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers from TASK 3 | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 7 |
+| Take over has no coverage findings from TASK 6 | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 8 |
+| steps finish --attempt-of=build-decision:next records the decision number counters derive gave after a superseded unfinished pause | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 9 |
+| sourceChangedSinceVerify reads false for a non-ignored file the verify step's own commit added after its parentSha | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 10 |
+| sourceChangedSinceVerify ignores untracked and uncommitted files and reads true for a code file committed after the verify step's commit | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 10 |
+| Take over decisions counts derives sourceChanged from the git diff since the latest verify row and rejects --source-changed from TASK 1 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions skip refuses continue when a decision header says no source change while git diff shows modified source from TASK 1 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions route covers every route in DECISION_ROUTES refuses OPEN or invalid pauses with exit 6 and ticks accepted verify and holistic tasks once from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions route grants allowance idempotently on used-up verify, holistic, and tests loops and updates challengeRound and challengeDone from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions route overrides a header claiming no source change when git diff shows a source change since verify from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions route evaluates pre-answer gateRerun on settled retry pauses for gate-only vs mixed pauses from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over decisions route sends holistic, holistic continue, and holistic --rerun to Step 7 whenever a takeover task is unticked including after build-tests-red from TASK 2 | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 12 |
+| Take over sourceChangedSinceVerify and skipProblem refuse continue when the decision header says Source changed false while git diff shows modified or untracked source from TASK 1 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 13 |
+| Take over sourceChangedSinceVerify keeps missing applicable verification rows and unresolved commits unknown despite saved false headers from TASK 1 | Unit | `.bkit/core/engine/commands/workflow/open-decision.test.ts` | 13 |
+| Take over steps finish build-decision refuses route=continue when git diff shows modified source despite Source changed false from TASK 1 | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 13 |
+| Take over status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers from TASK 7 | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 13 |
+| decisions route refuses a pause with a missing or unknown From header or a verify pause without Group with exit 2 and no write | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 11 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -162,7 +182,7 @@ When a `/bkit-build` run settles or resumes a Decision Pause, or when `/bkit-deb
 <!-- prettier-ignore -->
 | Surface | Change | Affected callers | Compatibility / mitigation |
 | --- | --- | --- | --- |
-| `bkit decisions counts` and `continueCheck` | Removes `--source-changed` (exits 2 on unknown flag), computes `sourceChanged` from git (`SOURCE_PATHS` + `--exclude-standard`) on `From: verify\|holistic`, feeds live `sourceChanged` into `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue`, makes `--decision` optional when `--loop=fix\|soak`, and adds `askNow`, `trend`, and `trendLine` to `--loop=fix\|soak` output | `.bkit/core/workflows/bkit-build.md` (Decision Pause step 2), `.bkit/core/workflows/bkit-debug.md` (Loop Question), `steps.ts`, `decisions.test.ts`, `steps.test.ts`, and `planned-test-lock.integration.test.ts` | `decisions counts` is `use: workflow` (internal); workflows, `steps.ts`, `decisions.test.ts`, `steps.test.ts`, and `planned-test-lock.integration.test.ts` update in the same group, with `continueCheck` refusing continuation when its verification commit is missing; the engine automatically routes to full verification of the affected group or whole build and uses its fresh result. |
+| `bkit decisions counts` and `continueCheck` | Removes `--source-changed` (exits 2 on unknown flag), computes `sourceChanged` from committed code files (`SOURCE_PATHS`) changed between the verification's own commit and `HEAD` on `From: verify\|holistic`, feeds live `sourceChanged` into `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue`, makes `--decision` optional when `--loop=fix\|soak`, and adds `askNow`, `trend`, and `trendLine` to `--loop=fix\|soak` output | `.bkit/core/workflows/bkit-build.md` (Decision Pause step 2), `.bkit/core/workflows/bkit-debug.md` (Loop Question), `steps.ts`, `decisions.test.ts`, `steps.test.ts`, and `planned-test-lock.integration.test.ts` | `decisions counts` is `use: workflow` (internal); workflows, `steps.ts`, `decisions.test.ts`, `steps.test.ts`, and `planned-test-lock.integration.test.ts` update in the same group, with `continueCheck` refusing continuation when its verification commit is missing; the engine automatically routes to full verification of the affected group or whole build and uses its fresh result. |
 | `bkit decisions route` (new verb) | Adds `--file` (required), `--rerun` (optional), and `--root` (optional), emitting `{ file, status, from, group, route, step, number, subStep, title, pendingTakeovers, granted, ticked, challengeRound, challengeDone }` | `.bkit/core/workflows/bkit-build.md` (Decision Pause and Resume **Gate rerun**) and downstream `#909` | Explicit CLI flag and JSON/key-value contract documented in `.bkit/core/.bkit/cli.md` and `.bkit/core/.bkit/workflows.md`. |
 | `open-decision.ts` and `summary.ts` pause settlement | Exports `isPauseSettled`, `settledPause`, `gateRerunAtCounts`, `sourceChangedSinceVerify`, `tickDecisionTasks`, `pendingTakeoverGroups`, `pendingTakeoverGroup`, and `hasOpenTakeover` in cycle-free `open-decision.ts`, and replaces `summary.ts`'s inline pause filter so all-`Accept` pauses missing `Source changed`, carrying `Gate: FAIL`, or holding `workflow: "ship"` `rejected` items no longer settle `FAIL` rows | `bkit workflows summary`, `bkit decisions skip`, `bkit decisions route`, `bkit steps finish`, `bkit tasks`, `summary.test.ts`, and downstream `#909` | Pre-`#957` unit test fixtures in `summary.test.ts` (`:1097-1191` and `:2323-2369`) that omitted `Source changed: false` are updated in Task 4 alongside new agreement tests. |
 | `bkit status resume` and `DECISION_ROUTES` | Adds the nullable `verificationRecovery` output (pause file, affected scope and group) consumed before open-pause questions, restarts full applicable group or whole-build verification when its commit is missing or unresolvable, uses the newly recorded result instead of a saved `Source changed` answer, and adds `summary` to `DECISION_ROUTES`, splits `pendingTakeoverGroups` / `pendingTakeoverGroup` (unrecorded red tests for `§ Pending takeovers`) from `hasOpenTakeover` (unticked takeover tasks), and routes `holistic`, holistic `continue`, and `gateRerun` = `true`, `rerunFrom` = `holistic` to `build-plan-tasks` (Step 7) whenever a takeover task is unticked | `.bkit/core/workflows/bkit-build.md` Resume, `status.test.ts`, and `step-table.test.ts` | Preserves valid-commit routes when no takeover task is open, closes holistic takeover-skip paths before and after `build-tests-red`, and keeps full-verification recovery behind unfinished fixes and takeover code. |
@@ -182,7 +202,7 @@ When a `/bkit-build` run settles or resumes a Decision Pause, or when `/bkit-deb
 > These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 
 - **Assumption:** Because commit `724848c61` (`#958`) renamed Build's `bkit decisions compose` command to `bkit decisions counts`, `/bkit-debug`'s Loop Question switches to `bkit decisions counts --loop=fix|soak` rather than re-introducing a parallel `compose` verb. → If an external caller or downstream spec literally invokes `bkit decisions compose`, the CLI will reject `compose` as an unknown verb instead of aliasing it to `counts`.
-- **Assumption:** `bkit decisions counts`, `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue` (`continueCheck`) measure `Source changed` for `From: verify` (scoped to `Group` from `decisionHeader`) and `From: holistic` via `sourceChangedSinceVerify` in `open-decision.ts`, diffing from the `parentSha` of the active run's latest `build-plan-verify` or `build-plan-verify-holistic` `step-done` row across `SOURCE_PATHS` (everything outside `docs/plans`, `docs/*.jsonl`, and `.bkit/*.jsonl`, plus non-ignored untracked source files via `git ls-files --others --exclude-standard`) and returning unknown (`null`) when no applicable verify row or valid commit exists. Unknown evidence omits the optional `sourceChanged` field in the latest counts row and never inherits an older false value. On decision or resume, the `verificationRecovery` signal takes precedence over open-pause question branches without changing old answers. Unknown verification state blocks `continueCheck`, `decisions skip`, and accepted-pause continuation; routing automatically selects full group verification (Step 8 sub-step 1, preserving `Group`) or full whole-build verification (Step 10 sub-step 1). Unticked takeover tasks run in Step 7 first. Only the newly recorded verification result can authorize continuation, and missing history never falls back to a saved header or counts row. → If a missing verification commit were treated as verified, an unchecked working tree could continue on an obsolete saved answer. If a manual commit edited source files before `build-plan-verify` started, those edits were already part of the verified diff and rightly read `sourceChanged: false`; any non-ignored source edit committed or left in the working tree after `build-plan-verify` started reads `sourceChanged: true`.
+- **Assumption:** `bkit decisions counts`, `decisions skip`, `decisions route`, and `steps finish --step=build-decision --field=route=continue` (`continueCheck`) measure `Source changed` for `From: verify` (scoped to `Group` from `decisionHeader`) and `From: holistic` via `sourceChangedSinceVerify` in `open-decision.ts`, diffing from the commit that holds the active run's latest `build-plan-verify` or `build-plan-verify-holistic` `step-done` row (or, when the same verification's `build-group-gate` or `build-holistic-gate` row follows it, the commit that holds that gate row) to `HEAD` across `SOURCE_PATHS` (everything outside `docs/plans`, `docs/*.jsonl`, `.bkit/*.jsonl` and the run's log folder), counting committed files only, and returning unknown (`null`) when no applicable verify row or commit holding it exists. Unknown evidence omits the optional `sourceChanged` field in the latest counts row and never inherits an older false value. On decision or resume, the `verificationRecovery` signal takes precedence over open-pause question branches without changing old answers. Unknown verification state blocks `continueCheck`, `decisions skip`, and accepted-pause continuation; routing automatically selects full group verification (Step 8 sub-step 1, preserving `Group`) or full whole-build verification (Step 10 sub-step 1). Unticked takeover tasks run in Step 7 first. Only the newly recorded verification result can authorize continuation, and missing history never falls back to a saved header or counts row. → If a missing verification commit were treated as verified, an unchecked working tree could continue on an obsolete saved answer. A code file committed after the verification's own commit reads `sourceChanged: true`; untracked and uncommitted files never count.
 - **Assumption:** `bkit decisions route` applies `counters grant`, ticks accepted tasks on `continue` via cycle-free `tickDecisionTasks` in `open-decision.ts`, computes `challengeRound` / `challengeDone`, and prints `route`, `step`, `number`, `subStep`, and `pendingTakeovers`, while `bkit steps finish --workflow=build --step=build-decision` remains the step-commit and tracker-comment boundary immediately after it. → If `bkit decisions route` folded `steps finish` inside itself, `status-holes.ts`'s `steps finish --step=build-decision` parser and `--comment-body` MCP fallback routing in `bkit-build.md` would break.
 - **Assumption:** For `/bkit-debug`'s `--loop=fix` and `--loop=soak` modes in `bkit decisions counts`, `show` omits any `Strategy:` line even if `#1001` lands before `#907`. → If `#907` lands before `#1001`, only Build's `pauseDisplay` / `loopRow.progress` lines in `decisions.ts` touch nearby code, and Debug's loop output already matches `#907`'s label-free contract.
 
@@ -528,7 +548,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add cycle-free pause-settlement, takeover, task-tick, and git-diff helpers in `open-decision.ts`, and enforce live git-diff `Source changed` in `steps.ts`, `decisions counts`, and `decisions skip`
+- [x] **TASK 1:** Add cycle-free pause-settlement, takeover, task-tick, and git-diff helpers in `open-decision.ts`, and enforce live git-diff `Source changed` in `steps.ts`, `decisions counts`, and `decisions skip`
   - **READ:** `docs/architecture.md`: engine command and cycle-free module boundaries
   - **READ:** `docs/data-schema.md`: `status.jsonl` event record conventions
   - **READ:** `docs/security.md`: untrusted header and CLI flag validation rules
@@ -556,7 +576,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add `bkit decisions route` and split `pendingTakeoverGroup` vs `hasOpenTakeover` routing across `DECISION_ROUTES` and `bkit status resume`
+- [x] **TASK 2:** Add `bkit decisions route` and split `pendingTakeoverGroup` vs `hasOpenTakeover` routing across `DECISION_ROUTES` and `bkit status resume`
   - **READ:** `docs/architecture.md`: CLI verb dispatch and cycle-free module boundaries
   - **READ:** `docs/testing.md`: unit test conventions for `decisions.test.ts`, `step-table.test.ts`, and `status.test.ts`
   - **UPDATE:** `DECISION_ROUTES` in `.bkit/core/engine/commands/workflow/step-table.ts`: add `summary: "build-summary"`, export `resolveDecisionTarget` and `nextChallengeState` (advancing `challengeRound` / `challengeDone` only when `from === "challenge" && route === "fix"`), and update `resumePoint` to route `holistic` and holistic `continue` rows to `build-plan-tasks` (Step 7) when `openTakeover` is `true` while keeping `pendingTakeovers` strictly for unrecorded red tests
@@ -583,7 +603,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Recover missing verification evidence before stale open-pause questions and own its real CLI verification
+- [x] **TASK 3:** Recover missing verification evidence before stale open-pause questions and own its real CLI verification
   - **READ:** `docs/architecture.md`: CLI routing and cycle-free module boundaries
   - **READ:** `docs/security.md`: validate recovery inputs without inventing owner answers
   - **READ:** `docs/data-schema.md`: existing counts and verification rows provide recovery provenance without a new event shape
@@ -609,7 +629,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Wire `summary.ts` to `settledPause` and `gateRerunAtCounts`, and extend `bkit decisions counts --loop` to compose `/bkit-debug`'s `fix` and `soak` loop questions without strategy labels
+- [x] **TASK 4:** Wire `summary.ts` to `settledPause` and `gateRerunAtCounts`, and extend `bkit decisions counts --loop` to compose `/bkit-debug`'s `fix` and `soak` loop questions without strategy labels
   - **READ:** `docs/architecture.md`: shared workflow loop and summary helpers
   - **READ:** `docs/testing.md`: unit test conventions for `summary.test.ts`, `decisions.test.ts`, `loops.test.ts`, and `counters.test.ts`
   - **UPDATE:** `PAUSE_RULES` in `.bkit/core/engine/commands/workflow/summary.ts`: replace the inline item/title/header loop in `buildSummary` (`:550-576`) with `settledPause(read, rel)` and reuse `gateRerunAtCounts` (`:416-430`) from `open-decision.ts`, preserving `taskVerified` checks on `Fix now` pauses
@@ -629,7 +649,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Replace prose Decision Pause routing and duplicate ticks in `bkit-build.md`, switch `bkit-debug.md` Loop Question to `bkit decisions counts --loop`, update `.bkit/core/.bkit/workflows.md`, sync `.bkit/instructions.md`, stage the intended workflow text and run `pnpm bkit:text:ceiling lower`, regenerate catalogs, graphs, compiled output and all host mirrors, and verify a fresh scratch consumer
+- [x] **TASK 5:** Replace prose Decision Pause routing and duplicate ticks in `bkit-build.md`, switch `bkit-debug.md` Loop Question to `bkit decisions counts --loop`, update `.bkit/core/.bkit/workflows.md`, sync `.bkit/instructions.md`, stage the intended workflow text and run `pnpm bkit:text:ceiling lower`, regenerate catalogs, graphs, compiled output and all host mirrors, and verify a fresh scratch consumer — gaps carried by task 6
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Docs, § Prompts and Workflows, § Output Formatting, § Workflows Only
   - **READ:** `docs/testing.md`: workflow-shape and text-ceiling test conventions
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: make Decision Pause and Resume honor full applicable verification from sub-step 1 when its commit is missing, preserve group identity, and route from the fresh result instead of the saved header/counts/verdict; apply `VERIFY_VERDICT` / `HOLISTIC_VERDICT` = `PASS` holds only to existing valid-commit gate-only shortcuts; remove `SOURCE_CHANGED` and `RERUN_FROM` holds (`:59-60, :220, :860, :951, :1025, :1061`) and `--source-changed` (`:209`), update **Resume** → **Gate rerun** (`:74-82`, keeping ``"with no `counters grant`"`` in `:74` or updating `workflow-shape.test.ts:485-495`) to call `decisions route --rerun`, replace Decision Pause steps 6-7's prose routing, `decisions skip`, `counters grant`, duplicate `tasks tick`, and route table (`:310-385`) with `bkit decisions route --file=...` + `steps finish --step=build-decision`, set `VERIFY_VERDICT` = `PASS` on Step 8 sub-step 8 jumps and `HOLISTIC_VERDICT` = `PASS` on Step 10 sub-step 5 jumps, renumber steps 8-9 to 7-8 (updating internal step refs at `:250` `→ step 8` → `step 7` and `:395` `go on to step 9` → `step 8`), and update `### 🔒 Gate — Decision Pause`
@@ -665,6 +685,125 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Close the group 1 verification gaps
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Remove the stray blank line in `bkit-build.md`, make the Limits text name `decisions route` as the Build allowance grant, refresh the capability graph, and run and record the fresh scratch-consumer install and `pnpm bkit:gate:static`
+  - **READ:** `docs/plans/202612/logs/1001-build-engine-routes/build-decision-1-1.md`: the three verify gaps this task fixes
+  - **READ:** `docs/plans/202612/logs/1001-build-engine-routes/build-plan-verify-1-2.md`: § Identified Gaps Log
+  - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Docs, § Prompts and Workflows
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: delete the blank line at `:350` between Decision Pause step 6's last route bullet and step 7, so the source matches its rendered mirrors, the `bkit-build.none.txt` snapshot and `.bkit/instructions.md`
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: in the header's **Limits** line (`:113`), name `bkit decisions route` as what gives a used-up loop its extra allowance, in place of `bkit counters grant`; Build no longer calls `counters grant`
+  - **UPDATE:** `.bkit/core/.bkit/workflows.md`: at `:1045` (**A used-up limit asks**) and the `allowance-granted` row at `:303`, say that Build's `decisions route` and Debug's and Ship's `counters grant` write the `allowance-granted` row; keep the Debug and Ship wording that still holds
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: add the planned Limits-line test
+  - **UPDATE:** `.bkit/instructions.md`: re-sync with `pnpm instructions:sync` after the workflow edits, once `pnpm exec tsx .bkit/core/engine/tools/instructions.ts` reports only the expected change
+  - **UPDATE:** `scripts/gate/bkit-text-ceiling.json`: stage the edited workflow sources and run `pnpm bkit:text:ceiling lower` when the words drop; only the owner may raise a ceiling
+  - **UPDATE:** `docs/capabilities.md`: `bkit:graph:refresh` reads the STAGED files, so stage the engine sources first, then run `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register`, and put the register in the same commit as the sources; confirm with `pnpm bkit:graph:check` after the commit
+  - **UPDATE:** `DETAILS.md`: refresh its embedded capability counts with the same staged `register` run, in the same commit
+  - **READ:** `dist/cli.js`: after `pnpm build`, wait for a 1-minute load under 8, run its installer with all five host flags, including `--opencode=openrouter`, in a fresh temporary Git consumer with a local manifest, inspect each host's rendered Build and Debug workflow and `decisions route --help` / `decisions counts --help`, and run the same built CLI's `check` there; record the command output, the footprint inspection and the zero-drift result in `docs/plans/202612/logs/1001-build-engine-routes/build-plan-tasks-2-log.md`
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** `bkit-build.md` has no blank line at the former `:350`, its **Limits** line names `bkit decisions route` and not `bkit counters grant`, `.bkit/core/.bkit/workflows.md` names `decisions route` for Build's `allowance-granted` row, `pnpm exec tsx .bkit/core/engine/tools/instructions.ts`, `pnpm bkit:text:ceiling check`, `node dist/cli.js upgrade` then `node dist/cli.js check` (zero drift), `pnpm bkit:graph:check` (after the commit) and, at a 1-minute load under 8, `pnpm bkit:gate:static` all exit 0, `pnpm bkit:test:file .bkit/core/engine/tools/instructions-coverage.test.ts .bkit/core/engine/render/trackers.test.ts .bkit/core/engine/audits/workflows/workflow-shape.test.ts` passes, and the build log records the fresh scratch-consumer install with all five host flags, the inspection of each host's rendered Build and Debug workflow and CLI help, and the consumer `check` with zero drift
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `has no coverage findings` fails on the stray blank line in `bkit-build.md` shifting the `commit-only-your-files` drift line from `bkit-build:484` to `:485`
+    - `.bkit/core/engine/render/trackers.test.ts` `bkit-build: the none render matches its baseline byte for byte` fails on the stray blank line in `bkit-build.md` that `bkit-build.none.txt` does not carry
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-build Limits line names decisions route as the allowance grant` fails on the `bkit-build.md` **Limits** line still naming `bkit counters grant` as what gives a used-up loop its extra allowance
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Planned tests the build took over
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Take over `status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers` from TASK 3
+  - **DEPENDS ON:** 6
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/status.test.ts` `status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers` fails until TASK 6's code exists: build-plan-tasks in group 2 changed the recorded planned test from TASK 3 at blob a31321252e2323a40a938c6e212d575321e0d728
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Take over `has no coverage findings` from TASK 6
+  - **DEPENDS ON:** 6
+  - **DONE WHEN:** `.bkit/core/engine/tools/instructions-coverage.test.ts` `has no coverage findings` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `has no coverage findings` fails until TASK 6's code exists: build-plan-tasks in group 2 changed the recorded planned test from TASK 6 at blob 146b5469fa19aebcf14a75f21e7c84efe76fad8a
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** After a missing-verification recovery, every later Decision Pause in the run fails at step 6: `counters derive --step=build-decision --position=next` skips past the superseded unfinished pause (writes `build-decision-{RUN}-2.md`), but `steps finish --attempt-of=build-decision:next` still derives `count + 1` = 1, so `<attempt>` resolves to the old superseded file — `route=continue` is refused by `continueCheck` reading the stale OPEN pause, any other route exits `EXIT_LATER_ATTEMPT` because `-2.md` is a later attempt; `decisions route` has already ticked the plan, the pause is never recorded, and every resume reopens it and fails the same way
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:1165` · **Round:** 1
+  - **DONE WHEN:** `derivedCounter` (`steps.ts`) applies the same `supersededDecisionNumber(...) + 1` floor that `counters derive` applies (`counters.ts:691-705`) for `build-decision:next` in a build run, so `steps finish --attempt-of=build-decision:next` and Decision Pause step 1 always name the same decision number and the new pause file is the row's `artifacts[0]`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish --attempt-of=build-decision:next records the decision number counters derive gave after a superseded unfinished pause` fails on a status log holding an OPEN `build-decision-1-1.md` (counts row, `Verify attempt: 1`) followed by a later DONE `build-plan-verify` row of the same group with `attempt: 2`, plus a settled `build-decision-1-2.md`: `counters derive` prints `value: 2` while `steps finish --attempt-of=build-decision:next --artifact=".../build-decision-1-<attempt>.md" --field=route=verify --commit=none` resolves attempt 1 and exits non-zero naming `build-decision-1-2.md` as a later attempt, instead of exit 0 with `attempt: 2` and `artifacts[0]` = `build-decision-1-2.md`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** A consumer gate that writes a non-ignored file during verification (a `junit.xml` / JSON test report, a new snapshot) makes every accepted verify or holistic pause read `sourceChanged: true` forever: the verify step's own `steps finish` commit stages the whole tree after `parentSha` was taken, and `sourceChangedSinceVerify` diffs `parentSha` against the working tree and lists every untracked non-ignored file regardless of age, so `continue` is refused, the pause routes `verify`, `decisions route` grants one more round each time, and a headless run that re-writes the report each gate run re-verifies without end
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/open-decision.ts:668` · **Round:** 1
+  - **DONE WHEN:** `sourceChangedSinceVerify` measures "since the verification" from the verify step's own commit (the commit that recorded the applicable verify row, not its `parentSha`) to `HEAD`, and counts only committed files that the `branches scan-diff --code` classification treats as code; untracked and uncommitted working-tree files never count. A missing or unresolvable verify-step commit still reads unknown. `decisions counts`, `decisions skip`, `decisions route` and `continueCheck` all read the result through this one function
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `sourceChangedSinceVerify reads false for a non-ignored file the verify step's own commit added after its parentSha` fails on a checkout where commit A is the verify row's `parentSha` and commit B (the step's whole-tree commit) adds `reports/junit.xml` beside the log folder, with a clean working tree: `sourceChangedSinceVerify` returns `true` instead of `false`
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `sourceChangedSinceVerify ignores untracked and uncommitted files and reads true for a code file committed after the verify step's commit` fails on the same checkout with an untracked `src/new.ts` and an uncommitted edit to a tracked code file returning `true` instead of `false`, and, after a commit C that changes a code file, returning `false` instead of `true`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** A settled verify pause whose `From` header is missing or mistyped (`From: Verify`) routes `tests` and sends the run to Step 12, skipping the remaining task groups, the holistic verify and the build challenge, because `decisions route` reads `header.From ?? ""` and falls through to `route = "tests"`; a `From: verify` pause without a numeric `Group` likewise routes on (recovery with no group) instead of being refused, and `continueCheck` judges such a file against the holistic verification row — the plan requires exit 2 (`EXIT.USAGE`) for a missing `From` or a missing `Group` on `From: verify`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1208` · **Round:** 1
+  - **DONE WHEN:** `decisions route` (both the settled path and `--rerun`) exits 2 with nothing written when `From` is absent or not one of `verify|holistic|challenge|tests|summary`, or when a `From: verify` file has no numeric `Group`, and `continueCheck` (`steps.ts:1384`) refuses `route=continue` for a `From: verify` file without a numeric `Group` instead of reading the holistic row
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route refuses a pause with a missing or unknown From header or a verify pause without Group with exit 2 and no write` fails on the all-Accept fixture pause with its `From: verify` line removed, or changed to `From: Verify`, exiting 0 with `route: "tests"`, `step: "build-run-tests"`, `number: 12`, and on the same pause with its `Group: 1` line removed exiting 0, instead of exit 2 with unchanged status, plan and decision bytes
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Take over the seven `decisions.test.ts` planned tests from TASKS 1 and 2 that the owner's Q1=B direction (a) (`build-decision-1-3.md`) contradicts
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** Each test below passes against TASK 10's code. Each setup commits the verify row the way the verify step's `steps finish` does (kind i). Where a test asserted that an uncommitted edit or an untracked file counts as a source change, it now asserts that such a change does not count and that the same change, once committed after the verify step's commit, does count (kind ii). Every other assertion is kept as written.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions counts derives sourceChanged from the git diff since the latest verify row and rejects --source-changed` fails on the commit-only source rule: its uncommitted verify row reads unknown, and it counts an uncommitted `src/a.ts` edit as a source change (kinds i and ii)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions skip refuses continue when a decision header says no source change while git diff shows modified source` fails on the commit-only source rule: its uncommitted verify row reads unknown, and it counts an uncommitted `src/a.ts` edit as a source change (kinds i and ii)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route covers every route in DECISION_ROUTES refuses OPEN or invalid pauses with exit 6 and ticks accepted verify and holistic tasks once` fails on the commit-only source rule: its fixture's uncommitted verify row reads unknown and routes to verification recovery (kind i)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route grants allowance idempotently on used-up verify, holistic, and tests loops and updates challengeRound and challengeDone` fails on the commit-only source rule: its fixture's uncommitted verify row reads unknown and routes to verification recovery (kind i)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route overrides a header claiming no source change when git diff shows a source change since verify` fails on the commit-only source rule: its fixture's uncommitted verify row reads unknown, and it counts an uncommitted edit and an untracked `src/new.ts` as source changes (kinds i and ii)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route evaluates pre-answer gateRerun on settled retry pauses for gate-only vs mixed pauses` fails on the commit-only source rule: its fixture's uncommitted verify row reads unknown and routes to verification recovery (kind i)
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route sends holistic, holistic continue, and holistic --rerun to Step 7 whenever a takeover task is unticked including after build-tests-red` fails on the commit-only source rule: its fixture's uncommitted verify row reads unknown and routes to verification recovery (kind i)
+
+<!-- bkit:task 12 end -->
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Take over the four `open-decision.test.ts`, `steps.test.ts` and `status.test.ts` planned tests from TASKS 1 and 7 that the owner's Q1=B direction (a) (`build-decision-1-3.md`) contradicts
+  - **DEPENDS ON:** 10
+  - **DONE WHEN:** Each test below passes against TASK 10's code. Each setup commits the verify row the way the verify step's `steps finish` does (kind i). Where a test asserted that an uncommitted edit or an untracked file counts as a source change, it now asserts that such a change does not count and that the same change, once committed after the verify step's commit, does count (kind ii). Every other assertion is kept as written.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `sourceChangedSinceVerify and skipProblem refuse continue when the decision header says Source changed false while git diff shows modified or untracked source` fails on the commit-only source rule: its uncommitted verify row reads unknown, and it expects an uncommitted `src/a.ts` edit and an untracked `src/new.ts` to read `true` (kinds i and ii)
+    - `.bkit/core/engine/commands/workflow/open-decision.test.ts` `sourceChangedSinceVerify keeps missing applicable verification rows and unresolved commits unknown despite saved false headers` fails on the commit-only source rule: its uncommitted group 2 and holistic verify rows read unknown where it expects `false` (kind i)
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish build-decision refuses route=continue when git diff shows modified source despite Source changed false` fails on the commit-only source rule: its uncommitted verify row reads unknown, and it counts an uncommitted `a.ts` edit as a source change (kinds i and ii)
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status resume restarts full applicable verification with missing commits after unfinished fixes and takeovers` fails on the commit-only source rule: its resolvable-commit case writes the verify row uncommitted, so it reads unknown and raises the recovery signal it expects to be absent (kind i)
+
+<!-- bkit:task 13 end -->
+
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

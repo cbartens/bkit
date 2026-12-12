@@ -19,7 +19,13 @@ import { parseJson } from "../../shared/json.js";
 import type { TaskCaps } from "../../shared/settings.js";
 import { CommandError, EXIT, type CommandSpec, git, runGit } from "../lib.js";
 import { EXIT_DIFF_FAILED, fetchRemoteRef } from "./branches.js";
-import { decisionFileHeader, decisionItems } from "./open-decision.js";
+import {
+  acceptedTaskNumbers,
+  decisionProblem,
+  decisionFileHeader,
+  pendingTakeoverGroup,
+  pendingTakeoverGroups,
+} from "./open-decision.js";
 const DIFF_BASE = "origin/dev";
 import {
   codeSpan,
@@ -37,7 +43,6 @@ import { writeStepRow } from "./steps.js";
 import {
   checkPlanText,
   doneTasks,
-  readTestFirst,
   redEntries,
   redKey,
   planCaps,
@@ -159,23 +164,6 @@ export function gapsShortfall(text: string): string | null {
     : null;
 }
 
-/**
- * The first header fact that stops `--decision` from ticking, or null: `From` is `verify` or
- * `holistic`, no `Gate: FAIL` header, and a verify file's `Group` is `group`. Headers count
- * only in the header block, merged with the `decision-counts` row (`decisionFileHeader`).
- */
-function decisionProblem(header: Record<string, string>, group: number | undefined): string | null {
-  const from = header.From;
-  if (from === undefined) return "no From header";
-  if (from !== "verify" && from !== "holistic") return `From is "${from}", not verify or holistic`;
-  if (/^FAIL\b/.test(header.Gate ?? "")) return "Gate: FAIL header: the gate is red";
-  if (from === "holistic") return null;
-  if (header.Group === undefined) return "no Group header";
-  if (group === undefined) return "missing required flag --group for a From: verify file";
-  if (header.Group !== String(group)) return `Group is "${header.Group}", not group ${group}`;
-  return null;
-}
-
 /** `task`'s heading line inside its block: its box and number, or null when the block holds none. */
 function headBox(lines: string[], task: PlanTaskBlock): { index: number; ticked: boolean } | null {
   for (let i = task.line - 1; i < task.end; i++) {
@@ -240,44 +228,6 @@ function takeoverRows(statusPath: string): TakeoverRow[] {
       test: r.test as string,
       name: r.name as string,
     }));
-}
-
-/**
- * All takeover groups whose tests half has not run: the plan's tasks a `build-takeover`
- * row names, in ascending group order, holding at least one planned test with no
- * `tests red` entry.
- */
-function pendingTakeoverGroups(
-  text: string,
-  statusPath: string,
-): Array<{ group: number; tasks: number[] }> {
-  const named = new Set(takeoverRows(statusPath).map((r) => r.task));
-  const tasks = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
-  const openTasks = new Set(tasks.map((t) => t.task));
-  const groups = [...new Set(tasks.map((t) => t.group))].sort((a, b) => a - b);
-  const reds = redEntries(statusPath, "build");
-  const out: Array<{ group: number; tasks: number[] }> = [];
-  for (const group of groups) {
-    const open = readTestFirst(text, group).some(
-      (s) =>
-        openTasks.has(s.task) &&
-        s.kind === "test" &&
-        s.tests.some((t) => !reds.has(redKey(s.task, t.test, t.name))),
-    );
-    if (open) out.push({ group, tasks: tasks.filter((t) => t.group === group).map((t) => t.task) });
-  }
-  return out;
-}
-
-/**
- * The earliest takeover group whose tests half has not run, or null when every takeover
- * group's tests are recorded.
- */
-function pendingTakeovers(
-  text: string,
-  statusPath: string,
-): { group: number; tasks: number[] } | null {
-  return pendingTakeoverGroups(text, statusPath)[0] ?? null;
 }
 
 /** A plan line's text: one line, no backticks or pipes, so it never breaks a field or a table cell. */
@@ -716,12 +666,7 @@ export const tasksCommand: CommandSpec = {
               EXIT.USAGE,
               `--decision ${decisionArg}: ${problem}, so nothing is ticked`,
             );
-          // A title names its task only at its start (`Task {N}`): a gap that mentions a task elsewhere ticks nothing.
-          const accepted = decisionItems(readDecision, decisionFile)
-            .filter((it) => it.decision !== null && /^Accept\b/.test(it.decision))
-            .map((it) => /^task\s+(\d+)\b/i.exec(it.title.trim()))
-            .filter((m): m is RegExpExecArray => m !== null)
-            .map((m) => Number(m[1]));
+          const accepted = acceptedTaskNumbers(readDecision, decisionFile);
           named = [
             ...(named ?? []),
             ...accepted.filter((n) => candidates.some((t) => t.task === n)),
@@ -857,7 +802,7 @@ export const tasksCommand: CommandSpec = {
             "tasks takeover only reads, with --pending: steps finish adds the takeover tasks",
           );
         const plan = readPlan(ctx.cwd, planArg);
-        const pending = pendingTakeovers(plan.text, path.resolve(ctx.cwd, statusArg));
+        const pending = pendingTakeoverGroup(plan.text, path.resolve(ctx.cwd, statusArg));
         if (pending !== null)
           ctx.log(
             `takeover group ${pending.group} has tests to record: TASK ${pending.tasks.join(", ")}`,

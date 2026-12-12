@@ -14,6 +14,7 @@ import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLin
 import { ASK_POINTS, readBkitConfig, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
+import { checkoutOf, SOURCE_PATHS, supersededDecisionNumber } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
@@ -27,17 +28,22 @@ export function askPoint(name) {
 }
 /** The checkout `cwd` sits in. */
 const checkoutRoot = (cwd) => git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd;
+/**
+ * The next build Decision Pause number: one past the largest of `count` (the `build-decision` rows
+ * counted), the highest `attempt` a `build-decision` row of the active run already used, and the
+ * highest pause number a later verification superseded (`supersededDecisionNumber`), so a new
+ * pause never takes a settled or replaced pause's number. `tree` is the checkout `statusPath` is in.
+ */
+export function nextDecisionNumber(statusPath, tree, count) {
+    const runs = readRuns(statusPath);
+    const used = activeDoneSteps(runs, "build", { step: "build-decision" }).reduce((n, s) => Math.max(n, s.attempt ?? 0), 0);
+    const superseded = supersededDecisionNumber(path.dirname(statusPath), tree, "build", runNumber(runs, "build"));
+    return Math.max(count, used, superseded) + 1;
+}
 /** `bkit.workflows.<point>` for the checkout `cwd` sits in. */
 export function askSetting(cwd, point) {
     return readBkitConfig(checkoutRoot(cwd)).asks[point];
 }
-/** Paths a fix round's code change is judged on: everything but plan logs and ledgers. */
-const SOURCE_PATHS = [
-    ".",
-    ":(exclude)docs/plans",
-    ":(exclude)docs/*.jsonl",
-    ":(exclude).bkit/*.jsonl",
-];
 /** Exit code: `--position=current` found no row — the step's own row is missing. */
 export const EXIT_NO_OWN_ROW = 4;
 const nonNegativeInt = (v, flag) => {
@@ -196,12 +202,6 @@ function derivedRows(ctx) {
     if (ctx.flags.file === undefined || ctx.flags.workflow === undefined)
         throw new CommandError(EXIT.USAGE, "--rows needs --file and --workflow");
     return typedRowCount(statusFile(ctx), String(ctx.flags.workflow), type);
-}
-/** The checkout a status.jsonl under `docs/plans/` belongs to; `cwd` when it is elsewhere. */
-function checkoutOf(file, cwd) {
-    const abs = path.resolve(cwd, file);
-    const at = abs.lastIndexOf(`${path.sep}docs${path.sep}plans${path.sep}`);
-    return at < 0 ? cwd : abs.slice(0, at);
 }
 /**
  * The loop's direction from its check rounds: `worse` when the problem count rose,
@@ -399,23 +399,61 @@ export function loopProgress(file, cwd, workflow, check, fix, group, sinceClean 
 function pointLimit(ctx) {
     if (ctx.flags.point === undefined)
         return undefined;
-    const point = askPoint(String(ctx.flags.point));
     const inRun = ctx.flags.file !== undefined && ctx.flags.workflow !== undefined;
-    const frozen = inRun
-        ? frozenAskSetting(statusFile(ctx), String(ctx.flags.workflow), point)
-        : undefined;
-    const setting = frozen ?? askSetting(ctx.cwd, point);
-    const grants = inRun
-        ? grantCount(statusFile(ctx), String(ctx.flags.workflow), point, positiveInt(ctx.flags.group, "group"), ctx.flags.allRuns === true)
-        : 0;
+    return limitOf({
+        cwd: ctx.cwd,
+        point: askPoint(String(ctx.flags.point)),
+        run: inRun ? { file: statusFile(ctx), workflow: String(ctx.flags.workflow) } : undefined,
+        group: inRun ? positiveInt(ctx.flags.group, "group") : undefined,
+        allRuns: ctx.flags.allRuns === true,
+    });
+}
+function limitOf(o) {
+    const { point, run } = o;
+    const frozen = run ? frozenAskSetting(run.file, run.workflow, point) : undefined;
+    const setting = frozen ?? askSetting(o.cwd, point);
+    const grants = run ? grantCount(run.file, run.workflow, point, o.group, o.allRuns) : 0;
     return {
         point,
         max: setting.max * (1 + grants),
-        ask: setting.ask && !headlessRun(ctx.cwd),
+        ask: setting.ask && !headlessRun(o.cwd),
         out: {
             limitsFrom: frozen ? "run" : "package.json",
-            ...(inRun ? { grants, allowance: setting.max } : {}),
+            ...(run ? { grants, allowance: setting.max } : {}),
         },
+    };
+}
+/**
+ * One more full allowance for a loop whose limit is used up, after the owner chose to go on:
+ * appends the `allowance-granted` row and reports it. A value below the limit, or `ask` off,
+ * grants nothing, so a repeat call after a grant grants nothing again.
+ */
+export function grantLoopAllowance(o) {
+    const limit = limitOf({
+        cwd: o.cwd,
+        point: o.point,
+        run: { file: o.file, workflow: o.workflow },
+        group: o.group,
+        allRuns: o.allRuns === true,
+    });
+    const grants = Number(limit.out.grants);
+    if (!limit.ask)
+        return { granted: false, reason: "ask-off", max: limit.max, grants };
+    if (o.value < limit.max)
+        return { granted: false, reason: "below-limit", max: limit.max, grants };
+    fs.appendFileSync(o.file, appendLine({
+        type: ALLOWANCE_ROW,
+        workflow: o.workflow,
+        at: statusTimestamp(),
+        point: o.point,
+        ...(o.group === undefined ? {} : { group: o.group }),
+        value: o.value,
+    }));
+    return {
+        granted: true,
+        reason: null,
+        max: limit.max + Number(limit.out.allowance),
+        grants: grants + 1,
     };
 }
 /** The flags route and grant share: the counter's value, and the limit it is compared to. */
@@ -489,7 +527,12 @@ export const countersCommand = {
                     ctx.log(`${String(ctx.flags.step)}: no DONE row in the active run — the step's own row is missing`);
                     return EXIT_NO_OWN_ROW;
                 }
-                ctx.emit({ value: position === "next" ? count + 1 : count, count });
+                const value = position !== "next"
+                    ? count
+                    : ctx.flags.step === "build-decision" && ctx.flags.workflow === "build"
+                        ? nextDecisionNumber(statusFile(ctx), checkoutRoot(ctx.cwd), count)
+                        : count + 1;
+                ctx.emit({ value, count });
                 return EXIT.OK;
             },
         },
@@ -584,30 +627,35 @@ export const countersCommand = {
                 if (!fs.existsSync(file))
                     throw new CommandError(EXIT_NO_STATUS, `${file} does not exist`);
                 const value = counterValue(ctx);
-                const limit = pointLimit(ctx);
-                const grants = Number(limit.out.grants);
-                const refuse = (reason) => {
-                    ctx.log(`counter ${String(ctx.flags.name)}: no allowance granted (${reason})`);
-                    ctx.emit({ granted: false, reason, value, max: limit.max, grants });
-                    return EXIT.NO;
-                };
-                if (!limit.ask)
-                    return refuse("ask-off");
-                if (value < limit.max)
-                    return refuse("below-limit");
                 const group = positiveInt(ctx.flags.group, "group");
-                const row = {
-                    type: ALLOWANCE_ROW,
+                const result = grantLoopAllowance({
+                    cwd: ctx.cwd,
+                    file,
                     workflow: String(ctx.flags.workflow),
-                    at: statusTimestamp(),
-                    point: limit.point,
-                    ...(group === undefined ? {} : { group }),
+                    point: askPoint(String(ctx.flags.point)),
                     value,
-                };
-                fs.appendFileSync(file, appendLine(row));
-                const max = limit.max + Number(limit.out.allowance);
-                ctx.log(`counter ${String(ctx.flags.name)}: one more allowance for ${limit.point}, max=${max}`);
-                ctx.emit({ granted: true, reason: null, value, max, grants: grants + 1 });
+                    group,
+                    allRuns: ctx.flags.allRuns === true,
+                });
+                if (!result.granted) {
+                    ctx.log(`counter ${String(ctx.flags.name)}: no allowance granted (${result.reason})`);
+                    ctx.emit({
+                        granted: false,
+                        reason: result.reason,
+                        value,
+                        max: result.max,
+                        grants: result.grants,
+                    });
+                    return EXIT.NO;
+                }
+                ctx.log(`counter ${String(ctx.flags.name)}: one more allowance for ${String(ctx.flags.point)}, max=${result.max}`);
+                ctx.emit({
+                    granted: true,
+                    reason: null,
+                    value,
+                    max: result.max,
+                    grants: result.grants,
+                });
                 return EXIT.OK;
             },
         },
@@ -763,7 +811,8 @@ export const countersCommand = {
                 if (!["next", "count"].includes(position))
                     throw new CommandError(EXIT.USAGE, "--position must be next or count");
                 const count = typedRowCount(statusFile(ctx), String(ctx.flags.workflow), String(ctx.flags.type));
-                ctx.emit({ value: position === "next" ? count + 1 : count, count });
+                const value = position === "next" ? count + 1 : count;
+                ctx.emit({ value, count });
                 return EXIT.OK;
             },
         },

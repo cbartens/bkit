@@ -119,18 +119,18 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
 ## 🤖 Loop Question
 
-1. Read the loop's progress:
+1. Compose the loop question (writes nothing):
 
    ```bash
-   "{BKIT}" counters progress --file="{STATUS}" --workflow=debug --check=debug-run-tests --fix={LOOP_FIX}
+   "{BKIT}" decisions counts --loop={LOOP_POINT} --file="{STATUS}" --attempt={LOOP_ATTEMPT} --max={LOOP_MAX}
    ```
 
    Clear `LOOP_ROUTINE`. Hold newest `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md` (`fix`) or `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md` (`soak`) as `LOOP_ARTIFACT`, empty when none.
    - **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
-   - **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND_LINE` = `progress could not be read` → step 2.
+   - **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND` = `LOOP_TREND_LINE` = `progress could not be read` → step 2.
 
-   Hold `trend` as `LOOP_TREND`, `counts` as `LOOP_COUNTS` and `trendLine` as `LOOP_TREND_LINE`.
-   **If** `LOOP_LIMIT` is not held **and** `LOOP_TREND` != `stuck` **and** `LOOP_TREND` != `worse` → `LOOP_ROUTINE` = true → step 2.
+   Hold `askNow` as `LOOP_ASK_NOW`, `trend` as `LOOP_TREND`, `trendLine` as `LOOP_TREND_LINE` and `show` as `LOOP_SHOW`.
+   **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
 
 2. **If** `LOOP_ASK` = false **and** `LOOP_ROUTINE` is not held → record the choice:
    ```bash
@@ -139,23 +139,10 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    if [ -n "{LOOP_ARTIFACT}" ]; then set -- "$@" --artifact="{LOOP_ARTIFACT}"; fi
    "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --chose="B) Try again" --reason="{LOOP_TREND_LINE}" "$@" >/dev/null || exit 1
    ```
-   **If** `LOOP_ASK` = false **or** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND_LINE})` → return to the calling step.
+   **If** `LOOP_ASK` = false **or** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
 3. Ask the owner in this session; plain text, not through a host question tool. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. One message:
-   - `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}`, then `Failures per test round: {LOOP_COUNTS}`, then `LOOP_ARTIFACT` in one line.
-   - The question — first match wins:
-     - **If** `LOOP_LIMIT` = true → `**Q1 — Soak:** The soak attempts are used up. {LOOP_TREND_LINE} Stop here instead of trying one more set of attempts?`.
-     - **If** `LOOP_POINT` = `fix` → `**Q1 — Fix:** {LOOP_TREND_LINE} Stop here instead of trying again?`.
-     - **If** `LOOP_POINT` = `soak` **and** `{LOOP_ATTEMPT}` = 1 → `**Q1 — Soak:** The fix attempts are used up. {LOOP_TREND_LINE} Stop here instead of starting soak (a slower, step-by-step investigation)?`.
-     - **Else** → `**Q1 — Soak:** {LOOP_TREND_LINE} Stop here instead of trying again?`.
-   - The two answers, one per line:
-     ```text
-     A) Stop — the run ends here with a handover; the next run resumes here
-     B) Try again — one more attempt runs
-     ```
-   - The recommendation, first match wins:
-     - **If** `LOOP_LIMIT` = true → `Recommended: A) Stop — the attempts set aside for this are used up`.
-     - **Else** → `Recommended: A) Stop — the attempts so far have not brought the failures down through a code change`.
-   - `Default if unanswered: the run waits for you`.
+   - `LOOP_SHOW` word for word: the attempt line, the failure counts, Q1, its two answers, the recommendation and the default.
+   - `LOOP_ARTIFACT` in one line.
    - The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
      Record the wait → end turn → wait for the answer:
    ```bash
@@ -190,7 +177,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
 ### 🔒 Gate — Loop Question
 
-- [ ] Asked only with `ask` = true, not headless, and `trend` stuck or worse (`counters progress`), or the soak limit used up
+- [ ] Asked only with `ask` = true, not headless, and `askNow` true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
 - [ ] Unasked non-routine choices recorded (`decisions record`)
 - [ ] Used-up soak given its allowance on `Try again` (`counters grant`)
 - [ ] Wait and reply recorded (`owner-pause`, `owner-answer`)
@@ -427,7 +414,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
    - **If** exit 0 **and** `{LOOP_ATTEMPT}` = 1 → Step 4.
-   - **If** exit 0 → `LOOP_POINT` = `fix`, `LOOP_FIX` = `debug-failure-remediate` → **Loop Question** → Step 4.
+   - **If** exit 0 → `LOOP_POINT` = `fix` → **Loop Question** → Step 4.
    - **If** exit 1 (it printed `soak-escalation`: the fix attempts are used up) → record the switch → `DEBUG_MODE` = SOAK → sub-step 5:
      ```bash
      "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-mode=SOAK >/dev/null || exit 1
@@ -440,8 +427,8 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    ```
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
-   - **If** exit 0 → `LOOP_POINT` = `soak`, `LOOP_FIX` = `debug-failure-soak` → **Loop Question** → Step 4.
-   - **If** exit 1 **and** `LOOP_ASK` = true → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_FIX` = `debug-failure-soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+   - **If** exit 0 → `LOOP_POINT` = `soak` → **Loop Question** → Step 4.
+   - **If** exit 1 **and** `LOOP_ASK` = true → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
    - **Else** → **Failure Path** (exit 1: `debug.soak.maxAttempts` used up, max-retry exhaustion).
 6. **Else** → **Failure Path**.
 

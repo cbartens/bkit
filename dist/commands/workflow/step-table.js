@@ -200,6 +200,7 @@ export const DECISION_ROUTES = {
             verify: "build-plan-verify",
             holistic: "build-plan-verify-holistic",
             tests: "build-run-tests",
+            summary: "build-summary",
             // Try again: a verify loop goes on to its gaps fix (Step 9 or Step 10's), a tests loop to Step 13.
             retry: {
                 "build-plan-verify": "build-plan-gaps-remediate",
@@ -223,6 +224,40 @@ export const DECISION_ROUTES = {
         },
     },
 };
+/**
+ * The verification step that runs again when its commit is missing: the group's for a verify
+ * pause, the whole build's for a holistic one; Plan Execute first while a takeover task is unticked.
+ */
+export function recoveryTarget(scope, openTakeover) {
+    if (openTakeover)
+        return "build-plan-tasks";
+    return scope === "group" ? "build-plan-verify" : "build-plan-verify-holistic";
+}
+/** The step a decision `route` leads to, given the step before the pause and any open takeover. */
+export function resolveDecisionTarget(workflow, route, priorStep, flags = {}) {
+    const table = DECISION_ROUTES[workflow];
+    if (table === undefined || !Object.hasOwn(table.routes, route))
+        return undefined;
+    const target = table.routes[route];
+    const resolved = typeof target === "string"
+        ? target
+        : priorStep === undefined
+            ? undefined
+            : Object.hasOwn(target, priorStep)
+                ? target[priorStep]
+                : undefined;
+    if (flags.openTakeover === true &&
+        (resolved === "build-plan-verify-holistic" ||
+            (route === "continue" && resolved === "build-challenge")))
+        return "build-plan-tasks";
+    return resolved;
+}
+/** The challenge state after a pause routed `route` from `from`: a challenge `fix` starts the next round. */
+export function nextChallengeState(state, max, from, route) {
+    if (from !== "challenge" || route !== "fix")
+        return state;
+    return { round: Math.min(state.round + 1, max), done: state.round >= max };
+}
 export const isResumable = (w) => w in WORKFLOW_STEPS;
 /** A completed numbered position, with build groups expanded in plan order. */
 export function runProgress(input) {
@@ -281,7 +316,7 @@ function challengeRound(steps, max) {
     return done.length === 0 ? 1 : Math.min(Math.max(...done) + 1, max);
 }
 /** Where `workflow`'s active run resumes; Step 1 when no run is active or no known step is DONE. */
-export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks["build.challenge"].max) {
+export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks["build.challenge"].max, openTakeover = false) {
     const table = WORKFLOW_STEPS[workflow];
     const retired = RETIRED_STEPS[workflow] ?? {};
     const decision = DECISION_ROUTES[workflow];
@@ -302,14 +337,13 @@ export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks[
     const routeOf = (s) => {
         if (decision === undefined || s.step !== decision.step)
             return undefined;
-        const route = decision.routes[String(s.route)];
-        if (typeof route !== "object")
-            return route;
         const prior = steps
             .slice(0, steps.lastIndexOf(s))
             .filter((r) => r.status === "DONE" && r.step !== decision.step && byStep.has(r.step))
             .at(-1);
-        return prior === undefined ? undefined : route[prior.step];
+        return resolveDecisionTarget(workflow, String(s.route), prior?.step, {
+            openTakeover,
+        });
     };
     const done = steps.filter((s) => s.status === "DONE" && (byStep.has(s.step) || s.step in retired || routeOf(s) !== undefined));
     const last = done.filter((s) => byStep.get(s.step)?.setup !== true).at(-1) ?? done.at(-1);

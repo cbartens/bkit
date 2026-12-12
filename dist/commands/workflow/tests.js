@@ -472,14 +472,7 @@ export function redEntries(file, workflow, group) {
         }
     return out;
 }
-/**
- * The plan beside a run's status file: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` →
- * `docs/plans/{YYYYMM}/{FID}-plan.md`.
- */
-export function runPlanPath(statusFile) {
-    const logs = path.dirname(statusFile);
-    return path.join(path.dirname(path.dirname(logs)), `${path.basename(logs)}-plan.md`);
-}
+export { runPlanPath } from "./open-decision.js";
 /**
  * The lock's baseline per planned test, from the status rows in order: every `build-tests-red`
  * entry (a proven red is never replaced by an unproven result for the same lines); the latest

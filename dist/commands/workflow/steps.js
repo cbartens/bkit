@@ -20,10 +20,10 @@ import { scriptCommand } from "../../shared/package-manager.js";
 import { getPromptsRoot, isBkitOwnRepo } from "../../shared/package-roots.js";
 import { readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git, isSharedBranch, parseJson, repoRoot, runGit, } from "../lib.js";
-import { activeRunStart, savedPointLimit } from "./counters.js";
+import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
-import { skipProblem } from "./open-decision.js";
+import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
 import { findingGoal, mergeFindings, parseFindings, reportSection } from "./challenge.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { buildComment } from "./issues.js";
@@ -896,9 +896,10 @@ function gateChecks(cwd, o) {
 const POSITIONS = ["next", "current", "count"];
 /**
  * `<step>:<next|current|count>[:all]` → the counter it names, from the active run, or
- * from every run of the workflow with `:all`.
+ * from every run of the workflow with `:all`. `build-decision:next` in a build run is
+ * `nextDecisionNumber`, as `counters derive` gives it.
  */
-function derivedCounter(file, workflow, spec, group) {
+function derivedCounter(cwd, file, workflow, spec, group) {
     const [step, position, scope] = spec.split(":");
     if (!step ||
         !POSITIONS.includes(position ?? "") ||
@@ -914,7 +915,11 @@ function derivedCounter(file, workflow, spec, group) {
     if (position === "current" && count === 0) {
         throw new CommandError(EXIT.NO, `${step}: no DONE row in the active run — the step's own row is missing`);
     }
-    return position === "next" ? count + 1 : count;
+    if (position !== "next")
+        return count;
+    if (step !== "build-decision" || workflow !== "build" || !fs.existsSync(file))
+        return count + 1;
+    return nextDecisionNumber(file, git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd, count);
 }
 /** The first `DONE …: description — …` line of a log, as a commit-subject fragment. */
 export function doneDescription(file) {
@@ -1107,17 +1112,26 @@ const list = (v) => v ?? [];
  * A build decision row may say `route=continue` only when `bkit decisions skip` would pass
  * its decision file (the step's first artifact): the same `skipProblem` rule, read here.
  */
-function continueCheck(cwd, decisionFile) {
+function continueCheck(cwd, decisionFile, statusFile) {
     const check = "route=continue";
     if (decisionFile === undefined)
         return { check, ok: false, detail: "no decision file: pass it as the first --artifact" };
     const read = readTextFile(path.resolve(cwd, decisionFile));
     if (!read.ok)
         return { check, ok: false, detail: `${decisionFile} is missing or unreadable` };
+    const header = decisionHeader(read.text);
+    const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : null;
+    if (header.From === "verify" && group === null)
+        return {
+            check,
+            ok: false,
+            detail: `${decisionFile}: a From: verify pause needs a numeric Group`,
+        };
+    const sourceChanged = sourceChangedSinceVerify(statusFile, cwd, header.From === "holistic" ? null : group);
     const problem = skipProblem((rel) => {
         const text = readTextFile(path.resolve(cwd, rel));
         return text.ok ? text.text : null;
-    }, decisionFile);
+    }, decisionFile, { sourceChanged });
     return problem === null
         ? { check, ok: true, detail: `${decisionFile} passes decisions skip` }
         : { check, ok: false, detail: `${decisionFile}: ${problem}` };
@@ -1235,11 +1249,11 @@ async function finish(ctx) {
     let attempt;
     let derived = false;
     if (f.attemptOf !== undefined) {
-        attempt = derivedCounter(file, workflow, String(f.attemptOf), group);
+        attempt = derivedCounter(ctx.cwd, file, workflow, String(f.attemptOf), group);
         derived = true;
     }
     else if (f.attempt === "next") {
-        attempt = derivedCounter(file, workflow, `${step}:next`, group);
+        attempt = derivedCounter(ctx.cwd, file, workflow, `${step}:next`, group);
         derived = true;
     }
     else {
@@ -1250,7 +1264,7 @@ async function finish(ctx) {
         const eq = spec.indexOf("=");
         if (eq <= 0)
             throw new CommandError(EXIT.USAGE, `--count-field "${spec}" must be key=<counter>`);
-        extras[spec.slice(0, eq)] = derivedCounter(file, workflow, spec.slice(eq + 1), group);
+        extras[spec.slice(0, eq)] = derivedCounter(ctx.cwd, file, workflow, spec.slice(eq + 1), group);
     }
     const scope = str(f.scope);
     if (scope !== undefined)
@@ -1463,7 +1477,7 @@ async function finish(ctx) {
     if (missing.length)
         pre.push({ check: "status row", ok: false, detail: `row would miss ${missing.join(", ")}` });
     if (workflow === "build" && step === "build-decision" && extras.route === "continue")
-        pre.push(continueCheck(ctx.cwd, artifacts[0]));
+        pre.push(continueCheck(ctx.cwd, artifacts[0], file));
     if (pre.some((c) => !c.ok)) {
         for (const c of pre.filter((x) => !x.ok))
             ctx.log(`${c.check}: ${c.detail}`);
@@ -1984,7 +1998,7 @@ export const stepsCommand = {
                     }
                 }
                 const attempt = f.attempt === "next"
-                    ? derivedCounter(file, workflow, `${step}:next`, group)
+                    ? derivedCounter(ctx.cwd, file, workflow, `${step}:next`, group)
                     : nonNegativeInt(f.attempt, "attempt");
                 const written = writeStepRow(ctx.cwd, {
                     file,
@@ -2323,7 +2337,7 @@ export const stepsCommand = {
                 if (ref !== undefined && f.attemptOf !== undefined)
                     throw new CommandError(EXIT.USAGE, "--attempt-of reads the file on disk; give --attempt with --ref");
                 const attempt = f.attemptOf !== undefined
-                    ? derivedCounter(file, workflow, String(f.attemptOf), group)
+                    ? derivedCounter(ctx.cwd, file, workflow, String(f.attemptOf), group)
                     : nonNegativeInt(f.attempt, "attempt");
                 const checks = gateChecks(ctx.cwd, {
                     file,

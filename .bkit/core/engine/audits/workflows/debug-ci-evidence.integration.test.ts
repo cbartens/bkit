@@ -455,13 +455,15 @@ describe("Debug CI evidence sequence", () => {
     const local = f.round();
     expect(local).toMatchObject({ code: 1, json: { source: "local", failures: null } });
     expect(f.finishRound().code).toBe(0);
-    f.vars.LOOP_FIX = "debug-failure-remediate";
-    const question = /^\s*"\{BKIT\}" counters progress .*$/m.exec(WORKFLOW)?.[0];
+    f.vars.LOOP_POINT = "fix";
+    f.vars.LOOP_ATTEMPT = "2";
+    f.vars.LOOP_MAX = "2";
+    const question = /^\s*"\{BKIT\}" decisions counts --loop=.*$/m.exec(WORKFLOW)?.[0];
     expect(question).toBeTruthy();
     const progress = f.runLine(String(question).trim());
     expect(progress.code).toBe(0);
-    expect(progress.json).toMatchObject({ counts: "2 → ?", trend: "unknown" });
-    expect(progress.json.recommend).not.toBe("stop");
+    expect(progress.json).toMatchObject({ askNow: false, trend: "unknown" });
+    expect(String(progress.json.show)).toContain("Failures per test round: 2 → ?");
   });
 
   it("finishes replacement CI evidence with the unchanged debug run number", () => {

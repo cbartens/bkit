@@ -427,7 +427,8 @@ describe("bkit decisions skip", () => {
     const { root, logs } = checkout();
     const file = path.join(logs, "build-decision-1-1.md");
     fs.writeFileSync(file, text);
-    seedStatus(logs);
+    fs.appendFileSync(seedStatus(logs), `${JSON.stringify(verifiedAt(commitAll(root)))}\n`);
+    commitAll(root, "verify step");
     return run(["decisions", "skip", `--file=${file}`], root);
   };
 
@@ -500,10 +501,9 @@ describe("bkit decisions skip", () => {
       status,
       `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-11-17T00:00:00Z" })}\n`,
     );
-    const counted = await run(
-      ["decisions", "counts", `--decision=${file}`, "--source-changed=false"],
-      root,
-    );
+    fs.appendFileSync(status, `${JSON.stringify(verifiedAt(commitAll(root)))}\n`);
+    commitAll(root, "verify step");
+    const counted = await run(["decisions", "counts", `--decision=${file}`], root);
     expect(counted.code).toBe(0);
     const named = (
       JSON.parse(fs.readFileSync(status, "utf-8").trim().split("\n").at(-1)!) as { file: string }
@@ -1472,6 +1472,39 @@ describe("bkit decisions counts", () => {
     );
     return status;
   }
+  /**
+   * `statusOf` with each round's `parentSha` set to a real commit of `root`: every round at one
+   * commit, or with `changeCode` a new source commit per round. `dirty` edits the source after.
+   */
+  function roundsAt(
+    root: string,
+    logs: string,
+    counts: number[],
+    o: { changeCode?: boolean; dirty?: boolean } = {},
+  ) {
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    const src = path.join(root, "src/a.ts");
+    fs.writeFileSync(src, "export const a = 0;\n");
+    const shas = counts.map((_, i) => {
+      if (o.changeCode) fs.writeFileSync(src, `export const a = ${i};\n`);
+      return commitAll(root, `round ${i}`);
+    });
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        ...counts.map((c, i) => ({
+          ...verifyRow(`2026-10-01T00:${10 + 10 * i}:00Z`, c),
+          parentSha: shas[i],
+        })),
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\n") + "\n",
+    );
+    if (o.dirty) fs.writeFileSync(src, "export const a = 99;\n");
+    return status;
+  }
   const baseFile = (root: string, over: Record<string, unknown>) => {
     const f = path.join(root, "base-check.json");
     fs.writeFileSync(
@@ -1554,7 +1587,6 @@ describe("bkit decisions counts", () => {
         root,
         file,
         status,
-        "--source-changed=false",
         `--base-check=${baseFile(root, { verdict: "none", baseRed: 0, branch: 3 })}`,
       );
       expect(counted.code).toBe(0);
@@ -1782,13 +1814,9 @@ describe("bkit decisions counts", () => {
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]", "Task 4 [src/b.ts:2]"], 2);
     const before = fs.readFileSync(out, "utf-8");
     const base = baseFile(root, { verdict: "none", baseRed: 0, branch: 3 });
-    const r = await countsAt(
-      root,
-      out,
-      statusOf(logs, [4, 4]),
-      "--source-changed=false",
-      `--base-check=${base}`,
-    );
+    const status = roundsAt(root, logs, [4, 4]);
+    commitAll(root, "verify step");
+    const r = await countsAt(root, out, status, `--base-check=${base}`);
     expect(r.code).toBe(0);
     expect(fs.readFileSync(out, "utf-8")).toBe(before);
     expect(fs.existsSync(engineOf(out))).toBe(false);
@@ -1819,7 +1847,7 @@ describe("bkit decisions counts", () => {
   it("carries the attempt, max and progress numbers in the row's loop", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2);
-    await countsAt(root, out, statusOf(logs, [4, 4]), "--source-changed=false");
+    await countsAt(root, out, statusOf(logs, [4, 4]));
     expect(countsRows(logs)[0]!.loop).toMatchObject({
       attempt: "2",
       max: "2",
@@ -1834,7 +1862,9 @@ describe("bkit decisions counts", () => {
   it("recommends Decide when the last round changed no source", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2);
-    const r = await countsAt(root, out, statusOf(logs, [4, 4]), "--source-changed=false");
+    const status = roundsAt(root, logs, [4, 4]);
+    commitAll(root, "verify step");
+    const r = await countsAt(root, out, status);
     expect(r.code).toBe(0);
     const rows = countsRows(logs);
     expect(rows[0]).toMatchObject({ sourceChanged: false, loop: { recommended: "Decide" } });
@@ -1845,7 +1875,12 @@ describe("bkit decisions counts", () => {
   it("recommends Try again when the last round made progress", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2);
-    const r = await countsAt(root, out, statusOf(logs, [5, 2]), "--source-changed=true");
+    const status = roundsAt(root, logs, [5, 2], { changeCode: true });
+    // The verify step's own commit, then a committed source change after it.
+    commitAll(root, "verify step");
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 99;\n");
+    commitAll(root, "fix");
+    const r = await countsAt(root, out, status);
     expect(r.code).toBe(0);
     const rows = countsRows(logs);
     expect(rows[0]).toMatchObject({ sourceChanged: true, loop: { recommended: "Try again" } });
@@ -1893,14 +1928,17 @@ describe("bkit decisions counts", () => {
       path.join(logs, "status.jsonl"),
       `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`,
     );
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    fs.appendFileSync(
+      path.join(logs, "status.jsonl"),
+      `${JSON.stringify(verifiedAt(commitAll(root)))}\n`,
+    );
+    commitAll(root, "verify step");
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 2;\n");
+    commitAll(root, "fix");
     const r = await run(
-      [
-        "decisions",
-        "counts",
-        `--decision=${out}`,
-        "--source-changed=true",
-        `--base-check=${baseFile(root, {})}`,
-      ],
+      ["decisions", "counts", `--decision=${out}`, `--base-check=${baseFile(root, {})}`],
       root,
     );
     expect(r.code).toBe(0);
@@ -1920,7 +1958,6 @@ describe("bkit decisions counts", () => {
       root,
       out,
       statusOf(logs, [4, 4]),
-      "--source-changed=false",
       `--base-check=${baseFile(root, {})}`,
     );
     expect(r.code).toBe(0);
@@ -3537,5 +3574,1039 @@ describe("bkit decisions apply --by=headless", () => {
     expect(r.code).toBe(3);
     expect(fs.readFileSync(out, "utf-8")).toBe(before);
     expect(fs.existsSync(path.join(logs, "status.jsonl"))).toBe(false);
+  });
+});
+
+/** Commits everything in `root` (or an empty commit) and returns the new `HEAD`. */
+function commitAll(root: string, message = "base") {
+  const g = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+      cwd: root,
+      encoding: "utf-8",
+    }).stdout.trim();
+  g("add", "-A");
+  g("commit", "-q", "--allow-empty", "-m", message);
+  return g("rev-parse", "HEAD");
+}
+
+/** A `build-plan-verify` step row for group 1 verified at commit `sha`. */
+const verifiedAt = (sha: string, extra: Record<string, unknown> = {}) => ({
+  type: "step-done",
+  workflow: "build",
+  step: "build-plan-verify",
+  status: "DONE",
+  at: "2026-10-01T00:10:00Z",
+  artifacts: [],
+  group: 1,
+  failures: 4,
+  parentSha: sha,
+  ...extra,
+});
+
+/** Writes `rows` to the `status.jsonl` in `logs`, after a run-start row. */
+function writeStatus(logs: string, rows: object[]) {
+  const status = path.join(logs, "status.jsonl");
+  fs.writeFileSync(
+    status,
+    [{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }, ...rows]
+      .map((r) => JSON.stringify(r))
+      .join("\n") + "\n",
+  );
+  return status;
+}
+
+describe("bkit decisions source change from git", () => {
+  /** A checkout with `src/a.ts` committed, and the verify row naming that commit. */
+  function verifiedCheckout() {
+    const { root, logs } = checkout();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    const sha = commitAll(root);
+    return { root, logs, sha, src: path.join(root, "src/a.ts") };
+  }
+  const countsRowsOf = (logs: string) =>
+    fs
+      .readFileSync(path.join(logs, "status.jsonl"), "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r.type === "decision-counts");
+
+  it("decisions counts derives sourceChanged from the git diff since the latest verify row and rejects --source-changed", async () => {
+    const { root, logs, sha, src } = verifiedCheckout();
+    const file = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 1, false);
+    const status = writeStatus(logs, [verifiedAt(sha)]);
+    commitAll(root, "chore(9-x): plan-verify attempt 1");
+
+    // The flag is gone: the orchestrator no longer supplies the fact.
+    const before = fs.readFileSync(status, "utf-8");
+    const flagged = await run(
+      ["decisions", "counts", `--decision=${file}`, "--source-changed=false"],
+      root,
+    );
+    expect(flagged.code).toBe(2);
+    expect(fs.readFileSync(status, "utf-8")).toBe(before);
+
+    // A pause with no loop, no --file and no --group: the status log and group come from the pause.
+    const clean = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(clean.code).toBe(0);
+    expect(countsRowsOf(logs).at(-1)).toMatchObject({ sourceChanged: false });
+
+    // An uncommitted edit is no source change since the verify step's commit.
+    fs.writeFileSync(src, "export const a = 2;\n");
+    const uncommitted = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(uncommitted.code).toBe(0);
+    expect(countsRowsOf(logs).at(-1)).toMatchObject({ sourceChanged: false });
+
+    // The same edit committed after the verify step's commit is.
+    commitAll(root, "fix: change a");
+    const changed = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(changed.code).toBe(0);
+    expect(countsRowsOf(logs).at(-1)).toMatchObject({ sourceChanged: true });
+
+    // A loop question reads the same fact from the verified rounds' commit.
+    const loop = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${file}`,
+        "--loop=verify",
+        `--file=${status}`,
+        "--group=1",
+        "--attempt=2",
+        "--max=2",
+      ],
+      root,
+    );
+    expect(loop.code).toBe(0);
+    expect(countsRowsOf(logs).at(-1)).toMatchObject({ sourceChanged: true });
+
+    // Unknown evidence is omitted, never false, null or "null", and an older clean value is not kept.
+    fs.writeFileSync(src, "export const a = 1;\n");
+    writeStatus(logs, [...countsRowsOf(logs), { ...verifiedAt(sha), parentSha: "0".repeat(40) }]);
+    const unknown = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(unknown.code).toBe(0);
+    const last = countsRowsOf(logs).at(-1)!;
+    expect(last).not.toHaveProperty("sourceChanged");
+    expect(JSON.stringify(unknown.json)).not.toMatch(/"sourceChanged":\s*(false|null|"null")/);
+  });
+
+  it("decisions skip refuses continue when a decision header says no source change while git diff shows modified source", async () => {
+    const { root, logs, sha, src } = verifiedCheckout();
+    const file = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(
+      file,
+      [
+        "Status: DECIDED",
+        "From: verify",
+        "Group: 1",
+        "Source changed: false",
+        "",
+        "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — the caller already caps it",
+        "Decision: Accept — the caller caps it",
+        "",
+      ].join("\n"),
+    );
+    const skip = () => run(["decisions", "skip", `--file=${file}`], root);
+
+    writeStatus(logs, [verifiedAt(sha)]);
+    commitAll(root, "chore(9-x): plan-verify attempt 1");
+    const clean = await skip();
+    expect(clean.code).toBe(0);
+    expect(clean.json).toEqual({ route: "continue", problem: null });
+
+    // An uncommitted edit is no source change since the verify step's commit.
+    fs.writeFileSync(src, "export const a = 2;\n");
+    const uncommitted = await skip();
+    expect(uncommitted.code).toBe(0);
+    expect(uncommitted.json).toEqual({ route: "continue", problem: null });
+
+    // The same edit committed after the verify step's commit is.
+    commitAll(root, "fix: change a");
+    const changed = await skip();
+    expect(changed.code).toBe(1);
+    expect(changed.json.route).toBeNull();
+    expect(changed.json.problem).toMatch(/source/i);
+
+    // No applicable verification evidence: the saved false header is no proof.
+    fs.writeFileSync(src, "export const a = 1;\n");
+    writeStatus(logs, []);
+    const unknown = await skip();
+    expect(unknown.code).toBe(1);
+    expect(unknown.json.route).toBeNull();
+    expect(unknown.json.problem).toMatch(/verif/i);
+  });
+});
+
+describe("bkit decisions route", () => {
+  const TEST_FILE = "src/a.test.ts";
+  type Item = [title: string, answer: string | null];
+  const taskBlock = (
+    n: number,
+    o: { ticked?: boolean; round?: number; takeover?: boolean } = {},
+  ) => [
+    `<!-- bkit:task ${n} start -->`,
+    `- [${o.ticked === true ? "x" : " "}] **TASK ${n}:** ${o.takeover === true ? "Take over `case 1` from TASK 1" : `Task ${n} title.`}`,
+    ...(o.round === undefined
+      ? []
+      : [
+          `  **Severity:** HIGH · **Fixable:** true · **Location:** \`src/a.ts:1\` · **Round:** ${o.round}`,
+        ]),
+    "  - **DONE WHEN:** passes",
+    "  - **TEST FIRST:**",
+    `    - \`${TEST_FILE}\` \`case ${o.takeover === true ? 1 : n}\` fails on the stub`,
+    `<!-- bkit:task ${n} end -->`,
+    "",
+  ];
+  const planOf = (o: { challenge?: Array<{ n: number; round: number }>; takeover?: boolean }) =>
+    [
+      "# Plan",
+      "",
+      "## The work",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### GROUP 1: Group 1 title",
+      "",
+      ...taskBlock(1),
+      ...taskBlock(2),
+      ...taskBlock(3),
+      ...(o.challenge ?? []).flatMap((c) => taskBlock(c.n, { round: c.round })),
+      "<!-- bkit:group 1 end -->",
+      "",
+      ...(o.takeover === true
+        ? [
+            "<!-- bkit:group 2 start -->",
+            "### GROUP 2: Planned tests the build took over",
+            "",
+            ...taskBlock(9, { takeover: true }),
+            "<!-- bkit:group 2 end -->",
+            "",
+          ]
+        : []),
+    ].join("\n");
+  /** An old-layout settled pause: headers, the loop question when `loop` is given, then one item per `items`. */
+  const pauseText = (o: { from: string; headers?: string[]; loop?: string; items?: Item[] }) =>
+    [
+      "Status: DECIDED",
+      `From: ${o.from}`,
+      ...(o.from === "holistic" || o.from === "summary" ? [] : ["Group: 1"]),
+      ...(o.headers ?? ["Source changed: false"]),
+      "",
+      ...(o.loop === undefined
+        ? []
+        : [
+            "## Progress",
+            "",
+            "**Q1 — Verify loop:** decide the items below instead of another round?",
+            "A) Try again — another fix round runs",
+            "B) Decide — the questions below are asked instead of another round",
+            "Recommended: B) Decide — another round is unlikely to help",
+            `Decision: ${o.loop}`,
+            "",
+          ]),
+      ...(o.items ?? []).flatMap(([title, answer], i) => [
+        `**Q${i + (o.loop === undefined ? 1 : 2)} — ${title}:** MEDIUM: the retry has no cap. Accept it?`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — the caller already caps it",
+        ...(answer === null ? [] : [`Decision: ${answer}`]),
+        "",
+      ]),
+    ].join("\n");
+  const at = (n: number) => `2026-10-01T00:${String(10 + n).padStart(2, "0")}:00Z`;
+  const rowOf = (step: string, n: number, sha: string, extra: Record<string, unknown> = {}) => ({
+    type: "step-done",
+    workflow: "build",
+    step,
+    status: "DONE",
+    at: at(n),
+    artifacts: [],
+    parentSha: sha,
+    failures: 4,
+    ...extra,
+  });
+
+  /** A checkout with `src/a.ts` committed, the plan beside the logs, the pause file and the status rows. */
+  function fixture(o: {
+    pause: string;
+    plan?: Parameters<typeof planOf>[0];
+    rows?: (sha: string) => object[];
+    /** The verify rows the status log starts with, instead of two group-1 rounds and one holistic. */
+    verified?: (sha: string) => object[];
+  }) {
+    const { root, logs } = checkout();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    const sha = commitAll(root);
+    const plan = path.join(root, "docs/plans/202610/7-x-plan.md");
+    fs.writeFileSync(plan, planOf(o.plan ?? {}));
+    const file = path.join(logs, "build-decision-1-1.md");
+    fs.writeFileSync(file, o.pause);
+    const status = writeStatus(logs, [
+      ...(o.verified?.(sha) ?? [
+        rowOf("build-plan-verify", 1, sha, { group: 1 }),
+        rowOf("build-plan-verify", 2, sha, { group: 1 }),
+        rowOf("build-plan-verify-holistic", 3, sha),
+      ]),
+      ...(o.rows?.(sha) ?? []),
+    ]);
+    // The verify step's own commit: the rows land in a commit after the one `sha` names.
+    commitAll(root, "chore(7-x): plan-verify attempt 1");
+    const bytes = () => [status, plan, file].map((f) => fs.readFileSync(f, "utf-8"));
+    const route = (...extra: string[]) =>
+      run(["decisions", "route", `--file=${file}`, ...extra], root);
+    const allowances = () =>
+      fs
+        .readFileSync(status, "utf-8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .filter((r) => r.type === "allowance-granted");
+    return { root, logs, sha, plan, file, status, bytes, route, allowances };
+  }
+  const ticks = (plan: string) =>
+    [...fs.readFileSync(plan, "utf-8").matchAll(/- \[([ x])\] \*\*TASK (\d+):/g)]
+      .filter((m) => m[1] === "x")
+      .map((m) => Number(m[2]));
+  const takeoverRows = (red: boolean) => (sha: string) => [
+    rowOf("build-takeover", 6, sha, {
+      task: 9,
+      from: 1,
+      test: TEST_FILE,
+      name: "case 1",
+      failures: undefined,
+    }),
+    ...(red
+      ? [
+          rowOf("build-tests-red", 7, sha, {
+            group: 2,
+            failures: undefined,
+            tests: [{ task: 9, test: TEST_FILE, testName: "case 1", state: "red", blob: null }],
+          }),
+        ]
+      : []),
+  ];
+
+  const ACCEPT: Item[] = [
+    ["Task 1 gap", "Accept — minor"],
+    ["Task 3 gap", "Accept (assumed) — headless"],
+  ];
+
+  it("decisions route covers every route in DECISION_ROUTES refuses OPEN or invalid pauses with exit 6 and ticks accepted verify and holistic tasks once", async () => {
+    const cases: Array<{
+      name: string;
+      pause: string;
+      route: string;
+      step: string;
+      number: number;
+      shape?: { subStep: number };
+      ticked: number[];
+    }> = [
+      {
+        name: "verify settled",
+        pause: pauseText({ from: "verify", loop: "B", items: ACCEPT }),
+        route: "continue",
+        step: "build-plan-tasks",
+        number: 7,
+        ticked: [1, 3],
+      },
+      {
+        name: "holistic settled",
+        pause: pauseText({ from: "holistic", loop: "B", items: ACCEPT }),
+        route: "continue",
+        step: "build-challenge",
+        number: 11,
+        ticked: [1, 3],
+      },
+      {
+        name: "fix now",
+        pause: pauseText({
+          from: "verify",
+          loop: "B",
+          items: [ACCEPT[0]!, ["Task 2 gap", "Fix now — add it"]],
+        }),
+        route: "fix",
+        step: "build-plan-tasks",
+        number: 7,
+        shape: { subStep: 1 },
+        ticked: [],
+      },
+      {
+        name: "verify unsettled",
+        pause: pauseText({
+          from: "verify",
+          headers: ["Gate: FAIL", "Source changed: false"],
+          loop: "B",
+          items: ACCEPT,
+        }),
+        route: "verify",
+        step: "build-plan-verify",
+        number: 8,
+        ticked: [],
+      },
+      {
+        name: "holistic unsettled",
+        pause: pauseText({
+          from: "holistic",
+          headers: ["Gate: FAIL", "Source changed: false"],
+          loop: "B",
+          items: ACCEPT,
+        }),
+        route: "holistic",
+        step: "build-plan-verify-holistic",
+        number: 10,
+        ticked: [],
+      },
+      {
+        name: "verify retry",
+        pause: pauseText({ from: "verify", loop: "A", items: ACCEPT }),
+        route: "retry",
+        step: "build-plan-gaps-remediate",
+        number: 9,
+        ticked: [],
+      },
+      {
+        name: "holistic retry",
+        pause: pauseText({ from: "holistic", loop: "A", items: ACCEPT }),
+        route: "retry",
+        step: "build-plan-gaps-remediate-holistic",
+        number: 10,
+        ticked: [],
+      },
+      {
+        name: "tests retry",
+        pause: pauseText({ from: "tests", loop: "A", items: [] }),
+        route: "retry",
+        step: "build-failure-diagnose",
+        number: 13,
+        ticked: [],
+      },
+      {
+        name: "tests",
+        pause: pauseText({ from: "tests", loop: "B", items: [] }),
+        route: "tests",
+        step: "build-run-tests",
+        number: 12,
+        ticked: [],
+      },
+      {
+        name: "summary",
+        pause: pauseText({ from: "summary", items: [["Changed tests", "Accept — fine"]] }),
+        route: "summary",
+        step: "build-summary",
+        number: 15,
+        ticked: [],
+      },
+    ];
+    for (const c of cases) {
+      const f = fixture({ pause: c.pause });
+      const r = await f.route();
+      expect(r.code, c.name).toBe(0);
+      expect(r.json, c.name).toMatchObject({
+        route: c.route,
+        step: c.step,
+        number: c.number,
+        ticked: c.ticked,
+        ...c.shape,
+      });
+      expect(ticks(f.plan), c.name).toEqual(c.ticked);
+      // A second call ticks nothing again and routes the same way.
+      const again = await f.route();
+      expect(again.json, c.name).toMatchObject({ route: c.route, step: c.step, ticked: [] });
+      expect(ticks(f.plan), c.name).toEqual(c.ticked);
+    }
+
+    // An OPEN pause, and an invalid one, are refused with exit 6 and no write.
+    const invalid = [
+      "Status: DECIDED",
+      "From: verify",
+      "Group: 1",
+      "Source changed: false",
+      "",
+      "**Q1 — Task 1 gap:** accept it?",
+      "Recommended: Accept — minor",
+      "Decision: Accept — minor",
+      "",
+    ].join("\n");
+    for (const pause of [pauseText({ from: "verify", items: [["Task 1 gap", null]] }), invalid]) {
+      const f = fixture({ pause });
+      const before = f.bytes();
+      const r = await f.route();
+      expect(r.code).toBe(EXIT_BAD_DECISION);
+      expect(f.bytes()).toEqual(before);
+    }
+  });
+
+  it("decisions route grants allowance idempotently on used-up verify, holistic, and tests loops and updates challengeRound and challengeDone", async () => {
+    const used = [
+      {
+        from: "verify",
+        point: "build.verify",
+        items: ACCEPT,
+        shape: { group: 1 },
+        rows: (sha: string) => [rowOf("build-plan-verify", 4, sha, { group: 1 })],
+      },
+      {
+        from: "holistic",
+        point: "build.holistic",
+        items: ACCEPT,
+        shape: {},
+        rows: (sha: string) => [
+          rowOf("build-plan-gaps-remediate-holistic", 4, sha),
+          rowOf("build-plan-gaps-remediate-holistic", 5, sha),
+        ],
+      },
+      {
+        from: "tests",
+        point: "build.tests",
+        items: [] as Item[],
+        shape: {},
+        rows: (sha: string) => [rowOf("build-run-tests", 4, sha), rowOf("build-run-tests", 5, sha)],
+      },
+    ];
+    for (const u of used) {
+      const f = fixture({
+        pause: pauseText({ from: u.from, loop: "B", items: u.items }),
+        rows: u.rows,
+      });
+      const first = await f.route();
+      expect(first.code, u.from).toBe(0);
+      expect(first.json, u.from).toMatchObject({ granted: true });
+      expect(f.allowances(), u.from).toHaveLength(1);
+      expect(f.allowances()[0], u.from).toMatchObject({
+        workflow: "build",
+        point: u.point,
+        ...u.shape,
+      });
+      const again = await f.route();
+      expect(again.code, u.from).toBe(0);
+      expect(again.json, u.from).toMatchObject({ granted: false, ticked: [] });
+      expect(f.allowances(), u.from).toHaveLength(1);
+    }
+    // Below the limit nothing is granted.
+    const below = fixture({ pause: pauseText({ from: "tests", loop: "B", items: [] }) });
+    expect((await below.route()).json).toMatchObject({ granted: false });
+    expect(below.allowances()).toHaveLength(0);
+
+    // A challenge pause: an open task of the active round that no item names sends the run to fix.
+    const challengePause = (items: Item[]) =>
+      pauseText({ from: "challenge", headers: [], items }).replace("Group: 1\n", "");
+    const challengeRow = (round: number) => (sha: string) => [
+      rowOf("build-challenge", 4, sha, { round }),
+    ];
+    const roundOne = fixture({
+      pause: challengePause([["Task 4 [src/a.ts:1]", "Accept — fine"]]),
+      plan: {
+        challenge: [
+          { n: 4, round: 1 },
+          { n: 5, round: 1 },
+        ],
+      },
+      rows: challengeRow(1),
+    });
+    expect((await roundOne.route()).json).toMatchObject({
+      route: "fix",
+      challengeRound: 2,
+      challengeDone: false,
+    });
+    const lastRound = fixture({
+      pause: challengePause([["Task 4 [src/a.ts:1]", "Fix now — add the cap"]]),
+      plan: { challenge: [{ n: 4, round: 2 }] },
+      rows: challengeRow(2),
+    });
+    expect((await lastRound.route()).json).toMatchObject({
+      route: "fix",
+      challengeRound: 2,
+      challengeDone: true,
+    });
+    // A task left from an earlier round is not the active round's: the pause goes on to tests.
+    const oldRound = fixture({
+      pause: challengePause([["Task 4 [src/a.ts:1]", "Accept — fine"]]),
+      plan: {
+        challenge: [
+          { n: 4, round: 2 },
+          { n: 5, round: 1 },
+        ],
+      },
+      rows: challengeRow(2),
+    });
+    expect((await oldRound.route()).json).toMatchObject({
+      route: "tests",
+      challengeRound: 2,
+      challengeDone: false,
+    });
+    // A non-challenge pause leaves the challenge state as the rows give it.
+    const verifyPause = fixture({
+      pause: pauseText({ from: "verify", loop: "B", items: ACCEPT }),
+      rows: challengeRow(1),
+    });
+    expect((await verifyPause.route()).json).toMatchObject({
+      challengeRound: 1,
+      challengeDone: false,
+    });
+  });
+
+  it("decisions route overrides a header claiming no source change when git diff shows a source change since verify", async () => {
+    for (const from of ["verify", "holistic"] as const) {
+      const f = fixture({ pause: pauseText({ from, loop: "B", items: ACCEPT }) });
+      const clean = await f.route();
+      expect(clean.json, from).toMatchObject({ route: "continue" });
+      // Uncommitted edits and untracked files are no source change since the verify step's commit.
+      const u = fixture({ pause: pauseText({ from, loop: "B", items: ACCEPT }) });
+      fs.writeFileSync(path.join(u.root, "src/a.ts"), "export const a = 2;\n");
+      fs.writeFileSync(path.join(u.root, "src/new.ts"), "export const n = 1;\n");
+      expect((await u.route()).json, from).toMatchObject({ route: "continue" });
+      // A fresh pause whose header still says false, with the source changed in a commit after verify.
+      const g = fixture({ pause: pauseText({ from, loop: "B", items: ACCEPT }) });
+      fs.writeFileSync(path.join(g.root, "src/a.ts"), "export const a = 2;\n");
+      commitAll(g.root, "fix: change a");
+      const before = fs.readFileSync(g.plan, "utf-8");
+      const r = await g.route();
+      expect(r.code, from).toBe(0);
+      expect(r.json, from).toMatchObject({ route: from, ticked: [] });
+      expect(fs.readFileSync(g.plan, "utf-8"), from).toBe(before);
+      // A committed new source file counts the same way.
+      const h = fixture({ pause: pauseText({ from, loop: "B", items: ACCEPT }) });
+      fs.writeFileSync(path.join(h.root, "src/new.ts"), "export const n = 1;\n");
+      commitAll(h.root, "feat: add new");
+      expect((await h.route()).json, from).toMatchObject({ route: from, ticked: [] });
+    }
+  });
+
+  it("decisions route evaluates pre-answer gateRerun on settled retry pauses for gate-only vs mixed pauses", async () => {
+    const gateFail = ["Gate: FAIL", "Source changed: false"];
+    const cases = [
+      {
+        name: "gate-only verify",
+        pause: pauseText({ from: "verify", headers: gateFail, loop: "A", items: [] }),
+        step: "build-plan-verify",
+        number: 8,
+        shape: { subStep: 8 },
+        gateRerun: true,
+      },
+      {
+        name: "gate-only holistic",
+        pause: pauseText({ from: "holistic", headers: gateFail, loop: "A", items: [] }),
+        step: "build-plan-verify-holistic",
+        number: 10,
+        shape: { subStep: 5 },
+        gateRerun: true,
+      },
+      {
+        name: "mixed verify",
+        pause: pauseText({ from: "verify", headers: gateFail, loop: "A", items: ACCEPT }),
+        step: "build-plan-gaps-remediate",
+        number: 9,
+        gateRerun: false,
+      },
+      {
+        name: "mixed holistic",
+        pause: pauseText({ from: "holistic", headers: gateFail, loop: "A", items: ACCEPT }),
+        step: "build-plan-gaps-remediate-holistic",
+        number: 10,
+        shape: { subStep: 9 },
+        gateRerun: false,
+      },
+    ];
+    for (const c of cases) {
+      const f = fixture({ pause: c.pause });
+      const r = await f.route();
+      expect(r.code, c.name).toBe(0);
+      expect(r.json, c.name).toMatchObject({
+        route: "retry",
+        step: c.step,
+        number: c.number,
+        gateRerun: c.gateRerun,
+        ...c.shape,
+      });
+    }
+    // A takeover whose tests are not recorded red is reported as pending, not skipped.
+    const withTakeover = (red: boolean) =>
+      fixture({
+        pause: pauseText({ from: "verify", headers: gateFail, loop: "A", items: [] }),
+        plan: { takeover: true },
+        rows: takeoverRows(red),
+      });
+    const unrecorded = await withTakeover(false).route();
+    expect(unrecorded.json).toMatchObject({
+      step: "build-plan-verify",
+      subStep: 8,
+      pendingTakeovers: true,
+    });
+    const recorded = await withTakeover(true).route();
+    expect(recorded.json).toMatchObject({
+      step: "build-plan-verify",
+      subStep: 8,
+      pendingTakeovers: false,
+    });
+  });
+
+  it("decisions route sends holistic, holistic continue, and holistic --rerun to Step 7 whenever a takeover task is unticked including after build-tests-red", async () => {
+    const toStep7 = { step: "build-plan-tasks", number: 7, subStep: 1 };
+    for (const [red, label] of [
+      [false, "before it"],
+      [true, "after build-tests-red"],
+    ] as const) {
+      // holistic: the gate would run again, but the takeover group is built first.
+      const holistic = fixture({
+        pause: pauseText({
+          from: "holistic",
+          headers: ["Gate: FAIL", "Source changed: false"],
+          loop: "B",
+          items: ACCEPT,
+        }),
+        plan: { takeover: true },
+        rows: takeoverRows(red),
+      });
+      expect((await holistic.route()).json, `holistic ${label}`).toMatchObject({
+        route: "holistic",
+        ...toStep7,
+      });
+      // holistic continue: Step 7 instead of Step 11.
+      const cont = fixture({
+        pause: pauseText({ from: "holistic", loop: "B", items: ACCEPT }),
+        plan: { takeover: true },
+        rows: takeoverRows(red),
+      });
+      expect((await cont.route()).json, `continue ${label}`).toMatchObject({
+        route: "continue",
+        ...toStep7,
+      });
+      // --rerun on an OPEN gate-only holistic pause: Step 7, not Step 10 sub-step 5.
+      const rerun = fixture({
+        pause: pauseText({
+          from: "holistic",
+          headers: ["Status: OPEN", "Gate: FAIL"],
+          loop: "B",
+          items: [],
+        })
+          .replace("Status: DECIDED\n", "Status: OPEN\n")
+          .replace("Status: OPEN\nGate", "Gate")
+          .replace(/Decision: B\n/, ""),
+        plan: { takeover: true },
+        rows: takeoverRows(red),
+      });
+      expect((await rerun.route("--rerun")).json, `--rerun ${label}`).toMatchObject({
+        route: "holistic",
+        ...toStep7,
+      });
+    }
+    // With the takeover task ticked, the same pauses go where they did before.
+    const built = fixture({
+      pause: pauseText({ from: "holistic", loop: "B", items: ACCEPT }),
+      plan: { takeover: true },
+      rows: takeoverRows(true),
+    });
+    fs.writeFileSync(
+      built.plan,
+      fs.readFileSync(built.plan, "utf-8").replace("- [ ] **TASK 9:**", "- [x] **TASK 9:**"),
+    );
+    expect((await built.route()).json).toMatchObject({
+      route: "continue",
+      step: "build-challenge",
+      number: 11,
+    });
+  });
+
+  it("decisions route refuses a pause with a missing or unknown From header or a verify pause without Group with exit 2 and no write", async () => {
+    const settled = pauseText({ from: "verify", loop: "B", items: ACCEPT });
+    expect(settled).toContain("From: verify\nGroup: 1\n");
+    const variants: Array<[name: string, pause: string]> = [
+      ["From line removed", settled.replace("From: verify\n", "")],
+      ["From: Verify", settled.replace("From: verify\n", "From: Verify\n")],
+      ["Group line removed on From: verify", settled.replace("Group: 1\n", "")],
+    ];
+    for (const [name, pause] of variants) {
+      for (const extra of [[], ["--rerun"]]) {
+        const label = `${name} ${extra.join(" ")}`.trim();
+        const f = fixture({ pause });
+        const before = f.bytes();
+        const r = await f.route(...extra);
+        expect(r.code, label).toBe(2);
+        expect(r.json?.route, label).not.toBe("tests");
+        expect(f.bytes(), label).toEqual(before);
+        expect(f.allowances(), label).toEqual([]);
+      }
+    }
+  });
+});
+
+describe("bkit decisions route with missing verification evidence", () => {
+  it("decisions route restarts full applicable verification without grants or ticks when its commit is missing", async () => {
+    const GONE = "0".repeat(40);
+    const gone =
+      (step: string, extra: object = {}) =>
+      () => [
+        {
+          type: "step-done",
+          workflow: "build",
+          step,
+          status: "DONE",
+          at: "2026-10-01T00:11:00Z",
+          artifacts: [],
+          parentSha: GONE,
+          failures: 4,
+          ...extra,
+        },
+      ];
+    const none = () => [] as object[];
+    const gateFail = ["Gate: FAIL", "Source changed: false"];
+    const cases = [
+      {
+        name: "settled verify pause, commit unresolvable",
+        pause: pauseTextOf("verify", ["Source changed: false"], "B", ACCEPT_ITEMS),
+        verified: gone("build-plan-verify", { group: 1 }),
+        route: "verify",
+        step: "build-plan-verify",
+        number: 8,
+      },
+      {
+        name: "settled verify pause, no verify row",
+        pause: pauseTextOf("verify", ["Source changed: false"], "B", ACCEPT_ITEMS),
+        verified: none,
+        route: "verify",
+        step: "build-plan-verify",
+        number: 8,
+      },
+      {
+        name: "settled holistic pause, whole-build commit unresolvable",
+        pause: pauseTextOf("holistic", ["Source changed: false"], "B", ACCEPT_ITEMS),
+        verified: gone("build-plan-verify-holistic"),
+        route: "holistic",
+        step: "build-plan-verify-holistic",
+        number: 10,
+      },
+      {
+        name: "settled verify pause counted with no Source changed, commit unresolvable",
+        pause: pauseTextOf("verify", [], "B", ACCEPT_ITEMS),
+        verified: gone("build-plan-verify", { group: 1 }),
+        route: "verify",
+        step: "build-plan-verify",
+        number: 8,
+      },
+      {
+        name: "gate-only verify retry, commit unresolvable",
+        pause: pauseTextOf("verify", gateFail, "A", []),
+        verified: gone("build-plan-verify", { group: 1 }),
+        route: "verify",
+        step: "build-plan-verify",
+        number: 8,
+      },
+    ];
+    for (const c of cases) {
+      const { root, logs } = checkout();
+      fs.mkdirSync(path.join(root, "src"));
+      fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+      commitAll(root);
+      const plan = path.join(root, "docs/plans/202610/7-x-plan.md");
+      fs.writeFileSync(plan, recoveryPlan);
+      const file = path.join(logs, "build-decision-1-1.md");
+      fs.writeFileSync(file, c.pause);
+      const status = writeStatus(logs, c.verified());
+      const before = [status, plan, file].map((f) => fs.readFileSync(f, "utf-8"));
+      const r = await run(["decisions", "route", `--file=${file}`], root);
+      expect(r.code, c.name).toBe(0);
+      expect(r.json, c.name).toMatchObject({
+        route: c.route,
+        step: c.step,
+        number: c.number,
+        subStep: 1,
+        ticked: [],
+        granted: false,
+        recovery: true,
+      });
+      // No tick, no grant, no write: the saved false header proved nothing.
+      expect(
+        [status, plan, file].map((f) => fs.readFileSync(f, "utf-8")),
+        c.name,
+      ).toEqual(before);
+    }
+  });
+});
+
+/** An old-layout settled pause for the recovery cases. */
+function pauseTextOf(
+  from: string,
+  headers: string[],
+  loop: string,
+  items: Array<[string, string]>,
+) {
+  return [
+    "Status: DECIDED",
+    `From: ${from}`,
+    "Group: 1",
+    ...headers,
+    "",
+    "**Q1 — Verify loop:** decide the items below instead of another round?",
+    "A) Try again — another fix round runs",
+    "B) Decide — the questions below are asked instead of another round",
+    "Recommended: B) Decide — another round is unlikely to help",
+    `Decision: ${loop}`,
+    "",
+    ...items.flatMap(([title, answer], i) => [
+      `**Q${i + 2} — ${title}:** MEDIUM: the retry has no cap. Accept it?`,
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — the caller already caps it",
+      `Decision: ${answer}`,
+      "",
+    ]),
+  ].join("\n");
+}
+const ACCEPT_ITEMS: Array<[string, string]> = [
+  ["Task 1 gap", "Accept — minor"],
+  ["Task 3 gap", "Accept (assumed) — headless"],
+];
+const recoveryPlan = [
+  "# Plan",
+  "",
+  "## The work",
+  "",
+  "<!-- bkit:group 1 start -->",
+  "### GROUP 1: Group 1 title",
+  "",
+  ...[1, 2, 3].flatMap((n) => [
+    `<!-- bkit:task ${n} start -->`,
+    `- [ ] **TASK ${n}:** Task ${n} title.`,
+    "  - **DONE WHEN:** passes",
+    "  - **TEST FIRST:**",
+    `    - \`src/a.test.ts\` \`case ${n}\` fails on the stub`,
+    `<!-- bkit:task ${n} end -->`,
+    "",
+  ]),
+  "<!-- bkit:group 1 end -->",
+  "",
+].join("\n");
+
+describe("bkit decisions counts --loop for the debug fix and soak loops", () => {
+  const debugRow = (step: string, n: number, extra: Record<string, unknown> = {}) => ({
+    type: "step-done",
+    workflow: "debug",
+    step,
+    status: "DONE",
+    at: `2026-10-01T00:${String(10 + n).padStart(2, "0")}:00Z`,
+    artifacts: [],
+    parentSha: "a".repeat(40),
+    ...extra,
+  });
+  /** A debug status log whose test rounds ended at `counts` failures, a fix step between rounds. */
+  function debugStatus(fixStep: string, counts: number[]) {
+    const { root, logs } = checkout();
+    const status = path.join(logs, "status.jsonl");
+    const rows = counts.flatMap((c, i) => [
+      debugRow("debug-run-tests", 2 * i, { failures: c, verdict: "FAIL" }),
+      debugRow(fixStep, 2 * i + 1),
+    ]);
+    fs.writeFileSync(
+      status,
+      [{ type: "workflow-started", workflow: "debug", at: "2026-10-01T00:00:00Z" }, ...rows]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    return { root, status };
+  }
+  const FIX_STEP = { fix: "debug-failure-remediate", soak: "debug-failure-soak" } as const;
+  const countsFor = (
+    f: { root: string; status: string },
+    loop: string,
+    attempt: string,
+    max: string,
+  ) =>
+    run(
+      [
+        "decisions",
+        "counts",
+        `--loop=${loop}`,
+        `--file=${f.status}`,
+        `--attempt=${attempt}`,
+        `--max=${max}`,
+      ],
+      f.root,
+    );
+  const said = (json: { show?: unknown }) => JSON.stringify(json.show);
+
+  it("decisions counts --loop=fix and --loop=soak return askNow false on closing progress including attempt equals max and render Q1 with Stop first and zero strategy lines when stuck or worse", async () => {
+    for (const loop of ["fix", "soak"] as const) {
+      // Closing progress: the failures fell, so the loop goes on without asking, even at attempt = max.
+      const closing = debugStatus(FIX_STEP[loop], [5, 2]);
+      const bytes = fs.readFileSync(closing.status, "utf-8");
+      for (const attempt of ["1", "2"]) {
+        const r = await countsFor(closing, loop, attempt, "2");
+        expect(r.code, `${loop} ${attempt}`).toBe(0);
+        expect(r.json, `${loop} ${attempt}`).toMatchObject({ askNow: false });
+      }
+      // The loop question is composed, never recorded as a counts row.
+      expect(fs.readFileSync(closing.status, "utf-8")).toBe(bytes);
+
+      // Stuck and worse rounds ask, with Stop first and no strategy line anywhere.
+      for (const counts of [
+        [4, 4],
+        [2, 5],
+      ]) {
+        const asked = debugStatus(FIX_STEP[loop], counts);
+        const r = await countsFor(asked, loop, "2", "2");
+        expect(r.code, `${loop} ${counts}`).toBe(0);
+        expect(r.json, `${loop} ${counts}`).toMatchObject({
+          askNow: true,
+          options: ["Stop", "Try again"],
+        });
+        const shown = said(r.json);
+        expect(shown).toContain(`debug ${loop}: attempt 2 of 2`);
+        expect(shown).toContain(`**Q1 — ${loop.charAt(0).toUpperCase()}${loop.slice(1)}:**`);
+        expect(shown).toContain(
+          "A) Stop — the run ends here with a handover; the next run resumes here",
+        );
+        expect(shown).toContain("B) Try again — one more attempt runs");
+        expect(shown).toContain("Default if unanswered: the run waits for you");
+        expect(shown).not.toMatch(/Strategy/i);
+        expect(shown).not.toMatch(/STANDARD|PIVOT|FINAL/);
+        expect(shown.indexOf("A) Stop")).toBeLessThan(shown.indexOf("B) Try again"));
+      }
+    }
+
+    // A bad --attempt or --max is refused with exit 2 and the status log is not touched.
+    const f = debugStatus(FIX_STEP.fix, [4, 4]);
+    const bytes = fs.readFileSync(f.status, "utf-8");
+    for (const bad of ["", "0", "-1", "1.5", "two"]) {
+      for (const [attempt, max] of [
+        [bad, "2"],
+        ["2", bad],
+      ]) {
+        const r = await countsFor(f, "fix", attempt, max);
+        expect(r.code, `attempt=${attempt} max=${max}`).toBe(2);
+        expect(fs.readFileSync(f.status, "utf-8")).toBe(bytes);
+      }
+    }
+  });
+
+  it("decisions counts --loop=soak renders starting-soak Q1 on attempt 1 and used-up-limit Q1 strictly when attempt exceeds max", async () => {
+    const f = debugStatus(FIX_STEP.soak, [4, 4]);
+    const starting = await countsFor(f, "soak", "1", "2");
+    expect(starting.code).toBe(0);
+    expect(starting.json).toMatchObject({ askNow: true });
+    expect(said(starting.json)).toContain("**Q1 — Soak:** The fix attempts are used up.");
+    expect(said(starting.json)).toContain("starting soak (a slower, step-by-step investigation)");
+    expect(said(starting.json)).not.toContain("The soak attempts are used up");
+
+    // attempt = max is a round that may still run: the plain question, not the used-up one.
+    const atMax = await countsFor(f, "soak", "2", "2");
+    expect(atMax.json).toMatchObject({ askNow: true });
+    expect(said(atMax.json)).toContain("Stop here instead of trying again?");
+    expect(said(atMax.json)).not.toContain("used up");
+    expect(said(atMax.json)).toContain(
+      "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
+    );
+
+    // attempt > max: the limit refused a round, so the soak attempts are used up.
+    const over = await countsFor(f, "soak", "3", "2");
+    expect(over.json).toMatchObject({ askNow: true });
+    expect(said(over.json)).toContain("**Q1 — Soak:** The soak attempts are used up.");
+    expect(said(over.json)).toContain("Stop here instead of trying one more set of attempts?");
+    expect(said(over.json)).toContain(
+      "Recommended: A) Stop — the attempts set aside for this are used up",
+    );
   });
 });

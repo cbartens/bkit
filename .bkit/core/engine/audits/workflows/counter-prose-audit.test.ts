@@ -804,17 +804,19 @@ describe("9. holistic loop wiring (build Step 10)", () => {
   it("holistic rounds route and grant on build.holistic within the run", () => {
     const lines = build()
       .split("\n")
-      .filter((l) => /counters (?:route|grant)\b.*HOLISTIC_ATTEMPT/.test(l));
-    const route = lines.filter((l) => /counters route\b/.test(l));
-    const grant = lines.filter((l) => /counters grant\b/.test(l));
-    expect(route.length).toBeGreaterThan(0);
-    expect(grant.length).toBeGreaterThan(0);
-    for (const l of [...route, ...grant]) {
+      .filter((l) => /counters route\b.*HOLISTIC_ATTEMPT/.test(l));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) {
       expect(l).toContain("--of=build-plan-gaps-remediate-holistic:next");
       expect(l).toContain("--point=build.holistic");
       expect(l).not.toContain("--since-clean");
       expect(l).not.toContain("--all-runs");
     }
+    // The grant is the engine's: `decisions route` runs it for the holistic loop.
+    expect(build()).not.toMatch(/counters grant\b.*HOLISTIC_ATTEMPT/);
+    const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
+    expect(engine).toContain("grantLoopAllowance");
+    expect(engine).toContain('point: "build.holistic"');
     expect(build()).not.toContain("--since-clean");
   });
 

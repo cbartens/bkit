@@ -8,8 +8,8 @@ import { issueIdOf, type FidTracker } from "./fids.js";
 import {
   decisionFileHeader,
   decisionItems,
-  gateRerun,
-  pauseStatus,
+  gateRerunAtCounts,
+  settledPause,
   unwrittenPause,
   type RerunFrom,
 } from "./open-decision.js";
@@ -417,18 +417,12 @@ function gateRerunPause(
       continue;
     const counted = events.filter((r) => r.type === "decision-counts").at(-1);
     if (counted === undefined || events.indexOf(counted) >= events.indexOf(answer)) continue;
-    // Use the pause as counts saw it. Answers recorded since then can settle other items.
-    const status = events
-      .slice(0, events.indexOf(counted) + 1)
-      .map((r) => JSON.stringify(r))
-      .join("\n");
-    const atCounts = (rel: string) => (rel === file ? text : status);
-    const header = decisionFileHeader(atCounts, file);
-    const rerun = gateRerun(
-      { gate: header.Gate ?? null, status: pauseStatus(atCounts, file), from: header.From ?? "" },
-      atCounts,
-      file,
-    );
+    // Use the pause as counts saw it: answers recorded since then can settle other items.
+    const statusRel = `${file.slice(0, file.lastIndexOf("/") + 1)}status.jsonl`;
+    const status = events.map((r) => JSON.stringify(r)).join("\n");
+    const scoped = (rel: string) => (rel === file ? text : rel === statusRel ? status : null);
+    const header = decisionFileHeader(scoped, file);
+    const rerun = gateRerunAtCounts(scoped, file);
     if (
       rerun.rerunFrom === rule.from &&
       header.Group === (sub === undefined ? undefined : String(sub)) &&
@@ -618,20 +612,11 @@ export function buildSummary(input: SummaryInput): Summary {
         if (rule === undefined) continue;
         const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : undefined;
         if (rule.grouped && group === undefined) continue;
-        const items = decisionItems(read, rel, "build");
-        const gaps = items.filter((i) => i.title !== rule.loop);
-        const loop = items.filter((i) => i.title === rule.loop);
-        if (gaps.length === 0) continue;
-        const loopAnswered = (d: string | null) =>
-          rule.loopDecide ? /^Decide\b/.test(d ?? "") : d !== null;
-        if (!loop.every((i) => loopAnswered(i.decision))) continue;
+        if (!settledPause(read, rel)) continue;
+        const gaps = decisionItems(read, rel, "build").filter((i) => i.title !== rule.loop);
         const fixes = rule.fixNow ? gaps.filter((i) => /^Fix now\b/.test(i.decision ?? "")) : [];
-        if (!gaps.every((i) => fixes.includes(i) || /^Accept\b/.test(i.decision ?? ""))) continue;
         let how = "every item accepted";
-        if (fixes.length === 0) {
-          const source = header["Source changed"];
-          if (source !== undefined && source !== "false") continue;
-        } else {
+        if (fixes.length > 0) {
           const fixTasks = fixes.map((i) => tasks.find((t) => t.task === i.fixTask));
           if (fixTasks.some((t) => t === undefined || !taskVerified(input, t, index))) continue;
           how = `task ${fixes.map((i) => i.fixTask).join(", ")} verified`;

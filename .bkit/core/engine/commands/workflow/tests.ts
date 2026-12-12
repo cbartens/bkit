@@ -701,14 +701,7 @@ export function redEntries(file: string, workflow: string, group?: number): Map<
   return out;
 }
 
-/**
- * The plan beside a run's status file: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` →
- * `docs/plans/{YYYYMM}/{FID}-plan.md`.
- */
-export function runPlanPath(statusFile: string): string {
-  const logs = path.dirname(statusFile);
-  return path.join(path.dirname(path.dirname(logs)), `${path.basename(logs)}-plan.md`);
-}
+export { runPlanPath } from "./open-decision.js";
 
 /** A planned test that differs from how the group's tests step left it. */
 export interface TouchedTest {

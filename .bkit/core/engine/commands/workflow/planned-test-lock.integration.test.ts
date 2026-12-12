@@ -1079,3 +1079,187 @@ describe("a takeover of an earlier task's planned test", () => {
     expect(exceptionGreen.json.unproven).toEqual([]);
   });
 });
+
+describe("missing verification evidence recovery over the real CLI", () => {
+  const GONE = "0".repeat(40);
+  const DECISION = "logs/build-decision-1-1.md";
+  /** An open mixed pause saved with a header that says nothing changed: Q1 answered, Q2 not. */
+  const MIXED = (from: string) =>
+    [
+      "Status: OPEN",
+      `From: ${from}`,
+      "Group: 1",
+      "Source changed: false",
+      "",
+      "**Q1 — Task 1 gap:** accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — minor",
+      "Decision: Accept — minor",
+      "",
+      "**Q2 — Task 2 gap:** accept it?",
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      "Recommended: A) Accept — minor",
+      "",
+    ].join("\n");
+  /** The local verification fixture: it writes its entry marker first, then the report. */
+  const VERIFY_FIXTURE = [
+    'import fs from "node:fs";',
+    "const [scope, group, outcome, n] = process.argv.slice(2);",
+    "fs.writeFileSync(`logs/verify-entered-${scope}-${group}.marker`, `${scope} ${group}\\n`);",
+    'const pass = outcome === "PASS";',
+    "fs.writeFileSync(`logs/verify-${n}.md`, [",
+    "  `Verdict: ${outcome}`,",
+    "  `Failures: ${pass ? 0 : 1}`,",
+    '  `Fixable: ${pass ? "false" : "true"}`, "Tasks: none", "Loosened: none", "",',
+    '  "<!-- verdict:end -->", "", "# Verify", "", "## Scope", "", `Group ${group}`, "",',
+    '  "## Groups Verified", "", "None", "", "## Integration Gaps", "", "None", "",',
+    '  "## Previously Attempted", "", "None", "", "## Notes", "", "Checked.", "",',
+    '  "## Identified Gaps Log", "", ...(pass ? ["None"] : ["- Gap one at `a.ts:1` — Fixable: true"]), "",',
+    '].join("\\n"));',
+    "",
+  ].join("\n");
+
+  /** Seeds a run whose `step` row names a commit that no longer exists, plus the saved mixed pause. */
+  const seed = (step: string, from: string, extra: object[] = []) => {
+    write("verify-fixture.mjs", VERIFY_FIXTURE);
+    write(DECISION, MIXED(from));
+    const rows = [
+      { type: "workflow-started", workflow: "build", at: "2026-11-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step,
+        status: "DONE",
+        at: "2026-11-01T00:10:00Z",
+        parentSha: GONE,
+        attempt: 1,
+        verdict: "PASS",
+        failures: 0,
+        artifacts: [],
+        ...(step === "build-plan-verify" ? { group: 1 } : {}),
+      },
+      ...extra,
+    ];
+    write(STATUS, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", `seed ${step}`);
+  };
+  const resume = () => bkit("status", "resume", "--workflow=build", `--file=${STATUS}`);
+  const read = (rel: string) => fs.readFileSync(path.join(cwd, rel), "utf-8");
+
+  it(
+    "real CLI recovery repeats applicable verification and routes from its fresh result rather than a saved false answer",
+    () => {
+      for (const outcome of ["PASS", "FAIL"] as const) {
+        // Group scope: the saved pause is not asked; full group verification comes first.
+        fs.rmSync(path.join(cwd, "logs/verify-entered-group-1.marker"), { force: true });
+        seed("build-plan-verify", "verify");
+        const decisionBefore = read(DECISION);
+        const planBefore = read("plan.md");
+        const recovery = resume();
+        expect(recovery.status, recovery.stderr).toBe(0);
+        expect(recovery.json).toMatchObject({
+          step: "build-plan-verify",
+          number: 8,
+          verificationRecovery: { scope: "group", group: 1 },
+        });
+        expect(String(recovery.json.verificationRecovery.file)).toContain("build-decision-1-1.md");
+        // Recovery asks nothing, answers nothing and writes nothing.
+        expect(read(DECISION)).toBe(decisionBefore);
+        expect(resume().json.verificationRecovery).toMatchObject({ scope: "group", group: 1 });
+
+        // Run the verification for real: the entry marker proves it ran before any result exists.
+        expect(fs.existsSync(path.join(cwd, "logs/verify-entered-group-1.marker"))).toBe(false);
+        const ran = spawnSync("node", ["verify-fixture.mjs", "group", "1", outcome, "2"], {
+          cwd,
+          env,
+          encoding: "utf-8",
+        });
+        expect(ran.status, ran.stderr).toBe(0);
+        expect(read("logs/verify-entered-group-1.marker")).toBe("group 1\n");
+        expect(read(STATUS)).not.toContain('"attempt":2');
+
+        // Only now is the fresh result recorded.
+        const finished = bkit(
+          "steps",
+          "finish",
+          `--file=${STATUS}`,
+          "--workflow=build",
+          "--step=build-plan-verify",
+          "--group=1",
+          "--attempt=2",
+          "--agent=bkit-build-plan-verify",
+          "--artifact=logs/verify-2.md",
+          "--commit=none",
+        );
+        expect(finished.status, finished.stderr).toBe(0);
+        expect(finished.json).toMatchObject({ verdict: outcome, attempt: 2 });
+
+        // After a restart (a new process), the fresh result decides: no recovery, the stale
+        // questions are not asked, no tick or grant happened, and the old answers are intact.
+        const after = resume();
+        expect(after.status, after.stderr).toBe(0);
+        expect(after.json.verificationRecovery).toBeFalsy();
+        expect(after.json.questions).toBeNull();
+        expect(read(DECISION)).toBe(decisionBefore);
+        expect(read("plan.md")).toBe(planBefore);
+        expect(read(STATUS)).not.toContain("allowance-granted");
+        git("add", "-A");
+        git("commit", "-q", "-m", `fresh ${outcome}`);
+      }
+
+      // Whole-build scope with an unfinished takeover task: its code is built first.
+      seed("build-plan-verify-holistic", "holistic", [
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-takeover",
+          status: "DONE",
+          at: "2026-11-01T00:11:00Z",
+          parentSha: GONE,
+          artifacts: [],
+          task: 2,
+          from: 1,
+          test: SECOND.file,
+          name: SECOND.name,
+          reason: "prior change",
+        },
+      ]);
+      expect(resume().json).toMatchObject({
+        step: "build-plan-tasks",
+        number: 7,
+        verificationRecovery: { scope: "build" },
+      });
+      // The takeover task ticked: whole-build verification is the target.
+      write("plan.md", read("plan.md").replace("- [ ] **TASK 2:**", "- [x] **TASK 2:**"));
+      expect(resume().json).toMatchObject({
+        step: "build-plan-verify-holistic",
+        number: 10,
+        verificationRecovery: { scope: "build" },
+      });
+      const ranBuild = spawnSync("node", ["verify-fixture.mjs", "build", "0", "PASS", "3"], {
+        cwd,
+        env,
+        encoding: "utf-8",
+      });
+      expect(ranBuild.status, ranBuild.stderr).toBe(0);
+      expect(fs.existsSync(path.join(cwd, "logs/verify-entered-build-0.marker"))).toBe(true);
+      const wholeFinished = bkit(
+        "steps",
+        "finish",
+        `--file=${STATUS}`,
+        "--workflow=build",
+        "--step=build-plan-verify-holistic",
+        "--attempt=2",
+        "--agent=bkit-build-plan-verify",
+        "--artifact=logs/verify-3.md",
+        "--commit=none",
+      );
+      expect(wholeFinished.status, wholeFinished.stderr).toBe(0);
+      expect(resume().json.verificationRecovery).toBeFalsy();
+    },
+    BUDGET.testTimeout * 4,
+  );
+});

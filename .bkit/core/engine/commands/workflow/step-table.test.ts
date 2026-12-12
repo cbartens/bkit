@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
-import { WORKFLOW_STEPS, runProgress, type ResumableWorkflow } from "./step-table";
+import type { Step, WorkflowRun } from "../../ledgers/status";
+import {
+  DECISION_ROUTES,
+  WORKFLOW_STEPS,
+  resolveDecisionTarget,
+  resumePoint,
+  runProgress,
+  type ResumableWorkflow,
+} from "./step-table";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -630,5 +638,85 @@ describe("bkit status resume", () => {
     const bad = log([]);
     fs.writeFileSync(bad, "not json\n");
     expect((await resume("build", bad)).code).toBe(3);
+  });
+});
+
+describe("Decision Pause routing table", () => {
+  /** An active build run whose DONE rows are `rows`. */
+  const buildRun = (rows: Array<{ step: string } & Record<string, unknown>>): WorkflowRun[] => [
+    {
+      workflow: "build",
+      startedAt: "2026-10-01T00:00:00Z",
+      status: "IN_PROGRESS",
+      steps: rows.map((r, i) => ({
+        status: "DONE",
+        at: `2026-10-01T00:00:${String(i + 1).padStart(2, "0")}Z`,
+        parentSha: SHA,
+        artifacts: [],
+        ...r,
+      })) as Step[],
+    },
+  ];
+  const stepsOf = (route: string, step?: string) =>
+    buildRun([
+      ...setUp("build")
+        .slice(1)
+        .flatMap((r) => ("step" in r && typeof r.step === "string" ? [{ step: r.step }] : [])),
+      { step: step ?? "build-plan-verify-holistic" },
+      { step: "build-decision", route },
+    ]);
+
+  it("DECISION_ROUTES and resolveDecisionTarget resolve summary and route holistic, holistic continue, and holistic resume to build-plan-tasks when openTakeover is true", () => {
+    expect(DECISION_ROUTES.build?.routes.summary).toBe("build-summary");
+    expect(DECISION_ROUTES.build?.routes.fix).toBe("build-plan-tasks");
+
+    const resolve = (
+      route: string,
+      prior: string | undefined,
+      flags: { pendingTakeover?: boolean; openTakeover?: boolean } = {},
+    ) => resolveDecisionTarget("build", route, prior, flags);
+    expect(resolve("summary", undefined)).toBe("build-summary");
+    expect(resolve("fix", undefined)).toBe("build-plan-tasks");
+    expect(resolve("verify", undefined)).toBe("build-plan-verify");
+    expect(resolve("tests", undefined)).toBe("build-run-tests");
+    expect(resolve("retry", "build-plan-verify")).toBe("build-plan-gaps-remediate");
+    expect(resolve("nonsense", undefined)).toBeUndefined();
+
+    // Without an unticked takeover task, holistic and holistic continue keep their routes.
+    expect(resolve("holistic", undefined)).toBe("build-plan-verify-holistic");
+    expect(resolve("continue", "build-plan-verify-holistic")).toBe("build-challenge");
+    expect(resolve("continue", "build-holistic-gate")).toBe("build-challenge");
+    expect(resolve("continue", "build-plan-verify")).toBe("build-plan-tasks");
+
+    // An unticked takeover task sends the holistic routes to Step 7 first.
+    expect(resolve("holistic", undefined, { openTakeover: true })).toBe("build-plan-tasks");
+    expect(resolve("continue", "build-plan-verify-holistic", { openTakeover: true })).toBe(
+      "build-plan-tasks",
+    );
+    expect(resolve("continue", "build-holistic-gate", { openTakeover: true })).toBe(
+      "build-plan-tasks",
+    );
+    // Other routes are untouched by it.
+    expect(resolve("tests", undefined, { openTakeover: true })).toBe("build-run-tests");
+    expect(resolve("summary", undefined, { openTakeover: true })).toBe("build-summary");
+
+    // pendingTakeover is only about unrecorded red tests: alone it moves nothing.
+    expect(resolve("holistic", undefined, { pendingTakeover: true })).toBe(
+      "build-plan-verify-holistic",
+    );
+    expect(resolve("continue", "build-plan-verify-holistic", { pendingTakeover: true })).toBe(
+      "build-challenge",
+    );
+
+    // resumePoint reads the recorded row the same way.
+    const point = (route: string, openTakeover?: boolean) =>
+      resumePoint(stepsOf(route), "build", undefined, openTakeover);
+    expect(point("holistic", true)).toMatchObject({ step: "build-plan-tasks", number: 7 });
+    expect(point("continue", true)).toMatchObject({ step: "build-plan-tasks", number: 7 });
+    expect(point("holistic", false)).toMatchObject({
+      step: "build-plan-verify-holistic",
+      number: 10,
+    });
+    expect(point("continue", false)).toMatchObject({ step: "build-challenge", number: 11 });
   });
 });

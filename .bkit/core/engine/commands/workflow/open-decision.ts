@@ -19,7 +19,8 @@ import {
   type StatusEvent,
   type StatusRow,
 } from "../../ledgers/status.js";
-import { CommandError } from "../lib.js";
+import { CommandError, runGit } from "../lib.js";
+import { parsePlanBlocks } from "./plan-blocks.js";
 
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
@@ -407,7 +408,7 @@ export function itemProblem(text: string, loop: { options: string[] } | null): s
     const offersStop = loop.options.includes("Stop");
     const offersDecide = loop.options.includes("Decide");
     if ((own > 0 && offersStop) || (own === 0 && offersDecide))
-      return "the `decision-counts` row's loop question was built for a different question count; re-run Decision Pause step 2's `decisions counts` block with the pause's own count flags, since the last row wins and a flag left out drops what it wrote (`Gate: FAIL` from `--base-check`, the `Source changed` header from `--source-changed`), then check again; a resume does not re-run it, so there this ends in the Failure Path";
+      return "the `decision-counts` row's loop question was built for a different question count; re-run Decision Pause step 2's `decisions counts` block with the pause's own count flags, since the last row wins and a flag left out drops what it wrote (`Gate: FAIL` from `--base-check`), then check again; a resume does not re-run it, so there this ends in the Failure Path";
   }
   for (const part of text.split(ITEM_SPLIT).slice(1)) {
     const n = Number(/^\*\*Q(\d+) — /.exec(part)?.[1] ?? 0);
@@ -499,11 +500,16 @@ const ACCEPTED = /^Accept(?: \(assumed\))?(?:$|[ \t]+—)/;
 /**
  * The first fact that stops a settled pause from routing `continue`, or null when all five
  * hold: `From` is `verify` or `holistic`; every item is `Accept` or `Accept (assumed)`; the
- * loop question, when asked, is `Decide`; no `Gate: FAIL` header; and a `Source changed`
- * header that reads `false`. Headers count only in the header block, so a line inside an item
- * never stands in for one. A missing fact refuses; it is never guessed.
+ * loop question, when asked, is `Decide`; no `Gate: FAIL` header; and no source change since
+ * the verification. With `live`, `live.sourceChanged` is the repository's own reading
+ * (`sourceChangedSinceVerify`): `true` and `null` (unknown) refuse whatever the header says, and the
+ * header only has to be present. Without `live`, the header must read `false`. A missing fact refuses; it is never guessed.
  */
-export function skipProblem(source: DecisionSource, rel?: string): string | null {
+export function skipProblem(
+  source: DecisionSource,
+  rel?: string,
+  live?: { sourceChanged?: boolean | null },
+): string | null {
   const { read, rel: r, text } = sourceOf(source, rel);
   const { items, header, hasLoop } = foldDecision(read, r, undefined, text);
   const from = header.From;
@@ -521,8 +527,369 @@ export function skipProblem(source: DecisionSource, rel?: string): string | null
   if (/^FAIL\b/.test(header.Gate ?? "")) return "Gate: FAIL header: the gate is red";
   const changed = header["Source changed"];
   if (changed === undefined) return "no Source changed header";
-  if (changed !== "false") return `Source changed is "${changed}", not false`;
+  if (live === undefined)
+    return changed === "false" ? null : `Source changed is "${changed}", not false`;
+  if (live.sourceChanged === true) return "source changed since the verification (git diff)";
+  if (live.sourceChanged === null || live.sourceChanged === undefined)
+    return "the applicable verification commit is missing or unresolvable, so run the full verification again";
   return null;
+}
+
+/**
+ * Whether a verify or holistic pause is answered in full: `From` is `verify` or `holistic`, it
+ * holds at least one gap item (any item besides the loop question), the loop question reads
+ * `Decide`, no `Gate: FAIL` header, no item is rejected, and every gap is `Accept` (with or
+ * without words) or, on a verify pause, `Fix now`. A pause with no `Fix now` also needs a
+ * `Source changed` header of `false`. Answer rows of every workflow count.
+ */
+export function settledPause(read: ReadText, rel: string): boolean {
+  const { items, header, hasLoop } = foldDecision(read, rel);
+  const from = header.From;
+  if (from !== "verify" && from !== "holistic") return false;
+  const loop = loopItemOf(items, hasLoop);
+  const gaps = items.filter((i) => i !== loop);
+  if (gaps.length === 0) return false;
+  if (loop !== undefined && !/^Decide\b/.test(loop.decision ?? "")) return false;
+  if (/^FAIL\b/.test(header.Gate ?? "")) return false;
+  const fixNow = (i: DecisionItem) => from === "verify" && /^Fix now\b/.test(i.decision ?? "");
+  if (gaps.some((i) => i.rejected)) return false;
+  if (!gaps.every((i) => fixNow(i) || /^Accept\b/.test(i.decision ?? ""))) return false;
+  return gaps.some(fixNow) || header["Source changed"] === "false";
+}
+
+/** `settledPause`, the one rule `summary.ts`, `decisions` and `steps` share. */
+export const isPauseSettled = (read: ReadText, rel: string): boolean => settledPause(read, rel);
+
+/**
+ * `gateRerun` read from a pause as its last `decision-counts` row saw it: the rows after that row
+ * (answers) are dropped, so a settled `retry` pause still reports the gate re-run it answered.
+ */
+export function gateRerunAtCounts(
+  read: ReadText,
+  rel: string,
+): { gateRerun: boolean; rerunFrom: RerunFrom | null } {
+  const text = read(rel);
+  const statusRel = path.join(path.dirname(rel), "status.jsonl");
+  const rows = decisionRows(read, rel);
+  const lastCounts = rows.map((r) => r.type).lastIndexOf("decision-counts");
+  if (text === null) return { gateRerun: false, rerunFrom: null };
+  if (lastCounts < 0) {
+    // An old file is read as written: its pre-answer state is the text with every `Decision:` line gone.
+    const header = decisionHeader(text);
+    if (!isOldLayout(read, rel, header, rows)) return { gateRerun: false, rerunFrom: null };
+    return gateRerun(
+      { gate: header.Gate ?? null, status: "OPEN", from: header.From ?? "" },
+      text.replace(/^Decision:.*\r?\n/gm, ""),
+    );
+  }
+  const named = new Set(rows.map((r) => JSON.stringify(r)));
+  const kept = new Set(rows.slice(0, lastCounts + 1).map((r) => JSON.stringify(r)));
+  const status = statusRowsBeside(read, rel)
+    .map((r) => JSON.stringify(r))
+    .filter((line) => !named.has(line) || kept.has(line))
+    .join("\n");
+  const atCounts: ReadText = (p) => (p === rel ? text : p === statusRel ? status : read(p));
+  const header = decisionFileHeader(atCounts, rel);
+  return gateRerun(
+    { gate: header.Gate ?? null, status: pauseStatus(atCounts, rel), from: header.From ?? "" },
+    atCounts,
+    rel,
+  );
+}
+
+/** The pause's own status, read from its folded items (an old file's written `Status:` line is not trusted). */
+export function foldedStatus(read: ReadText, rel: string): "OPEN" | "ASSUMED" | "DECIDED" {
+  return statusOf(decisionItems(read, rel), undecidedBesidesLoop(read, rel).hasLoop);
+}
+
+/**
+ * The first fact that stops a pause from routing: a file `pauseProblem` refuses, a question with no
+ * lettered options (an old file passes `pauseProblem` as written), or a question left open.
+ */
+export function routeProblem(read: ReadText, rel: string): string | null {
+  if (read(rel) === null) return `${path.basename(rel)} does not exist`;
+  const refused = pauseProblem(read, rel);
+  if (refused !== null) return refused;
+  const items = decisionItems(read, rel);
+  const bare = items.find((i) => i.options.length === 0);
+  if (bare !== undefined) return `Q${bare.n} has no lettered options`;
+  if (items.length === 0) return "the file holds no question";
+  const status = foldedStatus(read, rel);
+  return status === "OPEN" ? "the pause still has unanswered questions" : null;
+}
+
+/** Paths a code change is judged on: everything but plan logs and ledgers. */
+export const SOURCE_PATHS = [
+  ".",
+  ":(exclude)docs/plans",
+  ":(exclude)docs/*.jsonl",
+  ":(exclude).bkit/*.jsonl",
+];
+
+/** The checkout a status.jsonl under `docs/plans/` belongs to; `cwd` when it is elsewhere. */
+export function checkoutOf(file: string, cwd: string): string {
+  const abs = path.resolve(cwd, file);
+  const at = abs.lastIndexOf(`${path.sep}docs${path.sep}plans${path.sep}`);
+  return at < 0 ? cwd : abs.slice(0, at);
+}
+
+/**
+ * Whether source changed since the applicable verification: a code file (`SOURCE_PATHS`, as
+ * `branches scan-diff --code`) changed in a commit between the verification's own commit and HEAD.
+ * The verify row is the last `DONE` `build-plan-verify` row of `group` (`build-plan-verify-holistic`
+ * when `group` is null). Its own commit is the one that holds the same verification's gate row
+ * (`build-group-gate` of the same group and attempt, `build-holistic-gate` of the same attempt) when
+ * one follows the verify row and a commit holds it, else the one that holds the verify row (`rowCommit`).
+ * Untracked and uncommitted files never count. Null when the row, its `parentSha` or the commit
+ * holding the row is missing: the verification has to run again.
+ */
+export function sourceChangedSinceVerify(
+  statusFile: string,
+  cwd: string,
+  group: number | null,
+): boolean | null {
+  if (!fs.existsSync(statusFile)) return null;
+  const parsed = parseStatusLines(fs.readFileSync(statusFile, "utf-8"), statusFile);
+  if ("line" in parsed) return null;
+  const step = group === null ? "build-plan-verify-holistic" : "build-plan-verify";
+  const rows = parsed.rows;
+  const row = rows
+    .filter(
+      (r) =>
+        r.type === "step-done" &&
+        r.workflow === "build" &&
+        r.step === step &&
+        r.status === "DONE" &&
+        (group === null || r.group === group),
+    )
+    .at(-1);
+  if (row === undefined) return null;
+  const sha = row.parentSha;
+  if (typeof sha !== "string" || !/^[0-9a-f]{7,64}$/i.test(sha)) return null;
+  const top = checkoutOf(statusFile, cwd);
+  if (!runGit(top, ["cat-file", "-e", `${sha}^{commit}`]).ok) return null;
+  const real = fs.realpathSync(top);
+  const statusRel = path.relative(real, fs.realpathSync(statusFile));
+  const gate = rows
+    .slice(rows.indexOf(row) + 1)
+    .find(
+      (r) =>
+        r.type === "step-done" &&
+        r.workflow === "build" &&
+        r.step === (group === null ? "build-holistic-gate" : "build-group-gate") &&
+        (group === null || r.group === group) &&
+        row.attempt !== undefined &&
+        r.attempt === row.attempt,
+    );
+  const stepCommit =
+    (gate === undefined ? null : rowCommit(top, sha, statusRel, JSON.stringify(gate))) ??
+    rowCommit(top, sha, statusRel, JSON.stringify(row));
+  if (stepCommit === null) return null;
+  // The run's own log folder is never source, wherever it sits.
+  const logDir = path.relative(real, fs.realpathSync(path.dirname(statusFile)));
+  const paths = [...SOURCE_PATHS, ...(logDir === "" ? [] : [`:(exclude)${logDir}`])];
+  const diff = runGit(top, ["diff", "--quiet", stepCommit, "HEAD", "--", ...paths]);
+  if (diff.ok) return false;
+  return diff.stderr === "" ? true : null;
+}
+
+/**
+ * The first commit after `parentSha` on HEAD's ancestry whose `statusRel` holds the row `row`
+ * (its JSON): the step's own commit. When none does (a rebase rewrote `parentSha` off HEAD's
+ * history), the first commit of HEAD's history whose `statusRel` holds the row: the rebased copy
+ * of the step's commit. Null when no such commit exists.
+ */
+function rowCommit(top: string, parentSha: string, statusRel: string, row: string): string | null {
+  return (
+    firstCommitHolding(top, ["--ancestry-path", `${parentSha}..HEAD`], statusRel, row) ??
+    firstCommitHolding(top, ["HEAD"], statusRel, row)
+  );
+}
+
+/** The oldest commit `git rev-list {range} -- statusRel` lists whose `statusRel` holds `row`. */
+function firstCommitHolding(
+  top: string,
+  range: string[],
+  statusRel: string,
+  row: string,
+): string | null {
+  const commits = runGit(top, ["rev-list", "--reverse", ...range, "--", statusRel]);
+  if (!commits.ok) return null;
+  for (const c of commits.stdout.split("\n").filter(Boolean)) {
+    const blob = runGit(top, ["show", `${c}:${statusRel}`]);
+    if (!blob.ok) continue;
+    const parsed = parseStatusLines(blob.stdout, statusRel);
+    if ("line" in parsed) continue;
+    if (parsed.rows.some((r) => JSON.stringify(r) === row)) return c;
+  }
+  return null;
+}
+
+/**
+ * Whether source changed since the verification a verify or holistic pause judged, read from git
+ * and the `status.jsonl` beside `decision`; null when the pause is neither or no applicable
+ * verification commit resolves.
+ */
+export function pauseSourceChanged(decision: string, cwd: string): boolean | null {
+  if (!fs.existsSync(decision)) return null;
+  const header = decisionHeader(fs.readFileSync(decision, "utf-8"));
+  const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : null;
+  const statusFile = path.join(path.dirname(decision), "status.jsonl");
+  if (header.From === "holistic") return sourceChangedSinceVerify(statusFile, cwd, null);
+  if (header.From !== "verify" || group === null) return null;
+  return sourceChangedSinceVerify(statusFile, cwd, group);
+}
+
+/** The unticked tasks of the plan whose `**Round:**` meta names `round`: the build challenge's open tasks. */
+export function openChallengeTasks(text: string, round: number): number[] {
+  return parsePlanBlocks(text)
+    .tasks.filter((t) => {
+      if (t.done) return false;
+      const m = /\*\*Round:\*\*\s*([0-9][0-9,\s]*)/.exec(t.text);
+      return m !== null && m[1]!.split(",").some((r) => Number(r.trim()) === round);
+    })
+    .map((t) => t.task);
+}
+
+const TASK_BOX = /^(\s*)- \[([ xX])\] \*\*TASK (\d+):\*\*/;
+
+/** The `build-takeover` rows' task numbers and the `build-tests-red` entry keys of a status file. */
+function takeoverState(statusPath: string): { named: Set<number>; reds: Set<string> } {
+  const named = new Set<number>();
+  const reds = new Set<string>();
+  if (!fs.existsSync(statusPath)) return { named, reds };
+  const parsed = parseStatusLines(fs.readFileSync(statusPath, "utf-8"), statusPath);
+  if ("line" in parsed) return { named, reds };
+  for (const r of parsed.rows) {
+    if (r.type !== "step-done" || r.workflow !== "build") continue;
+    if (r.step === "build-takeover" && typeof r.task === "number") named.add(r.task);
+    if (r.step === "build-tests-red" && typeof r.group === "number" && Array.isArray(r.tests))
+      for (const t of r.tests as Array<{ task: number; test: string; testName: string }>)
+        reds.add(JSON.stringify([t.task, t.test, t.testName]));
+  }
+  return { named, reds };
+}
+
+/**
+ * All takeover groups whose tests half has not run: the plan's unticked tasks a `build-takeover`
+ * row names, in ascending group order, holding a planned test with no `build-tests-red` entry.
+ */
+export function pendingTakeoverGroups(
+  text: string,
+  statusPath: string,
+): Array<{ group: number; tasks: number[] }> {
+  const { named, reds } = takeoverState(statusPath);
+  const open = parsePlanBlocks(text).tasks.filter((t) => !t.done && named.has(t.task));
+  const out: Array<{ group: number; tasks: number[] }> = [];
+  for (const group of [...new Set(open.map((t) => t.group))].sort((a, b) => a - b)) {
+    const mine = open.filter((t) => t.group === group);
+    const unrecorded = mine.some((t) => {
+      const tf = t.testFirst;
+      return (
+        tf !== undefined &&
+        tf.malformed.length === 0 &&
+        tf.tests.some((x) => !reds.has(JSON.stringify([t.task, x.test, x.name])))
+      );
+    });
+    if (unrecorded) out.push({ group, tasks: mine.map((t) => t.task) });
+  }
+  return out;
+}
+
+/** The earliest takeover group with unrecorded red tests, else null. */
+export const pendingTakeoverGroup = (
+  text: string,
+  statusPath: string,
+): { group: number; tasks: number[] } | null => pendingTakeoverGroups(text, statusPath)[0] ?? null;
+
+/**
+ * The plan beside a run's status file: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` →
+ * `docs/plans/{YYYYMM}/{FID}-plan.md`.
+ */
+export function runPlanPath(statusFile: string): string {
+  const logs = path.dirname(statusFile);
+  return path.join(path.dirname(path.dirname(logs)), `${path.basename(logs)}-plan.md`);
+}
+
+/**
+ * The text of a run's plan: the plan beside its logs (`runPlanPath`), else `plan.md` one folder
+ * above a log folder kept outside `docs/plans`; null when neither exists.
+ */
+export function readRunPlan(statusFile: string): { file: string; text: string } | null {
+  const flat = path.join(path.dirname(path.dirname(statusFile)), "plan.md");
+  for (const file of [runPlanPath(statusFile), flat])
+    if (fs.existsSync(file)) return { file, text: fs.readFileSync(file, "utf-8") };
+  return null;
+}
+
+/** Whether any takeover task a `build-takeover` row names is still unticked. */
+export function hasOpenTakeover(text: string, statusPath: string): boolean {
+  const { named } = takeoverState(statusPath);
+  return parsePlanBlocks(text).tasks.some((t) => !t.done && named.has(t.task));
+}
+
+/** The task numbers of the items answered `Accept`, each named at the start of its title (`Task {N}`). */
+export function acceptedTaskNumbers(read: ReadText, rel: string): number[] {
+  return decisionItems(read, rel)
+    .filter((it) => it.decision !== null && /^Accept\b/.test(it.decision))
+    .map((it) => /^task\s+(\d+)\b/i.exec(it.title.trim()))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => Number(m[1]));
+}
+
+/**
+ * The first header fact that stops `--decision` from ticking, or null: `From` is `verify` or
+ * `holistic`, no `Gate: FAIL` header, and a verify file's `Group` is `group`. Headers count
+ * only in the header block, merged with the `decision-counts` row (`decisionFileHeader`).
+ */
+export function decisionProblem(
+  header: Record<string, string>,
+  group: number | undefined,
+): string | null {
+  const from = header.From;
+  if (from === undefined) return "no From header";
+  if (from !== "verify" && from !== "holistic") return `From is "${from}", not verify or holistic`;
+  if (/^FAIL\b/.test(header.Gate ?? "")) return "Gate: FAIL header: the gate is red";
+  if (from === "holistic") return null;
+  if (header.Group === undefined) return "no Group header";
+  if (group === undefined) return "missing required flag --group for a From: verify file";
+  if (header.Group !== String(group)) return `Group is "${header.Group}", not group ${group}`;
+  return null;
+}
+
+/**
+ * Ticks, once, the tasks a settled verify (its own `group`) or holistic pause accepted: each item
+ * answered `Accept` whose title starts `Task {N}` and whose task is in scope. Returns the numbers
+ * ticked, none for a pause with `Gate: FAIL`, another group or a `From` besides verify or holistic.
+ */
+export function tickDecisionTasks(
+  planFile: string,
+  read: ReadText,
+  rel: string,
+  group?: number,
+): number[] {
+  if (decisionProblem(decisionFileHeader(read, rel), group) !== null) return [];
+  const text = fs.readFileSync(planFile, "utf-8");
+  const tasks = parsePlanBlocks(text).tasks.filter((t) => group === undefined || t.group === group);
+  const accepted = acceptedTaskNumbers(read, rel);
+  const lines = text.split(/\r?\n/);
+  const ticked: number[] = [];
+  for (const n of accepted) {
+    const task = tasks.find((t) => t.task === n);
+    if (task === undefined || ticked.includes(n)) continue;
+    for (let i = task.line - 1; i < task.end; i++) {
+      const box = TASK_BOX.exec(lines[i]!);
+      if (box === null || Number(box[3]) !== n) continue;
+      if (box[2] === " ") {
+        lines[i] = lines[i]!.replace(/^(\s*)- \[ \] /, "$1- [x] ");
+        ticked.push(n);
+      }
+      break;
+    }
+  }
+  if (ticked.length > 0)
+    fs.writeFileSync(planFile, lines.join(text.includes("\r\n") ? "\r\n" : "\n"));
+  return ticked;
 }
 
 /** An OPEN Decision Pause file of the current run, as `workflows start` prints it. */
@@ -562,6 +929,69 @@ export function unwrittenPause(read: ReadText, rel: string): boolean {
 }
 
 /**
+ * Whether a verify or holistic pause's finding snapshot is replaced: a later `DONE` verification
+ * of the same group (the whole build, for a holistic pause) than the pause's creation, which is its
+ * first `decision-counts` row, else its file's last write. Status rows carry whole seconds, so the
+ * creation time is cut to whole seconds and a row of the same second counts; a pause that names its
+ * `Verify attempt` is replaced only by a higher attempt. Another group's result never replaces it.
+ */
+function supersededPause(
+  read: ReadText,
+  rel: string,
+  abs: string,
+  header: Record<string, string>,
+): boolean {
+  const from = header.From;
+  if (from !== "verify" && from !== "holistic") return false;
+  if (from === "verify" && !/^[0-9]+$/.test(header.Group ?? "")) return false;
+  const counts = decisionRows(read, rel).find((r) => r.type === "decision-counts");
+  const madeMs = counts === undefined ? fs.statSync(abs).mtimeMs : Date.parse(String(counts.at));
+  if (!Number.isFinite(madeMs)) return false;
+  const made = Math.floor(madeMs / 1000) * 1000;
+  const pausedAttempt = /^[0-9]+$/.test(header["Verify attempt"] ?? "")
+    ? Number(header["Verify attempt"])
+    : null;
+  const step = from === "verify" ? "build-plan-verify" : "build-plan-verify-holistic";
+  return statusRowsBeside(read, rel).some(
+    (r) =>
+      r.type === "step-done" &&
+      r.workflow === "build" &&
+      r.step === step &&
+      r.status === "DONE" &&
+      (from === "holistic" || String(r.group) === header.Group) &&
+      Date.parse(String(r.at)) >= made &&
+      (pausedAttempt === null || Number(r.attempt) > pausedAttempt),
+  );
+}
+
+/**
+ * The highest decision number among the run's pause files a later verification replaced
+ * (`supersededPause`), 0 when none: a new pause takes the number after it and never overwrites it.
+ */
+export function supersededDecisionNumber(
+  logDir: string,
+  tree: string,
+  workflow: string,
+  run: number,
+): number {
+  if (!fs.existsSync(logDir)) return 0;
+  const name = new RegExp(`^${workflow}-decision-${run}-([0-9]+)\\.md$`);
+  let highest = 0;
+  for (const f of fs.readdirSync(logDir)) {
+    const m = name.exec(f);
+    if (m === null) continue;
+    const rel = path.relative(tree, path.join(logDir, f));
+    const read: ReadText = (r) => {
+      const abs = path.join(tree, r);
+      return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+    };
+    if (supersededPause(read, rel, path.join(logDir, f), decisionHeader(read(rel) ?? "")))
+      highest = Math.max(highest, Number(m[1]));
+  }
+  return highest;
+}
+
+/**
  * The highest-numbered `{workflow}-decision-{run}-{N}.md` in `logDir` whose header holds
  * `Status: OPEN`, or a `DECIDED` / `ASSUMED` file that none of the run's `{workflow}-decision`
  * rows names (a pause stopped after its answers were written, before the step finished), or
@@ -596,6 +1026,7 @@ export function openDecision(
     const status = pauseStatus(read, rel);
     const unfinished = (status === "DECIDED" || status === "ASSUMED") && !finished.includes(rel);
     if ((status !== "OPEN" && !unfinished) || unwrittenPause(read, rel)) continue;
+    if (workflow === "build" && supersededPause(read, rel, path.join(logDir, f), header)) continue;
     const counted = decisionRows(read, rel).some((r) => r.type === "decision-counts");
     const questions = pauseProblem(read, rel) === null ? items.length : 0;
     const num = (key: string) => {

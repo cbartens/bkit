@@ -19,9 +19,13 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { runCommand } from "../../commands/lib";
+import { COMMANDS } from "../../commands/registry";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 
@@ -708,20 +712,46 @@ describe("question option format: the debug questions in the shared shape", () =
   const step2 = () => section(workflow("bkit-debug"), /Step 2 — Worktree Setup/);
   const branchQuestion = () => bulletFrom(step1(), /Q1 — Branch/, 0) || step1();
 
-  it("bkit-debug: the loop question gives each option its effect and the recommendation a reason", () => {
-    const step = loop();
-    expect(step).toMatch(/B\) Try again — \S/);
-    expect(step).toMatch(/Recommended: A\) Stop — \S/);
+  /** The `show` lines `decisions counts --loop=` prints for a soak loop with the given attempt. */
+  const loopShow = async (attempt: number) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-loop-q-"));
+    try {
+      fs.writeFileSync(path.join(dir, "status.jsonl"), "");
+      const out: string[] = [];
+      const code = await runCommand(
+        [
+          "decisions",
+          "counts",
+          "--loop=soak",
+          `--file=${path.join(dir, "status.jsonl")}`,
+          `--attempt=${attempt}`,
+          "--max=2",
+          "--json",
+        ],
+        COMMANDS,
+        { classicVerbs: new Set(), cwd: dir, io: { stdout: (t) => out.push(t), stderr: () => {} } },
+      );
+      expect(code).toBe(0);
+      return (JSON.parse(out.join("")) as { show: string[] }).show.join("\n");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("bkit-debug: the loop question gives each option its effect and the recommendation a reason", async () => {
+    expect(loop()).toMatch(/`LOOP_SHOW` word for word/);
+    const shown = await loopShow(3);
+    expect(shown).toMatch(/A\) Stop — \S/);
+    expect(shown).toMatch(/B\) Try again — \S/);
+    expect(shown).toMatch(/Recommended: A\) Stop — \S/);
+    expect(shown).toContain("Default if unanswered:");
   });
 
-  it("bkit-debug: the loop question's recommendation reason matches its trigger", () => {
-    const step = loop();
-    expect(step).toMatch(
-      /`LOOP_LIMIT` = true[\s\S]{0,300}?Recommended: A\) Stop — the attempts set aside for this are used up/,
-    );
-    expect(step).toContain(
-      "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
-    );
+  it("bkit-debug: the loop question's recommendation reason matches its trigger", async () => {
+    const limit = await loopShow(3);
+    expect(limit).toContain("Recommended: A) Stop — the attempts set aside for this are used up");
+    const stuck = await loopShow(1);
+    expect(stuck).toContain("**Q1 — Soak:** The fix attempts are used up.");
   });
 
   it("bkit-debug: the branch check asks a formatted question", () => {

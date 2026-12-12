@@ -408,6 +408,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
       PAUSE_POINT: "build.challenge",
       LOOP_POINT: "fix",
       LOOP_ARTIFACT: `${LOG_REL}/debug-loop-1.md`,
+      LOOP_TREND: "progress is stuck: the same two tests keep failing",
       LOOP_TREND_LINE: "progress is stuck: the same two tests keep failing",
       PUBLISH: "false",
       BRANCH: `feat/${WF_FID}`,
@@ -497,9 +498,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
     runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" decisions record --file='));
     startRun("build");
     write(`${LOG_REL}/build-decision-1-1.md`, DECISION_MD);
-    runLine(
-      `"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md --source-changed=false`,
-    );
+    runLine(`"{BKIT}" decisions counts --decision=${LOG_REL}/build-decision-1-1.md`);
     runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=headless'));
   }
 

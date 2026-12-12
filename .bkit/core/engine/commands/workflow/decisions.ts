@@ -32,6 +32,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  activeDoneSteps,
   appendLine,
   appendLocked,
   parseStatusLines,
@@ -40,10 +41,10 @@ import {
   type DecisionCountsRow,
 } from "../../ledgers/status.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
-import { CommandError, EXIT, git, type CommandSpec } from "../lib.js";
-import { askPoint, loopProgress } from "./counters.js";
+import { CommandError, EXIT, git, type CommandSpec, type RunContext } from "../lib.js";
+import { askPoint, grantLoopAllowance, loopProgress } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
-import { LOOPS, loopGateStep } from "./loops.js";
+import { type FixLoop, LOOPS, loopGateStep } from "./loops.js";
 import {
   checkProblem,
   decisionFileHeader,
@@ -51,17 +52,34 @@ import {
   decisionRows,
   EXIT_NO_STATUS,
   gateRerun,
+  gateRerunAtCounts,
+  hasOpenTakeover,
   letterAt,
   loopItemOf,
+  openChallengeTasks,
   pauseProblem,
+  pauseSourceChanged,
   pauseStatus,
   parseDecisionItems,
+  pendingTakeoverGroup,
+  readRunPlan,
+  routeProblem,
+  runPlanPath,
   skipProblem,
+  tickDecisionTasks,
   undecidedBesidesLoop,
   type DecisionItem,
 } from "./open-decision.js";
 import { classifyAt } from "./runtime.js";
-import { positiveInt, str } from "./status.js";
+import { positiveInt, readRuns, str } from "./status.js";
+import {
+  nextChallengeState,
+  resolveDecisionTarget,
+  resumePoint,
+  WORKFLOW_STEPS,
+  recoveryTarget,
+} from "./step-table.js";
+import { readBkitConfig } from "../../shared/settings.js";
 
 /** Exit code: `apply --by=headless` left hard blockers (no recommendation) for the owner. */
 export const EXIT_HARD_BLOCKERS = 4;
@@ -152,6 +170,9 @@ function readBaseCheck(file: string): BaseCheck {
 /** Exit code: `check` refused the orchestrator's decision file. */
 export const EXIT_BAD_DECISION = 6;
 
+/** The `From` headers `decisions route` routes; any other exits 2. */
+const ROUTE_FROMS = ["verify", "holistic", "challenge", "tests", "summary"] as const;
+
 /** A decision file's text, or null when the path is missing. */
 const readIf = (file: string): string | null =>
   fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
@@ -185,6 +206,59 @@ function loopQuestionLines(o: {
 }
 
 /** The recorded counts and loop question, with the option effect the current pause qualifies for. */
+/**
+ * The debug loop question (`--loop=fix|soak`): the attempt line, the progress counts and Q1, composed
+ * from the status rows. Nothing is written; `askNow` is false while the attempts are within the limit
+ * and the failures are not stuck or worse.
+ */
+function debugLoopQuestion(ctx: RunContext, loop: FixLoop): number {
+  if (ctx.flags.file === undefined) throw new CommandError(EXIT.USAGE, "--loop needs --file");
+  const attempt = positiveInt(ctx.flags.attempt, "attempt");
+  const max = positiveInt(ctx.flags.max, "max");
+  if (attempt === undefined || max === undefined)
+    throw new CommandError(EXIT.USAGE, "--loop=fix|soak needs --attempt and --max");
+  const p = loopProgress(
+    path.resolve(ctx.cwd, String(ctx.flags.file)),
+    ctx.cwd,
+    "debug",
+    loop.check,
+    loop.fix,
+    undefined,
+  );
+  const limit = attempt > max;
+  const askNow = limit || p.trend === "stuck" || p.trend === "worse";
+  const name = loop.title;
+  const question = limit
+    ? `**Q1 — Soak:** The soak attempts are used up. ${p.trendLine} Stop here instead of trying one more set of attempts?`
+    : loop.point === "fix"
+      ? `**Q1 — Fix:** ${p.trendLine} Stop here instead of trying again?`
+      : attempt === 1
+        ? `**Q1 — Soak:** The fix attempts are used up. ${p.trendLine} Stop here instead of starting soak (a slower, step-by-step investigation)?`
+        : `**Q1 — Soak:** ${p.trendLine} Stop here instead of trying again?`;
+  const show = [
+    `debug ${loop.point}: attempt ${attempt} of ${max}`,
+    "",
+    `Failures per test round: ${p.counts}`,
+    "",
+    question,
+    "A) Stop — the run ends here with a handover; the next run resumes here",
+    "B) Try again — one more attempt runs",
+    limit
+      ? "Recommended: A) Stop — the attempts set aside for this are used up"
+      : "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
+    "Default if unanswered: the run waits for you",
+  ];
+  ctx.emit({
+    loop: name,
+    askNow,
+    options: ["Stop", "Try again"],
+    trend: p.trend,
+    trendLine: p.trendLine,
+    show,
+  });
+  return EXIT.OK;
+}
+
 function pauseDisplay(file: string) {
   const counts = decisionRows(readIf, file)
     .filter((r): r is DecisionCountsRow => r.type === "decision-counts")
@@ -198,7 +272,7 @@ function pauseDisplay(file: string) {
   const show: string[] = [];
   const loop = counts?.loop;
   if (loop === undefined) return { ...rerun, show };
-  const config = Object.values(LOOPS).find((l) => l.title === loop.title);
+  const config = Object.values(LOOPS).find((l) => l.workflow === "build" && l.title === loop.title);
   if (config !== undefined && loop.attempt !== undefined && loop.max !== undefined)
     show.push(`build ${config.point}: attempt ${loop.attempt} of ${loop.max}`, "");
   const p = loop.progress;
@@ -281,6 +355,35 @@ const answerRow = (
   by: string,
   extra: Record<string, unknown> = {},
 ) => appendRow(file, cwd, { type: "decision-answer", q, answer, by, ...extra });
+
+/** `--by=rerun`: answers the loop question `Try again` of an open red-gate pause; a usage error when the pause does not qualify. */
+function answerRerun(file: string, cwd: string): void {
+  const name = path.basename(file);
+  const header = decisionFileHeader(readIf, file);
+  if (!/^FAIL\b/.test(header.Gate ?? ""))
+    throw new CommandError(EXIT.USAGE, `${name} has no Gate: FAIL header`);
+  const status = pauseStatus(readIf, file);
+  if (status !== "OPEN")
+    throw new CommandError(EXIT.USAGE, `${name} is Status: ${status}, not OPEN`);
+  const { hasLoop, undecided } = undecidedBesidesLoop(readIf, file);
+  if (!hasLoop)
+    throw new CommandError(
+      EXIT.USAGE,
+      `${name}: Q1 is not the loop question (no decision-counts loop), so a re-run cannot answer it; undecided: ${undecided.join(", ") || "none"}`,
+    );
+  if (undecided.length > 0)
+    throw new CommandError(
+      EXIT.USAGE,
+      `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`,
+    );
+  answerRow(
+    file,
+    cwd,
+    1,
+    `Try again — the owner resumed the run, so the gate runs again first (${today()})`,
+    "rerun",
+  );
+}
 
 /** A headless `decision-answer` row before `appendRow` adds its workflow, time and file. */
 export type HeadlessAnswer = Pick<
@@ -468,24 +571,18 @@ export const decisionsCommand: CommandSpec = {
     },
     counts: {
       summary:
-        "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed, Gate, with --loop the loop question Q1; with no count flag a bare row). Print the owner's display lines and gateRerun / rerunFrom from the resume rule.",
+        "Append the engine's pause counts as a decision-counts row to the status.jsonl beside the decision file (Source changed from git, Gate, with --loop the loop question Q1; with no count flag a bare row). Print the owner's display lines and gateRerun / rerunFrom from the resume rule.",
       use: "workflow",
       flags: [
         {
           name: "decision",
           type: "string",
-          required: true,
-          help: "the orchestrator's decision file",
-        },
-        {
-          name: "source-changed",
-          type: "string",
-          help: "true | false: whether the last fix round changed source",
+          help: "the orchestrator's decision file; not used with --loop=fix|soak",
         },
         {
           name: "loop",
           type: "string",
-          help: "verify | holistic | tests: add the progress block and the loop question as Q1",
+          help: "verify | holistic | tests: add the progress block and the loop question as Q1; fix | soak (debug): print the loop question, writing nothing",
         },
         { name: "file", type: "string", help: "status.jsonl, with --loop" },
         { name: "group", type: "string", help: "with --loop=verify: the task group" },
@@ -514,11 +611,13 @@ export const decisionsCommand: CommandSpec = {
           "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
       },
       run: (ctx) => {
+        const debugLoop = LOOPS[str(ctx.flags.loop) ?? ""];
+        if (debugLoop?.workflow === "debug") return debugLoopQuestion(ctx, debugLoop);
+        if (ctx.flags.decision === undefined)
+          throw new CommandError(EXIT.USAGE, "--decision is required");
         const decision = path.resolve(ctx.cwd, String(ctx.flags.decision));
         const own = parseDecisionItems(readText(decision)).length;
-        const sourceChanged = str(ctx.flags.sourceChanged);
-        if (sourceChanged !== undefined && sourceChanged !== "true" && sourceChanged !== "false")
-          throw new CommandError(EXIT.USAGE, "--source-changed must be true or false");
+        const sourceChanged = pauseSourceChanged(decision, ctx.cwd);
         const baseFlag = str(ctx.flags.baseCheck);
         const baseCheck =
           baseFlag === undefined ? undefined : readBaseCheck(path.resolve(ctx.cwd, baseFlag));
@@ -611,7 +710,7 @@ export const decisionsCommand: CommandSpec = {
         }
         appendRow(decision, ctx.cwd, {
           type: "decision-counts",
-          ...(sourceChanged === undefined ? {} : { sourceChanged: sourceChanged === "true" }),
+          ...(sourceChanged === null ? {} : { sourceChanged }),
           ...(baseCheck === undefined ? {} : { gate: "FAIL", baseCheck }),
           ...(loopRow === undefined ? {} : { loop: loopRow }),
         });
@@ -855,31 +954,7 @@ export const decisionsCommand: CommandSpec = {
           return EXIT_BAD_DECISION;
         }
         if (by === "rerun") {
-          const name = path.basename(file);
-          const header = decisionFileHeader(readIf, file);
-          if (!/^FAIL\b/.test(header.Gate ?? ""))
-            throw new CommandError(EXIT.USAGE, `${name} has no Gate: FAIL header`);
-          const status = statusNow();
-          if (status !== "OPEN")
-            throw new CommandError(EXIT.USAGE, `${name} is Status: ${status}, not OPEN`);
-          const { hasLoop, undecided } = undecidedBesidesLoop(readIf, file);
-          if (!hasLoop)
-            throw new CommandError(
-              EXIT.USAGE,
-              `${name}: Q1 is not the loop question (no decision-counts loop), so a re-run cannot answer it; undecided: ${undecided.join(", ") || "none"}`,
-            );
-          if (undecided.length > 0)
-            throw new CommandError(
-              EXIT.USAGE,
-              `${name} has undecided questions besides the loop question: ${undecided.join(", ")}`,
-            );
-          answerRow(
-            file,
-            ctx.cwd,
-            1,
-            `Try again — the owner resumed the run, so the gate runs again first (${today()})`,
-            "rerun",
-          );
+          answerRerun(file, ctx.cwd);
           ctx.emit({ status: statusNow() });
           return EXIT.OK;
         }
@@ -1071,10 +1146,266 @@ export const decisionsCommand: CommandSpec = {
         const file = path.resolve(ctx.cwd, String(ctx.flags.file));
         const read = readTextFile(file);
         if (!read.ok) throw new CommandError(EXIT.USAGE, `${file} is missing or unreadable`);
-        const problem = skipProblem(readIf, file);
+        const problem = skipProblem(readIf, file, {
+          sourceChanged: pauseSourceChanged(file, ctx.cwd),
+        });
         if (problem !== null) ctx.log(`${path.basename(file)}: ${problem}`);
         ctx.emit({ route: problem === null ? "continue" : null, problem });
         return problem === null ? EXIT.OK : EXIT.NO;
+      },
+    },
+    route: {
+      summary:
+        "Settle an answered pause for /bkit-build: the route it takes, the step and sub-step it goes to, the loop allowance it grants and the accepted tasks it ticks, once. With --rerun, an open gate-only red pause is answered Try again first. Exit 6 for an open or invalid pause, and exit 2 for a missing or unknown From or a From: verify pause without a numeric Group, with nothing written.",
+      use: "workflow",
+      flags: [
+        { name: "file", type: "string", required: true, help: "the decision file" },
+        {
+          name: "rerun",
+          type: "boolean",
+          help: "answer the loop question of an open gate-only red pause Try again (the gate runs again), then route it",
+        },
+        {
+          name: "root",
+          type: "string",
+          help: "the checkout the config lives in (default: the repo top)",
+        },
+      ],
+      output: {
+        route:
+          "fix | verify | holistic | tests | summary | retry | continue; with --rerun, the check whose gate runs again; null when refused",
+        record:
+          "the route to record on the build-decision row: the re-run check for a gate re-run, else route",
+        step: "the step row name the route leads to",
+        number: "that step's number",
+        subStep: "the sub-step to start at (1 unless a gate re-run or a holistic fix round)",
+        ticked: "[task numbers] ticked by this call; none on a repeat",
+        granted: "true when this call gave the used-up loop one more allowance",
+        gateRerun: "whether the pause only asked to retry a red gate, read before it was answered",
+        rerunFrom: "verify | holistic | tests when gateRerun is true, else null",
+        pendingTakeovers: "true while a takeover group's tests are not recorded red",
+        challengeRound: "the round Step 11's challenge runs as after this route",
+        challengeDone: "true once the last allowed challenge round has merged",
+        recovery:
+          "true when no applicable verification commit resolves: the full group or whole-build verification runs again, with nothing granted or ticked",
+        problem: "with exit 6: the first fact that refuses the pause",
+      },
+      exitCodes: {
+        [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or malformed",
+        [EXIT_BAD_DECISION]:
+          "the pause is open or breaks an item rule: answer or fix it as `problem` says; nothing written",
+      },
+      run: (ctx) => {
+        const file = path.resolve(ctx.cwd, String(ctx.flags.file));
+        const top = root(ctx.cwd, ctx.flags.root);
+        const statusFile = path.join(path.dirname(file), "status.jsonl");
+        if (!fs.existsSync(statusFile))
+          throw new CommandError(EXIT_NO_STATUS, `${statusFile} does not exist`);
+        readText(file);
+        const refuse = (problem: string) => {
+          ctx.emit({ route: null, problem });
+          ctx.log(`${path.basename(file)}: ${problem}`);
+          return EXIT_BAD_DECISION;
+        };
+        const header = decisionFileHeader(readIf, file);
+        const from = header.From ?? "";
+        const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : undefined;
+        if (!(ROUTE_FROMS as readonly string[]).includes(from))
+          throw new CommandError(
+            EXIT.USAGE,
+            `${path.basename(file)}: From must be one of ${ROUTE_FROMS.join(", ")}, not "${header.From ?? ""}"`,
+          );
+        if (from === "verify" && group === undefined)
+          throw new CommandError(
+            EXIT.USAGE,
+            `${path.basename(file)}: a From: verify pause needs a numeric Group`,
+          );
+        const plan = readRunPlan(statusFile);
+        const planFile = plan?.file ?? runPlanPath(statusFile);
+        const planText = plan?.text ?? null;
+        const openTakeover = planText !== null && hasOpenTakeover(planText, statusFile);
+        const pendingTakeovers =
+          planText !== null && pendingTakeoverGroup(planText, statusFile) !== null;
+        const challengeMax = readBkitConfig(top).asks["build.challenge"].max;
+        const runs = readRuns(statusFile);
+        const rows = resumePoint(runs, "build", challengeMax);
+        let state = { round: rows.challengeRound ?? 1, done: rows.challengeDone ?? false };
+        const stepAt = (step: string) => WORKFLOW_STEPS.build.find((x) => x.step === step)!;
+        const live = pauseSourceChanged(file, ctx.cwd);
+        const onVerifyOrHolistic = from === "verify" || from === "holistic";
+        const base = {
+          ticked: [] as number[],
+          granted: false,
+          pendingTakeovers,
+          challengeRound: state.round,
+          challengeDone: state.done,
+        };
+        const recover = () => {
+          const target = recoveryTarget(from === "holistic" ? "build" : "group", openTakeover);
+          ctx.emit({
+            ...base,
+            route: from,
+            record: from,
+            step: target,
+            number: stepAt(target).number,
+            subStep: 1,
+            gateRerun: false,
+            rerunFrom: null,
+            recovery: true,
+          });
+          return EXIT.OK;
+        };
+
+        if (ctx.flags.rerun === true) {
+          const refused = pauseProblem(readIf, file);
+          if (refused !== null) return refuse(refused);
+          const g = gateRerun(
+            { gate: header.Gate ?? null, status: pauseStatus(readIf, file), from },
+            readIf,
+            file,
+          );
+          if (!g.gateRerun || g.rerunFrom === null)
+            throw new CommandError(
+              EXIT.USAGE,
+              `${path.basename(file)} is not an open pause that only asks to retry a red gate`,
+            );
+          if (onVerifyOrHolistic && live === null) return recover();
+          answerRerun(file, ctx.cwd);
+          const target = resolveDecisionTarget("build", g.rerunFrom, undefined, { openTakeover })!;
+          ctx.emit({
+            ...base,
+            route: g.rerunFrom,
+            record: g.rerunFrom,
+            step: target,
+            number: stepAt(target).number,
+            subStep:
+              target === "build-plan-tasks"
+                ? 1
+                : g.rerunFrom === "verify"
+                  ? 8
+                  : g.rerunFrom === "holistic"
+                    ? 5
+                    : 1,
+            gateRerun: true,
+            rerunFrom: g.rerunFrom,
+            recovery: false,
+          });
+          return EXIT.OK;
+        }
+
+        const problem = routeProblem(readIf, file);
+        if (problem !== null) return refuse(problem);
+        const items = decisionItems(readIf, file);
+        const loop = loopItemOf(items, undecidedBesidesLoop(readIf, file).hasLoop);
+        const gaps = items.filter((i) => i !== loop);
+        const named = new Set(
+          items
+            .map((i) => /^task\s+(\d+)\b/i.exec(i.title.trim())?.[1])
+            .filter((n): n is string => n !== undefined)
+            .map(Number),
+        );
+        const unnamedChallenge =
+          from === "challenge" &&
+          planText !== null &&
+          openChallengeTasks(planText, state.round).some((n) => !named.has(n));
+        const fixNow = gaps.some((i) => /^Fix now\b/.test(i.decision ?? ""));
+        const skipOk =
+          onVerifyOrHolistic && skipProblem(readIf, file, { sourceChanged: false }) === null;
+        let route: string;
+        if (from === "challenge" && (fixNow || unnamedChallenge)) {
+          route = "fix";
+          state = nextChallengeState(state, challengeMax, from, route);
+        } else if (fixNow) route = "fix";
+        else if (/^Try again\b/.test(loop?.decision ?? "")) route = "retry";
+        else if (skipOk && live === false) route = "continue";
+        else if (from === "holistic" || from === "verify" || from === "summary") route = from;
+        else route = "tests";
+
+        const rerun =
+          route === "retry"
+            ? gateRerunAtCounts(readIf, file)
+            : { gateRerun: false, rerunFrom: null };
+        if (
+          onVerifyOrHolistic &&
+          live === null &&
+          ((route !== "fix" && route !== "retry") || (route === "retry" && rerun.gateRerun))
+        )
+          return recover();
+
+        const prior =
+          from === "verify"
+            ? "build-plan-verify"
+            : from === "holistic"
+              ? "build-plan-verify-holistic"
+              : from === "tests"
+                ? "build-run-tests"
+                : undefined;
+        let target = resolveDecisionTarget("build", route, prior, {
+          openTakeover,
+          pendingTakeover: pendingTakeovers,
+        });
+        let subStep = 1;
+        if (route === "retry" && rerun.gateRerun && rerun.rerunFrom !== null) {
+          target = resolveDecisionTarget("build", rerun.rerunFrom, undefined, { openTakeover });
+          if (target !== "build-plan-tasks")
+            subStep = rerun.rerunFrom === "verify" ? 8 : rerun.rerunFrom === "holistic" ? 5 : 1;
+        } else if (target === "build-plan-gaps-remediate-holistic") subStep = 9;
+        if (target === undefined)
+          return refuse(`no step follows route ${route} from a ${from || "headerless"} pause`);
+
+        let granted = false;
+        const loops: Record<
+          string,
+          { point: "build.verify" | "build.holistic" | "build.tests"; value?: number }
+        > = {
+          verify: {
+            point: "build.verify",
+            value:
+              group === undefined
+                ? undefined
+                : activeDoneSteps(runs, "build", { step: "build-plan-verify", group }).length,
+          },
+          holistic: {
+            point: "build.holistic",
+            value:
+              activeDoneSteps(runs, "build", { step: "build-plan-gaps-remediate-holistic" })
+                .length + 1,
+          },
+          tests: {
+            point: "build.tests",
+            value: activeDoneSteps(runs, "build", { step: "build-run-tests" }).length,
+          },
+        };
+        const owed = loops[from];
+        if (owed?.value !== undefined)
+          granted = grantLoopAllowance({
+            cwd: top,
+            file: statusFile,
+            workflow: "build",
+            point: owed.point,
+            value: owed.value,
+            group: from === "verify" ? group : undefined,
+          }).granted;
+        const ticked =
+          route === "continue" && planText !== null
+            ? tickDecisionTasks(planFile, readIf, file, from === "verify" ? group : undefined)
+            : [];
+        ctx.emit({
+          ...base,
+          ticked,
+          granted,
+          challengeRound: state.round,
+          challengeDone: state.done,
+          route,
+          record: route === "retry" && rerun.gateRerun ? rerun.rerunFrom : route,
+          step: target,
+          number: stepAt(target).number,
+          subStep,
+          gateRerun: rerun.gateRerun,
+          rerunFrom: rerun.rerunFrom,
+          recovery: false,
+        });
+        return EXIT.OK;
       },
     },
     pending: {

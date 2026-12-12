@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,11 +9,14 @@ import {
   decisionHeader,
   decisionItems,
   gateRerun,
+  isPauseSettled,
   openDecision,
   optionAnswer,
   parseDecisionItems,
   pauseStatus,
+  settledPause,
   skipProblem,
+  sourceChangedSinceVerify,
   statusOf,
   undecidedBesidesLoop,
 } from "./open-decision.js";
@@ -682,5 +686,279 @@ describe("decision rows", () => {
       status: "OPEN",
       questions: 0,
     });
+  });
+});
+
+describe("pause settlement and live source change", () => {
+  /** A pause whose rows are `rows`; Q1 is the loop question and Q2 the one gap item. */
+  const settleRows = (rows: object[], o: { from?: string } = {}) =>
+    rowDir(orchestratorFile({ from: o.from }), [startRow(true), ...rows]);
+  const CLEAN = () => countsRow({ gate: undefined });
+
+  it("settledPause and isPauseSettled enforce one shared rule across missing Source changed, Gate FAIL, rejected items, 0-gap pauses, Q1 Decide, and verify Fix now tasks", () => {
+    const accepted = [answerRow(1, "Decide"), answerRow(2, "Accept — the caller caps it")];
+    const cases: Array<[string, { read: (r: string) => string | null; rel: string }, boolean]> = [
+      ["all Accept, Source changed false, Q1 Decide", settleRows([CLEAN(), ...accepted]), true],
+      [
+        "Source changed header missing",
+        settleRows([countsRow({ gate: undefined, sourceChanged: undefined }), ...accepted]),
+        false,
+      ],
+      ["Gate: FAIL header", settleRows([countsRow(), ...accepted]), false],
+      [
+        "a rejected item on a ship row",
+        settleRows([
+          CLEAN(),
+          answerRow(1, "Decide"),
+          answerRow(2, "Accept — the owner confirmed it", { workflow: "ship", rejected: true }),
+        ]),
+        false,
+      ],
+      [
+        "Q1 answered Try again",
+        settleRows([CLEAN(), answerRow(1, "Try again"), answerRow(2, "Accept — fine")]),
+        false,
+      ],
+      ["Q2 undecided", settleRows([CLEAN(), answerRow(1, "Decide")]), false],
+      [
+        "verify pause with Fix now",
+        settleRows([CLEAN(), answerRow(1, "Decide"), answerRow(2, "Fix now — add the cap")]),
+        true,
+      ],
+      [
+        "holistic pause with Fix now",
+        settleRows([CLEAN(), answerRow(1, "Decide"), answerRow(2, "Fix now — add the cap")], {
+          from: "holistic",
+        }),
+        false,
+      ],
+    ];
+    for (const [name, { read, rel }, expected] of cases) {
+      expect(settledPause(read, rel), name).toBe(expected);
+      expect(isPauseSettled(read, rel), name).toBe(expected);
+    }
+    // A pause holding no gap item at all settles nothing: there is nothing to have answered.
+    const bare = [
+      "Question: CHALLENGE",
+      "From: verify",
+      "Group: 1",
+      "",
+      'Reply with a letter per question, or "yes" to take every recommendation.',
+      "",
+    ].join("\n");
+    const zero = rowDir(bare, [startRow(true), CLEAN()]);
+    expect(settledPause(zero.read, zero.rel)).toBe(false);
+    expect(isPauseSettled(zero.read, zero.rel)).toBe(false);
+  });
+
+  /** A git checkout with `src/a.ts` committed and a plan log folder; returns helpers. */
+  function repo() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-source-changed-"));
+    tmpDirs.push(root);
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+        cwd: root,
+        encoding: "utf-8",
+      }).stdout.trim();
+    git("init", "-q", "-b", "dev");
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(root, ".gitignore"), "ignored.log\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    const sha = git("rev-parse", "HEAD");
+    const logs = path.join(root, "docs/plans/202610/logs/7-x");
+    fs.mkdirSync(logs, { recursive: true });
+    const status = path.join(logs, "status.jsonl");
+    const write = (rows: object[]) =>
+      fs.writeFileSync(status, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const verify = (o: Record<string, unknown>) => ({
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      status: "DONE",
+      at: "2026-10-01T00:10:00Z",
+      artifacts: [],
+      parentSha: sha,
+      group: 1,
+      ...o,
+    });
+    /** Commit the tree the way the verify step's `steps finish` does: the row lands in a commit after `parentSha`. */
+    const commitStep = () => {
+      git("add", "-A");
+      git("commit", "-q", "-m", "chore(7-x): plan-verify attempt 1");
+    };
+    return { root, git, sha, logs, status, write, verify, commitStep };
+  }
+
+  it("sourceChangedSinceVerify and skipProblem refuse continue when the decision header says Source changed false while git diff shows modified or untracked source", () => {
+    const r = repo();
+    r.write([startRow(true), r.verify({})]);
+    r.commitStep();
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(false);
+    // Plan logs and ignored files are never source.
+    fs.writeFileSync(path.join(r.root, "ignored.log"), "noise\n");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(false);
+
+    const settled = rowDir(orchestratorFile(), [
+      startRow(true),
+      countsRow({ gate: undefined, sourceChanged: false }),
+      answerRow(1, "Decide"),
+      answerRow(2, "Accept — the caller caps it"),
+    ]);
+    expect(skipProblem(settled.read, settled.rel)).toBeNull();
+    expect(skipProblem(settled.read, settled.rel, { sourceChanged: false })).toBeNull();
+
+    // An uncommitted edit and an untracked file are not source changes since the step's commit.
+    fs.writeFileSync(path.join(r.root, "src/a.ts"), "export const a = 2;\n");
+    fs.writeFileSync(path.join(r.root, "src/new.ts"), "export const n = 1;\n");
+    const uncommitted = sourceChangedSinceVerify(r.status, r.root, 1);
+    expect(uncommitted).toBe(false);
+    expect(skipProblem(settled.read, settled.rel, { sourceChanged: uncommitted })).toBeNull();
+
+    // The same changes, committed after the verify step's commit, count.
+    r.git("add", "src/a.ts", "src/new.ts");
+    r.git("commit", "-q", "-m", "fix: change source");
+    const committed = sourceChangedSinceVerify(r.status, r.root, 1);
+    expect(committed).toBe(true);
+    expect(skipProblem(settled.read, settled.rel, { sourceChanged: committed })).toMatch(/source/i);
+    // Unknown evidence refuses too, whatever the header says.
+    expect(skipProblem(settled.read, settled.rel, { sourceChanged: null })).not.toBeNull();
+  });
+
+  it("sourceChangedSinceVerify keeps missing applicable verification rows and unresolved commits unknown despite saved false headers", () => {
+    const r = repo();
+    r.write([startRow(true)]);
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
+    expect(sourceChangedSinceVerify(r.status, r.root, null)).toBeNull();
+
+    r.write([startRow(true), r.verify({ parentSha: "0".repeat(40) })]);
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
+
+    // Another group's verification commit is no evidence for group 1.
+    r.write([startRow(true), r.verify({ group: 2 })]);
+    r.commitStep();
+    expect(sourceChangedSinceVerify(r.status, r.root, 2)).toBe(false);
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
+
+    // A group verification is no evidence for the whole build.
+    expect(sourceChangedSinceVerify(r.status, r.root, null)).toBeNull();
+    r.write([startRow(true), r.verify({ step: "build-plan-verify-holistic", group: undefined })]);
+    r.commitStep();
+    expect(sourceChangedSinceVerify(r.status, r.root, null)).toBe(false);
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
+
+    // A saved header that says false never turns unknown into verified.
+    const saved = rowDir(orchestratorFile(), [startRow(true), countsRow({ gate: undefined })]);
+    expect(skipProblem(saved.read, saved.rel, { sourceChanged: null })).not.toBeNull();
+  });
+
+  /**
+   * `repo()` after a verify step: commit A (the row's `parentSha`) is the base commit, and the
+   * step's own whole-tree commit B carries the verify row plus a gate report the verification wrote.
+   */
+  function verifiedRepo() {
+    const r = repo();
+    r.write([startRow(true), r.verify({})]);
+    fs.mkdirSync(path.join(r.root, "reports"), { recursive: true });
+    fs.writeFileSync(path.join(r.root, "reports/junit.xml"), "<testsuites/>\n");
+    r.git("add", "-A");
+    r.git("commit", "-q", "-m", "chore(7-x): plan-verify attempt 1");
+    expect(r.git("status", "--porcelain")).toBe("");
+    return r;
+  }
+
+  it("sourceChangedSinceVerify reads false for a non-ignored file the verify step's own commit added after its parentSha", () => {
+    const r = verifiedRepo();
+    expect(r.git("rev-parse", "HEAD^")).toBe(r.sha);
+    expect(r.git("show", "--name-only", "--format=", "HEAD")).toContain("reports/junit.xml");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(false);
+  });
+
+  it("sourceChangedSinceVerify ignores untracked and uncommitted files and reads true for a code file committed after the verify step's commit", () => {
+    const r = verifiedRepo();
+    // Working-tree noise never counts: an untracked code file and an uncommitted edit.
+    fs.writeFileSync(path.join(r.root, "src/new.ts"), "export const n = 1;\n");
+    fs.writeFileSync(path.join(r.root, "src/a.ts"), "export const a = 2;\n");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(false);
+
+    // A committed code change after the verify step's commit does count.
+    r.git("add", "src/a.ts");
+    r.git("commit", "-q", "-m", "fix: change a");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(true);
+  });
+
+  it("sourceChangedSinceVerify measures from the commit holding the same verification's gate row, so gate output is no source change", () => {
+    const gate = (step: string, o: Record<string, unknown>) => ({
+      type: "step-done",
+      workflow: "build",
+      step,
+      status: "DONE",
+      at: "2026-10-01T00:15:00Z",
+      artifacts: [],
+      ...o,
+    });
+    const cases: [number | null, Record<string, unknown>, Record<string, unknown>][] = [
+      [
+        null,
+        { step: "build-plan-verify-holistic", group: undefined, attempt: 1 },
+        gate("build-holistic-gate", { attempt: 1 }),
+      ],
+      [1, { attempt: 2 }, gate("build-group-gate", { group: 1, attempt: 2 })],
+    ];
+    for (const [group, verifyFields, gateRow] of cases) {
+      const r = repo();
+      const verifyRow = r.verify(verifyFields);
+      r.write([startRow(true), verifyRow]);
+      r.commitStep();
+      // The gate runs after the verify step's commit and its own commit adds the report it wrote.
+      r.write([startRow(true), verifyRow, gateRow]);
+      fs.mkdirSync(path.join(r.root, "reports"), { recursive: true });
+      fs.writeFileSync(path.join(r.root, "reports/junit.xml"), "<testsuites/>\n");
+      r.git("add", "-A");
+      r.git("commit", "-q", "-m", "chore(7-x): gate attempt");
+      expect(sourceChangedSinceVerify(r.status, r.root, group)).toBe(false);
+
+      // A code file committed after the gate's commit counts.
+      fs.writeFileSync(path.join(r.root, "src/a.ts"), "export const a = 2;\n");
+      r.git("add", "src/a.ts");
+      r.git("commit", "-q", "-m", "fix: change a");
+      expect(sourceChangedSinceVerify(r.status, r.root, group)).toBe(true);
+    }
+  });
+
+  it("sourceChangedSinceVerify finds the rebased copy of the verify step's commit when the row's parentSha left HEAD's history", () => {
+    const r = repo();
+    // A side branch from the base commit, which the feature is rebased onto later.
+    r.git("checkout", "-q", "-b", "side");
+    fs.writeFileSync(path.join(r.root, "README.md"), "side\n");
+    r.git("add", "README.md");
+    r.git("commit", "-q", "-m", "side");
+    r.git("checkout", "-q", "dev");
+    fs.writeFileSync(path.join(r.root, "src/b.ts"), "export const b = 1;\n");
+    r.git("add", "src/b.ts");
+    r.git("commit", "-q", "-m", "feat: b");
+    const parent = r.git("rev-parse", "HEAD");
+    r.write([startRow(true), r.verify({ parentSha: parent })]);
+    r.commitStep();
+    r.git("rebase", "-q", "side");
+    // The recorded parentSha is no longer on HEAD's history.
+    expect(r.git("rev-list", "--ancestry-path", `${parent}..HEAD`)).toBe("");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(false);
+
+    fs.writeFileSync(path.join(r.root, "src/a.ts"), "export const a = 2;\n");
+    r.git("add", "src/a.ts");
+    r.git("commit", "-q", "-m", "fix: change a");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBe(true);
+  });
+
+  it("sourceChangedSinceVerify reads unknown when no commit holds the verify row", () => {
+    const r = repo();
+    r.write([startRow(true), r.verify({})]);
+    fs.writeFileSync(path.join(r.root, "src/a.ts"), "export const a = 2;\n");
+    r.git("add", "src/a.ts");
+    r.git("commit", "-q", "-m", "fix: change a");
+    expect(r.git("status", "--porcelain")).toContain("docs/");
+    expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
   });
 });

@@ -44,11 +44,11 @@ import {
   type FlagValue,
   type RunContext,
 } from "../lib.js";
-import { activeRunStart, savedPointLimit } from "./counters.js";
+import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
 import type { AskPoint } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
-import { skipProblem } from "./open-decision.js";
+import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
 import { findingGoal, mergeFindings, parseFindings, reportSection } from "./challenge.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { buildComment } from "./issues.js";
@@ -1134,9 +1134,11 @@ const POSITIONS = ["next", "current", "count"] as const;
 
 /**
  * `<step>:<next|current|count>[:all]` → the counter it names, from the active run, or
- * from every run of the workflow with `:all`.
+ * from every run of the workflow with `:all`. `build-decision:next` in a build run is
+ * `nextDecisionNumber`, as `counters derive` gives it.
  */
 function derivedCounter(
+  cwd: string,
   file: string,
   workflow: string,
   spec: string,
@@ -1162,7 +1164,9 @@ function derivedCounter(
       `${step}: no DONE row in the active run — the step's own row is missing`,
     );
   }
-  return position === "next" ? count + 1 : count;
+  if (position !== "next") return count;
+  if (step !== "build-decision" || workflow !== "build" || !fs.existsSync(file)) return count + 1;
+  return nextDecisionNumber(file, git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd, count);
 }
 
 /** The first `DONE …: description — …` line of a log, as a commit-subject fragment. */
@@ -1382,16 +1386,33 @@ const list = (v: FlagValue) => (v as string[] | undefined) ?? [];
  * A build decision row may say `route=continue` only when `bkit decisions skip` would pass
  * its decision file (the step's first artifact): the same `skipProblem` rule, read here.
  */
-function continueCheck(cwd: string, decisionFile: string | undefined): Check {
+function continueCheck(cwd: string, decisionFile: string | undefined, statusFile: string): Check {
   const check = "route=continue";
   if (decisionFile === undefined)
     return { check, ok: false, detail: "no decision file: pass it as the first --artifact" };
   const read = readTextFile(path.resolve(cwd, decisionFile));
   if (!read.ok) return { check, ok: false, detail: `${decisionFile} is missing or unreadable` };
-  const problem = skipProblem((rel) => {
-    const text = readTextFile(path.resolve(cwd, rel));
-    return text.ok ? text.text : null;
-  }, decisionFile);
+  const header = decisionHeader(read.text);
+  const group = /^[0-9]+$/.test(header.Group ?? "") ? Number(header.Group) : null;
+  if (header.From === "verify" && group === null)
+    return {
+      check,
+      ok: false,
+      detail: `${decisionFile}: a From: verify pause needs a numeric Group`,
+    };
+  const sourceChanged = sourceChangedSinceVerify(
+    statusFile,
+    cwd,
+    header.From === "holistic" ? null : group,
+  );
+  const problem = skipProblem(
+    (rel) => {
+      const text = readTextFile(path.resolve(cwd, rel));
+      return text.ok ? text.text : null;
+    },
+    decisionFile,
+    { sourceChanged },
+  );
   return problem === null
     ? { check, ok: true, detail: `${decisionFile} passes decisions skip` }
     : { check, ok: false, detail: `${decisionFile}: ${problem}` };
@@ -1525,10 +1546,10 @@ async function finish(ctx: RunContext): Promise<number> {
   let attempt: number | undefined;
   let derived = false;
   if (f.attemptOf !== undefined) {
-    attempt = derivedCounter(file, workflow, String(f.attemptOf), group);
+    attempt = derivedCounter(ctx.cwd, file, workflow, String(f.attemptOf), group);
     derived = true;
   } else if (f.attempt === "next") {
-    attempt = derivedCounter(file, workflow, `${step}:next`, group);
+    attempt = derivedCounter(ctx.cwd, file, workflow, `${step}:next`, group);
     derived = true;
   } else {
     attempt = nonNegativeInt(f.attempt, "attempt");
@@ -1538,7 +1559,7 @@ async function finish(ctx: RunContext): Promise<number> {
     const eq = spec.indexOf("=");
     if (eq <= 0)
       throw new CommandError(EXIT.USAGE, `--count-field "${spec}" must be key=<counter>`);
-    extras[spec.slice(0, eq)] = derivedCounter(file, workflow, spec.slice(eq + 1), group);
+    extras[spec.slice(0, eq)] = derivedCounter(ctx.cwd, file, workflow, spec.slice(eq + 1), group);
   }
   const scope = str(f.scope);
   if (scope !== undefined) extras.scope = scope;
@@ -1790,7 +1811,7 @@ async function finish(ctx: RunContext): Promise<number> {
   if (missing.length)
     pre.push({ check: "status row", ok: false, detail: `row would miss ${missing.join(", ")}` });
   if (workflow === "build" && step === "build-decision" && extras.route === "continue")
-    pre.push(continueCheck(ctx.cwd, artifacts[0]));
+    pre.push(continueCheck(ctx.cwd, artifacts[0], file));
   if (pre.some((c) => !c.ok)) {
     for (const c of pre.filter((x) => !x.ok)) ctx.log(`${c.check}: ${c.detail}`);
     ctx.emit({ pass: false, checks: pre });
@@ -2376,7 +2397,7 @@ export const stepsCommand: CommandSpec = {
 
         const attempt =
           f.attempt === "next"
-            ? derivedCounter(file, workflow, `${step}:next`, group)
+            ? derivedCounter(ctx.cwd, file, workflow, `${step}:next`, group)
             : nonNegativeInt(f.attempt, "attempt");
 
         const written = writeStepRow(
@@ -2759,7 +2780,7 @@ export const stepsCommand: CommandSpec = {
           );
         const attempt =
           f.attemptOf !== undefined
-            ? derivedCounter(file!, workflow, String(f.attemptOf), group)
+            ? derivedCounter(ctx.cwd, file!, workflow, String(f.attemptOf), group)
             : nonNegativeInt(f.attempt, "attempt");
         const checks = gateChecks(ctx.cwd, {
           file,

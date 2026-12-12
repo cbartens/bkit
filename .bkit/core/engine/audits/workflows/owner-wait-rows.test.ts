@@ -177,7 +177,7 @@ describe("every ask point records the choice it takes without asking", () => {
 
   it("bkit-debug.md records on the would-have-asked branch and never on a routine continue", () => {
     const body = loopQuestion();
-    const routineAt = body.findIndex((l) => /`LOOP_LIMIT` is not held/.test(l));
+    const routineAt = body.findIndex((l) => /`LOOP_ASK_NOW` = false/.test(l));
     const recordAt = body.findIndex((l) => l.includes(RECORD_CMD));
     expect(routineAt).toBeGreaterThanOrEqual(0);
     expect(recordAt, "no record line in the Loop Question").toBeGreaterThanOrEqual(0);
