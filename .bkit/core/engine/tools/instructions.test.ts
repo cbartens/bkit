@@ -437,7 +437,7 @@ describe("the rule groups the Rules clauses name exist", () => {
     // Every reviewing agent opens with this line, so a goal must not be a
     // reason to rate a finding lower or to pass something borderline.
     expect(clause("rules-leaf").texts[0]).toContain(
-      "break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.",
+      "weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.",
     );
   });
 
@@ -451,6 +451,62 @@ describe("the rule groups the Rules clauses name exist", () => {
     const orchStart = managed.indexOf("### Orchestrator Rules");
     const universal = new Set(h4(managed.slice(0, orchStart)));
     expect(h4(managed.slice(orchStart)).filter((n) => !universal.has(n))).toEqual([]);
+  });
+});
+
+describe("the Decision order rule", () => {
+  const masterRules = fs.readFileSync(path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"), "utf-8");
+  const bullet = (label: string) =>
+    masterRules.split("\n").find((line) => line.startsWith(`- **${label}:**`));
+  const decisionOrder = bullet("Decision order");
+  const store = parseRuleEntries(STORE, "Rules");
+  const carryNames = (name: string) =>
+    [...(store.find((e) => e.name === name)?.carry ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+
+  it("every decision-order carrier holds the rule and no prompt holds decide-or-ask", () => {
+    expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    const text = decisionOrder!.replace(/^- /, "");
+    const carriers = carryNames("decision-order");
+    expect(carriers.length).toBeGreaterThan(0);
+    for (const name of carriers) {
+      const prompt = fs.readFileSync(
+        path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+        "utf-8",
+      );
+      expect(prompt, `${name} carries Decision order word for word`).toContain(text);
+    }
+    const decideOrAsk = bullet("Decide or ask");
+    expect(decideOrAsk, "Decide or ask bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    expect(store.find((e) => e.name === "decide-or-ask")?.carry).toBeUndefined();
+    for (const f of CORPUS.filter((c) => c.surface === "prompt")) {
+      expect(f.content, `${f.id} must not hold Decide or ask`).not.toContain("**Decide or ask:**");
+    }
+    expect(clause("rules-leaf").texts[0]).toContain("Decision order");
+  });
+
+  it("Decision order preserves floors and ordered goal decisions", () => {
+    expect(decisionOrder, "Decision order bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    const text = decisionOrder!;
+    // Seven numbered steps, in order.
+    const numbers = [...text.matchAll(/(?:^|[\s(])([1-7])[.)]\s/g)].map((m) => m[1]);
+    expect(numbers.join("")).toBe("1234567");
+    // Floors: a goal never lowers a severity or softens a verdict.
+    expect(text).toMatch(/severity/i);
+    expect(text).toMatch(/verdict/i);
+    // Goal veto and ordered goal conflicts: goals are read in their listed order.
+    expect(text).toMatch(/Project Goals/);
+    expect(text).toMatch(/veto|rules? out|drops?|dropped|works? against/i);
+    expect(text).toMatch(/earliest|first goal|listed order|in order/i);
+    // Evidence: a practice is cited only from a page the agent fetched.
+    expect(text).toMatch(/fetched|official/i);
+    // Earlier owner decisions rank first.
+    expect(text).toMatch(/owner/i);
+    expect(text).toMatch(/decision/i);
+    // An unresolved choice goes to the human (step 7) and is never silently picked.
+    const seven = text.slice(text.search(/(?:^|[\s(])7[.)]\s/));
+    expect(seven).toMatch(/human|owner|ask|Stop|open/i);
+    // An empty or missing Project Goals leaves a tie open instead of inventing a goal.
+    expect(text).toMatch(/no goal|empty|missing|none|absent|without/i);
   });
 });
 

@@ -2057,6 +2057,15 @@ describe("bkit status invocation", () => {
       observedModel: "unavailable",
     });
   });
+  it("a standalone invocation named for a shipped subagent without --agent is refused", async () => {
+    const root = runRepo();
+    const bare = await run(
+      ["status", "invocation", "--standalone=utility", "--name=bkit-utility-update-decisions"],
+      root,
+    );
+    expect(bare.code).not.toBe(0);
+    expect(bare.json?.invocation).toBeUndefined();
+  });
   it("registers the no-plan conversion step", async () => {
     const root = runRepo([started("build", "2026-11-09T10:00:00Z")]);
     const convert = await run(

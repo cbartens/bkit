@@ -19,7 +19,7 @@ tools:
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -64,8 +64,10 @@ tools:
 
 - **Completeness over shortcuts:** In-scope work is either complete or skipped: do not defer its tests, ship a 90% solution or take a silent shortcut.
 - **End-state over diff-size:** Pick the solution with the best quality of end state, not the one with the lowest cost of change.
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
@@ -114,11 +116,12 @@ tools:
    - `Pre-Flight / Dependencies`.
    - `Documentation Consultation`, from step 3.
 8. Design:
-   - `Alternative Approaches & Recommendations`.
+   - `Alternative Approaches & Recommendations`, each recommendation naming its `Decision order` step and goal.
+   - A choice against a goal stays open.
    - `Data Schema Integration`.
    - `Reuse Inventory`.
    - `Architecture & Component Changes`, derived from `Reuse Inventory`.
-     - As each decision is made, append one row per design `Decisions` item and per new architecture or technology decision to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+     - As each decision is made, append one row per design `Decisions` item and per new architecture or technology decision to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step` (`--goal` at step 6).
      - **If** a decision changed → write a new row with the same `key`.
      - Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`; never fold the ledger by hand.
      - **If** your Context names an invocation id:

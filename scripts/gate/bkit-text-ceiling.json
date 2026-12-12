@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 79385,
-    "reason": "1151 Task 6-7: Fix now on a forbids-it item adds the named line; wording in six fix prompts and bkit-build.md"
+    "ceiling": 83543,
+    "reason": "1180 group 7: corrector owner-row route restored, --agent lines for the three ledger utilities the new refusal would break"
   },
   "workflows": {
-    "ceiling": 56117,
-    "reason": "1151 Task 6-7: Fix now on a forbids-it item adds the named line; wording in six fix prompts and bkit-build.md"
+    "ceiling": 56288,
+    "reason": "1180 group 4: owner Q1 resume rule in build, debug, ship (task 13); --invocation attribution on decision rows (task 17)"
   }
 }

@@ -387,7 +387,10 @@ export function fold(events) {
 export const ENGINE_ROW_TYPES = new Set([
     "decision-counts",
     "decision-answer",
+    "decision-ledger-append",
 ]);
+/** The row `ledgers append --ledger=decisions` writes into a run's `status.jsonl` for each decision revision it appended. */
+export const DECISION_LEDGER_APPEND_ROW = "decision-ledger-append";
 /**
  * Parse NDJSON status text in file order. A line that is not a JSON object comes back as
  * `{ line, problem }` (1-based among the non-blank lines), never as "no rows". Imports nothing

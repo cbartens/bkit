@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, lastDoneStepAllRuns, repeatStrategy, runNumber, statusTimestamp, } from "../../ledgers/status.js";
 import { ASK_POINTS, readBkitConfig, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
+import { fixTestStep, gatedCheckStep, LOOPS } from "./loops.js";
 import { checkoutOf, SOURCE_PATHS, supersededDecisionNumber } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
@@ -91,7 +91,7 @@ export function activeRunStart(file, workflow) {
         .at(-1);
 }
 /** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
-function frozenAskSetting(file, workflow, point) {
+export function frozenAskSetting(file, workflow, point) {
     const limits = activeRunStart(file, workflow)?.limits;
     const frozen = limits !== null && typeof limits === "object"
         ? limits[point]
@@ -186,6 +186,49 @@ export function grantCount(file, workflow, point, group, allRuns) {
         r.workflow === workflow &&
         r.point === point &&
         (group === undefined || r.group === group)).length;
+}
+/** The index of the last element `test` accepts, or -1. */
+function lastIndex(items, test) {
+    for (let i = items.length - 1; i >= 0; i--)
+        if (test(items[i]))
+            return i;
+    return -1;
+}
+/**
+ * Whether the owner or manager answered the stopped question of the active run's loop at `point`:
+ * `Try again` on the last `decision-counts` row (build), or an `owner-answer` row after the last
+ * `owner-pause` row. An automatic `Stop` row does not count.
+ */
+function continuedByOwner(file, workflow, point) {
+    const rows = readStatusRows(file);
+    let start = -1;
+    rows.forEach((r, i) => {
+        if (r.type === "workflow-started" && r.workflow === workflow)
+            start = i;
+    });
+    const title = LOOPS[point.replace(/^build\./, "")]?.title;
+    const run = rows.slice(start + 1);
+    if (!point.startsWith("build.")) {
+        // Debug and ship record the owner's reply as an `owner-answer` row after the `owner-pause` row.
+        const lastAt = (type) => lastIndex(run, (r) => r.type === type && r.workflow === workflow);
+        const answered = lastAt("owner-answer");
+        return (answered > lastAt("owner-pause") &&
+            answered > lastIndex(run, (r) => r.type === ALLOWANCE_ROW && r.point === point));
+    }
+    const counts = lastIndex(run, (r) => r.type === "decision-counts" &&
+        r.workflow === workflow &&
+        r.loop?.title === title);
+    if (counts < 0)
+        return false;
+    const pause = path.basename(String(run[counts].file));
+    return run
+        .slice(counts + 1)
+        .some((r) => r.type === "decision-answer" &&
+        r.workflow === workflow &&
+        path.basename(String(r.file)) === pause &&
+        Number(r.q) === 1 &&
+        (r.by === "owner" || r.by === "manager") &&
+        /^Try again\b/.test(String(r.answer)));
 }
 /** A loop's frozen allowance, including the owner's saved grants; absent for legacy runs. */
 export function savedPointLimit(file, workflow, point, group, allRuns = false) {
@@ -437,7 +480,8 @@ export function grantLoopAllowance(o) {
         allRuns: o.allRuns === true,
     });
     const grants = Number(limit.out.grants);
-    if (!limit.ask)
+    const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point);
+    if (!limit.ask && !owned)
         return { granted: false, reason: "ask-off", max: limit.max, grants };
     if (o.value < limit.max)
         return { granted: false, reason: "below-limit", max: limit.max, grants };
@@ -598,7 +642,7 @@ export const countersCommand = {
             },
         },
         grant: {
-            summary: "Give one loop one more full allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, ask off or headless).",
+            summary: "Give one loop one more full allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, or ask off or headless with no owner answer).",
             use: "workflow",
             flags: [
                 ...VALUE_FLAGS,

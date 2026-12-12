@@ -718,6 +718,113 @@ describe("bkit counters grant", () => {
     expect(fs.readFileSync(used, "utf-8")).not.toContain("allowance-granted");
   });
 
+  it("grant gives the allowance for an owner answer at an ask:false pause", async () => {
+    const off = pkgDir({ workflows: { build: { verify: { ask: false, maxAttempts: 2 } } } });
+    const pause = "docs/plans/202610/logs/1-x/build-decision-1-1.md";
+    const base = [start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")];
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-10-01T00:21:00Z",
+      file: pause,
+      loop: {
+        title: "Verify",
+        question: "decide the items below instead of another round?",
+        options: ["Try again", "Stop"],
+        recommended: "Stop",
+        reason: "step 3: the limit is used up",
+        step: 3,
+        attempt: "2",
+        max: "2",
+      },
+    };
+    const automaticStop = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:22:00Z",
+      file: pause,
+      q: 1,
+      answer: "Stop — recommended; applied without asking (LOCAL)",
+      by: "headless",
+      assumed: false,
+    };
+    // Only the automatic Stop: nobody agreed, so nothing is granted.
+    const unanswered = log([...base, counts, automaticStop]);
+    const refused = await grant(unanswered, off);
+    expect(refused.code).toBe(1);
+    expect(refused.json).toMatchObject({ granted: false, reason: "ask-off" });
+
+    // The owner answered the stopped question with Try again: the allowance is granted.
+    const answered = log([
+      ...base,
+      counts,
+      automaticStop,
+      {
+        ...automaticStop,
+        at: "2026-10-01T00:30:00Z",
+        answer: "Try again — the owner wants another round (owner, 2026-12-11)",
+        by: "owner",
+      },
+    ]);
+    const granted = await grant(answered, off);
+    expect(granted.code, JSON.stringify(granted.json)).toBe(0);
+    expect(granted.json).toMatchObject({
+      granted: true,
+      reason: null,
+      value: 2,
+      max: 4,
+      grants: 1,
+    });
+    const row = JSON.parse(fs.readFileSync(answered, "utf-8").trim().split("\n").at(-1)!);
+    expect(row).toMatchObject({ type: "allowance-granted", point: "build.verify", group: 1 });
+    expect((await route(answered, off)).json).toMatchObject({ max: 4, grants: 1, exceeded: false });
+  });
+
+  it("grant at an ask:false debug or ship point needs an owner answer after the pause", async () => {
+    for (const [workflow, point, name, key] of [
+      ["debug", "debug.soak", "SOAK_ATTEMPT", "soak"],
+      ["ship", "ship.merge", "MERGE_ATTEMPT", "merge"],
+    ] as const) {
+      const off = pkgDir({ workflows: { [workflow]: { [key]: { ask: false, maxAttempts: 2 } } } });
+      const row = (type: string, at: string) => ({ type, workflow, at });
+      const grantAt = (file: string) =>
+        run(
+          [
+            "counters",
+            "grant",
+            `--name=${name}`,
+            "--value=2",
+            `--file=${file}`,
+            `--workflow=${workflow}`,
+            `--point=${point}`,
+          ],
+          off,
+        );
+      const paused = log([
+        started(workflow, "2026-10-01T00:00:00Z"),
+        row("owner-pause", "2026-10-01T00:10:00Z"),
+      ]);
+      const refused = await grantAt(paused);
+      expect(refused.code).toBe(1);
+      expect(refused.json).toMatchObject({ granted: false, reason: "ask-off" });
+
+      const answered = log([
+        started(workflow, "2026-10-01T00:00:00Z"),
+        row("owner-pause", "2026-10-01T00:10:00Z"),
+        row("owner-answer", "2026-10-01T00:20:00Z"),
+      ]);
+      const granted = await grantAt(answered);
+      expect(granted.code, JSON.stringify(granted.json)).toBe(0);
+      expect(granted.json).toMatchObject({ granted: true, max: 4, grants: 1 });
+      const last = JSON.parse(fs.readFileSync(answered, "utf-8").trim().split("\n").at(-1)!);
+      expect(last).toMatchObject({ type: "allowance-granted", workflow, point });
+
+      // The same answer does not grant a second allowance.
+      const again = await grantAt(answered);
+      expect(again.json).toMatchObject({ granted: false, reason: "ask-off" });
+    }
+  });
+
   it("a grant raises only the loop it was given for", async () => {
     const cwd = pkgDir({});
     const file = log([

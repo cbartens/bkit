@@ -834,3 +834,139 @@ describe("9. holistic loop wiring (build Step 10)", () => {
     expect(text).not.toMatch(/build-plan-gaps-remediate-holistic-\*-log\.md/);
   });
 });
+
+/** True when the line matches every pattern. */
+function matchesAll(line: string, ...patterns: RegExp[]): boolean {
+  return patterns.every((p) => p.test(line));
+}
+
+describe("10. unattended loops and used-up limits take their recommendation (Decision order)", () => {
+  const wf = (name: string) => readRepo(`.bkit/core/workflows/bkit-${name}.md`);
+  const lines = (text: string) => text.split("\n");
+  /** The fenced blocks of a workflow text, bodies only. */
+  const fenceBodies = (text: string): string[] => fencedBlocks(text).map((b) => b.block);
+
+  /** The Decision Pause section of the build workflow. */
+  const pause = () => {
+    const text = wf("build");
+    const start = text.search(/^## .*Decision Pause$/m);
+    expect(start, "build has a Decision Pause section").toBeGreaterThan(-1);
+    const rest = text.slice(start + 1);
+    const next = rest.search(/^## /m);
+    return text.slice(start, next < 0 ? undefined : start + 1 + next);
+  };
+
+  it("a headless tests-loop Stop reaches the handover", () => {
+    const text = pause();
+    const take = text.slice(
+      text.indexOf("decisions apply --by=headless"),
+      text.indexOf("4. Ask the owner in this session"),
+    );
+    expect(take.length, "step 3 takes the recommendations").toBeGreaterThan(0);
+    const arm = lines(take).find((l) => matchesAll(l, /`TESTS_LOOP`/, /\bStop\b/, /step 7/));
+    expect(
+      arm,
+      "a recommended Stop on TESTS_LOOP goes to step 7, not another test round",
+    ).toBeDefined();
+    // Ahead of the plain exit 0 route, so it is not shadowed.
+    const exit0 = lines(take).findIndex((l) => /\*\*If\*\* exit 0 → narrate/.test(l));
+    expect(lines(take).indexOf(arm!)).toBeLessThan(exit0);
+  });
+
+  it("build exhausted limits take their recommendation without asking", () => {
+    const text = wf("build");
+    expect(text, "no unattended Failure Path for a used-up limit").not.toMatch(
+      /used up, so no round is left/,
+    );
+    const exhausted = lines(text).filter((l) =>
+      matchesAll(l, /\bexit 1\b/, /\*\*Decision Pause\*\*/),
+    );
+    expect(exhausted.length, "used-up limits reach the Decision Pause").toBeGreaterThanOrEqual(3);
+    for (const l of exhausted) {
+      expect(l, "a used-up limit reaches the pause whether or not ask is true").not.toMatch(
+        /`LIMIT_ASK` = true/,
+      );
+    }
+  });
+
+  it("build and debug unattended loops and used-up limits take their recommendation", () => {
+    const build = wf("build");
+    // Build (Task 6): the used-up limits no longer fall to the Failure Path.
+    expect(build).not.toMatch(/used up, so no round is left/);
+    const debug = wf("debug");
+    // Debug: no hard-coded Try again, no unattended Failure Path on a used-up limit.
+    expect(debug).not.toMatch(/--chose="B\) Try again"/);
+    expect(debug).not.toMatch(/max-retry exhaustion/);
+    const record = fenceBodies(debug).find((b) =>
+      matchesAll(b, /decisions record[^\n]*--workflow=debug/, /LOOP_POINT/),
+    );
+    expect(record, "the loop choice is recorded").toBeDefined();
+    expect(record!, "the loop record carries the deciding step").toMatch(/--step=/);
+    expect(record!, "the chosen answer is the recommended one").toMatch(/--chose="?\{[A-Z_]+\}/);
+    // One recommendation feeds both routes: the engine writes the loop question's line, naming a step.
+    const engine = readRepo(".bkit/core/engine/commands/workflow/decisions.ts");
+    expect(engine).toMatch(/Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/);
+    // A used-up soak limit with ask false goes to the Loop Question, not the Failure Path.
+    expect(lines(debug).filter((l) => matchesAll(l, /\bexit 1\b/, /`LOOP_ASK` = true/))).toEqual(
+      [],
+    );
+  });
+
+  it("build Decision Pause routes a decisions counts exit 6 to fix its problem and retry", () => {
+    const text = wf("build");
+    const exit6 = (l: string) => matchesAll(l, /exit 6/i, /fix/i, /retry/i);
+    const names = (l: string) => /`?decisions counts`?/.test(l);
+    // Step 2: the line after the counts and check blocks names counts as well as check.
+    const step2 = pause();
+    const afterBlocks = step2.slice(step2.indexOf("decisions check --file="));
+    const stepLine = lines(afterBlocks.slice(0, afterBlocks.indexOf("3. Read the runtime"))).find(
+      (l) => exit6(l),
+    );
+    expect(stepLine, "step 2 routes an exit 6 to fix and retry").toBeDefined();
+    expect(names(stepLine!), "step 2's exit 6 route names `decisions counts`").toBe(true);
+    // The resume rewrite: the exit 6 line sits under the sub-step that runs counts too.
+    const resume = text.slice(
+      text.indexOf("rewrite using **Decision Pause** step 2's question form"),
+    );
+    const resumeBlock = resume.slice(0, resume.indexOf("**If** `gateRerun` = true"));
+    const resumeLine = lines(resumeBlock).find((l) => exit6(l));
+    expect(resumeLine, "the resume rewrite routes an exit 6 to fix and retry").toBeDefined();
+    expect(names(resumeLine!), "the resume rewrite's exit 6 route names `decisions counts`").toBe(
+      true,
+    );
+  });
+
+  it("build, debug and ship ask the stopped question on a live-session resume with ask false", () => {
+    const live = /live session|not headless|not a headless|interactive session/i;
+    const asks =
+      /ask(?:s|ed)? (?:the |it |that )?(?:stopped |recorded )?(?:question|owner|again)|ask the owner/i;
+    const resumeAsk = (text: string, askVar: RegExp) =>
+      lines(text).filter((l) => matchesAll(l, /resum/i, live, asks, askVar));
+    const build = resumeAsk(wf("build"), /`?ask`? = false|ask: false|`PAUSE_ASK` = false/i);
+    expect(build, "build asks the stopped question on a live-session resume").not.toEqual([]);
+    const debug = resumeAsk(wf("debug"), /`LOOP_ASK` = false/);
+    expect(debug, "debug asks the Loop Question on a live-session resume").not.toEqual([]);
+    const ship = resumeAsk(wf("ship"), /`MERGE_ASK` = false/);
+    expect(ship, "ship asks the Merge Question on a live-session resume").not.toEqual([]);
+    // A resume with nobody to ask (headless) stops again at the same pause.
+    for (const name of ["build", "debug", "ship"]) {
+      expect(
+        lines(wf(name)).some((l) => matchesAll(l, /resum/i, /headless/i, /stops? again/i)),
+        `${name} stops again on a headless resume`,
+      ).toBe(true);
+    }
+  });
+
+  it("the soak switch is recorded as a decision", () => {
+    const debug = wf("debug");
+    const switches = fenceBodies(debug).filter((b) => /--debug-mode=SOAK/.test(b));
+    expect(switches.length, "debug switches to SOAK in two places").toBeGreaterThanOrEqual(2);
+    for (const b of switches) {
+      const rec = b.search(/decisions record[^\n]*--point=debug\.fix/);
+      const meta = b.search(/status meta[^\n]*--debug-mode=SOAK/);
+      expect(rec, "the switch is recorded under debug.fix").toBeGreaterThan(-1);
+      expect(rec, "the record comes before the mode changes").toBeLessThan(meta);
+      expect(b).toMatch(/decisions record[^\n]*--step=/);
+    }
+  });
+});

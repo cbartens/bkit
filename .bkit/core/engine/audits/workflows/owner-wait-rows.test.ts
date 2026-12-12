@@ -106,7 +106,7 @@ describe("every ask point records the choice it takes without asking", () => {
     return end < 0 ? rest : rest.slice(0, end);
   };
   const loopQuestion = () => section("bkit-debug.md", /Loop Question/);
-  const LOOP_RECORD = /"\{BKIT\}" decisions record .*--chose="B\) Try again"/;
+  const LOOP_RECORD = /"\{BKIT\}" decisions record .*--chose="\{LOOP_CHOSE\}" --step=\{LOOP_STEP\}/;
   const FIX_POINT_LINE =
     /^\s*if \[ "\{LOOP_POINT\}" = "fix" \]; then set -- --point=debug\.fix --question="Q1 — Fix"; fi$/;
   const SOAK_POINT_LINE = /^\s*set -- --point=debug\.soak --question="Q1 — Soak"$/;
@@ -167,9 +167,6 @@ describe("every ask point records the choice it takes without asking", () => {
     expect(fixAt, "no fix set -- line").toBeGreaterThan(soakAt);
     expect(artifactAt, "no quoted optional --artifact line").toBeGreaterThan(fixAt);
     expect(recordAt).toBeGreaterThan(artifactAt);
-    const narrateAt = body.findIndex((l) => l.includes("taken without asking"));
-    expect(narrateAt).toBeGreaterThanOrEqual(0);
-    expect(recordAt).toBeLessThan(narrateAt);
     const askAt = body.findIndex((l) => /^3\. Ask the owner/.test(l));
     expect(askAt).toBeGreaterThanOrEqual(0);
     expect(recordAt).toBeLessThan(askAt);
@@ -185,7 +182,7 @@ describe("every ask point records the choice it takes without asking", () => {
     expect(body[routineAt]).toContain("`LOOP_ROUTINE` = true");
     expect(recordAt).toBeGreaterThan(routineAt);
     const guardAt = body.findIndex((l) =>
-      /`LOOP_ASK` = false \*\*and\*\* `LOOP_ROUTINE` is not held → record the choice/.test(l),
+      /\*\*If\*\* `LOOP_ASK` = false → take step 3's recommendation/.test(l),
     );
     expect(guardAt, "no not-routine guard arm above the record").toBeGreaterThanOrEqual(0);
     expect(guardAt).toBeLessThan(recordAt);
@@ -249,12 +246,12 @@ describe("every ask point records the choice it takes without asking", () => {
     ]);
   });
 
-  it("ship.merge goes only to the Failure Path", () => {
+  it("ship.merge records its unasked Stop and never takes the Failure Path on a used-up limit", () => {
     const ship = lines("bkit-ship.md");
-    const asks = ship.map((l, i) => ({ l, i })).filter(({ l }) => /`MERGE_ASK` = true/.test(l));
-    expect(asks.length).toBeGreaterThan(0);
-    for (const { i } of asks)
-      expect(ship[i + 1], `bkit-ship.md:${i + 2}`).toContain("**Failure Path**");
+    const used = ship.filter((l) => /\*\*If\*\* exit 1 →.*\*\*Merge Question\*\*/.test(l));
+    expect(used.length).toBeGreaterThan(0);
+    expect(ship.filter((l) => /`MERGE_ASK` = true/.test(l))).toEqual([]);
+    expect(ship.some((l) => /`MERGE_ASK` = false/.test(l))).toBe(true);
     expect(ship.filter((l) => l.includes("taken without asking"))).toEqual([]);
   });
 

@@ -22,7 +22,7 @@ autoCompactWindow: 300000
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -36,6 +36,7 @@ autoCompactWindow: 300000
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 - **Finish over deferrals:** Finish the in-scope work you can finish. Defer only work that is genuinely out of scope or hard-blocked; declaring work out of scope does not make it so. Work the request needs before it is complete is in scope, even when in doubt; unrelated improvements are not (`Scope discipline`). Exception: `LOW` challenge findings, deferred with `reason` `low-severity` per `.bkit/jsonl.md` § Deferral Reason.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
@@ -95,7 +96,7 @@ autoCompactWindow: 300000
    - **If** any declared live tests were failing → the remediation is done only when those same live tests pass.
 9. **If** the last local test run has failures → document the errors in the output, and set `Verdict` = `FAIL`.
 10. **If** the remediations are verified (the tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
-11. **If** the remediations are verified (the tests pass) **and** the work forced architecture or technology decisions → append one row per decision to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+11. **If** the remediations are verified (tests pass) **and** the work forced architecture or technology decisions → append one row per decision to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step` (`--goal` at step 6) and your Context's `--invocation`; owner departures stay open.
 12. Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. The caller records the header's `Strategy` on the step's row, and refuses the row without one.
 13. Set `Verdict` in **Create** with `Edit`:
     - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the log or the header.

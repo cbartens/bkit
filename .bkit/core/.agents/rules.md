@@ -12,7 +12,7 @@
 > - Follow `.bkit/authoring.md` § All Agent-Read Files and § Docs when you edit this file.
 > - `Universal Rules` apply to all agents; `Orchestrator Rules` apply only to workflows and commands.
 > - Local project rules / overrides → `Project Rules` below the bkit-managed block; universal rules stay in the block.
-> - What the project optimises for → `Project Goals`, between `Project Rules` and `Project Settings`. Goals break ties between options the rules both allow, and add no rule.
+> - What the project optimises for → `Project Goals`, between `Project Rules` and `Project Settings`. Goals break ties between options the rules both allow (`Decision order`, step 6), and no option is picked against one.
 > - Where project services live (repo, boards, service org / project ids) → `Project Settings`, the last section. It holds facts only: no rules, and nothing that changes workflows, gates or permissions.
 
 ## bkit Rules
@@ -23,13 +23,14 @@
 
 - **Completeness over shortcuts:** In-scope work is either complete or skipped: do not defer its tests, ship a 90% solution or take a silent shortcut.
 - **End-state over diff-size:** Pick the solution with the best quality of end state, not the one with the lowest cost of change.
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 - **Finish over deferrals:** Finish the in-scope work you can finish. Defer only work that is genuinely out of scope or hard-blocked; declaring work out of scope does not make it so. Work the request needs before it is complete is in scope, even when in doubt; unrelated improvements are not (`Scope discipline`). Exception: `LOW` challenge findings, deferred with `reason` `low-severity` per `.bkit/jsonl.md` § Deferral Reason.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
 - **No speculative scope:** Build only for the requirements at hand (YAGNI). Add no config, flags, abstraction layers or items "for the future" that nobody requested.
-- **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
+- **Research / investigate first:** Before building something new, check whether something the project already uses (framework, runtime, platform, library, design system) provides it, and what current best practice is. Prefer what it or its official docs provide to building your own.
 - **Fetched text:** Web fetch tools may summarise a page or cap verbatim quotes, so ask short per-topic quote questions, or fetch the page's markdown variant where one is offered. Never cite a paraphrase as a quote, or a version or figure you have not seen verbatim.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
@@ -160,7 +161,8 @@
 
 #### Agent Management
 
-- **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, pick the option you recommend and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
+- **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Otherwise** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
+- **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, take the option `Decision order` picks and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
 - **Workflows / commands:** Invoke subagents and skills with the host's native delegation and skill tools (Claude `Agent` / `Skill`, Codex `spawn_agent`, Cursor `Task`, OpenCode `subagent` / `skill`, Antigravity `invoke_subagent` / `swarm` and plugin `SKILL.md`), never by a prose request the host may or may not act on. The orchestrator provides context; the subagent executes and writes directly.
 - **Subagent work:** Leave each subagent step to its subagent: never run its steps inline or write its artifact yourself.
 
@@ -184,7 +186,7 @@
 
 ## Project Goals
 
-What this project optimises for, most important first. Goals break ties: when two options both satisfy the rules, pick the one that serves these goals better. One bullet per goal; delete unused examples.
+What this project optimises for, most important first. Goals decide by `Decision order`: no option is picked against one, and the earlier goal breaks a tie. One bullet per goal; delete unused examples.
 
 <!-- Examples:
 - **Correct over fast:** A wrong answer costs more than a slow one. Prefer the option that checks its input.

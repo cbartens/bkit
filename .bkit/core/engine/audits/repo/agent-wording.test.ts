@@ -262,3 +262,186 @@ describe("agent wording", () => {
     expect(hits).toEqual([]);
   });
 });
+
+/** True when the line matches every pattern. */
+function matchesAll(line: string, ...patterns: RegExp[]): boolean {
+  return patterns.every((p) => p.test(line));
+}
+
+/** The lines from the heading that matches `start` up to the next `## ` heading. */
+function sectionText(lines: string[], start: RegExp): string {
+  const at = lines.findIndex((l) => start.test(l));
+  const rest = at < 0 ? [] : lines.slice(at + 1);
+  const end = rest.findIndex((l) => /^## /.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n");
+}
+
+describe("design and plan sources follow the Decision order", () => {
+  const WF = `${CORE}/workflows`;
+  const PR = `${CORE}/prompts`;
+  const read = (rel: string): string[] => readLines(rel);
+  /** Process and template lines: the carried `**Rules:**` bullets (`- **Label:**`) are left out. */
+  const own = (rel: string): string[] => read(rel).filter((l) => !l.startsWith("- **"));
+  const both = (l: string, ...p: RegExp[]): boolean => matchesAll(l, ...p);
+
+  it("design prompts name the Decision order step and goal", () => {
+    for (const name of [
+      "bkit-design-brainstorm-ideate-1",
+      "bkit-design-brainstorm-ideate-2",
+      "bkit-design-brainstorm-ideate-3",
+      "bkit-design-generate",
+    ]) {
+      const lines = own(`${PR}/${name}.md`);
+      expect(
+        lines.some((l) => both(l, /recommend/i, /\bstep\b/i, /\bgoal\b/i)),
+        `${name}: a recommendation line names the deciding step and goal`,
+      ).toBe(true);
+    }
+    for (const name of [
+      "bkit-design-brainstorm-ideate-1",
+      "bkit-design-brainstorm-ideate-3",
+      "bkit-design-generate",
+    ]) {
+      expect(read(`${PR}/${name}.md`).join("\n"), `${name} reads related decisions`).toContain(
+        "related-decisions.md",
+      );
+    }
+    const generate = own(`${PR}/bkit-design-generate.md`);
+    expect(
+      generate.some((l) => both(l, /`Decisions`/, /\bstep\b/i)),
+      "design-generate names the step in Decisions",
+    ).toBe(true);
+    expect(
+      generate.some((l) => both(l, /Risks & Open Questions/, /contrary|against/i, /\bgoal/i)),
+      "a pick against a goal goes to Risks & Open Questions",
+    ).toBe(true);
+    expect(
+      generate.some((l) => both(l, /Risks & Open Questions/, /assumed/i, /overrid/i)),
+      "an overridden assumed answer goes to Risks & Open Questions",
+    ).toBe(true);
+    expect(
+      own(`${PR}/bkit-design-review-1.md`).some((l) => both(l, /prior[- ]art/i, /\bgoals?\b/i)),
+      "prior-art preference stays inside the order and never decides against a goal",
+    ).toBe(true);
+  });
+
+  it("plan prompts and template name the Decision order step and goal", () => {
+    const template = read(`${CORE}/docs/templates/bkit-plan.md`);
+    const alternatives = sectionText(template, /^## Alternative Approaches & Recommendations/);
+    expect(alternatives.length, "the template has the alternatives section").toBeGreaterThan(0);
+    expect(alternatives, "the alternatives placeholder names the deciding step and goal").toMatch(
+      /step[\s\S]*goal|goal[\s\S]*step/i,
+    );
+    expect(
+      own(`${PR}/bkit-plan-generate.md`).some((l) =>
+        both(l, /alternative|recommend/i, /\bstep\b/i),
+      ),
+      "plan-generate recommendations name the step",
+    ).toBe(true);
+    expect(
+      own(`${PR}/bkit-plan-generate.md`).some((l) =>
+        both(l, /\bgoal/i, /(?:stay|stays|leave|left)[^\n]*open|open question/i),
+      ),
+      "a choice against a goal stays open",
+    ).toBe(true);
+    expect(
+      own(`${PR}/bkit-plan-update.md`).some((l) => /Decision order/.test(l)),
+      "plan-update settles optional and conflicting choices by the order",
+    ).toBe(true);
+    const review = own(`${PR}/bkit-plan-review-1.md`);
+    expect(review.join("\n")).toContain("related-decisions.md");
+    const departures = review.filter((l) => /depart/i.test(l));
+    expect(departures.some((l) => both(l, /\bkey\b/i, /not itself a finding|not a finding/i))).toBe(
+      true,
+    );
+    expect(departures.some((l) => both(l, /CRITICAL/, /\bkey\b/i))).toBe(true);
+    expect(
+      departures.some((l) => both(l, /open question/i, /owner|architecture|technology/i)),
+      "an owner, architecture or technology departure needs an open question",
+    ).toBe(true);
+  });
+
+  it("no source keeps a competing tie-break", () => {
+    const rels = [
+      ...mdIn(WF),
+      ...mdIn(PR),
+      ...mdIn(`${CORE}/docs/templates`),
+      ...mdIn(`${CORE}/.bkit`),
+    ];
+    const sources: Source[] = rels.map((rel) => ({ rel, lines: read(rel) }));
+    // The register keeps earlier wordings in `retired` blocks on purpose; every other line counts.
+    const register = fs
+      .readFileSync(path.join(REPO_ROOT, ".bkit/instructions.md"), "utf-8")
+      .replace(/^```retired\n[\s\S]*?^```$/gm, (block) => block.replace(/[^\n]/g, ""));
+    sources.push({ rel: ".bkit/instructions.md", lines: register.split("\n") });
+    const hits = findHits(sources, /\bpicking the stronger side\b|\bon (?:its )?merits?\b/i);
+    expect(hits).toEqual([]);
+    // Design and plan sources are in the scan.
+    for (const name of ["bkit-design-generate", "bkit-design-update", "bkit-plan-update"]) {
+      expect(rels).toContain(`${PR}/${name}.md`);
+    }
+  });
+});
+
+describe("debug readers and the ledger corrector respect owner decisions", () => {
+  const PR = `${CORE}/prompts`;
+  const read = (rel: string): string[] => readLines(rel);
+  /** Process and template lines: the carried `**Rules:**` bullets (`- **Label:**`) are left out. */
+  const own = (rel: string): string[] => read(rel).filter((l) => !l.startsWith("- **"));
+  const both = (l: string, ...p: RegExp[]): boolean => matchesAll(l, ...p);
+
+  it("the decisions corrector leaves owner rows to the owner", () => {
+    const lines = own(`${PR}/bkit-utility-update-decisions.md`);
+    expect(
+      lines.some((l) => both(l, /\bowner\b/i, /\bLeft\b/, /evidence/i)),
+      "a contradicted owner row goes under Left with its evidence",
+    ).toBe(true);
+    expect(
+      lines.some((l) => both(l, /legacy|accepted[- ]by[- ]owner/i, /\bowner\b/i)),
+      "a legacy owner rationale counts as an owner row",
+    ).toBe(true);
+    expect(
+      lines.some((l) =>
+        both(l, /\bowner\b/i, /never|no |not |leave|without/i, /rewrit|correct|append/i),
+      ),
+      "no status, summary or locator correction rewrites an owner row",
+    ).toBe(true);
+    expect(
+      lines.some((l) => both(l, /--agent=bkit-utility-update-decisions/, /\bAdd\b/)),
+      "the corrector's invocation names its agent, so its rows are stamped decided.by agent",
+    ).toBe(true);
+  });
+
+  it("the decisions corrector reports a stale owner decision as a finding and writes nothing", () => {
+    const lines = own(`${PR}/bkit-utility-update-decisions.md`);
+    expect(
+      lines.some((l) => both(l, /\bowner\b/i, /looks stale/i, /finding/i)),
+      "an owner row that looks stale is reported as a finding for the owner, with nothing written",
+    ).toBe(true);
+  });
+
+  it("debug diagnosis reads decisions and remediation names decision provenance", () => {
+    const diagnose = own(`${PR}/bkit-debug-failure-diagnose.md`);
+    expect(
+      diagnose.some((l) => both(l, /ledgers query --ledger=decisions/)),
+      "diagnosis queries the decisions ledger beside knowledge",
+    ).toBe(true);
+    expect(
+      diagnose.some((l) => both(l, /decision/i, /pointer/i)),
+      "decision rows are strong pointers",
+    ).toBe(true);
+    expect(
+      diagnose.some((l) => both(l, /decision/i, /depart|overturn|contradict/i, /evidence/i)),
+      "a departure from a decision row names its evidence",
+    ).toBe(true);
+    const remediate = own(`${PR}/bkit-debug-failure-remediate.md`);
+    expect(
+      remediate.some((l) => both(l, /docs\/decisions\.jsonl/, /--step/, /--goal/)),
+      "the decision append carries the deciding step and goal",
+    ).toBe(true);
+    expect(
+      remediate.some((l) => both(l, /\bowner\b/i, /depart/i, /open/i)),
+      "a departure from an owner decision stays open",
+    ).toBe(true);
+  });
+});

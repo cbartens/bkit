@@ -1007,7 +1007,7 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
     }
     const regenerable = red.find((a) => /regenerable.*= true/.test(a))!;
     expect(regenerable).toMatch(/unchanged[^\n]*NEXT_STEP|NEXT_STEP[^\n]*unchanged/);
-    expect(regenerable).toMatch(/MERGE_ASK[^\n]*NEXT_STEP|NEXT_STEP[^\n]*MERGE_ASK/);
+    expect(regenerable).toMatch(/exit 1[^\n]*NEXT_STEP[^\n]*Merge Question/);
     for (const arm of arms.filter((a) => !red.includes(a))) {
       expect(arm, "a non-red arm holds NEXT_STEP").not.toMatch(/NEXT_STEP/);
     }
@@ -1221,5 +1221,43 @@ describe("ship conflict sentinel coverage", () => {
     expect(lines).toEqual([
       'mkdir -p "$(dirname "{STATUS}")" && touch "$(dirname "{STATUS}")/.rebase-failed"',
     ]);
+  });
+});
+
+describe("ship merge limit follows the Decision order when ask is false", () => {
+  const mergeQuestion = () => section(readShip(), /^## .*Merge Question$/, /^### /);
+
+  it("a used-up merge limit with ask false stops with a handover", () => {
+    const ship = readShip();
+    expect(ship, "no unattended Failure Path for a used-up merge limit").not.toMatch(
+      /max-retry exhaustion/,
+    );
+    const mq = mergeQuestion();
+    expect(mq, "the Merge Question takes its recommendation when ask is false").toMatch(
+      /`MERGE_ASK` = false/,
+    );
+    const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
+    expect(unattended, "the recommended Stop writes the handover").toMatch(/ship-handover\.md/);
+    expect(unattended).toMatch(/workflows handover --post/);
+    expect(unattended, "it stops, and never goes through workflows fail").toMatch(/\*\*STOP\*\*/);
+  });
+
+  it("recommended merge Stop records its deciding step without confirming assumed items", () => {
+    const mq = mergeQuestion();
+    expect(mq, "the asked recommendation names its step").toMatch(
+      /Recommended: A\) Stop — step (?:[1-6]|\{n\})[^\n]*:/,
+    );
+    const unattended = mq.slice(mq.search(/`MERGE_ASK` = false/));
+    const record = unattended.search(/decisions record[^\n]*--point=ship\.merge/);
+    expect(record, "the unasked Stop is recorded as a decision").toBeGreaterThan(-1);
+    expect(unattended).toMatch(/decisions record[^\n]*--step=/);
+    expect(record, "the record comes before the handover is pushed").toBeLessThan(
+      unattended.search(/workflows handover --post/),
+    );
+    // Regression: the unasked route never confirms an assumed item or touches a test exception.
+    expect(unattended).not.toMatch(/--confirm|--reject|TEST EXCEPTION|test exception/i);
+    const ship = readShip();
+    expect(ship).toContain("Recommended: none — only you can accept it");
+    expect(ship).toContain("Default if unanswered: written as a needs-decision deferral");
   });
 });

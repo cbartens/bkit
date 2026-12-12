@@ -965,7 +965,10 @@ export async function runCommand(
       typeof invocationId === "string" &&
       spec.flags.some((f) => f.name === INVOCATION_FLAG.name && f.unresolved !== true)
     ) {
-      ctx.invocation = resolveInvocation(ctx.cwd, invocationId, ctx.flags);
+      // `ledgers append --step` names a Decision order step, not the invocation's workflow step.
+      const asserted =
+        cmd.noun === "ledgers" && verb === "append" ? { ...ctx.flags, step: undefined } : ctx.flags;
+      ctx.invocation = resolveInvocation(ctx.cwd, invocationId, asserted);
     }
     input = { noun: cmd.noun, verb, argv: rest, flags: ctx.flags, cwd: ctx.cwd };
     const entered = input;

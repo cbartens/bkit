@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-12T04:50:09Z)_
 _(refreshed 2026-12-10T12:43:25Z)_
 
 ### Design
@@ -106,6 +107,7 @@ _(refreshed 2026-12-10T12:43:25Z)_
 | 1173-skip-gateguard-checklists | Feature 1173-skip-gateguard-checklists reached BUILT after build close. | 1796545004401 |
 | 1177-build-challenge-judge | Feature 1177-build-challenge-judge reached BUILT after build close. | 1796625737126 |
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
+| 1180-rules-one-decision | Feature 1180-rules-one-decision reached BUILT after build close. | 1797051009666 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |
 | 811-publish-dev-refused | 811-publish-dev-refused | 1794974015158 |
 | 812-keep-steps-placeholder | 812-keep-steps-placeholder | 1795002443754 |

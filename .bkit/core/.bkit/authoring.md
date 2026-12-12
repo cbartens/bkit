@@ -662,14 +662,14 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     **Q{n} — {title}:** {what you are deciding, in plain English, worded so "yes" takes the recommendation}
     A) {option} — {what happens if you pick it}
     B) {option} — {what happens if you pick it}
-    Recommended: A) {option} — {why}
+    Recommended: A) {option} — step {n}: {why}
     Default if unanswered: {what happens}
     ```
   - Number questions from `Q1`, and letter options `A)`, `B)`, `C)` in order, one option per line.
   - **Plain English:** Say what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
   - `Default if unanswered:` takes one phrase from this closed set, and joins two with `; `: `the run waits for you`, `taken as A when nobody can be asked`, `the run stops when nobody can be asked`, `the plan assumes A`, `the plan stops at Gate 1 until you answer`, `the design assumes A`, `written as a needs-decision deferral`.
   - A point that never has a recommendation drops the "yes" half of the question and of the reply line.
-  - A question no agent can settle (a hard blocker) has `Recommended: none — {why}` in place of a recommendation, and "yes" never answers it.
+  - The recommendation names the `Decision order` step that decided (`step 6 (goal: {goal}): {why}` when a goal decided). A question no step decides (a hard blocker) has `Recommended: none — no step decides: {why}` in place of a recommendation, and "yes" never answers it.
   - The stop option reads `Stop — the run ends here with a handover; the next run resumes here` mid-run, and `Stop — nothing changes; the run can be started again` at Step 1.
   - End each message once with the reply line, naming what "stop" does at that point: `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
   - When a round has 3 or more questions, add `Or say "one by one" and I'll ask them one at a time.` The "one by one" route counts as the one turn or pause it replaces, and follows the count of questions asked in the message.

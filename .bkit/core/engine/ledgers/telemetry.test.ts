@@ -3520,3 +3520,60 @@ describe("validate — chat usage.byRun object maps and sub-blocks", () => {
     expect(validate(okMap)).toEqual({ ok: true });
   });
 });
+
+describe("decision rows: decided provenance", () => {
+  const orchestrator = { workflow: "build", step: "build-close-workflow" };
+  const subagent = {
+    workflow: "build",
+    step: "build-plan-tests",
+    subagent: "bkit-plan-generate",
+    model: "m",
+  };
+  const decided = (by: Row, over: Row = {}) =>
+    decisionEvent("k", { by, decided: { step: 3, ...over } });
+
+  it("decided.by follows the writer kind", () => {
+    // A subagent writes on its own: agent. An orchestrator relays the owner's call: owner.
+    expect(validate(decided(subagent, { by: "agent" })).ok).toBe(true);
+    expect(validate(decided(orchestrator, { by: "owner" })).ok).toBe(true);
+    const wrongAgent = validate(decided(subagent, { by: "owner" }));
+    expect(wrongAgent.ok).toBe(false);
+    expect(wrongAgent.reason).toContain("decided.by");
+    const wrongOwner = validate(decided(orchestrator, { by: "agent" }));
+    expect(wrongOwner.ok).toBe(false);
+    expect(wrongOwner.reason).toContain("decided.by");
+  });
+
+  it("a hand-written decided.by is refused", () => {
+    for (const by of ["manager", "headless", "", 5, null, ["agent"]]) {
+      const r = validate(decided(subagent, { by }));
+      expect(r.ok, JSON.stringify(by)).toBe(false);
+      expect(r.reason, JSON.stringify(by)).toContain("decided.by");
+    }
+    // A block that names no writer kind at all is not a valid attribution either.
+    const missing = validate(decisionEvent("k", { by: subagent, decided: { step: 3 } }));
+    expect(missing.ok).toBe(false);
+    expect(missing.reason).toContain("decided.by");
+  });
+
+  it("optional decided provenance validates its new fields without requiring a legacy backfill", () => {
+    const row = (d: unknown) => validate(decisionEvent("k", { by: subagent, decided: d }));
+    expect(row({ by: "agent", step: 1 }).ok).toBe(true);
+    expect(row({ by: "agent", step: 6, goal: "Fewer tokens" }).ok).toBe(true);
+    for (const step of [0, 7, 2.5, "3", null, -1]) {
+      const r = row({ by: "agent", step });
+      expect(r.ok, `step ${JSON.stringify(step)}`).toBe(false);
+      expect(r.reason, `step ${JSON.stringify(step)}`).toContain("decided.step");
+    }
+    for (const goal of ["", 4, null, ["a"]]) {
+      const r = row({ by: "agent", step: 6, goal });
+      expect(r.ok, `goal ${JSON.stringify(goal)}`).toBe(false);
+      expect(r.reason, `goal ${JSON.stringify(goal)}`).toContain("decided.goal");
+    }
+    expect(row({ by: "agent", step: 3, extra: true }).ok).toBe(false);
+    expect(row("agent").ok).toBe(false);
+    // Legacy rows written before `decided` existed still validate, whoever wrote them.
+    expect(validate(decisionEvent("legacy")).ok).toBe(true);
+    expect(validate(decisionEvent("legacy", { by: subagent })).ok).toBe(true);
+  });
+});

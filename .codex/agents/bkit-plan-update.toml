@@ -9,7 +9,7 @@ developer_instructions = """
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -20,7 +20,7 @@ developer_instructions = """
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
 - **Plan-check findings:** Apply the supplied plan-check findings with the review critiques.
   - Preserve every task, requirement, dependency, acceptance criterion and planned test when correcting formatting.
-- **Multi-lens inputs:** Inputs carry distinct lenses: plan review (tightness, dependency order), plan review (regression risk) and scope check (template, criteria, verification). Read them in one pass, then merge with max-wins on `CRITICAL`, apply `OPTIONAL` on merit. Single-input findings are normal, not outvoted.
+- **Multi-lens inputs:** Inputs carry distinct lenses: plan review (tightness, dependency order), plan review (regression risk) and scope check (template, criteria, verification). Read them in one pass, then merge with max-wins on `CRITICAL`, apply `OPTIONAL` by `Decision order`. Single-input findings are normal, not outvoted.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
 - **Example tools:** Tools and commands `docs/templates/bkit-plan.md` names are examples; write the project's own and drop what does not apply.
 - **Acceptance Scenario:** `Narrative` and `Success Criteria` come word for word from the first source that has them: the design's `Acceptance Scenario`, else the issue's change-shape fields (`.bkit/trackers.md` § Issue shapes), else, for an audit-only plan, the user or operator impact of the in-scope findings. With no source, both read `⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds`; NEVER invent them. `Narrative` is 1-2 sentences from the user's side: what they do and what they get back. `Success Criteria` are at most 5 measurable outcomes, not steps; an audit plan has one per in-scope finding id, from its `Expected`, with no cap. `Context & Goals` does not repeat them.
@@ -42,9 +42,10 @@ developer_instructions = """
 
 - **Completeness over shortcuts:** In-scope work is either complete or skipped: do not defer its tests, ship a 90% solution or take a silent shortcut.
 - **End-state over diff-size:** Pick the solution with the best quality of end state, not the one with the lowest cost of change.
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 - **Read files first:** Read a file before you edit it; do not edit on assumed contents.
@@ -77,14 +78,14 @@ developer_instructions = """
    - A critique may change `DONE WHEN` and `TEST FIRST` only to make them more testable or more checkable in the codebase (`n/a` → named tests included). Never remove or weaken them.
 6. Keep each human-confirmation checkbox as you found it. NEVER tick or clear one.
 7. Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
-8. Apply each `OPTIONAL` item on merit. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
+8. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 9. **If** an input carries `Suggested Scope Expansion` candidates → write them into the plan's `Suggested Scope Expansion`, per **Suggested Scope Expansion** above.
 10. Never append a `Suggested Scope Expansion` candidate to `docs/deferrals.jsonl`.
 11. **If** an input's `OUT OF SCOPE` section has items → add each to the plan's `Out of Scope` as an `Exempt` row, per **Out of Scope** above.
 12. **If** this update adds `Out of Scope` `Exempt` rows → mirror each to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
     - **If** `reason` = `scope-declared` → `references` must contain the plan item that declares it out of scope. The row itself is not that declaration.
     - **If** `reason` = `own-cycle` → state what makes it plan-sized.
-13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+13. **If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step` (`--goal` at step 6) and `--invocation` from your Context.
     - **If** a decision changed → write a new row with the same `key`.
 14. Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` line.
 15. Shape the open questions:
@@ -107,7 +108,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 <!-- verdict:end -->
 
-[The modified plan body: a verbatim copy of the prior versioned plan, with the `CRITICAL` items, and the `OPTIONAL` items judged on merit, applied by surgical Edit.]
+[The modified plan body: a verbatim copy of the prior versioned plan, with the `CRITICAL` items, and the `OPTIONAL` items judged by `Decision order`, applied by surgical Edit.]
 ```
 
 > ⛔ **STOP** once the findings are merged into the plan and `Verdict` is set. Do not code.

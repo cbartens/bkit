@@ -766,6 +766,7 @@ describe("resume facts", () => {
     expect(route).not.toMatch(/decisions counts|workflows start|status resume|Gate rerun/);
     expect(repair.match(/^.*decisions counts.*$/gm)).toEqual([
       expect.stringContaining("**If** `counted` = false"),
+      expect.stringContaining("Exit 6 of it or of `decisions counts`"),
     ]);
   });
 
@@ -1376,15 +1377,13 @@ describe("build", () => {
   it("a re-run gate that is still red reaches the Decision Pause through the round count", () => {
     const step8 = stepBody(build, /Step 8 — Plan Verify/);
     const step12 = section(build, /Step 12 — Run Tests/);
-    // A re-run follows the same routes as any gate run: a used-up limit asks again.
+    // A re-run follows the same routes as any gate run: a used-up limit reaches the pause.
     for (const [name, text] of [
       ["Step 8", step8],
       ["Step 12", step12],
     ] as const) {
-      expect(text, name).toMatch(
-        /(`LIMIT_ASK` = true[^\n]*exit 1|exit 1[^\n]*`LIMIT_ASK` = true)[^\n]*\*\*Decision Pause\*\*/,
-      );
-      expect(text.indexOf("`LIMIT_ASK` = true"), name).toBeGreaterThan(
+      expect(text, name).toMatch(/exit 1[^\n]*\*\*Decision Pause\*\*/);
+      expect(text.lastIndexOf("**Decision Pause**"), name).toBeGreaterThan(
         text.indexOf("counters route"),
       );
     }
@@ -1451,8 +1450,8 @@ describe("build", () => {
 
   it("a holistic pause with a red gate asks the loop question and never routes continue", () => {
     const step10 = stepBody(build, /Step 10 — Plan Verify Holistic/);
-    // A used-up limit with ask on pauses with the loop question.
-    expect(step10).toMatch(/`LIMIT_ASK` = true \*\*and\*\* exit 1 → `PAUSE_LOOP` = `holistic`/);
+    // A used-up limit pauses with the loop question.
+    expect(step10).toMatch(/\*\*If\*\* exit 1 → `PAUSE_LOOP` = `holistic`/);
     // A no-progress round after a red gate pauses with the loop question too.
     const noProgress = step10.slice(step10.lastIndexOf("branches scan-diff"));
     expect(noProgress).toMatch(/`GATE_VERDICT` = FAIL[^\n]*`PAUSE_LOOP` = `holistic`/);

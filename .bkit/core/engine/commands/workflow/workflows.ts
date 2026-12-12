@@ -26,6 +26,7 @@ import * as path from "node:path";
 
 import {
   appendLine,
+  DECISION_LEDGER_APPEND_ROW,
   fold,
   lastRun,
   runNumber,
@@ -2254,6 +2255,35 @@ function summaryVerb(ctx: RunContext): number {
     deferralHistory.sort((a, b) => compareTs({ ts: a.ts }, { ts: b.ts })).map((r) => [r.key, r]),
   );
   const deferrals = [...currentDeferrals.values()].filter((r) => runDeferralKeys.has(r.key));
+  const decisionsNow = new Map(
+    ledgerRows(path.join(tree, "docs", "decisions.jsonl"))
+      .map((r) => normalize(r))
+      .sort((a, b) => compareTs({ ts: a.ts }, { ts: b.ts }))
+      .map((r) => [r.key, r] as const),
+  );
+  const linked = new Set(
+    readStatusRows(file)
+      .filter(
+        (r) =>
+          r.type === DECISION_LEDGER_APPEND_ROW &&
+          r.workflow === workflow &&
+          r.ledger === "decisions" &&
+          typeof r.at === "string" &&
+          Date.parse(r.at) >= startMs,
+      )
+      .map((r) => `${String(r.key)}\0${String(r.ts)}`),
+  );
+  const agentDecisions = [...decisionsNow.values()].filter(
+    (r) =>
+      (r as { decided?: { by?: unknown } }).decided?.by === "agent" &&
+      linked.has(`${String(r.key)}\0${String(r.ts)}`),
+  );
+  const unlinkedAgentDecisions = [...decisionsNow.values()].filter(
+    (r) =>
+      (r as { decided?: { by?: unknown } }).decided?.by === "agent" &&
+      !linked.has(`${String(r.key)}\0${String(r.ts)}`) &&
+      Date.parse(String(r.ts)) >= startMs,
+  ).length;
   const organisedPath = path.join(logDir, "design-v3-organised.md");
   const organised =
     workflow === "design" && fs.existsSync(organisedPath)
@@ -2273,6 +2303,8 @@ function summaryVerb(ctx: RunContext): number {
     rows,
     plans: plans.map((p) => ({ path: rel(p), text: fs.readFileSync(p, "utf-8") })),
     deferrals,
+    agentDecisions: agentDecisions as Array<Record<string, unknown>>,
+    unlinkedAgentDecisions,
     deferralsAdded: deferrals.filter((r) => r.status !== "CLOSED").length,
     decisionFiles:
       (workflow === "build" || workflow === "ship") && fs.existsSync(logDir)

@@ -67,7 +67,7 @@ description: "Ship Feature — Autonomous merge and archive (Codex)"
 - **No issue:** `ISSUE_ID` empty → run issue-less; skip every issue-tied tracker read, label, comment and board call. Once Step 1 sub-step 4 holds `FID`, emit: Warning: no issue named — running issue-less as {FID}; no tracker reads, labels or comments. Name {FID} in the next prompt to continue this run.
 
 
-- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=`. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Failure Path**. Within the limit, ship never asks. Assumed items from build are asked once, at **Confirm Assumed Items**, whatever `ship.merge.ask` says.
+- **Limits:** `bkit.workflows.ship.merge` holds `ask` and `maxAttempts`, read via `bkit counters route --point=`. One count covers every failed arrival at the merge step — a merge-gate refusal (`ship-gate-refusal` rows, the regenerate round's red CI run included) or a failed merge (`ship-merge-pr` rows). Merge attempts used up with `ask` = true and not headless → the **Merge Question**, where `Try again` gives the merge step one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Merge Question** halts. Within the limit, ship never asks. Assumed items from build are asked once, at **Confirm Assumed Items**, whatever `ship.merge.ask` says.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -638,8 +638,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 0 → continue with the next instruction.
    - **If** exit 81 → end turn, re-run this block.
    - **Else** → **Failure Path**.
@@ -675,24 +674,21 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**, preserving the branch and worktree on exhaustion.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 17 (non-bookkeeping change past `VALIDATED_HEAD`) → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-3 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path**.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **If** exit 11 (in progress — poll), 14 (stale green) **or** 10 (no run) → route on the failed arrivals at Step 10, without asking:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-9 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → set `{REVALIDATE_REASON}` = `gate-refusal` → Step 9.
-     - **If** exit 1 **and** `MERGE_ASK` = true → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
-     - **Else** → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
+     - **If** exit 1 → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
    - **If** exit 12 **and** `regenerable` = false → the CI run is red and regenerating cannot fix it. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
    - **If** exit 12 **and** `regenerable` = true → every failed CI step is one `bkit:generate` fixes (`bkit.testing.ciGenerated`). Route on the failed arrivals at Step 10, without asking:
      ```bash
@@ -718,8 +714,7 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
          Then set `REVALIDATE_REASON` empty → Step 9 (re-validate at the regenerated head, then re-run the merge gate).
 
        - **Else** → **Failure Path** (`unchanged`: regenerating does not fix the failed steps; `undeclared`; or the block failed). **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
-     - **If** exit 1 **and** `MERGE_ASK` = true → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
-     - **Else** → hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
+     - **If** exit 1 → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
    - **Else** (13, 15, 16, 18 or 20) → **Failure Path**.
 2. Merge with an empty body and `--match-head`, so GitHub refuses when the head moved. Re-read the labels from the tracker, so that ` bkit [auto route]` rides the squash subject on `bkit:auto`. The labels are never carried forward from Step 1's `{LABELS}`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired or `ISSUE_ID` is empty:
    **Skip if** `ISSUE_ID` empty. Re-read the issue:
@@ -752,23 +747,21 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      Set `RECONCILE_REQUIRED` = true and `REVALIDATE_REASON` = gate-refusal, so imported feature work passes the state comparison and sweep/docs gates before CI.
      - **If** exit 0 → Step 9.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 9 → **Merge Question**.
-     - **Else** → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
+     - **If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
    - **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
      ```bash
      "{BKIT}" counters route --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --file="{STATUS}" --workflow=ship --point=ship.merge --continue=step-3 --exceeded=failure-path
      ```
      Hold `value` as `MERGE_ROUNDS`, `max` as `MERGE_MAX` and `ask` as `MERGE_ASK`.
      - **If** exit 0 → Step 3.
-     - **If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-     - **Else** → **Failure Path** on exhaustion.
+     - **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
    - **Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each attempted merge is counted by its one `ship-merge-pr` row; each refused gate is counted by its one `ship-gate-refusal` row. Do not add another refusal row for either event.
 
 ### 🔒 Gate 10 — Merge Gate + Merge PR
 
 - [ ] Merge gate asserted (`runs gate`)
 - [ ] Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
-- [ ] Used-up merge step sent to the **Merge Question** in a session, or to the Failure Path
+- [ ] Used-up merge step sent to the **Merge Question**
 - [ ] A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
 - [ ] PR merge attempted (`prs merge`)
 - [ ] Mechanical checks passed (`steps finish`)
@@ -779,14 +772,18 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 
 Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NEXT` held). State the failure in plain English before the technical cause.
 
-1. Ask the human in this session, in plain text, in one message:
+1. **If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it, then the **Stop** handover below:
+   ```bash
+   "{BKIT}" decisions record --file="{STATUS}" --workflow=ship --point=ship.merge --question="Q1 — Merge" --chose="A) Stop" --step=3 --reason="the merge attempts are used up" >/dev/null || exit 1
+   ```
+2. Ask the human in this session, in plain text, in one message:
    - `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`
    - The merge options:
      ```text
      A) Stop — the run ends here with a handover; the next run resumes here
      B) Try again — one more set of merge attempts runs
      ```
-   - Then `Recommended: A) Stop — {reason}`, then `Default if unanswered: the run waits for you`.
+   - Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
    - End the message with the line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 
    Record the wait → end turn → wait for the answer:
@@ -806,7 +803,7 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
      ```bash
      "{BKIT}" counters grant --name=MERGE_ATTEMPT --of=ship-merge-pr:count --rows=ship-gate-refusal:count --point=ship.merge --file="{STATUS}" --workflow=ship >/dev/null || exit 1
      ```
-   - **If** the answer is `Stop` → create `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md` with the question, the answer and the line `Stopped by the owner; run stays IN_PROGRESS. /bkit-ship {FID} resumes at Step 10.`
+   - **If** the answer is `Stop` **or** `MERGE_ASK` = false → create `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md` with the question, the answer and the line `Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-ship {FID} resumes at Step 10.`
      **If** `NEXT_STEP` is held → add the line `Next step: {NEXT_STEP}` to the handover after the resume line, and end the final message with the same line.
      Then push it and release the lock. NEVER run `workflows fail`:
      ```bash
@@ -821,7 +818,7 @@ Asked from Step 9 or Step 10 when `ship.merge.maxAttempts` is used up (`LIMIT_NE
 
 ### 🔒 Gate — Merge Question
 
-- [ ] Asked only in a session with `ship.merge.ask` = true
+- [ ] Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 - [ ] Wait and reply recorded (`status row`)
 - [ ] Used-up limit given one more allowance only on `Try again` (`counters grant`)
 

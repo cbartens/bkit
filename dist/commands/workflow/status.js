@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { BKIT_DEBUG_GATES } from "../../install/manifest.js";
 import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledgers/journal.js";
 import { resolveGitSha } from "../../ledgers/telemetry.js";
+import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, allRunsDoneSteps, appendLine, ENGINE_ROW_TYPES, fold, lastDoneStepAllRuns, lastRun, parseStatusLines, repeatStrategy, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
@@ -621,6 +622,8 @@ export const statusCommand = {
                         throw new CommandError(EXIT.USAGE, `--name "${name}" is not an audit or utility name`);
                     if (group !== undefined || attempt !== undefined)
                         throw new CommandError(EXIT.USAGE, "--standalone has no group or attempt");
+                    if (agent === null && fs.existsSync(path.join(getPromptsRoot(), `${name}.md`)))
+                        throw new CommandError(EXIT.USAGE, `--name ${name} is a shipped subagent: add --agent=${name} so its rows carry the agent's attribution`);
                     inv = {
                         scope: "outbox",
                         workflow: null,
@@ -915,7 +918,7 @@ export const statusCommand = {
                 if (FOLDED_TYPES.has(type))
                     throw new CommandError(EXIT.USAGE, `--type ${type} is folded; write it with its own verb`);
                 if (ENGINE_ROW_TYPES.has(type))
-                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : "`decisions apply` or `decisions record`"}`);
+                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : type === "decision-ledger-append" ? "`ledgers append --ledger=decisions`" : "`decisions apply` or `decisions record`"}`);
                 const fields = Object.fromEntries((ctx.flags.field ?? []).map(extraField));
                 const clash = ["type", "workflow", "at"].filter((k) => k in fields);
                 if (clash.length > 0)

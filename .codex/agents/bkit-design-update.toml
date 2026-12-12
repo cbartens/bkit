@@ -9,7 +9,7 @@ developer_instructions = """
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -18,7 +18,7 @@ developer_instructions = """
 - **Read / Update / Create:** Use any appended Read / Update / Create as exact I/O paths.
 - **Mandate:** Update the design. Do not just analyse. Do not build, install or write code.
 - **No commits:** Do not run `git commit` / `git add`, and NEVER run `git push`. The caller runs them.
-- **Multi-lens inputs:** Inputs carry distinct lenses, so merge with max-wins on `CRITICAL`, apply `OPTIONAL` on merit. Single-input findings are normal, not outvoted.
+- **Multi-lens inputs:** Inputs carry distinct lenses, so merge with max-wins on `CRITICAL`, apply `OPTIONAL` by `Decision order`. Single-input findings are normal, not outvoted.
 - **Evidence outranks opinion:** Spike inputs carry measured results, not lenses. Their `DISPROVEN` claims override any finding that assumes otherwise.
 - **Output header:** Every line above `<!-- verdict:end -->` MUST stay machine-parseable.
 
@@ -26,8 +26,9 @@ developer_instructions = """
 
 - **Completeness over shortcuts:** In-scope work is either complete or skipped: do not defer its tests, ship a 90% solution or take a silent shortcut.
 - **End-state over diff-size:** Pick the solution with the best quality of end state, not the one with the lowest cost of change.
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Scope discipline:** Do only what the request asks, with no opportunistic refactors, renames or "while I'm here" edits. Propose out-of-scope finds separately instead of bundling them into the change.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Honest reporting:** Report work as done, passing or fixed only after running the actual checks, and state failures, skips and uncertainty word for word.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 - **Narrow text search first:** List the matching files first, with path and file-type filters (`rg -l` or `git grep -l`), then print capped matches for those files only (`-n -m {n}`). Do not run a broad recursive search that prints every match.
@@ -53,7 +54,7 @@ developer_instructions = """
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/architecture.md` when present.
 4. Update **Create** — apply findings via `Edit` as content becomes available.
 5. Apply every `CRITICAL` item. No consensus is required. **If** findings conflict → prefer the stricter wording.
-6. Apply each `OPTIONAL` item on merit. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
+6. Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 7. **If** an input's `OUT OF SCOPE` section has items → append their rows to `docs/deferrals.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
    - Add the review's path to `references`.
    - **If** `reason` = `scope-declared` → `references` must contain the design item that declares it out of scope. The row itself is not that declaration.
@@ -82,7 +83,7 @@ Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
 
 <!-- verdict:end -->
 
-[The modified design body: a verbatim copy of the prior versioned design, with the `CRITICAL` items, and the `OPTIONAL` items judged on merit, applied by surgical Edit.]
+[The modified design body: a verbatim copy of the prior versioned design, with the `CRITICAL` items, and the `OPTIONAL` items judged by `Decision order`, applied by surgical Edit.]
 ```
 
 > ⛔ **STOP** once the findings are merged into the design and `Verdict` is set. Do not code.

@@ -449,7 +449,8 @@ export const KIND_WRITERS: Record<AppendKind, KindWriters> = {
     // Build: Decision Pause accept; plan: an open question answered after close; design: an
     // open question answered by the owner at close (the human decides, the orchestrator
     // records); ship: an assumed accept the owner confirms (`bkit decisions apply --by=owner`);
-    // utility: a direct chat outside any workflow (`by.step` `manual`), the owner deciding in it.
+    // utility: a direct chat outside any workflow, the owner deciding in it (appended with a
+    // `--standalone=utility` invocation, `by.step` `utility:{name}`).
     // All ONLY after explicit human approval.
     orchestrators: new Set(["design", "build", "plan", "ship", "utility"]),
   },
@@ -784,6 +785,22 @@ export interface DecisionPayload {
   rationale?: string;
   alternatives?: string;
   status?: "ACTIVE" | "SUPERSEDED";
+  /** Who decided and by which `Decision order` step; `by` is derived from the writer, never supplied. */
+  decided?: DecidedBlock;
+}
+
+/** The `decided` block of a decision row: `by` `agent` for a subagent writer, `owner` for an orchestrator relaying the owner. */
+export interface DecidedBlock {
+  by: "owner" | "agent";
+  /** The `Decision order` step (1-6) that decided. */
+  step?: number;
+  /** The `Project Goals` goal that decided at step 6. */
+  goal?: string;
+}
+
+/** The `decided.by` a row's writer implies: a subagent writes on its own (`agent`), an orchestrator relays the owner (`owner`). */
+export function decidedByWriter(by: unknown): "owner" | "agent" {
+  return isObj(by) && typeof by["subagent"] === "string" ? "agent" : "owner";
 }
 
 // feature — keyed by explicit `key` field (the FID). The canonical row for
@@ -1749,6 +1766,34 @@ export function validate(event: unknown): ValidationResult {
     }
   } else if (e["status"] !== undefined) {
     return { ok: false, reason: `${kind} rows do not carry status` };
+  }
+
+  // decided — who decided a decision row and by which Decision order step. `by` follows the writer.
+  if (kind === "decision" && e["decided"] !== undefined) {
+    const d = e["decided"];
+    if (!isObj(d)) return { ok: false, reason: "decided must be an object with by, step?, goal?" };
+    for (const f of Object.keys(d)) {
+      if (f !== "by" && f !== "step" && f !== "goal")
+        return { ok: false, reason: `decided.${f} is not a decided field (by, step, goal)` };
+    }
+    const want = decidedByWriter(e["by"]);
+    if (d["by"] !== want) {
+      return {
+        ok: false,
+        reason: `decided.by must be ${want} for this writer (got: ${JSON.stringify(d["by"])}); the engine fills it from by.subagent`,
+      };
+    }
+    if (d["step"] !== undefined) {
+      const step = d["step"];
+      if (typeof step !== "number" || !Number.isInteger(step) || step < 1 || step > 6)
+        return {
+          ok: false,
+          reason: `decided.step must be a Decision order step from 1 to 6 (got: ${JSON.stringify(step)})`,
+        };
+    }
+    if (d["goal"] !== undefined && (typeof d["goal"] !== "string" || d["goal"].trim() === "")) {
+      return { ok: false, reason: "decided.goal must be a non-empty string" };
+    }
   }
 
   // reason — the deferral justification (see DeferralReason). Required on write:

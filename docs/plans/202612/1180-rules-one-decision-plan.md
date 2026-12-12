@@ -77,7 +77,7 @@ Agents choose between options at many points between design and ship. So the sam
 | A row has no `decided` block (written before this change) | It is read as a strong pointer of unknown origin. Departing from it goes to the human only when it records an architecture or technology decision. |
 | A subagent meets a choice that belongs to the owner while `ask` is `false` | It still recommends and leaves the choice open. The orchestrator decides it under `Decide or ask`. |
 | A build pause item that no step decides, in a run with `ask: false` | It is a hard blocker (`Recommended: none — no step decides: {why}`): asked in a session, Failure Path when headless. |
-| A loop or used-up limit with `ask: false` whose question recommends `Stop` | The run stops with a handover and stays resumable, as the owner's `Stop` answer would. |
+| A loop or used-up limit with `ask: false` whose question recommends `Stop` | The run stops with a handover. A resume in a live session asks the stopped question even with `ask` false; a headless resume stops again. |
 | A pause file written before this change (no step on its `Recommended:` line) | `bkit decisions answers` still reads it; only a new file is refused by `bkit decisions check`. |
 | A grill answer the owner gave on an earlier run, contradicted by today's evidence | It is asked again with the evidence, not overridden by the agent. |
 | A new recommendation has an invalid step or lacks the goal that decided it | Validation reports the item; no answer row is silently written with invented provenance. |
@@ -118,6 +118,27 @@ Agents choose between options at many points between design and ship. So the sam
 | Debug reads related decisions, and the corrector leaves explicit and legacy owner decisions to the owner | Unit | `.bkit/core/engine/audits/repo/agent-wording.test.ts` | 11 |
 | Built CLI append and query preserve engine attribution, step and goal on disk, and the workflow summary lists agent ledger rows | Integration | `.bkit/core/engine/audits/workflows/ship-verdict.integration.test.ts` | 12 |
 | Shared text and every installed host mirror agree after sync, build and upgrade | Static | `.bkit/instructions.md`; `.bkit/core/.agents/rules.md`; generated host mirrors and `dist/` | 12 |
+| a resumed ask:false pause whose loop took a recommended Stop is not stopped again without the owner | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 13 |
+| a resumed pause with nobody to ask stops again on its recorded Stop | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 13 |
+| an owner answer settles a pause whose automatic Stop stays listed | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 13 |
+| grant gives the allowance for an owner answer at an ask:false pause | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 13 |
+| build, debug and ship ask the stopped question on a live-session resume with ask false | Unit | `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` | 13 |
+| build Decision Pause routes a decisions counts exit 6 to fix its problem and retry | Unit | `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` | 14 |
+| a used-up pause from an earlier run does not make this run's first used-up pause recommend Stop | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 15 |
+| a decision appended without --invocation is not attributed to the owner | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 16 |
+| a decision row appended without --invocation is never stamped decided.by owner | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 17 |
+| Take over append records step and goal in decided from TASK 5 | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 18 |
+| Take over real ledger append refuses supplied attribution without changing bytes from TASK 5 | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 19 |
+| Take over real appended decision revisions reach only their run summary after resume from TASK 5 | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 20 |
+| Take over the decisions corrector leaves owner rows to the owner from TASK 11 | Unit | `.bkit/core/engine/audits/repo/agent-wording.test.ts` | 21 |
+| an in-run decision append without --operation finishes a failed journal link on retry without a second revision | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 22 |
+| a live-session apply --by=headless on a pause whose loop already took an automatic Stop asks instead of stopping again | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 23 |
+| an agent revision of an owner decision key is refused before any write | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 24 |
+| the decisions corrector reports a stale owner decision as a finding and writes nothing | Unit | `.bkit/core/engine/audits/repo/agent-wording.test.ts` | 24 |
+| a decisions-corrector revision through its own standalone invocation is never stamped owner | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 25 |
+| a standalone invocation named for a shipped subagent without --agent is refused | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 25 |
+| every dispatch of a decision-writing subagent hands it an Invocation id | Unit | `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` | 26 |
+| an agent revision unioned in after an owner decision on the same key never becomes the winner | Unit | `.bkit/core/engine/commands/workflow/ledgers.test.ts` | 28 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -269,7 +290,7 @@ Extend the current JSONL file contracts, with no database, ORM or record-store r
 ### Data Schema Changes
 
 - **ADD:** Optional step and goal fields to the existing answer/record types in `.bkit/core/engine/ledgers/status.ts` and their parse/write/read contracts. Steps that settle an answer use 1-6; step 7 is unresolved and writes no synthetic settled answer.
-- **ADD:** Optional `decided` to decision ledger validation and query output. An old row without it remains a strong pointer of unknown origin. An explicit owner attribution, or legacy rationale saying `accepted by owner`, remains protected from automatic correction.
+- **ADD:** Optional `decided` to decision ledger validation and query output. An old row without it remains a strong pointer of unknown origin. An explicit owner attribution remains protected from automatic correction by the engine. A legacy row whose rationale says `accepted by owner` is protected by the corrector instructions only (`.bkit/core/prompts/bkit-utility-update-decisions.md`), with no engine check.
 - **ADD:** The engine-only `decision-ledger-append` journal receipt and guarded append/read contracts above, reusing the existing status and append owners. It contains no absolute path or consumer identifier. Agent `status row` calls cannot forge it. Task 5 produces and tests the receipt before adding its summary consumer.
 - **MODIFY:** Assumed grill lines preserve each question's reason and step; the parser accepts the old form for reading existing artifacts. New pause registration validates step/goal before writing a `decision-counts` provenance-version marker. Registered pre-change row-layout pauses have unversioned counts and retain their answer rows; existing header-layout detection remains supported. Read/fold/resume validation uses this artifact-specific registration version, not the run's old `decisionLayout: rows` marker or step presence alone. A fresh unregistered file is strictly checked, and refreshing historical counts preserves its historical read class. Versioned new artifacts with bad provenance settle nothing. No historical file or answer row is rewritten.
 
@@ -439,7 +460,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add instruction entries before carrying the decision order
+- [x] **TASK 1:** Add instruction entries before carrying the decision order
   - **READ:** `docs/architecture.md`: canonical payload and file placement.
   - **READ:** `docs/technology.md`: shared source and mirror conventions.
   - **READ:** `docs/testing.md`: instruction contract test tier and red-first rules.
@@ -455,7 +476,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Write the rules and synchronize their existing carriers
+- [x] **TASK 2:** Write the rules and synchronize their existing carriers
   - **READ:** `docs/architecture.md`: source/mirror ownership.
   - **READ:** `docs/technology.md`: canonical authoring conventions.
   - **READ:** `docs/security.md`: owner approval and external input boundaries.
@@ -476,7 +497,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Document how decisions are asked, taken and recorded
+- [x] **TASK 3:** Document how decisions are asked, taken and recorded
   - **READ:** `docs/architecture.md`: shared catalogs and ledger boundaries.
   - **READ:** `docs/security.md`: approval ownership and input handling.
   - **READ:** `docs/data-schema.md`: checkout-record contracts.
@@ -493,7 +514,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Carry the deciding step from pause and grill files into run rows
+- [x] **TASK 4:** Carry the deciding step from pause and grill files into run rows
   - **READ:** `docs/architecture.md`: cycle-free parser and command ownership.
   - **READ:** `docs/technology.md`: TypeScript and generated output conventions.
   - **READ:** `docs/security.md`: receiving-handler validation and owner reservations.
@@ -524,7 +545,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Derive ledger ownership in the engine and show agent rows to the owner
+- [x] **TASK 5:** Derive ledger ownership in the engine and show agent rows to the owner
   - **READ:** `docs/architecture.md`: ledger and summary boundaries.
   - **READ:** `docs/technology.md`: existing CLI and build conventions.
   - **READ:** `docs/security.md`: authorized writers and input validation.
@@ -565,7 +586,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Build ranks pause items and takes the recommended unattended answer
+- [x] **TASK 6:** Build ranks pause items and takes the recommended unattended answer
   - **READ:** `docs/architecture.md`: existing workflow/engine split.
   - **READ:** `docs/security.md`: owner-only choices and safe command arguments.
   - **READ:** `docs/testing.md`: workflow contract and boundary test tiers.
@@ -586,7 +607,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Debug and ship take the recommended answer and record the soak switch
+- [x] **TASK 7:** Debug and ship take the recommended answer and record the soak switch
   - **READ:** `docs/architecture.md`: existing workflow record and handover boundaries.
   - **READ:** `docs/security.md`: owner confirmations and command-input handling.
   - **READ:** `docs/testing.md`: workflow contract tiers.
@@ -611,7 +632,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Preserve grill reasons and hand related decisions to design/plan readers
+- [x] **TASK 8:** Preserve grill reasons and hand related decisions to design/plan readers
   - **READ:** `docs/architecture.md`: context artifact and source boundaries.
   - **READ:** `docs/security.md`: external text as evidence and owner approval.
   - **READ:** `docs/testing.md`: source-contract assertions.
@@ -633,7 +654,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Make design picks and review recommendations follow the order
+- [x] **TASK 9:** Make design picks and review recommendations follow the order
   - **READ:** `docs/architecture.md`: prompt and catalog placement.
   - **READ:** `docs/security.md`: owner departures and untrusted evidence.
   - **READ:** `docs/testing.md`: independent contract assertions.
@@ -657,7 +678,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 10 start -->
 
-- [ ] **TASK 10:** Attribute plan recommendations and review departures against related decisions
+- [x] **TASK 10:** Attribute plan recommendations and review departures against related decisions
   - **READ:** `docs/architecture.md`: existing prompt and template ownership.
   - **READ:** `docs/security.md`: owner and architecture approval boundaries.
   - **READ:** `docs/testing.md`: source-contract assertions and takeover tests.
@@ -685,7 +706,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 11 start -->
 
-- [ ] **TASK 11:** Make debug readers and ledger correction respect owner decisions
+- [x] **TASK 11:** Make debug readers and ledger correction respect owner decisions
   - **READ:** `docs/architecture.md`: existing diagnostic and ledger ownership.
   - **READ:** `docs/security.md`: owner authorization boundaries.
   - **READ:** `docs/testing.md`: prompt contract tests.
@@ -706,7 +727,7 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 
 <!-- bkit:task 12 start -->
 
-- [ ] **TASK 12:** Rebuild, re-render every host and verify the complete installed contract
+- [x] **TASK 12:** Rebuild, re-render every host and verify the complete installed contract
   - **READ:** `docs/architecture.md`: package distribution and generated file boundaries.
   - **READ:** `docs/technology.md`: compiler output and source/mirror conventions.
   - **READ:** `docs/security.md`: scratch fixtures contain no private data or live credentials.
@@ -722,6 +743,201 @@ Implement the twelve approved issue tasks in three groups of 5, 5 and 2 tasks. T
 <!-- bkit:task 12 end -->
 
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** An `ask: false` build that takes a recommended `Stop` can never get past that pause: each `/bkit-build {REF}` resume re-reads the recorded `Stop` and stops again
+      **Severity:** HIGH · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:334` · **Round:** 1
+  - **DONE WHEN:** Owner direction (`build-decision-1-4.md`, design 1) holds in build, debug and ship:
+    - A resume in a live session (not headless) asks the stopped question even when the run's `ask` is false. Build: the Decision Pause at `bkit-build.md:249`. Debug: the loop question with `LOOP_ASK` = false (`bkit-debug.md`, `decisions record --workflow=debug`). Ship: the Merge Question with `MERGE_ASK` = false (`bkit-ship.md:817`).
+    - The automatic `Stop` row (`Stop — recommended; applied without asking`, `decisions.ts:334`, and the debug and ship `decisions record` rows) stays listed in `## Decisions Taken Without You`, but it does not settle the question. Only an owner or manager answer does.
+    - `counters grant` accepts that answer with `ask` false and grants the loop's allowance instead of refusing `ask-off` (`counters.ts:769`).
+    - A resume with nobody to ask (headless) stops again at the same pause with the same handover.
+    - `.bkit/core/.bkit/workflows.md:1046` and the plan Edge Case (plan line 80) describe this resume.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `a resumed ask:false pause whose loop took a recommended Stop is not stopped again without the owner` fails on a resumed pause in a non-headless session reading `loop: "Stop"` back from the headless answer row instead of leaving the question open for the owner
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `a resumed pause with nobody to ask stops again on its recorded Stop` fails on a headless resume leaving the question open or routing anywhere but `loop: "Stop"`
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `an owner answer settles a pause whose automatic Stop stays listed` fails on the owner answer being refused or the automatic `Stop` row being dropped from the rows the summary lists
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `grant gives the allowance for an owner answer at an ask:false pause` fails on `counters grant` exiting 1 with `ask-off` after an owner answer row at a used-up `ask: false` pause
+    - `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` `build, debug and ship ask the stopped question on a live-session resume with ask false` fails on any of `bkit-build.md`, `bkit-debug.md` or `bkit-ship.md` routing a resumed recommended `Stop` straight to its handover without asking in a non-headless session
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** A new pause file with one stepless `Recommended:` line is refused by `decisions counts` (exit 6), but build routes only `decisions check` exit 6, so an unattended run takes the Failure Path over a formatting slip
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:236` · **Round:** 1
+  - **DONE WHEN:** Decision Pause step 2 (`bkit-build.md:236`) and the resume rewrite (`bkit-build.md:67-68`) route a `decisions counts` exit 6 to "fix the line its `problem` names, retry once", the same as a `decisions check` exit 6. Today `decisions counts` refuses a new pause with `{file, problem}` and writes no counts row (`decisions.ts:605-611`). The `decisions check` that follows then reports `no decision-counts row names ...; run ... decisions counts ... then check again` (`open-decision.ts:539`), which points back at counts instead of at the stepless line. The retry re-runs counts on the unchanged file, it refuses again, and "failed retries → Failure Path" ends the run.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/counter-prose-audit.test.ts` `build Decision Pause routes a decisions counts exit 6 to fix its problem and retry` fails on `bkit-build.md` step 2 and the resume rewrite naming a fix-and-retry route only for `decisions check` exit 6
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** A new build run of the same feature reads an earlier run's used-up pause as its own, so its first used-up pause with nobody to ask recommends `Stop` and gives a false reason
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:293` · **Round:** 1
+  - **DONE WHEN:** `earlierUsedUpPause` counts only `decision-counts` rows of the current run: the rows after the run's last `workflow-started` row, or files named `build-decision-{RUN}-*.md`. A run's first used-up pause then recommends `Decide` (or `Stop` only when it has no items of its own). Today the function scans every `decision-counts` row in the feature's `status.jsonl`, which spans runs. It matches only the loop title and the `Group:` header, so a row from `build-decision-1-*.md` makes run 2's first used-up pause set `repeatStop`. That reason reads "an earlier pause at this used-up limit had nobody to ask", which is false when run 1 asked the owner: `asked` is checked for the current run only (`decisions.ts:651-655`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `a used-up pause from an earlier run does not make this run's first used-up pause recommend Stop` fails on `loopRecommended` = `Stop` when the only used-up counts row names a run-1 file and the pause belongs to run 2 (a `workflow-started` row between them)
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** A subagent that appends a decision row without `--invocation` gets `decided.by: owner`, so its own choice is recorded as the owner's, hidden from the run summary and shielded from the corrector
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:1987` · **Round:** 1
+  - **DONE WHEN:** `appendLedgerRows` fills `decided` only from a verified `--invocation` writer. An append without one writes no `decided` block, which `docs/data-schema.md:42` already reads as "a strong pointer of unknown origin". Today `decided.by` = `decidedByWriter(row["by"])` reads the caller-supplied `by`. A row whose `by` lacks `subagent` (or has no `by` at all) is stamped `owner`. That breaks the plan's "derive attribution only from the authorized invocation writer" (plan line 203; line 336: "do not infer approval from ... arbitrary flags"). Once stamped, the row is never rewritten by `bkit-utility-update-decisions` (its line 67), a later departure from it goes to the human (`Decision order` step 1), and `## Decisions Taken Without You` never lists it. Forgetting `--invocation` is an honest misread step, so the severity holds under `Threat model`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `a decision appended without --invocation is not attributed to the owner` fails on the appended row carrying `decided: {by: "owner"}` when its `by` is `{workflow: "plan", step: "plan-generate"}` and no invocation was passed
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** An agent-written decision appended without `--invocation` and without `by.subagent` / `by.model` (for example a `bkit-plan-update` row carrying only `by: {workflow: "plan", step: ...}`) passes `writerProblem` as a plan-orchestrator row and is stamped `decided.by: "owner"`: the agent's choice gains owner authority (step 1 sends later departures to the human) and is left out of `## Decisions Taken Without You`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/telemetry.ts:801` · **Round:** 1
+  - **DONE WHEN:** `decided.by` is `owner` only when the append names a verified `--invocation` whose agent is null (an orchestrator step); a decision row appended without `--invocation` is refused, so attribution never comes from caller-written `by` (plan § Security & Privacy: "derive attribution only from the authorized invocation writer"). The build Decision Pause accept, `bkit-plan-update.md` step 13 and `bkit-debug-failure-remediate.md` step 11 pass `--invocation`, and `ledgers.test.ts:3892`, which now expects `owner` for an invocation-less `by: {workflow: "build"}` row, is updated. Cross-ref: `docs/security.md:64` (the CLI validates the writer before append) and `docs/data-schema.md` row `Ledger decided`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `a decision row appended without --invocation is never stamped decided.by owner` fails on the append exiting 0 and writing `decided: {by: "owner", step: 3}` for a row whose `by` the caller wrote as `{workflow: "plan", step: "plan-update"}`.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Planned tests the build took over
+
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** Take over `append records step and goal in decided` from TASK 5
+  - **DEPENDS ON:** 17
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/ledgers.test.ts` `append records step and goal in decided` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `append records step and goal in decided` fails until TASK 17's code exists: build-plan-tasks in group 4 changed the recorded planned test from TASK 5 at blob b4ae399367a176ca3b7428275a0dbdb818152971
+
+<!-- bkit:task 18 end -->
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Take over `real ledger append refuses supplied attribution without changing bytes` from TASK 5
+  - **DEPENDS ON:** 17
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/ledgers.test.ts` `real ledger append refuses supplied attribution without changing bytes` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `real ledger append refuses supplied attribution without changing bytes` fails until TASK 17's code exists: build-plan-tasks in group 4 changed the recorded planned test from TASK 5 at blob b4ae399367a176ca3b7428275a0dbdb818152971
+
+<!-- bkit:task 19 end -->
+
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** Take over `real appended decision revisions reach only their run summary after resume` from TASK 5
+  - **DEPENDS ON:** 17
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/ledgers.test.ts` `real appended decision revisions reach only their run summary after resume` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `real appended decision revisions reach only their run summary after resume` fails until TASK 17's code exists: build-plan-tasks in group 4 changed the recorded planned test from TASK 5 at blob b4ae399367a176ca3b7428275a0dbdb818152971
+
+<!-- bkit:task 20 end -->
+
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Planned tests the build took over
+
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** Take over `the decisions corrector leaves owner rows to the owner` from TASK 11
+  - **DONE WHEN:** `.bkit/core/engine/audits/repo/agent-wording.test.ts` `the decisions corrector leaves owner rows to the owner` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/agent-wording.test.ts` `the decisions corrector leaves owner rows to the owner` fails until the change that contradicts it exists: build-plan-gaps-remediate-holistic changed the recorded planned test from TASK 11 at blob 51d111fb982eb40741a9228243527baa0ad85fc9
+
+<!-- bkit:task 21 end -->
+
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** An in-run decision append whose `decision-ledger-append` link fails to write has already landed its ledger row, and the retry the error asks for appends a second revision: the build Decision Pause accept, `bkit-plan-update` step 13 and `bkit-debug-failure-remediate` step 11 pass `--invocation` but no `--operation`, so "repeat the call with the same --operation" names an id that was never issued
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2231` · **Round:** 2
+  - **DONE WHEN:** `append` issues the operation itself for every `--ledger=decisions` call whose `--invocation` is a run (`scope` `run`) and names neither `--operation` nor `--issue-operation` (the existing `appendOperationId` path with `issueOperation: true`), as plan Data Schema Integration (plan line 278: "In-run decision appends automatically use the existing durable operation/replay mechanism, including calls that previously omitted an operation") and Task 5 (plan line 548) require. A journal-write failure then exits `EXIT_STAGE` naming the issued operation id, and repeating the identical call replays the receipt and writes only the missing link, so `docs/decisions.jsonl` holds one revision of the key and the summary lists it once. Today `ledgers.ts:2231-2232` forwards only caller flags, `appendLedgerRows` takes the unreceipted branch (`ledgers.ts:2019-2021`), and `journalDecisions` (`ledgers.ts:2181-2185`) fails after the irreversible ledger write; the only test of this path (`ledgers.test.ts:4193`) passes `--operation=op-journal` explicitly, so the callers' real call shape is untested. Cross-ref: `docs/architecture.md:105` ("A repeat call with the same `--operation` finishes a missing link") and `.bkit/core/.bkit/jsonl.md:105`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `an in-run decision append without --operation finishes a failed journal link on retry without a second revision` fails on the second identical `decide(r, failing, "journal-pick")` call (no `--operation`, status file made read-only for the first call only) appending a second `journal-pick` row, so `rowsOf(r).filter((x) => x.key === "journal-pick")` has length 2
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** A live-session resume of an `ask: false` pause whose loop took an automatic `Stop` cannot be told apart from a fresh pause, so `decisions apply --by=headless` writes a second automatic `Stop` and the run stops again without asking the owner, the Task 13 dead end by another path
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:944` · **Round:** 2
+  - **DONE WHEN:** In a session that is not headless, `decisions apply --by=headless` on a pause whose Q1 already holds an automatic `Stop — recommended; applied without asking` row writes no answer row and exits `EXIT_HARD_BLOCKERS` (4) with Q1 in `hardBlockers`, so `bkit-build.md:254` ("exit 4 → step 4, asking only the printed `hardBlockers` questions") asks the stopped question; a headless call keeps today's `loop: "Stop"`. Today the fold drops that row in a live session (`open-decision.ts:331-338`), `pauseOf` hands `applyRecommendations` an undecided Q1 (`decisions.ts:342`), and it appends another automatic `Stop` from the counts row's recommendation, exit 0 with `loop: "Stop"`, routing to the handover (`bkit-build.md:251`). The only thing standing between the resume and that call is the prose at `bkit-build.md:245` ("a resume into a live session finds an automatic `Stop` for Q1"), and no engine output names that `Stop`: `decisions answers` reports Q1 `answer: null` and `status: OPEN` (`decisions.test.ts:3936-3937`), the same as a pause nobody has answered. Each further live resume adds one more automatic `Stop` row, and each is listed in `## Decisions Taken Without You`. Cross-ref: `.bkit/core/.bkit/workflows.md:1046` ("a resume in a live session asks the stopped question even with `ask` false"); `Engine over agents` and `Checks over instructions` in `.agents/rules.md` § Project Goals.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `a live-session apply --by=headless on a pause whose loop already took an automatic Stop asks instead of stopping again` fails on `stoppedPause()` followed by `BKIT_RUNTIME=LOCAL` and a second `decisions apply --by=headless --point=build.verify` exiting 0 with `loop: "Stop"` and leaving two `decision-answer` rows for Q1 instead of exiting 4 with `hardBlockers: [1]` and one row
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** An agent that "reuses the existing key" for a changed decision appends a same-key revision over a `decided.by: owner` row, and the fold makes the agent's choice the winning decision: the owner's recorded decision is silently replaced
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:1987` · **Round:** 2
+  - **DONE WHEN:** `appendLedgerRows` refuses (EXIT_ROW_REFUSED, ledger bytes unchanged) a `decision` row it would stamp `decided.by: agent` when the key's current winning row (highest `ts`) carries `decided.by: owner`, and the refusal names the owner row's key so the departure goes to the human (plan line 42 "The ledger corrector never rewrites an owner row"; plan line 76 "Departing from a row with `decided.by: owner` ... goes to the human"). Today only prompt wording guards it (`agent-wording.test.ts` `the decisions corrector leaves owner rows to the owner`), while `bkit-plan-generate.md:126-127`, `bkit-plan-update.md:99` and `bkit-debug-failure-remediate.md:98` all tell agents to reuse an existing key, so one misclassified departure or one injected instruction in untrusted evidence overwrites owner authority; the run summary then lists only the key and step, never that an owner decision was replaced, and the runless corrector has no summary at all. The refusal has a route: `.bkit/core/prompts/bkit-utility-update-decisions.md`, whose normal job is revising stale decisions, tells the corrector that on an owner row it writes nothing, records `owner decision {key} looks stale: {evidence}` as a finding for the owner, and goes on with the other rows; the added words fit within the prompts word ceiling (`pnpm bkit:text:ceiling check` ok), paid from lines this branch added, never from shared clauses. Cross-ref: `docs/security.md:64` (the command validates the writer before append), `docs/security.md` § Untrusted Content & Prompt Injection.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `an agent revision of an owner decision key is refused before any write` fails on the second append (a `--agent=bkit-plan-update` invocation, same `key` as a row first appended through an orchestrator invocation) exiting 0 and `ledgers query --key` folding to `decided: {by: "agent"}`
+    - `.bkit/core/engine/audits/repo/agent-wording.test.ts` `the decisions corrector reports a stale owner decision as a finding and writes nothing` fails on `bkit-utility-update-decisions.md` having no process line that pairs an owner row with `looks stale` and a finding for the owner
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** The decisions corrector mints its own invocation; if it misses the separate `Add --agent=bkit-utility-update-decisions` bullet, every correction it appends is stamped `decided.by: owner`, so an agent's rewrite gains owner authority and is shielded from later correction
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/status.ts:670` · **Round:** 2
+  - **DONE WHEN:** a standalone invocation can no longer give a shipped subagent orchestrator attribution: `status invocation --standalone=utility --name={n}` refuses (non-zero exit, no invocation issued) without `--agent={n}` when `{n}` names a shipped subagent prompt, so the corrector's write fails loudly instead of being stamped `decided.by: owner`. The engine never infers the agent from `--name`: attribution comes only from the declared invocation writer, as TASK 17's DONE WHEN requires ("attribution never comes from caller-written `by`"). Today the standalone branch (`status.ts:670-697`) issues `agent: null`, `withInvocationBy` leaves `by.subagent` unset, `writerProblem` accepts the row as the `utility` orchestrator, and `decidedByWriter` (`ledgers.ts:1991`) stamps `owner`. Only the wording test `agent-wording.test.ts:410` guards the bullet (`bkit-utility-update-decisions.md:77`). This is the same honest-misread class as TASK 16/17, through the one remaining path where a subagent issues its own invocation for a decision append; plan § Security & Privacy: "derive attribution only from the authorized invocation writer". Cross-ref: `docs/security.md:64`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `a decisions-corrector revision through its own standalone invocation is never stamped owner` fails on a decision row appended with the invocation from `status invocation --standalone=utility --name=bkit-utility-update-decisions` (no `--agent`) exiting 0 with `decided: {by: "owner"}`
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `a standalone invocation named for a shipped subagent without --agent is refused` fails on the issued invocation exiting 0 with `agent: null`
+
+<!-- bkit:task 25 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Challenge round 1 findings
+
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** A plan run whose `@bkit-plan-update` fix rerun (or `@bkit-plan-generate` PENDING rerun) must append the decision row that `plan-check --ledger-rows` reported missing stops at the **Failure Path**: the rerun Context names no `Invocation id`, and `ledgers append` now refuses every decision row without `--invocation`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2013` · **Round:** 1
+  - **DONE WHEN:** Every dispatch of a decision-writing subagent hands it an invocation id: the plan-generate PENDING rerun (`.bkit/core/workflows/bkit-plan.md:281`, `{INVOCATION}`), the plan-update fix rerun after `plan-update-check.md` (`bkit-plan.md:427`, the step's `{UPDATE_INVOCATION}`) and the plan-update fix rerun after `plan-answers-check.md` (`bkit-plan.md:552`, that round's `{UPDATE_INVOCATION}`). Today `bkit-plan-update.md` step 13 says "Pass `--step` ... and `--invocation` from your Context", but those Contexts carry none, so the append hits the `unattributed` refusal ("a decision row needs --invocation"). The key stays missing, the second `plan-check` exit 1 routes to **Failure Path** (`:426`) or commits nothing (`:551`), and an unattended plan run stops on a defect (`Runs finish unattended`). Plan Task 17's DONE WHEN ("`bkit-plan-update.md` step 13 ... pass `--invocation`") holds only for the first dispatch. Cross-ref: `docs/security.md:64` (the CLI validates the writer before append), `.bkit/core/.bkit/jsonl.md:105`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `every dispatch of a decision-writing subagent hands it an Invocation id` fails on `bkit-plan.md:281`, `:427` and `:552`: for each workflow line matching ``/invoke `@(bkit-plan-generate|bkit-plan-update|bkit-debug-failure-remediate)`/i``, neither the line nor its next line matches ``/invocation( id)?: `?\{[A-Z_]*INVOCATION\}/i`` (the first dispatches at `:277`, `:412`, `:416`, `:540`, `bkit-build.md:1270` and `bkit-debug.md:642` already pass)
+
+<!-- bkit:task 26 end -->
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** An agent that "reuses the existing key" for a changed decision appends a same-key revision over a legacy `accepted by owner` row, and the fold makes the agent's choice the winning decision: every owner decision recorded before this change (40 winning rows in this repo's `docs/decisions.jsonl`) can be silently replaced, because the TASK 24 refusal only sees an explicit `decided.by: owner` — accepted by owner
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:2002` · **Round:** 1
+  - **DONE WHEN:** No engine change. The owner chose to keep legacy `accepted by owner` rows (40 winning rows in this repo's `docs/decisions.jsonl`) protected by the corrector instructions alone (`.bkit/core/prompts/bkit-utility-update-decisions.md`, Task 11), with no migration and no engine check; plan line 293 says so. The engine refusal stays limited to an explicit `decided.by: owner` (Task 24).
+  - **TEST EXCEPTION:** No engine behaviour changes, so no planned test applies; legacy rows stay protected by the corrector instructions only (owner, 2026-12-12)
+
+<!-- bkit:task 27 end -->
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** An owner decision recorded on `dev` after a build or debug worktree was cut is silently replaced when that worktree lands: its subagent revises the same `key`, `appendLedgerRows` checks only the worktree's own `docs/decisions.jsonl`, which lacks the owner row, and `unionLedgers` / `merge=union` then let the later agent row win the fold — accepted by owner
+      **Severity:** MEDIUM · **Class:** architectural · **Fixable:** false · **Location:** `.bkit/core/engine/commands/workflow/ledgers.ts:1996` · **Round:** 2
+  - **DONE WHEN:** No agent revision becomes the winning row over a `decided.by: owner` row of the same key, including when the owner row reaches the ledger through `unionLedgers` (`.bkit/core/engine/commands/workflow/ledgers.ts:1586`, which appends fresh lines with no writer or attribution check), `branches rebase`, `branches sync` or `branches land`. No agent can settle this alone, because the Task 24 refusal is an append-time check on a branch-local file and closing the gap moves the policy to another layer. The owner must decide where the owner-row protection lives: (a) the decisions fold (`fold`, `ledgers query`, `ledgers compact`) never lets a `decided.by: agent` row win over an earlier `decided.by: owner` row of the same key; (b) a post-merge check (`branches land` or `bkit check`) refuses a ledger where an agent row follows an owner row on one key; or (c) the cross-branch gap is accepted and recorded as a deferral. Cross-reference: `docs/data-schema.md:42` derives `decided` at append time only; `docs/data-schema.md:50` and `.bkit/core/.bkit/jsonl.md:345` describe union merges that keep both sides; `docs/security.md:64` puts writer validation before append, and nothing re-validates after a union.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `an agent revision unioned in after an owner decision on the same key never becomes the winner` fails on this sequence: checkout B appends key `K` through an orchestrator invocation (`decided.by: owner`); worktree A, whose ledger holds no row for `K`, then appends `K` through a `--agent=bkit-debug-failure-remediate` invocation and exits 0; `unionLedgers(A, B)` returns cleanly; and `ledgers query --ledger=decisions` in B returns A's `decided.by: agent` row as `K`'s winning row.
+  - **TEST EXCEPTION:**
+    - `.bkit/core/engine/commands/workflow/ledgers.test.ts` `an agent revision unioned in after an owner decision on the same key never becomes the winner` — I accepted Task 28 unbuilt so there is no code for the test to prove (owner, 2026-12-12)
+
+<!-- bkit:task 28 end -->
+<!-- bkit:group 9 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -137,7 +137,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:46`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 52 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
+  - `bkit-design-brainstorm-ideate-1:47`: "existing code, minimal new infrastructure and the fastest path to ship" the lens ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do; line 52 'Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly' condenses `improve-over-duplicate` / `no-speculative-scope`
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -147,6 +147,21 @@ Clause section lines:
 ```retired
 **End-state over diff-size:** NEVER pick a solution for its lower cost of change; ALWAYS pick the solution with the best quality of end state.
 **End-state over diff-size:** AI makes changes cheap. NEVER pick solutions based on lower cost-of-change; ALWAYS pick the solution with best quality-of-end-state.
+```
+
+### decision-order
+
+- rule: Universal Rules › Basic Principles
+- carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-plan-generate`, `bkit-design-brainstorm-ideate-1`, `bkit-design-brainstorm-ideate-2`, `bkit-design-brainstorm-ideate-3`, `bkit-design-review-1`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+
+```text
+**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
+```
+
+```retired
+**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what the framework or runtime docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
+**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Treat earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers; depart from one only on today's evidence, and name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow what the framework or runtime docs recommend (`Research / investigate first`), citing the fetched page, unless it works against a `Project Goals` goal. 5) Pick the option at least as good as every other on usability, maintainability, speed and running cost (tokens, compute, money; not the cost of change, `End-state over diff-size`) that works against no goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
+**Decision order:** Choose between options by these steps, in order, and say which step decided: 1) Drop any option that breaks a rule, is not correct, or loosens security; a goal never lowers a severity or softens a verdict. A major change, a change to what the task delivers, or a departure from a decision the owner made goes to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, the existing code) as strong pointers, not settled answers: decide again on today's facts, and name the earlier decision and your evidence when you depart from it. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow what the framework, the runtime or their official docs recommend for this case (`Research / investigate first`), and cite the fetched page, never against a `Project Goals` goal. 5) Pick the option at least as good as every other on usability, maintainability, speed and running cost (tokens, compute, money; never the cost of making the change, `End-state over diff-size`), never one that works against a `Project Goals` goal. 6) When no option is best on all four, or options tie, the `Project Goals` decide, the earlier goal first: name the goal. With no goals (a missing or empty section) the tie stays open. 7) When no step decides, the choice stays open, with your recommendation.
 ```
 
 ### improve-over-duplicate
@@ -161,9 +176,9 @@ Clause section lines:
 - hook:
   - specialised: `gateguard-new-file`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:49`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:50`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
-  - `bkit-design-brainstorm-ideate-2:48`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
+  - `bkit-design-brainstorm-ideate-2:49`: "as a default" 'Ignore "we already have X" as a default' runs against `improve-over-duplicate` (ALWAYS extend existing solutions); deliberate lens, reconciled later in design-generate
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -232,7 +247,7 @@ Clause section lines:
   - condensed: `bkit-design-brainstorm-ideate-1`
   - applies: `bkit-plan-review-1`
 - drift:
-  - `bkit-design-brainstorm-ideate-1:49`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
+  - `bkit-design-brainstorm-ideate-1:50`: "Prefer reuse, then extending, then new code" condenses `improve-over-duplicate` / `no-speculative-scope`, but the line 49 lens (existing code, minimal new infrastructure, fastest path to ship) ranks by cost-of-change, which `end-state-over-diff-size` says NEVER to do
     - kept: deliberate ideation lens; each ideate agent argues one angle and `bkit-design-generate` reconciles the approaches
 
 ```text
@@ -253,10 +268,11 @@ Clause section lines:
   - applies: `bkit-design-review-1`
 
 ```text
-**Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
+**Research / investigate first:** Before building something new, check whether something the project already uses (framework, runtime, platform, library, design system) provides it, and what current best practice is. Prefer what it or its official docs provide to building your own.
 ```
 
 ```retired
+**Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
 **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer official docs and code you found to custom code.
 **Research / investigate first:** Before implementing, search `{framework / runtime} {capability} built-in` and `{problem} best practice {current year}`. Prefer official docs and code you found to custom code.
 **Research / investigate first:** Search `{framework / runtime} {capability} built-in` and `{problem} best practice {current year}` before implementing code. Prefer official docs / discovered code over custom code.
@@ -283,7 +299,7 @@ Clause section lines:
 ### recommend-do-not-decide
 
 - rule: Universal Rules › Basic Principles
-- carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`
+- carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`
 - workflow:
   - condensed: `bkit-build`, `bkit-design`
   - specialised: `bkit-build`, `bkit-design`
@@ -292,10 +308,11 @@ Clause section lines:
   - applies: `bkit-design-review-2`
 
 ```text
-**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 ```
 
 ```retired
+**Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
 **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval. Inside `/bkit-*` workflows the human has pre-approved the steps, so run them without requesting confirmation.
 **Recommend, do not decide:** Agents propose and humans approve. Two models agreeing is a strong signal, not a mandate. The human has pre-approved the steps inside `/bkit-*` workflows, so run them without requesting confirmation.
 **Recommend, do not decide:** Agents propose, humans approve. Two-model agreement is a strong signal, not a mandate. Steps inside `/bkit-*` workflows are pre-approved by the human; do not request confirmation for them.
@@ -1247,7 +1264,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:485`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:488`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -1648,7 +1665,7 @@ Clause section lines:
   - condensed: `bkit-debug-failure-diagnose`, `bkit-plan-review-1`, `bkit-plan-review-2`
   - specialised: `bkit-utility-update-decisions`
 - drift:
-  - `bkit-utility-update-decisions:59`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
+  - `bkit-utility-update-decisions:60`: "Fold the `docs/decisions.jsonl` ledger by `key`, highest `ts` wins" Applies `check-gotchas-first`'s knowledge.jsonl fold to docs/decisions.jsonl; rules.md has no decisions-read rule
     - kept: every append-only ledger is read by folding on `key` with the highest `ts` winning (`.bkit/jsonl.md`); `check-gotchas-first` names the knowledge ledger only
 
 ```text
@@ -1751,7 +1768,7 @@ Clause section lines:
 - prompt:
   - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-verify`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - drift:
-  - `bkit-build-plan-gaps-remediate:109`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-build-plan-gaps-remediate:110`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1819,7 +1836,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:92`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:93`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2149,6 +2166,14 @@ Clause section lines:
 **Multi-store writes:** Each write path keeps every store that a read depends on current, under a privilege that can write it. Check every returned error and never swallow it. A privilege or constraint failure reaches the caller instead of a reported success.
 ```
 
+### decide-or-ask
+
+- rule: Orchestrator Rules › Agent Management
+
+```text
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Otherwise** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
+```
+
 ### auto-apply
 
 - rule: Orchestrator Rules › Agent Management
@@ -2159,10 +2184,11 @@ Clause section lines:
   - specialised: `bkit-audit-red-team`
 
 ```text
-**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, pick the option you recommend and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
+**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, take the option `Decision order` picks and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
 ```
 
 ```retired
+**Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** a rule asks a person or says **STOP** → follow the route the step names. **If** the step names none → for a choice, pick the option you recommend and say so in the step's output; for an action, do not take it, record it as a block in the step's output and continue.
 **Auto-apply:** Do not request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
 **Auto-apply:** NEVER request human confirmation between procedure steps, except at a workflow's named decision points. **If** there is a single recommended option → document it and proceed.
 **Auto-apply:** NEVER request human confirmation between procedure steps, except a workflow's named decision points. **If** single recommended option → document and proceed.
@@ -2589,10 +2615,11 @@ One `### {name}` per clause, in the lines of § Format, Clause section lines. He
 - carriers: prompt all
 
 ```text
-**Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+**Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 ```
 
 ```retired
+**Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`; skip its `Orchestrator Rules`.
 **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`; skip its `Orchestrator Rules`.
 **Rules:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`; skip its `Orchestrator Rules`.
@@ -3847,7 +3874,7 @@ Update **Create** after each {{unit}} — append {{entry}} at EOF via Bash `echo
 - rules: where-used
 - anchored: yes
 - tags: check-gotchas-first
-- carriers: prompt `bkit-plan-review-*`, `bkit-debug-failure-diagnose`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
+- carriers: prompt `bkit-debug-failure-diagnose`, `bkit-plan-review-2`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`
 
 ```text
 by `key`, highest `ts` wins → read only the winning rows where `status` is {{status}}.
@@ -4836,7 +4863,7 @@ Maintenance: Ongoing cost.
 - carriers: prompt `bkit-design-brainstorm-*`
 
 ```text
-Lead with the recommended approach.
+Lead with the recommended approach, naming its `Decision order` step and goal.
 ```
 
 ### brainstorm-decisions
@@ -4869,10 +4896,11 @@ Decisions — decided, alternatives, why.
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
-merge with max-wins on `CRITICAL`, apply `OPTIONAL` on merit. Single-input findings are normal, not outvoted.
+merge with max-wins on `CRITICAL`, apply `OPTIONAL` by `Decision order`. Single-input findings are normal, not outvoted.
 ```
 
 ```retired
+merge with max-wins on `CRITICAL`, apply `OPTIONAL` on merit. Single-input findings are normal, not outvoted.
 merge with max-wins on `CRITICAL`, apply OPTIONAL on merit. Single-input findings are normal, not outvoted.
 ```
 
@@ -4908,10 +4936,11 @@ Apply every `CRITICAL` item; no consensus required. **If** findings conflict →
 - carriers: prompt `bkit-design-update`, `bkit-plan-update`
 
 ```text
-Apply each `OPTIONAL` item on merit. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
+Apply each `OPTIONAL` item by `Decision order`. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 ```
 
 ```retired
+Apply each `OPTIONAL` item on merit. No consensus is required. **If** it conflicts with an applied `CRITICAL` item or expands scope → skip it.
 `OPTIONAL` items — apply each on merit; no consensus required. **If** conflict with applied `CRITICAL` or scope expansion → skip.
 OPTIONAL items — apply each on merit; no consensus required. **If** conflict with applied `CRITICAL` or scope expansion → skip.
 OPTIONAL items — apply each on individual merit; no consensus required. **If** conflict with applied `CRITICAL` or scope expansion → skip.
@@ -6292,15 +6321,6 @@ Record the failure, abort any rebase, release the lock
 **If** exit 10 → the record did not reach the remote: add the line `Record not pushed: the handover commit is only in {WORKTREE_PATH}, and the links in this run's comments open once it is pushed` to the final message → **If** `tracker.done` = false → post `comment` via the tracker MCP per the header's fallback section → step {{step}}.
 ```
 
-### workflow-limit-ask-off-failure
-
-- workflow: where-used
-- carriers: workflow `bkit-debug`, `bkit-ship`
-
-```text
-`ask` = false, or headless → **Failure Path**.
-```
-
 ### workflow-limit-asks-allowance
 
 - workflow: where-used
@@ -6339,7 +6359,16 @@ Post `comment` (when non-null).
 - carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
 
 ```text
-Stopped by the owner{{runtime?}}; run stays IN_PROGRESS.
+Stopped by {{who}}{{runtime?}}; run stays IN_PROGRESS.
+```
+
+### workflow-related-decisions-unreadable
+
+- workflow: where-used
+- carriers: workflow `bkit-design`, `bkit-plan`
+
+```text
+**If** `related-decisions.md` is unreadable or incomplete → say so in the reader's Context.
 ```
 
 ### workflow-question-no-reset
@@ -7997,15 +8026,6 @@ Worktree removed and feature branch deleted
 
 ```text
 `{LABEL_FLAGS}` as in sub-step {{step}}:
-```
-
-### workflow-else-max-retry
-
-- workflow: repeatable
-- carriers: workflow `bkit-debug`, `bkit-ship`
-
-```text
-**Else** → **Failure Path** (exit 1: {{also?}}max-retry exhaustion).
 ```
 
 ### workflow-resolve-repo-branch
@@ -10320,7 +10340,7 @@ Two bullets in the `**Rules:**` block, identical in every file: the `external-in
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` and `Commit only your files` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which breaks ties between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` is `Orchestrator Rules` only and inlined in no prompt.
+`.agents/rules.md` is a 2x2: `bkit Rules` and `Project Rules` each split into `Universal Rules` (binds every agent) and `Orchestrator Rules` (workflows / commands only — git, CI, merge, tracker, and human-gate rules a leaf must not act on). **bkit rules are copied:** the `**Rules:**` block after `**Contract:**` holds, word for word and in `rules.md` order, every bkit `Universal Rules` bullet whose `- carry:` line in `.bkit/instructions.md` names the prompt (the agent acts on it: its carriers plus its tool set — `Bash` → `Destructive git`, `Other parallel agents`; `Edit` / `Write` plus `Bash` → `Edit tools`). A rule never appears in `**Protocol:**` or `**Contract:**` as well. The block leaves out a rule the prompt states elsewhere: the docs step carries `Review docs first`, and `**No commits:**` stands in for `Pushes`, and for `Commits` and `Commit only your files` unless the line permits `git add`. A leaf sees only the bkit rules its carry lines name and the ones its prompt states this way. **Project rules are read:** a prompt with `Grep` or `Bash` says ``Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.``, so its agent never loads the bkit block it already carries; a prompt with neither says ``Read `.agents/rules.md` below `<!-- bkit:end -->` → …``. Either way a consumer's universal rules, `Project Goals` (a third section a leaf reads, which `Decision order` weighs between options the rules both allow) and `Project Settings` reach leaves while their orchestrator-only rules do not. The split is the consumer's declaration of which is which. Subsection names are shared across the two groups (`Agent Management`, `Git, CI & Merges`); a subsection is omitted only where it has no entry. **Position is contract:** `**Rules file:**` is always the first bullet of the `**Protocol:**` block, in every prompt and every workflow. Workflows and the repo-only `utility-*` agents (they push and merge) take the unscoped `**Rules file:**` line, and the entry files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/bkit-rules.mdc`, un-quoted `- **Rules:**`) the same text under `**Rules:**`: ``Read `.agents/rules.md` → follow all rules.``. `.bkit/core/engine/tools/instructions.test.ts` asserts the three header blocks, the `**Rules file:**` anchor, the block and order of every placed header clause, `rules-leaf` forbidden on workflows and `utility-*` agents, both groups under `bkit Rules`, and a universal counterpart for every orchestrator subsection; `.bkit/core/engine/tools/instructions-coverage.test.ts` asserts every prompt holds each rule its carry line names, no prompt holds a bkit rule no carry line names, and every prompt carries at least one. **Assertions stop at `bkit:end`:** `Project Rules` is consumer-owned; `bkit install` never writes it and `bkit check` ignores it. Header clauses (`**Order:**`, `**No improv:**`, `**No commits:**` (prompts with `Bash`)) stay inline in every prompt they apply to. `**Auto-apply:**` and `**Decide or ask:**` are `Orchestrator Rules` only and inlined in no prompt; `**Decision order:**` is a `Universal Rules` bullet copied into each prompt whose carry line names it.
 ```
 
 ### agents-docs-md-read-exemption
@@ -10773,7 +10793,13 @@ Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`,
 A group-gate failure is never an item: the loop question carries it.
 **If** `PAUSE_QUESTION` = `CHALLENGE`:
 **If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per location in `CHALLENGE_OVERFLOW_LOCATIONS`.
-**If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per task of `CHALLENGE_TASKS`, naming the in-goal counts in `CHALLENGE_IN_GOAL_COUNTS`. Write `Recommended: B) Fix now` for each `CRITICAL` or `HIGH` task item. `Fix now` with no direction keeps the task as written.
+**If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per task of `CHALLENGE_TASKS`, naming the in-goal counts in `CHALLENGE_IN_GOAL_COUNTS`. Write `Recommended: B) Fix now — step 1: {reason}` for each `CRITICAL` or `HIGH` task item. `Fix now` with no direction keeps the task as written.
+**If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
+**If** either exit 1 **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_LOOP` = `verify`, so the pause also asks whether to try another round.
+**If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.verify.maxAttempts` is used up.
+**If** exit 1 → `PAUSE_LOOP` = `holistic`, so the pause also asks whether to try another round.
+**If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.holistic.maxAttempts` is used up.
+**If** either exit 1 **or** `TEST_ROUNDS` = `PAUSE_MAX` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause** — `build.tests.maxAttempts` is used up.
 **Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
 Title each item with its task number, if any, then its `Location` in brackets.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
@@ -10783,25 +10809,24 @@ Title each item with its task number, if any, then its `Location` in brackets.
 Check a red gate against the base commit, before the file exists. **If** `PAUSE_QUESTION` = `TESTS_LOOP` **or** `GATE_VERDICT` = FAIL → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
 Offer only the file's options for each question; NEVER add one.
-`decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
+`decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
+Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
+**If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
+**Else** → take each recommendation:
+Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`); write no `by`. Write a `summary` that names `{FID}`, step `{PAUSE_STEP}` and the gap or finding, and set `rationale` = `accepted by owner: {human's reason}`.
 **If** exit 4 **and** `RUNTIME_HEADLESS` = true → **Failure Path** naming each printed `hardBlockers` question.
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
 Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
 Route — first match wins:
 **If** `GATE_VERDICT` = FAIL → sub-step 8, for a round that fixes the gate.
-**If** exit 1 **and** `LIMIT_ASK` = true → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.verify.maxAttempts` is used up, so the owner decides.
-**If** exit 1 → **Failure Path** — `build.verify.maxAttempts` is used up.
 **If** exit 0 **and** `VERIFY_VERDICT` = FAIL **and** either `VERIFY_FIXABLE` = false **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
 **If** exit 0 **and** `VERIFY_VERDICT` = FAIL → Step 9, for a round that fixes only the fixable gaps.
 **If** exit 0 **and** `VERIFY_ROUNDS` < `PAUSE_MAX` → Step 9. Fixable gaps and group-gate failures are always fixed, never asked.
-**If** exit 0 **and** `VERIFY_VERDICT` = PASS **and** `LIMIT_ASK` = true → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — no round is left to fix the group gate, so the owner decides whether to try another round.
-**If** exit 0 **and** `VERIFY_VERDICT` = PASS → **Failure Path** — no round is left to fix the group gate.
 **If** `From: holistic`, `From: tests` **or** `From: challenge` → put it in a new last group, keeping each new group within the caps.
 Route — first match wins:
 Route on `status resume`:
 **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
 **If** `counted` = false → run step 2's `decisions counts` block, `{COUNT_FLAGS}` empty.
-Run step 2's `decisions check`. Exit 6 → fix per `problem` and retry once. Failure → **Failure Path**.
 On success → **Decision Pause** step 2's final hold, then step 3.
 **Owner decisions:** A subagent learns the owner's answers by running `bkit decisions answers --file=<decision file>` on each decision file in its `Read`, plus that file's `Owner:` lines, and a `Fix now` direction from its task block. NEVER restate, summarise or paraphrase an owner's answer in a subagent's `Context`.
 Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
@@ -10816,7 +10841,6 @@ Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {
 **If** the task has no `TEST FIRST` → the field holds `{human's reason} (owner, {YYYY-MM-DD})` alone.
 The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a second one.
 **Else**:
-Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom). Set `by.step` = `build-decision`, write a `summary` that names `{FID}`, step `{PAUSE_STEP}` and the gap or finding, and set `rationale` = `accepted by owner: {human's reason}`.
 **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
 **Accept (assumed)**, written by `decisions apply` → write nothing else: no `docs/decisions.jsonl` row and no `TEST EXCEPTION`. Ship asks the owner to confirm the item later.
 **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
@@ -10844,7 +10868,6 @@ Derive the attempt the holistic report is named for:
 **If** `HOLISTIC_VERDICT` = CONCERNS **or** `HOLISTIC_VERDICT` = FAIL → sub-step 8.
 **If** `HOLISTIC_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 11.
 Route on the holistic fix rounds of this run:
-**If** `LIMIT_ASK` = true **and** exit 1 → `PAUSE_LOOP` = `holistic`, so the pause also asks whether to try another round.
 **If** exit 0 **and** `GATE_VERDICT` != FAIL **and** `HOLISTIC_FIXABLE` = false → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
 **Run only if** sub-step 8 **or** the **Decision Pause** routed here. Read status.jsonl and derive the next `STRATEGY`:
 **If** `HOLISTIC_ATTEMPT` is not held (resumed into this sub-step) → read the last holistic round's attempt back with sub-step 5's `counters derive` block.
@@ -10859,7 +10882,7 @@ No-progress holistic round routed
 **If** `CHALLENGE_ROUND` = `CHALLENGE_MAX` already → `CHALLENGE_DONE` = true.
 **Else** → `CHALLENGE_ROUND` = `CHALLENGE_ROUND` + 1.
 **If** exit >= 2 → **Failure Path**.
-[workflow-pushes] Record the wait (step 4 `owner-pause` block). Create `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md` = step 4's message, word for word, then the decision file, plus the line `Stopped by the owner ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.`; `REF` empty → `{FID}`. Then keep the record:
+[workflow-pushes] **If** `PAUSE_ASK` = true, record the wait (step 4 `owner-pause` block). Create `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md` = `PAUSE_SHOW`, then the decision file, plus the line `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.`; `REF` empty → `{FID}`. Then keep the record:
 [workflow-pushes] **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
 [workflow-pushes] **Else** → push the record, but NEVER onto a branch with an open PR:
 Release the lock. NEVER run `workflows fail`:
@@ -10945,14 +10968,11 @@ Hold `parentSha` as `GROUP_BASE`. **If** the derivation returned null → **Fail
 **If** `VERIFY_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 7 without asking, which briefs the next group or goes to Step 10 when none is open.
 **If** `VERIFY_VERDICT` = CONCERNS **or** `VERIFY_VERDICT` = FAIL **or** `GATE_VERDICT` = FAIL → route on the group's verify rounds:
 **If** `GROUP_BASE` is not held (a Decision Pause re-run or a resume) → re-derive it first:
-**If** `LIMIT_ASK` = true **and** either exit 1 **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_LOOP` = `verify`, so the pause also asks whether to try another round.
-**If** exit 1 **and** `LIMIT_ASK` = true → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.holistic.maxAttempts` is used up, so the owner decides.
-**If** exit 1 → **Failure Path** — `build.holistic.maxAttempts` is used up.
 Test-first reds audited (`tests green`)
 Group diff cut from its start commit (`context diff`)
 Group gate verdict decided
 Unfixable gaps routed
-Exhausted fix loop asked in a session, or sent to the Failure Path
+Exhausted fix loop sent to the Decision Pause
 Read status.jsonl and derive the next `STRATEGY`:
 Read status.jsonl and derive the next `STRATEGY`:
 **If** `VERIFY_VERDICT` is not held (resumed into this step) → read group `{GROUP}`'s last verify round back, one block at a time:
@@ -10995,11 +11015,9 @@ Merge route followed
 Derive the attempt the test log is named for:
 Run this block exactly as written:
 **If** `TEST_VERDICT` = FAIL → route on the test rounds:
-**If** `LIMIT_ASK` = true **and** either exit 1 **or** `TEST_ROUNDS` = `PAUSE_MAX` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause** — `build.tests.maxAttempts` is used up, so the owner decides whether to try another round.
-**If** exit 1 **or** `TEST_ROUNDS` = `PAUSE_MAX` → **Failure Path** — `build.tests.maxAttempts` is used up, so no round is left.
 **If** `TEST_TREND` = `stuck` **or** `worse` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause**.
 Tests executed
-Exhausted test loop asked in a session, or sent to the Failure Path
+Exhausted test loop sent to the Decision Pause
 Finish, then re-run Step 12:
 Strategy read before invocation
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
@@ -11110,13 +11128,12 @@ Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Origi
 **Scope:** Fix the feature's failures, and push the fixes to its branch.
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or once the feature's runs hold `debug.fix.maxAttempts` Remediate rows. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
-**If** `LOOP_ASK` = false **and** `LOOP_ROUTINE` is not held → record the choice:
+**If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step. **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question; a resume with nobody to ask (headless) stops again. Else **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5; record it → step 5:
 The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 Record the wait → end turn → wait for the answer:
 **If** the answer is `Try again` **and** `LOOP_LIMIT` = true → give soak one more full allowance, clear `LOOP_LIMIT` → return to the calling step:
 **If** the answer is `Try again` → return to the calling step.
 **If** the answer is `Stop` → step 5.
-Create `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md` with the question, the answer, and the line `Stopped by the owner; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.`
 Unasked non-routine choices recorded (`decisions record`)
 Used-up soak given its allowance on `Try again` (`counters grant`)
 Wait and reply recorded (`owner-pause`, `owner-answer`)
@@ -11221,11 +11238,10 @@ PR created or adopted
 Compose the loop question (writes nothing):
 **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND` = `LOOP_TREND_LINE` = `progress could not be read` → step 2.
 **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
-**If** `LOOP_ASK` = false **or** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
 `LOOP_SHOW` word for word: the attempt line, the failure counts, Q1, its two answers, the recommendation and the default.
 `LOOP_ARTIFACT` in one line.
-Asked only with `ask` = true, not headless, and `askNow` true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
-**If** exit 1 **and** `LOOP_ASK` = true → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
+Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
+**Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
 ```
 
 #### bkit-design
@@ -11243,13 +11259,16 @@ Every question counts as unanswered at stop.
 Then write the draft scenario per step 4 without asking → step 5.
 Read `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`.
 **If** an earlier run left a `docs/plans/{YYYYMM}/logs/{FID}/design-grill-*.md`:
-The newest one's `Settled` entries stay settled.
+The newest one's `Settled` entries stay settled; one that new evidence contradicts is asked again.
+Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6) and `Default if unanswered: the design assumes A`, each on its own line.
+Ask last: `**Q{n} — Draft acceptance scenario:** accept the draft with the answers above as the design's starting point?` with the option lines `A) Yes — the draft becomes the design's starting point` and `B) No — the draft is revised from your reply before the design starts`, then `Recommended: A) Yes — step {n}: {why}` and `Default if unanswered: the design assumes A`.
+The `### Settled`, `### Assumed, not confirmed` and `### Open` headings, with one `- Q{n} {title}: {answer}` line per question; an `Assumed` line ends `— step {n}: {why}`.
+Save the active decisions for the readers, who have no shell (also on resume):
 Its `Draft Acceptance Scenario` is the starting draft for step 4.
 Ask only what they leave open, or what the issue text has changed since.
 Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
 Ask the whole frontier as one turn, in one message. A question that depends on another in the same turn waits for a later turn.
 For each question:
-Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — {why}` and `Default if unanswered: the design assumes A`, each on its own line.
 Narrate `design grill: turn {k} of {GRILL_TURNS}` → record the wait → end turn → wait for answers:
 **If** the human says stop → write the draft scenario per step 4 without asking → step 5.
 **If** frontier empty **or** `GRILL_TURNS` - 1 turns asked → step 4.
@@ -11261,7 +11280,6 @@ Draft the acceptance scenario from the whole context: `docs/plans/{YYYYMM}/logs/
 `Process Sketch` — 3-7 `WHEN X → THEN Y` lines with the same examples: outcomes, not implementation steps.
 Show the whole draft.
 Then ask one question per item the draft inferred instead of taking it from the context or an answer, in the step 2 format, with the recommended answer = as drafted.
-Ask last: `**Q{n} — Draft acceptance scenario:** accept the draft with the answers above as the design's starting point?` with the option lines `A) Yes — the draft becomes the design's starting point` and `B) No — the draft is revised from your reply before the design starts`, then `Recommended: A) Yes — {why}` and `Default if unanswered: the design assumes A`.
 Narrate `design grill: turn {k} of {GRILL_TURNS} — draft acceptance scenario` → record the wait (step 2 block with `reason=draft`) → end turn → wait for answers.
 Record each reply per step 2.
 Fold the answers into the draft. Route:
@@ -11269,7 +11287,6 @@ Fold the answers into the draft. Route:
 Create `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` with, in order:
 The `## Grill decisions — the owner's answers in this run, the newest text` heading.
 The line `Settled = the human's answer; the design follows it and flags any departure for the human to confirm. Assumed = unconfirmed default; override only with a stated reason. Open = unknown; the design states how it resolves each.`
-The `### Settled`, `### Assumed, not confirmed` and `### Open` headings, with one `- Q{n} {title}: {answer}` line per question.
 The `### Draft Acceptance Scenario` heading, with the draft's four parts as `####` sub-headings.
 Unanswered at stop → `Assumed, not confirmed`, with the recommended answer.
 "don't know" → `Open`.
@@ -11310,7 +11327,9 @@ Find the parent design, the workstreams this plan covers and the audit reports: 
 **If** exit 1 → leave `PARENT_FID` empty.
 Check the plan's groups and task blocks, and that every symbol it names exists:
 **No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
-**If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
+[local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
+Hold `invocation` of `cd "{REPO_ROOT}" && "{BKIT}" status invocation --workflow=plan --step=plan-close-workflow --file="{REPO_ROOT}/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl" --agent=bkit-plan-update` as `UPDATE_INVOCATION`.
+**If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what '{OUTBOX}/plan-answers-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."`, Update: `docs/plans/{YYYYMM}/{FID}-plan.md` → re-run this sub-step.
 **No commit:** **Else** → tell the user what the command printed; commit nothing from this round.
 Parent FID extraction attempted
 Audit report paths extracted
@@ -11318,7 +11337,7 @@ Write the input file — session prompt, issue text, parent design, audit report
 **If** `PARENT_FID` empty → drop `--design`.
 **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
 Parent design and audit reports appended
-**If** the draft still holds `PENDING` → invoke `@bkit-plan-generate` once more with Context `"Fill only the sections still marked PENDING and the empty groups; leave every finished section as it is."` and the plan caps and workstreams above, Read: the same inputs, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
+**If** the draft still holds `PENDING` → invoke `@bkit-plan-generate` once more with Context `"Fill only the sections still marked PENDING and the empty groups; leave every finished section as it is. Invocation id: {INVOCATION}."` and the plan caps and workstreams above, Read: the same inputs, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md`.
 Check the draft's groups and task blocks, that every symbol it names exists, and that every `key` on its `**Ledger rows:**` line is on disk:
 **If** this is the second exit 1 → **Failure Path**.
 [local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-generate` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-generate-check.md' names; edit only those lines. Invocation id: {INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v1-draft.md` → re-run this sub-step.
@@ -11329,7 +11348,6 @@ Apply **Interrupted review** recovery, then finish — `verdict` = worst of the 
 Subagents invoked (`@bkit-plan-review-1`, `@bkit-plan-review-2`, `@bkit-plan-scope-check`, no inline work)
 **If** any of `plan-review-1.md`, `plan-review-2.md`, `plan-scope-check.md` is missing from `docs/plans/{YYYYMM}/logs/{FID}/` → Step 5.
 Check the reviewed plan's groups and task blocks, that every symbol it names exists, and that every `key` on its `**Ledger rows:**` line is on disk:
-[local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.
 Review critiques present
 Reviewed plan checked (`tests plan-check`)
 Routed correctly
@@ -11350,8 +11368,8 @@ Apply round counted (`counters derive`)
 Check that the latest review did not fail:
 **If** `verdict` = FAIL → Step 5. Step 6 applied that review, so the applied plan gets its one re-review.
 Latest review checked (`status route`)
-Save the active knowledge rows for the reviewers, who have no shell:
-**If** the saved output's `nextCursor` is not null → re-run with `--limit` set to `total`, so `related-knowledge.md` holds every row and never a truncated page.
+Save the active knowledge rows and decisions for the reviewers, who have no shell:
+**If** a saved output's `nextCursor` is not null → re-run that query with `--limit` set to the `total` it printed, so the file holds every row and never a truncated page.
 ```
 
 #### bkit-ship
@@ -11440,24 +11458,29 @@ CI re-validated (`runs revalidate`)
 [polls-loops] **If** exit 21 → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
 [polls-loops] **If** exit 17 (non-bookkeeping change past `VALIDATED_HEAD`) → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
 [polls-loops] **If** exit 11 (in progress — poll), 14 (stale green) **or** 10 (no run) → route on the failed arrivals at Step 10, without asking:
-**If** exit 1 **and** `MERGE_ASK` = true → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
+**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+**If** exit 1 → set `{REVALIDATE_REASON}` = `gate-refusal`, `LIMIT_NEXT` = Step 9 → **Merge Question**.
+**If** exit 1 → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
+**If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
+**If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
+Used-up merge step sent to the **Merge Question**
+**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it, then the **Stop** handover below:
+Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
+Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 **If** exit 12 **and** `regenerable` = false → the CI run is red and regenerating cannot fix it. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
 **If** exit 12 **and** `regenerable` = true → every failed CI step is one `bkit:generate` fixes (`bkit.testing.ciGenerated`). Route on the failed arrivals at Step 10, without asking:
 **If** exit 0 **and** `REGEN_OUTCOME` = committed → push the fix, and NEVER force:
 Then set `REVALIDATE_REASON` empty → Step 9 (re-validate at the regenerated head, then re-run the merge gate).
 **Else** → **Failure Path** (`unchanged`: regenerating does not fix the failed steps; `undeclared`; or the block failed). **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
-**If** exit 1 **and** `MERGE_ASK` = true → hold `/bkit-debug {FID}` as `NEXT_STEP`, `LIMIT_NEXT` = sub-step 1, which routes the red run again within the new allowance → **Merge Question**.
-**Else** → hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path** (exit 1: `ship.merge.maxAttempts` used up, max-retry exhaustion).
 [integration-merge] Merge with an empty body and `--match-head`, so GitHub refuses when the head moved. Re-read the labels from the tracker, so that ` bkit [auto route]` rides the squash subject on `bkit:auto`. The labels are never carried forward from Step 1's `{LABELS}`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 Merge gate asserted (`runs gate`)
 Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
-Used-up merge step sent to the **Merge Question** in a session, or to the Failure Path
 A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
 PR merge attempted (`prs merge`)
 Ask the human in this session, in plain text, in one message:
 The merge options:
-Then `Recommended: A) Stop — {reason}`, then `Default if unanswered: the run waits for you`.
-Asked only in a session with `ship.merge.ask` = true
 Wait and reply recorded (`status row`)
 Used-up limit given one more allowance only on `Try again` (`counters grant`)
 Fast-forward local `dev` to `origin/dev`, then finish:
@@ -11483,15 +11506,11 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-update-doc
 **If** `RECONCILE_REQUIRED` = true → clear it → Step 3 before validation. A previous `DONE` row alone never proves coverage of imported feature code.
 **If** exit 80 **or** `runtimeGithubCli` = false → use narrowly scoped MCP PR/Actions reads and compare `dev` against `VALIDATED_HEAD`. The engine must establish `base.ref` = `dev`; a mismatch takes the **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json`. `workflowRuns` and `jobs` use the Actions API payloads, and `base.sha` is the freshly read dev commit used by the compare API. Each run must carry its positive integer `id`, configured workflow `path` (or matching numeric `workflow_id`), `head_sha` and `head_branch`; the head must match `VALIDATED_HEAD` and `headRefName`. Each job must carry `run_id` and `head_sha` matching its selected run. Retain every jobs page in the paginated array. Independently reread the PR and base before accepting the facts, and record the single transport transition under **gh MCP fallback**. Missing, unavailable or mismatched evidence → **Failure Path** before mutation. Return the facts to the same gate:
 **If** exit 19 (stale base) → the gate already recorded one failed arrival; route to integration:
-**If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 3 → **Merge Question**.
-**Else** → **Failure Path**, preserving the branch and worktree on exhaustion.
 **If** exit 0, 5, 7, 8, 9 **or** 10 → hold `route` as `MERGE_ROUTE`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, and hold `state` → sub-step 3. Missing output fields → **Failure Path**.
 **If** exit 80 **or** `runtimeGithubCli` = false → read fresh pre-attempt PR facts through `pull_request_read` (`get`). Refresh the scoped gate facts above with this PR, fresh CI and base evidence, and run that engine gate again before mutation. Only exit 0 authorizes `merge_pull_request`, with `sha` = the newly printed `GATE_HEAD`, the skip-token-free PR subject and an empty body. A gate refusal takes sub-step 1's route and consumes only its existing refusal row. After the attempt, independently reread post-attempt PR state through `pull_request_read`; never copy the mutation response or pre-attempt facts into `after`. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` to `{OUTBOX}/ship-merge-facts.json`, with complete `PrInfo` values for both reads and `matchHead` = `GATE_HEAD`. Missing or mismatched evidence → **Failure Path**. Record the single transport transition under **gh MCP fallback**, then classify without a second mutation:
 Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
 **If** `MERGE_ROUTE` = revalidate (exit 9) → Step 9 through the durable counter:
-**If** exit 1 **and** `MERGE_ASK` = true → `LIMIT_NEXT` = Step 9 → **Merge Question**.
 **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
-**Else** → **Failure Path** on exhaustion.
 Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (a refused push opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only a clean worktree and a local branch whose inspected content is landed, binding local deletion to the inspected tip. It preserves dirty or unlanded work and reports retained paths/refs. The remote feature branch is deleted only at its inspected landed tip and retained when origin refuses that conditional deletion; this does not block close-record landing or lock release. Repository-managed automatic branch deletion is a separate GitHub setting outside this cleanup guarantee:
 Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
@@ -11949,6 +11968,7 @@ Take a different angle, and do not repeat an earlier attempt word for word.
 Read the historical gotchas:
 Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
 **If** any opened rows match → add them to `Prior Knowledge`.
+Also run `bkit ledgers query --ledger=decisions --status=ACTIVE --brief`, paging and matching the same way: a decision row is a pointer; a departure needs evidence in `Hypotheses`.
 Read the scar tissue: search the reverted commits that touch the candidate files.
 **If** a match shows what was tried and why it was reverted → add it to `Prior Knowledge`.
 [existing-evidence-first] Investigate the inputs: CI logs, the diff against the last passing CI run, local and E2E test results, runtime logs and related issues.
@@ -12003,6 +12023,7 @@ Ordered database migrations → resequence them so each new file sorts after eve
 **If** any declared live tests were failing → the remediation is done only when those same live tests pass.
 **If** the last local test run has failures → document the errors in the output, and set `Verdict` = `FAIL`.
 `PASS` = every remediation step has a `DONE` line across the logs, the last local test run passes, no test passed only on a rerun, and no warning needs a follow-up.
+**If** the remediations are verified (the tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
 ```
 
 #### bkit-debug-failure-reproduce
@@ -12065,7 +12086,7 @@ When stuck → `BLOCKED — {what} — {reason}`.
 - source: `.bkit/core/prompts/bkit-design-brainstorm-ideate-1.md`
 
 ```text
-Propose 2-3 approaches from the current constraints: existing code, minimal new infrastructure and the fastest path to ship.
+Propose 2-3 approaches from the current constraints: existing code, minimal new infrastructure and the fastest path to ship, plus `related-decisions.md`.
 Keep each approach in the existing stack, with no greenfield build and no hypothetical infrastructure.
 Prefer reuse, then extending, then new code. Apply YAGNI ruthlessly.
 Reuse vs new: the existing code and infrastructure it leverages, against what is net-new.
@@ -12088,7 +12109,7 @@ Friction vs ideal: the migration cost, the surfaces touched and what breaks.
 - source: `.bkit/core/prompts/bkit-design-brainstorm-ideate-3.md`
 
 ```text
-Propose 2-3 approaches framed by failure mode, not by happy-path shape.
+Propose 2-3 approaches framed by failure mode, not by happy-path shape, and `related-decisions.md`.
 For each approach, include additive risk-mitigation guidance to layer onto whichever approach is picked, not separate "safer" approaches.
 Run these premortems for each approach:
 10x scale: bottlenecks, hotspots, fan-out and blast radius.
@@ -12112,14 +12133,16 @@ Weigh the input's `Grill decisions`, with the owner's answers, against the brain
 Depart from the answer.
 Add a `Decisions` row naming the departed `Q{n}` and why.
 Add a `Risks & Open Questions` item asking the owner to confirm the departure.
-[major-changes] `Assumed, not confirmed` → use the answer as the default. Override it only with a reason stated in `Decisions`.
+[major-changes] `Assumed, not confirmed` → use the answer as the default. Override it only with a reason stated in `Decisions` and `Risks & Open Questions`.
 `Open` → add one `Risks & Open Questions` item for each.
 `Draft Acceptance Scenario` (labelled `DRAFT only`) → use it as the starting point for `Acceptance Scenario`:
 Keep each part that the brainstorms and the input support.
 Change any part they show is wrong or incomplete.
 For each change, add a `Decisions` row naming the changed part and why.
 **If** the input has no `Draft Acceptance Scenario` → write `Acceptance Scenario` from the input and the brainstorms.
-Resolve each conflict by picking the stronger side, and justify the pick.
+Resolve each conflict by `Decision order`, reading `related-decisions.md` as a strong pointer.
+Name the deciding step in each recommendation and `Decisions` row, and the goal at step 6.
+A pick against a goal goes to `Risks & Open Questions`.
 Preserve the strongest approaches.
 Consolidate the `Decisions` table.
 Fill `Reuse & Prior Art`, one row per capability the design adds:
@@ -12187,6 +12210,7 @@ Record for each finding: what exists (name or path, maturity, adoption), its fit
 [improve-over-duplicate] **If** an existing solution covers more than 80% of the requirement:
 Recommend it over custom code.
 Note the remaining 20% gap.
+Prior art never decides against a goal.
 [improve-over-duplicate] **If** the design's `Reuse & Prior Art` verdict is `NEW` where a candidate covers the capability, or its reason is a cleaner fresh start, a messy existing candidate or a close-but-different one → record a reuse caveat under `CRITICAL` that names the candidate.
 Assess stack feasibility: whether the design is buildable with the approved stack, and under which constraints.
 Evaluate each library and API: maturity, footprint (e.g. bundle, binary or image size where relevant), types where the language has them, and license.
@@ -12302,7 +12326,8 @@ Investigation & prerequisites:
 `Open Questions & Assumptions`.
 `Pre-Flight / Dependencies`.
 Design:
-`Alternative Approaches & Recommendations`.
+`Alternative Approaches & Recommendations`, each recommendation naming its `Decision order` step and goal.
+A choice against a goal stays open.
 `Data Schema Integration`.
 `Reuse Inventory`.
 `Architecture & Component Changes`, derived from `Reuse Inventory`.
@@ -12337,6 +12362,9 @@ Each design section maps to a plan task or an out-of-scope note, its `Out of Sco
 [scope-discipline; no-speculative-scope] Expansion: a plan task with no source justification → `CRITICAL`.
 Drift: a plan task that contradicts its source design → `CRITICAL`.
 [check-gotchas-first] Cross-check the plan against the architecture docs, the knowledge rows and `docs/decisions.jsonl`:
+The engine has folded the ledgers and you have no shell: read `related-knowledge.md` and `related-decisions.md`, never the ledger files.
+A departure naming its `key` is not itself a finding; one naming none → `CRITICAL`.
+An owner, architecture or technology departure needs an open question unless approved.
 Generate alternatives, and identify risks, edge cases and missing considerations.
 Build the task dependency graph from `Agent Execution Runbook`: for each task, record the artefacts it produces and consumes (file, schema migration, exported function, prior task output). Runbook order = build order.
 Check each consumed artefact:
@@ -12425,6 +12453,7 @@ Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` l
 Remove the answered question from `Open Questions & Assumptions`.
 **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
 **If** a finding changes a topic the plan covers (architecture, technology, security, testing, data schema, UI, logging, release or setup) → re-consult its recommended document or indexed equivalent, update that topic's source, coverage, gap and action, and carry any new `READ` / `UPDATE` line into the task it touches.
+**If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step` (`--goal` at step 6) and `--invocation` from your Context.
 ```
 
 #### bkit-ship-conflict-resolve
@@ -12624,7 +12653,8 @@ Report to the caller, never into the file: the original vs new line / word count
 - source: `.bkit/core/prompts/bkit-utility-update-decisions.md`
 
 ```text
-
+An owner row (`decided.by` `owner` or legacy accepted-by-owner) is never corrected or appended: record `owner decision {key} looks stale: {evidence}` as a `Left` finding, and go on with the others.
+Add `--agent=bkit-utility-update-decisions`.
 ```
 
 #### bkit-utility-update-deferrals
@@ -12632,7 +12662,7 @@ Report to the caller, never into the file: the original vs new line / word count
 - source: `.bkit/core/prompts/bkit-utility-update-deferrals.md`
 
 ```text
-
+Add `--agent=bkit-utility-update-deferrals`.
 ```
 
 #### bkit-utility-update-documentation
@@ -12654,6 +12684,7 @@ Record the coverage result in `Project Documentation Coverage`, one row per topi
 
 ```text
 [discovered-bugs] For `category` `testing`, the winning row's `updates` is the flake count. Only a landed deterministic fix counts as done, never a recent green run.
+Add `--agent=bkit-utility-update-failures`.
 ```
 
 #### bkit-utility-update-knowledge
@@ -12661,7 +12692,7 @@ Record the coverage result in `Project Documentation Coverage`, one row per topi
 - source: `.bkit/core/prompts/bkit-utility-update-knowledge.md`
 
 ```text
-
+Add `--agent=bkit-utility-update-knowledge`.
 ```
 
 #### bkit-utility-update-roadmap

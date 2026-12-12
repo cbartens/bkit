@@ -1238,7 +1238,7 @@ function orchestratorPause(logs: string, titles: string[], first = 1, counted = 
       `**Q${first + i} — ${title}:** MEDIUM: the retry has no cap. Accept it?`,
       "A) Accept — the item is recorded as accepted",
       "B) Fix now — a fix task is added to the plan",
-      "Recommended: A) Accept — the caller already caps it",
+      "Recommended: A) Accept — step 3: the caller already caps it",
       "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
       "",
     ),
@@ -1868,7 +1868,7 @@ describe("bkit decisions counts", () => {
     expect(r.code).toBe(0);
     const rows = countsRows(logs);
     expect(rows[0]).toMatchObject({ sourceChanged: false, loop: { recommended: "Decide" } });
-    expect(shownOf(r.json)).toMatch(/Recommended: B\) Decide — another round is unlikely/);
+    expect(shownOf(r.json)).toMatch(/Recommended: B\) Decide — step 3: another round is unlikely/);
     expect(fs.existsSync(engineOf(out))).toBe(false);
   });
 
@@ -1885,7 +1885,9 @@ describe("bkit decisions counts", () => {
     const rows = countsRows(logs);
     expect(rows[0]).toMatchObject({ sourceChanged: true, loop: { recommended: "Try again" } });
     expect(shownOf(r.json)).toContain("(5 → 2)");
-    expect(shownOf(r.json)).toMatch(/Recommended: A\) Try again — the last round made progress/);
+    expect(shownOf(r.json)).toMatch(
+      /Recommended: A\) Try again — step 3: the last round made progress/,
+    );
     expect(fs.existsSync(engineOf(out))).toBe(false);
   });
 
@@ -2213,8 +2215,102 @@ describe("bkit decisions counts", () => {
     expect(engine).toContain("Problems after each round: 3 → 3");
   });
 
+  /** Counts a used-up verify limit (attempt 2 of 2, closing trend) whose run froze `ask`. */
+  async function usedUpVerify(ask: boolean, titles: string[], earlierPause = false) {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, titles, 2);
+    const status = statusOf(logs, [5, 2]);
+    const rows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    rows[0] = { ...rows[0], limits: { "build.verify": { ask, max: 2 } } };
+    if (earlierPause) {
+      fs.writeFileSync(
+        path.join(logs, "build-decision-1-0.md"),
+        "Question: VERIFY_GAPS\nFrom: verify\nGroup: 1\n",
+      );
+      rows.push({
+        workflow: "build",
+        type: "decision-counts",
+        file: "build-decision-1-0.md",
+        loop: { title: "Verify", attempt: "2", max: "2" },
+      });
+    }
+    fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
+    const r = await countsAt(root, out, status);
+    return { r, logs };
+  }
+
+  it("a used-up limit with ask true still recommends Try again when the last round made progress", async () => {
+    const { r, logs } = await usedUpVerify(true, ["Task 3 [src/a.ts:10]"]);
+    expect(r.code).toBe(0);
+    expect(countsRows(logs)[0]).toMatchObject({ loop: { recommended: "Try again" } });
+    expect(r.json.loopRecommended).toBe("Try again");
+  });
+
+  it("a used-up limit with ask false recommends Decide, and Stop with no items of its own", async () => {
+    const withItems = await usedUpVerify(false, ["Task 3 [src/a.ts:10]"]);
+    expect(withItems.r.code).toBe(0);
+    expect(countsRows(withItems.logs)[0]).toMatchObject({ loop: { recommended: "Decide" } });
+    expect(withItems.r.json.loopRecommended).toBe("Decide");
+    const none = await usedUpVerify(false, []);
+    expect(none.r.json.loopRecommended).toBe("Stop");
+  });
+
+  it("a second used-up pause with nobody to ask recommends Stop even with items of its own", async () => {
+    const { r, logs } = await usedUpVerify(false, ["Task 3 [src/a.ts:10]"], true);
+    expect(r.code).toBe(0);
+    expect(countsRows(logs).at(-1)).toMatchObject({
+      loop: { recommended: "Stop", options: ["Try again", "Stop"] },
+    });
+    expect(r.json.loopRecommended).toBe("Stop");
+  });
+
+  it("a used-up pause from an earlier run does not make this run's first used-up pause recommend Stop", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2);
+    const status = statusOf(logs, [5, 2]);
+    const current = path.join(logs, "build-decision-2-1.md");
+    fs.renameSync(out, current);
+    fs.writeFileSync(
+      path.join(logs, "build-decision-1-0.md"),
+      "Question: VERIFY_GAPS\nFrom: verify\nGroup: 1\n",
+    );
+    const [start, ...verifyRows] = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    // Run 1 used up the limit; run 2 started afterwards and froze ask: false.
+    const rows = [
+      start!,
+      {
+        workflow: "build",
+        type: "decision-counts",
+        file: "build-decision-1-0.md",
+        loop: { title: "Verify", attempt: "2", max: "2" },
+      },
+      {
+        ...start!,
+        at: "2026-10-01T00:08:00Z",
+        limits: { "build.verify": { ask: false, max: 2 } },
+      },
+      ...verifyRows,
+    ];
+    fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
+    const r = await countsAt(root, current, status);
+    expect(r.code).toBe(0);
+    expect(r.json.loopRecommended).toBe("Decide");
+    expect(countsRows(logs).at(-1)).toMatchObject({
+      loop: { recommended: "Decide", options: ["Try again", "Decide"] },
+    });
+    expect(JSON.stringify(countsRows(logs).at(-1))).not.toContain("had nobody to ask");
+  });
+
   it("--loop on an unknown trend recommends Try again without claiming progress", async () => {
-    const { engine } = await unknownTrend(2, 2);
+    const { engine } = await unknownTrend(1, 3);
     expect(engine).toContain("Trend: unknown");
     expect(engine).toMatch(/Recommended: (A\) )?Try again — /);
     expect(engine).not.toContain("the last round made progress");
@@ -2235,7 +2331,7 @@ describe("bkit decisions counts", () => {
     expect(r.code).toBe(0);
     expect(engine).toContain("a round can fix 2 of 5");
     expect(engine).toContain("the build will still stop on the 3 from `dev`");
-    expect(engine).toMatch(/Recommended: B\) Decide — a round can fix 2 of 5/);
+    expect(engine).toMatch(/Recommended: B\) Decide — step 3: a round can fix 2 of 5/);
   });
 
   it("base check none keeps the trend and names the branch", async () => {
@@ -2244,7 +2340,9 @@ describe("bkit decisions counts", () => {
       ITEM_TITLES,
     );
     expect(r.code).toBe(0);
-    expect(engine).toMatch(/Recommended: B\) Decide — none of the 3 failing tests fail on `dev`/);
+    expect(engine).toMatch(
+      /Recommended: B\) Decide — step 3: none of the 3 failing tests fail on `dev`/,
+    );
     expect(engine).toContain("the failures come from this branch or this run");
   });
 
@@ -2254,7 +2352,7 @@ describe("bkit decisions counts", () => {
       ITEM_TITLES,
     );
     expect(r.code).toBe(0);
-    expect(engine).toMatch(/Recommended: B\) Decide — cause unknown: no JUnit report/);
+    expect(engine).toMatch(/Recommended: B\) Decide — step 3: cause unknown: no JUnit report/);
   });
 
   it("Try again is offered for every base verdict", async () => {
@@ -3577,6 +3675,336 @@ describe("bkit decisions apply --by=headless", () => {
   });
 });
 
+/**
+ * A pause the way a new run writes it: no `Status` line and no `decision-counts` row yet, so
+ * `decisions counts` registers it. Each entry of `recs` is one question's whole `Recommended:` line.
+ */
+function freshPause(logs: string, recs: string[], first = 1) {
+  const file = path.join(logs, "build-decision-1-1.md");
+  const lines = ["Question: CHALLENGE", "From: verify", "Group: 1", ""];
+  recs.forEach((rec, i) =>
+    lines.push(
+      `**Q${first + i} — Task ${i + 3} [src/a.ts:1${i}]:** MEDIUM: the retry has no cap. Accept it?`,
+      "A) Accept — the item is recorded as accepted",
+      "B) Fix now — a fix task is added to the plan",
+      rec,
+      "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+      "",
+    ),
+  );
+  lines.push('Reply with a letter per question, or "yes" to take every recommendation.', "");
+  fs.writeFileSync(file, lines.join("\n"), "utf-8");
+  seedStatus(logs);
+  return file;
+}
+const register = (root: string, file: string) =>
+  run(["decisions", "counts", `--decision=${file}`], root);
+const countsRowsOf = (file: string) => statusRows(file).filter((r) => r.type === "decision-counts");
+const STEP_3 = "Recommended: A) Accept — step 3: the caller already caps it";
+const STEP_6 =
+  "Recommended: B) Fix now — step 6 (goal: Fewer tokens): a fix removes a later reread";
+
+describe("decision provenance on new pauses", () => {
+  it("check refuses a new Recommended line without a step", async () => {
+    const { root, logs } = checkout();
+    const file = freshPause(logs, ["Recommended: A) Accept — the caller already caps it"]);
+    const refused = await register(root, file);
+    expect(refused.code).toBe(EXIT_BAD_DECISION);
+    expect(`${JSON.stringify(refused.json)}${refused.err}`).toMatch(/Q1[\s\S]*step|step[\s\S]*Q1/);
+    expect(countsRowsOf(file)).toEqual([]);
+
+    // The same pause with a step on its Recommended line registers and passes the check.
+    fs.writeFileSync(file, fs.readFileSync(file, "utf-8").replace(/^Recommended: .*$/m, STEP_3));
+    expect((await register(root, file)).code).toBe(0);
+    expect(countsRowsOf(file)).toHaveLength(1);
+    expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
+  });
+
+  it("strict new recommendation checks preserve both historical pause layouts", async () => {
+    // A fresh file with no deciding step is refused ...
+    const fresh = checkout();
+    const stepless = freshPause(fresh.logs, [
+      "Recommended: A) Accept — the caller already caps it",
+    ]);
+    expect((await register(fresh.root, stepless)).code).toBe(EXIT_BAD_DECISION);
+
+    // ... while the header layout (a `Status` line, no counts row) keeps its answers ...
+    const header = checkout();
+    const { out: headerOut } = await compose(header.root, header.logs, ITEMS);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const headerApplied = await run(
+      ["decisions", "apply", "--by=headless", `--file=${headerOut}`, "--point=build.verify"],
+      header.root,
+    );
+    expect(headerApplied.code, headerApplied.err).toBe(0);
+    expect(pauseItems(headerOut).map((i) => i.decision)).toEqual([
+      expect.stringMatching(/^Accept \(assumed\)/),
+      expect.stringMatching(/^Fix now/),
+    ]);
+
+    // ... and so does the row layout an unversioned counts row registers.
+    const rows = checkout();
+    const { out: rowsOut } = await composeCounted(rows.root, rows.logs, ITEMS);
+    expect(countsRowsOf(rowsOut)).toHaveLength(1);
+    expect((await run(["decisions", "check", `--file=${rowsOut}`], rows.root)).code).toBe(0);
+    const rowsApplied = await run(
+      ["decisions", "apply", "--by=headless", `--file=${rowsOut}`, "--point=build.verify"],
+      rows.root,
+    );
+    expect(rowsApplied.code, rowsApplied.err).toBe(0);
+    const answers = answerRows(path.join(rows.logs, "status.jsonl"));
+    expect(answers.map((r) => r.q)).toEqual([1, 2]);
+    expect(String(answers[0]!.answer)).toMatch(/^Accept/);
+    expect(String(answers[1]!.answer)).toMatch(/^Fix now/);
+    expect(answers[0]!.step).toBeUndefined();
+    const pending = await run(["decisions", "pending", "--fid=7-x", "--month=202610"], rows.root);
+    expect(pending.json).toMatchObject({ count: 1 });
+    // Registering the historical file again keeps it historical: no step is demanded.
+    expect((await register(rows.root, rowsOut)).code).toBe(0);
+    expect((await run(["decisions", "check", `--file=${rowsOut}`], rows.root)).code).toBe(0);
+  });
+
+  it("headless apply and record carry the step", async () => {
+    const { root, logs } = checkout();
+    const file = freshPause(logs, [STEP_3, STEP_6]);
+    expect((await register(root, file)).code).toBe(0);
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const applied = await run(
+      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
+    expect(applied.code, applied.err).toBe(0);
+    const status = path.join(logs, "status.jsonl");
+    const rows = answerRows(status);
+    expect(rows[0]).toMatchObject({ q: 1, step: 3 });
+    expect(rows[0]!.goal).toBeUndefined();
+    expect(rows[1]).toMatchObject({ q: 2, step: 6, goal: "Fewer tokens" });
+
+    const plain = await run(
+      ["decisions", "record", `--file=${status}`, ...RECORD_FLAGS, "--step=5"],
+      root,
+    );
+    expect(plain.code, plain.err).toBe(0);
+    const goal = await run(
+      [
+        "decisions",
+        "record",
+        `--file=${status}`,
+        ...RECORD_FLAGS,
+        "--step=6",
+        "--goal=Fewer tokens",
+      ],
+      root,
+    );
+    expect(goal.code, goal.err).toBe(0);
+    const recorded = answerRows(status).filter((r) => r.workflow === "design");
+    expect(recorded[0]).toMatchObject({ step: 5 });
+    expect(recorded[1]).toMatchObject({ step: 6, goal: "Fewer tokens" });
+  });
+
+  it("assumed grill rows keep each question's reason", async () => {
+    const { root, logs } = checkout();
+    const status = seedStatus(logs);
+    const grill = grillFile(logs, [
+      "- Q2 Retention: 30 days — step 5: the shorter window costs less to keep",
+      "- Q3 Format: CSV: one file per day — step 6 (goal: Fewer tokens): fewer lines to read",
+      "- Q4 Legacy: JSON",
+    ]);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const rows = answerRows(status);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      chose: "30 days",
+      reason: "the shorter window costs less to keep",
+      step: 5,
+      assumed: true,
+    });
+    expect(rows[1]).toMatchObject({
+      chose: "CSV: one file per day",
+      reason: "fewer lines to read",
+      step: 6,
+      goal: "Fewer tokens",
+    });
+    // The old line form is still read, with the fixed reason it always had.
+    expect(rows[2]).toMatchObject({
+      chose: "JSON",
+      reason: "the grill took its recommendation without asking the owner",
+    });
+    expect(rows[2]!.step).toBeUndefined();
+  });
+
+  it("new recommendations reject invalid steps and preserve unresolved blockers", async () => {
+    for (const bad of [
+      "Recommended: A) Accept — step 0: nothing",
+      "Recommended: A) Accept — step 8: nothing",
+      "Recommended: A) Accept — step 7: no step decides",
+      "Recommended: A) Accept — step x: nothing",
+      "Recommended: A) Accept — step 6: no goal named",
+      "Recommended: A) Accept — step 6 (goal: ): empty goal",
+    ]) {
+      const { root, logs } = checkout();
+      const file = freshPause(logs, [bad]);
+      const r = await register(root, file);
+      expect(r.code, bad).toBe(EXIT_BAD_DECISION);
+      expect(`${JSON.stringify(r.json)}${r.err}`, bad).toContain("Q1");
+      expect(countsRowsOf(file), bad).toEqual([]);
+      expect(answerRows(path.join(logs, "status.jsonl")), bad).toEqual([]);
+    }
+
+    // An unresolved choice stays a blocker: no answer row, headless or not.
+    const { root, logs } = checkout();
+    const file = freshPause(logs, [
+      STEP_3,
+      "Recommended: none — no step decides: only the owner can waive test-first",
+    ]);
+    expect((await register(root, file)).code).toBe(0);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const r = await run(
+      ["decisions", "apply", "--by=headless", `--file=${file}`, "--point=build.verify"],
+      root,
+    );
+    expect(r.code).toBe(EXIT_HARD_BLOCKERS);
+    expect(r.json).toMatchObject({ applied: [1], hardBlockers: [2] });
+    expect(answerRows(path.join(logs, "status.jsonl")).map((x) => x.q)).toEqual([1]);
+  });
+
+  it("generated loop recommendations carry a deciding step", async () => {
+    const { root, logs } = checkout();
+    const file = freshPause(logs, [STEP_3], 2);
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-verify",
+          status: "DONE",
+          at: "2026-10-01T00:10:00Z",
+          group: 1,
+          failures: 2,
+        },
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\n") + "\n",
+    );
+    const r = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${file}`,
+        "--loop=verify",
+        `--file=${status}`,
+        "--group=1",
+        "--attempt=1",
+        "--max=2",
+      ],
+      root,
+    );
+    expect(r.code, r.err).toBe(0);
+    const loop = countsRowsOf(file)[0]!.loop as Record<string, unknown>;
+    expect(Number.isInteger(loop.step)).toBe(true);
+    expect(loop.step as number).toBeGreaterThanOrEqual(1);
+    expect(loop.step as number).toBeLessThanOrEqual(6);
+    expect(JSON.stringify(r.json.show)).toMatch(/step [1-6]/);
+    expect((await run(["decisions", "check", `--file=${file}`], root)).code).toBe(0);
+  });
+});
+
+describe("a pause whose loop took an automatic Stop", () => {
+  /** A used-up verify pause with no items of its own, in a run that froze `ask: false`, answered Stop headless. */
+  async function stoppedPause() {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, [], 2, false);
+    countsRow(logs, out, {
+      title: "Verify",
+      question: "decide the items below instead of another round?",
+      options: ["Try again", "Stop"],
+      recommended: "Stop",
+      reason: "step 3: the limit is used up and nobody can be asked",
+      step: 3,
+      attempt: "2",
+      max: "2",
+    });
+    const status = path.join(logs, "status.jsonl");
+    const rows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    rows[0] = { ...rows[0], limits: { "build.verify": { ask: false, max: 2 } } };
+    fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const applied = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(applied.code, applied.err).toBe(0);
+    const automatic = statusRows(out).find((r) => r.type === "decision-answer");
+    expect(automatic).toMatchObject({ q: 1, by: "headless" });
+    expect(String(automatic?.answer)).toMatch(/^Stop — recommended; applied without asking/);
+    return { root, logs, out };
+  }
+
+  it("a resumed ask:false pause whose loop took a recommended Stop is not stopped again without the owner", async () => {
+    const { root, logs, out } = await stoppedPause();
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const answers = await run(["decisions", "answers", `--file=${out}`], root);
+    expect(answers.code).toBe(0);
+    expect(answers.json.status).toBe("OPEN");
+    expect(answers.json.items[0]).toMatchObject({ q: 1, answer: null });
+    expect(openDecision(logs, root, "build", 1)).toMatchObject({ status: "OPEN" });
+  });
+
+  it("a resumed pause with nobody to ask stops again on its recorded Stop", async () => {
+    const { root, logs, out } = await stoppedPause();
+    process.env.BKIT_RUNTIME = "GITHUB_ACTION";
+    const answers = await run(["decisions", "answers", `--file=${out}`], root);
+    expect(answers.code).toBe(0);
+    expect(answers.json.status).not.toBe("OPEN");
+    expect(String(answers.json.items[0].answer)).toMatch(/^Stop/);
+    expect(answers.json.items[0]).toMatchObject({ q: 1, by: "headless" });
+    expect(openDecision(logs, root, "build", 1)).toMatchObject({ status: "DECIDED" });
+  });
+
+  it("an owner answer settles a pause whose automatic Stop stays listed", async () => {
+    const { root, out } = await stoppedPause();
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const owner = await run(
+      ["decisions", "apply", "--by=owner", `--file=${out}`, "--answer=Q1=A"],
+      root,
+    );
+    expect(owner.code, owner.err).toBe(0);
+    const answers = (await run(["decisions", "answers", `--file=${out}`], root)).json;
+    expect(answers.items[0]).toMatchObject({ q: 1, by: "owner" });
+    expect(String(answers.items[0].answer)).toMatch(/^Try again/);
+    const rows = statusRows(out).filter((r) => r.type === "decision-answer");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ q: 1, by: "headless" });
+    expect(String(rows[0]!.answer)).toMatch(/^Stop — recommended; applied without asking/);
+    expect(rows[1]).toMatchObject({ q: 1, by: "owner" });
+  });
+
+  it("a live-session apply --by=headless on a pause whose loop already took an automatic Stop asks instead of stopping again", async () => {
+    const { root, out } = await stoppedPause();
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const again = await run(
+      ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+      root,
+    );
+    expect(again.code, again.err).toBe(4);
+    expect(again.json).toMatchObject({ hardBlockers: [1] });
+    expect(again.json.loop).not.toBe("Stop");
+    expect(statusRows(out).filter((r) => r.type === "decision-answer")).toHaveLength(1);
+  });
+});
+
 /** Commits everything in `root` (or an empty commit) and returns the new `HEAD`. */
 function commitAll(root: string, message = "base") {
   const g = (...args: string[]) =>
@@ -4597,7 +5025,7 @@ describe("bkit decisions counts --loop for the debug fix and soak loops", () => 
     expect(said(atMax.json)).toContain("Stop here instead of trying again?");
     expect(said(atMax.json)).not.toContain("used up");
     expect(said(atMax.json)).toContain(
-      "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
+      "Recommended: A) Stop — step 5: the attempts so far have not brought the failures down through a code change",
     );
 
     // attempt > max: the limit refused a round, so the soak attempts are used up.
@@ -4606,7 +5034,7 @@ describe("bkit decisions counts --loop for the debug fix and soak loops", () => 
     expect(said(over.json)).toContain("**Q1 — Soak:** The soak attempts are used up.");
     expect(said(over.json)).toContain("Stop here instead of trying one more set of attempts?");
     expect(said(over.json)).toContain(
-      "Recommended: A) Stop — the attempts set aside for this are used up",
+      "Recommended: A) Stop — step 3: the attempts set aside for this are used up",
     );
   });
 });

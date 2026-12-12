@@ -12,8 +12,29 @@ import * as path from "node:path";
 import { fold, parseStatusLines, } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
+import { headlessRun } from "./runtime.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
+/** The deciding step of a recommendation reason: `step {n}: {why}` or `step {n} (goal: {goal}): {why}`. */
+const STEP_REASON = /^step ([0-9]+)(?: \(goal:[ \t]*([^)]*)\))?:[ \t]*(.*)$/;
+/**
+ * A recommendation reason split into its `Decision order` step, deciding goal and plain why. A
+ * reason with no `step {n}:` prefix keeps its whole text and names no step.
+ */
+export function splitReason(reason) {
+    const m = STEP_REASON.exec(reason.trim());
+    if (m === null)
+        return { step: null, goal: null, why: reason, problem: "names no `step {n}:` that decided it" };
+    const step = Number(m[1]);
+    const goal = (m[2] ?? "").trim();
+    const why = (m[3] ?? "").trim();
+    let problem = null;
+    if (!(step >= 1 && step <= 6))
+        problem = `names step ${m[1]}, not a step from 1 to 6 that decides (step 7 leaves the choice open: write \`none\`)`;
+    else if (step === 6 && goal === "")
+        problem = "names step 6 without a deciding goal: write `step 6 (goal: {goal}): {why}`";
+    return { step, goal: goal === "" ? null : goal, why, problem };
+}
 /** Splits a decision file before each `**Q{n} — ` item line. */
 export const ITEM_SPLIT = /^(?=\*\*Q\d+ — )/m;
 const lineOf = (text, key) => new RegExp(`^${key}:[ \\t]*(.+?)[ \\t]*$`, "m").exec(text)?.[1] ?? null;
@@ -87,6 +108,7 @@ export function parseDecisionItems(text) {
                 .map((o) => bareName(o.trim()))
                 .filter(Boolean);
         const none = isHardBlocker(option ?? "", options);
+        const split = splitReason(why.join(" — ").trim());
         const answer = lineOf(part, "Decision");
         const decision = answer === null ? null : optionAnswer(answer, options);
         return {
@@ -95,7 +117,9 @@ export function parseDecisionItems(text) {
             text: part.trimEnd(),
             options,
             recommended: none || rec === null ? null : bareName((option ?? "").trim()),
-            reason: why.join(" — ").trim(),
+            reason: split.step === null ? why.join(" — ").trim() : split.why,
+            step: split.problem === null ? split.step : null,
+            goal: split.problem === null ? split.goal : null,
             decision,
             fixTask: fixTaskOf(lineOf(part, "Fix task")),
             assumed: decision !== null && /^Accept \(assumed\)/.test(decision),
@@ -131,23 +155,29 @@ export function decisionRows(read, rel, answersOf) {
         path.basename(r.file) === name &&
         (answersOf === undefined || r.type !== "decision-answer" || r.workflow === answersOf));
 }
+/** The `provenance` a `decision-counts` row carries once the pause's recommendations name their deciding step. */
+export const PROVENANCE_VERSION = 1;
 /** The value of the `workflow-started` field `decisionLayout` that marks a run whose pause answers are rows. */
 export const DECISION_LAYOUT = "rows";
 /**
  * Whether the run that wrote `rel` started before the engine marked its start row: run {RUN}
  * of the name `{workflow}-decision-{RUN}-{N}.md`, counted as `runNumber` counts runs in the
  * `status.jsonl` beside it, began at a `workflow-started` row with no `decisionLayout` field.
- * A resume appends no start row, so that row is the run's first. No such row, or a name with no
- * run number, is false.
+ * A resume appends no start row, so that row is the run's first. A run number beyond the runs the log
+ * holds counts as started before the marker; a name with no run number, or a log with no run of
+ * the workflow, is false.
  */
 function startedBeforeMarker(read, rel) {
     const m = /^(.+)-decision-([0-9]+)-[0-9]+\.md$/.exec(path.basename(rel));
     if (m === null)
         return false;
     const rows = statusRowsBeside(read, rel);
-    const run = fold(rows).filter((r) => r.workflow === m[1])[Number(m[2]) - 1];
-    if (run === undefined)
+    const runs = fold(rows).filter((r) => r.workflow === m[1]);
+    if (runs.length === 0)
         return false;
+    const run = runs[Number(m[2]) - 1];
+    if (run === undefined)
+        return true;
     const start = rows.find((r) => r.type === "workflow-started" && r.workflow === m[1] && r.at === run.startedAt);
     return start !== undefined && !("decisionLayout" in start);
 }
@@ -163,6 +193,17 @@ const isOldLayout = (read, rel, header, rows) => "Status" in header &&
     startedBeforeMarker(read, rel);
 /** The last row of a type, in file order. */
 const lastOf = (rows, type) => rows.filter((r) => r.type === type).at(-1) ?? null;
+/** A loop question's automatic `Stop` row: Q1 answered `Stop` by a headless apply. */
+const isAutomaticStop = (r) => r.type === "decision-answer" &&
+    Number(r.q) === 1 &&
+    r.by === "headless" &&
+    /^Stop — recommended; applied without asking/.test(String(r.answer));
+/** Whether the pause's loop question already holds an automatic `Stop` row. */
+export function loopAutoStopped(read, rel) {
+    const rows = decisionRows(read, rel);
+    const first = rows.findIndex((r) => r.type === "decision-counts");
+    return first >= 0 && rows.some((r, k) => k > first && isAutomaticStop(r));
+}
 function foldDecision(read, rel, answersOf, textOnly = false) {
     const text = read(rel) ?? "";
     const rows = decisionRows(read, rel, answersOf);
@@ -195,6 +236,8 @@ function foldDecision(read, rel, answersOf, textOnly = false) {
             options: loop.options,
             recommended: loop.recommended,
             reason: loop.reason,
+            step: typeof loop.step === "number" ? loop.step : null,
+            goal: null,
             decision: null,
             fixTask: null,
             assumed: false,
@@ -207,9 +250,15 @@ function foldDecision(read, rel, answersOf, textOnly = false) {
     // An answer row written before the file's first counts row answers nothing.
     const firstCounts = rows.findIndex((r) => r.type === "decision-counts");
     const answers = new Map();
-    for (const [k, r] of rows.entries())
-        if (settles && k > firstCounts && r.type === "decision-answer")
-            answers.set(Number(r.q), r);
+    let live;
+    for (const [k, r] of rows.entries()) {
+        if (!settles || k <= firstCounts || r.type !== "decision-answer")
+            continue;
+        // The automatic `Stop` at a loop question stays a row, but only a session's owner answer settles it.
+        if (loop !== undefined && isAutomaticStop(r) && (live ??= !headlessRun(process.cwd())))
+            continue;
+        answers.set(Number(r.q), r);
+    }
     const folded = items.map((i) => {
         const a = answers.get(i.n);
         if (a === undefined)
@@ -295,13 +344,45 @@ export function undecidedBesidesLoop(source, rel) {
     return { hasLoop, undecided };
 }
 /**
+ * The first fault of one question's `Recommended:` line against the deciding-step rule, naming the
+ * question, or null: the reason of a recommended option must read `step {n}: {why}` (`step 6
+ * (goal: {goal}): {why}`), and a hard blocker (`none`) is exempt.
+ */
+function stepProblem(part, q) {
+    const rec = /^Recommended:[ \t]*(.+?)[ \t]*$/m.exec(part)?.[1];
+    if (rec === undefined)
+        return null;
+    const names = [...part.matchAll(/^([A-Z])\)[ \t]+(.*?)[ \t]*$/gm)].map((m) => (m[2] ?? "").split(" — ")[0].trim());
+    const recName = (rec.split(" — ")[0] ?? "").replace(/^[A-Z]\)[ \t]*/, "").trim();
+    if (isHardBlocker(recName, names))
+        return null;
+    const { problem } = splitReason(rec.split(" — ").slice(1).join(" — "));
+    return problem === null
+        ? null
+        : `${q}: the Recommended: line ${problem}; write "Recommended: A) {name} — step {n}: {why}"`;
+}
+/**
+ * The first deciding-step fault among a new decision file's questions, or null: `decisions counts`
+ * runs it before it registers a pause no `decision-counts` row names yet.
+ */
+export function newPauseProblem(text) {
+    for (const part of text.split(ITEM_SPLIT).slice(1)) {
+        const n = /^\*\*Q(\d+) — /.exec(part)?.[1] ?? "0";
+        const problem = stepProblem(part, `Q${n}`);
+        if (problem !== null)
+            return problem;
+    }
+    return null;
+}
+/**
  * The first item rule a decision file breaks, naming the question, or null. Each question needs
  * lettered options in order (`A) {name} — {effect}`), a `Recommended:` line that names one of
  * them (or `none` for a hard blocker) and a `Default if unanswered:` line; no number repeats; and
  * `Q1` is the engine's when the `decision-counts` row holds the loop question, and the questions
- * start at `Q1` when it holds none.
+ * start at `Q1` when it holds none. `strict` (a pause registered with `provenance`) also needs each
+ * recommended option's reason to name the `Decision order` step that decided it (`splitReason`).
  */
-export function itemProblem(text, loop) {
+export function itemProblem(text, loop, strict = false) {
     const seen = new Set();
     const engineHasLoop = loop !== null;
     for (const name of ["Status", "Source changed", "Gate"]) {
@@ -355,6 +436,11 @@ export function itemProblem(text, loop) {
         const recName = (rec.split(" — ")[0] ?? "").replace(/^[A-Z]\)[ \t]*/, "").trim();
         if (!isHardBlocker(recName, names) && !names.includes(recName))
             return `${q}: the recommended option "${recName}" is not one of its options`;
+        if (strict) {
+            const stepless = stepProblem(part, q);
+            if (stepless !== null)
+                return stepless;
+        }
         if (!/^Default if unanswered:[ \t]*\S/m.test(part))
             return `${q} has no Default if unanswered: line`;
     }
@@ -369,7 +455,7 @@ export function checkProblem(read, rel) {
     const counts = lastOf(decisionRows(read, rel), "decision-counts");
     if (counts === null)
         return `no \`decision-counts\` row names ${path.basename(rel)}; run Decision Pause step 2's \`decisions counts\` block for it, then check again`;
-    return itemProblem(read(rel) ?? "", counts.loop ?? null);
+    return itemProblem(read(rel) ?? "", counts.loop ?? null, counts.provenance === PROVENANCE_VERSION);
 }
 /**
  * The `checkProblem` of a pause a resume reads; null for an old file (`isOldLayout`), which is

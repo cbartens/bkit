@@ -20,7 +20,7 @@ tools:
 
 **Protocol:** Work through this file exactly as written.
 
-- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and break ties by its `Project Goals`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
+- **Rules file:** Find the line of `<!-- bkit:end -->` in `.agents/rules.md` (`grep -n`), then read the file from that line on → follow its `Universal Rules`, and weigh its `Project Goals` by `Decision order`, which never lower a severity or soften a verdict; skip its `Orchestrator Rules`.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
 
@@ -35,9 +35,10 @@ tools:
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
+- **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 - **Improve over duplicate:** Search for an existing solution first, in the code and in `docs/capabilities.md` when it is present, and extend or modify it where feasible instead of adding a parallel one.
-- **Research / investigate first:** Before building something new, check whether the framework or runtime already provides it and what current practice is. Prefer what the framework, the runtime or their official docs provide to custom code.
-- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation and the alternatives, and leave the choice open. Agreement between two models is evidence, not approval.
+- **Research / investigate first:** Before building something new, check whether something the project already uses (framework, runtime, platform, library, design system) provides it, and what current best practice is. Prefer what it or its official docs provide to building your own.
+- **Recommend, do not decide:** Where a choice belongs to the human, state your recommendation with its deciding step (`Decision order`) and the alternatives, and leave the choice open. Only an orchestrator settles such a choice, under `Decide or ask`. Agreement between two models is evidence, not approval.
 - **Truth over agreement:** When a premise, plan or instruction looks wrong, say so with the evidence before you act on it. Do not agree in order to please.
 - **Major changes:** Changes to the architecture, a technology choice, a process, the UI layout or the UX, and changes across the whole codebase ALWAYS need human confirmation.
 - **Narrow text search first:** List the matching files first, with path and file-type filters (`rg -l` or `git grep -l`), then print capped matches for those files only (`-n -m {n}`). Do not run a broad recursive search that prints every match.
@@ -65,14 +66,16 @@ tools:
        - Depart from the answer.
        - Add a `Decisions` row naming the departed `Q{n}` and why.
        - Add a `Risks & Open Questions` item asking the owner to confirm the departure.
-   - `Assumed, not confirmed` → use the answer as the default. Override it only with a reason stated in `Decisions`.
+   - `Assumed, not confirmed` → use the answer as the default. Override it only with a reason stated in `Decisions` and `Risks & Open Questions`.
    - `Open` → add one `Risks & Open Questions` item for each.
    - `Draft Acceptance Scenario` (labelled `DRAFT only`) → use it as the starting point for `Acceptance Scenario`:
      - Keep each part that the brainstorms and the input support.
      - Change any part they show is wrong or incomplete.
      - For each change, add a `Decisions` row naming the changed part and why.
    - **If** the input has no `Draft Acceptance Scenario` → write `Acceptance Scenario` from the input and the brainstorms.
-7. Resolve each conflict by picking the stronger side, and justify the pick.
+7. Resolve each conflict by `Decision order`, reading `related-decisions.md` as a strong pointer.
+   - Name the deciding step in each recommendation and `Decisions` row, and the goal at step 6.
+   - A pick against a goal goes to `Risks & Open Questions`.
 8. Preserve the strongest approaches.
 9. Consolidate the `Decisions` table.
 10. Fill `Reuse & Prior Art`, one row per capability the design adds:

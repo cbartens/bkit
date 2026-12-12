@@ -749,7 +749,9 @@ describe("question option format: the debug questions in the shared shape", () =
 
   it("bkit-debug: the loop question's recommendation reason matches its trigger", async () => {
     const limit = await loopShow(3);
-    expect(limit).toContain("Recommended: A) Stop — the attempts set aside for this are used up");
+    expect(limit).toContain(
+      "Recommended: A) Stop — step 3: the attempts set aside for this are used up",
+    );
     const stuck = await loopShow(1);
     expect(stuck).toContain("**Q1 — Soak:** The fix attempts are used up.");
   });
@@ -1015,5 +1017,98 @@ describe("question option format: open questions one option per line, in plain E
         /open question[^\n]*in plain English|in plain English[^\n]*open question/i,
       );
     }
+  });
+});
+
+/** The first `Read:` line within five lines after the start of `text`, or an empty string. */
+function firstReadLine(text: string): string {
+  const found = text
+    .split("\n")
+    .slice(1, 6)
+    .filter((l) => /^\s*Read:/.test(l));
+  return found.length > 0 ? found[0]! : "";
+}
+
+/** Task 6, 8: every `Recommended:` line names the Decision order step that decided it. */
+describe("question option format: recommendations name their deciding step", () => {
+  const src = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), "utf-8");
+
+  /** Lines that write a recommendation for a choice (the `none` form needs no step). */
+  const recommendationLines = (text: string): string[] =>
+    text.split("\n").filter((l) => /Recommended: (?!none\b)[A-Z]\)/.test(l));
+
+  /** `— step 3: why`, `— step {n}: why` or `— step 6 (goal: …): why` after the option. */
+  const STEP_FORM = /Recommended: [A-Z]\)[^\n]*? — step (?:[1-6]|\{n\})(?: \(goal: [^)]+\))?:/;
+
+  it("build pause Recommended lines name a step", () => {
+    const build = src(`${WORKFLOWS}/bkit-build.md`);
+    const lines = recommendationLines(build);
+    expect(lines.length, "the build pause writes recommendations").toBeGreaterThan(0);
+    for (const line of lines) expect(line, line).toMatch(STEP_FORM);
+    expect(build).toContain("Recommended: A) {name} — step {n}: {reason}");
+    expect(build, "a step-6 pick names its goal").toMatch(/step 6 \(goal: \{goal\}\)/);
+    // The unresolved form stays, and says an item that no step decides is written as `none`.
+    expect(build).toMatch(/`Recommended: none — \{why\}`[^\n]*\bno step\b/);
+  });
+
+  it("build design and debug Recommended lines name a step", () => {
+    // Debug's loop question is written by the engine (`decisions counts --loop`), not the workflow.
+    for (const file of [
+      `${WORKFLOWS}/bkit-build.md`,
+      `${WORKFLOWS}/bkit-design.md`,
+      ".bkit/core/engine/commands/workflow/decisions.ts",
+    ]) {
+      const text = src(file);
+      const lines = recommendationLines(text);
+      expect(lines.length, `${file} writes recommendations`).toBeGreaterThan(0);
+      for (const line of lines) expect(line, `${file}: ${line}`).toMatch(STEP_FORM);
+    }
+    const design = src(`${WORKFLOWS}/bkit-design.md`);
+    expect(design, "design's grill recommendation can name a goal").toMatch(
+      /step 6 \(goal: \{goal\}\)/,
+    );
+    expect(design, "design no longer asks for a free-text why").not.toMatch(
+      /Recommended: A\) \{answer\} — \{why\}/,
+    );
+    const debug = src(`${WORKFLOWS}/bkit-debug.md`);
+    expect(debug, "debug shows the engine's loop question word for word").toMatch(
+      /`LOOP_SHOW` word for word/,
+    );
+  });
+
+  it("decision context reaches design and plan readers on every dispatch", () => {
+    const design = src(`${WORKFLOWS}/bkit-design.md`);
+    const plan = src(`${WORKFLOWS}/bkit-plan.md`);
+    const RELATED = "related-decisions.md";
+    const readLineAfter = (text: string, invoke: string): string => {
+      const at = text.indexOf(invoke);
+      expect(at, `${invoke} is dispatched`).toBeGreaterThan(-1);
+      return firstReadLine(text.slice(at));
+    };
+    for (const agent of [
+      "bkit-design-brainstorm-ideate-1",
+      "bkit-design-brainstorm-ideate-2",
+      "bkit-design-brainstorm-ideate-3",
+      "bkit-design-generate",
+    ]) {
+      expect(readLineAfter(design, `Invoke \`@${agent}\``), `${agent} reads it`).toContain(RELATED);
+    }
+    // One review step serves both rounds (REVIEW_PLAN), so the one Read line reaches both.
+    expect(readLineAfter(plan, "Invoke `@bkit-plan-review-1`")).toContain(RELATED);
+    // The file is saved from the decisions ledger and holds every row, never a truncated page.
+    for (const [name, text] of [
+      ["design", design],
+      ["plan", plan],
+    ] as const) {
+      expect(text, `${name} saves the file`).toMatch(
+        /ledgers query --ledger=decisions[^\n]*> "docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/related-decisions\.md"/,
+      );
+      expect(text, `${name} follows pagination`).toMatch(/nextCursor[^\n]*null/);
+      expect(text, `${name} handles unreadable evidence`).toMatch(
+        /(?:unreadable|incomplete)[^\n]*related-decisions\.md|related-decisions\.md[^\n]*(?:unreadable|incomplete)/,
+      );
+    }
+    // A settled owner answer that new evidence contradicts is asked again.
+    expect(design).toMatch(/contradict[^\n]*(?:asked again|ask (?:it|the question) again|reopen)/i);
   });
 });

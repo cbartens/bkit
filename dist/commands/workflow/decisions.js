@@ -13,7 +13,8 @@
 //   **Q{n} — {title}:** {question}
 //   A) {name} — {what happens if it is picked}
 //   B) {name} — {what happens if it is picked}
-//   Recommended: A) {name} — {reason}    (a hard blocker: `Recommended: none — {why}`)
+//   Recommended: A) {name} — step {n}: {reason}   (a hard blocker: `Recommended: none — no step decides: {why}`)
+//   A new pause names its deciding `Decision order` step; a pause registered before `provenance` stays valid without one.
 //   Default if unanswered: {what happens}
 //   Decision: {answer} — {words}         (once decided)
 //   Fix task: {N}                        (a `Fix now` item: the plan task that carries its fix)
@@ -32,11 +33,11 @@ import * as path from "node:path";
 import { activeDoneSteps, appendLine, appendLocked, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git } from "../lib.js";
-import { askPoint, grantLoopAllowance, loopProgress } from "./counters.js";
+import { askPoint, askSetting, frozenAskSetting, grantLoopAllowance, loopProgress, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loops.js";
-import { checkProblem, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopItemOf, openChallengeTasks, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
-import { classifyAt } from "./runtime.js";
+import { checkProblem, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
+import { classifyAt, headlessRun } from "./runtime.js";
 import { positiveInt, readRuns, str } from "./status.js";
 import { nextChallengeState, resolveDecisionTarget, resumePoint, WORKFLOW_STEPS, recoveryTarget, } from "./step-table.js";
 import { readBkitConfig } from "../../shared/settings.js";
@@ -126,7 +127,7 @@ function loopQuestionLines(o) {
     return [
         `**Q1 — ${o.title}:** ${o.question}`,
         ...o.options.map((name, i) => `${letterAt(i)}) ${name} — ${name === "Try again" && o.gateFirst ? "the gate runs again first; a fix round runs only if it is still red" : FIXED_EFFECTS[name]}`),
-        `Recommended: ${letter}) ${o.recommended} — ${o.reason}`,
+        `Recommended: ${letter}) ${o.recommended} — ${o.step === undefined ? "" : `step ${o.step}: `}${o.reason}`,
         `Default if unanswered: the run waits for you; taken as ${letter} when nobody can be asked`,
     ];
 }
@@ -163,8 +164,8 @@ function debugLoopQuestion(ctx, loop) {
         "A) Stop — the run ends here with a handover; the next run resumes here",
         "B) Try again — one more attempt runs",
         limit
-            ? "Recommended: A) Stop — the attempts set aside for this are used up"
-            : "Recommended: A) Stop — the attempts so far have not brought the failures down through a code change",
+            ? "Recommended: A) Stop — step 3: the attempts set aside for this are used up"
+            : "Recommended: A) Stop — step 5: the attempts so far have not brought the failures down through a code change",
         "Default if unanswered: the run waits for you",
     ];
     ctx.emit({
@@ -241,6 +242,37 @@ function appendRow(file, cwd, row) {
         { workflow: "build", at: statusTimestamp(), file: path.relative(top, file), ...row },
     ]);
 }
+/**
+ * Whether an earlier pause of this run, of the same loop and group, already met its used-up limit. A run with
+ * nobody to ask grants no allowance, so a second such pause stops instead of fixing again.
+ */
+function earlierUsedUpPause(decision, title, decisionText) {
+    const statusFile = path.join(path.dirname(decision), "status.jsonl");
+    const text = readIf(statusFile);
+    if (text === null)
+        return false;
+    const parsed = parseStatusLines(text, statusFile);
+    if ("line" in parsed)
+        return false;
+    const groupOf = (t) => t?.match(/^Group: (\d+)$/m)?.[1] ?? null;
+    const group = groupOf(decisionText);
+    const name = path.basename(decision);
+    let runStart = -1;
+    parsed.rows.forEach((r, i) => {
+        if (r.type === "workflow-started" && r.workflow === "build")
+            runStart = i;
+    });
+    return parsed.rows.slice(runStart + 1).some((r) => {
+        if (r.type !== "decision-counts" || typeof r.file !== "string")
+            return false;
+        if (path.basename(r.file) === name)
+            return false;
+        const loop = r.loop;
+        if (loop?.title !== title || Number(loop.attempt) < Number(loop.max))
+            return false;
+        return groupOf(readIf(path.join(path.dirname(decision), path.basename(r.file)))) === group;
+    });
+}
 /** One `decision-answer` row for question `q` of the decision file. */
 const answerRow = (file, cwd, q, answer, by, extra = {}) => appendRow(file, cwd, { type: "decision-answer", q, answer, by, ...extra });
 /** `--by=rerun`: answers the loop question `Try again` of an open red-gate pause; a usage error when the pause does not qualify. */
@@ -272,7 +304,7 @@ export function applyRecommendations(items, hasLoop, runtime, why) {
         if (it.decision !== null)
             continue;
         // `Try again` settles the loop alone; the items wait for the next round.
-        if (it !== loopItem && loop === "Try again")
+        if (it !== loopItem && (loop === "Try again" || loop === "Stop"))
             continue;
         if (it.recommended === null) {
             hardBlockers.push(it.n);
@@ -288,6 +320,8 @@ export function applyRecommendations(items, hasLoop, runtime, why) {
             by: "headless",
             assumed,
             runtime,
+            ...(it.step === null ? {} : { step: it.step }),
+            ...(it.goal === null ? {} : { goal: it.goal }),
         });
     }
     return { rows, applied: rows.map((r) => r.q), hardBlockers, loop };
@@ -349,7 +383,27 @@ function lineFlag(name, value) {
         throw new CommandError(EXIT.USAGE, `--${name} holds a line break; give one line`);
     return v.trim();
 }
-/** The `### Assumed, not confirmed` answers of a grill file as `[n, title, answer]`; usage errors name the line. */
+/** `--step` and `--goal` as the row fields they set; a usage error for a step outside 1-6 or a step 6 with no goal. */
+function stepFlags(step, goal) {
+    if (step === undefined) {
+        if (goal !== undefined)
+            throw new CommandError(EXIT.USAGE, "--goal needs --step=6");
+        return {};
+    }
+    const n = positiveInt(step, "step") ?? 0;
+    if (n > 6)
+        throw new CommandError(EXIT.USAGE, `--step=${n} is not a Decision order step from 1 to 6 that decides`);
+    if (goal !== undefined && n !== 6)
+        throw new CommandError(EXIT.USAGE, "--goal needs --step=6");
+    if (n === 6)
+        return { step: n, goal: lineFlag("goal", goal) };
+    return { step: n };
+}
+/**
+ * The `### Assumed, not confirmed` answers of a grill file; usage errors name the line. A line is
+ * `- Q{n} {title}: {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6), or the
+ * earlier `- Q{n} {title}: {answer}`.
+ */
 function assumedGrillLines(file, text) {
     const lines = text.split("\n");
     const at = lines.findIndex((l) => /^###\s+Assumed, not confirmed\s*$/.test(l));
@@ -368,7 +422,21 @@ function assumedGrillLines(file, text) {
         const m = /^- Q([1-9][0-9]*) (.+?): (.+)$/.exec(l);
         if (m === null)
             throw new CommandError(EXIT.USAGE, `${file}: "${l}" is not "- Q{n} {title}: {answer}" under "Assumed, not confirmed"`);
-        return [Number(m[1]), m[2], m[3]];
+        const n = Number(m[1]);
+        const split = /^(.+) — (step [0-9]+(?: \(goal:[^)]*\))?:.*)$/.exec(m[3]);
+        if (split === null)
+            return { n, title: m[2], answer: m[3] };
+        const why = splitReason(split[2]);
+        if (why.problem !== null || why.why === "" || why.step === null)
+            throw new CommandError(EXIT.USAGE, `${file}: "${l}" ${why.problem ?? "gives no reason after its step"}`);
+        return {
+            n,
+            title: m[2],
+            answer: split[1],
+            reason: why.why,
+            step: why.step,
+            ...(why.goal === null ? {} : { goal: why.goal }),
+        };
     });
 }
 const root = (cwd, flag) => path.resolve(cwd, str(flag) ?? git(cwd, ["rev-parse", "--show-toplevel"]) ?? ".");
@@ -450,6 +518,7 @@ export const decisionsCommand = {
             },
             exitCodes: {
                 [EXIT_NO_STATUS]: "the status.jsonl beside the decision file is missing or has a malformed line; nothing written",
+                [EXIT_BAD_DECISION]: "a new pause holds a Recommended: line that names no deciding step, an invalid step, or a step 6 with no goal; nothing written",
             },
             run: (ctx) => {
                 const debugLoop = LOOPS[str(ctx.flags.loop) ?? ""];
@@ -458,7 +527,23 @@ export const decisionsCommand = {
                 if (ctx.flags.decision === undefined)
                     throw new CommandError(EXIT.USAGE, "--decision is required");
                 const decision = path.resolve(ctx.cwd, String(ctx.flags.decision));
-                const own = parseDecisionItems(readText(decision)).length;
+                const decisionText = readText(decision);
+                const own = parseDecisionItems(decisionText).length;
+                const earlier = decisionRows(readIf, decision)
+                    .filter((r) => r.type === "decision-counts")
+                    .at(-1);
+                // A pause no counts row names yet is registered under the deciding-step rule; a refresh
+                // keeps the class the first row gave it.
+                let provenance = earlier?.provenance;
+                if (earlier === undefined) {
+                    const unstepped = newPauseProblem(decisionText);
+                    if (unstepped !== null) {
+                        ctx.emit({ file: path.relative(ctx.cwd, decision), problem: unstepped });
+                        ctx.log(`${path.basename(decision)}: ${unstepped}`);
+                        return EXIT_BAD_DECISION;
+                    }
+                    provenance = PROVENANCE_VERSION;
+                }
                 const sourceChanged = pauseSourceChanged(decision, ctx.cwd);
                 const baseFlag = str(ctx.flags.baseCheck);
                 const baseCheck = baseFlag === undefined ? undefined : readBaseCheck(path.resolve(ctx.cwd, baseFlag));
@@ -476,11 +561,19 @@ export const decisionsCommand = {
                     const gate = loopGateStep(loop, group) === undefined ? undefined : loop.gate;
                     const p = loopProgress(path.resolve(ctx.cwd, String(ctx.flags.file)), ctx.cwd, "build", loop.check, loop.fix, group, loop.sinceClean === true, gate);
                     const max = str(ctx.flags.max) ?? "?";
-                    loopRecommended = p.recommend === "stop" ? "Decide" : "Try again";
                     const given = str(ctx.flags.attempt) ?? String(p.rounds.length);
                     const attemptNum = Number(given);
                     const maxNum = Number(max);
                     const limitUsed = Number.isFinite(attemptNum) && Number.isFinite(maxNum) && attemptNum >= maxNum;
+                    // Nobody is asked at a used-up limit when its ask point is false or the run is headless:
+                    // that route takes the recommendation, so another round past the limit is not offered.
+                    const point = askPoint(`build.${loop.point}`);
+                    const statusPath = path.resolve(ctx.cwd, String(ctx.flags.file));
+                    const asked = (frozenAskSetting(statusPath, "build", point) ?? askSetting(ctx.cwd, point)).ask &&
+                        !headlessRun(ctx.cwd);
+                    const repeatStop = limitUsed && !asked && earlierUsedUpPause(decision, loop.title, decisionText);
+                    loopRecommended =
+                        p.recommend === "stop" || (limitUsed && !asked) ? "Decide" : "Try again";
                     // An attempt above max is the round the limit refused (`counters route ... :next`
                     // exits 1 with max + 1), so the rounds run are max.
                     const attempt = limitUsed && attemptNum > maxNum ? max : given;
@@ -513,8 +606,12 @@ export const decisionsCommand = {
                             reason = `cause unknown: ${b.reason ?? "no reason given"}. ${trendReason}`;
                         }
                     }
-                    const loopOptions = own > 0 ? ["Try again", "Decide"] : ["Try again", "Stop"];
-                    const loopPick = own > 0 || loopRecommended === "Try again" ? loopRecommended : "Stop";
+                    if (repeatStop) {
+                        loopRecommended = "Stop";
+                        reason = `an earlier pause at this used-up limit had nobody to ask and the limit is used up again, so the run stops and hands over. ${reason}`;
+                    }
+                    const loopOptions = own > 0 && !repeatStop ? ["Try again", "Decide"] : ["Try again", "Stop"];
+                    const loopPick = (own > 0 && !repeatStop) || loopRecommended === "Try again" ? loopRecommended : "Stop";
                     const loopQuestion = loopRecommended === "Try again"
                         ? `another fix round? ${p.trendLine}`
                         : `decide the items below instead of another round? ${p.trendLine}`;
@@ -524,6 +621,7 @@ export const decisionsCommand = {
                         options: loopOptions,
                         recommended: loopPick,
                         reason,
+                        step: 3,
                         attempt,
                         max,
                         progress: {
@@ -545,6 +643,7 @@ export const decisionsCommand = {
                     ...(sourceChanged === null ? {} : { sourceChanged }),
                     ...(baseCheck === undefined ? {} : { gate: "FAIL", baseCheck }),
                     ...(loopRow === undefined ? {} : { loop: loopRow }),
+                    ...(provenance === undefined ? {} : { provenance }),
                 });
                 const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                 ctx.emit({
@@ -576,6 +675,16 @@ export const decisionsCommand = {
                     type: "string",
                     help: "a design grill file: one row per `### Assumed, not confirmed` line; needs --point=design.grill and no --question, --chose or --reason",
                 },
+                {
+                    name: "step",
+                    type: "string",
+                    help: "the Decision order step (1-6) that picked the choice; with --from-grill each line carries its own",
+                },
+                {
+                    name: "goal",
+                    type: "string",
+                    help: "the Project Goals goal that decided, required with --step=6",
+                },
             ],
             output: { recorded: "the number of rows appended" },
             exitCodes: {
@@ -591,7 +700,7 @@ export const decisionsCommand = {
                 if (fromGrill !== undefined) {
                     if (point !== "design.grill")
                         throw new CommandError(EXIT.USAGE, `--from-grill needs --point=design.grill, not ${point}`);
-                    for (const flag of ["question", "chose", "reason"])
+                    for (const flag of ["question", "chose", "reason", "step", "goal"])
                         if (f[flag] !== undefined)
                             throw new CommandError(EXIT.USAGE, `--${flag} cannot be given with --from-grill`);
                 }
@@ -618,13 +727,15 @@ export const decisionsCommand = {
                 if (fromGrill !== undefined) {
                     const grill = path.resolve(ctx.cwd, fromGrill);
                     const artifact = relArtifact(path.relative(fs.realpathSync(top), fs.existsSync(grill) ? fs.realpathSync(grill) : grill));
-                    rows = assumedGrillLines(artifact, readText(grill)).map(([n, title, answer]) => ({
+                    rows = assumedGrillLines(artifact, readText(grill)).map((g) => ({
                         ...base,
-                        question: `Q${n} ${title}`,
-                        chose: answer,
-                        reason: "the grill took its recommendation without asking the owner",
+                        question: `Q${g.n} ${g.title}`,
+                        chose: g.answer,
+                        reason: g.reason ?? "the grill took its recommendation without asking the owner",
                         artifact,
                         assumed: true,
+                        ...(g.step === undefined ? {} : { step: g.step }),
+                        ...(g.goal === undefined ? {} : { goal: g.goal }),
                     }));
                 }
                 else {
@@ -637,6 +748,7 @@ export const decisionsCommand = {
                     };
                     if (f.artifact !== undefined)
                         row.artifact = relArtifact(lineFlag("artifact", f.artifact));
+                    Object.assign(row, stepFlags(f.step, f.goal));
                     rows = [row];
                 }
                 if (!fs.existsSync(status))
@@ -714,7 +826,7 @@ export const decisionsCommand = {
                     const statusFile = path.join(path.dirname(file), "status.jsonl");
                     if (!fs.existsSync(statusFile))
                         throw new CommandError(EXIT_NO_STATUS, `${statusFile} does not exist`);
-                    const refused = checkProblem(readIf, file);
+                    const refused = pauseProblem(readIf, file);
                     if (refused !== null) {
                         ctx.emit({
                             status: "OPEN",
@@ -728,6 +840,21 @@ export const decisionsCommand = {
                         return EXIT_BAD_DECISION;
                     }
                     const runtime = classifyAt(ctx.cwd);
+                    // A live session resuming a stopped loop asks the stopped question instead of stopping again.
+                    if (!headlessRun(ctx.cwd) &&
+                        pause.items.find((i) => i.n === 1)?.decision === null &&
+                        loopAutoStopped(readIf, file)) {
+                        ctx.emit({
+                            status: statusNow(),
+                            applied: [],
+                            hardBlockers: [1],
+                            loop: null,
+                            fixNow: [],
+                            recorded: 0,
+                        });
+                        ctx.log("hard blockers need the owner: Q1 (its loop already took an automatic Stop)");
+                        return EXIT_HARD_BLOCKERS;
+                    }
                     const r = applyRecommendations(pause.items, undecidedBesidesLoop(readIf, file).hasLoop, runtime, runtime === "GITHUB_ACTION" ? "headless" : "ask:false");
                     const why = runtime === "GITHUB_ACTION" ? "headless" : "ask:false";
                     for (const row of r.rows) {
@@ -847,7 +974,9 @@ export const decisionsCommand = {
                 let decisionKey = null;
                 if (ctx.flags.confirm === true) {
                     const row = decisionRow(path.relative(root(ctx.cwd, ctx.flags.root), file), it, reason);
-                    appendLedgerRows(root(ctx.cwd, ctx.flags.root), "decisions", [row]);
+                    appendLedgerRows(root(ctx.cwd, ctx.flags.root), "decisions", [row], undefined, {
+                        decidedBy: "owner",
+                    });
                     decisionKey = String(row.key);
                     answerRow(file, ctx.cwd, n, `Accept \u2014 confirmed by the owner at ship (owner, ${today()})`, "owner", { workflow: "ship" });
                 }

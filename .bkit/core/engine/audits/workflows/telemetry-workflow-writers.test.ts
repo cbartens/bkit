@@ -82,3 +82,31 @@ describe("an invocation id handed to a subagent names that subagent", () => {
     expect(line).toContain(`--agent=${agent}`);
   });
 });
+
+/**
+ * `ledgers append` refuses a decision row without `--invocation`, so every
+ * dispatch of a subagent that writes decision rows must hand it an Invocation id.
+ */
+describe("a decision-writing subagent is handed an Invocation id", () => {
+  it("every dispatch of a decision-writing subagent hands it an Invocation id", () => {
+    const dispatch =
+      /invoke `@(bkit-plan-generate|bkit-plan-update|bkit-debug-failure-remediate)`/i;
+    const idRef = /invocation( id)?: `?\{[A-Z_]*INVOCATION\}/i;
+    const dispatches = WORKFLOW_FILES.flatMap((name) => {
+      const lines = fs.readFileSync(path.join(WORKFLOWS_DIR, name), "utf-8").split("\n");
+      return lines
+        .map((line, i) => ({
+          at: `${name}:${i + 1}`,
+          line,
+          next: lines.slice(i + 1, i + 2).join(""),
+        }))
+        .filter((l) => dispatch.test(l.line));
+    });
+    const missing = dispatches
+      .filter((d) => ![d.line, d.next].some((l) => idRef.test(l)))
+      .map((d) => d.at);
+    const seen = dispatches.length;
+    expect(seen).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
+  });
+});

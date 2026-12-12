@@ -197,7 +197,7 @@ describe("the planned-test lock across groups", () => {
         `**Q1 — Task 1 \`${FIRST.file}\` \`${FIRST.name}\`:** Planned test \`${FIRST.file}\` \`${FIRST.name}\` was modified by a code step (the new src/c.ts needs setup()). Accept the change?`,
         "A) Accept — keep the recorded test change",
         "B) Stop — stop the build and hand over",
-        "Recommended: A) Accept — legacy changedTests approval",
+        "Recommended: A) Accept — step 3: the recorded test change stays",
         "Default if unanswered: the run waits for you",
         "",
       ].join("\n"),

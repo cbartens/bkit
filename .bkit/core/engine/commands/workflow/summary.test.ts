@@ -2944,6 +2944,78 @@ describe("buildSummary", () => {
     expect(md).not.toContain(" — recommended answer; nobody was asked");
   });
 
+  it("decisions taken without you print the step", () => {
+    const stepped = buildRow(1, { step: 3 });
+    const goaled = buildRow(2, {
+      step: 6,
+      goal: "Fewer tokens",
+      question: "Task 4 [src/b.ts:2]",
+      reason: "a fix removes a later reread",
+    });
+    const grill = grillRow({ step: 5, reason: "the shorter window costs less to keep" });
+    const md = buildSummary(input({ rows: [stepped, goaled, grill] })).markdown;
+    const lines = sectionOf(md).split("\n");
+    const lineOf = (needle: string) => lines.filter((l) => l.includes(needle)).join("\n");
+    expect(lineOf("Task 3 [src/a.ts:10]")).toMatch(/step 3\b/);
+    expect(lineOf("Task 3 [src/a.ts:10]")).not.toContain("goal");
+    expect(lineOf("Task 4 [src/b.ts:2]")).toMatch(/step 6\b/);
+    expect(lineOf("Task 4 [src/b.ts:2]")).toContain("Fewer tokens");
+    expect(lineOf("Q2 Storage")).toMatch(/step 5\b/);
+
+    // A row written before the step existed prints as it always did.
+    const legacy = sectionOf(buildSummary(input({ rows: [buildRow(1)] })).markdown);
+    expect(legacy).not.toMatch(/\bstep \d/);
+    expect(legacy).toContain("the caller already caps it");
+  });
+
+  it("agent-written decision rows are listed for the owner", () => {
+    const ledgerRow = (key: string, decided: Record<string, unknown>) => ({
+      schema: 3,
+      ts: 1_800_000_000_001,
+      kind: "decision",
+      key,
+      repo: "o/r",
+      bkit: { version: "6.3.0" },
+      by: { workflow: "plan", step: "plan-generate", subagent: "bkit-plan-generate", model: "m" },
+      summary: `${key} was chosen`,
+      status: "ACTIVE",
+      decided,
+    });
+    const rows = [
+      ledgerRow("csv-over-json", { by: "agent", step: 6, goal: "Fewer tokens" }),
+      ledgerRow("keep-one-file", { by: "agent", step: 3 }),
+    ];
+    const md = buildSummary(input({ agentDecisions: rows } as Partial<SummaryInput>)).markdown;
+    const section = sectionOf(md);
+    expect(section).not.toBe("None");
+    expect(section).toContain("csv-over-json");
+    expect(section).toMatch(/csv-over-json[^\n]*step 6\b/);
+    expect(section).toContain("Fewer tokens");
+    expect(section).toContain("keep-one-file");
+    expect(section).toMatch(/keep-one-file[^\n]*step 3\b/);
+
+    // A run that wrote no agent decision rows still reads None.
+    expect(
+      sectionOf(buildSummary(input({ agentDecisions: [] } as Partial<SummaryInput>)).markdown),
+    ).toBe("None");
+  });
+
+  it("reports unavailable linkage for unlinked agent ledger rows without listing them", () => {
+    const md = buildSummary(
+      input({ agentDecisions: [], unlinkedAgentDecisions: 2 } as Partial<SummaryInput>),
+    ).markdown;
+    const section = sectionOf(md);
+    expect(section).toContain("linkage is unavailable");
+    expect(section).toContain("2 agent-written ledger rows");
+    expect(
+      sectionOf(
+        buildSummary(
+          input({ agentDecisions: [], unlinkedAgentDecisions: 0 } as Partial<SummaryInput>),
+        ).markdown,
+      ),
+    ).toBe("None");
+  });
+
   it("lists automatic Fix now and Try again rows and keeps the verdict PASS", () => {
     const fix = buildRow(2, {
       answer: "Fix now — recommended; applied without asking (GITHUB_ACTION)",

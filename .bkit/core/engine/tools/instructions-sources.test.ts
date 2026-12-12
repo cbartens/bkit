@@ -174,6 +174,21 @@ describe("rules and Project Rules", () => {
   it("the repo store matches rules.md", () => {
     expect(checkRules(STORE, MASTERS, exists)).toEqual([]);
   });
+
+  it("decision-order and decide-or-ask match their rules.md master", () => {
+    const entries = parseRuleEntries(STORE, "Rules");
+    const masterBullets = ruleBullets(MASTERS.bkit, "bkit");
+    for (const [name, label] of [
+      ["decision-order", "**Decision order:**"],
+      ["decide-or-ask", "**Decide or ask:**"],
+    ] as const) {
+      const entry = entries.find((e) => e.name === name);
+      expect(entry, `store entry ${name}`).toBeDefined();
+      const master = masterBullets.filter((b) => b.startsWith(label));
+      expect(master, `${label} bullet in .bkit/core/.agents/rules.md`).toHaveLength(1);
+      expect(entry?.text).toBe(master[0]);
+    }
+  });
 });
 
 describe("Hook Text", () => {

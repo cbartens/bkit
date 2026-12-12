@@ -29,6 +29,7 @@ import {
   resolvedRowKey,
   mintTs,
   resolveRepoSlug,
+  decidedByWriter,
   defaultStatus,
   validate,
   withLineage,
@@ -40,6 +41,7 @@ import { COMPACT_LEDGERS, compactLedgers, type CompactLedger } from "../../ledge
 import {
   CORRECTION_REJECTED_ROW,
   CORRECTION_SUCCEEDED_ROW,
+  DECISION_LEDGER_APPEND_ROW,
   actionHash,
   appendHeld,
   appendLine,
@@ -1018,6 +1020,16 @@ export const ledgersCommand: CommandSpec = {
           help: "let the engine issue the operation id from --invocation and the request, so a retried call after a lost response replays instead of appending again; exclusive with --operation",
         },
         {
+          name: "step",
+          type: "string",
+          help: "decisions ledger: the Decision order step (1-6) that decided each row, stored in its decided block",
+        },
+        {
+          name: "goal",
+          type: "string",
+          help: "decisions ledger: the Project Goals goal that decided at step 6 (needs --step=6)",
+        },
+        {
           name: "correction-of",
           type: "string",
           help: "the operation of an earlier guaranteed no-write rejection of this ledger append in this step: this call is its corrected retry (two per scope), under its own fresh --operation or --issue-operation",
@@ -1637,6 +1649,8 @@ export interface AppendResult {
   keys: Array<string | null>;
   /** Present when the call named an `operation`. */
   receipt?: LedgerReceipt;
+  /** The key and minted ts of each row in the block, replayed or new. */
+  revisions: LedgerReceipt["rows"];
 }
 
 /** The top section in its written order, then the row's own fields. */
@@ -1732,6 +1746,12 @@ export interface AppendOptions {
   operation?: string;
   /** The engine issues the operation id from the invocation and the request; exclusive with `operation`. */
   issueOperation?: boolean;
+  /** The `Decision order` step (1-6) recorded in each decision row's `decided` block. */
+  step?: number;
+  /** The `Project Goals` goal that decided at step 6. */
+  goal?: string;
+  /** Engine-internal: the owner's own answer, appended with no invocation (`decisions apply --by=owner --confirm`). */
+  decidedBy?: "owner";
   /** Test seam: called at each durable checkpoint; a throw there simulates a lost response. */
   checkpoint?: AppendCheckpoint;
 }
@@ -1900,6 +1920,7 @@ export function appendLedgerRows(
       file,
       appended: replayed ? 0 : parsedRows.length,
       keys: parsedRows.map((r) => r.key),
+      revisions: parsedRows,
       ...(operation === undefined
         ? {}
         : {
@@ -1945,6 +1966,11 @@ export function appendLedgerRows(
       }
       if (Object.hasOwn(r, "bkit"))
         throw reject("carries bkit; bkit.version is set at append time", i + 1);
+      if (Object.hasOwn(r, "decided"))
+        throw reject(
+          "carries decided; the engine derives decided.by from the writer and takes step and goal from --step and --goal",
+          i + 1,
+        );
       repo ??= resolveRepoSlug(root) || "unknown/repo";
       version ??= readBkitVersion(path.join(root, ".bkit", "version"))?.pinnedVersion || "unknown";
       last = mintTs(last);
@@ -1958,12 +1984,36 @@ export function appendLedgerRows(
       const row: Record<string, unknown> = {};
       for (const k of TOP_ORDER) if (filled[k] !== undefined) row[k] = filled[k];
       for (const [k, v] of Object.entries(filled)) if (!(k in row)) row[k] = v;
+      const decision = ledger === "decisions" && row["kind"] === "decision";
+      const unattributed = decision && invocation === undefined && options.decidedBy === undefined;
+      if (decision && !unattributed) {
+        row["decided"] = {
+          by: invocation === undefined ? options.decidedBy : decidedByWriter(row["by"]),
+          ...(options.step === undefined ? {} : { step: options.step }),
+          ...(options.goal === undefined ? {} : { goal: options.goal }),
+        };
+      }
+      if (decision && !unattributed && (row["decided"] as { by?: unknown }).by === "agent") {
+        let winner: Record<string, unknown> | undefined;
+        for (const p of prior as Array<Record<string, unknown>>) {
+          if (p["kind"] !== "decision" || p["key"] !== row["key"]) continue;
+          if (winner === undefined || Number(p["ts"]) >= Number(winner["ts"])) winner = p;
+        }
+        if ((winner?.["decided"] as { by?: unknown } | undefined)?.by === "owner")
+          throw refuse(
+            `decision ${String(row["key"])} is an owner decision: an agent never revises it; the departure goes to the owner`,
+          );
+      }
       if (row["status"] === undefined && defaultStatus(String(row["kind"])) === "OPEN")
         row["status"] = "OPEN";
       const v = validate(row);
       if (!v.ok) throw reject(v.reason ?? "invalid", i + 1);
       const who = writerProblem(row);
       if (who !== undefined) throw refuse(who);
+      if (unattributed)
+        throw refuse(
+          "a decision row needs --invocation: the engine derives decided.by from the invocation's writer, never from the row's own by",
+        );
       prior.push(row);
       return row;
     });
@@ -2113,6 +2163,41 @@ export function appendLedgerRows(
   }
 }
 
+/**
+ * Link each decision revision a run's invocation appended to the run's own `status.jsonl`, so
+ * its summary reads exactly its own revisions. A row already linked (same invocation, key and
+ * ts) is not written twice, so a replay finishes a missing link without a second one.
+ */
+function journalDecisions(file: string, workflow: string, run: Invocation, r: AppendResult): void {
+  const operation = r.receipt?.operation;
+  try {
+    const known = readStatusRows(file).filter((row) => row.type === DECISION_LEDGER_APPEND_ROW);
+    for (const rev of r.revisions) {
+      if (rev.key === null) continue;
+      if (known.some((k) => k.invocation === run.id && k.key === rev.key && k.ts === rev.ts))
+        continue;
+      fs.appendFileSync(
+        file,
+        appendLine({
+          type: DECISION_LEDGER_APPEND_ROW,
+          workflow,
+          at: statusTimestamp(),
+          invocation: run.id,
+          step: run.step,
+          ledger: "decisions",
+          key: rev.key,
+          ts: rev.ts,
+        }),
+      );
+    }
+  } catch (err) {
+    throw new CommandError(
+      EXIT_STAGE,
+      `decision rows reached ${r.file}, but linking them to the run's ${path.basename(file)} failed (${(err as Error).message}); repeat the identical call${operation === undefined ? "" : ` (operation ${operation})`} to finish the link`,
+    );
+  }
+}
+
 function append(ctx: RunContext): number {
   const root = path.resolve(ctx.cwd, str(ctx.flags.root) ?? ".");
   const src = String(ctx.flags.rows);
@@ -2138,9 +2223,31 @@ function append(ctx: RunContext): number {
       );
   }
   const ledger = String(ctx.flags.ledger);
+  const stepFlag = str(ctx.flags.step);
+  const goalFlag = str(ctx.flags.goal);
+  const stepNo = stepFlag === undefined ? undefined : Number(stepFlag);
+  if (stepFlag !== undefined || goalFlag !== undefined) {
+    if (ledger !== "decisions")
+      throw new CommandError(EXIT.USAGE, "--step and --goal apply to --ledger=decisions only");
+    if (stepNo === undefined || !/^[0-9]+$/.test(stepFlag ?? "") || stepNo < 1 || stepNo > 6)
+      throw new CommandError(
+        EXIT.USAGE,
+        `--step must be a Decision order step from 1 to 6 (got: ${stepFlag ?? "none"})`,
+      );
+    if (stepNo === 6 && (goalFlag === undefined || goalFlag.trim() === ""))
+      throw new CommandError(EXIT.USAGE, "--step=6 needs --goal naming the Project Goals goal");
+    if (stepNo !== 6 && goalFlag !== undefined)
+      throw new CommandError(EXIT.USAGE, "--goal belongs to --step=6 only");
+  }
+  const operationFlag = str(ctx.flags.operation);
+  // An in-run decision append always gets a durable operation, so a failed run link is finished by repeating the call.
   const request = {
-    operation: str(ctx.flags.operation),
-    issueOperation: ctx.flags.issueOperation === true,
+    operation: operationFlag,
+    issueOperation:
+      ctx.flags.issueOperation === true ||
+      (ledger === "decisions" && ctx.invocation?.scope === "run" && operationFlag === undefined),
+    ...(stepNo === undefined ? {} : { step: stepNo }),
+    ...(goalFlag === undefined ? {} : { goal: goalFlag }),
   };
   const run = ctx.invocation;
   const scope = run === undefined ? null : appendCorrectionScope(run, ledger);
@@ -2218,13 +2325,16 @@ function append(ctx: RunContext): number {
     }
     throw err;
   }
+  if (ledger === "decisions" && run !== undefined && run.scope === "run" && book !== null)
+    journalDecisions(book.file, book.workflow, run, r);
   ctx.log(
     r.receipt?.replayed === true
       ? `operation ${r.receipt.operation} already appended to ${r.file}; nothing written`
       : `appended ${r.appended} row(s) to ${r.file}`,
   );
+  const { revisions: _revisions, ...shown } = r;
   if (spend === undefined || book === null || scope === null) {
-    ctx.emit({ ...r });
+    ctx.emit({ ...shown });
     return EXIT.OK;
   }
   const verified =
@@ -2247,7 +2357,7 @@ function append(ctx: RunContext): number {
       }),
     );
   ctx.emit({
-    ...r,
+    ...shown,
     correction: {
       scope,
       operation,

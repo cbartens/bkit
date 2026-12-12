@@ -438,19 +438,28 @@ function stateAtShip(row, read) {
         ? "Not confirmed at ship, written as a needs-decision deferral."
         : "Not confirmed at ship.";
 }
+/** A choice row's deciding step and goal as `step 6, goal: {goal}`; empty for a row written before they were recorded. */
+function decidedBy(row) {
+    if (typeof row.step !== "number")
+        return "";
+    const goal = str(row.goal);
+    return `step ${row.step}${goal === undefined ? "" : `, goal: ${goal}`}`;
+}
 /** One line of `## Decisions Taken Without You` for a choice row. */
 function choiceLine(row, workflow, read) {
     const point = String(row.point);
     const artifact = str(row.artifact) ?? str(row.file);
     const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
+    const decided = decidedBy(row);
     const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+    const note = decided === "" ? "" : ` Decided by ${decided}.`;
     const question = String(row.question);
     const numbered = typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;
     const head = `- ${point} ${numbered}:`;
     if (point === "design.grill")
-        return `${head} the design assumes ${String(row.chose)} ${who}.${row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""}${tail}`;
+        return `${head} the design assumes ${String(row.chose)} ${who}${decided !== "" && str(row.reason) !== undefined ? `: ${str(row.reason)}` : ""}.${note}${row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""}${tail}`;
     const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
-    const base = `${head} taken as ${String(row.chose)}${reason} ${who}.`;
+    const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
     if (row.assumed !== true || !point.startsWith("build."))
         return `${base}${tail}`;
     return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
@@ -707,7 +716,24 @@ export function buildSummary(input) {
             .filter((u) => !covered.has(`${u.rel}\0${u.item.n}`))
             .map((u) => `- build Q${u.item.n} ${u.item.title}: ${u.item.decision ?? "assumed"}. ${u.item.rejected ? "Rejected by you at ship" : "Not confirmed at ship"}; each is a needs-decision deferral. (\`${u.rel}\`)`),
     ];
-    const taken = [...choices.map((r) => choiceLine(r, workflow, read)), ...legacy];
+    const agentLines = (input.agentDecisions ?? []).map((row) => {
+        const d = (row.decided ?? {});
+        const step = typeof d.step === "number" ? ` Decided by step ${d.step}` : " Decided by an agent";
+        const goal = typeof d.goal === "string" ? `, goal: ${d.goal}` : "";
+        return `- \`${String(row.key)}\`.${step}${goal}.`;
+    });
+    const unlinked = input.unlinkedAgentDecisions ?? 0;
+    const unlinkedLines = unlinked > 0
+        ? [
+            `- ${unlinked} agent-written ledger row${unlinked === 1 ? "" : "s"} since this run began ${unlinked === 1 ? "has" : "have"} no run link (written before run linking or by another run), so linkage is unavailable and ${unlinked === 1 ? "it is" : "they are"} not listed here.`,
+        ]
+        : [];
+    const taken = [
+        ...choices.map((r) => choiceLine(r, workflow, read)),
+        ...agentLines,
+        ...unlinkedLines,
+        ...legacy,
+    ];
     out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
     out.push("", "## Steps", "", "| Step | Verdict | Failures | Attempts | Artifact |", "| --- | --- | --- | --- | --- |");
     for (const g of groups) {

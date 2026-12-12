@@ -102,6 +102,8 @@ The command layer supplies the run or session identity, the adapter delivers the
 
 The ledger layer owns row encoding, mutation and replay receipts. The checkout holds the shared records, while the Git-common outbox holds private operation receipts. See `.bkit/core/engine/ledgers/` and [Ledger contracts](../.bkit/jsonl.md).
 
+**Decision append to summary.** `bkit ledgers append --ledger=decisions` (`commands/workflow/ledgers.ts`) writes the ledger rows, with the engine filling `decided.by` from the writer kind. Inside a run it then appends one engine-only `decision-ledger-append` row per revision to that run's `status.jsonl` (`ledgers/status.ts`), before it reports success. An in-run decision append with no `--operation` gets one the engine issues from the invocation and the rows, so repeating the identical call finishes a missing link without a second ledger row. `bkit workflows summary` (`commands/workflow/workflows.ts`) reads those links, keeps the canonical winning `decided.by` `agent` revisions they name, and passes them to `summary.ts`. A row with no link is not attributed to a run; the summary reports that linkage is unavailable. No new component or package boundary.
+
 ### Roadmap Ledger & Board
 
 `bkit roadmap fold` in `.bkit/core/engine/commands/workflow/roadmap.ts` projects feature rows from `.bkit/issues.jsonl` into the status section of `docs/roadmap.md`. The fold preserves the owner's notes and the analysis maintained by the roadmap utility. Phase close can refresh the board without discarding either.

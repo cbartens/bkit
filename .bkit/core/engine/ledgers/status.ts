@@ -522,7 +522,11 @@ export type StatusRow = { type: string } & Record<string, unknown>;
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "decision-counts",
   "decision-answer",
+  "decision-ledger-append",
 ]);
+
+/** The row `ledgers append --ledger=decisions` writes into a run's `status.jsonl` for each decision revision it appended. */
+export const DECISION_LEDGER_APPEND_ROW = "decision-ledger-append";
 
 /** The loop question a `decision-counts` row holds. */
 export type DecisionCountsLoop = {
@@ -531,6 +535,8 @@ export type DecisionCountsLoop = {
   options: string[];
   recommended: string | null;
   reason: string;
+  /** The `Decision order` step that picked the recommended option. */
+  step?: number;
   /** The attempt the loop is on and its limit, as the pause's `attempt X of Y` line gives them. */
   attempt?: string;
   max?: string;
@@ -557,6 +563,8 @@ export type DecisionCountsRow = {
   gate?: string;
   loop?: DecisionCountsLoop;
   baseCheck?: Record<string, unknown>;
+  /** `1` once the pause was registered with a deciding step on every recommendation; absent on an earlier pause. */
+  provenance?: number;
 } & Record<string, unknown>;
 
 /** One answer to one question of a decision file, appended by `decisions apply`. `decisions record` appends `DecisionRecordRow` under the same type. */
@@ -575,6 +583,9 @@ export type DecisionAnswerRow = {
   fixTask?: number;
   reasonFile?: string;
   runtime?: string;
+  /** The `Decision order` step (1-6) that picked the answer, and the goal at step 6. */
+  step?: number;
+  goal?: string;
 } & Record<string, unknown>;
 
 /** One choice made without asking the owner, appended by `decisions record`; it has no decision file, `q`, `answer` or `by`. */
@@ -590,6 +601,9 @@ export type DecisionRecordRow = {
   runtime: string;
   artifact?: string;
   assumed?: boolean;
+  /** The `Decision order` step (1-6) that picked the choice, and the goal at step 6. */
+  step?: number;
+  goal?: string;
 } & Record<string, unknown>;
 
 /**

@@ -166,6 +166,10 @@ export interface SummaryInput {
   publish?: boolean;
   /** ship: the choice rows (`decision-answer` with a `point`) of the feature's earlier design, build and debug runs. */
   featureRows?: Row[];
+  /** The canonical `decisions.jsonl` rows (`decided.by` `agent`) this run's subagents appended, linked by the run's own receipts. */
+  agentDecisions?: Row[];
+  /** Agent-written ledger rows since the run began that carry no run link (legacy or another run); never attributed to this run. */
+  unlinkedAgentDecisions?: number;
   /** ship: the PR's size; absent when `gh` could not read it. */
   pr?: { number: number; additions: number; deletions: number; changedFiles: number };
 }
@@ -539,6 +543,13 @@ function stateAtShip(row: Row, read: (rel: string) => string | null): string {
     : "Not confirmed at ship.";
 }
 
+/** A choice row's deciding step and goal as `step 6, goal: {goal}`; empty for a row written before they were recorded. */
+function decidedBy(row: Row): string {
+  if (typeof row.step !== "number") return "";
+  const goal = str(row.goal);
+  return `step ${row.step}${goal === undefined ? "" : `, goal: ${goal}`}`;
+}
+
 /** One line of `## Decisions Taken Without You` for a choice row. */
 function choiceLine(
   row: Row,
@@ -548,17 +559,21 @@ function choiceLine(
   const point = String(row.point);
   const artifact = str(row.artifact) ?? str(row.file);
   const tail = artifact === undefined ? "" : ` (\`${artifact}\`)`;
+  const decided = decidedBy(row);
   const who = `(${str(row.why) ?? "unknown"}, ${str(row.runtime) ?? "unknown"})`;
+  const note = decided === "" ? "" : ` Decided by ${decided}.`;
   const question = String(row.question);
   const numbered =
     typeof row.q === "number" && !/^Q\d+\b/.test(question) ? `Q${row.q} — ${question}` : question;
   const head = `- ${point} ${numbered}:`;
   if (point === "design.grill")
-    return `${head} the design assumes ${String(row.chose)} ${who}.${
+    return `${head} the design assumes ${String(row.chose)} ${who}${
+      decided !== "" && str(row.reason) !== undefined ? `: ${str(row.reason)}` : ""
+    }.${note}${
       row.assumed === true ? " Needs your confirmation at the plan's Acceptance Scenario box." : ""
     }${tail}`;
   const reason = str(row.reason) === undefined ? "" : ` — ${str(row.reason)}`;
-  const base = `${head} taken as ${String(row.chose)}${reason} ${who}.`;
+  const base = `${head} taken as ${String(row.chose)}${reason} ${who}.${note}`;
   if (row.assumed !== true || !point.startsWith("build.")) return `${base}${tail}`;
   return `${base} ${workflow === "ship" ? stateAtShip(row, read) : "Needs your confirmation: ship asks."}${tail}`;
 }
@@ -863,7 +878,25 @@ export function buildSummary(input: SummaryInput): Summary {
           }; each is a needs-decision deferral. (\`${u.rel}\`)`,
       ),
   ];
-  const taken = [...choices.map((r) => choiceLine(r, workflow, read)), ...legacy];
+  const agentLines = (input.agentDecisions ?? []).map((row) => {
+    const d = (row.decided ?? {}) as { step?: unknown; goal?: unknown };
+    const step = typeof d.step === "number" ? ` Decided by step ${d.step}` : " Decided by an agent";
+    const goal = typeof d.goal === "string" ? `, goal: ${d.goal}` : "";
+    return `- \`${String(row.key)}\`.${step}${goal}.`;
+  });
+  const unlinked = input.unlinkedAgentDecisions ?? 0;
+  const unlinkedLines =
+    unlinked > 0
+      ? [
+          `- ${unlinked} agent-written ledger row${unlinked === 1 ? "" : "s"} since this run began ${unlinked === 1 ? "has" : "have"} no run link (written before run linking or by another run), so linkage is unavailable and ${unlinked === 1 ? "it is" : "they are"} not listed here.`,
+        ]
+      : [];
+  const taken = [
+    ...choices.map((r) => choiceLine(r, workflow, read)),
+    ...agentLines,
+    ...unlinkedLines,
+    ...legacy,
+  ];
   out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
 
   out.push(

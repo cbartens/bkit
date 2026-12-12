@@ -78,6 +78,38 @@ async function run(cwd: string, argv: string[]) {
   return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
 }
 
+/** A verified invocation of `workflow`'s `step` (run-bound, so an orchestrator step has no agent), for appends that need one. */
+async function invoke(r: string, workflow: string, step: string, extra: string[] = []) {
+  const rel = "docs/plans/202611/logs/860-x/status.jsonl";
+  if (!fs.existsSync(path.join(r, rel)))
+    put(
+      r,
+      rel,
+      `${JSON.stringify({ type: "workflow-started", workflow, at: "2026-11-09T10:00:00Z" })}\n`,
+    );
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runCommand(
+    [
+      "status",
+      "invocation",
+      `--workflow=${workflow}`,
+      `--step=${step}`,
+      `--file=${rel}`,
+      ...extra,
+      "--json",
+    ],
+    COMMANDS,
+    {
+      classicVerbs: new Set(["status"]),
+      cwd: r,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    },
+  );
+  expect(code, err.join("")).toBe(0);
+  return (JSON.parse(out.join("")) as { invocation: string }).invocation;
+}
+
 const commitArgs = (root: string, ...flags: string[]) => ["commit", `--root=${root}`, ...flags];
 
 describe("bkit ledgers commit (tests/book-commit.bats)", () => {
@@ -1508,8 +1540,20 @@ describe("bkit ledgers append", () => {
     expect(byOrchestrator.code).toBe(EXIT_ROW_REFUSED);
     expect(byOrchestrator.err).toContain("the debug orchestrator does not write decision rows");
     expect(fs.existsSync(path.join(r, "docs/decisions.jsonl"))).toBe(false);
-    const ok = await append(r, "decisions", [as("bkit-debug-failure-remediate")]);
-    expect(ok.code).toBe(0);
+    const id = await invoke(r, "debug", "debug-failure-remediate", [
+      "--agent=bkit-debug-failure-remediate",
+      "--observed-model=m",
+    ]);
+    const file = path.join(tmp(), "ok.json");
+    fs.writeFileSync(file, JSON.stringify([as("bkit-debug-failure-remediate")]));
+    const ok = await run(r, [
+      "append",
+      `--root=${r}`,
+      "--ledger=decisions",
+      `--rows=${file}`,
+      `--invocation=${id}`,
+    ]);
+    expect(ok.code, ok.err).toBe(0);
   });
 
   it("append starts a new line when the ledger lacks its final newline", async () => {
@@ -1647,7 +1691,7 @@ describe("bkit ledgers append", () => {
         row: {
           kind: "decision",
           key: "1102-dec",
-          by: { workflow: "build", step: "build-decision" },
+          by: { workflow: "build", step: "build-close-workflow" },
         },
       },
       {
@@ -1733,8 +1777,20 @@ describe("bkit ledgers append", () => {
 
     for (const c of cases) {
       const okRepo = repo();
-      const accepted = await append(okRepo, c.ledger, [{ ...c.row, summary: longSummary }]);
-      expect(accepted.code).toBe(0);
+      const okRows = [{ ...c.row, summary: longSummary }];
+      const invocationFlags = [
+        `--invocation=${await invoke(okRepo, "build", (c.row.by as { step: string }).step)}`,
+      ];
+      const okFile = path.join(tmp(), "ok.json");
+      fs.writeFileSync(okFile, JSON.stringify(okRows));
+      const accepted = await run(okRepo, [
+        "append",
+        `--root=${okRepo}`,
+        `--ledger=${c.ledger}`,
+        `--rows=${okFile}`,
+        ...invocationFlags,
+      ]);
+      expect(accepted.code, accepted.err).toBe(0);
       expect(lines(okRepo, c.file)[0]).toMatchObject({ summary: longSummary });
 
       const missingRepo = repo();
@@ -3865,5 +3921,360 @@ describe("bkit ledgers query --brief — linear-time stats fallback sanitization
     expect(res.json.rows[0].summary).toBe(
       "Compliance rule no-mirror edit recorded verdict fail for build.",
     );
+  });
+});
+
+describe("bkit ledgers append --ledger=decisions provenance", () => {
+  const FILE = "docs/decisions.jsonl";
+  const dec = (o: Record<string, unknown> = {}) => ({
+    kind: "decision",
+    by: { workflow: "build", step: "build-close-workflow" },
+    key: "pick-csv",
+    summary: "chose CSV for the export",
+    ...o,
+  });
+  const rowsOf = (r: string) =>
+    fs
+      .readFileSync(path.join(r, FILE), "utf-8")
+      .split("\n")
+      .filter((l) => l !== "")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  async function appendDecisions(r: string, rows: unknown, flags: string[] = []) {
+    const file = path.join(tmp(), "rows.json");
+    fs.writeFileSync(file, JSON.stringify(rows));
+    return run(r, ["append", `--root=${r}`, "--ledger=decisions", `--rows=${file}`, ...flags]);
+  }
+
+  /** An append under a verified orchestrator invocation, which attributes the row to the owner. */
+  async function appendOwned(r: string, rows: unknown, flags: string[] = []) {
+    const id = await invoke(r, "build", "build-close-workflow");
+    return appendDecisions(r, rows, [`--invocation=${id}`, ...flags]);
+  }
+
+  it("append records step and goal in decided", async () => {
+    const r = repo();
+    // With no verified invocation the append is refused and nothing is written.
+    const unbound = await appendDecisions(r, [dec({ key: "unbound" })], ["--step=6"]);
+    expect(unbound.code, "an append with no verified invocation is refused").not.toBe(0);
+    expect(fs.existsSync(path.join(r, FILE))).toBe(false);
+
+    const res = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    expect(res.code, res.err).toBe(0);
+    expect(rowsOf(r)[0]).toMatchObject({
+      key: "pick-csv",
+      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+    });
+    const plain = await appendOwned(r, [dec({ key: "pick-json" })], ["--step=3"]);
+    expect(plain.code, plain.err).toBe(0);
+    const stepOnly = rowsOf(r).find((x) => x.key === "pick-json")!;
+    expect(stepOnly.decided).toEqual({ by: "owner", step: 3 });
+
+    // query prints the fields the row carries.
+    const q = await run(r, ["query", `--root=${r}`, "--ledger=decisions", "--key=pick-csv"]);
+    expect(q.code, q.err).toBe(0);
+    expect(q.json.rows[0]).toMatchObject({
+      key: "pick-csv",
+      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+    });
+
+    // An out-of-range step is refused and nothing is written.
+    const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
+    for (const step of ["0", "7", "x"]) {
+      const bad = await appendOwned(r, [dec({ key: `bad-${step}` })], [`--step=${step}`]);
+      expect(bad.code, step).not.toBe(0);
+      expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
+    }
+  });
+
+  it("real ledger append refuses supplied attribution without changing bytes", async () => {
+    const r = repo();
+    const first = await appendOwned(r, [dec()], ["--step=6", "--goal=Fewer tokens"]);
+    expect(first.code, first.err).toBe(0);
+    const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
+
+    for (const decided of [{ by: "agent" }, { by: "owner", step: 3 }, { by: "manager", step: 3 }]) {
+      const refused = await appendOwned(r, [dec({ key: "forged", decided })]);
+      expect(refused.code, JSON.stringify(decided)).toBe(EXIT_ROW_REFUSED);
+      expect(refused.err, JSON.stringify(decided)).toContain("decided");
+      expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
+    }
+
+    // The same forged attribution with no verified invocation is refused too.
+    const unbound = await appendDecisions(r, [dec({ key: "forged", decided: { by: "owner" } })]);
+    expect(unbound.code).not.toBe(0);
+    expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
+
+    // The canonical row still carries its provenance after the refusals.
+    const q = await run(r, ["query", `--root=${r}`, "--ledger=decisions", "--key=pick-csv"]);
+    expect(q.json.rows[0]).toMatchObject({
+      decided: { by: "owner", step: 6, goal: "Fewer tokens" },
+    });
+  });
+
+  /** Every row now in the decisions ledger; none when nothing was written. */
+  const rowsIfAny = (r: string) => (fs.existsSync(path.join(r, FILE)) ? rowsOf(r) : []);
+
+  it("a decision appended without --invocation is not attributed to the owner", async () => {
+    const r = repo();
+    const res = await appendDecisions(
+      r,
+      [dec({ key: "agent-pick", by: { workflow: "plan", step: "plan-generate" } })],
+      ["--step=3"],
+    );
+    // Either the append is refused or the row carries no owner attribution.
+    const written = rowsIfAny(r).filter((x) => x.key === "agent-pick");
+    expect(
+      written.map((row) => (row.decided as { by?: string } | undefined)?.by),
+      res.err,
+    ).not.toContain("owner");
+  });
+
+  it("a decision row appended without --invocation is never stamped decided.by owner", async () => {
+    const r = repo();
+    const res = await appendDecisions(
+      r,
+      [dec({ key: "plan-update-pick", by: { workflow: "plan", step: "plan-update" } })],
+      ["--step=3"],
+    );
+    expect(res.code, "an append with no verified invocation is refused").not.toBe(0);
+    expect(rowsIfAny(r).filter((x) => x.key === "plan-update-pick")).toEqual([]);
+    expect(JSON.stringify(rowsIfAny(r))).not.toMatch(/"decided":\{"by":"owner"/);
+  });
+
+  it("an agent revision of an owner decision key is refused before any write", async () => {
+    const r = repo();
+    const first = await appendOwned(r, [dec({ key: "owner-pick" })], ["--step=3"]);
+    expect(first.code, first.err).toBe(0);
+    expect(rowsOf(r)[0]).toMatchObject({ key: "owner-pick", decided: { by: "owner" } });
+    const bytes = fs.readFileSync(path.join(r, FILE), "utf-8");
+
+    const agentId = await invoke(r, "build", "build-plan-tests", [
+      "--agent=bkit-plan-generate",
+      "--observed-model=m",
+      "--host=claude",
+      "--configured-model=sonnet",
+    ]);
+    const revised = await appendDecisions(
+      r,
+      [{ kind: "decision", key: "owner-pick", summary: "an agent changed it" }],
+      [`--invocation=${agentId}`, "--step=3"],
+    );
+    expect(revised.code, "an agent revision over an owner row is refused").toBe(EXIT_ROW_REFUSED);
+    expect(revised.err).toContain("owner-pick");
+    expect(fs.readFileSync(path.join(r, FILE), "utf-8")).toBe(bytes);
+    const q = await run(r, ["query", `--root=${r}`, "--ledger=decisions", "--key=owner-pick"]);
+    expect(q.json.rows[0]).toMatchObject({ decided: { by: "owner" } });
+  });
+
+  it("a decisions-corrector revision through its own standalone invocation is never stamped owner", async () => {
+    const r = repo();
+    const out: string[] = [];
+    const err: string[] = [];
+    await runCommand(
+      [
+        "status",
+        "invocation",
+        "--standalone=utility",
+        "--name=bkit-utility-update-decisions",
+        "--json",
+      ],
+      COMMANDS,
+      {
+        classicVerbs: new Set(["status"]),
+        cwd: r,
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      },
+    );
+    // A refused invocation issues no id, so the append below finds none and writes nothing.
+    const issued = { invocation: "none", ...JSON.parse(["{}", ...out].at(-1)!) } as {
+      invocation: string;
+    };
+    const id = issued.invocation;
+    const res = await appendDecisions(
+      r,
+      [{ kind: "decision", key: "corrected-pick", summary: "a corrected decision" }],
+      [`--invocation=${id}`, "--step=3"],
+    );
+    const written = rowsIfAny(r).filter((x) => x.key === "corrected-pick");
+    expect(
+      written.map((row) => (row.decided as { by?: string } | undefined)?.by),
+      res.err,
+    ).not.toContain("owner");
+  });
+
+  describe("Integration: append to the run summary", () => {
+    // Two runs of one workflow and feature, each with its own status log.
+    const STATUS_A = "docs/plans/202611/logs/860-x/status.jsonl";
+    const STATUS_B = "docs/plans/202612/logs/860-x/status.jsonl";
+    const SECTION = "## Decisions Taken Without You";
+    const started = (at: string) =>
+      `${JSON.stringify({ type: "workflow-started", workflow: "build", at })}\n`;
+
+    async function cli(r: string, argv: string[]) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runCommand([...argv, "--json"], COMMANDS, {
+        classicVerbs: new Set(["status"]),
+        cwd: r,
+        io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+      });
+      return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+    }
+    /** A subagent invocation bound to the run in `status`. */
+    async function issue(r: string, status: string) {
+      const res = await cli(r, [
+        "status",
+        "invocation",
+        "--workflow=build",
+        "--step=build-plan-tests",
+        `--file=${status}`,
+        "--agent=bkit-plan-generate",
+        "--observed-model=m",
+        "--host=claude",
+        "--configured-model=sonnet",
+      ]);
+      expect(res.code, res.err).toBe(0);
+      return res.json.invocation as string;
+    }
+    async function decide(r: string, id: string, key: string, extra: string[] = []) {
+      const file = path.join(tmp(), "rows.json");
+      fs.writeFileSync(
+        file,
+        JSON.stringify([{ kind: "decision", key, summary: `${key} was chosen` }]),
+      );
+      return run(r, [
+        "append",
+        `--root=${r}`,
+        "--ledger=decisions",
+        `--rows=${file}`,
+        `--invocation=${id}`,
+        "--step=6",
+        "--goal=Fewer tokens",
+        ...extra,
+      ]);
+    }
+    async function section(r: string, status: string) {
+      const res = await cli(r, ["workflows", "summary", "--workflow=build", `--file=${status}`]);
+      expect(res.code, res.err).toBe(0);
+      const md = fs.readFileSync(path.join(r, path.dirname(status), "build-summary.md"), "utf-8");
+      return md.split(`${SECTION}\n`)[1]?.split("\n## ")[0]?.trim() ?? "";
+    }
+    const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+    it("an in-run decision append without --operation finishes a failed journal link on retry without a second revision", async () => {
+      const r = repo();
+      put(r, STATUS_B, started("2026-12-01T10:00:00Z"));
+      const id = await issue(r, STATUS_B);
+      const statusFile = path.join(r, STATUS_B);
+      fs.chmodSync(statusFile, 0o444);
+      const failed = await decide(r, id, "journal-pick");
+      fs.chmodSync(statusFile, 0o644);
+      expect(failed.code, "the journal write fails after the ledger append").not.toBe(0);
+      const retry = await decide(r, id, "journal-pick");
+      expect(retry.code, retry.err).toBe(0);
+      expect(rowsOf(r).filter((x) => x.key === "journal-pick")).toHaveLength(1);
+      expect(count(await section(r, STATUS_B), "journal-pick")).toBe(1);
+    });
+
+    it("real appended decision revisions reach only their run summary after resume", async () => {
+      const r = repo();
+      put(r, STATUS_A, started("2026-11-09T10:00:00Z"));
+      put(r, STATUS_B, started("2026-12-01T10:00:00Z"));
+      // An agent row with no verified invocation and no subagent or model is refused, not stamped to the owner.
+      const unboundFile = path.join(tmp(), "unbound.json");
+      fs.writeFileSync(
+        unboundFile,
+        JSON.stringify([
+          {
+            kind: "decision",
+            key: "unbound-pick",
+            summary: "an unbound agent choice",
+            by: { workflow: "plan", step: "plan-update" },
+          },
+        ]),
+      );
+      const unbound = await run(r, [
+        "append",
+        `--root=${r}`,
+        "--ledger=decisions",
+        `--rows=${unboundFile}`,
+      ]);
+      expect(unbound.code, "an append with no verified invocation is refused").not.toBe(0);
+      expect(rowsIfAny(r).filter((x) => x.key === "unbound-pick")).toEqual([]);
+      // A row from before runs were linked: an agent revision with no receipt, already on disk.
+      put(
+        r,
+        FILE,
+        `${JSON.stringify({
+          kind: "decision",
+          key: "legacy-pick",
+          summary: "an older agent choice",
+          by: {
+            workflow: "plan",
+            step: "plan-generate",
+            subagent: "bkit-plan-generate",
+            model: "m",
+          },
+          decided: { by: "agent" },
+        })}\n`,
+      );
+
+      const idA = await issue(r, STATUS_A);
+      const idB = await issue(r, STATUS_B);
+      expect((await decide(r, idA, "run-a-pick")).code).toBe(0);
+      const own = await decide(r, idB, "run-b-pick");
+      expect(own.code, own.err).toBe(0);
+      expect((await decide(r, idB, "shared-key")).code).toBe(0);
+      // Run A revises run B's key later: the canonical winner is now run A's revision.
+      expect((await decide(r, idA, "shared-key")).code).toBe(0);
+
+      // The append wrote its durable receipt into the run's own journal before reporting success.
+      const journalB = fs.readFileSync(path.join(r, STATUS_B), "utf-8");
+      expect(journalB).toContain("decision-ledger-append");
+      expect(journalB).toContain("run-b-pick");
+      expect(journalB).not.toContain("run-a-pick");
+
+      const before = await section(r, STATUS_B);
+      expect(count(before, "run-b-pick"), before).toBe(1);
+      expect(before).toContain("Fewer tokens");
+      expect(before).toMatch(/step 6\b/);
+      expect(before).not.toContain("run-a-pick");
+      expect(before).not.toContain("legacy-pick");
+      expect(before).not.toContain("shared-key");
+      const sectionA = await section(r, STATUS_A);
+      expect(count(sectionA, "run-a-pick")).toBe(1);
+      expect(count(sectionA, "shared-key")).toBe(1);
+      expect(sectionA).not.toContain("run-b-pick");
+
+      // Resume: a new invocation of the same run adds a row; earlier rows stay, each once.
+      const resumed = await issue(r, STATUS_B);
+      expect((await decide(r, resumed, "after-resume-pick")).code).toBe(0);
+      const after = await section(r, STATUS_B);
+      expect(count(after, "run-b-pick")).toBe(1);
+      expect(count(after, "after-resume-pick")).toBe(1);
+      expect(after).not.toContain("run-a-pick");
+
+      // Private invocation and operation receipts gone: the persisted links still read.
+      fs.rmSync(path.join(r, ".git", "bkit-outbox"), { recursive: true, force: true });
+      const bare = await section(r, STATUS_B);
+      expect(count(bare, "run-b-pick")).toBe(1);
+      expect(count(bare, "after-resume-pick")).toBe(1);
+      expect(bare).not.toContain("run-a-pick");
+
+      // A journal write that fails after the ledger append replays without a second revision.
+      const failing = await issue(r, STATUS_B);
+      const statusFile = path.join(r, STATUS_B);
+      const ledgerBefore = rowsOf(r).length;
+      fs.chmodSync(statusFile, 0o444);
+      const failed = await decide(r, failing, "journal-pick", ["--operation=op-journal"]);
+      fs.chmodSync(statusFile, 0o644);
+      expect(failed.code).not.toBe(0);
+      expect(rowsOf(r).length).toBeLessThanOrEqual(ledgerBefore + 1);
+      const replay = await decide(r, failing, "journal-pick", ["--operation=op-journal"]);
+      expect(replay.code, replay.err).toBe(0);
+      expect(rowsOf(r).filter((x) => x.key === "journal-pick")).toHaveLength(1);
+      const finished = await section(r, STATUS_B);
+      expect(count(finished, "journal-pick")).toBe(1);
+    });
   });
 });

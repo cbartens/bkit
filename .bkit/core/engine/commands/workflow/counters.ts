@@ -32,7 +32,7 @@ import {
   type AskSetting,
 } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { fixTestStep, gatedCheckStep } from "./loops.js";
+import { fixTestStep, gatedCheckStep, LOOPS } from "./loops.js";
 import { checkoutOf, SOURCE_PATHS, supersededDecisionNumber } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import {
@@ -162,7 +162,11 @@ export function activeRunStart(
 }
 
 /** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
-function frozenAskSetting(file: string, workflow: string, point: AskPoint): AskSetting | undefined {
+export function frozenAskSetting(
+  file: string,
+  workflow: string,
+  point: AskPoint,
+): AskSetting | undefined {
   const limits = activeRunStart(file, workflow)?.limits;
   const frozen =
     limits !== null && typeof limits === "object"
@@ -289,6 +293,57 @@ export function grantCount(
         r.point === point &&
         (group === undefined || r.group === group),
     ).length;
+}
+
+/** The index of the last element `test` accepts, or -1. */
+function lastIndex<T>(items: readonly T[], test: (item: T) => boolean): number {
+  for (let i = items.length - 1; i >= 0; i--) if (test(items[i]!)) return i;
+  return -1;
+}
+
+/**
+ * Whether the owner or manager answered the stopped question of the active run's loop at `point`:
+ * `Try again` on the last `decision-counts` row (build), or an `owner-answer` row after the last
+ * `owner-pause` row. An automatic `Stop` row does not count.
+ */
+function continuedByOwner(file: string, workflow: string, point: AskPoint): boolean {
+  const rows = readStatusRows(file);
+  let start = -1;
+  rows.forEach((r, i) => {
+    if (r.type === "workflow-started" && r.workflow === workflow) start = i;
+  });
+  const title = LOOPS[point.replace(/^build\./, "")]?.title;
+  const run = rows.slice(start + 1);
+  if (!point.startsWith("build.")) {
+    // Debug and ship record the owner's reply as an `owner-answer` row after the `owner-pause` row.
+    const lastAt = (type: string) =>
+      lastIndex(run, (r) => r.type === type && r.workflow === workflow);
+    const answered = lastAt("owner-answer");
+    return (
+      answered > lastAt("owner-pause") &&
+      answered > lastIndex(run, (r) => r.type === ALLOWANCE_ROW && r.point === point)
+    );
+  }
+  const counts = lastIndex(
+    run,
+    (r) =>
+      r.type === "decision-counts" &&
+      r.workflow === workflow &&
+      (r.loop as { title?: unknown } | undefined)?.title === title,
+  );
+  if (counts < 0) return false;
+  const pause = path.basename(String(run[counts]!.file));
+  return run
+    .slice(counts + 1)
+    .some(
+      (r) =>
+        r.type === "decision-answer" &&
+        r.workflow === workflow &&
+        path.basename(String(r.file)) === pause &&
+        Number(r.q) === 1 &&
+        (r.by === "owner" || r.by === "manager") &&
+        /^Try again\b/.test(String(r.answer)),
+    );
 }
 
 /** A loop's frozen allowance, including the owner's saved grants; absent for legacy runs. */
@@ -612,7 +667,8 @@ export function grantLoopAllowance(o: {
     allRuns: o.allRuns === true,
   });
   const grants = Number(limit.out.grants);
-  if (!limit.ask) return { granted: false, reason: "ask-off", max: limit.max, grants };
+  const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point);
+  if (!limit.ask && !owned) return { granted: false, reason: "ask-off", max: limit.max, grants };
   if (o.value < limit.max) return { granted: false, reason: "below-limit", max: limit.max, grants };
   fs.appendFileSync(
     o.file,
@@ -788,7 +844,7 @@ export const countersCommand: CommandSpec = {
     },
     grant: {
       summary:
-        "Give one loop one more full allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, ask off or headless).",
+        "Give one loop one more full allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, or ask off or headless with no owner answer).",
       use: "workflow",
       flags: [
         ...VALUE_FLAGS,

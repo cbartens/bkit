@@ -410,6 +410,8 @@ describe("choices taken without the owner reach the summary (headless, built CLI
       LOOP_ARTIFACT: `${LOG_REL}/debug-loop-1.md`,
       LOOP_TREND: "progress is stuck: the same two tests keep failing",
       LOOP_TREND_LINE: "progress is stuck: the same two tests keep failing",
+      LOOP_CHOSE: "A) Stop",
+      LOOP_STEP: "5",
       PUBLISH: "false",
       BRANCH: `feat/${WF_FID}`,
       PR_NUMBER: "7",
@@ -484,7 +486,7 @@ describe("choices taken without the owner reach the summary (headless, built CLI
     "**Q1 — Task 3 [src/a.ts:10]:** MEDIUM: the retry has no cap. Accept it?",
     "A) Accept — the item is recorded as accepted",
     "B) Fix now — a fix task is added to the plan",
-    "Recommended: A) Accept — the caller already caps it",
+    "Recommended: A) Accept — step 3: the caller already caps it",
     "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
     "",
     'Reply with a letter per question, or "yes" to take every recommendation.',
@@ -650,6 +652,204 @@ process.exit(1);
     expect(section).toContain("Task 3 [src/a.ts:10]");
     expect(section).toContain("needs-decision");
     expect(md).not.toContain("## Ship Completed with Assumed Items");
+  });
+
+  it("CLI decision provenance survives persistence and resume", () => {
+    const rel = (name: string) => `${LOG_REL}/${name}`;
+    const statusRows = () =>
+      fs
+        .readFileSync(path.join(repo, STATUS_REL), "utf-8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const answers = () => statusRows().filter((r) => r.type === "decision-answer");
+    const appendRows = (rows: Array<Record<string, unknown>>) =>
+      fs.appendFileSync(
+        path.join(repo, STATUS_REL),
+        rows.map((r) => `${JSON.stringify(r)}\n`).join(""),
+      );
+    const decisionOf = (steps: string[]) =>
+      [
+        "Question: CHALLENGE",
+        "From: verify",
+        "Group: 1",
+        "",
+        ...steps.flatMap((rec, i) => [
+          `**Q${i + 1} — Task ${i + 3} [src/${"ab"[i]}.ts:10]:** MEDIUM: the retry has no cap. Accept it?`,
+          "A) Accept — the item is recorded as accepted",
+          "B) Fix now — a fix task is added to the plan",
+          rec,
+          "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+          "",
+        ]),
+        'Reply with a letter per question, or "yes" to take every recommendation.',
+        "",
+      ].join("\n");
+
+    // New artifacts: a step on every recommendation, registered, applied and recorded by the real CLI.
+    startRun("design");
+    startRun("build");
+    write(
+      rel("build-decision-1-1.md"),
+      decisionOf([
+        "Recommended: A) Accept — step 3: the caller already caps it",
+        "Recommended: B) Fix now — step 6 (goal: Fewer tokens): a fix removes a later reread",
+      ]),
+    );
+    runLine(`"{BKIT}" decisions counts --decision=${rel("build-decision-1-1.md")}`);
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" decisions apply --by=headless'));
+    write(
+      rel("design-grill-1.md"),
+      [
+        "# Grill",
+        "",
+        "### Assumed, not confirmed",
+        "- Q2 Retention: keep exports for 30 days — step 5: the shorter window costs less to keep",
+        "- Q3 Format: CSV — step 6 (goal: Fewer tokens): fewer lines to read",
+        "",
+      ].join("\n"),
+    );
+    runLine(lineStarting(wfFile("bkit-design.md"), '"{BKIT}" decisions record --file='));
+    const fresh = answers();
+    expect(fresh.find((r) => r.q === 1)).toMatchObject({ step: 3 });
+    expect(fresh.find((r) => r.q === 2)).toMatchObject({ step: 6, goal: "Fewer tokens" });
+    expect(fresh.find((r) => r.question === "Q2 Retention")).toMatchObject({
+      step: 5,
+      reason: "the shorter window costs less to keep",
+    });
+    expect(fresh.find((r) => r.question === "Q3 Format")).toMatchObject({
+      step: 6,
+      goal: "Fewer tokens",
+      reason: "fewer lines to read",
+    });
+
+    // A new pause with no deciding step is refused before any counts row is written.
+    write(
+      rel("build-decision-1-2.md"),
+      decisionOf(["Recommended: A) Accept — the caller already caps it"]),
+    );
+    const before = fs.readFileSync(path.join(repo, STATUS_REL), "utf-8");
+    const refused = sh(
+      fillLine(`"{BKIT}" decisions counts --decision=${rel("build-decision-1-2.md")}`),
+    );
+    expect(refused.status).not.toBe(0);
+    expect(`${refused.stdout}${refused.stderr}`).toMatch(/step/i);
+    expect(fs.readFileSync(path.join(repo, STATUS_REL), "utf-8")).toBe(before);
+
+    // Pre-change pauses: a row-layout file with an unversioned counts row and an Accept answer,
+    // and a header-layout file whose Decision line holds its answer.
+    const rowFile = rel("build-decision-2-1.md");
+    write(rowFile, decisionOf(["Recommended: A) Accept — the caller already caps it"]));
+    const headerFile = rel("build-decision-3-1.md");
+    write(
+      headerFile,
+      [
+        "Status: ASSUMED",
+        "Question: CHALLENGE",
+        "From: verify",
+        "",
+        "**Q1 — Task 9 [src/h.ts:1]:** MEDIUM: the retry has no cap. Accept it?",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — the header layout predates steps",
+        "Default if unanswered: the run waits for you",
+        "Decision: A) Accept (assumed) — the header layout predates steps (headless, GITHUB_ACTION, 2026-11-30)",
+        "",
+      ].join("\n"),
+    );
+    appendRows([
+      { type: "decision-counts", workflow: "build", at: "2026-11-30T01:00:00Z", file: rowFile },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-11-30T01:01:00Z",
+        file: rowFile,
+        q: 1,
+        answer:
+          "Accept (assumed) — the caller already caps it (headless, GITHUB_ACTION, 2026-11-30)",
+        by: "headless",
+        assumed: true,
+        runtime: "GITHUB_ACTION",
+        point: "build.challenge",
+        why: "headless",
+        question: "Task 3 [src/a.ts:10]",
+        chose: "A) Accept",
+        reason: "the caller already caps it",
+      },
+    ]);
+    const historical = [rowFile, headerFile].map((f) =>
+      fs.readFileSync(path.join(repo, f), "utf-8"),
+    );
+
+    // Summaries regenerate (twice, as on a resume) and keep every answer, new and old.
+    for (const workflow of ["design", "build"]) {
+      runLine(lineStarting(wfFile(`bkit-${workflow}.md`), '"{BKIT}" workflows summary'));
+      runLine(lineStarting(wfFile(`bkit-${workflow}.md`), '"{BKIT}" workflows summary'));
+    }
+    const build = sectionOf(summaryOf("build"));
+    expect(build).toMatch(/step 3\b/);
+    expect(build).toMatch(/step 6\b/);
+    expect(build).toContain("Fewer tokens");
+    expect(build).toContain("Task 3 [src/a.ts:10]");
+    const design = sectionOf(summaryOf("design"));
+    expect(design).toContain("the shorter window costs less to keep");
+    expect(design).toContain("fewer lines to read");
+    expect(design).toMatch(/step 5\b/);
+
+    // The historical files still read: answers, pending state and bytes.
+    for (const f of [rowFile, headerFile]) {
+      const res = sh(fillLine(`"{BKIT}" decisions answers --file=${f} --json`));
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).toContain("Accept");
+    }
+    const pending = sh(
+      fillLine(`"{BKIT}" decisions pending --fid="{FID}" --month="{YYYYMM}" --json`),
+    );
+    expect(pending.status, pending.stderr).toBe(0);
+    expect(pending.stdout).toContain("Task 9 [src/h.ts:1]");
+    expect([rowFile, headerFile].map((f) => fs.readFileSync(path.join(repo, f), "utf-8"))).toEqual(
+      historical,
+    );
+  });
+
+  it("an agent decision row is attributed by the built CLI and listed in its own run summary", () => {
+    startRun("build");
+    const invocation = (
+      JSON.parse(
+        runLine(
+          `"{BKIT}" status invocation --workflow=build --step=build-plan-tests --file={STATUS} --agent=bkit-plan-generate --observed-model=m --host=claude --configured-model=sonnet --json`,
+        ),
+      ) as { invocation: string }
+    ).invocation;
+    const rows = path.join(tmpDir, "agent-rows.json");
+    fs.writeFileSync(
+      rows,
+      JSON.stringify([
+        { kind: "decision", key: "csv-over-json", summary: "csv-over-json was chosen" },
+      ]),
+    );
+    runLine(
+      `"{BKIT}" ledgers append --ledger=decisions --rows=${rows} --invocation=${invocation} --step=6 --goal="Fewer tokens"`,
+    );
+    const ledger = fs
+      .readFileSync(path.join(repo, "docs", "decisions.jsonl"), "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { key: string; decided?: Record<string, unknown> });
+    expect(ledger.find((r) => r.key === "csv-over-json")?.decided).toEqual({
+      by: "agent",
+      step: 6,
+      goal: "Fewer tokens",
+    });
+
+    const queried = runLine(`"{BKIT}" ledgers query --ledger=decisions --key=csv-over-json`);
+    expect(queried).toContain("csv-over-json");
+    expect(queried).toMatch(/decided:\s*\n\s*by: agent\s*\n\s*step: 6\s*\n\s*goal: Fewer tokens/);
+
+    runLine(lineStarting(wfFile("bkit-build.md"), '"{BKIT}" workflows summary'));
+    const section = sectionOf(summaryOf("build"));
+    expect(section).toMatch(/csv-over-json[^\n]*step 6\b/);
+    expect(section).toContain("Fewer tokens");
   });
 
   it("a status file written before the change still produces a summary", () => {
