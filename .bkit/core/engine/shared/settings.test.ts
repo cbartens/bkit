@@ -312,17 +312,31 @@ describe("readBkitConfig", () => {
     ).toEqual([...CI_GENERATED_FLOOR, "app/Check Client Drift"]);
   });
 
-  it("asks at every point with 2 attempts by default, and 6 turns for the grill", () => {
+  it("defaults design.grill ask to true and every other ask point to false", () => {
     const asks = readBkitConfig(root()).asks;
     expect(Object.keys(asks)).toEqual([...ASK_POINTS]);
+    expect(CONFIG_DEFAULTS.asks["design.grill"]).toEqual({ ask: true, max: 6 });
     expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
-    for (const p of ASK_POINTS.slice(1)) expect(asks[p]).toEqual({ ask: true, max: 2 });
+    for (const p of ASK_POINTS.slice(1)) {
+      expect(CONFIG_DEFAULTS.asks[p]).toEqual({ ask: false, max: 2 });
+      expect(asks[p]).toEqual({ ask: false, max: 2 });
+    }
   });
 
-  it("build.holistic defaults to ask true, max 2", () => {
+  it("build.holistic defaults to ask false, max 2", () => {
     expect(ASK_POINTS).toContain("build.holistic");
-    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: true, max: 2 });
-    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: true, max: 2 });
+    expect(CONFIG_DEFAULTS.asks["build.holistic"]).toEqual({ ask: false, max: 2 });
+    expect(readBkitConfig(root()).asks["build.holistic"]).toEqual({ ask: false, max: 2 });
+  });
+
+  it("preserves explicit ask true on a non-grill point over the false default", () => {
+    const asks = readBkitConfig(
+      root(JSON.stringify({ bkit: { workflows: { build: { verify: { ask: true } } } } })),
+    ).asks;
+    expect(asks["build.verify"]).toEqual({ ask: true, max: 2 });
+    for (const p of ASK_POINTS.filter((p) => p !== "design.grill" && p !== "build.verify"))
+      expect(asks[p]).toEqual({ ask: false, max: 2 });
+    expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
   });
 
   it("reads each ask point's ask and limit, falling back per key", () => {
@@ -336,8 +350,8 @@ describe("readBkitConfig", () => {
     });
     expect(set["design.grill"]).toEqual({ ask: false, max: 4 });
     expect(set["build.verify"]).toEqual({ ask: false, max: 3 });
-    expect(set["build.tests"]).toEqual({ ask: true, max: 2 });
-    expect(set["debug.fix"]).toEqual({ ask: true, max: 2 });
+    expect(set["build.tests"]).toEqual({ ask: false, max: 2 });
+    expect(set["debug.fix"]).toEqual({ ask: false, max: 2 });
     expect(set["ship.merge"]).toEqual({ ask: false, max: 2 });
     // The grill counts turns, not attempts: maxAttempts on it is ignored.
     expect(asks({ design: { grill: { maxAttempts: 9 } } })["design.grill"].max).toBe(6);

@@ -461,22 +461,28 @@ describe("bkit counters route --point", () => {
     "ship.merge": 2,
   };
 
-  it("takes each point's default limit and asks when nothing is set", async () => {
+  it("route and max return ask false by default for non-grill points and true for design.grill", async () => {
     const cwd = pkgDir({});
     expect(Object.keys(DEFAULT_MAX)).toEqual([...ASK_POINTS]);
     for (const point of ASK_POINTS) {
       const max = DEFAULT_MAX[point]!;
+      const ask = point === "design.grill";
       expect((await route(String(max), point, cwd)).json).toEqual({
         value: max,
         exceeded: false,
         next: "step-8",
         max,
-        ask: true,
+        ask,
         limitsFrom: "package.json",
       });
       const over = await route(String(max + 1), point, cwd);
       expect(over.code).toBe(1);
-      expect(over.json).toMatchObject({ exceeded: true, next: "failure-path", ask: true });
+      expect(over.json).toMatchObject({ exceeded: true, next: "failure-path", ask });
+      expect((await run(["counters", "max", `--point=${point}`], cwd)).json).toEqual({
+        value: max,
+        ask,
+        limitsFrom: "package.json",
+      });
     }
   });
 
@@ -501,7 +507,7 @@ describe("bkit counters route --point", () => {
 
   it("an invalid limit or ask takes its default", async () => {
     const cwd = pkgDir({ workflows: { ship: { merge: { ask: "no", maxAttempts: 0 } } } });
-    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: true });
+    expect((await route("1", "ship.merge", cwd)).json).toMatchObject({ max: 2, ask: false });
   });
 
   /** route over a status log whose active build run started with `start`. */
@@ -627,9 +633,11 @@ describe("bkit counters route --point", () => {
   });
 
   it("a headless run never asks", async () => {
+    const cwd = pkgDir({ workflows: { debug: { fix: { ask: true } } } });
+    expect((await route("1", "debug.fix", cwd)).json).toMatchObject({ ask: true });
     vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
     try {
-      expect((await route("1", "debug.fix", pkgDir({}))).json).toMatchObject({ ask: false });
+      expect((await route("1", "debug.fix", cwd)).json).toMatchObject({ ask: false });
     } finally {
       vi.unstubAllEnvs();
     }
@@ -671,7 +679,7 @@ describe("bkit counters grant", () => {
     );
 
   it("grants one more full allowance at the used-up limit, and route counts it", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
     const file = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
     const before = await route(file, cwd);
     expect(before.code).toBe(1);
@@ -701,7 +709,7 @@ describe("bkit counters grant", () => {
   });
 
   it("grants nothing below the limit, and nothing when nobody can agree", async () => {
-    const cwd = pkgDir({});
+    const cwd = pkgDir({ workflows: { build: { verify: { ask: true } } } });
     const below = log([start, verify("2026-10-01T00:10:00Z")]);
     expect((await grant(below, cwd)).json).toMatchObject({ granted: false, reason: "below-limit" });
     const used = log([start, verify("2026-10-01T00:10:00Z"), verify("2026-10-01T00:20:00Z")]);
@@ -1544,7 +1552,7 @@ describe("bkit counters max", () => {
     const all = (await run(["counters", "max"], cwd)).json;
     expect(Object.keys(all.points)).toEqual([...ASK_POINTS]);
     expect(all.points["debug.fix"]).toEqual({ ask: false, max: 4 });
-    expect(all.points["ship.merge"]).toEqual({ ask: true, max: 2 });
+    expect(all.points["ship.merge"]).toEqual({ ask: false, max: 2 });
   });
 
   it("refuses an unknown point", async () => {

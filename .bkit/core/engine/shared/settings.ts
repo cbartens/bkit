@@ -209,13 +209,13 @@ export const CONFIG_DEFAULTS: Readonly<BkitConfig> = {
   // `.bkit/workflows.md` § Ask points.
   asks: {
     "design.grill": { ask: true, max: 6 },
-    "build.verify": { ask: true, max: 2 },
-    "build.holistic": { ask: true, max: 2 },
-    "build.challenge": { ask: true, max: 2 },
-    "build.tests": { ask: true, max: 2 },
-    "debug.fix": { ask: true, max: 2 },
-    "debug.soak": { ask: true, max: 2 },
-    "ship.merge": { ask: true, max: 2 },
+    "build.verify": { ask: false, max: 2 },
+    "build.holistic": { ask: false, max: 2 },
+    "build.challenge": { ask: false, max: 2 },
+    "build.tests": { ask: false, max: 2 },
+    "debug.fix": { ask: false, max: 2 },
+    "debug.soak": { ask: false, max: 2 },
+    "ship.merge": { ask: false, max: 2 },
   },
   // Plan caps, `.bkit/workflows.md` § Test-first.
   tasks: { maxPerGroup: 5, maxTestsPerGroup: 25, maxTestsPerTask: 10, maxTestFilesPerTask: 3 },

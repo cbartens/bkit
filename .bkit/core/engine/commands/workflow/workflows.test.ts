@@ -312,13 +312,26 @@ describe("bkit workflows start", () => {
         parentSha: git(cwd, "rev-parse", "HEAD"),
         decisionLayout: "rows",
         limits: {
-          "build.verify": { ask: true, max: 2 },
-          "build.holistic": { ask: true, max: 2 },
-          "build.challenge": { ask: true, max: 2 },
-          "build.tests": { ask: true, max: 2 },
+          "build.verify": { ask: false, max: 2 },
+          "build.holistic": { ask: false, max: 2 },
+          "build.challenge": { ask: false, max: 2 },
+          "build.tests": { ask: false, max: 2 },
         },
       },
     ]);
+  });
+
+  it("workflow-started freezes ask false defaults for build and debug runs", async () => {
+    expect((await run(repo(), wf("start", "build"))).json.row.limits).toEqual({
+      "build.verify": { ask: false, max: 2 },
+      "build.holistic": { ask: false, max: 2 },
+      "build.challenge": { ask: false, max: 2 },
+      "build.tests": { ask: false, max: 2 },
+    });
+    expect((await run(repo(), wf("start", "debug"))).json.row.limits).toEqual({
+      "debug.fix": { ask: false, max: 2 },
+      "debug.soak": { ask: false, max: 2 },
+    });
   });
 
   it("freezes the workflow's own limits from package.json in the workflow-started row", async () => {
@@ -326,11 +339,11 @@ describe("bkit workflows start", () => {
     write(
       cwd,
       "package.json",
-      JSON.stringify({ bkit: { workflows: { debug: { fix: { ask: false, maxAttempts: 4 } } } } }),
+      JSON.stringify({ bkit: { workflows: { debug: { fix: { ask: true, maxAttempts: 4 } } } } }),
     );
     expect((await run(cwd, wf("start", "debug"))).json.row.limits).toEqual({
-      "debug.fix": { ask: false, max: 4 },
-      "debug.soak": { ask: true, max: 2 },
+      "debug.fix": { ask: true, max: 4 },
+      "debug.soak": { ask: false, max: 2 },
     });
   });
 

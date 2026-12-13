@@ -1215,12 +1215,12 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
         },
         design: { grill: { ask: true, maxTurns: 6 } },
         build: {
-          verify: { ask: true, maxAttempts: 2 },
-          challenge: { ask: true, maxAttempts: 2 },
-          tests: { ask: true, maxAttempts: 2 },
+          verify: { ask: false, maxAttempts: 2 },
+          challenge: { ask: false, maxAttempts: 2 },
+          tests: { ask: false, maxAttempts: 2 },
         },
-        debug: { fix: { ask: true, maxAttempts: 2 }, soak: { ask: true, maxAttempts: 2 } },
-        ship: { merge: { ask: true, maxAttempts: 2 } },
+        debug: { fix: { ask: false, maxAttempts: 2 }, soak: { ask: false, maxAttempts: 2 } },
+        ship: { merge: { ask: false, maxAttempts: 2 } },
       },
       prompts: { roadmapNext: 25 },
       dependencies: { updater: "" },
@@ -1294,25 +1294,64 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build).toEqual({
-      verify: { ask: true, maxAttempts: 2 },
-      challenge: { ask: true, maxAttempts: 2 },
-      tests: { ask: true, maxAttempts: 2 },
-      holistic: { ask: true, maxAttempts: 2 },
+      verify: { ask: false, maxAttempts: 2 },
+      challenge: { ask: false, maxAttempts: 2 },
+      tests: { ask: false, maxAttempts: 2 },
+      holistic: { ask: false, maxAttempts: 2 },
       publish: { remote: true, local: true },
     });
+  });
+
+  it("seeds ask false on the seven non-grill points and keeps design.grill ask true", () => {
+    seed({});
+    run();
+    const workflows = JSON.parse(read()).bkit.workflows;
+    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 } });
+    const off = { ask: false, maxAttempts: 2 };
+    expect(workflows.build).toMatchObject({
+      verify: off,
+      holistic: off,
+      challenge: off,
+      tests: off,
+    });
+    expect(workflows.debug).toEqual({ fix: off, soak: off });
+    expect(workflows.ship).toEqual({ merge: off });
+  });
+
+  it("upgrade keeps an existing consumer ask true on non-grill points", () => {
+    seed({
+      bkit: {
+        workflows: {
+          build: { verify: { ask: true, maxAttempts: 3 } },
+          ship: { merge: { ask: true } },
+        },
+      },
+    });
+    run();
+    const workflows = JSON.parse(read()).bkit.workflows;
+    const off = { ask: false, maxAttempts: 2 };
+    expect(workflows.build).toMatchObject({
+      verify: { ask: true, maxAttempts: 3 },
+      holistic: off,
+      challenge: off,
+      tests: off,
+    });
+    expect(workflows.debug).toEqual({ fix: off, soak: off });
+    expect(workflows.ship).toEqual({ merge: { ask: true, maxAttempts: 2 } });
+    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 } });
   });
 
   it("install seeds a build.holistic block and keeps an existing one", () => {
     seed({});
     run();
     expect(JSON.parse(read()).bkit.workflows.build.holistic).toEqual({
-      ask: true,
+      ask: false,
       maxAttempts: 2,
     });
-    seed({ bkit: { workflows: { build: { holistic: { ask: false, maxAttempts: 1 } } } } });
+    seed({ bkit: { workflows: { build: { holistic: { ask: true, maxAttempts: 1 } } } } });
     run();
     expect(JSON.parse(read()).bkit.workflows.build.holistic).toEqual({
-      ask: false,
+      ask: true,
       maxAttempts: 1,
     });
   });
@@ -1322,7 +1361,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     const build = JSON.parse(read()).bkit.workflows.build;
     expect(build.publish).toEqual({ remote: true, local: true });
-    expect(build.verify).toEqual({ ask: true, maxAttempts: 2 });
+    expect(build.verify).toEqual({ ask: false, maxAttempts: 2 });
   });
 
   it("leaves a non-object nested block alone", () => {

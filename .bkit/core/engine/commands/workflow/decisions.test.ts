@@ -1475,12 +1475,13 @@ describe("bkit decisions counts", () => {
   /**
    * `statusOf` with each round's `parentSha` set to a real commit of `root`: every round at one
    * commit, or with `changeCode` a new source commit per round. `dirty` edits the source after.
+   * `ask` freezes `build.verify` with that ask setting and a limit of 2 in the run's start row.
    */
   function roundsAt(
     root: string,
     logs: string,
     counts: number[],
-    o: { changeCode?: boolean; dirty?: boolean } = {},
+    o: { changeCode?: boolean; dirty?: boolean; ask?: boolean } = {},
   ) {
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     const src = path.join(root, "src/a.ts");
@@ -1489,11 +1490,13 @@ describe("bkit decisions counts", () => {
       if (o.changeCode) fs.writeFileSync(src, `export const a = ${i};\n`);
       return commitAll(root, `round ${i}`);
     });
+    const limits =
+      o.ask === undefined ? {} : { limits: { "build.verify": { ask: o.ask, max: 2 } } };
     const status = path.join(logs, "status.jsonl");
     fs.writeFileSync(
       status,
       [
-        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z", ...limits },
         ...counts.map((c, i) => ({
           ...verifyRow(`2026-10-01T00:${10 + 10 * i}:00Z`, c),
           parentSha: shas[i],
@@ -1875,7 +1878,7 @@ describe("bkit decisions counts", () => {
   it("recommends Try again when the last round made progress", async () => {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]"], 2);
-    const status = roundsAt(root, logs, [5, 2], { changeCode: true });
+    const status = roundsAt(root, logs, [5, 2], { changeCode: true, ask: true });
     // The verify step's own commit, then a committed source change after it.
     commitAll(root, "verify step");
     fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 99;\n");
@@ -4051,13 +4054,13 @@ const verifiedAt = (sha: string, extra: Record<string, unknown> = {}) => ({
 });
 
 /** Writes `rows` to the `status.jsonl` in `logs`, after a run-start row. */
-function writeStatus(logs: string, rows: object[]) {
+function writeStatus(logs: string, rows: object[], limits?: Record<string, unknown>) {
   const status = path.join(logs, "status.jsonl");
+  const started = { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" };
   fs.writeFileSync(
     status,
-    [{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }, ...rows]
-      .map((r) => JSON.stringify(r))
-      .join("\n") + "\n",
+    [limits ? { ...started, limits } : started, ...rows].map((r) => JSON.stringify(r)).join("\n") +
+      "\n",
   );
   return status;
 }
@@ -4283,6 +4286,8 @@ describe("bkit decisions route", () => {
     rows?: (sha: string) => object[];
     /** The verify rows the status log starts with, instead of two group-1 rounds and one holistic. */
     verified?: (sha: string) => object[];
+    /** The ask-point limits frozen in the run's start row. */
+    limits?: Record<string, unknown>;
   }) {
     const { root, logs } = checkout();
     fs.mkdirSync(path.join(root, "src"));
@@ -4292,14 +4297,18 @@ describe("bkit decisions route", () => {
     fs.writeFileSync(plan, planOf(o.plan ?? {}));
     const file = path.join(logs, "build-decision-1-1.md");
     fs.writeFileSync(file, o.pause);
-    const status = writeStatus(logs, [
-      ...(o.verified?.(sha) ?? [
-        rowOf("build-plan-verify", 1, sha, { group: 1 }),
-        rowOf("build-plan-verify", 2, sha, { group: 1 }),
-        rowOf("build-plan-verify-holistic", 3, sha),
-      ]),
-      ...(o.rows?.(sha) ?? []),
-    ]);
+    const status = writeStatus(
+      logs,
+      [
+        ...(o.verified?.(sha) ?? [
+          rowOf("build-plan-verify", 1, sha, { group: 1 }),
+          rowOf("build-plan-verify", 2, sha, { group: 1 }),
+          rowOf("build-plan-verify-holistic", 3, sha),
+        ]),
+        ...(o.rows?.(sha) ?? []),
+      ],
+      o.limits,
+    );
     // The verify step's own commit: the rows land in a commit after the one `sha` names.
     commitAll(root, "chore(7-x): plan-verify attempt 1");
     const bytes = () => [status, plan, file].map((f) => fs.readFileSync(f, "utf-8"));
@@ -4518,6 +4527,7 @@ describe("bkit decisions route", () => {
       const f = fixture({
         pause: pauseText({ from: u.from, loop: "B", items: u.items }),
         rows: u.rows,
+        limits: { [u.point]: { ask: true, max: 2 } },
       });
       const first = await f.route();
       expect(first.code, u.from).toBe(0);
@@ -4534,7 +4544,10 @@ describe("bkit decisions route", () => {
       expect(f.allowances(), u.from).toHaveLength(1);
     }
     // Below the limit nothing is granted.
-    const below = fixture({ pause: pauseText({ from: "tests", loop: "B", items: [] }) });
+    const below = fixture({
+      pause: pauseText({ from: "tests", loop: "B", items: [] }),
+      limits: { "build.tests": { ask: true, max: 2 } },
+    });
     expect((await below.route()).json).toMatchObject({ granted: false });
     expect(below.allowances()).toHaveLength(0);
 
