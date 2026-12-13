@@ -1764,8 +1764,8 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(formFieldDescription(bug, "Failing test or CI run")).toContain("none yet");
 
     const adoptedPairs: [string, ParsedIssueForm][] = [
-      ["bkit-idea.yml", feature],
-      ["bkit-change.yml", task],
+      ["bkit-feature.yml", feature],
+      ["bkit-task.yml", task],
       ["bkit-bug.yml", bug],
     ];
     for (const [filename, shipped] of adoptedPairs) {
@@ -1817,8 +1817,8 @@ describe("shipped GitHub issue form starters (#1079)", () => {
       [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-feature.yml"],
       [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-task.yml"],
       [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-bug.yml"],
-      [".github/ISSUE_TEMPLATE", "bkit-idea.yml"],
-      [".github/ISSUE_TEMPLATE", "bkit-change.yml"],
+      [".github/ISSUE_TEMPLATE", "bkit-feature.yml"],
+      [".github/ISSUE_TEMPLATE", "bkit-task.yml"],
       [".github/ISSUE_TEMPLATE", "bkit-bug.yml"],
     ];
     const gaps = forms.flatMap(([dir, file]) => issueFormDiscoveryGaps(dir, file));
