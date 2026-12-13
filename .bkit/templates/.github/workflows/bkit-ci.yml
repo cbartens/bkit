@@ -970,6 +970,12 @@ jobs:
 #   in the if:. A build lane that succeeds without a build id (quota exhausted, reuse) still lets
 #   the e2e job start; the flow steps inside gate on the id. Emit native_e2e_ran (flows that reached
 #   a verdict). Fold all four into bkit-tests-check's needs:.
+#   Optional: skip the device flows when they already passed on that platform against the same
+#   inputs. Hash the build's identity, every tracked file except docs and test files, the server
+#   the flows call and the run's flow options into a key; look it up with actions/cache/restore
+#   (exact key, no restore-keys); save a pass marker with actions/cache/save only when the flows
+#   and the logging probe succeeded. A production-branch push, a dispatch and the force markers always
+#   run the flows. A skipped lane is green and emits no native_e2e_ran.
 #
 # === JOB 2g — logging probe (a step, not a lane) ===
 # bkit-stub:logging-probe — WHEN: a runtime can emit a log and an API can read it back. Inside each
