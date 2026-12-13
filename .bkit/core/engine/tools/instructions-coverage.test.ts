@@ -382,3 +382,123 @@ describe("the repo", () => {
     expect(openDrift(STORE)).toEqual([]);
   });
 });
+
+describe("smallest-change review lines and the build challenger", () => {
+  // Every `[smallest-change]` store line that records a `CRITICAL` review item, with the
+  // `####` carrier heading it sits under.
+  const criticalLines = (): { carrier: string; line: string }[] => {
+    const out: { carrier: string; line: string }[] = [];
+    let carrier = "";
+    for (const line of STORE.split("\n")) {
+      const heading = /^#### (.+)$/.exec(line);
+      if (heading) carrier = heading[1]!;
+      if (line.startsWith("[smallest-change]") && line.includes("CRITICAL"))
+        out.push({ carrier, line });
+    }
+    return out;
+  };
+
+  // Every `[smallest-change]` store line that asks the owner, with its carrier heading.
+  const askLines = (): { carrier: string; line: string }[] =>
+    criticalCarrierLines().filter(
+      (l) => l.line.startsWith("[smallest-change]") && l.line.includes("ask in"),
+    );
+  const criticalCarrierLines = (): { carrier: string; line: string }[] => {
+    const out: { carrier: string; line: string }[] = [];
+    let carrier = "";
+    for (const line of STORE.split("\n")) {
+      const heading = /^#### (.+)$/.exec(line);
+      carrier = heading ? heading[1]! : carrier;
+      out.push({ carrier, line });
+    }
+    return out;
+  };
+
+  it("every smallest-change CRITICAL line routes the choice to an owner question", () => {
+    const lines = criticalLines();
+    expect(lines.map((l) => l.carrier)).toEqual(
+      expect.arrayContaining(["bkit-design-review-1", "bkit-plan-review-1"]),
+    );
+    for (const { carrier, line } of lines) {
+      expect(line, `${carrier}: no Open Questions route`).toMatch(/Open Questions/);
+    }
+  });
+
+  it("a smallest-change review caveat reaches the owner as a question, never as an applied edit", () => {
+    const lines = criticalLines();
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    for (const { carrier, line } of lines) {
+      expect(line, `${carrier}: does not ask the owner`).toMatch(/\bask\b/i);
+      expect(line, `${carrier}: names no owner-question section`).toMatch(
+        /Open Questions( & Assumptions)?/,
+      );
+    }
+  });
+
+  it("every smallest-change CRITICAL line exempts a safeguard, test or observability part", () => {
+    const lines = criticalLines();
+    expect(lines.map((l) => l.carrier)).toEqual(
+      expect.arrayContaining(["bkit-design-review-1", "bkit-plan-review-1"]),
+    );
+    for (const { carrier, line } of lines) {
+      expect(line, `${carrier}: no safeguard, test or observability exemption`).toMatch(
+        /safeguard/i,
+      );
+      expect(line, `${carrier}: no test exemption`).toMatch(/\btest\b/i);
+      expect(line, `${carrier}: no observability exemption`).toMatch(/observability/i);
+    }
+  });
+
+  it("every smallest-change owner question defaults to the work as written", () => {
+    const asks = askLines();
+    expect(asks.map((l) => l.carrier)).toEqual(
+      expect.arrayContaining(["bkit-design-review-1", "bkit-plan-generate", "bkit-plan-review-1"]),
+    );
+    for (const { carrier, line } of asks) {
+      expect(line, `${carrier}: no Default if unanswered naming the work as written`).toMatch(
+        /Default if unanswered:[^`\n]*`?[^\n]*\b(design|plan|issue) as written/,
+      );
+    }
+  });
+
+  it("bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause", () => {
+    const section = STORE.split(/^### /m).find((sec) =>
+      sec.startsWith("challenge-low-no-real-path\n"),
+    );
+    expect(section, "no challenge-low-no-real-path clause").toBeDefined();
+    expect(section!).toMatch(/^- carriers: prompt `bkit-build-challenge-\*`$/m);
+    expect(section!).toMatch(/in the code the diff leaves/);
+    expect(section!).toMatch(/accidental, attacker-triggered or untrusted-input path/);
+    expect(section!).toMatch(/even unobserved, keeps its `severity`/);
+  });
+
+  it("every smallest-change line that offers a smaller option keeps safeguards, tests and observability", () => {
+    const lines = STORE.split("\n").filter((l) => l.startsWith("[smallest-change]"));
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    for (const line of lines) {
+      const head = line.slice(0, 80);
+      expect(line, `${head}: no safeguard exemption`).toMatch(/safeguard/i);
+      expect(line, `${head}: no test exemption`).toMatch(/\btest\b/i);
+      expect(line, `${head}: no observability exemption`).toMatch(/observability/i);
+    }
+  });
+
+  it("the challenger LOW clause keeps a finding with no input at its severity", () => {
+    const section = STORE.split(/^### /m).find((sec) =>
+      sec.startsWith("challenge-low-no-real-path\n"),
+    );
+    expect(section, "no challenge-low-no-real-path clause").toBeDefined();
+    expect(section!).toMatch(/committed secret|secret/i);
+    expect(section!).toMatch(/install script/i);
+    expect(section!).toMatch(/no input/i);
+  });
+
+  it("the challenger LOW clause counts a shipped entry point as a real path", () => {
+    const section = STORE.split(/^### /m).find((sec) =>
+      sec.startsWith("challenge-low-no-real-path\n"),
+    );
+    expect(section, "no challenge-low-no-real-path clause").toBeDefined();
+    expect(section!).toMatch(/public export|entry point/i);
+    expect(section!).toMatch(/outside the repo/i);
+  });
+});

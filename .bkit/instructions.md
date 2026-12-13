@@ -155,13 +155,34 @@ Clause section lines:
 - carry: `bkit-audit-generate`, `bkit-design-generate`, `bkit-design-update`, `bkit-plan-review-1`, `bkit-plan-update`, `bkit-utility-update-failures`, `bkit-utility-update-knowledge`, `bkit-utility-update-roadmap`, `bkit-utility-update-decisions`, `bkit-utility-update-deferrals`, `bkit-plan-generate`, `bkit-design-brainstorm-ideate-1`, `bkit-design-brainstorm-ideate-2`, `bkit-design-brainstorm-ideate-3`, `bkit-design-review-1`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
 
 ```text
-**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
+**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability (fewest moving parts once built), speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 ```
 
 ```retired
+**Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what official docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers: one stands unless step 3 or 4 overturns it; then name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow current best practice (`Research / investigate first`): what the framework or runtime docs recommend, else widely accepted practice; cite the fetched page. 5) Pick the option that no other option beats on any of usability, maintainability, speed or running cost (tokens, compute, money), judged on the end state (`End-state over diff-size`). Steps 4 and 5 never pick against a `Project Goals` goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 **Decision order:** Apply these steps in order, and name the step that decided: 1) Drop any option that breaks a rule, is incorrect or loosens security; a goal never lowers a severity or softens a verdict. Major changes, scope changes and departures from an owner decision go to the human (`Major changes`, `Scope discipline`). 2) Treat earlier decisions (`docs/decisions.jsonl`, earlier answers, existing code) as strong pointers; depart from one only on today's evidence, and name both. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow what the framework or runtime docs recommend (`Research / investigate first`), citing the fetched page, unless it works against a `Project Goals` goal. 5) Pick the option at least as good as every other on usability, maintainability, speed and running cost (tokens, compute, money; not the cost of change, `End-state over diff-size`) that works against no goal. 6) Otherwise the goals decide, the earlier goal first: name it. With no goals the choice stays open. 7) When no step decides, leave the choice open with your recommendation.
 **Decision order:** Choose between options by these steps, in order, and say which step decided: 1) Drop any option that breaks a rule, is not correct, or loosens security; a goal never lowers a severity or softens a verdict. A major change, a change to what the task delivers, or a departure from a decision the owner made goes to the human (`Major changes`, `Scope discipline`). 2) Read earlier decisions (`docs/decisions.jsonl`, earlier answers, the existing code) as strong pointers, not settled answers: decide again on today's facts, and name the earlier decision and your evidence when you depart from it. 3) Settle what the repo, its docs or official docs answer, and cite the source. 4) Follow what the framework, the runtime or their official docs recommend for this case (`Research / investigate first`), and cite the fetched page, never against a `Project Goals` goal. 5) Pick the option at least as good as every other on usability, maintainability, speed and running cost (tokens, compute, money; never the cost of making the change, `End-state over diff-size`), never one that works against a `Project Goals` goal. 6) When no option is best on all four, or options tie, the `Project Goals` decide, the earlier goal first: name the goal. With no goals (a missing or empty section) the tie stays open. 7) When no step decides, the choice stays open, with your recommendation.
+```
+
+### smallest-change
+
+- rule: Universal Rules › Basic Principles
+- carry: `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-review-1`
+- refs:
+  - `docs/templates/bkit-plan.md` § Alternative Approaches & Recommendations
+- prompt:
+  - verbatim: `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-review-1`
+  - applies: `bkit-design-review-1`, `bkit-plan-generate`, `bkit-plan-review-1`
+- workflow:
+  - applies: `bkit-design`
+
+```text
+**Smallest change:** Ask "What is the smallest change that gives the Outcome, what does it leave out, and what does it give up?" Judge by the finished system's moving parts; what it leaves out goes to the owner (`Decision order`, step 1).
+```
+
+```retired
+**Smallest change:** Ask "What is the smallest change that gives the Outcome, what does it leave out, and what does it give up?" Judge by the finished system's moving parts; the owner decides.
 ```
 
 ### improve-over-duplicate
@@ -3998,6 +4019,15 @@ The title: the failure in one line, as an exploit scenario.
 
 ```text
 A crash or data loss that can happen by accident is always `in`.
+```
+
+### challenge-low-no-real-path
+
+- prompt: where-used
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+Rate a finding `LOW` when no real path produces its input in the code the diff leaves; an accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`; a shipped public export is an entry point, callers outside the repo included. No input (committed secret or personal data, install script, gate, permission or policy configuration change) keeps `severity` whether or not code reaches it.
 ```
 
 ### challenge-every-finding
@@ -10626,6 +10656,7 @@ The plan template holds headings, tables, placeholders, checkbox labels, owner c
 | `Test tiers` | `bkit-plan-generate`, `bkit-plan-review-2`, `bkit-plan-update` |
 | `Open questions` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update` |
 | `Out of Scope` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-scope-check`, `bkit-plan-update` |
+| `Smallest alternative` | `bkit-plan-generate` |
 | `Suggested Scope Expansion` | `bkit-plan-generate`, `bkit-plan-review-1`, `bkit-plan-update` |
 | `Pre-Flight` | `bkit-plan-generate` |
 | `Reuse Inventory` | `bkit-build-plan-convert`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-plan-generate`, `bkit-plan-scope-check`, `bkit-plan-update` |
@@ -11254,7 +11285,7 @@ Write the input file — session prompt, then the issue text:
 **If** session prompt contains `grill=false` → create `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` = `## Grill decisions — the owner's answers in this run, the newest text` heading plus `Skipped (grill=false).` → step 6.
 **If** session prompt contains `grill=true` **and** `RUNTIME_HEADLESS` = false → step 2, whatever `GRILL_ASK` says.
 [auto-apply] **If** `GRILL_ASK` = false → nobody is asked:
-Map the tree and frontier per step 2 without asking or ending the turn. Take each recommended answer as given to open the next frontier, until the frontier is empty or `GRILL_TURNS` - 1 turns have been mapped.
+Map the tree and frontier per step 2 without asking or ending the turn. Take each `Default if unanswered` as given to open the next frontier, until the frontier is empty or `GRILL_TURNS` - 1 turns have been mapped.
 Every question counts as unanswered at stop.
 Then write the draft scenario per step 4 without asking → step 5.
 Read `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`.
@@ -11268,6 +11299,7 @@ Its `Draft Acceptance Scenario` is the starting draft for step 4.
 Ask only what they leave open, or what the issue text has changed since.
 Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
 Ask the whole frontier as one turn, in one message. A question that depends on another in the same turn waits for a later turn.
+[smallest-change] **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, each option naming what it leaves out; never cut safeguard, test or observability; `Default if unanswered: the issue as written`, headless or at stop.
 For each question:
 Narrate `design grill: turn {k} of {GRILL_TURNS}` → record the wait → end turn → wait for answers:
 **If** the human says stop → write the draft scenario per step 4 without asking → step 5.
@@ -11288,12 +11320,12 @@ Create `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` with, in order:
 The `## Grill decisions — the owner's answers in this run, the newest text` heading.
 The line `Settled = the human's answer; the design follows it and flags any departure for the human to confirm. Assumed = unconfirmed default; override only with a stated reason. Open = unknown; the design states how it resolves each.`
 The `### Draft Acceptance Scenario` heading, with the draft's four parts as `####` sub-headings.
-Unanswered at stop → `Assumed, not confirmed`, with the recommended answer.
+Unanswered at stop → `Assumed, not confirmed` (the option text of its `Default if unanswered`).
 "don't know" → `Open`.
 Empty section → `None.`
 **If** nobody was asked → add the line `No human interviewed this run ({ask:false|headless}, {RUNTIME}); every answer is assumed.` under `Grill decisions`.
 **If** the human accepted the draft (its last question `Settled`) → `reviewed in the design interview`.
-**Else** → `not reviewed by a human; built from the issue and the recommended answers`.
+**Else** → `not reviewed by a human; built from the issue and the defaults`.
 Append `design-grill-{RUN}.md` verbatim to `docs/plans/{YYYYMM}/logs/{FID}/design-input-{RUN}.md`. **If** `design-input-{RUN}.md` already holds a `Grill decisions` section → replace it.
 Interview held
 Grill decisions appended
@@ -11746,7 +11778,8 @@ For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the 
 **If** it exits non-zero → fix each problem its report lists, and run it again.
 Put each `READ` / `UPDATE` line for these documents in the task that needs it.
 **If** the plan file exists → keep every section except `Agent Execution Runbook` as written (add or refresh `Documentation Consultation` from step 1), and rewrite the runbook.
-**Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Narrative`, `## Success Criteria` and `## Out of Scope` (word for word from the inputs when they carry them), `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
+**Else** → create the plan with `# {title} Implementation Plan`, `## Context & Goals` (the goal in 1-3 lines), `## Narrative`, `## Success Criteria` and `## Out of Scope` (word for word from the inputs when they carry them), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
+**If** an input carries `Smallest fix`, `How it was found` or an earlier owner choice that the first `Alternative Approaches & Recommendations` entry lacks → add it there word for word, as a suggestion: the plan keeps the issue as written unless an owner choice picked it, never leaving out a safeguard, test or observability part.
 ```
 
 #### bkit-build-plan-current
@@ -12219,7 +12252,8 @@ Describe the PoC approach in at most 200 words.
 **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 List the unknowns and blockers that need experimentation.
 Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
-`CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse caveat or a size caveat counts), and no `FAIL` condition holds.
+[smallest-change] **If** a design part serves no `Success Criteria` row or guards a case no accident or attacker reaches → `CRITICAL` caveat: ask in `Risks & Open Questions`, `Default if unanswered: the design as written`; never for a safeguard, test or observability part.
+`CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse, size or necessity caveat counts), and no `FAIL` condition holds.
 `FAIL` = not feasible in the current stack or scope.
 ```
 
@@ -12310,6 +12344,7 @@ List the workstream dependencies the plan needs at the top of the plan.
 [scope-discipline] **Audits:** **If** the input includes audit findings:
 The plan covers only the findings the input names.
 Treat the rest of the audit report as context only, not as backlog.
+[smallest-change] **Smallest alternative:** Cite the source design, else the owner choice that settles it, in the first `Alternative Approaches & Recommendations` entry; **If** no source design or such choice exists **and** the plan goes larger → ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`; no alternative may drop a safeguard, test or observability part.
 **Related Issues:** List each tracker reference from the plan input as `#N — title (state) — URL`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each scheduled task in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row recording it in the project's cron / scheduled-jobs doc when it has one (resolve via `.agents/docs.md`).
@@ -12366,6 +12401,7 @@ The engine has folded the ledgers and you have no shell: read `related-knowledge
 A departure naming its `key` is not itself a finding; one naming none → `CRITICAL`.
 An owner, architecture or technology departure needs an open question unless approved.
 Generate alternatives, and identify risks, edge cases and missing considerations.
+[smallest-change] A smaller alternative meeting every `Success Criteria` row and keeping every safeguard, test and observability part → `CRITICAL`: ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`, unless a source design exists, an owner decision settles it or that section already asks it.
 Build the task dependency graph from `Agent Execution Runbook`: for each task, record the artefacts it produces and consumes (file, schema migration, exported function, prior task output). Runbook order = build order.
 Check each consumed artefact:
 An artefact produced by an earlier task, or already in the repo, is in order.
@@ -14839,7 +14875,7 @@ A `CRITICAL`-`LOW` finding in another audit does not set priority; the two rules
 [honest-reporting] **Ship Ledger:** **If** ship outcomes are recorded → Step 9 — the outcomes (e.g., `.bkit/stats.jsonl` `outcome` rows). Fallback: say that the size table was not checked against what shipped.
 **Link API:** **If** the tracker exposes structured blocked-by or parent links → Step 4 — those links (e.g., GitHub MCP `issue_read` sub-issues / parent, Linear `relations` / `parent`, Jira issue links / `parent`). Fallback: read the body text only, and say so.
 [empty-is-inconclusive] **Step 2 — Board:** Read every item. Check that the read was not truncated: the count is below the limit. **If** the count is at the limit → raise the limit and read again. Record the lane names, and the size and priority field ids and option ids, from the live field list. An unused numeric estimate field stays unused, and the size field is the estimate. For membership, diff the open-issue list against the board. An open issue not on the board is off-board. A closed issue outside the done lane is a stale card. List each one by number. Off-board issues stay in scope: Steps 3-10 treat each one as an item with no lane, size or priority. **Done when:** the item count, lanes, field ids, off-board issues and stale cards are in `Board`, or `N/A` is recorded → **STOP**.
-**Step 3 — Triage:** Read every open issue, not only its title. A short prefix of the body is enough when the summary comes first. Read umbrella and milestone issues in full. While reading, mark these. Stale: no activity for 90 days, and the body is no longer true of the code or plan. A standing issue is never stale for age. Duplicate: the same change filed twice, or one change wholly inside another. Won't-do candidate: `Low` on 3 or more passes and still true, standing issues excluded. Not ready: a ready-lane item missing acceptance criteria, a defect reproduction or a test to write. A not-ready item still gets a size and a priority. Note each Rule 1 override, with its label correction, for Step 6. List each stale or duplicate issue with its merge target or stale reason. Closing is the owner's decision, and this run does not close. **If** this is a monthly clock pass → check stale issues only. **Done when:** `Triage` lists the stale, duplicate, won't-do and not-ready issues, and the overrides to rank.
+**Step 3 — Triage:** Read every open issue, not only its title. A short prefix of the body is enough when the summary comes first. Read umbrella and milestone issues in full. While reading, mark these. Stale: no activity for 90 days, and the body is no longer true of the code or plan. A standing issue is never stale for age. Duplicate: the same change filed twice, or one change wholly inside another. Won't-do candidate: `Low` on 3 or more passes and still true, standing issues excluded. Not ready: a ready-lane item missing acceptance criteria, a defect reproduction or a test to write. Also list, as a readiness note only, each open issue with no `Smallest fix` line or no line saying whether it was seen on a real run or found by reading code; this changes no ranking and writes nothing to the tracker. A not-ready item still gets a size and a priority. Note each Rule 1 override, with its label correction, for Step 6. List each stale or duplicate issue with its merge target or stale reason. Closing is the owner's decision, and this run does not close. **If** this is a monthly clock pass → check stale issues only. **Done when:** `Triage` lists the stale, duplicate, won't-do and not-ready issues, and the overrides to rank.
 **Step 4 — Links:** For each open issue, record its parent, milestone and blocked-by links.
 For blocked-by, read all three sources: structured links (`Link API`), the body block the build gates on (e.g., GitHub `###### bkit:blocked-by start` / `end`), and body prose ("blocked by #N", "after #N").
 Flag these:

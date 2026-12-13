@@ -219,7 +219,7 @@ description: "Design Feature — Autonomous design phase"
    - **If** session prompt contains `grill=false` → create `docs/plans/{YYYYMM}/logs/{FID}/design-grill-{RUN}.md` = `## Grill decisions — the owner's answers in this run, the newest text` heading plus `Skipped (grill=false).` → step 6.
    - **If** session prompt contains `grill=true` **and** `RUNTIME_HEADLESS` = false → step 2, whatever `GRILL_ASK` says.
    - **If** `GRILL_ASK` = false → nobody is asked:
-     - Map the tree and frontier per step 2 without asking or ending the turn. Take each recommended answer as given to open the next frontier, until the frontier is empty or `GRILL_TURNS` - 1 turns have been mapped.
+     - Map the tree and frontier per step 2 without asking or ending the turn. Take each `Default if unanswered` as given to open the next frontier, until the frontier is empty or `GRILL_TURNS` - 1 turns have been mapped.
      - Every question counts as unanswered at stop.
      - Then write the draft scenario per step 4 without asking → step 5.
    - **Else** → step 2.
@@ -231,6 +231,7 @@ description: "Design Feature — Autonomous design phase"
      - Ask only what they leave open, or what the issue text has changed since.
    - Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
    - Ask the whole frontier as one turn, in one message. A question that depends on another in the same turn waits for a later turn.
+   - **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, each option naming what it leaves out; never cut safeguard, test or observability; `Default if unanswered: the issue as written`, headless or at stop.
    - For each question:
      - Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6) and `Default if unanswered: the design assumes A`, each on its own line.
      - Number the questions from `Q1` across turns, and word each so "yes" accepts the recommendation.
@@ -272,7 +273,7 @@ description: "Design Feature — Autonomous design phase"
    - The `### Draft Acceptance Scenario` heading, with the draft's four parts as `####` sub-headings.
 
    Fill the sections:
-   - Unanswered at stop → `Assumed, not confirmed`, with the recommended answer.
+   - Unanswered at stop → `Assumed, not confirmed` (the option text of its `Default if unanswered`).
    - "don't know" → `Open`.
    - Empty section → `None.`
    - **If** nobody was asked → add the line `No human interviewed this run ({ask:false|headless}, {RUNTIME}); every answer is assumed.` under `Grill decisions`.
@@ -282,7 +283,7 @@ description: "Design Feature — Autonomous design phase"
 
    Decide `DRAFT_REVIEW`:
    - **If** the human accepted the draft (its last question `Settled`) → `reviewed in the design interview`.
-   - **Else** → `not reviewed by a human; built from the issue and the recommended answers`.
+   - **Else** → `not reviewed by a human; built from the issue and the defaults`.
 
    First line under `Draft Acceptance Scenario` = `> **DRAFT only:** {DRAFT_REVIEW}. Starting point for the design's Acceptance Scenario, not a fixed contract: the design may change any part, and records each change as a Decisions row.`
 

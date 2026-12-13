@@ -854,6 +854,39 @@ describe("question option format: the design questions in the shared shape", () 
     expect(text).toMatch(/A\) \{[^}]*\} — \{[^}]*\}/);
   });
 
+  it("the Grill's smaller-change question defaults to the issue as written", () => {
+    const text = grill();
+    const start = text.indexOf("a smaller change than the issue as written");
+    expect(start, "no smaller-change bullet in Step 3").toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("For each question:", start);
+    const bullet = text.slice(start, end);
+    expect(bullet).toMatch(/Default if unanswered:[^\n]*issue as written/);
+  });
+
+  it("the Grill's smaller-change question never offers a cut of a safeguard, test or observability part", () => {
+    const text = grill();
+    const start = text.indexOf("a smaller change than the issue as written");
+    expect(start, "no smaller-change bullet in Step 3").toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("For each question:", start);
+    const bullet = text.slice(start, end);
+    expect(bullet).toMatch(/safeguard/i);
+    expect(bullet).toMatch(/\btest\b/i);
+    expect(bullet).toMatch(/observability/i);
+  });
+
+  it("the Grill records an unanswered question with its Default if unanswered", () => {
+    const lines = grill().split("\n");
+    const stop = lines.find((l) => /Unanswered at stop/.test(l));
+    expect(stop, "no Unanswered at stop line in Step 3").toBeDefined();
+    expect(stop!).toMatch(/Assumed, not confirmed/);
+    expect(stop!).toMatch(/Default if unanswered/);
+    expect(stop!).not.toMatch(/recommended answer/i);
+    const walk = lines.find((l) => /Map the tree and frontier per step 2 without asking/.test(l));
+    expect(walk, "no headless walk line in Step 3").toBeDefined();
+    expect(walk!).toMatch(/Default if unanswered/);
+    expect(walk!).not.toMatch(/recommended answer as given/i);
+  });
+
   it("bkit-design: the draft-scenario question gives each option its effect", () => {
     const text = grill();
     expect(text).toMatch(/Recommended: A\) Yes — \S/);

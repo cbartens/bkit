@@ -589,6 +589,12 @@ function assumedGrillLines(file: string, text: string): AssumedGrill[] {
       );
     const n = Number(m[1]);
     const split = /^(.+) — (step [0-9]+(?: \(goal:[^)]*\))?:.*)$/.exec(m[3]!);
+    const answer = (split === null ? m[3]! : split[1]!).trim();
+    if (/^[A-Z]$/.test(answer) || /^the design assumes\b/i.test(answer))
+      throw new CommandError(
+        EXIT.USAGE,
+        `${file}: "${l}" names an option letter or repeats the default's wording; write the option's own text under "Assumed, not confirmed"`,
+      );
     if (split === null) return { n, title: m[2]!, answer: m[3]! };
     const why = splitReason(split[2]!);
     if (why.problem !== null || why.why === "" || why.step === null)

@@ -117,6 +117,25 @@ Authored instructions use the `Static` tier from `docs/testing.md`. The named ex
 | Both challengers rate an input with no current real path LOW, while a code-reading finding with a real path retains the applicable severity; registry checks validate the shared contract, and source inspection covers classification and existing LOW routing. | Static | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 5 |
 | All changed contracts retain required behavior, tests, safeguards, observability, existing approval points and the separate manager ownership; registry checks validate coverage, and the owning task records the cross-source inspection. | Static | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 5 |
 | A real temporary consumer retains its owned form copies and receives current managed payload files; installed rule, workflow, prompt and template text matches the selected source contracts. | Integration | `.bkit/core/engine/install/modules/index.integration.test.ts`, `.bkit/core/engine/install/modules/core.integration.test.ts` | 5 |
+| every smallest-change CRITICAL line routes the choice to an owner question | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 6 |
+| a smallest-change review caveat reaches the owner as a question, never as an applied edit | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 7 |
+| the Grill's smaller-change question defaults to the issue as written | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 8 |
+| the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 9 |
+| bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 10 |
+| bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 11 |
+| the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 12 |
+| the Grill records an unanswered question with its Default if unanswered | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 13 |
+| the smaller-alternative checks skip every plan that has a source design | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 14 |
+| every smallest-change CRITICAL line exempts a safeguard, test or observability part | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 15 |
+| the plan reviewer's smaller-alternative question defaults to the plan as written | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 15 |
+| every smallest-change owner question defaults to the work as written | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 16 |
+| the converter takes a smallest fix only by owner choice and never one that leaves out a safeguard | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 17 |
+| the plan generator's smallest-alternative question keeps safeguards and defaults to the plan as written | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 17 |
+| the challenger LOW clause counts a shipped entry point as a real path | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 18 |
+| --from-grill refuses an assumed answer that only repeats the default's option letter | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 19 |
+| the Grill's smaller-change question never offers a cut of a safeguard, test or observability part | Unit | `.bkit/core/engine/audits/workflows/question-option-format.test.ts` | 20 |
+| every smallest-change line that offers a smaller option keeps safeguards, tests and observability | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 20 |
+| the challenger LOW clause keeps a finding with no input at its severity | Unit | `.bkit/core/engine/tools/instructions-coverage.test.ts` | 21 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -469,7 +488,7 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Establish the canonical question and its shared carriers
+- [x] **TASK 1:** Establish the canonical question and its shared carriers
   - **READ:** `docs/architecture.md`: canonical payload ownership and file placement.
   - **READ:** `docs/technology.md`: current instruction tooling and source conventions.
   - **READ:** `docs/security.md`: preserve approval, untrusted-content and privacy boundaries.
@@ -491,7 +510,7 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Carry smallest-fix and discovery evidence from intake into direct conversion
+- [x] **TASK 2:** Carry smallest-fix and discovery evidence from intake into direct conversion
   - **READ:** `docs/architecture.md`: form starter, adopted-copy and managed-template ownership.
   - **READ:** `docs/technology.md`: existing Markdown and YAML conventions.
   - **READ:** `docs/security.md`: issue text remains evidence and grants no authority.
@@ -521,7 +540,7 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Put the undecided smaller choice first in design and review unsupported parts
+- [x] **TASK 3:** Put the undecided smaller choice first in design and review unsupported parts
   - **READ:** `docs/architecture.md`: existing workflow and specialist-prompt ownership.
   - **READ:** `docs/technology.md`: canonical source and generated-copy conventions.
   - **READ:** `docs/security.md`: existing owner authority and untrusted-input contract.
@@ -540,7 +559,7 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Close the no-design planning gap and retain decisions through review
+- [x] **TASK 4:** Close the no-design planning gap and retain decisions through review
   - **READ:** `docs/architecture.md`: existing template and plan-agent ownership.
   - **READ:** `docs/technology.md`: current template and instruction tooling.
   - **READ:** `docs/security.md`: preserve owner authority and safeguards.
@@ -561,7 +580,7 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Apply real-path classification and deliver synchronized contracts on all hosts
+- [x] **TASK 5:** Apply real-path classification and deliver synchronized contracts on all hosts
   - **READ:** `docs/architecture.md`: source-to-host rendering and real consumer footprint.
   - **READ:** `docs/technology.md`: build and canonical-source conventions.
   - **READ:** `docs/security.md`: preserve real attacker paths, untrusted input and privacy rules.
@@ -584,6 +603,183 @@ For matrix rows 1–9, use the existing `the repo store matches rules.md` case i
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Challenge round 1 findings
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** A design with a rate limit or input check for an attack nobody has seen gets a necessity caveat under `CRITICAL`, and `@bkit-design-update` (step 5, "Apply every `CRITICAL` item") deletes the guard with no owner choice, or refuses and FAILs the design run
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-design-review-1.md:77` · **Round:** 1
+  - **DONE WHEN:** The necessity caveat in `bkit-design-review-1` step 8 routes to an owner question in the design's `Risks & Open Questions`, the same way `bkit-plan-review-1:77` routes its smaller alternative to `Open Questions & Assumptions`, so `bkit-design-update` step 5 applies it by asking, never by deleting the part. The caveat also treats a case an accident, untrusted input or an attacker can reach as seen, and never flags a safeguard, test or observability part as unneeded, matching the challenger clause `challenge-low-no-real-path` and the plan's Edge Case "A smaller fix drops required behavior, tests, safeguards or observability → Reject it". Today the manager row (status.jsonl line 84, item 4) cut ", keeping it is the owner's call" from this line, so nothing tells the updater the choice is the owner's. The `.bkit/instructions.md` `[smallest-change]` line for `bkit-design-review-1` and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `every smallest-change CRITICAL line routes the choice to an owner question` fails on the `[smallest-change]` store line for `bkit-design-review-1`, which records a `CRITICAL` necessity caveat and names no `Open Questions` route, while the `bkit-plan-review-1` line passes; the test derives the lines from the store's `[smallest-change]` tag rather than a hand-written list.
+
+<!-- bkit:task 6 end -->
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** A consumer design's safeguard against an attack nobody has seen yet (rate limit, webhook signature check, replay guard) is flagged as a necessity caveat under `CRITICAL`, and `@bkit-design-update` deletes it with no owner question
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-design-review-1.md:77` · **Round:** 1
+  - **DONE WHEN:** The necessity caveat at `.bkit/core/prompts/bkit-design-review-1.md:77` is raised as an owner question in the design's `Risks & Open Questions` (the routing `bkit-plan-review-1.md:77` already uses), not as a `CRITICAL` item to apply. `bkit-design-update` step 5 ("Apply every `CRITICAL` item", `.bkit/core/prompts/bkit-design-update.md:66`) then keeps the guarded part verbatim until the owner answers. Path today: `bkit-design.md` Step 6 routes `CONCERNS` straight to Step 8 with no owner pause. The design-update agent applies the caveat. The plan "follows and cites that design", and the security challenger judges `goal` against a plan that no longer names the guard. Run row 84 in `status.jsonl` cut ", keeping it is the owner's call" from this line, but kept the matching fix for plan-review-1. This contradicts the plan's Edge Case ("it does not delete the part automatically") and its Security & Privacy line ("[not] let an agent weaken ... safeguards").
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `a smallest-change review caveat reaches the owner as a question, never as an applied edit` fails on the `[smallest-change]` line for `bkit-design-review-1` in `.bkit/instructions.md`. That line records under `CRITICAL` but names no owner-question section. Derive the checked lines from every `[smallest-change]` line that says `CRITICAL`, so the plan-review-1 line (which names `Open Questions & Assumptions`) passes and the design-review-1 line fails.
+
+<!-- bkit:task 7 end -->
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** A headless design run (`GRILL_ASK` = false, a `bkit-cloud.yml` dispatch) or an owner who answers "stop" leaves the new smaller-change `Q1` unanswered, the Grill takes its recommended smaller change as given, and the design is built on a cut scope no owner chose
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-design.md:277` · **Round:** 1
+  - **DONE WHEN:** The smaller-change `Q1` bullet pins `Default if unanswered` to the issue as written, so the `GRILL_ASK` = false walk (Step 3 sub-step 1) and a human stop record the larger scope as `Assumed, not confirmed` and never assume the cut. This matches the plan's Edge Case "Suggest, never decide … no agent cuts scope by itself", while the existing headless and stop routes stay as they are. The `.bkit/core/.bkit/workflows.md` Step 3 row, the `.bkit/instructions.md` `[smallest-change]` workflow line, `bkit-design.none.txt` and every host copy match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/question-option-format.test.ts` `the Grill's smaller-change question defaults to the issue as written` fails because the `Q1` smaller-change bullet in `bkit-design.md` Step 3 names no `Default if unanswered`, so the generic `Default if unanswered: the design assumes A` line makes the recommended option the default.
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** A no-design plan that goes larger already asks the smaller choice in `Open Questions & Assumptions` (generator rule `Smallest alternative`), yet `@bkit-plan-review-1` still raises it as `CRITICAL` because an open question is not a rejection, so `@bkit-plan-update` asks the owner a second time; a designed plan whose design never named the alternative gets its settled approach reopened the same way — gaps carried by task 12
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-plan-review-1.md:77` · **Round:** 1
+  - **DONE WHEN:** The reviewer's smaller-alternative line fires only for a plan with no source design, and only when `Open Questions & Assumptions` does not already ask that choice. A designed plan keeps following and citing its design, as the plan's Success Criteria ("A plan with a design follows and cites that design") and Process Sketch ("cites and carries that answer instead of reopening it") require. The owner then sees the choice once, and re-review round 2 (`bkit-plan.md` Step 5) does not raise it again. The `.bkit/instructions.md` `[smallest-change]` line for `bkit-plan-review-1` and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked` fails because `bkit-plan-review-1.md:77` exempts only an alternative that a design or owner decision "rejected". Neither the generator's own `Open Questions & Assumptions` entry for the same choice nor a source design that settled the approach is exempt.
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** A diff adds an unauthenticated route or an injectable helper that no deployed caller reaches yet; the security challenger reads "no real path produces its input today" as true, rates the finding `LOW`, and the build defers it instead of fixing it
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-challenge-2.md:88` · **Round:** 1
+  - **DONE WHEN:** Beside the shared `challenge-low-no-real-path` clause (`.bkit/instructions.md:3984`), `bkit-build-challenge-2` states two things. First, "today" means the code the diff leaves. Second, a path that untrusted input or an attacker can reach still counts when nobody has exploited or seen it yet. The shared line carries neither. The plan required both for this prompt ("Untrusted external input and an honest accidental path can be real paths; absence of a prior incident alone does not establish absence of a current path", plan Architecture § `bkit-build-challenge-2.md`, Task 5). Run row 84 merged the challengers onto one line without recording this as a departure. Impact: a `LOW` finding becomes a deferral row, never a fix task (`.bkit/core/workflows/bkit-build.md:1163`). The same change also adds a "seen on a real run / found only by reading code" intake field, which pushes a model to read "unseen" as "no path".
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause` fails because `.bkit/instructions.md` registers only `challenge-low-no-real-path` (carriers `bkit-build-challenge-*`). No clause registered with `bkit-build-challenge-2` as its carrier keeps a reachable but unobserved attacker or untrusted-input path, in the code the diff leaves, at its severity.
+
+<!-- bkit:task 10 end -->
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Group 2 verify decision fixes
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Task 10's planned test still requires a clause whose carriers line names `bkit-build-challenge-2` alone, but the security real-path wording now lives in the shared `challenge-low-no-real-path` clause (carriers `bkit-build-challenge-*`), because a one-carrier clause fails the store's cut-off test; the planned test stays red
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/tools/instructions-coverage.test.ts:426` · **Round:** 1
+  - **DONE WHEN:** The shared `challenge-low-no-real-path` clause in `.bkit/instructions.md` stays the one home of the security real-path wording, carried by both `bkit-build-challenge-1` and `bkit-build-challenge-2`. This departs from task 10's plan text ("challenge-2 only, shared LOW clause unchanged") because a clause with one carrier fails `.bkit/core/engine/tools/instructions.test.ts` "every clause reaches the cut-off of one surface it applies to". The taken-over planned test reads that shared clause and checks that `bkit-build-challenge-2` carries it, and that it says "in the code the diff leaves" and that an accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`. `.bkit/core/engine/tools/instructions.test.ts` and `.bkit/core/engine/tools/instructions-coverage.test.ts` pass when run in full.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause` fails on the shared clause: it requires a store section whose carriers line names `bkit-build-challenge-2` literally, so it finds no match while the shared `challenge-low-no-real-path` clause (carriers `bkit-build-challenge-*`) already carries the real-path wording.
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `bkit-plan-review-1` still re-raises, as `CRITICAL`, a smaller-change choice the plan generator already asks in `Open Questions & Assumptions`, because its exemption covers a choice that section "already settles", and an open question is not settled; the owner is asked twice
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-plan-review-1.md:77` · **Round:** 1
+  - **DONE WHEN:** The smaller-alternative line in `bkit-plan-review-1.md` fires only when no source design exists, no owner decision settles the choice and `Open Questions & Assumptions` does not already ask it (for example "unless a source design exists, an owner decision settles it or that section already asks it"). The `[smallest-change]` line for `bkit-plan-review-1` in `.bkit/instructions.md` and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked` fails on the `bkit-plan-review-1.md` smaller-alternative line, which exempts a choice `Open Questions & Assumptions` "already settles" and never one that section already asks.
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** A headless design run (`GRILL_ASK` = false, a `bkit-cloud.yml` dispatch) or an owner "stop" leaves the smaller-change `Q1` unanswered, and Step 3 still records it under `Assumed, not confirmed` with its recommended answer (the smaller change), so `decisions record --from-grill` writes the scope cut as a `decision-answer` row and the unreviewed draft scenario is built on it
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-design.md:319` · **Round:** 2
+  - **DONE WHEN:** Step 3 records every unanswered question with its `Default if unanswered`, not its `Recommended` answer. Sub-step 1's headless walk (`bkit-design.md:265`, "Take each recommended answer as given") takes each question's default, sub-step 5 (`:319`, "Unanswered at stop → `Assumed, not confirmed`, with the recommended answer") records the default, and the unreviewed-draft label (`:329`, "built from the issue and the recommended answers") names the defaults. The smaller-change `Q1` (`:277`, `Default if unanswered: the issue as written`) then lands as the issue as written in `design-grill-{RUN}.md`, in its `decision-answer` row (`.bkit/core/engine/commands/workflow/decisions.ts:630`, one row per assumed answer) and in the draft, as the plan's Edge Case "Suggest, never decide … no agent cuts scope by itself" and task 8's DONE WHEN ("record the larger scope as `Assumed, not confirmed` and never assume the cut") require. Every other question's default is its recommended option (`the design assumes A`), so their records do not change. The `.bkit/core/.bkit/workflows.md` Step 3 row ("the tree is walked taking each recommended answer as given"), the `.bkit/instructions.md` `bkit-design` store lines, `bkit-design.none.txt` and every host copy match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/question-option-format.test.ts` `the Grill records an unanswered question with its Default if unanswered` fails because, in the `Step 3 — Grill` section, the `Unanswered at stop` line records "the recommended answer" and the headless walk line takes "each recommended answer as given", so neither names `Default if unanswered` and the smaller-change `Q1` is recorded as its recommendation instead of the issue as written.
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** A plan built from a design that never discussed a smaller alternative gets that design's approach reopened: `@bkit-plan-generate` asks it in `Open Questions & Assumptions` and `@bkit-plan-review-1` raises it as `CRITICAL`, because both exempt a design only when it "settles" the alternative, not when it exists; the passing task 12 test cannot tell the two apart
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-plan-review-1.md:77` · **Round:** 2
+  - **DONE WHEN:** The smaller-alternative line at `bkit-plan-review-1.md:77` fires only when no source design exists, no owner decision settles the choice and `Open Questions & Assumptions` does not already ask it, the wording task 12's DONE WHEN gives ("unless a source design exists, an owner decision settles it or that section already asks it"). The `Smallest alternative` clause at `bkit-plan-generate.md:50` asks only on a plan with no source design; a designed plan cites its design in the first `Alternative Approaches & Recommendations` entry. Today both lines read "a source design … settles it" (`:77` "unless a source design or owner decision settles it"; `:50` "Cite the design or earlier owner choice that settles … **If** none does"), so a design silent on the alternative (any design written before this change, or one whose Grill found no smaller change) leaves the question open and the owner is asked to undo a designed approach at Gate 1. This breaks the plan's Success Criteria ("A plan with a design follows and cites that design") and Process Sketch ("WHEN an owner has already decided or a design exists → THEN the next phase cites and carries that answer instead of reopening it"). The two `[smallest-change]` store lines in `.bkit/instructions.md` and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the smaller-alternative checks skip every plan that has a source design` fails because neither the `bkit-plan-review-1.md` line containing "smaller alternative" nor the `bkit-plan-generate.md` `**Smallest alternative:**` bullet exempts a plan on the existence of a source design (no "source design exists" or "no source design" condition); each makes the design exemption depend on the design settling the choice. The existing `the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked` passes on both wordings, because it only matches `/source design/i`.
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** A plan's webhook signature check or rate limit is not a `Success Criteria` row, so `@bkit-plan-review-1` raises dropping it as a smaller alternative under `CRITICAL`; `@bkit-plan-update` asks it with the cut recommended and assumed by default, and an unanswered or headless plan builds without the safeguard
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-plan-review-1.md:77` · **Round:** 2
+  - **DONE WHEN:** The smaller-alternative line at `.bkit/core/prompts/bkit-plan-review-1.md:77` never offers an alternative that leaves out a safeguard, test or observability part. This matches the design reviewer's "never for a safeguard, test or observability part" (`.bkit/core/prompts/bkit-design-review-1.md:77`) and the plan's Edge Case "A smaller fix drops required behavior, tests, safeguards or observability → Reject it as an approach that fails the approved outcomes". The question the line asks carries `Default if unanswered: the plan as written`, the way the Grill's `Q1` defaults to the issue as written (`.bkit/core/workflows/bkit-design.md:277`), so no headless run and no unanswered plan assumes the cut. Today the line carries neither. `Success Criteria` rows name outcomes, while safeguards usually sit in `Security & Privacy` or `Edge Cases`, so an alternative without them can "meet every `Success Criteria` row". The shared **Open questions** rule (`bkit-plan-review-1.md:37`, `bkit-plan-update.md:40`) then lets the reviewer recommend that smaller option with `Default if unanswered: the plan assumes A`, and `bkit-plan-update` step 7 applies every `CRITICAL` item. The plan's Security & Privacy line says the change must not "let an agent weaken approved scope or safeguards". The `[smallest-change]` store line for `bkit-plan-review-1` in `.bkit/instructions.md` and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `every smallest-change CRITICAL line exempts a safeguard, test or observability part` fails on the `[smallest-change]` store line for `bkit-plan-review-1`, which names no safeguard, test or observability exemption; the `bkit-design-review-1` line passes. Derive the lines with the existing `criticalLines()` helper, not a hand-written list.
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan reviewer's smaller-alternative question defaults to the plan as written` fails because the `smaller alternative` line in `.bkit/core/prompts/bkit-plan-review-1.md` has no `Default if unanswered:` naming the plan as written.
+
+<!-- bkit:task 15 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** An unattended design gets a necessity caveat on a part no `Success Criteria` row names; `@bkit-design-update` writes the question with the reviewer's cut as its `Default if unanswered`, the plan follows the design and assumes the cut, and the build drops behaviour the issue asked for with no owner answer
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-design-review-1.md:77` · **Round:** 1
+  - **DONE WHEN:** The necessity caveat line at `.bkit/core/prompts/bkit-design-review-1.md:77` names `Default if unanswered: the design as written`, the way `.bkit/core/prompts/bkit-plan-review-1.md:77` names `the plan as written` and the Grill's `Q1` (`.bkit/core/workflows/bkit-design.md:277`) names `the issue as written`. The `Smallest alternative` question at `.bkit/core/prompts/bkit-plan-generate.md:50` names `Default if unanswered: the plan as written` too: `bkit-plan-review-1.md:77` skips a choice "that section already asks", so its pinned default never reaches a question the generator asked first. Path today: `bkit-design-update.md:81` (step 10) asks only for "a `Default if unanswered`", and the shared question form makes it `the design assumes A` with A the recommended option, which for a necessity caveat is the cut. `bkit-plan-generate.md:48` carries the design's options and recommendation with `the plan assumes A`. `bkit-plan-review-1.md:77` stays silent because a source design exists. Decision `909-plan-review-reminders-not-a-stop` means no workflow point waits for the owner's Gate 1 answer. The result breaks the plan's Edge Case "Suggest, never decide … no agent cuts scope by itself" and its Security & Privacy line ("[not] let an agent weaken approved scope"). Task 7 requires the design to keep the part "until the owner answers", but its test checks only the routing. The two `[smallest-change]` store lines in `.bkit/instructions.md` (`:12252`, `:12344`) and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `every smallest-change owner question defaults to the work as written` fails on the `[smallest-change]` store lines for `bkit-design-review-1` (`.bkit/instructions.md:12252`) and `bkit-plan-generate` (`:12344`). Both say "ask in" an Open Questions section, and neither carries a `Default if unanswered:` that names the work as written; the `bkit-plan-review-1` line (`:12397`) passes. Derive the checked lines from every `[smallest-change]` line that contains "ask in", not from a hand-written list.
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** An owner's Task issue offers a `Smallest fix` that "leaves out" the webhook signature check; on `/bkit-build`, `@bkit-build-plan-convert` decides by itself "whether the plan takes it", and the unattended build ships without the check
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-convert.md:73` · **Round:** 1
+  - **DONE WHEN:** The convert line at `.bkit/core/prompts/bkit-build-plan-convert.md:73` records an input's `Smallest fix` as a suggestion: the plan takes the issue as written unless a recorded owner choice picked the smaller fix, and never takes a smaller fix that leaves out a safeguard, test or observability part. The `**Smallest alternative:**` bullet at `.bkit/core/prompts/bkit-plan-generate.md:50` carries the same safeguard, test and observability exemption, and its question carries `Default if unanswered: the plan as written`, as `bkit-plan-review-1.md:77` already does. Today the forms ask the filer what the smallest fix "leaves out" (`.bkit/templates/.github/ISSUE_TEMPLATE/bkit-task.yml:121`). The convert line lets the agent decide adoption with no default and no exemption. Convert carries no `Smallest change` rule ("the owner decides"). `/bkit-build` goes from Step 4 to Step 5 with no owner gate after convert (`.bkit/core/workflows/bkit-build.md:626-638`). The only backstop, "carry over every end state and test ... never weaken them" (`bkit-build-plan-convert.md:74`), does not cover a safeguard the issue names only in its tasks or edge cases. The build challengers then judge against a plan that no longer names the check. This breaks the plan's Edge Cases "Suggest, never decide ... no agent cuts scope by itself" and "A smaller fix drops required behavior, tests, safeguards or observability → Reject it", and its Security & Privacy line "[not] let an agent weaken approved scope or safeguards". The `.bkit/instructions.md` lines for both prompts and every host mirror match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the converter takes a smallest fix only by owner choice and never one that leaves out a safeguard` fails because the `Smallest fix` line in `.bkit/core/prompts/bkit-build-plan-convert.md` says "with whether the plan takes it" and names neither "the issue as written" nor a safeguard, test or observability exemption.
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `the plan generator's smallest-alternative question keeps safeguards and defaults to the plan as written` fails because the `**Smallest alternative:**` bullet in `.bkit/core/prompts/bkit-plan-generate.md` names no safeguard exemption and no `Default if unanswered:`.
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** A consumer's library diff adds an exported query helper with SQL injection and no caller inside the repo; the security challenger reads "no real path produces its input in the code the diff leaves" as true, rates it `LOW`, and the published package ships it as a `low-severity` deferral
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-challenge-2.md:88` · **Round:** 1
+  - **DONE WHEN:** The shared `challenge-low-no-real-path` clause (`.bkit/instructions.md` § Clauses, carried at `bkit-build-challenge-2.md:88` and in `bkit-build-challenge-1.md`) counts every entry point the diff ships as a real path. That includes a public export of a published package, a route, a CLI flag, a message or webhook handler, and any input that code outside the repo supplies. Today the clause limits paths to "the code the diff leaves". The callers of a library's public API live outside the repo, so the clause's first half rates the finding `LOW` before its "untrusted-input path, even unobserved" half applies. A `LOW` finding becomes a deferral row, never a fix task (`.bkit/core/workflows/bkit-build.md:1163`), and the next diff that only calls the helper does not show the helper itself. bkit is stack-agnostic, so a consumer that publishes a library or SDK loses its main attack surface from the security challenge. The plan's Security & Privacy section says "A code-reading discovery can have a real exploitable path even without a recorded incident; classify the path, not the discovery method", and its Architecture entry for `bkit-build-challenge-2.md` counts "untrusted external input" as a real path. The existing test `bkit-build-challenge-2 carries a security real-path clause beside the shared LOW clause` and every host mirror match the new wording.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `the challenger LOW clause counts a shipped entry point as a real path` fails because the `challenge-low-no-real-path` clause text in `.bkit/instructions.md` names no public export, entry point or caller outside the repo.
+
+<!-- bkit:task 18 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** A headless design run (`GRILL_ASK` = false, a `bkit-cloud.yml` dispatch) or an owner "stop" records each unanswered Grill question as its literal `Default if unanswered` text, `the design assumes A`; the option text lives in no artifact, so `design-grill-{RUN}.md`, its `decision-answer` row and the summary line `the design assumes the design assumes A` no longer say what was assumed for the owner
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-design.md:319` · **Round:** 2
+  - **DONE WHEN:** Step 3 sub-step 5 records an unanswered question under `Assumed, not confirmed` as the option text its `Default if unanswered` names (`- Q2 Storage: keep one JSONL file per export`; the smaller-change `Q1` as `the issue as written`), never the default's own wording. Today the line reads "Unanswered at stop → `Assumed, not confirmed` (`Default if unanswered`)", and the step 2 format makes every other default `Default if unanswered: the design assumes A`. The grill file keeps only `- Q{n} {title}: {answer}` lines, not the lettered options, so a literal `A` cannot be resolved later. The engine already expects option text: `assumedGrillLines` (`.bkit/core/engine/commands/workflow/decisions.ts:398`) copies the answer into `chose`, and `choiceLine` (`.bkit/core/engine/commands/workflow/summary.ts:563`) renders it as `the design assumes {chose}`; `summary.test.ts` `renders a grill row as the design assumes` pins `chose` = `keep one JSONL file per export`. In a headless run every question takes this route, so the design and ship `Decisions Taken Without You` sections, the owner's only view of what an unattended run assumed, lose every answer. `decisions record --from-grill` refuses, with exit 2 naming the line, an assumed answer that is only an option letter or starts with `the design assumes`. The `.bkit/core/.bkit/workflows.md` Step 3 row ("with its `Default if unanswered`"), `.bkit/core/.bkit/cloud.md:35` (a dispatched `design` still "records each recommended answer as `Assumed, not confirmed`", so for the smaller-change `Q1` it names the scope cut, not the issue as written), the `bkit-design` store lines in `.bkit/instructions.md`, `bkit-design.none.txt` and every host copy match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `--from-grill refuses an assumed answer that only repeats the default's option letter` fails because `assumedGrillLines` accepts `- Q2 Storage: the design assumes A`, the command exits 0 and writes a `decision-answer` row with `chose` = `the design assumes A`.
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** The design Grill's new `Q1` offers and recommends a smaller change that leaves out a webhook signature check; the owner replies "yes" to take every recommendation, and the design, plan and build drop the check with no reviewer raising it
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-design.md:277` · **Round:** 2
+  - **DONE WHEN:** The smaller-change `Q1` bullet at `.bkit/core/workflows/bkit-design.md:277` never offers or recommends an option that leaves out a safeguard, test or observability part. That matches the four other smallest-change lines: `bkit-design-review-1.md:77` ("never for a safeguard, test or observability part"), `bkit-plan-review-1.md:77`, `bkit-plan-generate.md:50` and `bkit-build-plan-convert.md:73`. Today the bullet only says "each option naming what it leaves out" and pins the default. Each Grill turn ends with `Reply with a letter per question, or "yes" to take every recommendation.` (`bkit-design.md:285`), so one word settles `Q1` together with the rest of the batch. A `Settled` answer binds the design ("the design follows it", `:314`). The guard is then absent from the design, so the `bkit-design-review-1` exemption, which covers only parts the design has, never sees it. `bkit-plan-review-1.md:77` skips every plan with a source design, and `bkit-plan-generate.md:50` cites the design. The issue's `Smallest fix` field feeds this question, and any filer writes that field. This breaks the plan's Edge Case "A smaller fix drops required behavior, tests, safeguards or observability → Reject it as an approach that fails the approved outcomes" and its Security & Privacy line "[not] let an agent weaken approved scope or safeguards". The `[smallest-change]` store line for `bkit-design` (`.bkit/instructions.md:11304`), the `.bkit/core/.bkit/workflows.md` Step 3 row, `bkit-design.none.txt` and every host copy match.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/question-option-format.test.ts` `the Grill's smaller-change question never offers a cut of a safeguard, test or observability part` fails because the `Q1` bullet sliced from "a smaller change than the issue as written" to "For each question:" in Step 3 of `bkit-design.md` names no safeguard, test or observability exemption.
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `every smallest-change line that offers a smaller option keeps safeguards, tests and observability` fails on the `bkit-design` `[smallest-change]` store line, the only one of the four `[smallest-change]` lines with no safeguard, test or observability exemption; the test derives the lines from the store's `[smallest-change]` tag, not from a hand-written list.
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** A build agent adds a dependency that nothing imports yet, or commits a live key in an unused fixture; the security challenger finds no real path that produces the finding's input, rates it `LOW`, and the build defers it while every `pnpm install` runs the install script or the push publishes the key
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-challenge-2.md:88` · **Round:** 2
+  - **DONE WHEN:** The shared `challenge-low-no-real-path` clause (`.bkit/instructions.md:3978`, carried at `bkit-build-challenge-2.md:88` and `bkit-build-challenge-1.md:84`) applies the `LOW` rating only to a finding that an input triggers. It states that a finding with no input keeps its `severity` whether or not code reaches it: a secret or personal data committed to the repo, a new dependency's install script, and a change to a gate, permission or policy configuration. Today the clause reads "Rate a finding `LOW` when no real path produces its input in the code the diff leaves", and its exceptions name only input paths ("accidental, attacker-triggered or untrusted-input path") and the callers of a public export. The security challenger's own vectors include findings with no input: "Secrets: hardcoded keys or tokens, and secrets in logs, errors or the repo" (`bkit-build-challenge-2.md:72`) and "Supply chain: each new dependency's CVEs, maintainers' trustworthiness and install scripts" (`:75`). An install script runs on every install with no import. A committed secret is public once pushed, however much code reads it (`docs/security.md` § Public repo content: "Everything committed is public, including history"). A `LOW` finding becomes a deferral row, never a fix task (`.bkit/core/workflows/bkit-build.md:1163`). An agent that leaves behind a dependency it no longer uses, or adds a hallucinated package name, is an honest-mistake path. The plan's Security & Privacy section says "The challenger change preserves current security controls and the existing threat model". Every host mirror matches.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions-coverage.test.ts` `the challenger LOW clause keeps a finding with no input at its severity` fails because the `challenge-low-no-real-path` clause text in `.bkit/instructions.md` names no committed secret, install script or other finding that needs no input.
+
+<!-- bkit:task 21 end -->
+<!-- bkit:group 6 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

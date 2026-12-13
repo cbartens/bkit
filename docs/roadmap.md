@@ -25,6 +25,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 _(refreshed 2026-12-12T04:50:09Z)_
 _(refreshed 2026-12-10T12:43:25Z)_
+_(refreshed 2026-12-13T07:55:45Z)_
 
 ### Design
 
@@ -114,6 +115,7 @@ _(refreshed 2026-12-10T12:43:25Z)_
 | 819-build-pre-commit | 819-build-pre-commit | 1794987291593 |
 | 860-move-deterministic-bookkeeping | 860-move-deterministic-bookkeeping | 1794438325395 |
 | 864-move-project-docs | 864-move-project-docs | 1794355539739 |
+| 885-necessity-simplicity-across | Feature 885-necessity-simplicity-across reached BUILT after build close. | 1797148545819 |
 | 891-build-gate-stuck | 891-build-gate-stuck | 1794381380980 |
 | 901-challenge-merge-breaks | 901-challenge-merge-breaks | 1794380576794 |
 | 902-show-every-choice | Feature 902-show-every-choice reached BUILT after build close. | 1796307424117 |

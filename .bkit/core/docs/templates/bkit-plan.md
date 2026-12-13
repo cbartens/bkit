@@ -118,7 +118,7 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 ## Alternative Approaches & Recommendations
 
-[The paths rejected and why, and recommendations for a future phase, each naming its `Decision order` step and goal. Initially set to `PENDING`.]
+[The paths rejected and why, and recommendations for a future phase, each naming its `Decision order` step and goal. The first entry names the smallest approach, what it leaves out, what it gives up and whether the plan takes it. Initially set to `PENDING`.]
 
 ## Out of Scope
 

@@ -3636,3 +3636,71 @@ describe("Decision Pause routing and Debug loop questions live in the engine", (
     expect(limits).not.toContain("bkit counters grant");
   });
 });
+
+describe("plan reviewer smaller-alternative finding", () => {
+  it("the plan reviewer's smaller-alternative finding exempts a design-led plan and a choice already asked", () => {
+    const prompt = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-plan-review-1.md"),
+      "utf-8",
+    );
+    const line = prompt.split("\n").find((l) => l.includes("smaller alternative"));
+    expect(line, "no smaller-alternative line").toBeDefined();
+    expect(line!).toMatch(/source design/i);
+    expect(line!).toMatch(/already/i);
+    expect(line!).toMatch(/already asks/i);
+    expect(line!).toMatch(/owner decision/i);
+    expect(line!).toContain("Open Questions & Assumptions");
+  });
+
+  it("the smaller-alternative checks skip every plan that has a source design", () => {
+    const prompts = path.join(REPO_ROOT, ".bkit", "core", "prompts");
+    const review = fs
+      .readFileSync(path.join(prompts, "bkit-plan-review-1.md"), "utf-8")
+      .split("\n")
+      .find((l) => l.includes("smaller alternative"));
+    expect(review, "no smaller-alternative line in bkit-plan-review-1").toBeDefined();
+    expect(review!).toMatch(/source design exists|no source design/i);
+    const generate = fs
+      .readFileSync(path.join(prompts, "bkit-plan-generate.md"), "utf-8")
+      .split("\n")
+      .find((l) => l.includes("**Smallest alternative:**"));
+    expect(generate, "no Smallest alternative bullet in bkit-plan-generate").toBeDefined();
+    expect(generate!).toMatch(/source design exists|no source design/i);
+  });
+
+  it("the plan reviewer's smaller-alternative question defaults to the plan as written", () => {
+    const prompt = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-plan-review-1.md"),
+      "utf-8",
+    );
+    const line = prompt.split("\n").find((l) => l.includes("smaller alternative"));
+    expect(line, "no smaller-alternative line").toBeDefined();
+    expect(line!).toMatch(/Default if unanswered:[^\n]*plan as written/);
+  });
+
+  it("the converter takes a smallest fix only by owner choice and never one that leaves out a safeguard", () => {
+    const prompt = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-convert.md"),
+      "utf-8",
+    );
+    const line = prompt.split("\n").find((l) => l.includes("`Smallest fix`"));
+    expect(line, "no Smallest fix line").toBeDefined();
+    expect(line!).toMatch(/the issue as written/);
+    expect(line!).toMatch(/owner choice/i);
+    expect(line!).toMatch(/safeguard/i);
+    expect(line!).toMatch(/\btest\b/i);
+    expect(line!).toMatch(/observability/i);
+  });
+
+  it("the plan generator's smallest-alternative question keeps safeguards and defaults to the plan as written", () => {
+    const prompt = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-plan-generate.md"),
+      "utf-8",
+    );
+    const line = prompt.split("\n").find((l) => l.includes("**Smallest alternative:**"));
+    expect(line, "no Smallest alternative bullet").toBeDefined();
+    expect(line!).toMatch(/safeguard/i);
+    expect(line!).toMatch(/observability/i);
+    expect(line!).toMatch(/Default if unanswered:[^\n]*plan as written/);
+  });
+});

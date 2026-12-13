@@ -1389,6 +1389,31 @@ function findStyledMermaidDocsOutsideGuide(): string[] {
   );
 }
 
+function issueFormDiscoveryGaps(dir: string, file: string): string[] {
+  const where = `${dir}/${file}`;
+  const filePath = path.resolve(dir, file);
+  if (!fs.existsSync(filePath)) return [`${where}: file missing`];
+  const form = parseYamlText(fs.readFileSync(filePath, "utf-8")) as ParsedIssueForm;
+  const inputs = (form.body ?? []).filter((item) => item.type !== "markdown");
+  const gaps: string[] = [];
+  if (!inputs.some((item) => /^smallest fix$/i.test((item.attributes?.label ?? "").trim()))) {
+    gaps.push(`${where}: no "Smallest fix" field`);
+  }
+  const discovery = inputs.filter((item) => {
+    const label = item.attributes?.label ?? "";
+    const text = `${label} ${item.attributes?.description ?? ""}`;
+    return (
+      label.trim().toLowerCase() !== "evidence" &&
+      /\b(?:real|actual) run\b|\bobserved\b|\bseen\b/i.test(text) &&
+      /\b(?:reading|read)\b[^.]{0,40}\bcode\b|\bcode[- ]reading\b/i.test(text)
+    );
+  });
+  if (discovery.length === 0) {
+    gaps.push(`${where}: no field separating a real-run observation from a code-reading finding`);
+  }
+  return gaps;
+}
+
 function formIntroMarkdown(form: ParsedIssueForm): string {
   return form.body?.[0]?.attributes?.value ?? "";
 }
@@ -1691,6 +1716,8 @@ describe("shipped GitHub issue form starters (#1079)", () => {
       "Constraints and non-goals",
       "Decisions already made",
       "Open questions",
+      "Smallest fix",
+      "How it was found",
       "References",
     ]);
     expect(formRequiredLabels(feature)).toEqual(["Problem", "Outcome"]);
@@ -1704,6 +1731,8 @@ describe("shipped GitHub issue form starters (#1079)", () => {
       "Open Questions & Assumptions",
       "Breaking Changes & Naming",
       "Out of Scope",
+      "Smallest fix",
+      "How it was found",
       "References",
     ]);
     expect(formRequiredLabels(task)).toEqual([
@@ -1722,6 +1751,8 @@ describe("shipped GitHub issue form starters (#1079)", () => {
       "Affected area",
       "Where and when",
       "Evidence",
+      "Smallest fix",
+      "How it was found",
       "References",
     ]);
     expect(formRequiredLabels(bug)).toEqual([
@@ -1731,6 +1762,19 @@ describe("shipped GitHub issue form starters (#1079)", () => {
       "Steps to reproduce",
     ]);
     expect(formFieldDescription(bug, "Failing test or CI run")).toContain("none yet");
+
+    const adoptedPairs: [string, ParsedIssueForm][] = [
+      ["bkit-idea.yml", feature],
+      ["bkit-change.yml", task],
+      ["bkit-bug.yml", bug],
+    ];
+    for (const [filename, shipped] of adoptedPairs) {
+      const adoptedPath = path.resolve(".github/ISSUE_TEMPLATE", filename);
+      expect(fs.existsSync(adoptedPath), `${filename} missing`).toBe(true);
+      const adopted = parseYamlText(fs.readFileSync(adoptedPath, "utf-8")) as ParsedIssueForm;
+      expect(formInputLabels(adopted), filename).toEqual(formInputLabels(shipped));
+      expect(formRequiredLabels(adopted), filename).toEqual(formRequiredLabels(shipped));
+    }
 
     const taskIntro = formIntroMarkdown(task);
     const buildIdx = taskIntro.indexOf("/bkit-build");
@@ -1766,6 +1810,19 @@ describe("shipped GitHub issue form starters (#1079)", () => {
     expect(formsSection).toContain("/bkit-build");
     expect(formsSection).toMatch(/1-3/);
     expect(formsSection).toContain("bkit.workflows.tasks");
+  });
+
+  it("shipped and adopted issue forms capture smallest fix and discovery evidence", () => {
+    const forms: Array<[string, string]> = [
+      [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-feature.yml"],
+      [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-task.yml"],
+      [".bkit/templates/.github/ISSUE_TEMPLATE", "bkit-bug.yml"],
+      [".github/ISSUE_TEMPLATE", "bkit-idea.yml"],
+      [".github/ISSUE_TEMPLATE", "bkit-change.yml"],
+      [".github/ISSUE_TEMPLATE", "bkit-bug.yml"],
+    ];
+    const gaps = forms.flatMap(([dir, file]) => issueFormDiscoveryGaps(dir, file));
+    expect(gaps).toEqual([]);
   });
 
   it("a settled Feature can use change evidence and enter planning", () => {

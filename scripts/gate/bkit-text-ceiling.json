@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 83543,
-    "reason": "1180 group 7: corrector owner-row route restored, --agent lines for the three ledger utilities the new refusal would break"
+    "ceiling": 84113,
+    "reason": "885 landing: 885 own growth already raised on its branch (prompts +443, workflows +49) plus the owner's 11 Dec Decision order and Smallest change wording (prompts +127), on top of dev's 1180 limits"
   },
   "workflows": {
-    "ceiling": 56288,
-    "reason": "1180 group 4: owner Q1 resume rule in build, debug, ship (task 13); --invocation attribution on decision rows (task 17)"
+    "ceiling": 56337,
+    "reason": "885 landing: 885 own growth already raised on its branch (prompts +443, workflows +49) plus the owner's 11 Dec Decision order and Smallest change wording (prompts +127), on top of dev's 1180 limits"
   }
 }

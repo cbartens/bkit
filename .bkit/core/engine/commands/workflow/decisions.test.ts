@@ -3562,6 +3562,25 @@ describe("bkit decisions record --from-grill", () => {
     expect(answerRows(status)).toEqual([]);
   });
 
+  it("--from-grill refuses an assumed answer that only repeats the default's option letter", async () => {
+    for (const answer of ["the design assumes A", "A", "the design assumes the issue as written"]) {
+      const { root, logs } = checkout();
+      const status = seedStatus(logs);
+      const line = `- Q2 Storage: ${answer}`;
+      const grill = grillFile(logs, ["- Q3 Format: CSV", line]);
+      process.env.BKIT_RUNTIME = "LOCAL";
+      const r = await run(
+        ["decisions", "record", `--file=${status}`, ...GRILL_BASE, `--from-grill=${grill}`],
+        root,
+      );
+      expect(r.code, answer).toBe(2);
+      const text = `${JSON.stringify(r.json)}${r.err}`;
+      expect(text).toContain(line);
+      expect(text).not.toMatch(NOT_A_CLI_REFUSAL);
+      expect(answerRows(status)).toEqual([]);
+    }
+  });
+
   it("splits each assumed line at the first colon, so the answer keeps its own", async () => {
     const { root, logs } = checkout();
     const status = seedStatus(logs);
