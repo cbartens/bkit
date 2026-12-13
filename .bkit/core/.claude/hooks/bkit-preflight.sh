@@ -72,6 +72,10 @@ bkit_write_document() {
 
 trap bkit_write_document EXIT
 
+# The host record keys the session by `session_id`.
+BKIT_HOST=claude-code
+BKIT_SESSION_FIELD=session_id
+
 # {{BKIT_PART preflight-rules.sh}}
 
 # IDE session detection — the advisory above already fired; nothing else runs here.

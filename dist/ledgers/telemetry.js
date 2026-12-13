@@ -312,6 +312,12 @@ export function mintTs(after) {
  * tokens" per build group). Rows store peaks only; readers judge them against this.
  */
 export const AGENT_CONTEXT_CAP = 160_000;
+export const MODEL_ENTRY_ROLES = new Set(["main", "subagent"]);
+export const MODEL_ENTRY_SOURCES = new Set(["read", "matched", "configured"]);
+/** A `ModelEntry` agent: letters, digits and `._:-`, 1-128 characters. */
+export const MODEL_ENTRY_AGENT = /^[A-Za-z0-9._:-]{1,128}$/;
+/** A `ModelEntry` model or effort: printable ASCII, 1-128 characters. */
+export const MODEL_ENTRY_TEXT = /^[\x20-\x7e]{1,128}$/;
 export const OUTCOME_ENDINGS = new Set(["done", "close-failed", "held"]);
 /** The `decided.by` a row's writer implies: a subagent writes on its own (`agent`), an orchestrator relays the owner (`owner`). */
 export function decidedByWriter(by) {
@@ -1230,6 +1236,26 @@ export function validate(event) {
             const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
             if (ctxCompProblem !== undefined)
                 return { ok: false, reason: ctxCompProblem };
+        }
+        const models = e["models"];
+        if (models !== undefined) {
+            if (!Array.isArray(models))
+                return { ok: false, reason: "outcome models must be an array" };
+            const nullableMatch = (v, re) => v === null || (typeof v === "string" && re.test(v));
+            for (const [i, m] of models.entries()) {
+                if (!isObj(m) ||
+                    !MODEL_ENTRY_ROLES.has(String(m["role"])) ||
+                    !MODEL_ENTRY_SOURCES.has(String(m["source"])) ||
+                    typeof m["host"] !== "string" ||
+                    !nullableMatch(m["model"], MODEL_ENTRY_TEXT) ||
+                    !nullableMatch(m["effort"], MODEL_ENTRY_TEXT) ||
+                    !nullableMatch(m["agent"], MODEL_ENTRY_AGENT)) {
+                    return {
+                        ok: false,
+                        reason: `outcome models[${i}] needs role main|subagent, source read|matched|configured, a host string, model and effort as printable text of 1-128 characters or null, and agent as letters, digits and ._:- of 1-128 characters or null`,
+                    };
+                }
+            }
         }
         const outcomeCompProblem = compactionBoundsProblem("outcome", e);
         if (outcomeCompProblem !== undefined)

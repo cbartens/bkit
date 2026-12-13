@@ -40,6 +40,8 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+const RULES_HOST = "antigravity";
+
 // {{BKIT_PART session-rules-advisory.js}}
 
 // {{BKIT_PART antigravity-hook.js}}
@@ -50,7 +52,7 @@ function bkitAntigravityRules(payload) {
   if (!payload || typeof payload !== "object") return null;
   if (payload.hookEventName === "SessionStart" || !payload.toolCall) {
     const sessionId = payload.conversationId ?? payload.session_id;
-    const advisory = rulesReadAdviceOnce(sessionId);
+    const advisory = rulesReadAdviceOnce(sessionId, "antigravity");
     if (!advisory) return {};
     return {
       injectSteps: [
@@ -63,7 +65,7 @@ function bkitAntigravityRules(payload) {
     };
   }
   const p = fromAntigravityPayload(payload);
-  const advisory = rulesReadAdviceOnce(p.session_id);
+  const advisory = rulesReadAdviceOnce(p.session_id, "antigravity");
   return advisory
     ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)
     : { decision: "allow" };

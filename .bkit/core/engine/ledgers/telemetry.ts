@@ -643,6 +643,31 @@ export interface ContextBlock {
   compactionRulesRereads?: number;
 }
 
+/**
+ * The host, model and effort of the run's main chat (`main`) or of one subagent prompt
+ * (`subagent`). `source`: `read` = from a chat the run's `session` rows or the closing chat
+ * name; `matched` = from a chat in the run's repo that starts the run's workflow for the run's
+ * issue at a time inside the run; `configured` = from the agent
+ * file bkit installed, for an agent call whose chat could not be read. A value the host's files
+ * do not hold is null. `agent` matches `MODEL_ENTRY_AGENT`, and `model` and `effort` match
+ * `MODEL_ENTRY_TEXT`, or each is null.
+ */
+export interface ModelEntry {
+  role: "main" | "subagent";
+  host: string;
+  model: string | null;
+  effort: string | null;
+  agent: string | null;
+  source: "read" | "matched" | "configured";
+}
+
+export const MODEL_ENTRY_ROLES: ReadonlySet<string> = new Set(["main", "subagent"]);
+export const MODEL_ENTRY_SOURCES: ReadonlySet<string> = new Set(["read", "matched", "configured"]);
+/** A `ModelEntry` agent: letters, digits and `._:-`, 1-128 characters. */
+export const MODEL_ENTRY_AGENT = /^[A-Za-z0-9._:-]{1,128}$/;
+/** A `ModelEntry` model or effort: printable ASCII, 1-128 characters. */
+export const MODEL_ENTRY_TEXT = /^[\x20-\x7e]{1,128}$/;
+
 export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held"]);
 
 // outcome — one row per WORKFLOW RUN, keyed by (repo, by.workflow, run.parentSha), written
@@ -679,6 +704,8 @@ export interface OutcomePayload {
   compactionRulesRereads?: number;
   /** Absent when the host keeps no transcript bkit can tie to the run. */
   context?: ContextBlock;
+  /** One entry for the main chat and one per subagent prompt; absent on older rows. */
+  models?: ModelEntry[];
   ship?: { coverage?: { unit?: CoverageStats; integration?: CoverageStats; e2e?: CoverageStats } };
 }
 
@@ -1932,6 +1959,28 @@ export function validate(event: unknown): ValidationResult {
       }
       const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
       if (ctxCompProblem !== undefined) return { ok: false, reason: ctxCompProblem };
+    }
+    const models = e["models"];
+    if (models !== undefined) {
+      if (!Array.isArray(models)) return { ok: false, reason: "outcome models must be an array" };
+      const nullableMatch = (v: unknown, re: RegExp) =>
+        v === null || (typeof v === "string" && re.test(v));
+      for (const [i, m] of models.entries()) {
+        if (
+          !isObj(m) ||
+          !MODEL_ENTRY_ROLES.has(String(m["role"])) ||
+          !MODEL_ENTRY_SOURCES.has(String(m["source"])) ||
+          typeof m["host"] !== "string" ||
+          !nullableMatch(m["model"], MODEL_ENTRY_TEXT) ||
+          !nullableMatch(m["effort"], MODEL_ENTRY_TEXT) ||
+          !nullableMatch(m["agent"], MODEL_ENTRY_AGENT)
+        ) {
+          return {
+            ok: false,
+            reason: `outcome models[${i}] needs role main|subagent, source read|matched|configured, a host string, model and effort as printable text of 1-128 characters or null, and agent as letters, digits and ._:- of 1-128 characters or null`,
+          };
+        }
+      }
     }
     const outcomeCompProblem = compactionBoundsProblem("outcome", e);
     if (outcomeCompProblem !== undefined) return { ok: false, reason: outcomeCompProblem };

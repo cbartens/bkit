@@ -347,26 +347,27 @@ flowchart LR
   subgraph gn_bkit_core_engine[".bkit/core/engine"]
     n_bkit_core_engine_checks["checks<br/>325 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
-    n_bkit_core_engine_commands["commands<br/>2248 symbols · 60 files"]
+    n_bkit_core_engine_commands["commands<br/>2268 symbols · 60 files"]
     n_bkit_core_engine_install["install<br/>489 symbols · 22 files"]
-    n_bkit_core_engine_ledgers["ledgers<br/>257 symbols · 6 files"]
-    n_bkit_core_engine_render["render<br/>68 symbols · 4 files"]
-    n_bkit_core_engine_shared["shared<br/>161 symbols · 13 files<br/>1 open finding"]
+    n_bkit_core_engine_ledgers["ledgers<br/>262 symbols · 6 files"]
+    n_bkit_core_engine_render["render<br/>72 symbols · 4 files"]
+    n_bkit_core_engine_shared["shared<br/>273 symbols · 14 files<br/>1 open finding"]
     n_bkit_core_engine_tools["tools<br/>183 symbols · 4 files"]
   end
-  nscripts_harvest["scripts/harvest<br/>216 symbols · 2 files"]
-  n_bkit_core_engine_commands -->|555| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|460| n_bkit_core_engine_shared
+  nscripts_harvest["scripts/harvest<br/>181 symbols · 4 files"]
+  n_bkit_core_engine_commands -->|560| n_bkit_core_engine_ledgers
+  n_bkit_core_engine_commands -->|477| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|198| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|160| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|96| n_bkit_core_engine_install
   n_bkit_core_engine_commands -->|89| n_bkit_core_engine_checks
   n_bkit_core_engine_install -->|66| n_bkit_core_engine_render
-  n_bkit_core_engine_commands -->|43| n_bkit_core_engine_render
+  n_bkit_core_engine_commands -->|46| n_bkit_core_engine_render
   n_bkit_core_engine_cli -->|35| n_bkit_core_engine_commands
   n_bkit_core_engine_ledgers -->|20| n_bkit_core_engine_shared
   n_bkit_core_engine_install -->|19| n_bkit_core_engine_checks
+  nscripts_harvest -->|19| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|18| n_bkit_core_engine_commands
   n_bkit_core_engine_shared -->|16| n_bkit_core_engine_install
   n_bkit_core_engine_checks -->|15| n_bkit_core_engine_cli
@@ -417,6 +418,7 @@ flowchart LR
   linkStyle 23 stroke:#59636e80,stroke-width:2px
   linkStyle 24 stroke:#59636e80,stroke-width:2px
   linkStyle 25 stroke:#59636e80,stroke-width:2px
+  linkStyle 26 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graph:packages:end -->

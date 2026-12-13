@@ -989,3 +989,34 @@ export function bodySkipToken(cwd, sha) {
         return undefined;
     return SKIP_CI_TOKEN.exec(msg.split("\n").slice(1).join("\n"))?.[0] ?? null;
 }
+/**
+ * The names of this process's ancestors, nearest first, and their start times, from one `ps` call
+ * (no arguments, so no command line is read). Stops at 16 ancestors or 250 ms; empty on failure.
+ */
+export function readAncestry() {
+    const res = spawnSync("ps", ["-A", "-o", "pid=,ppid=,lstart=,comm="], {
+        encoding: "utf-8",
+        timeout: 250,
+        maxBuffer: 4 * 1024 * 1024,
+    });
+    if (res.error || res.status !== 0 || typeof res.stdout !== "string")
+        return [];
+    const byPid = new Map();
+    for (const line of res.stdout.split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]{8}\s+\d{4})\s+(.+)$/.exec(line);
+        if (m !== null)
+            byPid.set(Number(m[1]), { ppid: Number(m[2]), start: m[3], name: m[4].trim() });
+    }
+    const out = [];
+    let pid = process.ppid;
+    for (let i = 0; i < 16; i++) {
+        const p = byPid.get(pid);
+        if (p === undefined)
+            break;
+        out.push({ name: p.name, start: p.start });
+        if (p.ppid <= 1 || p.ppid === pid)
+            break;
+        pid = p.ppid;
+    }
+    return out;
+}

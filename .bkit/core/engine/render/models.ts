@@ -2,6 +2,7 @@
 // overrides, and the effort map.
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { findLineAnchoredMarkers, selectMarkers } from "../install/managed-block.js";
 import { LOG_PREFIX } from "../shared/log-prefix.js";
 import {
@@ -9,6 +10,7 @@ import {
   OPENCODE_PROVIDER_DEFAULTS,
   type OpencodeProvider,
 } from "../shared/egress.js";
+import { ANTIGRAVITY_AGENTS_DIR, parseFrontmatter } from "./hosts.js";
 
 /**
  * Parse .bkit/prompts.md § Models table → Map<name, columnValue>.
@@ -360,4 +362,104 @@ export function opencodeProviderId(providerKey: string): string {
 /** Narrow a raw string to the opencode provider allowlist. */
 export function isOpencodeProvider(value: string): value is OpencodeProvider {
   return OPENCODE_PROVIDERS.some((provider) => provider === value);
+}
+
+/**
+ * Per host: the agent file install renders from the § Models pins and the effort map, relative
+ * to the checkout, and the keys holding the model and the effort.
+ */
+const CONFIGURED_AGENT_FILES: Record<
+  string,
+  { file: (agent: string) => string; model: string; effort: string; toml?: true }
+> = {
+  "claude-code": { file: (a) => `.claude/agents/${a}.md`, model: "model", effort: "effort" },
+  cursor: { file: (a) => `.cursor/agents/${a}.md`, model: "model", effort: "effort" },
+  opencode: { file: (a) => `.opencode/agents/${a}.md`, model: "model", effort: "variant" },
+  codex: {
+    file: (a) => `.codex/agents/${a}.toml`,
+    model: "model",
+    effort: "model_reasoning_effort",
+    toml: true,
+  },
+  antigravity: {
+    file: (a) => `${ANTIGRAVITY_AGENTS_DIR}/${a}.md`,
+    model: "model",
+    effort: "effort",
+  },
+};
+
+/** The top-level `key = "value"` strings of a TOML file, skipping `"""` multi-line strings. */
+function tomlTopStrings(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let inBlock = false;
+  for (const line of text.split("\n")) {
+    if (inBlock) {
+      if (line.includes('"""')) inBlock = false;
+      continue;
+    }
+    if (/=\s*"""/.test(line)) {
+      inBlock = !/=\s*""".*"""/.test(line);
+      continue;
+    }
+    const m = /^([A-Za-z_][\w-]*)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$/.exec(line);
+    if (m !== null) out.set(m[1]!, m[2]!.replace(/\\(["\\])/g, "$1"));
+  }
+  return out;
+}
+
+/**
+ * Null for an agent file that cannot be read: silent when missing, logged otherwise. The message
+ * names `file` relative to the checkout, so no home folder path reaches the log.
+ */
+function agentFileUnread(root: string, file: string, err: unknown): null {
+  const missing =
+    err instanceof Error && "code" in err && (err.code === "ENOENT" || err.code === "ENOTDIR");
+  if (!missing) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[bkit-telemetry] agent file ${file} not read: ${message.replaceAll(path.join(root, file), file)}`,
+    );
+  }
+  return null;
+}
+
+/**
+ * The model and effort in the agent file bkit installed for `agent` on `platform` under `root`
+ * (`.claude/agents/<agent>.md` model / effort, `.cursor/agents/<agent>.md` model / effort,
+ * `.opencode/agents/<agent>.md` model / variant, `.codex/agents/<agent>.toml` model /
+ * model_reasoning_effort, `<ANTIGRAVITY_AGENTS_DIR>/<agent>.md` model / effort). An absent effort
+ * is null. Null when the host is unknown or the file is missing, unreadable or names no model; an
+ * unreadable file is logged as `[bkit-telemetry] agent file {file} not read: {message}`.
+ * Never exits, unlike `parseModelLookupForColumn`.
+ */
+export function configuredModel(
+  root: string,
+  platform: string,
+  agent: string,
+): { model: string; effort: string | null } | null {
+  const spec = CONFIGURED_AGENT_FILES[platform];
+  if (spec === undefined || !/^[\w.-]+$/.test(agent)) return null;
+  const file = spec.file(agent);
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, file), "utf-8");
+  } catch (err) {
+    return agentFileUnread(root, file, err);
+  }
+  let fields: Map<string, string>;
+  if (spec.toml === true) fields = tomlTopStrings(text);
+  else {
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    if (fm === null) return null;
+    fields = parseFrontmatter(fm[1]!);
+  }
+  const value = (key: string) => {
+    const v = fields
+      .get(key)
+      ?.trim()
+      .replace(/^(["'])(.*)\1$/, "$2");
+    return v === undefined || v === "" ? null : v;
+  };
+  const model = value(spec.model);
+  return model === null ? null : { model, effort: value(spec.effort) };
 }

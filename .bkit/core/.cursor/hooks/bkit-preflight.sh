@@ -24,7 +24,8 @@
 set -euo pipefail
 
 # Consume stdin so the writing process doesn't block.
-# Cursor sessionStart payload: { session_id, is_background_agent, composer_mode } — used for IDE detection below.
+# Cursor sessionStart payload: { session_id, conversation_id, is_background_agent, composer_mode,
+# model_id, model_params } — `is_background_agent` drives IDE detection below.
 INPUT=$(cat)
 
 # emit_context — Cursor sessionStart expects ONE JSON document { additional_context: ... }
@@ -67,6 +68,10 @@ bkit_write_document() {
 }
 
 trap bkit_write_document EXIT
+
+# The host record keys the session by `conversation_id` (the composer id), not `session_id`.
+BKIT_HOST=cursor
+BKIT_SESSION_FIELD=conversation_id
 
 # {{BKIT_PART preflight-rules.sh}}
 

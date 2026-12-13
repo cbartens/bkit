@@ -33,6 +33,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+const RULES_HOST = "opencode";
+
 // {{BKIT_PART session-rules-advisory.js}}
 
 // bkit:end
@@ -52,7 +54,7 @@ async function bkitRulesAfterV1(hookInput, output) {
     // Check the delivery shape BEFORE spending the session's advisory: a call that
     // cannot carry it must leave the token for the next call.
     if (!output || typeof output !== "object") return;
-    const advisory = rulesReadAdviceOnce(hookInput?.sessionID);
+    const advisory = rulesReadAdviceOnce(hookInput?.sessionID, "opencode");
     if (!advisory) return;
     const existing = typeof output.output === "string" ? output.output : "";
     output.output = existing.length > 0 ? `${existing}\n\n${advisory}` : advisory;
@@ -79,7 +81,7 @@ async function bkitRulesAfterV2(event) {
     // Check the delivery shape BEFORE spending the session's advisory: a call that
     // cannot carry it must leave the token for the next call.
     if (!event || event.status !== "completed" || !event.result) return;
-    const advisory = rulesReadAdviceOnce(event?.sessionID);
+    const advisory = rulesReadAdviceOnce(event?.sessionID, "opencode");
     if (!advisory) return;
     const content = Array.isArray(event.result.content) ? event.result.content : [];
     event.result.content = [...content, { type: "text", text: advisory }];

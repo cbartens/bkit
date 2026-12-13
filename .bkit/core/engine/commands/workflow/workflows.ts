@@ -111,18 +111,19 @@ import {
   unionLedgers,
   writeParkedCommits,
 } from "./ledgers.js";
-import { readIssueTracker } from "./fids.js";
+import { issueIdOf, readIssueTracker } from "./fids.js";
 import {
   agentContextBlock,
-  antigravityTranscripts,
   buildBlock,
   chatFingerprint,
   ciList,
-  claudeTranscripts,
+  contextSource,
   hostChat,
+  modelsBlock,
   planBlock,
   planFiles,
   runChats,
+  runHosts,
   runLines,
   runStatusRows,
   stepsBlock,
@@ -234,14 +235,20 @@ function whereInTree(
 const headSha = (cwd: string) => git(cwd, ["rev-parse", "HEAD"]) ?? "";
 
 /**
- * Append a `session` row naming the chat that runs this start (`hostChat`), as its
- * fingerprint, unless the current run's latest `session` row already names it. Nothing when
- * the host names no chat. The close and the harvest read the run's chats from these rows.
+ * Append a `session` row naming the host that runs this start (`hostChat`), `unknown` when
+ * none is found, and its chat as a fingerprint when the host names one, unless the current
+ * run's latest `session` row already names the same host and chat. The close and the harvest
+ * read the run's hosts and chats from these rows. `log` reports a host record the hooks' checks
+ * refuse.
  */
-export function recordChat(file: string, workflow: string, env: NodeJS.ProcessEnv): void {
-  const chat = hostChat(env);
-  if (chat === undefined) return;
-  const session = chatFingerprint(chat.platform, chat.id);
+export function recordChat(
+  file: string,
+  workflow: string,
+  env: NodeJS.ProcessEnv,
+  log?: (m: string) => void,
+): void {
+  const chat = hostChat(env, undefined, log);
+  const session = chat.id === undefined ? undefined : chatFingerprint(chat.platform, chat.id);
   const events = readStatusEvents(file);
   const startAt = lastOfType(events, "workflow-started", workflow)?.at;
   const last = (events as Array<Record<string, unknown>>)
@@ -252,13 +259,13 @@ export function recordChat(file: string, workflow: string, env: NodeJS.ProcessEn
         (startAt === undefined || String(e.at) >= startAt),
     )
     .at(-1);
-  if (last?.session === session) return;
+  if (last !== undefined && last.platform === chat.platform && last.session === session) return;
   const row = {
     type: "session",
     workflow,
     at: statusTimestamp(),
     platform: chat.platform,
-    session,
+    ...(session === undefined ? {} : { session }),
   };
   fs.appendFileSync(file, appendLine(row));
 }
@@ -1600,18 +1607,34 @@ export function closeWorkflow(
           .map((r) => normalize(r))
           .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
   const home = os.homedir();
+  const closingChat = hostChat(process.env, undefined, log);
   const context =
     startKnown === undefined
       ? undefined
       : agentContextBlock(
           startKnown,
           endMs,
-          {
-            ...claudeTranscripts(process.env, home),
-            ...antigravityTranscripts(process.env, home),
-          },
+          contextSource(process.env, closingChat),
           runChats(runRowsOf),
+          log,
+          runHosts(runRowsOf),
         );
+  const issue = issueIdOf(o.fid, "github");
+  const models =
+    startKnown === undefined
+      ? undefined
+      : modelsBlock({
+          rows: runRowsOf,
+          startMs: startKnown,
+          endMs,
+          chat: closingChat,
+          root: where.tree,
+          home,
+          repo: resolveRepoSlug(where.root),
+          issue: issue === null ? null : Number(issue),
+          workflow,
+          log,
+        });
   const outcomeRow = {
     kind: "outcome",
     by,
@@ -1631,6 +1654,7 @@ export function closeWorkflow(
         }
       : {}),
     ...(context === undefined ? {} : { context }),
+    ...(models === undefined ? {} : { models }),
     ...(cov ? { ship: { coverage: cov } } : {}),
   };
   const stats = path.join(where.tree, ".bkit", "stats.jsonl");
@@ -2744,7 +2768,7 @@ export const workflowsCommand: CommandSpec = {
           };
           fs.appendFileSync(file, appendLine(row as StatusEvent));
         }
-        recordChat(file, workflow, process.env);
+        recordChat(file, workflow, process.env, ctx.log);
         const runs = fold(readStatusEvents(file));
         const run = runNumber(runs, workflow);
         const current = resumed ? lastRun(runs, workflow) : undefined;

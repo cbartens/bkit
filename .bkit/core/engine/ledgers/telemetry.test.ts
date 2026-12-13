@@ -1551,6 +1551,88 @@ describe("outcome — shape and inline-jq parity", () => {
     );
   });
 
+  it("validate accepts outcome.models entries and refuses an unknown role or source", () => {
+    const main = {
+      role: "main",
+      host: "claude-code",
+      model: "claude-opus-5-5",
+      effort: "medium",
+      agent: null,
+      source: "read",
+    };
+    const sub = {
+      role: "subagent",
+      host: "claude-code",
+      model: "claude-sonnet-5-5",
+      effort: null,
+      agent: "bkit-build-plan-tests",
+      source: "matched",
+    };
+    const configured = { ...sub, model: "claude-opus-5-5", effort: "high", source: "configured" };
+    const unread = { ...main, host: "antigravity", model: null, effort: null };
+    expect(validate(outcomeEvent({ models: [main, sub, configured, unread] }))).toEqual({
+      ok: true,
+    });
+    expect(validate(outcomeEvent({ models: [] }))).toEqual({ ok: true });
+    // A row without models still validates, as every older row does.
+    expect(validate(outcomeEvent())).toEqual({ ok: true });
+
+    const refused: unknown[] = [
+      "not an array",
+      [{ ...main, role: "orchestrator" }],
+      [{ ...main, source: "guessed" }],
+      [{ ...main, host: 7 }],
+      [{ ...main, host: undefined }],
+      [{ ...main, model: 5 }],
+      [{ ...main, effort: false }],
+      [{ ...sub, agent: ["bkit-build-plan-tests"] }],
+      ["main"],
+      [main, null],
+    ];
+    for (const models of refused) {
+      const result = validate(outcomeEvent({ models }));
+      expect(result.ok, JSON.stringify(models)).toBe(false);
+      expect(result.reason, JSON.stringify(models)).toContain("models");
+    }
+  });
+
+  it("validate refuses an outcome models entry whose agent is over 128 characters or holds a control character, without echoing it", () => {
+    const sub = {
+      role: "subagent",
+      host: "claude-code",
+      model: "claude-sonnet-5-5",
+      effort: "medium",
+      agent: "bkit-build-plan-tests",
+      source: "configured",
+    };
+    const accepted = [
+      sub,
+      { ...sub, agent: "a".repeat(128) },
+      { ...sub, agent: "plugin:agent.v2-x" },
+      { ...sub, model: "openrouter/deepseek/deepseek-v4.1-flash-1017", effort: "max" },
+    ];
+    for (const m of accepted) {
+      expect(validate(outcomeEvent({ models: [m] })), JSON.stringify(m)).toEqual({ ok: true });
+    }
+    const refused = [
+      { ...sub, agent: "a".repeat(129) },
+      { ...sub, agent: `${"x".repeat(5000)}\n\u001b[31m` },
+      { ...sub, agent: "bkit\u001b]0;title\u0007" },
+      { ...sub, agent: "two words" },
+      { ...sub, agent: "" },
+      { ...sub, model: `claude\u001b[2J` },
+      { ...sub, model: "m".repeat(129) },
+      { ...sub, effort: "high\nlow" },
+    ];
+    for (const m of refused) {
+      const result = validate(outcomeEvent({ models: [m] }));
+      expect(result.ok, JSON.stringify(m)).toBe(false);
+      expect(result.reason, JSON.stringify(m)).toContain("models[0]");
+      expect(result.reason).not.toContain("\u001b");
+      expect(result.reason).not.toContain("xxxxxxxxxx");
+    }
+  });
+
   it("keeps publish false on the outcome row", () => {
     const e = outcomeEvent({ ending: "held", publish: false });
     expect(validate(e)).toEqual({ ok: true });

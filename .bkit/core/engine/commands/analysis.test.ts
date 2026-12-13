@@ -15,6 +15,7 @@ import {
   computeDeferralDiscipline,
   computeElapsedStats,
   computeRegression,
+  computeRunFigures,
   computeVersionCompliance,
   newFailuresThisRun,
   runAnalysis,
@@ -541,6 +542,84 @@ describe("computeChallengeGate", () => {
         outcomeRow(5, 10, 1),
       ]),
     ).toEqual({ runs: 3, small: 2, large: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeRunFigures — host, model and effort per run
+// ---------------------------------------------------------------------------
+
+describe("computeRunFigures — hosts", () => {
+  type Models = NonNullable<OutcomeRow["models"]>;
+  const withModels = (ts: number, workflow: string, models: Models): OutcomeRow => ({
+    ...outcomeRow(ts, 10, 1),
+    by: { workflow, step: `${workflow}-close-workflow` },
+    models,
+  });
+
+  it("computeRunFigures lists one host row per run from outcome.models and none when no row has models", () => {
+    const build = withModels(1_700_000_000_000, "build", [
+      {
+        role: "subagent",
+        host: "codex",
+        model: "gpt-6.1-sol",
+        effort: "medium",
+        agent: "bkit-build-plan-tests",
+        source: "read",
+      },
+      {
+        role: "main",
+        host: "codex",
+        model: "gpt-6.1",
+        effort: "high",
+        agent: null,
+        source: "read",
+      },
+      {
+        role: "subagent",
+        host: "codex",
+        model: "gpt-6.1-sol",
+        effort: "low",
+        agent: "bkit-build-plan-verify",
+        source: "configured",
+      },
+    ]);
+    const plan = withModels(1_700_000_100_000, "plan", [
+      {
+        role: "main",
+        host: "antigravity",
+        model: null,
+        effort: null,
+        agent: null,
+        source: "matched",
+      },
+    ]);
+    const older = outcomeRow(1_700_000_200_000, 10, 1);
+
+    const figures = computeRunFigures([build, plan, older], [], []);
+    expect(figures.hosts).toEqual([
+      {
+        workflow: "build",
+        run: "sha-1700000000000",
+        host: "codex",
+        model: "gpt-6.1",
+        effort: "high",
+        source: "read",
+      },
+      {
+        workflow: "plan",
+        run: "sha-1700000100000",
+        host: "antigravity",
+        model: null,
+        effort: null,
+        source: "matched",
+      },
+    ]);
+
+    expect(computeRunFigures([older, outcomeRow(1_700_000_300_000, 5, 1)], [], []).hosts).toEqual(
+      [],
+    );
+    expect(computeRunFigures([], [], []).hosts).toEqual([]);
   });
 });
 

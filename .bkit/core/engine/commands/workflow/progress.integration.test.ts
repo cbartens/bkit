@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { runCommand } from "../lib";
@@ -177,6 +177,13 @@ function invalidInput(kind: string) {
   };
 }
 
+// The close reads every host's chats under HOME to fill `outcome.models`: each test gets an
+// empty HOME, so no test reads the developer's real chats.
+beforeEach(() => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-empty-home-")));
+  dirs.push(home);
+  vi.stubEnv("HOME", home);
+});
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });

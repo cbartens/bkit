@@ -29,6 +29,7 @@ import {
   type CompliancePayload,
   type CounterPayload,
   type DeferralPayload,
+  type ModelEntry,
   type OutcomePayload,
   type TelemetryEnvelope,
   type TelemetryEvent,
@@ -647,6 +648,35 @@ export function computeCompactionRereads(
   };
 }
 
+/** One run's host and its main chat's model and effort, from the run's `outcome.models`. */
+export interface RunHost {
+  workflow: string;
+  /** The run's `run.parentSha`. */
+  run: string;
+  host: string;
+  model: string | null;
+  effort: string | null;
+  source: ModelEntry["source"];
+}
+
+/** One row per outcome row whose `models` holds a `main` entry, from its first one. */
+export function computeRunHosts(rows: OutcomeRow[]): RunHost[] {
+  const out: RunHost[] = [];
+  for (const r of rows) {
+    const main = (r.models ?? []).find((m) => m.role === "main");
+    if (main === undefined) continue;
+    out.push({
+      workflow: r.by?.workflow ?? "",
+      run: r.run?.parentSha ?? "",
+      host: main.host,
+      model: main.model,
+      effort: main.effort,
+      source: main.source,
+    });
+  }
+  return out;
+}
+
 /** Every figure built from one source's `outcome`, `counter` and `compliance` rows. */
 export interface RunFigures {
   outcomes: number;
@@ -658,6 +688,8 @@ export interface RunFigures {
   challengeGate: ChallengeGateCounts;
   agentContext: AgentContextReport;
   compactionRereads: CompactionRereadStats;
+  /** Host, model and effort per run; empty when no outcome row carries `models`. */
+  hosts: RunHost[];
 }
 
 export function computeRunFigures(
@@ -676,6 +708,7 @@ export function computeRunFigures(
     challengeGate: computeChallengeGate(outcomeRows),
     agentContext: computeAgentContext(outcomeRows),
     compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
+    hosts: computeRunHosts(outcomeRows),
   };
 }
 

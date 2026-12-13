@@ -3,9 +3,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
-import { parseFrontmatter } from "./hosts";
+import { describe, expect, it, vi } from "vitest";
+import { ANTIGRAVITY_AGENTS_DIR, parseFrontmatter } from "./hosts";
 import {
+  configuredModel,
   parseEffortMap,
   lookupEffort,
   effortColumnForProgram,
@@ -478,5 +479,131 @@ describe("opencodeProviderId — bkit key → opencode-side provider id", () => 
 
   it("passes through an unknown key unchanged (defensive)", () => {
     expect(opencodeProviderId("acme")).toBe("acme");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// configuredModel — the model and effort in the agent file bkit installed for a host
+// ---------------------------------------------------------------------------
+describe("configuredModel — the installed agent file's model and effort", () => {
+  /** A checkout holding `files` (path relative to the root → content); returns the root. */
+  function checkout(files: Record<string, string>): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-configured-model-"));
+    for (const [rel, body] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), body);
+    }
+    return root;
+  }
+  const AGENT = "bkit-build-plan-tests";
+  const md = (fields: string) =>
+    `---\nname: ${AGENT}\ndescription: Writes planned tests.\n${fields}tools:\n  - Read\n---\n\nBody.\n`;
+  /** Fails the test instead of ending the worker when the code under test calls process.exit. */
+  function noExit<T>(fn: () => T): T {
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit(${String(code)}) called`);
+    });
+    try {
+      return fn();
+    } finally {
+      expect(exit).not.toHaveBeenCalled();
+      exit.mockRestore();
+    }
+  }
+
+  it("configuredModel reads each host's installed agent model and effort, and returns null for a missing or unreadable file without exiting, logging only the unreadable one", () => {
+    const root = checkout({
+      [`.claude/agents/${AGENT}.md`]: md("effort: medium\nmodel: claude-sonnet-5-5\n"),
+      [`.cursor/agents/${AGENT}.md`]: md("model: composer-2.5\neffort: high\n"),
+      [`${ANTIGRAVITY_AGENTS_DIR}/${AGENT}.md`]: md("model: gemini-4-carbon\neffort: low\n"),
+      // No effort line: the model is read and the effort stays empty.
+      [".claude/agents/bkit-build-plan-verify.md"]: md("model: claude-opus-5-5\n"),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      noExit(() => {
+        expect(configuredModel(root, "claude-code", AGENT)).toEqual({
+          model: "claude-sonnet-5-5",
+          effort: "medium",
+        });
+        expect(configuredModel(root, "cursor", AGENT)).toEqual({
+          model: "composer-2.5",
+          effort: "high",
+        });
+        expect(configuredModel(root, "antigravity", AGENT)).toEqual({
+          model: "gemini-4-carbon",
+          effort: "low",
+        });
+        expect(configuredModel(root, "claude-code", "bkit-build-plan-verify")).toEqual({
+          model: "claude-opus-5-5",
+          effort: null,
+        });
+        // A host with no file for the agent, an agent with no file, and an unknown host.
+        expect(configuredModel(root, "codex", AGENT)).toBeNull();
+        expect(configuredModel(root, "opencode", AGENT)).toBeNull();
+        expect(configuredModel(root, "claude-code", "bkit-not-installed")).toBeNull();
+        expect(configuredModel(root, "unknown", AGENT)).toBeNull();
+        // A checkout that does not exist at all.
+        expect(configuredModel(path.join(root, "missing"), "claude-code", AGENT)).toBeNull();
+      });
+      // A missing file is no agent file: nothing is logged.
+      expect(warn).not.toHaveBeenCalled();
+      // Unreadable: the agent path is a folder, not a file.
+      fs.rmSync(path.join(root, ".cursor", "agents", `${AGENT}.md`));
+      fs.mkdirSync(path.join(root, ".cursor", "agents", `${AGENT}.md`));
+      noExit(() => expect(configuredModel(root, "cursor", AGENT)).toBeNull());
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        expect.stringMatching(
+          /^\[bkit-telemetry\] agent file \.cursor\/agents\/bkit-build-plan-tests\.md not read: .*EISDIR/,
+        ),
+      ]);
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("configuredModel reads OpenCode variant and Codex model_reasoning_effort as the effort", () => {
+    const root = checkout({
+      [`.opencode/agents/${AGENT}.md`]: `---\nmode: subagent\nname: ${AGENT}\ndescription: Writes planned tests.\nmodel: openrouter/deepseek/deepseek-v4.1-flash-1017\nvariant: max\ntools:\n  read: true\n---\n\nBody.\n`,
+      [`.codex/agents/${AGENT}.toml`]: [
+        "# <!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->",
+        `name = "${AGENT}"`,
+        'description = "Writes planned tests."',
+        'model = "gpt-6.1-sol"',
+        'model_reasoning_effort = "medium"',
+        'developer_instructions = """',
+        'model = "not-this-one"',
+        "effort: not-this-either",
+        '"""',
+        "",
+      ].join("\n"),
+      // An `effort` key is not OpenCode's effort field, and `effort` is not Codex's.
+      [".opencode/agents/bkit-build-plan-verify.md"]: `---\nmode: subagent\nname: bkit-build-plan-verify\nmodel: opencode/kimi-k3\neffort: high\n---\n`,
+      [".codex/agents/bkit-build-plan-verify.toml"]:
+        'name = "bkit-build-plan-verify"\nmodel = "gpt-6.1-sol"\neffort = "high"\n',
+    });
+    try {
+      noExit(() => {
+        expect(configuredModel(root, "opencode", AGENT)).toEqual({
+          model: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+          effort: "max",
+        });
+        expect(configuredModel(root, "codex", AGENT)).toEqual({
+          model: "gpt-6.1-sol",
+          effort: "medium",
+        });
+        expect(configuredModel(root, "opencode", "bkit-build-plan-verify")).toEqual({
+          model: "opencode/kimi-k3",
+          effort: null,
+        });
+        expect(configuredModel(root, "codex", "bkit-build-plan-verify")).toEqual({
+          model: "gpt-6.1-sol",
+          effort: null,
+        });
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

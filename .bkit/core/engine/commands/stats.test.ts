@@ -5,7 +5,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { STATS_REPORT, buildRepoStats, runStatsCommand } from "./stats";
+import { runAnalysis } from "./analysis";
+import { STATS_REPORT, buildRepoStats, renderStatsMarkdown, runStatsCommand } from "./stats";
 
 let root: string;
 let cwd: string;
@@ -143,6 +144,81 @@ describe("bkit stats", () => {
     expect(md).toContain("Cap: 160000 tokens per agent. 2 of 3 runs recorded context.");
     expect(md).toContain("| bkit-build-plan-tasks | 5 | 2 | 171000 | 1 |");
     expect(md).toContain("| bkit-build-plan-verify | 1 | 1 | 40000 | 0 |");
+  });
+
+  it("renderStatsMarkdown shows host, model and effort per run", () => {
+    const shaA = "a".repeat(40);
+    const shaB = "b".repeat(40);
+    const withModels = (ts: number, sha: string, workflow: string, models: unknown[]) =>
+      row(ts, "outcome", {
+        by: { workflow, step: `${workflow}-close-workflow` },
+        run: { parentSha: sha },
+        models,
+      });
+    const stats = path.join(root, ".bkit", "stats.jsonl");
+    fs.writeFileSync(
+      stats,
+      [
+        withModels(1_700_000_000_001, shaA, "build", [
+          {
+            role: "main",
+            host: "codex",
+            model: "gpt-6.1",
+            effort: "high",
+            agent: null,
+            source: "read",
+          },
+          {
+            role: "subagent",
+            host: "codex",
+            model: "gpt-6.1-sol",
+            effort: "medium",
+            agent: "bkit-build-plan-tests",
+            source: "read",
+          },
+        ]),
+        withModels(1_700_000_000_002, shaB, "plan", [
+          {
+            role: "main",
+            host: "antigravity",
+            model: null,
+            effort: null,
+            agent: null,
+            source: "matched",
+          },
+        ]),
+      ].join("\n") + "\n",
+    );
+    const md = renderStatsMarkdown(runAnalysis([stats]), "bkit stats", "header");
+    const lines = md.split("\n");
+    const heading = lines.indexOf("### Hosts and models per run");
+    expect(heading, md).toBeGreaterThanOrEqual(0);
+    // The hosts table is the lines from its heading up to the next heading; the row-count
+    // table printed earlier also has a `| build |` line, so the search starts at the heading.
+    const after = lines.slice(heading + 1);
+    const nextHeading = after.findIndex((l) => l.startsWith("#"));
+    expect(nextHeading, md).toBeGreaterThan(0);
+    const section = after.slice(0, nextHeading);
+    expect(section, md).toContain("| Workflow | Run | Host | Model | Effort | Source |");
+    const buildRow = section.find((l) => l.startsWith("| build |"));
+    expect(buildRow, md).toBeDefined();
+    expect(buildRow).toMatch(
+      /^\| build \| [^|]*aaaaaaa[^|]* \| codex \| gpt-6\.1 \| high \| read \|$/,
+    );
+    const planRow = section.find((l) => l.startsWith("| plan |"));
+    expect(planRow, md).toBeDefined();
+    expect(planRow).toMatch(
+      /^\| plan \| [^|]*bbbbbbb[^|]* \| antigravity \| [^|]* \| [^|]* \| matched \|$/,
+    );
+    expect(planRow).not.toContain("null");
+
+    // Older rows with no models: no hosts table, so the report over them is unchanged.
+    fs.writeFileSync(stats, row(1_700_000_000_003, "outcome", { run: { parentSha: shaA } }) + "\n");
+    const older = renderStatsMarkdown(runAnalysis([stats]), "bkit stats", "header");
+    expect(
+      older.split("\n").some((l) => /^### .*host/i.test(l)),
+      older,
+    ).toBe(false);
   });
 
   it("says there is no context data when no outcome row records any", () => {

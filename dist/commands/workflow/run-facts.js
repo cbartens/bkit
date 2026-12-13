@@ -2,12 +2,16 @@
 // § Shared blocks): lines, steps, ci, plan and build, from git, the run's
 // `status.jsonl` rows and its log folder. bkit's unshipped harvest script
 // (`scripts/harvest/bkit-harvest.mjs`) computes the same blocks for its `run` rows, with the same rules.
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { foldFrom, } from "../../ledgers/telemetry.js";
-import { parseJson, readDirNames, readJsonFile, readTextFile } from "../../shared/json.js";
-import { git } from "../lib.js";
+import * as vm from "node:vm";
+import { foldFrom, MODEL_ENTRY_AGENT, MODEL_ENTRY_TEXT, } from "../../ledgers/telemetry.js";
+import { configuredModel } from "../../render/models.js";
+import { parseJson, readDirNames, statPath } from "../../shared/json.js";
+import { getHooksRoot } from "../../shared/package-roots.js";
+import { chatFingerprint, listChatsSync, PLATFORMS, readChatSync, } from "../../shared/chats.js";
+import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
 import { readStatusEvents } from "./status.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
@@ -243,47 +247,186 @@ export function buildBlock(rows, plans, deferrals) {
 }
 /**
  * Claude Code sets `CLAUDE_CODE_SESSION_ID` in the environment of every shell command its
- * session runs, so `bkit workflows close` (run by the workflow's own session) knows whose
- * transcripts hold the run's subagents.
+ * session runs, and a host started from one of those shells inherits it; the close reads the
+ * closing chat through `contextSource`, which keeps the id only when `hostChat` names Claude Code.
  */
-export function claudeTranscripts(env, home) {
-    return {
-        sessionId: env.CLAUDE_CODE_SESSION_ID,
-        claudeDir: env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"),
-    };
+export function claudeTranscripts(env) {
+    return { sessionId: env.CLAUDE_CODE_SESSION_ID };
 }
 /**
  * Antigravity 2.0 sets `ANTIGRAVITY_CONVERSATION_ID` and `ANTIGRAVITY_APP_DATA_DIR` in the
- * environment of shell commands its session runs, so `bkit workflows close` can locate
- * `<appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
+ * environment of shell commands its session runs. Without `ANTIGRAVITY_APP_DATA_DIR`,
+ * `shared/chats.ts` reads every Antigravity folder it knows.
  */
-export function antigravityTranscripts(env, home) {
+export function antigravityTranscripts(env) {
+    const appDataDir = env.ANTIGRAVITY_APP_DATA_DIR;
+    return appDataDir
+        ? { conversationId: env.ANTIGRAVITY_CONVERSATION_ID, appDataDir }
+        : { conversationId: env.ANTIGRAVITY_CONVERSATION_ID };
+}
+/**
+ * The transcripts the close reads for context peaks: the closing chat's id goes to
+ * `agentContextBlock` only when `chat` (`hostChat`) names Claude Code or Antigravity 2.0, so a
+ * chat-id variable inherited from an outer host's shell names no closing chat.
+ */
+export function contextSource(env, chat) {
+    const { appDataDir } = antigravityTranscripts(env);
     return {
-        conversationId: env.ANTIGRAVITY_CONVERSATION_ID,
-        appDataDir: env.ANTIGRAVITY_APP_DATA_DIR || path.join(home, ".gemini", "antigravity"),
+        sessionId: chat.platform === "claude-code" ? chat.id : undefined,
+        conversationId: chat.platform === "antigravity" ? chat.id : undefined,
+        ...(appDataDir === undefined ? {} : { appDataDir }),
     };
 }
 const SESSION_ID = /^[0-9A-Za-z][0-9A-Za-z_-]*$/;
-/**
- * The chat a host runs this command in, or undefined when the host names none. Claude Code
- * sets `CLAUDE_CODE_SESSION_ID` and Antigravity 2.0 sets `ANTIGRAVITY_CONVERSATION_ID`; nothing
- * in this repo confirms a variable naming the chat on Codex, opencode or Cursor.
- */
-export function hostChat(env) {
-    const claudeId = env.CLAUDE_CODE_SESSION_ID;
-    if (claudeId !== undefined && claudeId !== "") {
-        return SESSION_ID.test(claudeId) ? { platform: "claude-code", id: claudeId } : undefined;
-    }
-    const agyId = env.ANTIGRAVITY_CONVERSATION_ID;
-    return agyId !== undefined && SESSION_ID.test(agyId)
-        ? { platform: "antigravity", id: agyId }
-        : undefined;
+/** The variable each host sets to its chat id in the shells its chat runs. */
+const HOST_CHAT_VARS = [
+    ["claude-code", "CLAUDE_CODE_SESSION_ID"],
+    ["codex", "CODEX_THREAD_ID"],
+    ["opencode", "OPENCODE_SESSION_ID"],
+    ["cursor", "CURSOR_CONVERSATION_ID"],
+    ["antigravity", "ANTIGRAVITY_CONVERSATION_ID"],
+];
+/** The host a process name belongs to, or undefined. */
+function platformOfProcess(name) {
+    const n = path.basename(name).toLowerCase();
+    if (n.includes("claude"))
+        return "claude-code";
+    if (n.includes("codex"))
+        return "codex";
+    if (n.includes("opencode"))
+        return "opencode";
+    if (n.includes("cursor"))
+        return "cursor";
+    if (n.includes("antigravity") || n === "agy")
+        return "antigravity";
+    return undefined;
 }
 /**
- * A chat's fingerprint on `session` status rows: `fp:` + the first 12 hex of
- * sha256(`<platform>:<chat id>`), the same as the harvest's fingerprint of its `chat` row key.
+ * The hooks' own state-dir functions, with the state dir set to `dir` when given. The hook part
+ * declares them with no exports, so it runs in a context of its own.
  */
-export const chatFingerprint = (platform, id) => `fp:${createHash("sha256").update(`${platform}:${id}`).digest("hex").slice(0, 12)}`;
+function advisoryHook(dir) {
+    const part = fs.readFileSync(path.join(getHooksRoot(), "session-rules-advisory.js"), "utf-8");
+    const pin = dir === undefined ? "" : "rulesAdvisoryStateDir = () => STATE_DIR;\n";
+    const script = `${part}\n${pin}({ rulesAdvisoryStateDir, isTrustedRulesStateDir, tightenLegacyRulesStateDir, readRulesStateFile });`;
+    const context = vm.createContext({
+        fs,
+        os,
+        path,
+        Buffer,
+        process,
+        Set,
+        JSON,
+        Error,
+        STATE_DIR: dir,
+    });
+    return vm.runInContext(script, context);
+}
+/** Logs a host record the hooks' reader refused, and reads it as none. */
+function unreadHostHook(name, err, log) {
+    log?.(`[bkit-telemetry] host record ${name} not read: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+}
+/**
+ * The host records in the session-start hooks' state dir (theirs when `dir` is not given): each
+ * `<session id>.json` whose `host` names one of the five hosts. The hooks' own checks decide what
+ * is read: a dir that is missing, a symbolic link, another user's or writable by others reads as
+ * none, and only regular files are opened, without following a link or waiting on a FIFO, up to
+ * 4096 bytes each. A dir that fails the checks, and a file the hooks' reader refuses, are reported
+ * to `log` and read as none.
+ */
+export function readHostHooks(dir, log) {
+    const hook = advisoryHook(dir);
+    const stateDir = hook.rulesAdvisoryStateDir();
+    const st = statPath(stateDir);
+    if (!st.ok)
+        return [];
+    if (!hook.isTrustedRulesStateDir(hook.tightenLegacyRulesStateDir(stateDir, st.stats))) {
+        log?.("[bkit-telemetry] host records not read: the state dir is not private to this user");
+        return [];
+    }
+    const names = readDirNames(stateDir);
+    if (!names.ok)
+        return [];
+    const out = [];
+    for (const name of names.names) {
+        if (!name.endsWith(".json"))
+            continue;
+        const session = name.slice(0, -".json".length);
+        if (session === "no-session" || !SESSION_ID.test(session))
+            continue;
+        const file = path.join(stateDir, name);
+        const fileStat = statPath(file);
+        if (!fileStat.ok || !fileStat.stats.isFile())
+            continue;
+        let text;
+        try {
+            text = hook.readRulesStateFile(file);
+        }
+        catch (err) {
+            text = unreadHostHook(name, err, log);
+        }
+        const body = text === null ? null : parseJson(text);
+        if (body === null || !body.ok)
+            continue;
+        const host = body.value?.host;
+        if (typeof host === "string" && PLATFORMS.includes(host))
+            out.push({ host: host, session });
+    }
+    return out;
+}
+/** The host's own chat-id variable, when set to a well-formed id. */
+function ownChatId(env, platform) {
+    const name = HOST_CHAT_VARS.find(([p]) => p === platform)[1];
+    const id = env[name];
+    return id !== undefined && SESSION_ID.test(id) ? id : undefined;
+}
+/**
+ * The host this command runs in, and its chat when the host names one:
+ * 1. One chat-id variable a session-start hook record confirms (same host, same id), unless
+ *    another host's program sits nearer among the parent processes than the confirmed host's
+ *    own program: the confirmed variable is then inherited from the outer host.
+ * 2. Else the nearest host program among the parent processes, with only that host's own
+ *    variable read: a host started from another host's shell inherits the other's variable.
+ * 3. Else, with no host program found, the one host whose variable is set.
+ * 4. Else `unknown`.
+ * `evidence` defaults to this process's ancestry and the hooks' state dir, read with `log` for
+ * what the hooks' checks refuse.
+ */
+export function hostChat(env, evidence, log) {
+    const { ancestry, hooks } = evidence ?? {
+        ancestry: readAncestry().map((a) => a.name),
+        hooks: readHostHooks(undefined, log),
+    };
+    const confirmed = HOST_CHAT_VARS.flatMap(([platform]) => {
+        const id = ownChatId(env, platform);
+        return id !== undefined && hooks.some((h) => h.host === platform && h.session === id)
+            ? [{ platform, id }]
+            : [];
+    });
+    if (confirmed.length === 1) {
+        const own = confirmed[0];
+        const hosts = ancestry.map(platformOfProcess);
+        const at = hosts.indexOf(own.platform);
+        const inherited = at > 0 && hosts.slice(0, at).some((p) => p !== undefined);
+        if (!inherited)
+            return own;
+    }
+    for (const name of ancestry) {
+        const platform = platformOfProcess(name);
+        if (platform === undefined)
+            continue;
+        const id = ownChatId(env, platform);
+        return id === undefined ? { platform } : { platform, id };
+    }
+    const set = HOST_CHAT_VARS.filter(([p]) => ownChatId(env, p) !== undefined);
+    if (set.length === 1) {
+        const platform = set[0][0];
+        return { platform, id: ownChatId(env, platform) };
+    }
+    return { platform: "unknown" };
+}
+export { chatFingerprint };
 /**
  * Status rows that mark a moment rather than the end of a piece of work: step minutes skip
  * them. A `test-run` row lands just before its step's own row, so the run counts toward it.
@@ -311,167 +454,310 @@ export function runChats(rows) {
             out.push(r.session);
     return out;
 }
-/** One Claude Code subagent transcript's model calls: `[ms, context]` each, or null when unreadable. */
-function subagentCalls(file) {
-    const read = readTextFile(file);
-    if (!read.ok)
-        return null;
-    const calls = [];
-    for (const line of read.text.split("\n")) {
-        const parsed = line.trim() === "" ? null : parseJson(line);
-        if (parsed === null || !parsed.ok)
-            continue;
-        const d = parsed.value;
-        if (d === null || typeof d !== "object")
-            continue;
-        const m = d.message;
-        // `<synthetic>`: a message Claude Code wrote itself (an API error notice), not a model call.
-        if (d.type !== "assistant" || typeof m !== "object" || m === null)
-            continue;
-        if (m.model === "<synthetic>")
-            continue;
-        const at = msOf(d.timestamp);
-        if (!Number.isFinite(at))
-            continue;
-        const u = (m.usage ?? {});
-        const n = (k) => (typeof u[k] === "number" ? u[k] : 0);
-        calls.push([
-            at,
-            n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"),
-        ]);
-    }
-    return calls;
+/** The hosts the run's `session` rows name, in `PLATFORMS` order; `unknown` is left out. */
+export function runHosts(rows) {
+    const named = rows
+        .filter((r) => r.type === "session")
+        .map((r) => r.platform);
+    return PLATFORMS.filter((p) => named.includes(p));
 }
-/** One Antigravity 2.0 conversation transcript's model calls: `[ms, context]` each, or null when unreadable. */
-function plannerCalls(file) {
-    const read = readTextFile(file);
-    if (!read.ok)
-        return null;
-    const calls = [];
-    for (const line of read.text.split("\n")) {
-        const parsed = line.trim() === "" ? null : parseJson(line);
-        if (parsed === null || !parsed.ok)
+/** The run's model calls of one chat's records: `[ms, context]` each, context = input + cache tokens. */
+function callsInRun(records, startMs, endMs) {
+    const out = [];
+    for (const r of records) {
+        if (r.kind !== "model-call" || r.time === null || r.time < startMs || r.time > endMs)
             continue;
-        const d = parsed.value;
-        if (d === null || typeof d !== "object")
-            continue;
-        if (d.type !== "PLANNER_RESPONSE")
-            continue;
-        const at = msOf(d.created_at);
-        if (!Number.isFinite(at))
-            continue;
-        const n = (k) => (typeof d[k] === "number" ? d[k] : 0);
-        calls.push([at, n("input_tokens") + n("cache_read_tokens")]);
+        const t = r.tokens;
+        out.push([r.time, (t?.input ?? 0) + (t?.cacheWrite ?? 0) + (t?.cacheRead ?? 0)]);
     }
-    return calls;
+    return out;
 }
-function claudeContextBlock(startMs, endMs, claudeDir, sid, wanted) {
-    if (!claudeDir)
-        return undefined;
-    const projects = path.join(claudeDir, "projects");
-    const top = readDirNames(projects);
-    if (!top.ok)
-        return undefined;
-    const files = [];
-    for (const p of top.names.sort()) {
-        const names = readDirNames(path.join(projects, p));
-        for (const name of names.ok ? names.names.sort() : []) {
-            if (!SESSION_ID.test(name))
-                continue;
-            if (name !== sid && !wanted.has(chatFingerprint("claude-code", name)))
-                continue;
-            const dir = path.join(projects, p, name, "subagents");
-            const subs = readDirNames(dir);
-            for (const f of subs.ok ? subs.names.sort() : [])
-                if (f.endsWith(".jsonl"))
-                    files.push(path.join(dir, f));
-        }
+/** The context block of one host's chats linked to the run, from `listChatsSync` and `readChatSync`. */
+function hostContextBlock(host, startMs, endMs, dir, chatId, wanted, log) {
+    let entries = [];
+    try {
+        entries = listChatsSync(os.homedir(), {
+            platforms: [host],
+            ...(dir === undefined
+                ? {}
+                : host === "claude-code"
+                    ? { claudeDir: dir }
+                    : { antigravityDir: dir }),
+            run: {
+                sessions: [...wanted],
+                start: startMs,
+                ...(chatId === null ? {} : { chat: { platform: host, id: chatId } }),
+            },
+        });
+    }
+    catch (err) {
+        log?.(`[bkit-telemetry] ${host} chats not listed: ${err.message}`);
     }
     const byAgent = {};
-    for (const file of files) {
-        const inRun = (subagentCalls(file) ?? []).filter(([at]) => at >= startMs && at <= endMs);
-        if (inRun.length === 0)
+    for (const entry of entries) {
+        let chat;
+        try {
+            chat = readChatSync(entry);
+        }
+        catch (err) {
+            log?.(`[bkit-telemetry] ${host} chat not read: ${err.message}`);
             continue;
-        const meta = readJsonFile(file.slice(0, -".jsonl".length) + ".meta.json");
-        const type = meta.ok ? meta.value?.agentType : undefined;
-        const a = (byAgent[typeof type === "string" && type !== "" ? type : "unknown"] ??= {
-            peak: 0,
-            runs: 0,
-        });
-        a.runs++;
-        a.peak = Math.max(a.peak, ...inRun.map(([, c]) => c));
+        }
+        const parts = host === "claude-code"
+            ? chat.subs.map((sub) => ({ agent: sub.agent || "unknown", records: sub.records }))
+            : [{ agent: "orchestrator", records: chat.main }];
+        for (const part of parts) {
+            const inRun = callsInRun(part.records, startMs, endMs);
+            if (inRun.length === 0)
+                continue;
+            const a = (byAgent[part.agent] ??= { peak: 0, runs: 0 });
+            a.runs++;
+            a.peak = Math.max(a.peak, ...inRun.map(([, c]) => c));
+        }
     }
-    return Object.keys(byAgent).length === 0 ? undefined : { host: "claude-code", byAgent };
-}
-function antigravityContextBlock(startMs, endMs, appDataDir, cid, wanted) {
-    if (!appDataDir)
-        return undefined;
-    const brain = path.join(appDataDir, "brain");
-    const names = readDirNames(brain);
-    if (!names.ok)
-        return undefined;
-    let peak = 0;
-    let runs = 0;
-    for (const name of names.names.sort()) {
-        if (!SESSION_ID.test(name))
-            continue;
-        if (name !== cid && !wanted.has(chatFingerprint("antigravity", name)))
-            continue;
-        const file = path.join(brain, name, ".system_generated", "logs", "transcript.jsonl");
-        const inRun = (plannerCalls(file) ?? []).filter(([at]) => at >= startMs && at <= endMs);
-        if (inRun.length === 0)
-            continue;
-        runs++;
-        for (const [, c] of inRun)
-            if (c > peak)
-                peak = c;
-    }
-    return runs === 0
-        ? undefined
-        : { host: "antigravity", byAgent: { orchestrator: { peak, runs } } };
+    return Object.keys(byAgent).length === 0 ? undefined : { host, byAgent };
 }
 /**
- * The run's context peaks per agent type, from Claude Code or Antigravity 2.0 transcripts:
- * - Claude Code: `<claudeDir>/projects/<project>/<session>/subagents/agent-*.jsonl`, each with
- *   `agent-*.meta.json` naming the agent type (`unknown` without one); context = `input_tokens +
- *   cache_creation_input_tokens + cache_read_input_tokens`.
- * - Antigravity 2.0: `<appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`,
- *   reading `PLANNER_RESPONSE` entries under `byAgent.orchestrator`; context = `input_tokens +
- *   cache_read_tokens`.
+ * The run's context peaks per agent type, from the chats `shared/chats.ts` reads:
+ * - Claude Code: each subagent chat of a linked chat, under its agent type (`unknown` without
+ *   one); context = input + cache-write + cache-read tokens.
+ * - Antigravity 2.0: each linked conversation's model calls under `byAgent.orchestrator`;
+ *   context = input + cache-read tokens.
  * Each model call goes by its own timestamp in [startMs, endMs], across the chat running the
  * close and each chat whose fingerprint `chats` holds (the run's `session` rows). Undefined when
  * no chat is known, no transcript is found or no model call fell in the run. Never throws: a
- * folder or transcript that cannot be read counts as absent.
+ * folder or transcript that cannot be read counts as absent, and `log` reports a listing or
+ * reading error.
  *
- * The other hosts bkit renders for record nothing here:
- * - Cursor keeps no token counts in its local chats (the harvest reads them and finds none).
- * - Codex (`~/.codex/sessions/.../rollout-*.jsonl`, `token_count` events) and opencode
- *   (`~/.local/share/opencode/opencode.db`) keep token counts, but nothing in this repo
- *   confirms an environment variable naming the running session, so a close cannot tell its
- *   own run's transcripts from another chat's.
+ * The block covers Claude Code and Antigravity only, because those are the hosts whose chats
+ * it reads for context peaks.
+ *
+ * A host other than the closing chat's is opened only when `hosts` (the hosts the run's `session`
+ * rows name, `runHosts`) names it, or when `hosts` is absent or empty; so a Claude Code-only run
+ * opens no Antigravity conversation database.
  */
-export function agentContextBlock(startMs, endMs, src, chats = []) {
+export function agentContextBlock(startMs, endMs, src, chats = [], log, hosts = []) {
     const wanted = new Set(chats);
+    const named = (host) => hosts.length === 0 || hosts.includes(host);
+    const block = (host, chatId) => hostContextBlock(host, startMs, endMs, host === "claude-code" ? src.claudeDir : src.appDataDir, chatId, wanted, log);
     if (src.sessionId !== undefined && src.sessionId !== "") {
         if (!SESSION_ID.test(src.sessionId))
             return undefined;
-        return (claudeContextBlock(startMs, endMs, src.claudeDir, src.sessionId, wanted) ??
-            (wanted.size > 0
-                ? antigravityContextBlock(startMs, endMs, src.appDataDir, null, wanted)
-                : undefined));
+        return (block("claude-code", src.sessionId) ??
+            (wanted.size > 0 && named("antigravity") ? block("antigravity", null) : undefined));
     }
     if (src.conversationId !== undefined && src.conversationId !== "") {
         if (!SESSION_ID.test(src.conversationId))
             return undefined;
-        return (antigravityContextBlock(startMs, endMs, src.appDataDir, src.conversationId, wanted) ??
-            (wanted.size > 0
-                ? claudeContextBlock(startMs, endMs, src.claudeDir, null, wanted)
-                : undefined));
+        return (block("antigravity", src.conversationId) ??
+            (wanted.size > 0 && named("claude-code") ? block("claude-code", null) : undefined));
     }
     if (wanted.size === 0)
         return undefined;
-    return (claudeContextBlock(startMs, endMs, src.claudeDir, null, wanted) ??
-        antigravityContextBlock(startMs, endMs, src.appDataDir, null, wanted));
+    return ((named("claude-code") ? block("claude-code", null) : undefined) ??
+        (named("antigravity") ? block("antigravity", null) : undefined));
+}
+/** The hosts whose chat store is read without copying a database. */
+const COPYLESS_HOSTS = ["claude-code", "codex"];
+/** Whether a model call's time falls inside the run. */
+const inRun = (r, startMs, endMs) => r.time !== null && r.time >= startMs && r.time <= endMs;
+/**
+ * The model calls of one chat inside the run. A chat whose calls carry no time at all (the host
+ * keeps none) counts every call when the span of its `time` records overlaps the run, and none
+ * when that span lies wholly before or after it; a chat with no `time` record counts every call.
+ */
+function runCalls(records, startMs, endMs) {
+    const calls = records.filter((r) => r.kind === "model-call");
+    if (calls.every((c) => c.time === null)) {
+        const times = records.flatMap((r) => (r.kind === "time" ? [r.time] : []));
+        if (times.length === 0)
+            return calls;
+        return Math.min(...times) <= endMs && Math.max(...times) >= startMs ? calls : [];
+    }
+    return calls.filter((c) => inRun(c, startMs, endMs));
+}
+/** The model and effort of most calls; a tie goes to the pair called later. */
+function mostUsed(calls) {
+    const tally = new Map();
+    calls.forEach((c, i) => {
+        const key = JSON.stringify([c.model, c.effort]);
+        const t = tally.get(key) ?? { n: 0, last: -Infinity, i };
+        t.n++;
+        t.last = Math.max(t.last, c.time ?? -Infinity);
+        t.i = i;
+        tally.set(key, t);
+    });
+    let best;
+    for (const entry of tally) {
+        const [, t] = entry;
+        if (best === undefined ||
+            t.n > best[1].n ||
+            (t.n === best[1].n && (t.last > best[1].last || (t.last === best[1].last && t.i > best[1].i))))
+            best = entry;
+    }
+    if (best === undefined)
+        return { model: null, effort: null };
+    const [model, effort] = JSON.parse(best[0]);
+    return { model, effort };
+}
+/** The agents the main chat's subagent-starting calls name, one per call made inside the run. */
+function agentCallsInRun(records, startMs, endMs) {
+    const out = [];
+    let at = null;
+    for (const r of records) {
+        if (r.kind === "time")
+            at = r.time;
+        else if (r.kind === "model-call" && r.time !== null)
+            at = r.time;
+        else if (r.kind === "tool-call" && r.agent !== null && at !== null)
+            if (at >= startMs && at <= endMs)
+                out.push(r.agent);
+    }
+    return out;
+}
+/**
+ * `e` with each agent outside `MODEL_ENTRY_AGENT` and each model or effort outside
+ * `MODEL_ENTRY_TEXT` set to null; each one dropped is logged by field, never by value.
+ */
+function plainEntry(e, log) {
+    const keep = (field, re, rule) => {
+        const v = e[field];
+        if (v === null || re.test(v))
+            return v;
+        log?.(`[bkit-telemetry] ${e.host} ${field} dropped from outcome.models: not ${rule}`);
+        return null;
+    };
+    const text = "printable text of 1-128 characters";
+    return {
+        ...e,
+        model: keep("model", MODEL_ENTRY_TEXT, text),
+        effort: keep("effort", MODEL_ENTRY_TEXT, text),
+        agent: keep("agent", MODEL_ENTRY_AGENT, "letters, digits and ._:- of 1-128 characters"),
+    };
+}
+/**
+ * The run's host, model and effort, for the main chat and each subagent prompt:
+ * - Only the hosts the run's `session` rows or the closing chat name are listed; when they name
+ *   none, only Claude Code and Codex, whose chat files are read without copying a database. No
+ *   other host's chat store is opened or copied.
+ * - The run's chats are those `listChatsSync` links to it: by the run's `session` fingerprints
+ *   or the closing chat's id (`read`), else by a start of the run's workflow for its issue, in
+ *   its repo, made inside the run (`matched`).
+ * - Each linked chat gives one `main` entry, with the model and effort of most of its model
+ *   calls inside the run, and one `subagent` entry per subagent chat with a model call inside the
+ *   run, with that chat's model, effort and agent.
+ * - A subagent call in a main chat whose subagent chat was not read gets a `configured` entry
+ *   from the agent file installed for that host (`configuredModel`); a call naming no agent
+ *   gets none. The entry names its agent only when that file was found, because the name is
+ *   whatever the model wrote into the call.
+ * - A host the run's `session` rows or the closing chat name, with no chat read, gets a `main`
+ *   entry with model and effort empty.
+ * - An agent, model or effort outside the `ModelEntry` bounds is empty and logged (`plainEntry`).
+ * Never throws: a chat that cannot be read leaves its fields empty.
+ */
+export function modelsBlock(o) {
+    const { startMs, endMs } = o;
+    const sessions = runChats(o.rows);
+    const chatId = o.chat?.id !== undefined && o.chat.platform !== "unknown"
+        ? { platform: o.chat.platform, id: o.chat.id }
+        : undefined;
+    const matchable = o.repo !== undefined && o.repo !== "" && typeof o.issue === "number";
+    const named = [
+        ...o.rows
+            .filter((r) => r.type === "session")
+            .map((r) => ({ host: str(r.platform), session: str(r.session) })),
+        ...(o.chat === undefined
+            ? []
+            : [
+                {
+                    host: o.chat.platform,
+                    session: chatId === undefined ? null : chatFingerprint(chatId.platform, chatId.id),
+                },
+            ]),
+    ];
+    const namedHosts = PLATFORMS.filter((p) => named.some((n) => n.host === p));
+    const entries = [];
+    if (sessions.length > 0 || chatId !== undefined || matchable) {
+        const run = {
+            sessions,
+            ...(chatId === undefined ? {} : { chat: chatId }),
+            ...(matchable ? { repo: o.repo, issue: o.issue, start: startMs, end: endMs } : {}),
+            ...(o.workflow === undefined ? {} : { workflow: o.workflow }),
+        };
+        // Each host is listed on its own, so one host's unreadable files leave only its entries empty.
+        // Only the hosts the run names are opened. A run naming none opens only the hosts whose chat
+        // store is read without copying a database.
+        for (const platform of namedHosts.length > 0 ? namedHosts : COPYLESS_HOSTS) {
+            try {
+                entries.push(...listChatsSync(o.home, { platforms: [platform], run }));
+            }
+            catch (err) {
+                o.log?.(`[bkit-telemetry] ${platform} chats not listed: ${err.message}`);
+            }
+        }
+    }
+    const out = [];
+    const found = new Set();
+    for (const entry of entries) {
+        const host = entry.platform;
+        const source = entry.link ?? "read";
+        found.add(chatFingerprint(host, entry.id));
+        found.add(host);
+        let chat = { main: [], subs: [] };
+        try {
+            chat = readChatSync(entry);
+        }
+        catch (err) {
+            o.log?.(`[bkit-telemetry] ${host} chat not read: ${err.message}`);
+        }
+        out.push({
+            role: "main",
+            host,
+            ...mostUsed(runCalls(chat.main, startMs, endMs)),
+            agent: null,
+            source,
+        });
+        const readAgents = new Map();
+        for (const sub of chat.subs) {
+            const calls = runCalls(sub.records, startMs, endMs);
+            if (calls.length === 0)
+                continue;
+            out.push({ role: "subagent", host, ...mostUsed(calls), agent: sub.agent, source });
+            if (sub.agent !== null)
+                readAgents.set(sub.agent, (readAgents.get(sub.agent) ?? 0) + 1);
+        }
+        for (const agent of agentCallsInRun(chat.main, startMs, endMs)) {
+            const left = readAgents.get(agent) ?? 0;
+            if (left > 0) {
+                readAgents.set(agent, left - 1);
+                continue;
+            }
+            const configured = configuredModel(o.root, host, agent);
+            const plain = MODEL_ENTRY_AGENT.test(agent);
+            if (!plain) {
+                o.log?.(`[bkit-telemetry] ${host} agent dropped from outcome.models: not letters, digits and ._:- of 1-128 characters`);
+            }
+            out.push({
+                role: "subagent",
+                host,
+                model: configured?.model ?? null,
+                effort: configured?.effort ?? null,
+                agent: configured !== null && plain ? agent : null,
+                source: "configured",
+            });
+        }
+    }
+    for (const { host, session } of named) {
+        if (host === null || host === "unknown")
+            continue;
+        const key = session ?? host;
+        if (found.has(key))
+            continue;
+        found.add(key);
+        found.add(host);
+        out.push({ role: "main", host, model: null, effort: null, agent: null, source: "read" });
+    }
+    return out.map((e) => plainEntry(e, o.log));
 }
 /**
  * After the close's CI dispatch: append the run's `outcome` row again with the

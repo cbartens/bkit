@@ -36,8 +36,8 @@ import { CommandError, DEV, EXIT, git, isSharedBranch, parseJson, repoRoot, runG
 import { anchorBkitStatus, pushBranch, readAnchor, restoreBranchRows, stampAnchor, } from "./branches.js";
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, issueParts, parseComments, sortOldestFirst, trackerState, transitionLabels, } from "./issues.js";
 import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
-import { readIssueTracker } from "./fids.js";
-import { agentContextBlock, antigravityTranscripts, buildBlock, chatFingerprint, ciList, claudeTranscripts, hostChat, planBlock, planFiles, runChats, runLines, runStatusRows, stepsBlock, timeBlock, } from "./run-facts.js";
+import { issueIdOf, readIssueTracker } from "./fids.js";
+import { agentContextBlock, buildBlock, chatFingerprint, ciList, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, timeBlock, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
 import { EXIT_LOCK_BUSY, EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, acquireWorkflowLock, owns, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
@@ -83,15 +83,15 @@ function whereInTree(cwd, o) {
 }
 const headSha = (cwd) => git(cwd, ["rev-parse", "HEAD"]) ?? "";
 /**
- * Append a `session` row naming the chat that runs this start (`hostChat`), as its
- * fingerprint, unless the current run's latest `session` row already names it. Nothing when
- * the host names no chat. The close and the harvest read the run's chats from these rows.
+ * Append a `session` row naming the host that runs this start (`hostChat`), `unknown` when
+ * none is found, and its chat as a fingerprint when the host names one, unless the current
+ * run's latest `session` row already names the same host and chat. The close and the harvest
+ * read the run's hosts and chats from these rows. `log` reports a host record the hooks' checks
+ * refuse.
  */
-export function recordChat(file, workflow, env) {
-    const chat = hostChat(env);
-    if (chat === undefined)
-        return;
-    const session = chatFingerprint(chat.platform, chat.id);
+export function recordChat(file, workflow, env, log) {
+    const chat = hostChat(env, undefined, log);
+    const session = chat.id === undefined ? undefined : chatFingerprint(chat.platform, chat.id);
     const events = readStatusEvents(file);
     const startAt = lastOfType(events, "workflow-started", workflow)?.at;
     const last = events
@@ -99,14 +99,14 @@ export function recordChat(file, workflow, env) {
         e.workflow === workflow &&
         (startAt === undefined || String(e.at) >= startAt))
         .at(-1);
-    if (last?.session === session)
+    if (last !== undefined && last.platform === chat.platform && last.session === session)
         return;
     const row = {
         type: "session",
         workflow,
         at: statusTimestamp(),
         platform: chat.platform,
-        session,
+        ...(session === undefined ? {} : { session }),
     };
     fs.appendFileSync(file, appendLine(row));
 }
@@ -1262,12 +1262,25 @@ export function closeWorkflow(cwd, o, log) {
             .map((r) => normalize(r))
             .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
     const home = os.homedir();
+    const closingChat = hostChat(process.env, undefined, log);
     const context = startKnown === undefined
         ? undefined
-        : agentContextBlock(startKnown, endMs, {
-            ...claudeTranscripts(process.env, home),
-            ...antigravityTranscripts(process.env, home),
-        }, runChats(runRowsOf));
+        : agentContextBlock(startKnown, endMs, contextSource(process.env, closingChat), runChats(runRowsOf), log, runHosts(runRowsOf));
+    const issue = issueIdOf(o.fid, "github");
+    const models = startKnown === undefined
+        ? undefined
+        : modelsBlock({
+            rows: runRowsOf,
+            startMs: startKnown,
+            endMs,
+            chat: closingChat,
+            root: where.tree,
+            home,
+            repo: resolveRepoSlug(where.root),
+            issue: issue === null ? null : Number(issue),
+            workflow,
+            log,
+        });
     const outcomeRow = {
         kind: "outcome",
         by,
@@ -1287,6 +1300,7 @@ export function closeWorkflow(cwd, o, log) {
             }
             : {}),
         ...(context === undefined ? {} : { context }),
+        ...(models === undefined ? {} : { models }),
         ...(cov ? { ship: { coverage: cov } } : {}),
     };
     const stats = path.join(where.tree, ".bkit", "stats.jsonl");
@@ -2277,7 +2291,7 @@ export const workflowsCommand = {
                     };
                     fs.appendFileSync(file, appendLine(row));
                 }
-                recordChat(file, workflow, process.env);
+                recordChat(file, workflow, process.env, ctx.log);
                 const runs = fold(readStatusEvents(file));
                 const run = runNumber(runs, workflow);
                 const current = resumed ? lastRun(runs, workflow) : undefined;

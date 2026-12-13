@@ -157,6 +157,27 @@ function runFigureSections(f: RunFigures, source: RowSource): string[] {
     );
   }
 
+  if (f.hosts.length > 0) {
+    out.push("### Hosts and models per run", "");
+    out.push(
+      "The host of each run and its main chat's model and effort. Source: `read` from the run's own chat, `matched` from a chat in the run's repo that starts the run's workflow for its issue during the run, `configured` from the installed agent file.",
+      "",
+    );
+    out.push(
+      ...table(
+        ["Workflow", "Run", "Host", "Model", "Effort", "Source"],
+        f.hosts.map((h) => [
+          h.workflow,
+          `\`${h.run.slice(0, 12)}\``,
+          h.host,
+          h.model ?? "—",
+          h.effort ?? "—",
+          h.source,
+        ]),
+      ),
+    );
+  }
+
   const { compactionRereads } = f;
   out.push("### Post-compaction rules re-reads", "");
   if (compactionRereads.rate === null) {

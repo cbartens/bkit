@@ -419,6 +419,24 @@ export function computeCompactionRereads(outcomeRows, chatRows = []) {
         rate: compactions > 0 ? rereads / compactions : null,
     };
 }
+/** One row per outcome row whose `models` holds a `main` entry, from its first one. */
+export function computeRunHosts(rows) {
+    const out = [];
+    for (const r of rows) {
+        const main = (r.models ?? []).find((m) => m.role === "main");
+        if (main === undefined)
+            continue;
+        out.push({
+            workflow: r.by?.workflow ?? "",
+            run: r.run?.parentSha ?? "",
+            host: main.host,
+            model: main.model,
+            effort: main.effort,
+            source: main.source,
+        });
+    }
+    return out;
+}
 export function computeRunFigures(outcomeRows, counterRows, complianceRows, chatRows = []) {
     return {
         outcomes: outcomeRows.length,
@@ -430,6 +448,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows, chat
         challengeGate: computeChallengeGate(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
+        hosts: computeRunHosts(outcomeRows),
     };
 }
 function runFigureLines(label, f) {

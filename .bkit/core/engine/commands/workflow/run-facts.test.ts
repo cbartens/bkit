@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type StatusEvent, appendLine, recordAction } from "../../ledgers/status";
 import { foldFrom, SCHEMA, totalsProblem, validate } from "../../ledgers/telemetry";
@@ -18,12 +19,15 @@ import {
   ciEntry,
   claudeTranscripts,
   ciList,
+  contextSource,
   hostChat,
   lineClass,
   minutesOf,
+  modelsBlock,
   planBlock,
   planFiles,
   planTasks,
+  readHostHooks,
   restateOutcome,
   runChats,
   runLines,
@@ -887,9 +891,13 @@ describe("agentContextBlock", () => {
     expect(chatFingerprint("claude-code", SID)).toBe(
       `fp:${createHash("sha256").update(`claude-code:${SID}`).digest("hex").slice(0, 12)}`,
     );
-    expect(hostChat({ CLAUDE_CODE_SESSION_ID: SID })).toEqual({ platform: "claude-code", id: SID });
-    expect(hostChat({ CLAUDE_CODE_SESSION_ID: "../x" })).toBeUndefined();
-    expect(hostChat({})).toBeUndefined();
+    const none = { ancestry: [], hooks: [] };
+    expect(hostChat({ CLAUDE_CODE_SESSION_ID: SID }, none)).toEqual({
+      platform: "claude-code",
+      id: SID,
+    });
+    expect(hostChat({ CLAUDE_CODE_SESSION_ID: "../x" }, none)).toEqual({ platform: "unknown" });
+    expect(hostChat({}, none)).toEqual({ platform: "unknown" });
   });
 
   it("runChats: the run's session fingerprints, each once, in row order", () => {
@@ -1002,23 +1010,29 @@ describe("agentContextBlock", () => {
 
   it("hostChat identifies antigravity conversation from ANTIGRAVITY_CONVERSATION_ID", () => {
     const OTHER = "0a0b0c0d-1111-2222-3333-444455556666";
-    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
+    const none = { ancestry: [], hooks: [] };
+    const inClaude = { ancestry: ["/bin/zsh", "/usr/local/bin/claude"], hooks: [] };
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: SID }, none)).toEqual({
       platform: "antigravity",
       id: SID,
-    });
-    expect(hostChat({ CLAUDE_CODE_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
-      platform: "antigravity",
-      id: SID,
-    });
-    expect(hostChat({ CLAUDE_CODE_SESSION_ID: OTHER, ANTIGRAVITY_CONVERSATION_ID: SID })).toEqual({
-      platform: "claude-code",
-      id: OTHER,
     });
     expect(
-      hostChat({ CLAUDE_CODE_SESSION_ID: "../x", ANTIGRAVITY_CONVERSATION_ID: SID }),
-    ).toBeUndefined();
-    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "../etc" })).toBeUndefined();
-    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "" })).toBeUndefined();
+      hostChat({ CLAUDE_CODE_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: SID }, none),
+    ).toEqual({ platform: "antigravity", id: SID });
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: OTHER, ANTIGRAVITY_CONVERSATION_ID: SID }, inClaude),
+    ).toEqual({ platform: "claude-code", id: OTHER });
+    // Two variables and no host program: nothing decides between them.
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: OTHER, ANTIGRAVITY_CONVERSATION_ID: SID }, none),
+    ).toEqual({ platform: "unknown" });
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: "../x", ANTIGRAVITY_CONVERSATION_ID: SID }, inClaude),
+    ).toEqual({ platform: "claude-code" });
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "../etc" }, none)).toEqual({
+      platform: "unknown",
+    });
+    expect(hostChat({ ANTIGRAVITY_CONVERSATION_ID: "" }, none)).toEqual({ platform: "unknown" });
   });
 
   const plannerTurn = (ms: number, input: number, cacheRead: number, output = 7) =>
@@ -1132,10 +1146,7 @@ describe("agentContextBlock", () => {
       agentContextBlock(
         T0,
         T0 + 60_000,
-        antigravityTranscripts(
-          { ANTIGRAVITY_CONVERSATION_ID: SID, ANTIGRAVITY_APP_DATA_DIR: dir },
-          "/home/u",
-        ),
+        antigravityTranscripts({ ANTIGRAVITY_CONVERSATION_ID: SID, ANTIGRAVITY_APP_DATA_DIR: dir }),
       ),
     ).toEqual({
       host: "antigravity",
@@ -1265,32 +1276,164 @@ describe("agentContextBlock", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("agentContextBlock returns undefined instead of throwing when an Antigravity conversation database has a steps table without step_type", () => {
+    // An older or newer Antigravity build: a `steps` table without the columns the reader selects.
+    const appDataDir = tmp();
+    const file = path.join(appDataDir, "conversations", `${SID}.db`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("create table steps(idx integer, data blob)");
+    db.prepare("insert into steps values (1, x'00')").run();
+    db.close();
+    // A throw here is the defect: the close appends `workflow-done` before it reads context.
+    expect(agentContextBlock(T0, T0 + 60_000, { conversationId: SID, appDataDir })).toBeUndefined();
+  });
+
+  it("agentContextBlock returns undefined and never throws when another Antigravity conversation database has an unexpected column or a workspace file URL with a host", () => {
+    const appDataDir = tmp();
+    /** A length-delimited protobuf field; the fixture strings stay under 128 bytes. */
+    const lenField = (field: number, body: Buffer) =>
+      Buffer.concat([Buffer.from([field * 8 + 2, body.length]), body]);
+    /** A conversation `<id>.db` whose metadata blob column is `column` and workspace (1.1) is `url`. */
+    const conversation = (id: string, column: string, url: string) => {
+      const file = path.join(appDataDir, "conversations", `${id}.db`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const db = new DatabaseSync(file);
+      db.exec(`create table steps (idx integer primary key, step_type integer, status integer, metadata blob, step_payload blob);
+        create table gen_metadata (idx integer primary key, data blob, size integer);
+        create table trajectory_metadata_blob (id text primary key, ${column} blob)`);
+      db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+        lenField(1, lenField(1, Buffer.from(url))),
+      );
+      db.close();
+    };
+    // Other chats on the machine, none of them the closing one.
+    conversation("a1a1a1a1-1111-4111-8111-111111111111", "payload", "file:///Users/me/repo");
+    conversation("b2b2b2b2-2222-4222-8222-222222222222", "data", "file://server/share/repo");
+    conversation("c3c3c3c3-3333-4333-8333-333333333333", "data", "file:///Users/me/a%2Fb");
+    // A throw here is the defect: the close appends `workflow-done` before it reads context.
+    const logged: string[] = [];
+    let block: ReturnType<typeof agentContextBlock> | "threw" = "threw";
+    expect(() => {
+      block = agentContextBlock(T0, T0 + 60_000, { conversationId: SID, appDataDir }, [], (m) =>
+        logged.push(m),
+      );
+    }).not.toThrow();
+    expect(block).toBeUndefined();
+  });
+
+  it("agentContextBlock for a Claude Code-only run opens no Antigravity conversation database", () => {
+    const appDataDir = tmp();
+    const file = path.join(appDataDir, "conversations", `${SID}.db`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("create table steps(idx integer, step_type integer, step_payload blob)");
+    db.prepare("insert into steps values (1, 101, x'00')").run();
+    db.close();
+    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    let block: ReturnType<typeof agentContextBlock>;
+    try {
+      block = agentContextBlock(
+        T0,
+        T0 + 60_000,
+        { sessionId: SID, claudeDir: claudeDir([]), appDataDir },
+        [chatFingerprint("claude-code", SID)],
+        undefined,
+        ["claude-code"],
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const copies = fs
+      .readdirSync(privateTmp)
+      .filter((name) => name.startsWith("bkit-chats-db-"))
+      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
+    expect(copies).not.toContain(`${SID}.db`);
+    expect(block).toBeUndefined();
+  });
 });
 
 describe("claudeTranscripts", () => {
-  it("reads the session id from CLAUDE_CODE_SESSION_ID and the dir from CLAUDE_CONFIG_DIR", () => {
-    expect(
-      claudeTranscripts({ CLAUDE_CODE_SESSION_ID: "abc", CLAUDE_CONFIG_DIR: "/c" }, "/home/u"),
-    ).toEqual({ sessionId: "abc", claudeDir: "/c" });
-    expect(claudeTranscripts({}, "/home/u")).toEqual({
+  it("reads the session id from CLAUDE_CODE_SESSION_ID", () => {
+    expect(claudeTranscripts({ CLAUDE_CODE_SESSION_ID: "abc" })).toEqual({ sessionId: "abc" });
+    expect(claudeTranscripts({})).toEqual({ sessionId: undefined });
+  });
+});
+
+describe("contextSource", () => {
+  const env = {
+    CLAUDE_CODE_SESSION_ID: "cl",
+    CODEX_THREAD_ID: "cx",
+    ANTIGRAVITY_CONVERSATION_ID: "ag",
+    ANTIGRAVITY_APP_DATA_DIR: "/a",
+  };
+
+  it("names the closing chat only for the host hostChat names", () => {
+    expect(contextSource(env, { platform: "claude-code", id: "cl" })).toEqual({
+      sessionId: "cl",
+      conversationId: undefined,
+      appDataDir: "/a",
+    });
+    expect(contextSource(env, { platform: "antigravity", id: "ag" })).toEqual({
       sessionId: undefined,
-      claudeDir: path.join("/home/u", ".claude"),
+      conversationId: "ag",
+      appDataDir: "/a",
+    });
+  });
+
+  it("drops a Claude Code chat id inherited by a Codex chat", () => {
+    expect(contextSource(env, { platform: "codex", id: "cx" })).toEqual({
+      sessionId: undefined,
+      conversationId: undefined,
+      appDataDir: "/a",
+    });
+    expect(contextSource({ CLAUDE_CODE_SESSION_ID: "cl" }, { platform: "unknown" })).toEqual({
+      sessionId: undefined,
+      conversationId: undefined,
     });
   });
 });
 
 describe("antigravityTranscripts", () => {
-  it("reads ANTIGRAVITY_CONVERSATION_ID and falls back to ~/.gemini/antigravity", () => {
+  it("reads ANTIGRAVITY_CONVERSATION_ID and names a folder only when ANTIGRAVITY_APP_DATA_DIR is set", () => {
     expect(
-      antigravityTranscripts(
-        { ANTIGRAVITY_CONVERSATION_ID: "abc", ANTIGRAVITY_APP_DATA_DIR: "/a" },
-        "/home/u",
-      ),
+      antigravityTranscripts({
+        ANTIGRAVITY_CONVERSATION_ID: "abc",
+        ANTIGRAVITY_APP_DATA_DIR: "/a",
+      }),
     ).toEqual({ conversationId: "abc", appDataDir: "/a" });
-    expect(antigravityTranscripts({}, "/home/u")).toEqual({
-      conversationId: undefined,
-      appDataDir: path.join("/home/u", ".gemini", "antigravity"),
-    });
+    expect(antigravityTranscripts({})).toEqual({ conversationId: undefined });
+  });
+
+  it("agentContextBlock reads an agy CLI chat when ANTIGRAVITY_APP_DATA_DIR is unset", () => {
+    const id = "c1c1c1c1-2222-3333-4444-555566667777";
+    const home = tmp();
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", "");
+    try {
+      const logs = path.join(home, ".gemini", "antigravity-cli", "brain", id);
+      fs.mkdirSync(path.join(logs, ".system_generated", "logs"), { recursive: true });
+      fs.writeFileSync(
+        path.join(logs, ".system_generated", "logs", "transcript.jsonl"),
+        `${JSON.stringify({
+          type: "PLANNER_RESPONSE",
+          created_at: new Date(T0 + 100).toISOString(),
+          input_tokens: 42,
+        })}\n`,
+      );
+      expect(
+        agentContextBlock(
+          T0,
+          T0 + 60_000,
+          antigravityTranscripts({ ANTIGRAVITY_CONVERSATION_ID: id }),
+        ),
+      ).toEqual({ host: "antigravity", byAgent: { orchestrator: { peak: 42, runs: 1 } } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -1315,7 +1458,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "  CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
         "  ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "  ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
-        "  hostChat: hostChat(process.env) ?? null,",
+        "  hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
         "};",
         'it("runs isolated from host session env vars", () => {',
         `  fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({`,
@@ -1325,7 +1468,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
         "      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null,",
         "      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
         "      ANTIGRAVITY_APP_DATA_DIR: process.env.ANTIGRAVITY_APP_DATA_DIR ?? null,",
-        "      hostChat: hostChat(process.env) ?? null,",
+        "      hostChat: hostChat(process.env, { ancestry: [], hooks: [] }),",
         "    },",
         "  }));",
         "});",
@@ -1356,7 +1499,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
       CLAUDE_CONFIG_DIR: null,
       ANTIGRAVITY_CONVERSATION_ID: null,
       ANTIGRAVITY_APP_DATA_DIR: null,
-      hostChat: null,
+      hostChat: { platform: "unknown" },
     };
     expect(JSON.parse(fs.readFileSync(observedFile, "utf-8"))).toEqual({
       moduleEnv: stripped,
@@ -1381,5 +1524,912 @@ describe("planFiles", () => {
   it("reads only the plan file, never {FID}-plan-N.md files; none without it", () => {
     expect(plans("7-x-plan.md", "7-x-plan-2.md", "7-x-plan-1.md")("7-x")).toEqual(["7-x-plan.md"]);
     expect(plans("7-x-plan-1.md", "7-y-plan.md")("7-x")).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// hostChat — which host runs this command, and its chat
+// ---------------------------------------------------------------------------
+
+/**
+ * `hostChat(env, evidence)`: `evidence.ancestry` = this process's ancestor names, nearest first
+ * (what `readAncestry` lists); `evidence.hooks` = the host records the session-start hooks wrote
+ * (what `readHostHooks` reads), each `{ host, session }`.
+ */
+describe("hostChat — host detection", () => {
+  const CL = "c1c1c1c1-1111-2222-3333-444455556666";
+  const CX = "019a0b0c-1111-7222-8333-444455556666";
+  const OC = "ses_4f3a2b1c0d9e8f7a6b5c4d3e2f";
+  const CU = "d4d4d4d4-1111-2222-3333-444455556666";
+  const AG = "a9a9a9a9-1111-2222-3333-444455556666";
+  /** Every host's chat-id variable set at once, as a nested launch can leave them. */
+  const ALL = {
+    CLAUDE_CODE_SESSION_ID: CL,
+    CODEX_THREAD_ID: CX,
+    OPENCODE_SESSION_ID: OC,
+    CURSOR_CONVERSATION_ID: CU,
+    ANTIGRAVITY_CONVERSATION_ID: AG,
+  };
+  const CLAUDE_APP = "/Applications/Claude.app/Contents/MacOS/claude";
+
+  it("a Codex run started from a Claude Code shell is codex: the nearest host process wins and the inherited CLAUDE_CODE_SESSION_ID is ignored", () => {
+    const ancestry = ["/bin/zsh", "/opt/homebrew/bin/codex", "/bin/zsh", CLAUDE_APP];
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: CL, CODEX_THREAD_ID: CX }, { ancestry, hooks: [] }),
+    ).toEqual({ platform: "codex", id: CX });
+    // Codex without its own variable: still codex, and the Claude id never becomes its chat.
+    const bare = hostChat({ CLAUDE_CODE_SESSION_ID: CL }, { ancestry, hooks: [] });
+    expect(bare).toEqual({ platform: "codex" });
+    expect(JSON.stringify(bare)).not.toContain(CL);
+  });
+
+  it("a Cursor or OpenCode run launched by bkit cursor or bkit opencode from a Claude Code shell is recorded as that host with its own chat id", () => {
+    // `bkit cursor` / `bkit opencode` run from a Claude Code shell pass its environment on.
+    const viaBkit = (host: string) => ["/bin/zsh", host, "node", "/bin/zsh", CLAUDE_APP];
+    expect(
+      hostChat(
+        { CLAUDE_CODE_SESSION_ID: CL, CURSOR_CONVERSATION_ID: CU },
+        { ancestry: viaBkit("/Applications/Cursor.app/Contents/MacOS/Cursor"), hooks: [] },
+      ),
+    ).toEqual({ platform: "cursor", id: CU });
+    expect(
+      hostChat(
+        { CLAUDE_CODE_SESSION_ID: CL, CURSOR_CONVERSATION_ID: CU },
+        { ancestry: viaBkit("/usr/local/bin/cursor-agent"), hooks: [] },
+      ),
+    ).toEqual({ platform: "cursor", id: CU });
+    expect(
+      hostChat(
+        { CLAUDE_CODE_SESSION_ID: CL, OPENCODE_SESSION_ID: OC },
+        { ancestry: viaBkit("/opt/homebrew/bin/opencode"), hooks: [] },
+      ),
+    ).toEqual({ platform: "opencode", id: OC });
+  });
+
+  it("each host's chat id comes from its own variable", () => {
+    const cases: Array<[string, { platform: string; id: string }]> = [
+      [CLAUDE_APP, { platform: "claude-code", id: CL }],
+      ["/opt/homebrew/bin/codex", { platform: "codex", id: CX }],
+      ["/opt/homebrew/bin/opencode", { platform: "opencode", id: OC }],
+      ["/Applications/Cursor.app/Contents/MacOS/Cursor", { platform: "cursor", id: CU }],
+      [
+        "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+        { platform: "antigravity", id: AG },
+      ],
+      ["/usr/local/bin/agy", { platform: "antigravity", id: AG }],
+    ];
+    for (const [program, want] of cases)
+      expect(hostChat(ALL, { ancestry: ["/bin/zsh", program], hooks: [] }), program).toEqual(want);
+    // A malformed id is no chat; the host still stands.
+    expect(
+      hostChat(
+        { ...ALL, CODEX_THREAD_ID: "../etc/passwd" },
+        { ancestry: ["/opt/homebrew/bin/codex"], hooks: [] },
+      ),
+    ).toEqual({ platform: "codex" });
+  });
+
+  it("one hook-confirmed variable decides the host, and two confirmed fall back to the parent-process walk", () => {
+    const env = { CLAUDE_CODE_SESSION_ID: CL, CODEX_THREAD_ID: CX };
+    // The walk alone would say claude-code; the Codex hook confirmed this Codex chat.
+    expect(
+      hostChat(env, {
+        ancestry: ["/bin/zsh", CLAUDE_APP],
+        hooks: [{ host: "codex", session: CX }],
+      }),
+    ).toEqual({ platform: "codex", id: CX });
+    // Both variables confirmed: the hooks cannot decide, so the nearest host process does.
+    expect(
+      hostChat(env, {
+        ancestry: ["/bin/zsh", CLAUDE_APP],
+        hooks: [
+          { host: "codex", session: CX },
+          { host: "claude-code", session: CL },
+        ],
+      }),
+    ).toEqual({ platform: "claude-code", id: CL });
+    expect(
+      hostChat(env, {
+        ancestry: ["/bin/zsh", "/opt/homebrew/bin/codex", CLAUDE_APP],
+        hooks: [
+          { host: "codex", session: CX },
+          { host: "claude-code", session: CL },
+        ],
+      }),
+    ).toEqual({ platform: "codex", id: CX });
+  });
+
+  it("a Codex run from a Claude Code shell is codex even when only the inherited Claude Code chat has a hook record", () => {
+    // The outer Claude Code chat's hook record always exists; the inner Codex wrote none.
+    expect(
+      hostChat(
+        { CLAUDE_CODE_SESSION_ID: CL, CODEX_THREAD_ID: CX },
+        {
+          ancestry: ["/bin/zsh", "/opt/homebrew/bin/codex", "/bin/zsh", CLAUDE_APP],
+          hooks: [{ host: "claude-code", session: CL }],
+        },
+      ),
+    ).toEqual({ platform: "codex", id: CX });
+  });
+
+  it("a Cursor run launched by bkit cursor from a Claude Code shell is cursor when only the Claude Code hook record exists", () => {
+    expect(
+      hostChat(
+        { CLAUDE_CODE_SESSION_ID: CL, CURSOR_CONVERSATION_ID: CU },
+        {
+          ancestry: ["/bin/zsh", "/usr/local/bin/cursor-agent", "node", "/bin/zsh", CLAUDE_APP],
+          hooks: [{ host: "claude-code", session: CL }],
+        },
+      ),
+    ).toEqual({ platform: "cursor", id: CU });
+  });
+
+  it("no hook record, no host program and no variable gives platform unknown", () => {
+    const none = hostChat({}, { ancestry: ["/bin/sh", "/bin/zsh", "/sbin/launchd"], hooks: [] });
+    expect(none).toEqual({ platform: "unknown" });
+    expect(none).not.toHaveProperty("id");
+    expect(hostChat({}, { ancestry: [], hooks: [] })).toEqual({ platform: "unknown" });
+    // A hook record with no matching variable confirms nothing.
+    expect(
+      hostChat({}, { ancestry: ["/bin/zsh"], hooks: [{ host: "codex", session: CX }] }),
+    ).toEqual({ platform: "unknown" });
+  });
+
+  it("a hook record confirms only the chat-id variable of the host and id it names", () => {
+    // The state dir the session-start hooks write: one `<session id>.json` per session.
+    const dir = tmp();
+    const record = (id: string, body: Record<string, unknown>) =>
+      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(body));
+    record(CX, { at: T0, host: "cursor" }); // names Codex's id under another host
+    record(CL, { at: T0 }); // an advisory-only file: no host
+    record(OC, { at: T0, host: "opencode" });
+    fs.writeFileSync(path.join(dir, "no-session.json"), JSON.stringify({ at: T0, host: "codex" }));
+    fs.writeFileSync(path.join(dir, `${AG}.json`), "{not json");
+
+    const hooks = readHostHooks(dir);
+    expect(hooks).toContainEqual({ host: "cursor", session: CX });
+    expect(hooks).toContainEqual({ host: "opencode", session: OC });
+    expect(hooks.some((h) => h.session === CL)).toBe(false);
+    expect(hooks.some((h) => h.session === AG)).toBe(false);
+
+    const walk = ["/bin/zsh", CLAUDE_APP];
+    // The cursor record names CX, but CX is the Codex variable's id: it confirms nothing.
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: CL, CODEX_THREAD_ID: CX }, { ancestry: walk, hooks }),
+    ).toEqual({ platform: "claude-code", id: CL });
+    // The opencode record names OPENCODE_SESSION_ID's id: it confirms that variable.
+    expect(
+      hostChat({ CLAUDE_CODE_SESSION_ID: CL, OPENCODE_SESSION_ID: OC }, { ancestry: walk, hooks }),
+    ).toEqual({ platform: "opencode", id: OC });
+    // A missing state dir reads as no records.
+    expect(readHostHooks(path.join(dir, "missing"))).toEqual([]);
+  });
+
+  it("readHostHooks reads no record from a state dir other users can write, or one reached through a symbolic link", () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, `${CX}.json`), JSON.stringify({ at: T0, host: "codex" }));
+    expect(readHostHooks(dir)).toEqual([{ host: "codex", session: CX }]);
+    const lines: string[] = [];
+    const link = path.join(tmp(), "state");
+    fs.symlinkSync(dir, link);
+    expect(readHostHooks(link, (m) => lines.push(m))).toEqual([]);
+    fs.chmodSync(dir, 0o777);
+    expect(readHostHooks(dir, (m) => lines.push(m))).toEqual([]);
+    expect(lines).toEqual([
+      "[bkit-telemetry] host records not read: the state dir is not private to this user",
+      "[bkit-telemetry] host records not read: the state dir is not private to this user",
+    ]);
+  });
+
+  it("readHostHooks skips a record file that is a symbolic link and still reads the others", () => {
+    const dir = tmp();
+    const elsewhere = path.join(tmp(), "record.json");
+    fs.writeFileSync(elsewhere, JSON.stringify({ at: T0, host: "codex" }));
+    fs.symlinkSync(elsewhere, path.join(dir, `${CX}.json`));
+    fs.writeFileSync(path.join(dir, `${OC}.json`), JSON.stringify({ at: T0, host: "opencode" }));
+    expect(readHostHooks(dir)).toEqual([{ host: "opencode", session: OC }]);
+  });
+
+  it("readHostHooks skips a record file that is a FIFO without waiting on it, and still reads the others", () => {
+    const dir = tmp();
+    expect(spawnSync("mkfifo", [path.join(dir, `${CX}.json`)]).status).toBe(0);
+    fs.writeFileSync(path.join(dir, `${OC}.json`), JSON.stringify({ at: T0, host: "opencode" }));
+    // A child process, so a read that blocks on the FIFO ends at the timeout, not the worker.
+    // The CLI entry loads first, so the engine's modules initialise in their usual order.
+    const engine = path.join(process.cwd(), ".bkit/core/engine");
+    const script = [
+      `await import(${JSON.stringify(path.join(engine, "cli.ts"))});`,
+      `const { readHostHooks } = await import(${JSON.stringify(path.join(engine, "commands/workflow/run-facts.ts"))});`,
+      "process.stdout.write(JSON.stringify(readHostHooks(process.env.BKIT_STATE_DIR)));",
+    ].join("\n");
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        cwd: process.cwd(),
+        encoding: "utf-8",
+        timeout: localLimit(5_000),
+        env: { ...process.env, BKIT_STATE_DIR: dir },
+      },
+    );
+    expect(run.error, run.stderr).toBeUndefined();
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual([{ host: "opencode", session: OC }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// modelsBlock — host, model and effort of the run's main chat and each subagent prompt
+// ---------------------------------------------------------------------------
+
+/**
+ * `modelsBlock({ rows, startMs, endMs, chat?, root, home, repo?, issue? })`: `rows` = the run's
+ * status rows (`runStatusRows`), `chat` = the closing chat (`hostChat`), `root` = the checkout
+ * whose installed agent files `configuredModel` reads, `home` = where `shared/chats.ts` lists
+ * chats, `repo` / `issue` = what a chat must name to be linked by time (`matched`).
+ */
+describe("modelsBlock", TIMEOUT, () => {
+  const MT0 = Date.parse("2026-10-24T10:00:00.000Z");
+  const mAt = (min: number) => new Date(MT0 + min * 60_000).toISOString();
+  const mMs = (min: number) => MT0 + min * 60_000;
+  const SID = "5e5e5e5e-1111-2222-3333-444455556666";
+  /** The build run's status rows as the close reads them: its start, then one session row per chat. */
+  const runRows = (...sessions: Array<[string, string]>) => {
+    const file = path.join(tmp(), "status.jsonl");
+    const written = [
+      { type: "workflow-started", workflow: "build", at: mAt(0) },
+      ...sessions.map(([platform, id], i) => ({
+        type: "session",
+        workflow: "build",
+        at: mAt(0.1 + i * 0.01),
+        platform,
+        session: chatFingerprint(platform, id),
+      })),
+    ];
+    fs.writeFileSync(file, written.map((r) => JSON.stringify(r) + "\n").join(""));
+    return runStatusRows(readStatusEvents(file), "build", mAt(0));
+  };
+  const line = (o: unknown) => JSON.stringify(o) + "\n";
+  const assistant = (
+    min: number,
+    id: string,
+    model: string,
+    effort: string | undefined,
+    content: unknown[] = [{ type: "text", text: "ok" }],
+  ) =>
+    line({
+      type: "assistant",
+      timestamp: mAt(min),
+      ...(effort === undefined ? {} : { effort }),
+      message: {
+        id,
+        model,
+        usage: { input_tokens: 1, cache_read_input_tokens: 1, output_tokens: 1 },
+        content,
+      },
+    });
+  const user = (min: number, text: string, cwd: string) =>
+    line({ type: "user", timestamp: mAt(min), cwd, message: { role: "user", content: text } });
+  const agentCall = (id: string, subagentType: string | undefined) => ({
+    type: "tool_use",
+    id,
+    name: "Agent",
+    input: {
+      description: "run a step",
+      prompt: "Follow your agent file.",
+      ...(subagentType === undefined ? {} : { subagent_type: subagentType }),
+    },
+  });
+  /** A Claude Code chat `sid` under `home`, with its subagents (name, agent type, body). */
+  function claudeChat(
+    home: string,
+    sid: string,
+    main: string,
+    subs: Array<{ name: string; type?: string; body: string }> = [],
+  ) {
+    const proj = path.join(home, ".claude", "projects", "-repo");
+    fs.mkdirSync(path.join(proj, sid, "subagents"), { recursive: true });
+    fs.writeFileSync(path.join(proj, `${sid}.jsonl`), main);
+    for (const s of subs) {
+      fs.writeFileSync(path.join(proj, sid, "subagents", `${s.name}.jsonl`), s.body);
+      if (s.type !== undefined)
+        fs.writeFileSync(
+          path.join(proj, sid, "subagents", `${s.name}.meta.json`),
+          JSON.stringify({ agentType: s.type }),
+        );
+    }
+  }
+  const entry = (
+    role: "main" | "subagent",
+    host: string,
+    model: string | null,
+    effort: string | null,
+    agent: string | null,
+    source: "read" | "matched" | "configured",
+  ) => ({ role, host, model, effort, agent, source });
+
+  it("modelsBlock gives one main entry and one entry per subagent prompt with host, model, effort, agent and source read", () => {
+    const home = tmp();
+    const root = tmp();
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "/bkit-build 12", "/repo") +
+        // Before the run: never counted.
+        assistant(-30, "m0", "claude-haiku-5-5", "low") +
+        assistant(1, "m1", "claude-opus-5-5", "high") +
+        assistant(2, "m2", "claude-sonnet-5-5", "low") +
+        assistant(3, "m3", "claude-opus-5-5", "high"),
+      [
+        {
+          name: "agent-a",
+          type: "bkit-build-plan-tests",
+          body: assistant(4, "a1", "claude-sonnet-5-5", "medium"),
+        },
+        {
+          name: "agent-b",
+          type: "bkit-build-plan-verify",
+          body: assistant(5, "b1", "claude-opus-5-5", "high"),
+        },
+        // No meta file: the host names no agent.
+        { name: "agent-c", body: assistant(6, "c1", "claude-haiku-5-5", undefined) },
+        // Ran before the run: no entry.
+        { name: "agent-d", type: "bkit-plan-tasks", body: assistant(-20, "d1", "x", "low") },
+      ],
+    );
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root,
+      home,
+    });
+    expect(models).toHaveLength(4);
+    expect(models).toEqual(
+      expect.arrayContaining([
+        entry("main", "claude-code", "claude-opus-5-5", "high", null, "read"),
+        entry(
+          "subagent",
+          "claude-code",
+          "claude-sonnet-5-5",
+          "medium",
+          "bkit-build-plan-tests",
+          "read",
+        ),
+        entry(
+          "subagent",
+          "claude-code",
+          "claude-opus-5-5",
+          "high",
+          "bkit-build-plan-verify",
+          "read",
+        ),
+        entry("subagent", "claude-code", "claude-haiku-5-5", null, null, "read"),
+      ]),
+    );
+    expect(models.filter((m) => m.role === "main")).toHaveLength(1);
+    // No raw chat id lands in the block.
+    expect(JSON.stringify(models)).not.toContain(SID);
+  });
+
+  it("a chat found only by repo, issue and time is marked matched", () => {
+    const home = tmp();
+    const repoDir = tmp();
+    git(repoDir, "init", "-q");
+    git(repoDir, "remote", "add", "origin", "git@github.com:acme/widget.git");
+    const OTHER = "6f6f6f6f-1111-2222-3333-444455556666";
+    // Named by the run's session row: read.
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "hello", repoDir) + assistant(1, "m1", "claude-opus-5-5", "high"),
+    );
+    // Named by nothing, but started /bkit-build 12 in acme/widget inside the run: matched.
+    claudeChat(
+      home,
+      OTHER,
+      user(
+        2,
+        "<command-name>/bkit-build</command-name>\n<command-args>12</command-args>",
+        repoDir,
+      ) + assistant(3, "o1", "claude-sonnet-5-5", "medium"),
+      [
+        {
+          name: "agent-a",
+          type: "bkit-build-plan-tests",
+          body: assistant(4, "oa1", "claude-sonnet-5-5", "low"),
+        },
+      ],
+    );
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+      repo: "acme/widget",
+      issue: 12,
+    });
+    expect(models).toEqual(
+      expect.arrayContaining([
+        entry("main", "claude-code", "claude-opus-5-5", "high", null, "read"),
+        entry("main", "claude-code", "claude-sonnet-5-5", "medium", null, "matched"),
+        entry(
+          "subagent",
+          "claude-code",
+          "claude-sonnet-5-5",
+          "low",
+          "bkit-build-plan-tests",
+          "matched",
+        ),
+      ]),
+    );
+    expect(models).toHaveLength(3);
+    // Without the repo and issue, the unnamed chat is not the run's.
+    const named = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+    });
+    expect(named).toEqual([entry("main", "claude-code", "claude-opus-5-5", "high", null, "read")]);
+  });
+
+  it("a chat that ran /bkit-plan for the issue before the run and was active during it is not matched to the build", () => {
+    const home = tmp();
+    const repoDir = tmp();
+    git(repoDir, "init", "-q");
+    git(repoDir, "remote", "add", "origin", "git@github.com:acme/widget.git");
+    const OTHER = "7a7a7a7a-1111-2222-3333-444455556666";
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "hello", repoDir) + assistant(1, "m1", "claude-opus-5-5", "high"),
+    );
+    // Ran /bkit-plan 12 two hours before the build, then got one more reply during it.
+    claudeChat(
+      home,
+      OTHER,
+      user(-120, "/bkit-plan 12", repoDir) + assistant(5, "o1", "claude-sonnet-5-5", "medium"),
+    );
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+      repo: "acme/widget",
+      issue: 12,
+    });
+    expect(models.filter((m) => m.source === "matched")).toEqual([]);
+    expect(models).toEqual([entry("main", "claude-code", "claude-opus-5-5", "high", null, "read")]);
+  });
+
+  it("a subagent prompt whose chat cannot be read gets a separate configured entry when its agent is known, and no entry when it is not", () => {
+    const home = tmp();
+    const root = tmp();
+    write(
+      root,
+      ".claude/agents/bkit-build-plan-tests.md",
+      "---\nname: bkit-build-plan-tests\ndescription: Writes planned tests.\neffort: medium\nmodel: claude-sonnet-5-5\n---\n\nBody.\n",
+    );
+    write(
+      root,
+      ".claude/agents/bkit-build-plan-verify.md",
+      "---\nname: bkit-build-plan-verify\ndescription: Verifies.\neffort: high\nmodel: claude-opus-5-5\n---\n\nBody.\n",
+    );
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "/bkit-build 12", "/repo") +
+        assistant(1, "m1", "claude-opus-5-5", "high", [
+          agentCall("t1", "bkit-build-plan-tests"),
+          agentCall("t2", "bkit-build-plan-verify"),
+          // No agent named: nothing can say what it ran.
+          agentCall("t3", undefined),
+        ]),
+      // Only the verify subagent's chat is on disk.
+      [
+        {
+          name: "agent-v",
+          type: "bkit-build-plan-verify",
+          body: assistant(2, "v1", "claude-opus-5-5", "xhigh"),
+        },
+      ],
+    );
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root,
+      home,
+    });
+    expect(models).toEqual(
+      expect.arrayContaining([
+        entry("main", "claude-code", "claude-opus-5-5", "high", null, "read"),
+        entry(
+          "subagent",
+          "claude-code",
+          "claude-opus-5-5",
+          "xhigh",
+          "bkit-build-plan-verify",
+          "read",
+        ),
+        entry(
+          "subagent",
+          "claude-code",
+          "claude-sonnet-5-5",
+          "medium",
+          "bkit-build-plan-tests",
+          "configured",
+        ),
+      ]),
+    );
+    expect(models).toHaveLength(3);
+    // The verify call's chat was read, so it gets no configured entry of its own.
+    expect(models.filter((m) => m.source === "configured")).toHaveLength(1);
+  });
+
+  it("modelsBlock records no agent name from a Task call that is not a plain agent identifier or names no installed agent file, and logs each one dropped without its value", () => {
+    const home = tmp();
+    const root = tmp();
+    write(
+      root,
+      ".claude/agents/bkit-build-plan-tests.md",
+      "---\nname: bkit-build-plan-tests\ndescription: Writes planned tests.\neffort: medium\nmodel: claude-sonnet-5-5\n---\n\nBody.\n",
+    );
+    // Fake token shapes, built so no scanner reads them as real ones.
+    const ghShaped = ["ghp", "Q".repeat(36)].join("_");
+    const skShaped = ["sk", "proj", "Q".repeat(40)].join("-");
+    const long = `${"x".repeat(5000)}\nline two\u001b[31m`;
+    const escape = "bkit\u001b]0;title\u0007";
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "/bkit-build 12", "/repo") +
+        assistant(1, "m1", "claude-opus-5-5\u001b[2J", "high", [
+          agentCall("t1", "bkit-build-plan-tests"),
+          agentCall("t2", long),
+          agentCall("t3", escape),
+          agentCall("t4", ghShaped),
+          agentCall("t5", skShaped),
+        ]),
+      // A subagent chat whose host file names an agent with an escape code.
+      [
+        {
+          name: "agent-e",
+          type: "named\u001b[31m",
+          body: assistant(2, "e1", "claude-haiku-5-5", "low"),
+        },
+      ],
+    );
+    const logged: string[] = [];
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root,
+      home,
+      log: (m) => logged.push(m),
+    });
+    expect(models).toEqual([
+      entry("main", "claude-code", null, "high", null, "read"),
+      entry("subagent", "claude-code", "claude-haiku-5-5", "low", null, "read"),
+      entry(
+        "subagent",
+        "claude-code",
+        "claude-sonnet-5-5",
+        "medium",
+        "bkit-build-plan-tests",
+        "configured",
+      ),
+      entry("subagent", "claude-code", null, null, null, "configured"),
+      entry("subagent", "claude-code", null, null, null, "configured"),
+      entry("subagent", "claude-code", null, null, null, "configured"),
+      entry("subagent", "claude-code", null, null, null, "configured"),
+    ]);
+    const written = JSON.stringify(models);
+    for (const value of [ghShaped, skShaped, "xxxxxxxxxx", "\u001b"]) {
+      expect(written).not.toContain(JSON.stringify(value).slice(1, -1));
+    }
+    // The two token shapes fit the name pattern and name no installed agent file: dropped silently.
+    expect(logged.filter((m) => m.includes("agent dropped from outcome.models"))).toHaveLength(3);
+    expect(logged.filter((m) => m.includes("model dropped from outcome.models"))).toHaveLength(1);
+    for (const m of logged) {
+      expect(m.startsWith("[bkit-telemetry] claude-code ")).toBe(true);
+      for (const value of [ghShaped, skShaped, "xxxxxxxxxx", "\u001b"]) {
+        expect(m).not.toContain(value);
+      }
+    }
+  });
+
+  // Antigravity conversations: SQLite databases holding protobuf, as `shared/chats.ts` reads them.
+  const varint = (n: number) => {
+    const out: number[] = [];
+    do {
+      let b = n % 128;
+      n = Math.floor(n / 128);
+      if (n) b |= 128;
+      out.push(b);
+    } while (n);
+    return Buffer.from(out);
+  };
+  type Field = [number, number | string | Buffer];
+  const pb = (...fields: Field[]): Buffer =>
+    Buffer.concat(
+      fields.map(([f, v]) => {
+        if (typeof v === "number") return Buffer.concat([varint(f * 8), varint(v)]);
+        const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v));
+        return Buffer.concat([varint(f * 8 + 2), varint(b.length), b]);
+      }),
+    );
+  const pbTime = (t: number): Buffer => pb([1, Math.floor(t / 1000)], [2, (t % 1000) * 1e6]);
+  /** One conversation `<home>/.gemini/antigravity/conversations/<id>.db`, one model call at minute 2. */
+  function agyConversation(
+    home: string,
+    id: string,
+    o: { model: string; label?: string; spawner?: string; brief?: string },
+  ) {
+    const file = path.join(home, ".gemini", "antigravity", "conversations", `${id}.db`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec(`create table steps (idx integer primary key, step_type integer, status integer, has_subtrajectory numeric, metadata blob,
+        error_details blob, permissions blob, task_details blob, render_info blob, step_payload blob, step_format integer);
+      create table gen_metadata (idx integer primary key, data blob, size integer);
+      create table trajectory_metadata_blob (id text primary key, data blob)`);
+    db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+      pb([2, pbTime(mMs(0.5))], [6, id]),
+    );
+    const step = db.prepare(
+      "insert into steps (idx, step_type, status, metadata, step_payload) values (?, ?, 3, ?, ?)",
+    );
+    step.run(0, 14, pb([1, pbTime(mMs(1))]), pb([19, pb([2, "go"])]));
+    const briefPay =
+      o.spawner === undefined
+        ? pb([19, pb([2, "hi"])])
+        : pb([114, pb([4, pb([3, o.spawner], [4, o.brief ?? ""])])]);
+    step.run(1, o.spawner === undefined ? 14 : 101, pb([1, pbTime(mMs(1.5))]), briefPay);
+    step.run(2, 15, pb([1, pbTime(mMs(2))]), pb([20, pb([3, "done"])]));
+    const inner: Field[] = [
+      [19, o.model],
+      ...(o.label === undefined ? [] : ([[21, o.label]] as Field[])),
+      [4, pb([2, 100], [3, 10], [5, 50])],
+      [2, 2],
+    ];
+    db.prepare("insert into gen_metadata values (0, ?, 0)").run(pb([1, pb(...inner)], [2, 2]));
+    db.close();
+  }
+  const agentPath = (name: string) => `.agents/plugins/bkit/agents/${name}.md`;
+
+  it("Antigravity entries carry the effort and agent read, a brief naming no or several bkit agents gives a read entry with the agent empty, and an unreadable main chat leaves model and effort empty", () => {
+    const home = tmp();
+    const MAIN = "a0a0a0a0-1111-2222-3333-444455556666";
+    agyConversation(home, MAIN, { model: "gemini-3.5-pro", label: "Gemini 3.5 Pro (High)" });
+    agyConversation(home, "a1a1a1a1-1111-2222-3333-444455556666", {
+      model: "gemini-3.5-flash-medium",
+      spawner: MAIN,
+      brief: `Read and follow ${agentPath("bkit-build-plan-tests")}.`,
+    });
+    agyConversation(home, "a2a2a2a2-1111-2222-3333-444455556666", {
+      model: "gemini-3.5-flash-low",
+      spawner: MAIN,
+      brief: "Summarise the diff.",
+    });
+    agyConversation(home, "a3a3a3a3-1111-2222-3333-444455556666", {
+      model: "gemini-3.5-pro",
+      label: "Gemini 3.5 Pro (Medium)",
+      spawner: MAIN,
+      brief: `Read ${agentPath("bkit-build-plan-tests")} and ${agentPath("bkit-build-plan-verify")}.`,
+    });
+    const models = modelsBlock({
+      rows: runRows(["antigravity", MAIN]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+    });
+    expect(models).toEqual(
+      expect.arrayContaining([
+        entry("main", "antigravity", "gemini-3.5-pro", "high", null, "read"),
+        entry(
+          "subagent",
+          "antigravity",
+          "gemini-3.5-flash",
+          "medium",
+          "bkit-build-plan-tests",
+          "read",
+        ),
+        entry("subagent", "antigravity", "gemini-3.5-flash", "low", null, "read"),
+        entry("subagent", "antigravity", "gemini-3.5-pro", "medium", null, "read"),
+      ]),
+    );
+    expect(models).toHaveLength(4);
+
+    // A main conversation whose database and transcript cannot be read: the host is still
+    // known from the run's session row; model and effort stay empty.
+    const badHome = tmp();
+    const BAD = "b0b0b0b0-1111-2222-3333-444455556666";
+    write(badHome, `.gemini/antigravity/conversations/${BAD}.db`, "this is not a database");
+    const unread = modelsBlock({
+      rows: runRows(["antigravity", BAD]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home: badHome,
+    });
+    expect(unread).toEqual([entry("main", "antigravity", null, null, null, "read")]);
+  });
+
+  it("an empty Cursor CLI store.db does not blank the Claude Code chat's model and effort", () => {
+    const home = tmp();
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "/bkit-build 12", "/repo") + assistant(1, "m1", "claude-opus-5-5", "high"),
+    );
+    // The Cursor CLI creates the file before its tables: zero bytes, no `meta`, no `blobs`.
+    write(home, ".cursor/chats/h1/c1/store.db", "");
+    const models = modelsBlock({
+      rows: runRows(["claude-code", SID]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+    });
+    expect(models).toEqual([entry("main", "claude-code", "claude-opus-5-5", "high", null, "read")]);
+  });
+
+  it("a Cursor subagent transcript last written before the run gets no subagent entry", () => {
+    const home = tmp();
+    const P = "c0c0c0c0-1111-2222-3333-444455556666";
+    const STALE = "c1c1c1c1-1111-2222-3333-444455556666";
+    const LIVE = "c2c2c2c2-1111-2222-3333-444455556666";
+    const dir = path.join(home, ".cursor", "projects", "Users-me-repo", "agent-transcripts", P);
+    const transcript = (rel: string, ms: number) => {
+      const file = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        line({ role: "user", message: { content: [{ type: "text", text: "go" }] } }) +
+          line({ role: "assistant", message: { content: [{ type: "text", text: "ok" }] } }),
+      );
+      // A Cursor transcript holds no times: its mtime is its chat's only time.
+      fs.utimesSync(file, ms / 1000, ms / 1000);
+    };
+    transcript(`${P}.jsonl`, mMs(10));
+    // A subagent from an earlier run in the same composer: 30 minutes before this run.
+    transcript(`subagents/${STALE}.jsonl`, mMs(-30));
+    // A subagent this run spawned.
+    transcript(`subagents/${LIVE}.jsonl`, mMs(5));
+    const models = modelsBlock({
+      rows: runRows(["cursor", P]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+    });
+    expect(models).toEqual(
+      expect.arrayContaining([
+        entry("main", "cursor", null, null, null, "read"),
+        entry("subagent", "cursor", null, null, null, "read"),
+      ]),
+    );
+    expect(models.filter((m) => m.role === "subagent")).toHaveLength(1);
+    expect(models).toHaveLength(2);
+  });
+
+  it("a Claude Code run's models block copies no other host's chat database", () => {
+    const home = tmp();
+    const root = tmp();
+    claudeChat(
+      home,
+      SID,
+      user(0.5, "/bkit-build 12", "/repo") + assistant(1, "m1", "claude-opus-5-5", "high"),
+    );
+    // Another host's database on the same machine: the close must not open or copy it.
+    const opencode = path.join(home, ".local", "share", "opencode", "opencode.db");
+    fs.mkdirSync(path.dirname(opencode), { recursive: true });
+    const db = new DatabaseSync(opencode);
+    db.exec("create table session_v2 (id text primary key)");
+    db.close();
+    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    let models: ReturnType<typeof modelsBlock>;
+    try {
+      models = modelsBlock({
+        rows: runRows(["claude-code", SID]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root,
+        home,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const copies = fs
+      .readdirSync(privateTmp)
+      .filter((name) => name.startsWith("bkit-chats-db-"))
+      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
+    expect(copies).not.toContain("opencode.db");
+    expect(models).toEqual([entry("main", "claude-code", "claude-opus-5-5", "high", null, "read")]);
+  });
+
+  it("a run naming no host copies no host's chat database at close", () => {
+    const home = tmp();
+    // An OpenCode database on the same machine: a run that names no host must not open or copy it.
+    const opencode = path.join(home, ".local", "share", "opencode", "opencode.db");
+    fs.mkdirSync(path.dirname(opencode), { recursive: true });
+    const db = new DatabaseSync(opencode);
+    db.exec("create table session_v2 (id text primary key)");
+    db.close();
+    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    const privateTmp = tmp();
+    vi.stubEnv("TMPDIR", privateTmp);
+    try {
+      modelsBlock({
+        rows: runRows(["unknown", "d0d0d0d0-1111-2222-3333-444455556666"]),
+        startMs: mMs(0),
+        endMs: mMs(60),
+        root: tmp(),
+        home,
+        repo: "acme/widget",
+        issue: 12,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const copies = fs
+      .readdirSync(privateTmp)
+      .filter((name) => name.startsWith("bkit-chats-db-"))
+      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
+    expect(copies).not.toContain("opencode.db");
+  });
+
+  it("a run naming no host still reports its Codex chat as matched at close", () => {
+    const home = tmp();
+    const repoDir = tmp();
+    git(repoDir, "init", "-q");
+    git(repoDir, "remote", "add", "origin", "git@github.com:acme/widget.git");
+    const CODEX = "0199a1b2-0000-7000-8000-0000000000aa";
+    const ev = (min: number, type: string, payload: unknown) =>
+      line({ timestamp: mAt(min), type, payload });
+    // Named by nothing, but started $bkit-build 12 in acme/widget inside the run: matched.
+    write(
+      home,
+      ".codex/sessions/2026/10/24/rollout-2026-10-24T10-00-00-codex.jsonl",
+      ev(0.5, "session_meta", { id: CODEX, cwd: repoDir, cli_version: "0.146.0", source: "cli" }) +
+        ev(0.5, "turn_context", {
+          turn_id: "t1",
+          cwd: repoDir,
+          model: "gpt-5.5-codex",
+          effort: "high",
+        }) +
+        ev(1, "event_msg", { type: "user_message", message: "$bkit-build 12" }) +
+        ev(2, "event_msg", {
+          type: "token_count",
+          info: {
+            total_token_usage: { total_tokens: 1100 },
+            last_token_usage: {
+              input_tokens: 1000,
+              cached_input_tokens: 500,
+              output_tokens: 100,
+              total_tokens: 1100,
+            },
+          },
+        }),
+    );
+    const models = modelsBlock({
+      rows: runRows(["unknown", "d1d1d1d1-1111-2222-3333-444455556666"]),
+      startMs: mMs(0),
+      endMs: mMs(60),
+      root: tmp(),
+      home,
+      repo: "acme/widget",
+      issue: 12,
+      workflow: "build",
+    });
+    expect(models).toEqual([entry("main", "codex", "gpt-5.5-codex", "high", null, "matched")]);
   });
 });

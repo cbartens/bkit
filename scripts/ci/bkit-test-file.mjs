@@ -56,6 +56,7 @@ export function runnerCommand(kind, files, { report = "", passWithNoTests = fals
       cmd: process.execPath,
       args: [
         "--test",
+        "--import=tsx",
         ...nodeTestLimitArgs(),
         ...(report
           ? [

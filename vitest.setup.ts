@@ -66,12 +66,16 @@ afterAll(() => {
 // Tests of that lookup clear it with `vi.stubEnv("BKIT_NO_UPDATE_CHECK", "")`.
 process.env.BKIT_NO_UPDATE_CHECK = "1";
 
-// No test reads the developer's real Claude Code or Antigravity 2.0 transcripts: `workflows close`
-// finds the running session's transcripts from `CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`
-// or `ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`).
+// No test reads the developer's real chats: `workflows start` and `close` name the running chat
+// from each host's chat-id variable (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+// `OPENCODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`) and read it under
+// `CLAUDE_CONFIG_DIR` or `ANTIGRAVITY_APP_DATA_DIR` (`commands/workflow/run-facts.ts`).
 // A test of that read sets its own variables.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.CODEX_THREAD_ID;
+delete process.env.OPENCODE_SESSION_ID;
+delete process.env.CURSOR_CONVERSATION_ID;
 delete process.env.ANTIGRAVITY_CONVERSATION_ID;
 delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 

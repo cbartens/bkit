@@ -102,6 +102,18 @@ function runFigureSections(f, source) {
         out.push(`Cap: ${context.cap} tokens per agent. ${context.recorded} of ${context.outcomes} runs recorded context.`, "");
         out.push(...table(["Agent type", "Subagents", "Runs", "Peak (tokens)", "Runs over cap"], context.byAgent.map((a) => [a.agent, a.subagents, a.runs, a.peak, a.overCap])));
     }
+    if (f.hosts.length > 0) {
+        out.push("### Hosts and models per run", "");
+        out.push("The host of each run and its main chat's model and effort. Source: `read` from the run's own chat, `matched` from a chat in the run's repo that starts the run's workflow for its issue during the run, `configured` from the installed agent file.", "");
+        out.push(...table(["Workflow", "Run", "Host", "Model", "Effort", "Source"], f.hosts.map((h) => [
+            h.workflow,
+            `\`${h.run.slice(0, 12)}\``,
+            h.host,
+            h.model ?? "—",
+            h.effort ?? "—",
+            h.source,
+        ])));
+    }
     const { compactionRereads } = f;
     out.push("### Post-compaction rules re-reads", "");
     if (compactionRereads.rate === null) {

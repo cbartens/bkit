@@ -150,9 +150,23 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import readline from "node:readline";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createZstdDecompress } from "node:zlib";
+import { fileURLToPath } from "node:url";
+
+// The engine's TypeScript: `pnpm harvest` and `pnpm test:harvest` run this file under tsx.
+import {
+  chatRuns,
+  CMD_BLOCK,
+  expandedCommand,
+  issueRef,
+  listChatsSync,
+  PLATFORMS,
+  readChatSync,
+  SKILL_LINK,
+  SKILL_NAME,
+  TYPED_CMD,
+} from "../../.bkit/core/engine/shared/chats.ts";
+
+export { chatRuns, expandedCommand, issueRef };
 
 export const DEFAULT_SETTLE_HOURS = 24;
 /** Platform of rows written before rows carried one. */
@@ -166,47 +180,6 @@ const TIME_LINK_GRACE_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** A workflow's name after `bkit-`; `bkit-build-plan-tasks` (an agent) is not one. */
-const WF_NAME = String.raw`(design|plan|build|debug|ship|auto)(?![\w-])`;
-/** The rest of the line, up to the next workflow start on it. */
-const UNTIL_NEXT = String.raw`((?:(?!\[?[/$]bkit-)[^\n])*)`;
-/** Claude Code's slash command, anywhere in the message; `<command-args>` is optional. */
-const CMD_BLOCK = new RegExp(
-  String.raw`<command-name>/bkit-${WF_NAME}</command-name>(?:\s*<command-args>([\s\S]*?)</command-args>)?`,
-  "g",
-);
-/** Codex's skill link, anywhere in the prompt: `[$bkit-build](…/SKILL.md) #1301`. */
-const SKILL_LINK = new RegExp(String.raw`\[\$bkit-${WF_NAME}\]\([^)]*\)${UNTIL_NEXT}`, "g");
-/**
- * A typed `/bkit-debug #826` or `$bkit-plan 650`, anywhere in the prompt: after whitespace or `(`
- * (not inside backticks or a path), followed by a reference or ending its line. Prose such as
- * "the /bkit-ship workflow" is neither.
- */
-const TYPED_CMD = new RegExp(
-  String.raw`(?<![^\s(])[/$]bkit-${WF_NAME}(?:[ \t]+((?:#?\d|https?://|[\w.-]+/[\w.-])${UNTIL_NEXT.slice(1, -1)})|[ \t]*(?=\n|$))`,
-  "g",
-);
-const ISSUE_REFS = [
-  /^[\s`]*#?(\d+)\b/,
-  /(?:^|[\s(`])#(\d+)\b/,
-  /\/issues\/(\d+)\b/,
-  /(?:^|\s)[\w.-]+\/(\d+)-[\w.-]/,
-];
-
-/**
- * The issue a workflow start's arguments name: a leading `#N` or `N`, a later `#N`, an issue URL,
- * or a `type/N-slug` branch. A PR or CI run link names none: null.
- */
-export function issueRef(args) {
-  for (const re of ISSUE_REFS) {
-    const m = (args ?? "").match(re);
-    if (m) return Number(m[1]);
-  }
-  return null;
-}
-
-/** `bkit-build` or `<plugin>:bkit-build`, as a Skill tool call names it. */
-const SKILL_NAME = new RegExp(String.raw`^(?:[\w-]+:)?bkit-${WF_NAME}$`);
 const SUMMARY_CMD = /\/bkit-([a-z-]+)\s+#?(\d+)\b/g;
 const MENTION = /(?:#|issues\/)(\d{2,6})\b/g;
 const BKIT_CLI = /(?:^|[\s;&|(])(?:[\w./-]*\/)?bkit\s+([a-z][a-z-]*)(?:\s+([a-z][a-z-]*))?/g;
@@ -267,12 +240,6 @@ const BKIT_VAR = /\b([A-Za-z_]\w*)=["']?[^\s;"']*\/bkit["']?(?=[\s;]|$)/g;
 const CLOSE_CMD = /\bworkflows\s+(?:close|promote)\b/;
 /** `parentSha: <sha>` in text output, `"parentSha":"<sha>"` under `--json` (escaped inside a JSON string). */
 const PARENT_SHA = /\bparentSha(?:\\?")?\s*:\s*(?:\\?")?([0-9a-f]{40})\b/g;
-/** A workflow command a host pasted in expanded: bkit's opencode anchor + workflow heading, or Cursor's command block. */
-const SESSION_PROMPT = /\*\*Session prompt:\*\*\s*([^\n]*)/;
-const WORKFLOW_HEADING =
-  /^# (?:(Design|Plan|Build|Debug|Ship) Feature \(Workflow \d\/\d\)|(Auto))\s*$/m;
-const CURSOR_CMD = /--- Cursor Command: bkit-([a-z-]+) ---/;
-const MANAGED_MARKER = /<!-- bkit:managed v(\d+\.\d+\.\d+[\w.-]*)/;
 const WORKFLOWS = new Set(["design", "plan", "build", "debug", "ship", "auto"]);
 
 const BASH_CLASSES = [
@@ -488,14 +455,6 @@ export function shellPlanReads(cmd) {
 const toolKey = (name) =>
   name.startsWith("mcp__") ? name.split("__").slice(0, 2).join("__") : name;
 
-function textOf(content) {
-  if (typeof content === "string") return content;
-  return (content ?? [])
-    .filter((b) => b && typeof b === "object" && b.type === "text")
-    .map((b) => b.text ?? "")
-    .join(" ");
-}
-
 /** Add one model's counts into `{model: {turns, read, input, cacheWrite, cacheRead, output, outputEst}}`. */
 export function addModel(models, model, c) {
   const m = (models[model] ??= {
@@ -512,27 +471,6 @@ export function addModel(models, model, c) {
 
 const resultText = (c) => (typeof c === "string" ? c : JSON.stringify(c ?? ""));
 const bump = (obj, k, n = 1) => (obj[k] = (obj[k] ?? 0) + n);
-
-/**
- * `{text: "/bkit-<workflow> <n>", version}` for a prompt that is an expanded workflow command,
- * else null. `version` is the bkit version stamped in the command's managed marker.
- */
-export function expandedCommand(s) {
-  let wf = s.match(CURSOR_CMD)?.[1] ?? null;
-  let args = s.match(/<user_query>\s*([\s\S]*?)<\/user_query>/)?.[1] ?? "";
-  if (!wf) {
-    const h = s.match(WORKFLOW_HEADING);
-    const sp = s.match(SESSION_PROMPT);
-    if (!h || !sp) return null;
-    wf = (h[1] ?? h[2]).toLowerCase();
-    args = sp[1];
-  }
-  const n = args.match(/#?(\d+)/)?.[1];
-  return {
-    text: n ? `/bkit-${wf} ${n}` : `/bkit-${wf}`,
-    version: s.match(MANAGED_MARKER)?.[1] ?? null,
-  };
-}
 
 /**
  * Counts for one transcript, fed event by event by a host reader. Every host's reader turns its
@@ -776,88 +714,6 @@ export class Tally {
   }
 }
 
-/** Every line of a JSONL file, plain or zstd-compressed (`.zst`), that parses to an object. */
-async function* jsonLines(file) {
-  const raw = fs.createReadStream(file);
-  const input = file.endsWith(".zst") ? raw.pipe(createZstdDecompress()) : raw;
-  const rl = readline.createInterface({ input, crlfDelay: Infinity });
-  for await (const line of rl) {
-    try {
-      const d = JSON.parse(line);
-      if (d && typeof d === "object") yield d;
-    } catch {
-      // skip a malformed or half-written line
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Claude Code: ~/.claude/projects/<project>/<session>.jsonl + <session>/subagents/*.jsonl
-// ---------------------------------------------------------------------------
-
-/** One Claude Code transcript → counts, or null when it has no assistant message. */
-export async function scanTranscript(file) {
-  const t = new Tally();
-  for await (const d of jsonLines(file)) {
-    const ts = d.timestamp ? Date.parse(d.timestamp) : NaN;
-    t.at(ts);
-    t.meta({ cwd: d.cwd, hostVersion: d.version, entrypoint: d.entrypoint });
-    if (d.type === "system" && d.subtype === "compact_boundary") {
-      t.compaction();
-      continue;
-    }
-    const m = d.message;
-    if (!m || typeof m !== "object") continue;
-    const content = Array.isArray(m.content) ? m.content : [];
-
-    if (d.type === "assistant") {
-      const id = m.id;
-      // `<synthetic>`: a message Claude Code wrote itself (an API error notice), not a model call.
-      if (!id || m.model === "<synthetic>") continue;
-      const u = m.usage;
-      t.turn(id, {
-        model: m.model ?? d.requestedModel,
-        effort: d.effort,
-        at: ts,
-        usage: u && {
-          input: u.input_tokens ?? 0,
-          cacheWrite: u.cache_creation_input_tokens ?? 0,
-          cacheRead: u.cache_read_input_tokens ?? 0,
-          output: u.output_tokens ?? 0,
-        },
-      });
-      for (const b of content) {
-        if (!b || typeof b !== "object") continue;
-        if (b.type === "text") t.text(id, (b.text ?? "").length);
-        else if (b.type === "thinking") t.text(id, (b.thinking ?? "").length);
-        else if (b.type === "tool_use") {
-          const input = b.input ?? {};
-          t.text(id, JSON.stringify(input).length);
-          t.toolUse(b.id, b.name ?? "?", {
-            shell: b.name === "Bash" ? (input.command ?? "") : undefined,
-            readPath: b.name === "Read" ? (input.file_path ?? "") : undefined,
-            partial: input.offset !== undefined || input.limit !== undefined,
-          });
-          if (b.name === "Skill") t.skillCall(input.skill, input.args, ts);
-        }
-      }
-    } else if (d.type === "user") {
-      if (d.isCompactSummary) {
-        t.summaryText(textOf(m.content));
-        continue;
-      }
-      let hadResult = false;
-      for (const b of content) {
-        if (!b || typeof b !== "object" || b.type !== "tool_result") continue;
-        hadResult = true;
-        t.toolResult(b.tool_use_id, { isError: Boolean(b.is_error), output: b.content });
-      }
-      if (hadResult || d.isMeta) continue;
-      t.userText(textOf(m.content), ts);
-    }
-  }
-  return t.done();
-}
 
 // ---------------------------------------------------------------------------
 // One chat (session + subagents) → one `chat` row
@@ -905,25 +761,6 @@ export function toolMix(c) {
   out.shellList += c.bash["find / ls"] ?? 0;
   out.tests += c.bash["test runner"] ?? 0;
   return out;
-}
-
-/**
- * The runs a chat worked on: one whose `session` rows name the chat, or one of the chat's repo
- * whose issue the chat ran (`issue.all`) and whose window overlaps the chat.
- * @param {{key: string, repo: string, issues: string[], start: number, end: number}} chat
- * @param {object[]} runs  runWindows()
- */
-export function chatRuns(chat, runs) {
-  const fp = fingerprint(chat.key);
-  return runs.filter(
-    (r) =>
-      r.sessions.includes(fp) ||
-      (r.issue !== null &&
-        r.repo === chat.repo &&
-        chat.issues.includes(r.issue) &&
-        chat.start <= r.end &&
-        chat.end >= r.start),
-  );
 }
 
 /**
@@ -2611,864 +2448,93 @@ function appendRows(file, rows) {
 }
 
 // ---------------------------------------------------------------------------
-// Hosts. Each lists its chats as
+// Hosts. shared/chats.ts lists and reads every host's chats; each chat the scan sees is
 //   {sessionId, files, bytes, mtime, cwd(), load()}
 // `bytes` changes whenever the chat does; `mtime` is its newest write (Infinity while the host
 // is still writing it); `load()` → {main, subs: [{agentType, counts}]}, counts from a Tally.
 // ---------------------------------------------------------------------------
 
-/** Every file under `dir` whose name passes `test`. */
-function walkFiles(dir, test, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) walkFiles(p, test, out);
-    else if (test(e.name)) out.push(p);
-  }
-  return out;
-}
-
-/** Chats from host entries `{id, parent, agentType, size, mtime, …}`: subagents fold into their root. */
-function groupByRoot(entries, toChat) {
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const rootOf = (e) => {
-    const seen = new Set();
-    while (e.parent && byId.has(e.parent) && !seen.has(e.id)) {
-      seen.add(e.id);
-      e = byId.get(e.parent);
-    }
-    return e;
-  };
-  const groups = new Map();
-  for (const e of entries) {
-    const root = rootOf(e);
-    const g = groups.get(root.id) ?? groups.set(root.id, { root, kids: [] }).get(root.id);
-    if (e !== root) g.kids.push(e);
-  }
-  return [...groups.values()].map(({ root, kids }) => {
-    const all = [root, ...kids];
-    return {
-      sessionId: root.id,
-      files: all.length,
-      bytes: all.reduce((a, e) => a + e.size, 0),
-      mtime: Math.max(...all.map((e) => e.mtime)),
-      ...toChat(root, kids),
-    };
-  });
-}
-
-let sqliteModule;
-const walSize = (file) => (fs.existsSync(`${file}-wal`) ? fs.statSync(`${file}-wal`).size : 0);
-
-/**
- * Opens a host's SQLite file read-only and leaves the host's folder exactly as it was; null when
- * it cannot be opened or Node is older than 22.5. A plain read-only open of a WAL-mode database
- * creates `-wal` and `-shm` files beside it, so:
- *   no WAL pages        → `immutable=1`, which reads the file alone and creates nothing;
- *   WAL pages + `-shm`  → read-only through the files the host already has open;
- *   WAL pages, no `-shm` → a copy of the database and its WAL in a temp folder.
- */
-async function openDb(file) {
-  if (sqliteModule === undefined) {
-    try {
-      sqliteModule = await import("node:sqlite");
-    } catch {
-      sqliteModule = null;
-    }
-  }
-  if (!sqliteModule || !fs.existsSync(file)) return null;
-  const open = (f, q) => {
-    try {
-      const u = pathToFileURL(f);
-      u.search = q;
-      const db = new sqliteModule.DatabaseSync(u, { readOnly: true });
-      db.prepare("select 1 from sqlite_master limit 1").all();
-      return db;
-    } catch {
-      return null;
-    }
-  };
-  if (walSize(file) === 0) return open(file, "mode=ro&immutable=1");
-  if (fs.existsSync(`${file}-shm`)) return open(file, "mode=ro");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-chat-stats-db-"));
-  const copy = path.join(dir, path.basename(file));
-  fs.copyFileSync(file, copy);
-  fs.copyFileSync(`${file}-wal`, `${copy}-wal`);
-  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
-  return open(copy, "mode=ro");
-}
-
-/** Wire fields of one protobuf message as [field, value] (Buffer or number); null if `buf` is not one. */
-export function pbFields(buf) {
-  const out = [];
-  let i = 0;
-  const varint = () => {
-    let r = 0;
-    let s = 1;
-    let x;
-    do {
-      if (i >= buf.length) throw new Error("eof");
-      x = buf[i++];
-      r += (x & 0x7f) * s;
-      s *= 128;
-    } while (x & 0x80);
-    return r;
-  };
-  try {
-    while (i < buf.length) {
-      const k = varint();
-      const f = Math.floor(k / 8);
-      const w = k % 8;
-      if (f === 0) return null;
-      if (w === 0) out.push([f, varint()]);
-      else if (w === 2) {
-        const l = varint();
-        if (i + l > buf.length) return null;
-        out.push([f, buf.subarray(i, i + l)]);
-        i += l;
-      } else if (w === 1) i += 8;
-      else if (w === 5) i += 4;
-      else return null;
-      if (i > buf.length) return null;
-    }
-  } catch {
-    return null;
-  }
-  return out;
-}
-
-/** Every value at a dotted field path (`"28.21.1"`), descending into nested messages. */
-export function pbAll(buf, p) {
-  let cur = [Buffer.from(buf)];
-  for (const f of String(p).split(".").map(Number)) {
-    cur = cur.flatMap((b) =>
-      Buffer.isBuffer(b) ? (pbFields(b) ?? []).filter(([g]) => g === f).map(([, v]) => v) : [],
-    );
-  }
-  return cur;
-}
-const pbStr = (buf, p) => {
-  const v = buf && pbAll(buf, p)[0];
-  return Buffer.isBuffer(v) ? v.toString("utf8") : null;
-};
-const pbNum = (buf, p) => {
-  const v = buf && pbAll(buf, p)[0];
-  return typeof v === "number" ? v : null;
-};
-/** {1: seconds, 2: nanoseconds} → ms. */
-const pbTime = (buf, p) => {
-  const s = pbNum(buf, `${p}.1`);
-  return s === null ? NaN : s * 1000 + Math.floor((pbNum(buf, `${p}.2`) ?? 0) / 1e6);
-};
-const jsonOr = (s, fallback = {}) => {
-  try {
-    return JSON.parse(s);
-  } catch {
-    return fallback;
-  }
-};
-const fileOf = (uri) => {
-  try {
-    return uri?.startsWith("file:") ? fileURLToPath(uri) : (uri ?? null);
-  } catch {
-    return null;
-  }
-};
-
-// Claude Code ---------------------------------------------------------------
-
-export function listClaude(home) {
-  const projectsDir = path.join(home, ".claude", "projects");
-  const chats = [];
-  if (!fs.existsSync(projectsDir)) return chats;
-  for (const proj of fs.readdirSync(projectsDir, { withFileTypes: true })) {
-    if (!proj.isDirectory()) continue;
-    const dir = path.join(projectsDir, proj.name);
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith(".jsonl")) continue;
-      const sessionId = f.slice(0, -6);
-      const mainFile = path.join(dir, f);
-      const subDir = path.join(dir, sessionId, "subagents");
-      const subFiles = fs.existsSync(subDir)
-        ? fs
-            .readdirSync(subDir)
-            .filter((s) => s.endsWith(".jsonl"))
-            .map((s) => path.join(subDir, s))
-        : [];
-      let bytes = 0;
-      let mtime = 0;
-      for (const p of [mainFile, ...subFiles]) {
-        const st = fs.statSync(p);
-        bytes += st.size;
-        mtime = Math.max(mtime, st.mtimeMs);
-      }
-      chats.push({
-        sessionId,
-        files: 1 + subFiles.length,
-        bytes,
-        mtime,
-        cwd: () => firstCwd(mainFile),
-        load: async () => {
-          const subs = [];
-          for (const file of subFiles) {
-            const counts = await scanTranscript(file);
-            if (!counts) continue;
-            const meta = jsonOr(
-              fs.existsSync(file.slice(0, -6) + ".meta.json")
-                ? fs.readFileSync(file.slice(0, -6) + ".meta.json", "utf8")
-                : "",
-            );
-            subs.push({ agentType: meta.agentType ?? null, counts });
-          }
-          return { main: await scanTranscript(mainFile), subs };
-        },
-      });
-    }
-  }
-  return chats;
-}
-
-async function firstCwd(file) {
-  let n = 0;
-  for await (const d of jsonLines(file)) {
-    if (d.cwd) return d.cwd;
-    if (++n > 200) break;
-  }
-  return null;
-}
-
-// Codex: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl, subagents in their own files ---------
-
-const isRollout = (name) =>
-  name.startsWith("rollout-") && (name.endsWith(".jsonl") || name.endsWith(".jsonl.zst"));
-const SHELL_TOOLS = new Set([
-  "exec_command",
-  "shell",
-  "shell_command",
-  "local_shell",
-  "run_command",
-  "run_terminal_cmd",
-  "Shell",
-  "bash",
-]);
-
-export async function listCodex(home) {
-  const codexHome =
-    process.env.CODEX_HOME && home === os.homedir()
-      ? process.env.CODEX_HOME
-      : path.join(home, ".codex");
-  const entries = new Map();
-  for (const file of ["sessions", "archived_sessions"].flatMap((d) =>
-    walkFiles(path.join(codexHome, d), isRollout),
-  )) {
-    let meta = null;
-    for await (const d of jsonLines(file)) {
-      meta = d.type === "session_meta" ? (d.payload ?? null) : null;
-      break;
-    }
-    if (!meta?.id) continue;
-    const st = fs.statSync(file);
-    // An archived copy of a chat still in sessions/: keep the bigger one.
-    if ((entries.get(meta.id)?.size ?? -1) >= st.size) continue;
-    const sub = meta.source && typeof meta.source === "object" ? meta.source.subagent : null;
-    const spawn = sub && typeof sub === "object" ? sub.thread_spawn : null;
-    entries.set(meta.id, {
-      id: meta.id,
-      file,
-      size: st.size,
-      mtime: st.mtimeMs,
-      cwd: meta.cwd ?? null,
-      parent: meta.parent_thread_id ?? spawn?.parent_thread_id ?? null,
-      agentType:
-        spawn?.agent_role ??
-        spawn?.agent_nickname ??
-        (typeof sub === "string"
-          ? `codex-${sub}`
-          : typeof sub?.other === "string"
-            ? `codex-${sub.other}`
-            : null),
-    });
-  }
-  return groupByRoot([...entries.values()], (root, kids) => ({
-    cwd: async () => root.cwd,
-    load: async () => {
-      const subs = [];
-      for (const k of kids) {
-        const counts = await scanCodex(k.file);
-        if (counts) subs.push({ agentType: k.agentType, counts });
-      }
-      return { main: await scanCodex(root.file), subs };
-    },
-  }));
-}
-
-const codexFailed = (out) =>
-  /Process exited with code [1-9]/.test(out) || /^Exit code: [1-9]/m.test(out);
-const partsText = (content) =>
-  (Array.isArray(content) ? content : [])
-    .map((c) => (typeof c === "string" ? c : (c?.text ?? "")))
-    .join(" ");
-
-/** One Codex rollout file → counts. One API response = one `token_count` event = one turn. */
-export async function scanCodex(file) {
+/** Counts from the records `readChat` returns for one chat (or one subagent of it). */
+export function tallyOf(records) {
   const t = new Tally();
-  let model = null;
-  let effort = null;
-  let n = 0;
-  let lastTotal = null;
-  let assistantMsgs = 0;
-  let compacted = 0;
-  let contextCompacted = 0;
-  const prompts = [];
-  const userItems = [];
-  const id = () => `r${n}`;
-  for await (const d of jsonLines(file)) {
-    const ms = d.timestamp ? Date.parse(d.timestamp) : NaN;
-    t.at(ms);
-    const p = d.payload ?? {};
-    if (d.type === "session_meta")
-      t.meta({ cwd: p.cwd, hostVersion: p.cli_version, entrypoint: p.originator });
-    else if (d.type === "turn_context") {
-      model = p.model ?? model;
-      effort = p.effort ?? effort;
-    } else if (d.type === "compacted") {
-      compacted++;
-      if (typeof p.message === "string") t.summaryText(p.message);
-    } else if (d.type === "event_msg") {
-      if (p.type === "token_count" && p.info?.last_token_usage) {
-        const total = p.info.total_token_usage?.total_tokens;
-        // The same response is sometimes reported twice in a row.
-        if (total !== undefined && total === lastTotal) continue;
-        lastTotal = total;
-        const u = p.info.last_token_usage;
-        const cached = u.cached_input_tokens ?? 0;
-        t.turn(id(), {
-          model,
-          effort,
-          at: ms,
-          usage: {
-            input: Math.max(0, (u.input_tokens ?? 0) - cached),
-            cacheWrite: u.cache_write_input_tokens ?? 0,
-            cacheRead: cached,
-            output: u.output_tokens ?? 0,
+  for (const r of records) {
+    switch (r.kind) {
+      case "meta":
+        t.meta(r);
+        t.slugHint ??= r.slugHint;
+        break;
+      case "time":
+        t.at(r.time);
+        break;
+      case "model-call":
+        t.turn(r.id, {
+          model: r.model,
+          effort: r.effort,
+          at: r.time ?? undefined,
+          usage: r.tokens && {
+            input: r.tokens.input ?? 0,
+            cacheWrite: r.tokens.cacheWrite ?? 0,
+            cacheRead: r.tokens.cacheRead ?? 0,
+            output: r.tokens.output ?? 0,
           },
         });
-        n++;
-      } else if (p.type === "user_message" && typeof p.message === "string")
-        prompts.push([p.message, ms]);
-      else if (p.type === "context_compacted") contextCompacted++;
-    } else if (d.type === "response_item") {
-      if (p.type === "function_call" || p.type === "custom_tool_call") {
-        const raw = p.type === "function_call" ? (p.arguments ?? "") : String(p.input ?? "");
-        const args = p.type === "function_call" ? jsonOr(raw) : {};
-        const cmd = args.cmd ?? args.command;
-        t.text(id(), raw.length);
-        t.toolUse(p.call_id, p.name ?? "?", {
-          shell: SHELL_TOOLS.has(p.name) ? [].concat(cmd ?? []).join(" ") : undefined,
+        break;
+      case "text":
+        t.text(r.id, r.chars);
+        break;
+      case "tool-call":
+        t.toolUse(r.id, r.name, {
+          shell: r.shell ?? undefined,
+          readPath: r.readPath ?? undefined,
+          partial: r.partial,
         });
-      } else if (p.type === "local_shell_call") {
-        t.toolUse(p.call_id ?? p.id ?? `ls${n}`, "local_shell", {
-          shell: [].concat(p.action?.command ?? []).join(" "),
-        });
-      } else if (p.type === "web_search_call") t.toolUse(p.id ?? `ws${n}:${ms}`, "web_search");
-      else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
-        const out = typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? "");
-        t.toolResult(p.call_id, { isError: codexFailed(out), output: out });
-      } else if (p.type === "message" && p.role === "assistant") {
-        assistantMsgs++;
-        t.text(id(), partsText(p.content).length);
-      } else if (p.type === "reasoning") t.text(id(), partsText(p.summary).length);
-      else if (p.type === "message" && p.role === "user") {
-        const s = partsText(p.content);
-        if (!s.trimStart().startsWith("<")) userItems.push([s, ms]);
-      }
+        break;
+      case "tool-result":
+        t.toolResult(r.id, { isError: r.isError, output: r.output });
+        break;
+      case "close-output":
+        t.closeOutput(r.text);
+        break;
+      case "user-text":
+        t.userText(r.text, r.time ?? undefined);
+        break;
+      case "skill-call":
+        t.skillCall(r.skill, r.args, r.time ?? undefined);
+        break;
+      case "summary-text":
+        t.summaryText(r.text);
+        break;
+      case "compaction":
+        t.compaction();
+        break;
     }
   }
-  // A rollout written before token counts were recorded: one turn per assistant message.
-  for (let i = 0; n === 0 && i < assistantMsgs; i++) t.turn(`a${i}`, { model, effort });
-  // Chats saved without user_message events keep the prompts only as user items.
-  for (const [s, ms] of prompts.length ? prompts : userItems) t.userText(s, ms);
-  for (let i = 0; i < Math.max(compacted, contextCompacted); i++) t.compaction();
-  return t.done();
+  return t;
 }
 
-// opencode: ~/.local/share/opencode/opencode.db, tables session_v2 + session_message ---------
-
-export async function listOpencode(home) {
-  const db = await openDb(path.join(home, ".local", "share", "opencode", "opencode.db"));
-  if (!db) return [];
-  const has = db
-    .prepare(
-      "select name from sqlite_master where type = 'table' and name in ('session_v2', 'session_message')",
-    )
-    .all();
-  if (has.length < 2) return [];
-  const msgStats = new Map(
-    db
-      .prepare(
-        "select session_id, min(time_created) first, max(time_updated) last, sum(length(data)) size from session_message group by session_id",
-      )
-      .all()
-      .map((r) => [r.session_id, r]),
-  );
-  const entries = [];
-  for (const s of db
-    .prepare(
-      "select id, parent_id, agent, directory, version, time_created, time_updated, time_idle from session_v2",
-    )
-    .all()) {
-    const m = msgStats.get(s.id);
-    if (!m) continue;
-    entries.push({
-      id: s.id,
-      parent: s.parent_id ?? null,
-      agentType: s.agent ?? null,
-      cwd: s.directory,
-      version: s.version,
-      // A fork starts with a copy of the original's messages: count only the ones after the fork.
-      since: m.first < s.time_created ? s.time_created : 0,
-      size: m.size ?? 0,
-      mtime: Math.max(s.time_updated ?? 0, s.time_idle ?? 0, m.last ?? 0),
-    });
-  }
-  const messages = db.prepare(
-    "select type, seq, time_created, data from session_message where session_id = ? and time_created >= ? order by seq",
-  );
-  return groupByRoot(entries, (root, kids) => ({
-    cwd: async () => root.cwd,
-    load: async () => ({
-      main: scanOpencode(root, messages.all(root.id, root.since)),
-      subs: kids
-        .map((k) => ({
-          agentType: k.agentType,
-          counts: scanOpencode(k, messages.all(k.id, k.since)),
-        }))
-        .filter((s) => s.counts),
-    }),
-  }));
-}
-
-const OPENCODE_SHELL = new Set(["bash", "shell"]);
-
-export function scanOpencode(session, messages) {
-  const t = new Tally();
-  t.meta({ cwd: session.cwd, hostVersion: session.version, entrypoint: "opencode" });
-  for (const row of messages) {
-    t.at(row.time_created);
-    const d = jsonOr(row.data, null);
-    if (!d) continue;
-    if (row.type === "assistant") {
-      const id = d.id ?? `m${row.seq}`;
-      const tk = d.tokens ?? {};
-      t.turn(id, {
-        model: d.model?.id,
-        effort: d.model?.variant,
-        at: row.time_created,
-        usage: {
-          input: tk.input ?? 0,
-          cacheWrite: tk.cache?.write ?? 0,
-          cacheRead: tk.cache?.read ?? 0,
-          output: tk.output ?? 0,
-        },
-      });
-      for (const c of Array.isArray(d.content) ? d.content : []) {
-        if (c?.type === "text" || c?.type === "reasoning") t.text(id, (c.text ?? "").length);
-        if (c?.type !== "tool") continue;
-        const st = c.state ?? {};
-        const input = st.input ?? {};
-        t.text(id, JSON.stringify(input).length);
-        const shell = OPENCODE_SHELL.has(c.name)
-          ? input.command
-          : c.name === "execute"
-            ? input.code
-            : undefined;
-        t.toolUse(c.id, c.name ?? "?", {
-          shell: typeof shell === "string" ? shell : undefined,
-          readPath: c.name === "read" ? input.filePath : undefined,
-          partial: input.offset !== undefined || input.limit !== undefined,
-        });
-        const exit = st.metadata?.exit;
-        t.toolResult(c.id, {
-          isError:
-            st.status === "error" ||
-            (shell !== undefined && typeof exit === "number" && exit !== 0),
-          output: partsText(st.content),
-        });
-      }
-    } else if (row.type === "user" && typeof d.text === "string")
-      t.userText(d.text, row.time_created);
-    else if (row.type === "compaction") {
-      t.compaction();
-      if (typeof d.summary === "string") t.summaryText(d.summary);
-    }
-  }
-  return t.done();
-}
-
-// Cursor: composer chats in globalStorage/state.vscdb, CLI chats in ~/.cursor/chats/*/*/store.db,
-// and plain transcripts in ~/.cursor/projects/*/agent-transcripts for chats whose state is gone ---
-
-/** The 32-byte message hashes of a conversation-state protobuf, as hex. */
-const stateHashes = (buf) =>
-  (pbFields(buf) ?? [])
-    .filter(([f, v]) => f === 1 && Buffer.isBuffer(v) && v.length === 32)
-    .map(([, v]) => v.toString("hex"));
-
-export async function listCursor(home) {
-  const transcripts = new Map();
-  for (const file of walkFiles(path.join(home, ".cursor", "projects"), (n) =>
-    n.endsWith(".jsonl"),
-  )) {
-    if (file.includes(`${path.sep}agent-transcripts${path.sep}`))
-      transcripts.set(path.basename(file, ".jsonl"), file);
-  }
-  const entries = new Map();
-  const add = (e) => {
-    const t = transcripts.get(e.id);
-    if (!e.load && !t) return;
-    const st = t ? fs.statSync(t) : null;
-    entries.set(e.id, {
-      ...e,
-      transcript: t ?? null,
-      size: (e.size ?? 0) + (st?.size ?? 0),
-      mtime: e.generating ? Infinity : Math.max(e.mtime ?? 0, st?.mtimeMs ?? 0),
-    });
-  };
-
-  const db = await openDb(
-    path.join(
-      home,
-      "Library",
-      "Application Support",
-      "Cursor",
-      "User",
-      "globalStorage",
-      "state.vscdb",
-    ),
-  );
-  const hasHeaders = db
-    ?.prepare("select name from sqlite_master where type = 'table' and name = 'composerHeaders'")
-    .all().length;
-  if (hasHeaders) {
-    const kv = db.prepare("select value from cursorDiskKV where key = ?");
-    const value = (key) => {
-      const r = kv.get(key);
-      return r ? Buffer.from(r.value) : null;
-    };
-    for (const h of db
-      .prepare(
-        "select composerId, createdAt, lastUpdatedAt, isSubagent, subagentTypeName, value from composerHeaders",
-      )
-      .all()) {
-      const head = jsonOr(String(h.value ?? ""));
-      const data = jsonOr(value(`composerData:${h.composerId}`)?.toString() ?? "", null);
-      const state =
-        typeof data?.conversationState === "string" && data.conversationState.startsWith("~")
-          ? Buffer.from(data.conversationState.slice(1), "base64")
-          : null;
-      const hashes = state ? stateHashes(state) : [];
-      const info = head.subagentInfo ?? {};
-      add({
-        id: h.composerId,
-        parent: h.isSubagent
-          ? (info.rootParentConversationId ?? info.parentComposerId ?? null)
-          : null,
-        agentType: h.subagentTypeName ?? info.subagentTypeName ?? null,
-        cwd: pbStr(state, "21.1") ?? head.workspaceIdentifier?.uri?.fsPath ?? null,
-        entrypoint: pbStr(state, "22") ?? "ide",
-        model: data?.modelConfig?.modelName ?? null,
-        start: pbNum(state, "26") ?? h.createdAt ?? head.createdAt,
-        end: Math.max(
-          h.lastUpdatedAt ?? 0,
-          head.conversationCheckpointLastUpdatedAt ?? 0,
-          h.createdAt ?? 0,
-        ),
-        size: data?.conversationState?.length ?? 0,
-        mtime: Math.max(
-          h.lastUpdatedAt ?? 0,
-          head.conversationCheckpointLastUpdatedAt ?? 0,
-          h.createdAt ?? 0,
-        ),
-        generating: (data?.generatingBubbleIds?.length ?? 0) > 0,
-        load: hashes.length
-          ? () =>
-              hashes
-                .map((x) => jsonOr(value(`agentKv:blob:${x}`)?.toString() ?? "", null))
-                .filter(Boolean)
-          : null,
-      });
-    }
-  }
-
-  for (const file of walkFiles(path.join(home, ".cursor", "chats"), (n) => n === "store.db")) {
-    const id = path.basename(path.dirname(file));
-    if (entries.has(id)) continue;
-    const store = await openDb(file);
-    if (!store) continue;
-    const metaHex = store.prepare("select value from meta where key = '0'").get()?.value;
-    const meta = metaHex ? jsonOr(Buffer.from(String(metaHex), "hex").toString()) : {};
-    const blob = store.prepare("select data from blobs where id = ?");
-    const get = (x) => {
-      const r = blob.get(x);
-      return r ? Buffer.from(r.data) : null;
-    };
-    const root = meta.latestRootBlobId ? get(meta.latestRootBlobId) : null;
-    const hashes = root ? stateHashes(root) : [];
-    const side = jsonOr(
-      fs.existsSync(path.join(path.dirname(file), "meta.json"))
-        ? fs.readFileSync(path.join(path.dirname(file), "meta.json"), "utf8")
-        : "",
-    );
-    const st = fs.statSync(file);
-    add({
-      id,
-      parent: null,
-      agentType: null,
-      cwd: pbStr(root, "21.1") ?? side.cwd ?? null,
-      entrypoint: pbStr(root, "22") ?? "cli",
-      model: null,
-      start: side.createdAtMs ?? meta.createdAt ?? st.birthtimeMs,
-      end: side.updatedAtMs ?? st.mtimeMs,
-      size: st.size,
-      mtime: st.mtimeMs,
-      load: hashes.length
-        ? () => hashes.map((x) => jsonOr(get(x)?.toString() ?? "", null)).filter(Boolean)
-        : null,
-    });
-  }
-
-  // Chats whose state is gone (archived) survive only as transcripts; subagents sit beside them.
-  for (const [id, file] of transcripts) {
-    if (entries.has(id)) continue;
-    const st = fs.statSync(file);
-    const parentDir = path.dirname(path.dirname(file));
-    const isSub = path.basename(path.dirname(file)) === "subagents";
-    add({
-      id,
-      parent: isSub ? path.basename(parentDir) : null,
-      agentType: null,
-      cwd: null,
-      entrypoint: "ide",
-      start: st.birthtimeMs,
-      end: st.mtimeMs,
-      size: 0,
-      mtime: st.mtimeMs,
-      load: null,
-    });
-  }
-
-  return groupByRoot([...entries.values()], (root, kids) => ({
-    cwd: async () => root.cwd,
-    load: async () => ({
-      main: await scanCursor(root),
-      subs: (
-        await Promise.all(
-          kids.map(async (k) => ({ agentType: k.agentType, counts: await scanCursor(k) })),
-        )
-      ).filter((s) => s.counts),
-    }),
-  }));
-}
-
-const CURSOR_SHELL = new Set(["Shell", "run_terminal_cmd"]);
-const userQuery = (s) => s.match(/<user_query>\s*([\s\S]*?)\s*<\/user_query>/)?.[1] ?? null;
-
-/** Cursor tool name: MCP calls through CallDynamicTool get the `mcp__server` key other hosts use. */
-function cursorTool(name, args) {
-  return name === "CallDynamicTool" && args?.namespace
-    ? `mcp__${args.namespace}__${args.toolName ?? "?"}`
-    : (name ?? "?");
-}
-
-/** One Cursor chat → counts. Cursor records no token counts; times are the chat's first and last. */
-export async function scanCursor(e) {
-  const t = new Tally();
-  t.meta({ cwd: e.cwd, entrypoint: e.entrypoint });
-  t.at(e.start);
-  t.at(e.end);
-  let model = e.model;
-  let n = 0;
-  const user = (s) => {
-    if (s.includes("Your conversation was summarized")) {
-      t.compaction();
-      t.summaryText(s);
-    } else if (s.includes("<cursor_commands>")) t.userText(s);
-    else {
-      const q = userQuery(s);
-      if (q) t.userText(q);
-    }
-  };
-  if (e.load) {
-    for (const m of e.load()) {
-      const parts = Array.isArray(m.content)
-        ? m.content
-        : [{ type: "text", text: String(m.content ?? "") }];
-      if (m.role === "assistant") {
-        const id = `a${n++}`;
-        model =
-          parts.find((p) => p?.providerOptions?.cursor?.modelName)?.providerOptions.cursor
-            .modelName ?? model;
-        t.turn(id, { model });
-        for (const p of parts) {
-          if (p?.type === "text" || p?.type === "reasoning") t.text(id, (p.text ?? "").length);
-          else if (p?.type === "tool-call") {
-            const args = p.args ?? {};
-            t.text(id, JSON.stringify(args).length);
-            t.toolUse(p.toolCallId, cursorTool(p.toolName, args), {
-              shell: CURSOR_SHELL.has(p.toolName) ? args.command : undefined,
-              readPath: p.toolName === "Read" ? args.path : undefined,
-              partial: args.offset !== undefined || args.limit !== undefined,
-            });
-          }
-        }
-      } else if (m.role === "tool") {
-        const hl = m.providerOptions?.cursor?.highLevelToolCallResult;
-        const failed = Boolean(hl?.isError) || Boolean(hl?.output && !("success" in hl.output));
-        for (const p of parts)
-          if (p?.type === "tool-result")
-            t.toolResult(p.toolCallId, { isError: failed, output: p.result });
-      } else if (m.role === "user") {
-        if (m.providerOptions?.cursor?.isSummary) {
-          t.compaction();
-          t.summaryText(partsText(parts));
-        } else user(partsText(parts));
-      }
-    }
-  } else if (e.transcript) {
-    // Transcripts keep only the messages: no model, no tool results, no times.
-    let u = 0;
-    for await (const d of jsonLines(e.transcript)) {
-      const parts = d.message?.content ?? [];
-      if (d.role === "assistant") {
-        const id = `a${n++}`;
-        t.turn(id, { model });
-        for (const p of parts) {
-          if (p?.type === "text") t.text(id, (p.text ?? "").length);
-          else if (p?.type === "tool_use") {
-            const args = p.input ?? {};
-            t.text(id, JSON.stringify(args).length);
-            t.toolUse(`${id}:${u++}`, cursorTool(p.name, args), {
-              shell: CURSOR_SHELL.has(p.name) ? args.command : undefined,
-              readPath: p.name === "Read" ? args.path : undefined,
-              partial: args.offset !== undefined || args.limit !== undefined,
-            });
-          }
-        }
-      } else if (d.role === "user") user(partsText(parts));
-    }
-  }
-  return t.done();
-}
-
-// Google Antigravity: ~/.gemini/antigravity*/conversations/<id>.db (SQLite holding protobuf) ----
-
-const ANTIGRAVITY_ROOTS = ["antigravity", "antigravity-ide", "antigravity-cli"];
-
-export function listAntigravity(home) {
-  const entries = new Map();
-  for (const root of ANTIGRAVITY_ROOTS) {
-    const dir = path.join(home, ".gemini", root, "conversations");
-    for (const file of walkFiles(dir, (n) => n.endsWith(".db"))) {
-      if (path.dirname(file) !== dir) continue;
-      const id = path.basename(file, ".db");
-      // An empty -wal is not a change: SQLite leaves one behind after a clean close.
-      const sts = [file, ...(walSize(file) ? [`${file}-wal`] : [])].map((f) => fs.statSync(f));
-      const size = sts.reduce((a, s) => a + s.size, 0);
-      if ((entries.get(id)?.size ?? -1) >= size) continue;
-      entries.set(id, { id, file, root, size, mtime: Math.max(...sts.map((s) => s.mtimeMs)) });
-    }
-  }
-  return [...entries.values()].map((e) => ({
-    sessionId: e.id,
-    files: 1,
-    bytes: e.size,
-    mtime: e.mtime,
-    cwd: async () => (await antigravityMeta(e.file))?.cwd ?? null,
-    load: async () => ({ main: await scanAntigravity(e.file, e.root), subs: [] }),
-  }));
-}
-
-async function antigravityMeta(file) {
-  const db = await openDb(file);
-  const row = db?.prepare("select data from trajectory_metadata_blob limit 1").get();
-  if (!row) return null;
-  const b = Buffer.from(row.data);
-  return { cwd: fileOf(pbStr(b, "1.1")), slug: pbStr(b, "1.3.1"), created: pbTime(b, "2") };
-}
-
-/** One Antigravity chat → counts. Turns and tokens come from gen_metadata, one row per model call. */
-export async function scanAntigravity(file, root) {
-  const db = await openDb(file);
-  if (!db) return null;
-  const tables = new Set(
-    db
-      .prepare("select name from sqlite_master where type = 'table'")
-      .all()
-      .map((r) => r.name),
-  );
-  if (!tables.has("steps") || !tables.has("gen_metadata")) return null;
-  const t = new Tally();
-  const meta = await antigravityMeta(file);
-  t.meta({ cwd: meta?.cwd, entrypoint: root });
-  t.slugHint = meta?.slug ?? null;
-  t.at(meta?.created);
-  for (const g of db.prepare("select idx, data from gen_metadata order by idx").all()) {
-    const b = Buffer.from(g.data);
-    t.turn(`g${g.idx}`, {
-      model: pbStr(b, "1.19"),
-      usage: {
-        input: pbNum(b, "1.4.2") ?? 0,
-        cacheWrite: pbNum(b, "1.4.4") ?? 0,
-        cacheRead: pbNum(b, "1.4.5") ?? 0,
-        output: pbNum(b, "1.4.3") ?? 0,
+/** The chats of one host, as the scan reads them. */
+function listHost(platform) {
+  return (home) =>
+    listChatsSync(home, { platforms: [platform] }).map((entry) => ({
+      sessionId: entry.id,
+      files: entry.files,
+      bytes: entry.bytes,
+      mtime: entry.mtime,
+      cwd: async () => entry.cwd(),
+      load: async () => {
+        const { main, subs } = readChatSync(entry);
+        return {
+          main: tallyOf(main).done(),
+          subs: subs
+            .map((s) => ({ agentType: s.agent, counts: tallyOf(s.records).done() }))
+            .filter((s) => s.counts),
+        };
       },
-    });
-  }
-  for (const s of db
-    .prepare("select idx, step_type, status, metadata, step_payload from steps order by idx")
-    .all()) {
-    const md = s.metadata ? Buffer.from(s.metadata) : null;
-    const pay = s.step_payload ? Buffer.from(s.step_payload) : null;
-    const ms = pbTime(md, "1");
-    t.at(ms);
-    if (s.step_type === 14) {
-      const text = pbStr(pay, "19.2");
-      if (text) t.userText(text, ms);
-    } else if (s.step_type === 15) {
-      t.text(null, (pbStr(pay, "20.3") ?? "").length);
-      for (const call of pbAll(pay ?? Buffer.alloc(0), "20.7")) {
-        const name = pbStr(call, "2") ?? "?";
-        const raw = pbStr(call, "3") ?? "";
-        const args = jsonOr(raw);
-        t.text(null, raw.length);
-        t.toolUse(pbStr(call, "1"), name, {
-          shell: name === "run_command" ? args.CommandLine : undefined,
-          readPath: name === "view_file" ? args.AbsolutePath : undefined,
-          partial: args.StartLine !== undefined || args.EndLine !== undefined,
-        });
-      }
-    } else if (s.step_type === 101) t.closeOutput(pbStr(pay, "114.2.2") ?? "");
-    else {
-      const useId = pbStr(md, "4.1");
-      if (!useId) continue;
-      const exit = s.step_type === 21 ? pbNum(pay, "28.6") : null;
-      t.toolResult(useId, {
-        isError: s.status === 7 || (exit !== null && exit !== 0),
-        output: s.step_type === 21 ? pbStr(pay, "28.21.1") : undefined,
-      });
-    }
-  }
-  return t.done();
+    }));
 }
 
 /** Every host the script reads, by the `platform` its rows carry. */
-export const HOSTS = {
-  "claude-code": listClaude,
-  codex: listCodex,
-  opencode: listOpencode,
-  cursor: listCursor,
-  antigravity: listAntigravity,
-};
+export const HOSTS = Object.fromEntries(PLATFORMS.map((p) => [p, listHost(p)]));
 
 // ---------------------------------------------------------------------------
 // Scan

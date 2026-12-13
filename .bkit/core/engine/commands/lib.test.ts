@@ -18,6 +18,7 @@ import {
   ghUnavailable,
   lockStatusFile,
   parseFlags,
+  readAncestry,
   readLockStatus,
   repoRoot,
   resolveActiveRun,
@@ -1290,5 +1291,65 @@ describe("writeInvocation folder mode", () => {
     expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
     writeInvocation(r, invocation(r));
     expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+  });
+});
+
+describe("readAncestry", () => {
+  /**
+   * Put a `ps` script first on PATH that prints `lines` (or exits 1 with none), run `fn`, then
+   * restore PATH. `readAncestry` runs `ps` by name, so it reads this script's output. The script
+   * runs once first, untimed: macOS can take over 250 ms to start a program it has not run before,
+   * which would hit `readAncestry`'s limit.
+   */
+  function withPs<T>(lines: string[] | null, fn: () => T): T {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-ps-"));
+    const body =
+      lines === null
+        ? "#!/bin/sh\necho 'ps: failed' >&2\nexit 1\n"
+        : `#!/bin/sh\ncat <<'PS'\n${lines.join("\n")}\nPS\n`;
+    fs.writeFileSync(path.join(dir, "ps"), body, { mode: 0o755 });
+    spawnSync(path.join(dir, "ps"), { encoding: "utf-8" });
+    const saved = process.env.PATH;
+    process.env.PATH = `${dir}${path.delimiter}${saved ?? ""}`;
+    try {
+      return fn();
+    } finally {
+      process.env.PATH = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const START = "Sat Dec 12 10:00:00 2026";
+  const psLine = (pid: number, ppid: number, name: string) =>
+    `${String(pid).padStart(6)} ${String(ppid).padStart(6)} ${START}     ${name}`;
+
+  it("readAncestry lists ancestor names nearest first and is empty when ps fails", () => {
+    const parent = process.ppid;
+    const tree = [
+      psLine(1, 0, "/sbin/launchd"),
+      psLine(900_003, 1, "/Applications/Claude.app/Contents/MacOS/claude"),
+      psLine(900_002, 900_003, "/bin/zsh"),
+      psLine(900_001, 900_002, "/opt/homebrew/bin/codex"),
+      psLine(parent, 900_001, "/bin/sh"),
+      // A process outside the chain is never listed.
+      psLine(900_009, 1, "/usr/local/bin/opencode"),
+    ];
+    const ancestry = withPs(tree, () => readAncestry());
+    expect(ancestry.map((a) => a.name)).toEqual([
+      "/bin/sh",
+      "/opt/homebrew/bin/codex",
+      "/bin/zsh",
+      "/Applications/Claude.app/Contents/MacOS/claude",
+    ]);
+    expect(ancestry[0]?.start).toBe(START);
+
+    // At most 16 ancestors, however long the chain.
+    const long = [psLine(1, 0, "/sbin/launchd"), psLine(800_000, 1, "p0")];
+    for (let i = 1; i < 30; i++) long.push(psLine(800_000 + i, 800_000 + i - 1, `p${i}`));
+    long.push(psLine(parent, 800_029, "/bin/sh"));
+    expect(withPs(long, () => readAncestry())).toHaveLength(16);
+
+    // ps fails, or prints nothing it can read: empty, never a throw.
+    expect(withPs(null, () => readAncestry())).toEqual([]);
+    expect(withPs(["garbage"], () => readAncestry())).toEqual([]);
   });
 });

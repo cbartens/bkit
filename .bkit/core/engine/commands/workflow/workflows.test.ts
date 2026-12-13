@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
@@ -63,7 +64,15 @@ afterEach(() => {
 const WORKFLOWS_DIR = path.resolve(__dirname, "../../../workflows");
 
 const dirs: string[] = [];
+// The close reads every host's chats under HOME to fill `outcome.models`: each test gets an
+// empty HOME, so no test reads (or matches its run to) the developer's real chats.
+beforeEach(() => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-empty-home-")));
+  dirs.push(home);
+  vi.stubEnv("HOME", home);
+});
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -143,6 +152,39 @@ const wf = (verb: string, workflow: string, ...extra: string[]) => [
   `--fid=${FID}`,
   ...extra,
 ];
+
+/** Every host's chat-id variable; a test sets the ones its host would. */
+const HOST_ID_VARS = [
+  "CLAUDE_CODE_SESSION_ID",
+  "CODEX_THREAD_ID",
+  "OPENCODE_SESSION_ID",
+  "CURSOR_CONVERSATION_ID",
+  "ANTIGRAVITY_CONVERSATION_ID",
+];
+
+/**
+ * Make this process look launched by `ancestry` (names, nearest first): a `ps` first on PATH
+ * prints that parent chain from `process.ppid`, and TMPDIR points at an empty folder, so no
+ * session-start hook record is found. Every host chat-id variable is cleared; set the ones
+ * the host under test would set after calling this. Undone by `vi.unstubAllEnvs()`. The `ps`
+ * runs once first, untimed: macOS can take over 250 ms to start a program it has not run
+ * before, which would hit `readAncestry`'s limit.
+ */
+function launchedBy(ancestry: string[]): void {
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ps-")));
+  const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-hooks-")));
+  dirs.push(bin, tmpRoot);
+  const start = "Sat Dec 12 10:00:00 2026";
+  const pids = [process.ppid, ...ancestry.slice(1).map((_, i) => 700_001 + i)];
+  const lines = ancestry.map((name, i) => `${pids[i]} ${pids[i + 1] ?? 1} ${start} ${name}`);
+  fs.writeFileSync(path.join(bin, "ps"), `#!/bin/sh\ncat <<'PS'\n${lines.join("\n")}\nPS\n`, {
+    mode: 0o755,
+  });
+  spawnSync(path.join(bin, "ps"), { encoding: "utf-8" });
+  vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+  vi.stubEnv("TMPDIR", tmpRoot);
+  for (const name of HOST_ID_VARS) vi.stubEnv(name, "");
+}
 
 /**
  * A Linear GraphQL stub: `commentCreate` appends to the issue's comments and to the
@@ -262,7 +304,7 @@ describe("bkit workflows start", () => {
     expect(r.json).toMatchObject({ resumed: false, run: 1 });
     expect(r.json.lock.month).toBe(M);
     expect(fs.existsSync(r.json.lock.path)).toBe(true);
-    expect(rows(statusOf(cwd))).toEqual([
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toEqual([
       {
         type: "workflow-started",
         workflow: "build",
@@ -314,7 +356,7 @@ describe("bkit workflows start", () => {
     const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
-    expect(rows(statusOf(cwd))).toHaveLength(1);
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(1);
   });
 
   it("resumes the workflow's own IN_PROGRESS run when another workflow's run came after it", async () => {
@@ -338,7 +380,7 @@ describe("bkit workflows start", () => {
     const r = await run(cwd, wf("start", "build", "--lock-held", `--token=${lock.json.token}`));
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ resumed: true, row: null, run: 1 });
-    expect(rows(statusOf(cwd))).toHaveLength(3);
+    expect(rows(statusOf(cwd)).filter((x) => x.type !== "session")).toHaveLength(3);
   });
 
   describe("start records the chat that runs the workflow", () => {
@@ -352,6 +394,7 @@ describe("bkit workflows start", () => {
 
     it("writes one session row per chat; a resume in the same chat adds none", async () => {
       const cwd = repo();
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
       const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
       expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
@@ -375,22 +418,26 @@ describe("bkit workflows start", () => {
           { type: "workflow-done", workflow: "build", at: "2026-07-01T01:00:00Z" },
         ]),
       );
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
       await run(cwd, wf("start", "build"));
       expect(sessions(cwd)).toHaveLength(2);
     });
 
-    it("writes none outside Claude Code", async () => {
+    it("names the host with no session field when the host sets no chat-id variable", async () => {
       const cwd = repo();
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
-      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", "");
+      launchedBy(["/bin/zsh", "/usr/local/bin/claude"]);
       await run(cwd, wf("start", "build"));
-      expect(sessions(cwd)).toEqual([]);
+      const written = sessions(cwd);
+      expect(written).toEqual([
+        expect.objectContaining({ workflow: "build", platform: "claude-code" }),
+      ]);
+      expect(written[0]).not.toHaveProperty("session");
     });
 
     it("writes an antigravity session row when ANTIGRAVITY_CONVERSATION_ID is set", async () => {
       const cwd = repo();
-      vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", A);
       const token = `--token=${(await run(cwd, wf("start", "build"))).json.lock.token}`;
       expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
@@ -402,6 +449,51 @@ describe("bkit workflows start", () => {
         }),
       ]);
       expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(A);
+    });
+
+    it("workflows start writes a session row with platform unknown when no host is found", async () => {
+      const cwd = repo();
+      launchedBy(["/bin/sh", "/bin/zsh", "/usr/sbin/sshd"]);
+      const start = await run(cwd, wf("start", "build"));
+      expect(start.code).toBe(0);
+      const written = sessions(cwd);
+      expect(written).toEqual([
+        expect.objectContaining({ type: "session", workflow: "build", platform: "unknown" }),
+      ]);
+      expect(written[0]).not.toHaveProperty("session");
+      // A resume that still finds no host adds no second row.
+      const token = `--token=${start.json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toHaveLength(1);
+    });
+
+    it("a run resumed in another host gets a second session row naming that host", async () => {
+      const cwd = repo();
+      const CX = "019a0b0c-1111-7222-8333-444455556666";
+      launchedBy(["/bin/zsh", "/Applications/Claude.app/Contents/MacOS/claude"]);
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
+      const start = await run(cwd, wf("start", "build"));
+      expect(start.code).toBe(0);
+      // Codex opened from a shell of that Claude Code chat: it inherits CLAUDE_CODE_SESSION_ID.
+      launchedBy([
+        "/bin/zsh",
+        "/opt/homebrew/bin/codex",
+        "/bin/zsh",
+        "/Applications/Claude.app/Contents/MacOS/claude",
+      ]);
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", A);
+      vi.stubEnv("CODEX_THREAD_ID", CX);
+      const token = `--token=${start.json.lock.token}`;
+      expect((await run(cwd, wf("start", "build", "--lock-held", token))).json.resumed).toBe(true);
+      expect(sessions(cwd)).toEqual([
+        expect.objectContaining({ workflow: "build", platform: "claude-code", session: fp(A) }),
+        expect.objectContaining({
+          workflow: "build",
+          platform: "codex",
+          session: chatFingerprint("codex", CX),
+        }),
+      ]);
+      expect(JSON.stringify(rows(statusOf(cwd)))).not.toContain(CX);
     });
   });
 
@@ -428,7 +520,11 @@ describe("bkit workflows start", () => {
     expect(r.code).toBe(0);
     expect(r.json.file).toBe(statusOf(wt));
     expect(r.json.lock.path).toBe(path.join(cwd, REL, ".lock"));
-    expect(rows(statusOf(wt)).at(-1)).toMatchObject({
+    expect(
+      rows(statusOf(wt))
+        .filter((x) => x.type !== "session")
+        .at(-1),
+    ).toMatchObject({
       type: "workflow-started",
       workflow: "ship",
     });
@@ -1053,7 +1149,13 @@ describe("bkit workflows fail", () => {
     const r = await run(cwd, wf("fail", "build", `--month=${M}`, "--max-exceeded"));
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ row: null, lock: null, sentinels: [], handoverNeeded: false });
-    expect(rows(statusOf(cwd)).at(-1)).toMatchObject({ type: "workflow-started" });
+    expect(
+      rows(statusOf(cwd))
+        .filter((x) => x.type !== "session")
+        .at(-1),
+    ).toMatchObject({
+      type: "workflow-started",
+    });
     expect(fs.existsSync(started.json.lock.path)).toBe(true);
     expect(fs.existsSync(path.join(cwd, REL, ".rebase-failed"))).toBe(true);
   });
@@ -1990,6 +2092,7 @@ describe("bkit workflows close", () => {
 
     it("records each agent type's peak from the closing Claude Code session", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
+      launchedBy(["/bin/zsh", "/Applications/Claude.app/Contents/MacOS/claude"]);
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", SID);
       const cwd = closable();
       expect((await run(cwd, wf("close", "build"))).code).toBe(0);
@@ -2025,6 +2128,21 @@ describe("bkit workflows close", () => {
       });
     });
 
+    it("a Codex close started from a Claude Code shell reads no context from the inherited Claude chat", async () => {
+      vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
+      launchedBy([
+        "/bin/zsh",
+        "/opt/homebrew/bin/codex",
+        "/bin/zsh",
+        "/Applications/Claude.app/Contents/MacOS/claude",
+      ]);
+      vi.stubEnv("CLAUDE_CODE_SESSION_ID", SID);
+      vi.stubEnv("CODEX_THREAD_ID", "019a0b0c-1111-7222-8333-444455556666");
+      const cwd = closable();
+      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
+      expect(writtenOutcome(cwd)).not.toHaveProperty("context");
+    });
+
     it("records no context block, and still closes, outside a Claude Code session", async () => {
       vi.stubEnv("CLAUDE_CONFIG_DIR", claudeDir());
       vi.stubEnv("CLAUDE_CODE_SESSION_ID", "");
@@ -2039,6 +2157,7 @@ describe("bkit workflows close", () => {
         fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
       );
       dirs.push(appDataDir);
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
       vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
       vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
       const cwd = repo();
@@ -2079,6 +2198,207 @@ describe("bkit workflows close", () => {
           session: chatFingerprint("antigravity", SID),
         }),
       ]);
+    });
+
+    it("close writes its outcome row when an Antigravity conversation database cannot be queried", async () => {
+      const appDataDir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
+      );
+      dirs.push(appDataDir);
+      // An older or newer Antigravity build: a `steps` table without the columns the reader selects.
+      const dbFile = path.join(appDataDir, "conversations", `${SID}.db`);
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      const db = new DatabaseSync(dbFile);
+      db.exec("create table steps(idx integer, data blob)");
+      db.exec("insert into steps values (1, x'00')");
+      db.close();
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
+      const cwd = closable();
+      const r = await run(cwd, wf("close", "build"));
+      expect(r.code, r.err).toBe(0);
+      const stats = statsOf(cwd);
+      expect(stats.filter((x) => x.kind === "counter")).toHaveLength(1);
+      const outcome = writtenOutcome(cwd);
+      expect(outcome).toBeDefined();
+      expect(validate(outcome)).toEqual({ ok: true });
+      expect(outcome).not.toHaveProperty("context");
+      // One close, one `workflow-done` row.
+      expect(rows(statusOf(cwd)).filter((x) => x.type === "workflow-done")).toHaveLength(1);
+    });
+  });
+
+  describe("outcome.models", () => {
+    const CL = "0c0c0c0c-1111-2222-3333-444455556666";
+    const AG = "0a9a9a9a-1111-2222-3333-444455556666";
+    /** A home folder `shared/chats.ts` reads instead of the real one; the close runs in no host. */
+    function isolatedHome(): string {
+      const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-home-")));
+      dirs.push(home);
+      launchedBy(["/bin/sh", "/bin/zsh", "/usr/sbin/sshd"]);
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", "");
+      return home;
+    }
+    const sessionRow = (workflow: string, at: string, platform: string, id: string) => ({
+      type: "session",
+      workflow,
+      at,
+      platform,
+      session: chatFingerprint(platform, id),
+    });
+    const outcomeOf = (cwd: string, workflow: string) =>
+      statsOf(cwd).find(
+        (x) =>
+          x.kind === "outcome" &&
+          (x.by as { workflow?: string } | undefined)?.workflow === workflow,
+      );
+    /** The hosts an outcome row's `models` entries name. */
+    const hostsOf = (outcome: Record<string, unknown> | undefined) =>
+      ((outcome?.models ?? []) as Array<{ host: string }>).map((m) => m.host);
+
+    it("two runs in one status file each record their own host in outcome.models", async () => {
+      const home = isolatedHome();
+      const claudeProject = path.join(home, ".claude", "projects", "-repo");
+      fs.mkdirSync(claudeProject, { recursive: true });
+      fs.writeFileSync(
+        path.join(claudeProject, `${CL}.jsonl`),
+        jsonl([
+          {
+            type: "assistant",
+            timestamp: "2021-01-01T00:00:00.000Z",
+            effort: "high",
+            message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 1 } },
+          },
+        ]),
+      );
+      const agyLogs = path.join(home, ".gemini", "antigravity", "brain", AG, ".system_generated");
+      fs.mkdirSync(path.join(agyLogs, "logs"), { recursive: true });
+      fs.writeFileSync(
+        path.join(agyLogs, "logs", "transcript.jsonl"),
+        jsonl([
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: "2021-01-01T00:00:00.000Z",
+            model: "gemini-3.5-pro-high",
+            input_tokens: 10,
+            cache_read_tokens: 1,
+            output_tokens: 1,
+          },
+        ]),
+      );
+      // A build run in Claude Code and a design run in Antigravity, open at the same time.
+      const cwd = closable("build");
+      const base = git(cwd, "rev-list", "--max-parents=0", "HEAD");
+      fs.appendFileSync(
+        statusOf(cwd),
+        jsonl([
+          sessionRow("build", "2020-01-01T00:00:01Z", "claude-code", CL),
+          {
+            type: "workflow-started",
+            workflow: "design",
+            at: "2020-01-01T00:00:02Z",
+            parentSha: base,
+          },
+          sessionRow("design", "2020-01-01T00:00:03Z", "antigravity", AG),
+        ]),
+      );
+
+      expect((await run(cwd, wf("close", "build"))).code).toBe(0);
+      const build = outcomeOf(cwd, "build");
+      expect(validate(build)).toEqual({ ok: true });
+      expect(build?.models).toEqual(
+        expect.arrayContaining([
+          {
+            role: "main",
+            host: "claude-code",
+            model: "claude-opus-5-5",
+            effort: "high",
+            agent: null,
+            source: "read",
+          },
+        ]),
+      );
+      expect(hostsOf(build)).not.toContain("antigravity");
+
+      expect((await run(cwd, wf("close", "design"))).code).toBe(0);
+      const design = outcomeOf(cwd, "design");
+      expect(validate(design)).toEqual({ ok: true });
+      expect(design?.models).toEqual(
+        expect.arrayContaining([
+          {
+            role: "main",
+            host: "antigravity",
+            model: "gemini-3.5-pro",
+            effort: "high",
+            agent: null,
+            source: "read",
+          },
+        ]),
+      );
+      expect(hostsOf(design)).not.toContain("claude-code");
+    });
+
+    it("an unreadable chat file never fails the close and the outcome row is still written", async () => {
+      const home = isolatedHome();
+      // A Claude Code chat file nobody can read.
+      const claudeProject = path.join(home, ".claude", "projects", "-repo");
+      fs.mkdirSync(claudeProject, { recursive: true });
+      const claudeFile = path.join(claudeProject, `${CL}.jsonl`);
+      fs.writeFileSync(claudeFile, "{not json\n");
+      fs.chmodSync(claudeFile, 0o000);
+      // An Antigravity conversation database another process holds an exclusive lock on.
+      const dbFile = path.join(home, ".gemini", "antigravity", "conversations", `${AG}.db`);
+      fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+      const lock = new DatabaseSync(dbFile);
+      lock.exec(
+        "create table steps (idx integer primary key, step_type integer, status integer, metadata blob, step_payload blob); create table gen_metadata (idx integer primary key, data blob, size integer)",
+      );
+      lock.exec(
+        "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; insert into gen_metadata values (0, x'00', 0)",
+      );
+      try {
+        const cwd = closable("build");
+        fs.appendFileSync(
+          statusOf(cwd),
+          jsonl([
+            sessionRow("build", "2020-01-01T00:00:01Z", "claude-code", CL),
+            sessionRow("build", "2020-01-01T00:00:02Z", "antigravity", AG),
+          ]),
+        );
+        const r = await run(cwd, wf("close", "build"));
+        expect(r.code, r.err).toBe(0);
+        const outcome = outcomeOf(cwd, "build");
+        expect(outcome).toBeDefined();
+        expect(validate(outcome)).toEqual({ ok: true });
+        // The hosts are known from the run's session rows; nothing read leaves the rest empty.
+        expect(outcome?.models).toEqual(
+          expect.arrayContaining([
+            {
+              role: "main",
+              host: "claude-code",
+              model: null,
+              effort: null,
+              agent: null,
+              source: "read",
+            },
+            {
+              role: "main",
+              host: "antigravity",
+              model: null,
+              effort: null,
+              agent: null,
+              source: "read",
+            },
+          ]),
+        );
+      } finally {
+        lock.exec("ROLLBACK");
+        lock.close();
+        fs.chmodSync(claudeFile, 0o600);
+      }
     });
   });
 

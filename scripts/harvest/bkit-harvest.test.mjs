@@ -12,12 +12,15 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { test as nodeTest } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { zstdCompressSync } from "node:zlib";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import * as harvestModule from "./bkit-harvest.mjs";
+import { fixtureReport, FIXTURE_PLATFORMS, reportsByPlatform } from "./fixture-report.mjs";
 import {
   activeSpans,
   activityIndex,
@@ -3487,6 +3490,322 @@ await test("ignores non-read shell commands mentioning .agents/rules.md after co
   const finalCounts = tally.done();
   assert.equal(finalCounts.compactions, 2);
   assert.equal(finalCounts.compactionRulesRereads, 1);
+});
+
+// The harvest reads every host through shared/chats.ts (loaded as TypeScript source) ---------------
+
+const loadChats = async () => {
+  const { tsImport } = await import("tsx/esm/api");
+  return tsImport("../../.bkit/core/engine/shared/chats.ts", import.meta.url);
+};
+
+await test("tallyOf fed shared/chats.ts records of a Claude Code, Codex and OpenCode fixture gives the counts the old scanners gave", async () => {
+  const harvest = await import("./bkit-harvest.mjs");
+  const chats = await loadChats();
+  const h = fs.mkdtempSync(path.join(tmp, "tally-home-"));
+  makeClaude(h, repoDir, sid);
+  makeCodex(h, repoDir);
+  makeOpencode(h, repoDir);
+  const tally = async (platform) => {
+    const [entry] = await chats.listChats(h, { platforms: [platform] });
+    const { main, subs } = await chats.readChat(entry);
+    const recs = (x) => (Array.isArray(x) ? x : x.records);
+    return { main: harvest.tallyOf(recs(main)).done(), subs: subs.map((s) => harvest.tallyOf(recs(s.records)).done()) };
+  };
+
+  const claude = await tally("claude-code");
+  assert.equal(claude.main.turns, 2, "the <synthetic> message is not a turn");
+  assert.equal(claude.main.tokens.read, 4000);
+  assert.equal(claude.main.tokens.contextPeak, 3000);
+  assert.equal(claude.main.compactions, 1);
+  assert.deepEqual(claude.main.tools.Bash, { calls: 1, errors: 0 });
+  assert.deepEqual(claude.main.tools.mcp__github, { calls: 1, errors: 1 });
+  assert.equal(claude.subs.length, 1);
+  assert.equal(claude.subs[0].turns, 1);
+  assert.equal(claude.subs[0].tokens.read, 2000);
+
+  const codex = await tally("codex");
+  assert.equal(codex.main.turns, 2, "the repeated token_count is one turn");
+  assert.equal(codex.main.tokens.read, 22500);
+  assert.equal(codex.main.tokens.cacheRead, 19000);
+  assert.equal(codex.main.compactions, 1);
+  assert.equal(codex.main.tools.exec_command.errors, 1);
+  assert.equal(codex.subs[0].tokens.read, 2000);
+
+  const opencode = await tally("opencode");
+  assert.equal(opencode.main.turns, 1);
+  assert.equal(opencode.main.tokens.read, 10000);
+  assert.equal(opencode.main.tools.shell.errors, 1);
+  assert.equal(opencode.subs[0].tokens.read, 500);
+}, { needsSqlite: true });
+
+await test("the harvest lists an Antigravity subagent and a Cursor CLI subagent under the chat that started them", async () => {
+  const h = fs.mkdtempSync(path.join(tmp, "subs-home-"));
+  // Antigravity: a spawner chat and a child whose step 1 (type 101) names the spawner at 114.4.3.
+  const agy = path.join(h, ".gemini", "antigravity", "conversations");
+  fs.mkdirSync(agy, { recursive: true });
+  const agyChat = (id, steps) => {
+    const db = new sqlite.DatabaseSync(path.join(agy, `${id}.db`));
+    db.exec(`create table steps (idx integer primary key, step_type integer, status integer, has_subtrajectory numeric, metadata blob,
+      error_details blob, permissions blob, task_details blob, render_info blob, step_payload blob, step_format integer);
+      create table gen_metadata (idx integer primary key, data blob, size integer);
+      create table trajectory_metadata_blob (id text primary key, data blob)`);
+    db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+      pb([2, pbTime(ms(0))], [6, id]),
+    );
+    const ins = db.prepare("insert into steps (idx, step_type, status, metadata, step_payload) values (?, ?, 3, ?, ?)");
+    for (const [idx, type, pay] of steps) ins.run(idx, type, pb([1, pbTime(ms(idx))]), pay);
+    db.prepare("insert into gen_metadata values (0, ?, 0)").run(
+      pb([1, pb([19, "gemini-3.5-flash"], [4, pb([2, 10], [3, 1], [5, 1])])]),
+    );
+    db.close();
+  };
+  agyChat("ag-spawner", [[0, 14, pb([19, pb([2, "/bkit-debug 657"])])]]);
+  agyChat("ag-child", [
+    [0, 14, pb([19, pb([2, "go"])])],
+    [1, 101, pb([114, pb([4, pb([3, "ag-spawner"], [4, "read .agents/plugins/bkit/agents/bkit-debug-x.md"])])])],
+  ]);
+  // Cursor CLI: a chat and a subagent chat naming it in the store.db meta.
+  const cliChat = (id, info) => {
+    const dir = path.join(h, ".cursor", "chats", "h1", id);
+    fs.mkdirSync(dir, { recursive: true });
+    const db = new sqlite.DatabaseSync(path.join(dir, "store.db"));
+    db.exec("create table meta (key text primary key, value text); create table blobs (id text primary key, data blob)");
+    const msg = Buffer.from(JSON.stringify({ role: "assistant", content: [{ type: "text", text: "work" }] }));
+    const hash = (buf) => createHash("sha256").update(buf).digest("hex");
+    const mid = hash(msg);
+    const root = pb([1, Buffer.from(mid, "hex")], [21, pb([1, repoDir], [2, "dev"])], [22, "cli"]);
+    const rid = hash(root);
+    const put = db.prepare("insert into blobs values (?, ?)");
+    put.run(mid, msg);
+    put.run(rid, root);
+    db.prepare("insert into meta values ('0', ?)").run(
+      Buffer.from(JSON.stringify({ latestRootBlobId: rid, ...(info ? { subagentInfo: info } : {}) })).toString("hex"),
+    );
+    db.close();
+  };
+  cliChat("cli-root");
+  cliChat("cli-sub", { parentAgentId: "cli-root", typeName: "explore" });
+
+  const res = await scan({ hosts: hostsFor(h, ["antigravity", "cursor"]), statsFile: path.join(tmp, "subs.jsonl"), settleHours: 24 });
+  assert.equal(res.byPlatform.antigravity.found, 1, "the child is not a main chat");
+  assert.equal(res.byPlatform.cursor.found, 1, "the CLI subagent is not a main chat");
+  const rows = readLedger(path.join(tmp, "subs.jsonl"));
+  assert.ok(rows.some((r) => r.key === "antigravity:ag-spawner" && r.agents.total.n === 1));
+  assert.ok(rows.some((r) => r.key === "cursor:cli-root" && r.agents.byAgent.explore?.n === 1));
+}, { needsSqlite: true });
+
+// The five-host fixture home and its pre-move report -------------------------------------------
+
+const FIXTURE_HOME = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "five-hosts");
+const FIXTURE_SNAPSHOT = path.join(path.dirname(FIXTURE_HOME), "five-hosts-stats.md");
+
+/** Every file under `dir`, recursively. */
+const filesUnder = (dir) =>
+  fs.existsSync(dir)
+    ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => fs.statSync(f).isFile())
+    : [];
+
+/** The lines of `a` not in `b`, as a multiset difference. */
+function linesOnlyIn(a, b) {
+  const left = new Map();
+  for (const l of b.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
+  const out = [];
+  for (const l of a.split("\n")) {
+    const n = left.get(l) ?? 0;
+    if (n > 0) left.set(l, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/** The `N` of a report's `Generated ... from N chats` line. */
+const chatsIn = (report) => Number(/ from (\d+) chats /.exec(report)?.[1] ?? NaN);
+
+await test("harvest/stats.md from a five-host fixture home matches the pre-move snapshot apart from the listed fixes", async () => {
+  assert.ok(fs.existsSync(FIXTURE_HOME), `the fixture home ${path.relative(process.cwd(), FIXTURE_HOME)} exists`);
+  assert.ok(fs.existsSync(FIXTURE_SNAPSHOT), `the snapshot ${path.relative(process.cwd(), FIXTURE_SNAPSHOT)} exists`);
+  const snapshotText = fs.readFileSync(FIXTURE_SNAPSHOT, "utf8");
+  assert.ok(!snapshotText.includes(os.homedir()), "the snapshot holds no real home path");
+  const before = reportsByPlatform(snapshotText);
+  const now = reportsByPlatform(await fixtureReport(harvestModule, FIXTURE_HOME));
+  assert.deepEqual([...before.keys()], FIXTURE_PLATFORMS, "the snapshot holds one report per host");
+  assert.deepEqual([...now.keys()], FIXTURE_PLATFORMS);
+  for (const p of FIXTURE_PLATFORMS) assert.ok(chatsIn(before.get(p)) >= 1, `the fixture home holds a ${p} chat`);
+
+  const diff = (p) =>
+    `${p} report differs from the snapshot:\n- ${linesOnlyIn(before.get(p), now.get(p)).join("\n- ")}\n+ ${linesOnlyIn(now.get(p), before.get(p)).join("\n+ ")}`;
+
+  // Claude Code: no listed fix touches it.
+  assert.equal(now.get("claude-code"), before.get("claude-code"), diff("claude-code"));
+
+  // Codex: the only listed fix drops the parent history a subagent's file copies; with no such
+  // copy in the fixture the report is unchanged, so a chat or call counted twice shows here.
+  const codexHeads = filesUnder(path.join(FIXTURE_HOME, ".codex"))
+    .filter((f) => /rollout-.*\.jsonl(\.zst)?$/.test(f))
+    .map((f) => {
+      const buf = fs.readFileSync(f);
+      const text = (f.endsWith(".zst") ? zstdDecompressSync(buf) : buf).toString("utf8");
+      return JSON.parse(text.split("\n")[0]);
+    });
+  assert.ok(codexHeads.length >= 3, "the fixture holds a sessions/ rollout, its .jsonl.zst copy and an archived_sessions/ rollout");
+  const copiesParentHistory = codexHeads.some((h) => (h.payload?.subagent_history_start_ordinal ?? 0) > 0);
+  if (!copiesParentHistory) assert.equal(now.get("codex"), before.get("codex"), diff("codex"));
+  else assert.ok(chatsIn(now.get("codex")) === chatsIn(before.get("codex")), `${diff("codex")}\nthe Codex chat count changed`);
+
+  // OpenCode: the only listed fix reads rows still in the database's -wal file.
+  const opencodeWal = filesUnder(path.join(FIXTURE_HOME, ".local", "share", "opencode")).some((f) => f.endsWith("-wal"));
+  if (!opencodeWal) assert.equal(now.get("opencode"), before.get("opencode"), diff("opencode"));
+
+  // Cursor CLI and Antigravity subagents move under the chat that started them: fewer main chats,
+  // never more. The fixture's Antigravity subagent was a main chat before the move.
+  assert.ok(chatsIn(now.get("cursor")) <= chatsIn(before.get("cursor")), diff("cursor"));
+  assert.ok(chatsIn(now.get("antigravity")) < chatsIn(before.get("antigravity")), diff("antigravity"));
+}, { needsSqlite: true });
+
+/**
+ * `report` with each `[from, to]` edit applied: the block of lines `from` must occur exactly once
+ * and is replaced by the lines `to`.
+ */
+function withEdits(report, edits) {
+  let lines = report.split("\n");
+  for (const [from, to] of edits) {
+    const at = [];
+    for (let i = 0; i + from.length <= lines.length; i++) {
+      if (from.every((l, k) => lines[i + k] === l)) at.push(i);
+    }
+    assert.equal(at.length, 1, `the snapshot holds this block exactly once:\n${from.join("\n")}`);
+    lines = [...lines.slice(0, at[0]), ...to, ...lines.slice(at[0] + from.length)];
+  }
+  return lines.join("\n");
+}
+
+/** `report`'s `Generated ... from N chats` line, with N set to `chats`. */
+function generatedLine(report, chats) {
+  const line = report.split("\n").find((l) => l.startsWith("Generated "));
+  return [line, line.replace(/ from \d+ chats /, ` from ${chats} chats `)];
+}
+
+await test("the five-host fixture's Cursor and Antigravity reports change from the snapshot only by the subagent fold", async () => {
+  const before = reportsByPlatform(fs.readFileSync(FIXTURE_SNAPSHOT, "utf8"));
+  // A fresh module instance: the shared one's repo cache holds the repos earlier tests resolved,
+  // which would name the fixture's repo where the snapshot shows only its fingerprint.
+  const freshHarvest = await import(`./bkit-harvest.mjs?five-host-fold`);
+  const now = reportsByPlatform(await fixtureReport(freshHarvest, FIXTURE_HOME));
+  const edit = (from, to) => [[from], to];
+
+  // The Cursor CLI subagent was a main chat of its own; it now folds into the chat that started it.
+  const [cursorGen, cursorGenNow] = generatedLine(before.get("cursor"), 3);
+  const cursorExpected = withEdits(before.get("cursor"), [
+    edit(cursorGen, [cursorGenNow]),
+    edit("| 2026-W43 (2026-10-19) | - | 4 | 0 | 1 | 0 | 3 | 0.0 | - | - | 0 |", ["| 2026-W43 (2026-10-19) | - | 3 | 0 | 1 | 0 | 2 | 0.0 | - | - | 0 |"]),
+    edit("| cursor | 4 | 0 | 3 | 0.0 | - | - | 4 |", ["| cursor | 3 | 0 | 2 | 0.0 | - | - | 3 |"]),
+    edit("| (not recorded) | - | cursor | 3 | 0 | 3 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | - | 0 |", [
+      "| (not recorded) | - | cursor | 2 | 0 | 3 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | - | 0 |",
+    ]),
+    [
+      ["| 2026-10-23 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 0 |", "| 2026-10-23 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 0 |"],
+      ["| 2026-10-23 | (no repo) | - | other | 0.0 | 2 | 1 | 0 | 0 | 0 | 0 |"],
+    ],
+  ]);
+  assert.equal(now.get("cursor"), cursorExpected);
+
+  // The Antigravity subagent was a main chat of its own; it now folds into the debug chat that
+  // started it, so that chat gains its turn, its agent row and its minute.
+  const [agGen, agGenNow] = generatedLine(before.get("antigravity"), 2);
+  const agExpected = withEdits(before.get("antigravity"), [
+    edit(agGen, [agGenNow]),
+    edit("| 2026-W43 (2026-10-19) | - | 3 | 2 | 0 | 0 | 1 | 0.0 | 0.0 | - | 0 |", ["| 2026-W43 (2026-10-19) | - | 2 | 2 | 0 | 0 | 0 | 0.0 | 0.0 | - | 0 |"]),
+    edit("| none | debug | 2 | 0.0 | 0.0 | 0.0 | 88% | 2 | 0 | 100% | 0.0 | 0 |", ["| none | debug | 2 | 0.0 | 0.0 | 0.0 | 88% | 2 | 1 | 100% | 0.0 | 0 |"]),
+    edit("| antigravity | 3 | 2 | 1 | 0.0 | 0.0 | - | 0 |", ["| antigravity | 2 | 2 | 0 | 0.0 | 0.0 | - | 0 |"]),
+    edit("| gemini-3-5-flash | gemini-3.5-flash | antigravity | 2 | 1 | 2 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | 9% | 0 |", [
+      "| gemini-3-5-flash | gemini-3.5-flash | antigravity | 1 | 1 | 2 | 0.0 | 0% | 0.0 | 0.0 | 0.0 | 9% | 0 |",
+    ]),
+    edit("| main session | 100% | 2 | 3 |", ["| main session | 100% | 2 | 3 |", "| bkit-debug-x | 0% | 1 | 1 |"]),
+    edit("| main session (workflow runs) | 2 | 0.01 | 88% | 2 | 5 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.5 | 0.0 |", [
+      "| main session (workflow runs) | 2 | 0.01 | 88% | 2 | 5 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.5 | 0.0 |",
+      "| bkit-debug-x | 1 | 0.00 | 9% | 1 | 0 | 0 | 0 | - | 0 / 0 | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |",
+    ]),
+    edit("| (no repo)#657 | - | - | 1 | 0.0 | 9% | 0 | - | - | - | - | - | - | - | 0 | - |", ["| (no repo)#657 | - | - | 1 | 0.0 | 9% | 1 | - | - | - | - | - | - | - | 0 | - |"]),
+    [
+      ["| 2026-10-19 | (no repo) | (no repo)#657 | workflow | 0.0 | 1 | 0 | 0 | 0 | 0 | 1 |", "| 2026-10-19 | (no repo) | - | other | 0.0 | 1 | 0 | 0 | 0 | 0 | 1 |"],
+      ["| 2026-10-19 | (no repo) | (no repo)#657 | workflow | 0.0 | 2 | 1 | 0 | 0 | 0 | 1 |"],
+    ],
+  ]);
+  assert.equal(now.get("antigravity"), agExpected);
+}, { needsSqlite: true });
+
+await test("the harvest counts each Codex chat and model call once across sessions, its .zst copy and archived_sessions, with subagents under their parent", async () => {
+  const h = fs.mkdtempSync(path.join(tmp, "codex-copies-home-"));
+  const sessions = path.join(h, ".codex", "sessions", "2026", "10", "19");
+  const archived = path.join(h, ".codex", "archived_sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.mkdirSync(archived, { recursive: true });
+  const ev = (min, type, payload) => line({ timestamp: at(min), type, payload });
+  const call = (min, total, input) =>
+    ev(min, "event_msg", {
+      type: "token_count",
+      info: {
+        total_token_usage: { total_tokens: total },
+        last_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 10, total_tokens: input + 10 },
+      },
+    });
+  const main = [
+    ev(0, "session_meta", { id: "codex-main", cwd: repoDir, cli_version: "0.146.0", source: "cli" }),
+    ev(0, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex", effort: "high" }),
+    ev(1, "event_msg", { type: "user_message", message: "$bkit-build 652" }),
+    call(2, 1000, 1000),
+    call(3, 2500, 1500),
+  ].join("");
+  const sub = [
+    ev(2, "session_meta", {
+      id: "codex-sub",
+      cwd: repoDir,
+      cli_version: "0.146.0",
+      source: { subagent: { thread_spawn: { parent_thread_id: "codex-main", depth: 1, agent_role: "explorer" } } },
+    }),
+    ev(2, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex-mini", effort: "low" }),
+    call(3, 400, 400),
+  ].join("");
+  const archivedOnly = [
+    ev(30, "session_meta", { id: "codex-archived", cwd: repoDir, cli_version: "0.146.0", source: "cli" }),
+    ev(30, "turn_context", { turn_id: "t1", cwd: repoDir, model: "gpt-5.5-codex", effort: "medium" }),
+    call(31, 700, 700),
+  ].join("");
+  // Each chat in sessions/, as a .jsonl.zst copy beside it and again in archived_sessions/.
+  for (const [name, text] of [
+    ["rollout-2026-10-19T01-00-00-codex-main.jsonl", main],
+    ["rollout-2026-10-19T01-02-00-codex-sub.jsonl", sub],
+  ]) {
+    fs.writeFileSync(path.join(sessions, name), text);
+    fs.writeFileSync(path.join(sessions, `${name}.zst`), zstdCompressSync(Buffer.from(text)));
+    fs.writeFileSync(path.join(archived, name), text);
+    fs.writeFileSync(path.join(archived, `${name}.zst`), zstdCompressSync(Buffer.from(text)));
+  }
+  fs.writeFileSync(
+    path.join(archived, "rollout-2026-10-19T01-30-00-codex-archived.jsonl.zst"),
+    zstdCompressSync(Buffer.from(archivedOnly)),
+  );
+  age(path.join(h, ".codex"));
+
+  const file = path.join(tmp, "codex-copies.jsonl");
+  const res = await scan({ hosts: hostsFor(h, ["codex"]), statsFile: file, settleHours: 24 });
+  assert.equal(res.byPlatform.codex.error, null);
+  assert.equal(res.byPlatform.codex.found, 2, "two chats: the subagent and every copy fold into them");
+  const rows = readLedger(file).filter((r) => r.kind === "chat");
+  assert.deepEqual(rows.map((r) => r.key).sort(), ["codex:codex-archived", "codex:codex-main"]);
+  const mainRow = rows.find((r) => r.key === "codex:codex-main");
+  assert.equal(mainRow.usage.main.turns, 2, "each main-chat call once");
+  assert.equal(mainRow.usage.total.turns, 3, "the subagent's one call once");
+  assert.equal(mainRow.usage.total.tokens.read, 2900);
+  assert.equal(mainRow.agents.total.n, 1, "one subagent, not one per copy");
+  assert.equal(mainRow.agents.byAgent.explorer.n, 1);
+  assert.equal(mainRow.session.prompts, 1);
+  assert.deepEqual(validateTotals(mainRow), { ok: true });
+  const archivedRow = rows.find((r) => r.key === "codex:codex-archived");
+  assert.equal(archivedRow.usage.total.turns, 1);
+  assert.equal(archivedRow.agents.total.n, 0);
+  assert.deepEqual(validateTotals(archivedRow), { ok: true });
 });
 
 fs.rmSync(tmp, { recursive: true, force: true });

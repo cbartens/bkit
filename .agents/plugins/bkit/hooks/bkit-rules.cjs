@@ -40,12 +40,15 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
+const RULES_HOST = "antigravity";
+
 // --- Rules-read advisory: the startup and post-compaction `.agents/rules.md` nudges (bkit
 // renders them from this one source into Codex, Antigravity and OpenCode `bkit-rules.*`).
 // Advisory only: names `.agents/rules.md` and no other file, never blocks and never throws.
-// Needs `fs`, `os` and `path` in scope; the host's own code above declares them. Plain
-// declarations only — no `export` and no `import`: renderParts copies these bytes into each
-// host template, so either would make the rendered CJS hook invalid.
+// Needs `fs`, `os`, `path` and `RULES_HOST` (the host name the state file records) in scope;
+// the host's own managed block above declares them. Plain declarations only — no `export` and
+// no `import`: renderParts copies these bytes into each host template, so either would make the
+// rendered CJS hook invalid.
 
 const RULES_READ_ADVISORY =
   "[bkit] Required reading before any other action: read `.agents/rules.md` and follow every rule in it.";
@@ -152,6 +155,21 @@ function writeRulesStateFile(file, payload) {
   }
 }
 
+/**
+ * The host to record: `host` when named, else the `RULES_HOST` constant the host file's managed
+ * block declares, else null.
+ */
+function rulesHostName(host) {
+  if (typeof host === "string" && host !== "") return host;
+  return typeof RULES_HOST === "string" && RULES_HOST !== "" ? RULES_HOST : null;
+}
+
+/** A state file's body: `extra`, plus the host that wrote it when `rulesHostName` finds one. */
+function rulesStateBody(extra, host) {
+  const named = rulesHostName(host);
+  return named === null ? extra : { ...extra, host: named };
+}
+
 /** Opportunistic TTL: drops regular state files older than 24h inside a trusted state dir. */
 function rulesAdvisoryGc() {
   try {
@@ -173,14 +191,15 @@ function rulesAdvisoryGc() {
 /**
  * Emit the post-compaction advisory immediately (Codex `SessionStart` `source === "compact"`)
  * while marking `sessionId` startup-advised so a later `PreToolUse` does not emit startup text.
+ * `host` names the host in the state file, as `rulesReadAdviceOnce` does.
  */
-function rulesCompactAdvice(sessionId) {
+function rulesCompactAdvice(sessionId, host) {
   const file = rulesAdvisoryFile(sessionId);
   rulesCompactPendingInProcess.delete(file);
   rulesCompactConsumedInProcess.add(file);
   rulesAdvisedInProcess.add(file);
   try {
-    writeRulesStateFile(file, { at: Date.now() });
+    writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
     rulesCompactConsumedInProcess.delete(file);
     rulesAdvisoryGc();
   } catch {
@@ -211,9 +230,11 @@ function rearmRulesCompactAdvice(sessionId) {
  * The startup advisory the first time `sessionId` is seen, `RULES_COMPACT_ADVISORY` once after
  * `rearmRulesCompactAdvice(sessionId)`, and null otherwise. State lives in the OS temp dir —
  * never in the consumer repo — and is GC'd after 24h. Fail-open: a state-file error falls back
- * to in-process sets instead of throwing.
+ * to in-process sets instead of throwing. `host` (`claude-code`, `codex`, `cursor`, `opencode`
+ * or `antigravity`, default `RULES_HOST`) is written into the session's state file, so
+ * `bkit workflows start` in that chat can confirm which host it runs in.
  */
-function rulesReadAdviceOnce(sessionId) {
+function rulesReadAdviceOnce(sessionId, host) {
   const file = rulesAdvisoryFile(sessionId);
   let pendingCompact = rulesCompactPendingInProcess.has(file);
   try {
@@ -223,14 +244,19 @@ function rulesReadAdviceOnce(sessionId) {
       const onDiskPending =
         !rulesCompactConsumedInProcess.has(file) && raw.includes('"compactPending":true');
       pendingCompact = pendingCompact || onDiskPending;
-      if (!pendingCompact) return null;
-      writeRulesStateFile(file, { at: Date.now() });
+      if (!pendingCompact) {
+        const named = rulesHostName(host);
+        if (named !== null && !raw.includes(`"host":${JSON.stringify(named)}`))
+          writeRulesStateFile(file, rulesStateBody(JSON.parse(raw), host));
+        return null;
+      }
+      writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
       rulesCompactPendingInProcess.delete(file);
       rulesCompactConsumedInProcess.delete(file);
       rulesAdvisoryGc();
       return RULES_COMPACT_ADVISORY;
     }
-    writeRulesStateFile(file, { at: Date.now() });
+    writeRulesStateFile(file, rulesStateBody({ at: Date.now() }, host));
     rulesAdvisedInProcess.add(file);
     rulesCompactConsumedInProcess.delete(file);
     const rearmed = rulesCompactPendingInProcess.delete(file);
@@ -589,7 +615,7 @@ function bkitAntigravityRules(payload) {
   if (!payload || typeof payload !== "object") return null;
   if (payload.hookEventName === "SessionStart" || !payload.toolCall) {
     const sessionId = payload.conversationId ?? payload.session_id;
-    const advisory = rulesReadAdviceOnce(sessionId);
+    const advisory = rulesReadAdviceOnce(sessionId, "antigravity");
     if (!advisory) return {};
     return {
       injectSteps: [
@@ -602,7 +628,7 @@ function bkitAntigravityRules(payload) {
     };
   }
   const p = fromAntigravityPayload(payload);
-  const advisory = rulesReadAdviceOnce(p.session_id);
+  const advisory = rulesReadAdviceOnce(p.session_id, "antigravity");
   return advisory
     ? adviseOnce("rules", p.session_id, agCallSignature(p.tool_name, p.tool_input), advisory)
     : { decision: "allow" };
