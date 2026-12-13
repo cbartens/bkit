@@ -320,6 +320,8 @@ describe("bkit-text-ceiling lower and update", () => {
     expect(shown.length).toBeGreaterThan(0);
     expect(shown.join("\n")).toContain("10");
     expect(shown.join("\n")).toContain("20");
+    expect(shown.join("\n")).toContain("workflows: ceiling 10 -> +10 -> 20");
+    expect(shown.join("\n")).toContain("prompts:   ceiling  5 ->  +0 ->  5");
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
     await callUpdate({
       root: fx.root,

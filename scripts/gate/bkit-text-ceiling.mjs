@@ -374,8 +374,9 @@ function next(ctx, reasonFor) {
 }
 
 /**
- * The write path of `update`. `confirm` receives the old and new ceilings of each folder and
- * resolves true only when the person typed the confirmation; the record is written only then.
+ * The write path of `update`. `confirm` receives one aligned line per folder with its old ceiling,
+ * the signed change and the new ceiling, and resolves true only when the person typed the
+ * confirmation; the record is written only then.
  * Returns true when written.
  */
 export async function updateCeilings({ root, record, reason, confirm }) {
@@ -388,8 +389,24 @@ export async function updateCeilings({ root, record, reason, confirm }) {
     throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
   }
   const proposed = next(ctx, why);
-  const shown = Object.keys(FOLDERS)
-    .map((n) => `${n}: ceiling ${ctx.record?.[n]?.ceiling ?? "none"} -> ${proposed[n].ceiling}`)
+  const rows = Object.keys(FOLDERS).map((n) => {
+    const old = ctx.record?.[n]?.ceiling;
+    const now = proposed[n].ceiling;
+    const delta = typeof old === "number" ? now - old : null;
+    return {
+      name: `${n}:`,
+      old: String(old ?? "none"),
+      delta: delta === null ? "new" : `${delta < 0 ? "-" : "+"}${Math.abs(delta)}`,
+      now: String(now),
+    };
+  });
+  const width = (key) => Math.max(...rows.map((r) => r[key].length));
+  const shown = rows
+    .map(
+      (r) =>
+        `${r.name.padEnd(width("name"))} ceiling ${r.old.padStart(width("old"))} -> ` +
+        `${r.delta.padStart(width("delta"))} -> ${r.now.padStart(width("now"))}`,
+    )
     .join("\n");
   if (!(await confirm(shown))) {
     throw new CeilingError(
@@ -400,7 +417,7 @@ export async function updateCeilings({ root, record, reason, confirm }) {
   return true;
 }
 
-/** Shows the old and new ceilings on `output` and resolves true only when `input` answers UPDATE. */
+/** Shows the old ceiling, change and new ceiling on `output` and resolves true only when `input` answers UPDATE. */
 export async function typedConfirm(shown, { input = process.stdin, output = process.stdout } = {}) {
   const rl = readline.createInterface({ input, output });
   try {
