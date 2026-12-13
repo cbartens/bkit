@@ -7,9 +7,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { runCommand } from "../lib";
+import { runCommand, utcMonth } from "../lib";
 import { COMMANDS } from "../registry";
 import { newRecord, writeParkedCommits, writeRecord } from "./ledgers";
 import {
@@ -1292,6 +1292,137 @@ describe("bkit worktrees remove", () => {
 
       expect(result).toMatchObject({ removed: true, branchDeleted: true });
       expect(fs.existsSync(wt)).toBe(false);
+    });
+
+    describe("with the run's own engine-call rows appended to its status file", () => {
+      beforeEach(() => vi.stubEnv("BKIT_ENGINE_JOURNAL", "on"));
+      afterEach(() => vi.unstubAllEnvs());
+
+      const statusRel = path.join("docs", "plans", utcMonth(), "logs", FID, "status.jsonl");
+      const startedRow = `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`;
+      const frictionRel = path.join(".bkit", "friction.jsonl");
+      const frictionRow = (key: string) => `${JSON.stringify({ kind: "friction", key })}\n`;
+      const engineCalls = (wt: string) =>
+        fs
+          .readFileSync(path.join(wt, statusRel), "utf-8")
+          .split("\n")
+          .filter((l) => l.includes('"engine-call"'));
+
+      /** A landed worktree whose committed status file holds one IN_PROGRESS build run. */
+      function landedRun() {
+        const cwd = repo();
+        fs.mkdirSync(path.dirname(path.join(cwd, statusRel)), { recursive: true });
+        fs.writeFileSync(path.join(cwd, statusRel), startedRow);
+        fs.mkdirSync(path.join(cwd, ".bkit"), { recursive: true });
+        fs.writeFileSync(path.join(cwd, frictionRel), frictionRow("committed"));
+        git(cwd, "add", statusRel, frictionRel);
+        git(cwd, "commit", "-qm", "run status");
+        const origin = withOrigin(cwd);
+        git(cwd, "push", "-q", "origin", "dev");
+        return { cwd, origin, wt: linked(cwd, FID, true) };
+      }
+
+      it("removes the worktree on the first call, past the row that call appended", async () => {
+        const { cwd, wt } = landedRun();
+        const r = await remove(cwd, `--branch=feat/${FID}`);
+        expect(r.err).not.toContain("uncommitted work");
+        expect(r.json).toMatchObject({ removed: true, reason: null, branchDeleted: true });
+        expect(fs.existsSync(wt)).toBe(false);
+      });
+
+      it("removes the worktree on a repeat call after an earlier call was refused as not-landed", async () => {
+        const { cwd, wt } = landedRun();
+        fs.writeFileSync(path.join(wt, "work.txt"), "run work\n");
+        git(wt, "add", "work.txt");
+        git(wt, "commit", "-qm", "run work");
+
+        const first = await remove(cwd, `--branch=feat/${FID}`);
+        expect(first.json).toMatchObject({ removed: false, reason: "not-landed" });
+        expect(git(wt, "status", "--porcelain")).toBe(`M ${statusRel}`);
+        expect(engineCalls(wt)).toHaveLength(1);
+
+        git(cwd, "merge", "-q", "--ff-only", `feat/${FID}`);
+        git(cwd, "push", "-q", "origin", "dev");
+        const again = await remove(cwd, `--branch=feat/${FID}`);
+        expect(again.err).not.toContain("uncommitted work");
+        expect(again.json).toMatchObject({ removed: true, reason: null, branchDeleted: true });
+        expect(fs.existsSync(wt)).toBe(false);
+      });
+
+      it("still refuses appended friction rows as uncommitted", async () => {
+        const { cwd, wt } = landedRun();
+        fs.appendFileSync(path.join(wt, frictionRel), frictionRow("hook-exit"));
+        const r = await remove(cwd, `--branch=feat/${FID}`);
+        expect(r.json).toMatchObject({
+          removed: false,
+          reason: "uncommitted",
+          branchDeleted: false,
+        });
+        expect(r.err).toContain(frictionRel);
+        expect(engineCalls(wt)).toHaveLength(1);
+        expect(fs.readFileSync(path.join(wt, frictionRel), "utf-8")).toContain("hook-exit");
+      });
+
+      it("still refuses friction rows alone as uncommitted", () => {
+        const { cwd, wt } = landedRun();
+        fs.appendFileSync(path.join(wt, frictionRel), frictionRow("hook-exit"));
+        const messages: string[] = [];
+        const result = removeWorktree(cwd, FID, `feat/${FID}`, (m) => messages.push(m));
+        expect(result).toMatchObject({
+          removed: false,
+          reason: "uncommitted",
+          branchDeleted: false,
+        });
+        expect(messages.join("\n")).toContain(frictionRel);
+        expect(fs.existsSync(wt)).toBe(true);
+        expect(git(wt, "status", "--porcelain")).toBe(`M ${frictionRel}`);
+      });
+
+      it.each([
+        {
+          change: "another dirty path",
+          make: (wt: string) => fs.writeFileSync(path.join(wt, "notes.txt"), "real work\n"),
+          named: "notes.txt",
+        },
+        {
+          change: "an edited committed row",
+          make: (wt: string) =>
+            fs.writeFileSync(
+              path.join(wt, statusRel),
+              startedRow.replace("2026-12-01", "2026-12-02"),
+            ),
+          named: statusRel,
+        },
+        {
+          change: "a removed committed row",
+          make: (wt: string) => fs.writeFileSync(path.join(wt, statusRel), ""),
+          named: statusRel,
+        },
+        {
+          change: "a staged edit under the appended rows",
+          make: (wt: string) => {
+            fs.writeFileSync(path.join(wt, statusRel), `${startedRow}{"type":"note"}\n`);
+            git(wt, "add", statusRel);
+            fs.writeFileSync(path.join(wt, statusRel), startedRow);
+          },
+          named: statusRel,
+        },
+      ])("still refuses $change as uncommitted", async ({ make, named }) => {
+        const { cwd, wt } = landedRun();
+        make(wt);
+        const staged = git(wt, "diff", "--cached");
+        const r = await remove(cwd, `--branch=feat/${FID}`);
+        expect(r.json).toMatchObject({
+          removed: false,
+          reason: "uncommitted",
+          branchDeleted: false,
+        });
+        expect(r.err).toContain(`holds uncommitted work — preserved: `);
+        expect(r.err).toContain(named);
+        expect(fs.existsSync(wt)).toBe(true);
+        expect(git(wt, "diff", "--cached")).toBe(staged);
+        expect(git(cwd, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
+      });
     });
 
     it("deletes the proved local and remote branch at their landed tips", async () => {

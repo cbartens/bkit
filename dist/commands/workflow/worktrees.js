@@ -1449,6 +1449,30 @@ function dirtyWork(root, wt, landed) {
         }
     });
 }
+/**
+ * True when nothing is staged in `wt` and its only change is `engine-call` rows the
+ * dispatch seam appended after the last commit to the run's own status file (the
+ * `docs/plans/{YYYYMM}/logs/{fid}/status.jsonl` `dirty` lists, any month), such as the
+ * row each `worktrees remove` call writes there. Appended `friction` rows are not set
+ * aside: removal deletes the worktree, so they would be lost.
+ */
+function onlyJournalRows(wt, fid, dirty) {
+    const statusRel = dirty.find((file) => {
+        const [docs, plans, month, logs, owner, name, ...rest] = file.split("/");
+        return (docs === "docs" &&
+            plans === "plans" &&
+            /^[0-9]{6}$/.test(month ?? "") &&
+            logs === "logs" &&
+            owner === fid &&
+            name === "status.jsonl" &&
+            rest.length === 0);
+    });
+    if (statusRel === undefined || !cleanupRead(wt, ["diff", "--cached", "--quiet"]).ok)
+        return false;
+    const statusFile = path.join(wt, statusRel);
+    const journal = journalRowsAppended(wt, statusFile);
+    return journal !== null && journal.size === 1 && journal.has(path.relative(wt, statusFile));
+}
 /** The worktree (main checkout included) with `branch` checked out, else null. */
 export function worktreeHolding(root, branch) {
     const result = cleanupRead(root, ["worktree", "list", "--porcelain"]);
@@ -1577,7 +1601,7 @@ export function removeWorktree(cwd, fid, branch, log, options = {}) {
     }
     if (fs.existsSync(wt)) {
         const dirty = dirtyWork(root, wt, options.landed === true);
-        if (dirty.length > 0) {
+        if (dirty.length > 0 && !onlyJournalRows(wt, fid, dirty)) {
             log(`${wt} holds uncommitted work — preserved: ${dirty.join(", ")}`);
             return result(false, "uncommitted");
         }
