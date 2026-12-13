@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A board with no stated rule is ordered by filing order. Example: a search feature and an authorisation bypass share a band, and the next pass reshuffles both. The failure this audit targets is a ranking that cannot be re-derived. Rule 1 picks the band, and Rule 2 moves it. The rules live in this template beside the ranking, so a later run on the same board gets the same answer.
 

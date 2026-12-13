@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Each agent host reads its own permissions, hooks, tool servers and model picks, and nobody reviews them as config. A broad allow rule lands in a one-line diff, a local override lives on one laptop, and a tool server holds a write token nobody scoped. The failure this audit targets is an agent doing something that one host's config would have blocked, because the host it ran in was configured differently. Examples: force-push is denied in one host and allowed in another; a tool server holds an admin token where read access would do; a hook is wired, but its script is not executable, so it never fires; or an issue body tells an agent with push rights to push, and nothing but prompt text stops it.
 

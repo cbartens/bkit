@@ -19,7 +19,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A static floor fails one way: coverage climbs, the gate stays far below it, and a large drop still passes green. Tightening off one run fails another way: branch coverage on identical code moves between runs, so the gate flakes, and a flaky gate gets disabled. The failure this audit targets is a floor left far under measured coverage, or a floor ratcheted onto noise.
 

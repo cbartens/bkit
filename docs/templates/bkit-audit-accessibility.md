@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 An automated gate that is switched on and waits for real content still covers only some rules and some routes. It does not cover keyboard use, screen readers, zoom or native apps. Re-finding what CI already blocks wastes the run.
 

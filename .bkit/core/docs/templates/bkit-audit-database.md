@@ -21,7 +21,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Migrations and integration tests exercise queries, but neither checks that privileges, policies and constraints match what the code assumes. The failure this audit targets is **a control that reads as enforced in the migration text but is not enforced in the live catalogue**: for example, a `REVOKE` undone by the platform's default privileges, a tenant table with no row-level policy, or a `CHECK` that evaluates to `NULL` (not `FALSE`) for the shape it should reject. Only the catalogue knows, so query it.
 

@@ -16,7 +16,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Privacy rules land with features, and nothing re-reads them together. The failure this audit targets is the drift that follows. Examples: a new table without retention, a processor missing from the list, a deletion that cascades only through the tables that existed when it was written, a privacy policy that describes an older app. None of these fails a test. Most findings are owner decisions (keep / prune / anonymise), not code changes.
 

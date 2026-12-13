@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 An error tracker does not tell a bug apart from a handled outcome logged at error. Both arrive unresolved, and the second kind is usually most of the stream. The failure this audit targets is noise that trains people to ignore the board, so the one real defect goes unread.
 

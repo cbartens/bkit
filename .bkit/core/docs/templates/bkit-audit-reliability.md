@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Failure paths are the least tested. The happy path is tested, while a vendor outage stays unwalked until it happens. The failure this audit targets is a dependency that is slow, down or delivered twice, while the call site answers with success. For example, a write whose error is dropped: the route returns success, no event fires, and no dashboard sees it. Each new call site drifts that answer.
 

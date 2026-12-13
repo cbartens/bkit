@@ -9,7 +9,7 @@
 > [!CAUTION]
 > **Purpose:** The implementation plan: pre-flight checks, gates, the runbook, verification and rollback.
 
-## Context & Goals
+## Context
 
 [The problem or feature, and why it is needed. Initially set to `PENDING`.]
 

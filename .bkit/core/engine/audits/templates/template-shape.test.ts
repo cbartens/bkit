@@ -68,7 +68,7 @@ const STANDING_WORD = /\b(?:NEVER|ALWAYS|MUST|ONLY)\b/;
 
 const PLAN_HEADINGS = [
   "# [Plan Title] Implementation Plan",
-  "## Context & Goals",
+  "## Context",
   "## 👤 ⚠️ Acceptance Scenario",
   "### Narrative",
   "### Success Criteria",
@@ -207,6 +207,30 @@ describe("template shape", () => {
       lostSteps,
       promptDefers: /Follow all instruction in template|Template read-only rules/.test(prompt),
     }).toEqual({ leftovers: [], lostSteps: [], promptDefers: false });
+  });
+
+  // `Success Criteria` is the plan's one list of what done means; a heading naming goals
+  // invites a second list that drifts from it.
+  it("no template uses the Context & Goals heading", () => {
+    const wrong = fs
+      .readdirSync(templatesDir())
+      .filter((f) => f.endsWith(".md"))
+      .filter((f) =>
+        /^#{1,6} Context & Goals\s*$/m.test(fs.readFileSync(path.join(templatesDir(), f), "utf-8")),
+      )
+      .sort();
+    expect(wrong).toEqual([]);
+  });
+
+  it("no prompt names the Context & Goals heading", () => {
+    const wrong = fs
+      .readdirSync(promptsDir())
+      .filter((f) => f.endsWith(".md"))
+      .filter((f) =>
+        fs.readFileSync(path.join(promptsDir(), f), "utf-8").includes("Context & Goals"),
+      )
+      .sort();
+    expect(wrong).toEqual([]);
   });
 
   it("audit templates carry Title and Key columns in their Findings table", () => {

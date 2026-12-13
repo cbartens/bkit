@@ -17,7 +17,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Green CI hides costly warnings. The failure this audit targets takes two forms. In the first, a step succeeds while the operation it ran was refused, skipped or ignored, and the annotation was the only signal. In the second, a deprecation with a deadline stays green until the runtime or API is removed, and CI goes red on a date nobody chose.
 

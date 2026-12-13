@@ -75,7 +75,7 @@ tools:
      - `class` (`mechanical|architectural`).
      - `fixable` (`true|false`).
      - `location` (`file:line`).
-     - `goal`: `in` or `out`, judged against the plan's `Context & Goals`, `Narrative`, `Success Criteria` and `Out of Scope`.
+     - `goal`: `in` or `out`, judged against the plan's `Context`, `Narrative`, `Success Criteria` and `Out of Scope`.
      - `done when`: the end state the fix leaves.
      - `test first`: a test file and a test name that fails on the finding.
    - A crash or data loss that can happen by accident is always `in`.

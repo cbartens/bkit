@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 Search engines and answer engines read the same public pages. The failure this audit targets is a silent indexing fault that stops traffic while the site still works. Examples: `noindex` leaking from preview config, a canonical pointing at a preview URL, or a sitemap listing login-gated pages.
 

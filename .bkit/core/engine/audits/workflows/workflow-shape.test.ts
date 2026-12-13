@@ -3496,12 +3496,7 @@ describe("challenge trend pause recommendation", () => {
 
 describe("plan conversion goal sections", () => {
   it("plan conversion creates every goal section the challenge reviewers judge against", () => {
-    expect(BRIEF_SECTIONS).toEqual([
-      "Context & Goals",
-      "Narrative",
-      "Success Criteria",
-      "Out of Scope",
-    ]);
+    expect(BRIEF_SECTIONS).toEqual(["Context", "Narrative", "Success Criteria", "Out of Scope"]);
     const text = fs.readFileSync(
       path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-convert.md"),
       "utf-8",

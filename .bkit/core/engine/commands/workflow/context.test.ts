@@ -1774,7 +1774,7 @@ describe("bkit context brief", () => {
   const PLAN = [
     "# Widget Status Implementation Plan",
     "",
-    "## Context & Goals",
+    "## Context",
     "",
     "Widgets need a status the API can set.",
     "",
@@ -1844,6 +1844,15 @@ describe("bkit context brief", () => {
     // A second brief for the same group takes the next number.
     const again = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
     expect(again.json.artifact).toBe(path.join(logs, "build-brief-2-2.md"));
+  });
+
+  it("brief carries the plan's Context section", async () => {
+    const { dir, plan, logs } = setup("context");
+    const r = await run(["brief", `--plan=${plan}`, "--next", `--dir=${logs}`], dir);
+    expect(r.code).toBe(0);
+    expect(read(r.json.artifact)).toContain(
+      "### Context\n\nWidgets need a status the API can set.",
+    );
   });
 
   it("brief --next reads a build-plan-execute-*-log.md written before the step rename", async () => {

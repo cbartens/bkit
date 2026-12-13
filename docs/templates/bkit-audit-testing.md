@@ -18,7 +18,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A green suite means the tests passed. It does not mean they could fail, that every promise has a test, or that the lanes run them. Coverage percentage misses both: a line can be covered by a test that asserts nothing, and a percentage cannot show behaviour that should exist but has no test. The failure this audit targets is a test that stays green when the behaviour it names is broken, or a promise with no test at the tier that would notice.
 

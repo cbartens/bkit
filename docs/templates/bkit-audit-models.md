@@ -20,7 +20,7 @@
 
 ## Universal Instructions
 
-### Context & Goals
+### Context
 
 A config id looks the same on the day it is delisted as on the day it was chosen. The failure this audit targets is a stale entry that looks the same as a working one until a fallback fires, which is the moment it has to work. Examples: a text-only model in a file chain, two chains that share one fallback that then disappears, a floating alias that now names a different model. Pull the live catalogue; do not remember ids, or infer them from version numbers.
 
