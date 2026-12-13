@@ -4176,6 +4176,17 @@ describe("bkit ledgers append --ledger=decisions provenance", () => {
       expect(count(await section(r, STATUS_B), "journal-pick")).toBe(1);
     });
 
+    it("a status-file error raised while linking a decision keeps its own exit code and message", async () => {
+      const r = repo();
+      put(r, STATUS_B, started("2026-12-01T10:00:00Z"));
+      const id = await issue(r, STATUS_B);
+      fs.appendFileSync(path.join(r, STATUS_B), "not json\n");
+      const failed = await decide(r, id, "malformed-pick");
+      expect(failed.code, failed.err).toBe(3);
+      expect(failed.err).toMatch(/860-x\/status\.jsonl line \d+ is not JSON/);
+      expect(failed.err).not.toContain("linking them to the run's");
+    });
+
     it("real appended decision revisions reach only their run summary after resume", async () => {
       const r = repo();
       put(r, STATUS_A, started("2026-11-09T10:00:00Z"));

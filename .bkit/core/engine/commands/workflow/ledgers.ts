@@ -2191,6 +2191,7 @@ function journalDecisions(file: string, workflow: string, run: Invocation, r: Ap
       );
     }
   } catch (err) {
+    if (err instanceof CommandError) throw err;
     throw new CommandError(
       EXIT_STAGE,
       `decision rows reached ${r.file}, but linking them to the run's ${path.basename(file)} failed (${(err as Error).message}); repeat the identical call${operation === undefined ? "" : ` (operation ${operation})`} to finish the link`,
