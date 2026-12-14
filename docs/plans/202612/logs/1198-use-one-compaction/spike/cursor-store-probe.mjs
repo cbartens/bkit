@@ -19,6 +19,7 @@ const visit = (o, pre) => {
       else if (v && typeof v === "object") visit(v, p + ".");
     }
 };
+let nonJsonCells = 0;
 for (const t of tables) {
   const cols = db.prepare(`PRAGMA table_info("${t}")`).all().map((c) => c.name);
   const rows = db.prepare(`SELECT * FROM "${t}"`).all();
@@ -30,10 +31,16 @@ for (const t of tables) {
       else if (v instanceof Uint8Array) s = Buffer.from(v).toString("utf8");
       if (s === null) continue;
       if (/^[0-9a-f]+$/i.test(s.trim()) && s.length % 2 === 0) s = Buffer.from(s.trim(), "hex").toString("utf8");
-      try { visit(JSON.parse(s), ""); } catch {}
+      try {
+        visit(JSON.parse(s), "");
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+        nonJsonCells += 1;
+      }
       for (const m of s.matchAll(/"([A-Za-z_]*(?:[Tt]oken|[Cc]ontext|[Uu]sage)[A-Za-z_]*)"\s*:\s*(\d+)/g)) (hits["regex:" + m[1]] ??= []).push(Number(m[2]));
     }
 }
+out.nonJsonCells = nonJsonCells;
 out.tokenLikeNumbers = hits;
 // Binary blobs (protobuf-like): search each for the varint and the decimal text of the given numbers.
 const varint = (n) => { const b = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return Buffer.from(b); };

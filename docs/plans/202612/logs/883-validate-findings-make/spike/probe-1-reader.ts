@@ -386,6 +386,7 @@ let bOk = 0,
   bEvidenceSeen = 0,
   bPriorSeen = 0,
   bLocationChanged = 0;
+let okFile: string | undefined;
 const bRefusals = new Map<string, number>();
 for (const f of buildFiles) {
   const text = fs.readFileSync(f, "utf-8");
@@ -400,6 +401,7 @@ for (const f of buildFiles) {
     continue;
   }
   bFindings += today.length;
+  if (okFile === undefined && today.length > 0) okFile = f;
   const blocks = blocksOf(text).tasks;
   for (const b of blocks) {
     const v = metaFields2(b.text);
@@ -437,13 +439,7 @@ console.log(
 console.log("today's refusal kinds:", Object.fromEntries(bRefusals));
 
 // Part B2: a real parsing report with the new fields written into its first block.
-const okFile = buildFiles.find((f) => {
-  try {
-    return parseFindings(fs.readFileSync(f, "utf-8"), f, cwd).length > 0;
-  } catch {
-    return false;
-  }
-})!;
+if (okFile === undefined) throw new Error("no parseable build-challenge report found for Part B2");
 const okText = fs.readFileSync(okFile, "utf-8");
 const okLines = okText.split("\n");
 const metaAt = okLines.findIndex((l) => /\*\*Severity:\*\*/.test(l) && /\*\*Location:\*\*/.test(l));
