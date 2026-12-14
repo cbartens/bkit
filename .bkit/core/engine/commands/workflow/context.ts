@@ -1144,6 +1144,8 @@ export interface BriefInput {
   isDone: (t: PlanTaskBlock) => boolean;
   /** The tests step's brief: the Derived Test Matrix rows for the group's tests replace the Reuse Inventory rows and Architecture entries. */
   testsOnly?: boolean;
+  /** Tests-only: tasks not done yet that the tests step skips because they have no planned tests left to write. */
+  skipped?: ReadonlySet<number>;
   /** Tests-only: the planned tests a test in their file already carries, with the line that test starts on. */
   existing?: ExistingTest[];
   /** Tests-only: the planned tests the group takes over from an earlier task, built in this run. */
@@ -1216,6 +1218,10 @@ export function briefText(o: BriefInput): { text: string; workBytes: number } {
     if (body !== undefined && body !== "") out.push(`### ${name}`, "", body, "");
   }
 
+  const isSkipped = (t: PlanTaskBlock) => !o.isDone(t) && (o.skipped?.has(t.task) ?? false);
+  const taskState = (t: PlanTaskBlock) =>
+    o.isDone(t) ? "done" : isSkipped(t) ? "no tests to write (code step still open)" : "open";
+
   out.push("## Where it fits", "");
   const nextGroup = o.groups.find(
     (g) => g.group > o.group.group && g.tasks.some((t) => !o.isDone(t)),
@@ -1231,16 +1237,15 @@ export function briefText(o: BriefInput): { text: string; workBytes: number } {
             ? "later"
             : "open";
     out.push(`- Group ${g.group}: ${g.title} — ${state}`);
-    for (const t of g.tasks)
-      out.push(`  - TASK ${t.task}: ${t.title} — ${o.isDone(t) ? "done" : "open"}`);
+    for (const t of g.tasks) out.push(`  - TASK ${t.task}: ${t.title} — ${taskState(t)}`);
   }
   out.push("");
 
-  const open = o.group.tasks.filter((t) => !o.isDone(t));
+  const open = o.group.tasks.filter((t) => !o.isDone(t) && !isSkipped(t));
   const work = ["## The work", ""];
   for (const t of open) work.push(t.text.trim(), "");
   const deps = [...new Set(open.flatMap((t) => t.dependsOn))]
-    .filter((n) => !o.group.tasks.some((t) => t.task === n))
+    .filter((n) => !open.some((t) => t.task === n))
     .sort((a, b) => a - b)
     .map((n) => o.groups.flatMap((g) => g.tasks).find((t) => t.task === n))
     .filter((t): t is PlanTaskBlock => t !== undefined);
@@ -1249,9 +1254,7 @@ export function briefText(o: BriefInput): { text: string; workBytes: number } {
     for (const t of deps) {
       const files = [...new Set([...t.create, ...t.update, ...t.delete].map((r) => r.file))];
       const where = files.length > 0 ? ` — ${files.map((f) => `\`${f}\``).join(", ")}` : "";
-      work.push(
-        `- TASK ${t.task} (group ${t.group}, ${o.isDone(t) ? "done" : "open"}): ${t.title}${where}`,
-      );
+      work.push(`- TASK ${t.task} (group ${t.group}, ${taskState(t)}): ${t.title}${where}`);
     }
     work.push("");
   }
@@ -1683,6 +1686,11 @@ export const contextCommand: CommandSpec = {
             return red === undefined || !RED_PROVEN.has(red.state);
           });
         const open = group.tasks.filter((t) => !isDone(t) && (!testsOnly || left(t).length > 0));
+        const skipped = testsOnly
+          ? new Set(
+              group.tasks.filter((t) => !isDone(t) && left(t).length === 0).map((t) => t.task),
+            )
+          : undefined;
         const tests = testsOnly ? open.flatMap(left).length : plannedTests(open).length;
         if (testsOnly && tests === 0) {
           ctx.emit({
@@ -1718,8 +1726,9 @@ export const contextCommand: CommandSpec = {
           planFile: String(ctx.flags.plan),
           group,
           groups: blocks.groups,
-          isDone: (t) => isDone(t) || (group.tasks.includes(t) && !open.includes(t)),
+          isDone,
           testsOnly,
+          skipped,
           existing: split?.existing,
           takenOver: split?.takenOver,
           note: noteFile === undefined ? undefined : fs.readFileSync(noteFile, "utf-8"),

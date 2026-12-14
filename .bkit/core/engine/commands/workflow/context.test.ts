@@ -2248,6 +2248,107 @@ describe("bkit context brief", () => {
     expect(done.json).toMatchObject({ artifact: null, tasks: [], tests: 0 });
   });
 
+  it("--tests-only labels an open task with no planned tests as skipped rather than done, including as a dependency", async () => {
+    const { dir, plan, logs } = setupWithTests("tests-only-skip-na");
+    fs.writeFileSync(
+      plan,
+      read(plan)
+        .replace(
+          "  - **TEST FIRST:**\n    - `src/t3.test.ts` `sets it` fails on the stub\n    - `src/t3.test.ts` `rejects bad` fails on the stub",
+          "  - **TEST FIRST:** n/a — docs only",
+        )
+        .replace(
+          "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code",
+          "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code\n  - **DEPENDS ON:** 1, 3, 4",
+        ),
+    );
+    const r = await testsOnly(plan, logs, dir);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ group: 2, tasks: [5], tests: 1 });
+    const body = read(r.json.artifact);
+    const where = body.split("## Where it fits")[1]!.split("## The work")[0]!;
+    expect(where).toContain(
+      "  - TASK 3: Set the status — no tests to write (code step still open)",
+    );
+    expect(where).not.toContain("TASK 3: Set the status — done");
+    expect(where).toContain("  - TASK 4: Validate the status — done");
+    expect(where).toContain("  - TASK 5: Log the change — open");
+    const work = body.split("## The work")[1]!;
+    expect(work).toContain("- [ ] **TASK 5:** Log the change");
+    expect(work).not.toContain("**TASK 3:**");
+    expect(work).not.toContain("**TASK 4:**");
+    const deps = work.split("### Earlier tasks this group depends on")[1]!;
+    expect(deps).toContain("- TASK 1 (group 1, done): Add the status column — `src/t1.ts`");
+    expect(deps).toContain(
+      "- TASK 3 (group 2, no tests to write (code step still open)): Set the status — `src/t3.ts`",
+    );
+    expect(deps).not.toContain("TASK 3 (group 2, done)");
+    expect(deps).toContain("- TASK 4 (group 2, done): Validate the status — `src/t4.ts`");
+  });
+
+  it("--tests-only --file labels an open task whose tests are already red as skipped rather than done", async () => {
+    const { dir, plan, logs } = setupWithTests("tests-only-skip-red");
+    fs.writeFileSync(
+      plan,
+      read(plan).replace(
+        "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code",
+        "- [ ] **TASK 5:** Log the change\n  - **UPDATE:** `src/t5.ts`: task 5 code\n  - **DEPENDS ON:** 3",
+      ),
+    );
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      `${JSON.stringify({
+        type: "step-done",
+        workflow: "build",
+        step: "build-tests-red",
+        status: "DONE",
+        at: "2026-11-01T05:00:00Z",
+        group: 2,
+        attempt: 1,
+        enforced: true,
+        tests: [
+          {
+            task: 3,
+            test: "src/t3.test.ts",
+            testName: "sets it",
+            state: "red",
+            blob: "0".repeat(40),
+          },
+          {
+            task: 3,
+            test: "src/t3.test.ts",
+            testName: "rejects bad",
+            state: "red-not-loaded",
+            blob: "0".repeat(40),
+          },
+          {
+            task: 5,
+            test: "src/t5.test.ts",
+            testName: "logs it",
+            state: "vacuous",
+            blob: "0".repeat(40),
+          },
+        ],
+      })}\n`,
+    );
+    const r = await testsOnly(plan, logs, dir, [`--file=${status}`]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ group: 2, tasks: [5], tests: 1 });
+    const body = read(r.json.artifact);
+    const where = body.split("## Where it fits")[1]!.split("## The work")[0]!;
+    expect(where).toContain(
+      "  - TASK 3: Set the status — no tests to write (code step still open)",
+    );
+    expect(where).not.toContain("TASK 3: Set the status — done");
+    expect(where).toContain("  - TASK 4: Validate the status — done");
+    expect(where).toContain("  - TASK 5: Log the change — open");
+    const deps = body.split("### Earlier tasks this group depends on")[1]!;
+    expect(deps).toContain(
+      "- TASK 3 (group 2, no tests to write (code step still open)): Set the status — `src/t3.ts`",
+    );
+  });
+
   it("--tests-only prints tests: 0 for a group with no planned test, and writes nothing", async () => {
     const { dir, plan, logs } = setup("no-tests");
     const r = await testsOnly(plan, logs, dir);
