@@ -1,7 +1,7 @@
 ---
 name: bkit-plan-update
 description: Senior editor merging review and scope critiques into the plan, no scope expansion.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

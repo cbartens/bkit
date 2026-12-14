@@ -14,7 +14,11 @@ import {
   renderAntigravityAgentsSkills,
   runAntigravityModule,
 } from "./antigravity";
-import { buildAntigravityModelLookup, parseEffortMap } from "../../render/models";
+import {
+  applyModelOverrides,
+  buildAntigravityModelLookup,
+  parseEffortMap,
+} from "../../render/models";
 import { getBkitDocsRoot } from "../../shared/package-roots";
 import { DEFAULT_ISSUE_TRACKER } from "../manifest";
 import { stampManagedVersion } from "../version-file";
@@ -161,12 +165,12 @@ describe("renderAntigravityAgentsSkills", () => {
     const ctx = makeCtx();
     renderAntigravityAgentsSkills(ctx);
 
-    // Subagent prompt mirror inside the plugin: builder pins carbon, judge pins neon at xhigh.
+    // Subagent prompt mirror inside the plugin: shipped Google defaults pin neon with each role's effort.
     const prompt = path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, "bkit-build-plan-tasks.md");
     expect(fs.existsSync(prompt)).toBe(true);
     const promptBody = fs.readFileSync(prompt, "utf-8");
     expect(promptBody).toContain("name: bkit-build-plan-tasks");
-    expect(promptBody).toMatch(/^model: gemini-4-carbon$/m);
+    expect(promptBody).toMatch(/^model: gemini-4-neon$/m);
     expect(promptBody).toMatch(/^effort: medium$/m);
     expect(promptBody).toContain("- view_file");
     expect(promptBody).toContain("bkit:managed v9.9.9");
@@ -182,12 +186,10 @@ describe("renderAntigravityAgentsSkills", () => {
     expect(fs.existsSync(skill)).toBe(true);
     const skillBody = fs.readFileSync(skill, "utf-8");
     expect(skillBody).toMatch(/^---\nname: bkit-build\n/);
-    // Subagent references resolve to the PLUGIN's agents/ dir via invoke_subagent, never `.agents/prompts/`.
+    // Subagent references resolve to the PLUGIN's agents/ dir via the Subagent spawns route, never `.agents/prompts/`.
     expect(skillBody).toContain(".agents/plugins/bkit/agents/");
     expect(skillBody).not.toContain(".agents/prompts/");
-    expect(skillBody).toContain(
-      '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
-    );
+    expect(skillBody).toContain("`invoke_subagent` / `swarm` route (per **Subagent spawns**)");
     expect(skillBody).toContain("- **Subagent spawns:**");
     expect(skillBody).toContain("- **Shell cwd:**");
     expect(skillBody).not.toContain("cwd persists across subsequent Bash calls");
@@ -211,6 +213,69 @@ describe("renderAntigravityAgentsSkills", () => {
     const second = makeCtx();
     renderAntigravityAgentsSkills(second);
     expect(second.ws.writes.length).toBe(0);
+  });
+
+  it("shipped Google role defaults render Neon while an explicit Carbon override affects only its role", () => {
+    const readRendered = (name: string) =>
+      fs.readFileSync(path.join(tmpDir, ANTIGRAVITY_AGENTS_DIR, `${name}.md`), "utf-8");
+
+    // Shipped defaults: every role renders Neon with its declared effort (no Carbon high-cap).
+    renderAntigravityAgentsSkills(makeCtx());
+
+    const defaultTasks = readRendered("bkit-build-plan-tasks");
+    expect(defaultTasks).toMatch(/^model: gemini-4-neon$/m);
+    expect(defaultTasks).toMatch(/^effort: medium$/m);
+
+    const defaultGenerate = readRendered("bkit-design-generate");
+    expect(defaultGenerate).toMatch(/^model: gemini-4-neon$/m);
+    expect(defaultGenerate).toMatch(/^effort: high$/m);
+
+    const defaultReview2 = readRendered("bkit-design-review-2");
+    expect(defaultReview2).toMatch(/^model: gemini-4-neon$/m);
+    expect(defaultReview2).toMatch(/^effort: xhigh$/m);
+
+    const defaultReview1 = readRendered("bkit-design-review-1");
+    expect(defaultReview1).toMatch(/^model: gemini-4-neon$/m);
+    expect(defaultReview1).toMatch(/^effort: xhigh$/m);
+
+    // Explicit `google` Carbon override affects only the named role and respects Carbon's high cap.
+    const consumerPromptsMd = path.join(tmpDir, ".bkit", "prompts.md");
+    fs.mkdirSync(path.dirname(consumerPromptsMd), { recursive: true });
+    fs.writeFileSync(
+      consumerPromptsMd,
+      [
+        "<!-- bkit:start -->",
+        "managed",
+        "<!-- bkit:end -->",
+        "",
+        "## Model Overrides",
+        "",
+        "| Prompt | Provider | Model |",
+        "| --- | --- | --- |",
+        "| bkit-design-review-2 | google | gemini-4-carbon |",
+        "",
+      ].join("\n"),
+    );
+
+    const overriddenLookup = buildAntigravityModelLookup(promptsMd);
+    applyModelOverrides(overriddenLookup, "google", consumerPromptsMd);
+    renderAntigravityAgentsSkills(makeCtx({ antigravityModelLookup: overriddenLookup }));
+
+    const overriddenReview2 = readRendered("bkit-design-review-2");
+    expect(overriddenReview2).toMatch(/^model: gemini-4-carbon$/m);
+    expect(overriddenReview2).toMatch(/^effort: high$/m);
+
+    const untouchedTasks = readRendered("bkit-build-plan-tasks");
+    expect(untouchedTasks).toMatch(/^model: gemini-4-neon$/m);
+    expect(untouchedTasks).toMatch(/^effort: medium$/m);
+
+    const untouchedGenerate = readRendered("bkit-design-generate");
+    expect(untouchedGenerate).toMatch(/^model: gemini-4-neon$/m);
+    expect(untouchedGenerate).toMatch(/^effort: high$/m);
+
+    const untouchedReview1 = readRendered("bkit-design-review-1");
+    expect(untouchedReview1).toMatch(/^model: gemini-4-neon$/m);
+    expect(untouchedReview1).toMatch(/^effort: xhigh$/m);
   });
 });
 
@@ -274,5 +339,9 @@ describe("runAntigravityModule", () => {
     expect(action).toContain('action: "add"');
     expect(action).toContain("<model>-<effort>");
     expect(action).toContain('workspace: "inherit"');
+    expect(action).toContain("explicit dispatch pin");
+    expect(action).toContain("only when the session matches both model and effort");
+    expect(action).toContain("leaving the role pending");
+    expect(action).toContain("never silently falling back");
   });
 });

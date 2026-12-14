@@ -892,22 +892,93 @@ describe("applyAntigravityPrompt", () => {
 });
 
 describe("applyAntigravityToolRewrites", () => {
-  it("respells `Agent` to `invoke_subagent` (self/inherit) and `Skill` to reading the plugin skill", () => {
+  it("respells `Agent` to the Subagent spawns route and `Skill` to reading the plugin skill", () => {
     const out = applyAntigravityToolRewrites("Use the `Agent` tool, then the `Skill` tool.\n");
     expect(out).toBe(
-      'Use the `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`), then the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`).\n',
+      "Use the `invoke_subagent` / `swarm` route (per **Subagent spawns**), then the `read_file` / `view_file` tool (`.agents/plugins/bkit/skills/<name>/SKILL.md`).\n",
     );
   });
 
-  it("resolves **Subagent:** @name to the plugin prompt file invoked via invoke_subagent", () => {
+  it("resolves **Subagent:** @name to the plugin prompt file via the Subagent spawns route", () => {
     const out = applyAntigravityToolRewrites(
       "1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:\n",
     );
     expect(out).toContain(
-      '**Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):',
+      "**Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):",
     );
     expect(out).not.toContain("`@bkit-build-plan-tasks`");
     expect(out).not.toContain("`view_file`");
+  });
+
+  it("Antigravity dispatch preserves the effective role pin through fresh spawns and retries", () => {
+    const input = [
+      "- **No improv:** Skip no step.",
+      "- **Narrate:** Emit lines.",
+      "",
+      "1. **Subagent:** Invoke `@bkit-build-plan-tasks` using `Agent` tool:",
+      '   **If** exit 11 → invoke `@bkit-build-plan-tasks` again with "<problem>" → wait for subagent.',
+      "",
+      "**Subagent:** @bkit-build-challenge-1",
+      "> - **Subagents:** Invoke using `@name` with `Agent` tool.",
+      "",
+    ].join("\n");
+
+    const out = applyAntigravityToolRewrites(input);
+    const spawnsLine = out
+      .split("\n")
+      .filter((line) => line.startsWith("- **Subagent spawns:**"))
+      .join("\n");
+
+    // Effective-pin resolution: role default + explicit dispatch pin override.
+    expect(spawnsLine).toContain("`.agents/plugins/bkit/agents/<name>.md`");
+    expect(spawnsLine).toMatch(/explicit dispatch pin/i);
+    expect(spawnsLine).toMatch(/both.*model and effort/i);
+
+    // Private invoke_subagent applies only when session matches both model and effort.
+    expect(spawnsLine).toMatch(/only when the session matches both model and effort/i);
+    expect(spawnsLine).toContain('`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`');
+
+    // Differing model or effort uses swarm with exact <model>-<effort> repeated in the brief.
+    expect(spawnsLine).toContain(
+      '`swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`)',
+    );
+    expect(spawnsLine).toMatch(/repeat.*`<model>-<effort>`.*`brief`/i);
+    expect(spawnsLine).toContain("swarm_wait");
+    expect(spawnsLine).toContain('action: "kill"');
+
+    // No silent fallback when swarm is unavailable: report and leave pending.
+    expect(spawnsLine).not.toMatch(/fallback if `swarm` is unavailable/i);
+    expect(spawnsLine).toMatch(/unavailable/i);
+    expect(spawnsLine).toMatch(/leave the role pending/i);
+    expect(spawnsLine).toMatch(/never silently fall back/i);
+
+    // Preserves fresh context, continuation, and pro-tier guard.
+    expect(spawnsLine).toMatch(/fresh context/i);
+    expect(spawnsLine).toContain("`send_message`");
+    expect(spawnsLine).toContain("`@name`");
+    expect(spawnsLine).toContain('NEVER pass `Model: "pro"` to `invoke_subagent`');
+
+    // Individual directives (numbered, bare, retry, placeholder) all refer to **Subagent spawns**
+    // and never prescribe unconditional private invoke_subagent independently of the pin.
+    const bodyLines = out
+      .split("\n")
+      .filter((line) => !line.startsWith("- **Subagent spawns:**"))
+      .join("\n");
+    expect(bodyLines).toContain(
+      "1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):",
+    );
+    expect(bodyLines).toContain(
+      "**Subagent:** `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` via `invoke_subagent` / `swarm` route (per **Subagent spawns**)",
+    );
+    expect(bodyLines).toContain(
+      'invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with "<problem>"',
+    );
+    expect(bodyLines).toContain(
+      "Invoke `.agents/plugins/bkit/agents/name.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**)",
+    );
+    expect(bodyLines).not.toContain('`TypeName: "self"`, `Workspace: "inherit"`');
+
+    expect(applyAntigravityToolRewrites(out)).toBe(out);
   });
 
   it("injects Subagent spawns and Shell cwd protocol bullets into workflows that spawn subagents", () => {
@@ -1099,7 +1170,7 @@ describe("applyAntigravitySkill", () => {
     expect(out).toMatch(/^---\nname: bkit-build\n/);
     expect(out).toContain('description: "Build Feature — Autonomous implementation (Antigravity)"');
     expect(out).toContain(
-      '**Subagent:** `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` via `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`)',
+      "**Subagent:** `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` via `invoke_subagent` / `swarm` route (per **Subagent spawns**)",
     );
   });
 

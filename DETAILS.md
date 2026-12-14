@@ -121,7 +121,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 | --- | --- | --- |
 | Claude | `claude-opus-5-5` · bar **72.8** | `claude-sonnet-5-5` · bar **62.5** |
 | Codex | `gpt-6-astra` · 74.7; `gpt-6.1-sol` · 64.7 for the builders | `gpt-6.1-sol` · 64.7 |
-| Antigravity | `gemini-4-neon` · 82.6; `gemini-4-carbon` · 71.8 for the builders | `gemini-4-carbon` · 71.8 |
+| Antigravity | `gemini-4-neon` · 82.6 | `gemini-4-neon` · 82.6 |
 | Cursor | `cursor-grok-4.5-high` · not measured | `composer-2.5` · not measured |
 | OpenCode + OpenRouter | `deepseek/deepseek-v4.1-flash-1017` · 38.8; `openai/gpt-6.1-sol` · 64.7 for the four key gates | `deepseek/deepseek-v4.1-flash-1017` · 38.8 |
 | OpenCode + Ollama | `deepseek-v4.1-flash:1017` · 38.8 | `deepseek-v4.1-flash:1017` · 38.8 |
@@ -136,7 +136,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 - **On Cursor, bkit pins Cursor's own models**, the ones its plan includes: `cursor-grok-4.5-high` and `composer-2.5`. Neither is measured on LiveBench 2.0 — the catalogue offers no Grok 4.6/4.7 and no Opus 5.5 / Sonnet 5.5, re-probed 2026-10-28. Claude and GPT models in Cursor spend paid API credits, so they're opt-in through [Model Overrides](.bkit/prompts.md#model-overrides).
 - **"Not measured" means LiveBench 2.0 hasn't scored that model.** Those Cursor picks follow each vendor's own description of the model. Check them before you rely on them.
 - **Ollama needs a paid plan for every column.** The free models are not scored.
-- **Want a different model for one agent?** On Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
+- **Want a different model for one agent?** On Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
 
 **On Claude, each agent also sets its own effort**, so the effort you leave your session on never changes theirs. Start each `/bkit-*` command on the model the picture above shows and leave effort at the default. Session setup in full: [`.bkit/prompts.md` § Orchestrators](.bkit/prompts.md#orchestrators-slash-commands).
 

@@ -14,7 +14,7 @@ description: "Build Feature — Autonomous implementation (Antigravity)"
 - **Rules file:** Read `.agents/rules.md` → follow all rules.
 - **Order:** Execute steps sequentially unless stated otherwise.
 - **No improv:** Skip no step, and add no step of your own; how deeply you investigate within a step is your call.
-- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.
+- **Subagent spawns:** Spawn every subagent (including fresh dispatches, retries, and re-asks) in a fresh context, never by reading its prompt into your own context. Resolve one effective `<model>` and `<effort>` first: read the role default `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md`, and let any explicit dispatch pin override that default. Compare both model and effort with your current session: only when the session matches both model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Whenever the effective model or effort differs from the session, this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters) and repeat that exact `<model>-<effort>` ID in the `brief`, then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`). When the effective model or effort differs and the exact `swarm` route is unavailable, report which `<model>-<effort>` could not be started and leave the role pending; never silently fall back to `invoke_subagent` or an inherited model or effort. NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step's `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent; any fresh retry or re-ask follows this same rule.
 - **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.
 - **Narrate:** Emit user-visible lines at key points (step start, subagent return, pivot, blocker). After each completed numbered step, show its printed `progressLine` word for word as plain text outside code blocks. Show each completed row's line once; delayed bookkeeping and repeated validation gates add no second line. `/bkit-auto` shows its delegated workflow's lines. Headless runs show the same lines without waiting for acknowledgement. Silence between actions = compliance regression; Auto-apply does not mean silent.
 - **Failures:** Apply explicit recovery routes, including **Sandbox recovery**, **Read-only helper recovery** and **Bounded correction**, before **Failure Path**.
@@ -140,7 +140,7 @@ Drop `--next-step` when `NEXT_STEP` is not held.
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover >/dev/null
    ```
-   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build Debug phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md`.
@@ -531,7 +531,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - **If** `CONVERTED` is not held **and** (exit 0 with `NEWER_COMMENTS` > 0, **or** exit 2 with no `docs/plans/{YYYYMM}/{FID}-plan.md`, **or** exit 1 with `markers`, `packing`, `matrix` or `supersession` problems) → sub-step 2.
    - **If** exit 1 **and** `CONVERTED` is held **and** `CONVERT_RETRY` is not held → `CONVERT_RETRY` = the printed `problems` → sub-step 2.
    - **Else** → **Failure Path** naming each problem in the report.
-2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-convert.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-convert.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Write the plan in task-block form. Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `CONVERT_RETRY` is held → add `Your last plan failed the plan check: {CONVERT_RETRY}. Fix only those problems.` **If** `NEWER_COMMENTS` > 0 → add `{NEWER_COMMENTS} issue comments are newer than the plan; write what they change into it.` Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Check command: `"{BKIT}" tests plan-check --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --existence=report --log="docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md"`.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/build-input-{RUN}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-check.md` (if present), `docs/templates/bkit-plan.md`.
    Create or Update: `docs/plans/{YYYYMM}/{FID}-plan.md`.
@@ -570,7 +570,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    "{BKIT}" steps finish --workflow=build --step=build-plan-current --file="{STATUS}" --attempt=1 --number=5 --post --title="Plan Current" --comment-field="Status=skipped (no plan anchor)" --message="chore({FID}): plan-current skipped"
    ```
    Every outcome → Step 6.
-3. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-current.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+3. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-current.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). The plan was written against base commit `{BASE_SHA}`; judge it against `{CURRENT_AGAINST}`.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md`.
@@ -595,7 +595,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
 
 **Skip if** the session prompt or the issue description contains `[skills=false]`.
 
-1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-install-skills.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-install-skills.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `.agents/skills.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-install-skills.md`, `.agents/skills/` (skill installs via Bash).
@@ -660,7 +660,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" context brief --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --group={GROUP} --tests-only --dir="docs/plans/{YYYYMM}/logs/{FID}" --file="{STATUS}" --note-file="{SESSION_DIR}/brief-note.md"
    ```
    Hold `artifact` as `WRITE_BRIEF` and `tests` as `WRITE_LEFT`. The brief leaves out every test a `build-tests-red` row of the group already proved red. **If** `WRITE_LEFT` = 0 → step 7.
-4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Write the planned tests of group `{GROUP}` from the brief `{WRITE_BRIEF}`; append to the existing log. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. **If** `RED_REPORT` is held → add `Your tests were run: read '{RED_REPORT}' and rewrite only the tests it lists as vacuous, missing, no-report or lint.`
    Read: `{WRITE_BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when writing tests; do not revise plan), `{RED_REPORT}` (if held), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    Update: Test files only.
@@ -669,8 +669,8 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-tests --file="{STATUS}" --attempt-of=build-plan-tests:next --group={GROUP} --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --agent=bkit-build-plan-tests --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md --number=7 --post --title="Plan Execute — tests" --message="chore({FID}): plan-tests group {GROUP} attempt <attempt>"
    ```
-   **If** exit 15 → the diff changes a file no `TEST FIRST` line of the group names (`source`): invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` to the active subagent or a fresh `invoke_subagent` / `swarm` spawn) again with `"<problem> Undo your edits to each file in <source>: restore it to its committed content, or delete it when you created it. Write no source code."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` to the active subagent or a fresh `invoke_subagent` / `swarm` spawn) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+   **If** exit 15 → the diff changes a file no `TEST FIRST` line of the group names (`source`): invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem> Undo your edits to each file in <source>: restore it to its committed content, or delete it when you created it. Write no source code."` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
    Hold `verdict` as `WRITE_VERDICT`.
    **If** `WRITE_RESUMED` is not held for `GROUP` **and** `WRITE_VERDICT` = HANDOVER → the agent stopped at its turn cap. This is a handover, not a failed attempt: `WRITE_RESUMED` = `GROUP`, then re-run from step 3. Its brief leaves out the tests the log records `WROTE`.
 6. Record the reds, before any task code exists:
@@ -687,7 +687,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    - **If** exit 1 **and** `WRITE_RETRIED` is not held for `GROUP` → a planned test passes, is absent from its report, fails lint or is missing: `WRITE_RETRIED` = `GROUP`, `RED_REPORT` = `docs/plans/{YYYYMM}/logs/{FID}/build-tests-red-{GROUP}-{RED_ATTEMPT}.md` → step 3.
    - **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
    - **Else** → **Failure Path**.
-7. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+7. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
    With configured fallback, add Helper identity: `{HELPER_WHO}`.
    Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
@@ -697,7 +697,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-tasks --file="{STATUS}" --attempt-of=build-plan-tasks:next --group={GROUP} --agent=bkit-build-plan-tasks --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md --number=7 --post --title="Plan Execute — code" --message="chore({FID}): plan-execute group {GROUP} attempt <attempt>"
    ```
-   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` (via `send_message` to the active subagent or a fresh `invoke_subagent` / `swarm` spawn) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-tasks.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
    Hold `verdict` as `TASKS_VERDICT`.
 9. Read the group's open tasks:
    ```bash
@@ -746,7 +746,7 @@ Run § Pending takeovers first.
    ```bash
    "{BKIT}" context diff --reset-log --base={GROUP_BASE} --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-diff-{GROUP}-{VERIFY_ATTEMPT}.md" --fid={FID} --step=build-plan-verify --attempt={VERIFY_ATTEMPT}
    ```
-4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-verify.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+4. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-verify.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Group verification. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-diff-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`.
@@ -844,7 +844,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
        ```
        Hold `verdict` as `GATE_VERDICT`.
 2. **If** `VERIFY_LOOSENED` != `none` → restore the loosened tests with the sub-steps below; no fixer runs this round. The tests step removed or loosened an expectation of an existing test (each `test-loosened` gap of the verify report, `Fixable: true`). The tests step restores it, because no code step may rewrite a planned test:
-   1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   1. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-tests.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
       Context: You are a subagent in the Build phase. Restore these tests of group `{GROUP}`, which verify logged `test-loosened`: `{VERIFY_LOOSENED}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
       Read: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
       Update: the tests named, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md`.
@@ -869,7 +869,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" status route --step=build-group-start --group={GROUP} --file="{STATUS}" --workflow=build
    ```
    Hold `parentSha` as `GROUP_BASE`. **If** `GROUP_BASE` = null → **Failure Path**.
-   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: Build phase. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Group gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP}-fix --attempt={VERIFY_ATTEMPT}`. **If** `VERIFY_VERDICT` = FAIL → add `Scope`: `fixable only`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
@@ -879,7 +879,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-gaps-remediate --file="{STATUS}" --attempt-of=build-plan-verify:current --group={GROUP} --agent=bkit-build-plan-gaps-remediate --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-<attempt>-log.md" --number=9 --post --title="Plan Gaps Remediate" --message="chore({FID}): plan-gaps-remediate group {GROUP} attempt <attempt>"
    ```
-   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` (via `send_message` to the active subagent or a fresh `invoke_subagent` / `swarm` spawn) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+   **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
    Hold `fields.Fixed` as `VERIFY_FIXED`. Nothing routes on `verdict`: it goes on the step's row. Step 8 runs again and judges the fixes. A later PASS verification of the same group resolves a gaps-fix FAIL in the summary; separate warnings remain concerns.
 5. Check that the attempt changed source files, not only logs and ledgers:
    ```bash
@@ -919,7 +919,7 @@ This step checks the whole feature against the plan after the last group, and ag
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=build-plan-verify-holistic >/dev/null || exit 2
    ```
-   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-verify.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-verify.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build phase. Holistic plan verification (every group), attempt `{HOLISTIC_ATTEMPT}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff; review full feature diff for cross-group integration).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`.
@@ -981,7 +981,7 @@ This step checks the whole feature against the plan after the last group, and ag
        "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-holistic-gate --require=verdict
        ```
        Hold `verdict` as `GATE_VERDICT`.
-10. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+10. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
     Context: Build phase. `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Holistic gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-holistic-gate-fix --attempt={HOLISTIC_ATTEMPT}`. `Scope`: `fixable only`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
     With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
     Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
@@ -991,7 +991,7 @@ This step checks the whole feature against the plan after the last group, and ag
     ```bash
     "{BKIT}" steps finish --workflow=build --step=build-plan-gaps-remediate-holistic --file="{STATUS}" --attempt-of=build-plan-verify-holistic:current --agent=bkit-build-plan-gaps-remediate --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-<attempt>-log.md" --number=10 --post --title="Holistic Gaps Remediate" --message="chore({FID}): plan-gaps-remediate holistic attempt <attempt>"
     ```
-    **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` (via `send_message` to the active subagent or a fresh `invoke_subagent` / `swarm` spawn) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
+    **If** exit 11 → invoke `.agents/plugins/bkit/agents/bkit-build-plan-gaps-remediate.md` (via `send_message` / `@name` to continue the active subagent, or a fresh `invoke_subagent` / `swarm` spawn per **Subagent spawns**) again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
     Hold `fields.Fixed` as `HOLISTIC_FIXED`. Nothing routes on `verdict`: it only goes on the step's row. Sub-step 1 runs again and judges the fixes. A later PASS holistic verification resolves a holistic gaps-fix FAIL in the summary.
 12. Check that the attempt changed source files, as Step 9 sub-step 5 does:
     ```bash
@@ -1051,12 +1051,12 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=build-challenge >/dev/null || exit 2
    ```
-   Launch these subagents in parallel using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`): **If** `CHALLENGE_SIZE` = small → launch `@bkit-build-challenge-2` only.
-   - **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   Launch these subagents in parallel using `invoke_subagent` / `swarm` route (per **Subagent spawns**): **If** `CHALLENGE_SIZE` = small → launch `@bkit-build-challenge-2` only.
+   - **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-challenge-1.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
      Context: You are a subagent in the Build phase running in parallel with another agent. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md`.
-   - **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-challenge-2.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+   - **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-build-challenge-2.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
      Context: You are a subagent in the Build phase running in parallel with another agent. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Plan caps (`bkit.workflows.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md`.
@@ -1162,7 +1162,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-run-tests --position=current
    ```
    Hold `value` as `TEST_ATTEMPT`.
-2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-failure-diagnose.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-failure-diagnose.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/logs/{FID}/run-tests-{TEST_ATTEMPT}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-{TEST_ATTEMPT}.md`.
@@ -1195,7 +1195,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `value` as `TEST_ATTEMPT`.
    Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
-2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-failure-remediate.md` using `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`):
+2. **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-failure-remediate.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
    Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. `Strategy`: `{STRATEGY}`. Invocation: `{INVOCATION}`. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls).
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-{TEST_ATTEMPT}.md`.
    Update: Source and test files.

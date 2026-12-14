@@ -1,7 +1,7 @@
 ---
 name: bkit-design-organise
 description: Senior architect decomposing reviewed designs into dependency-annotated workstreams and plans.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

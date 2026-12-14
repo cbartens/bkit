@@ -1,8 +1,8 @@
 ---
 name: bkit-design-review-2
 description: Senior engineer assessing operability of designs — failure modes, observability, on-call ergonomics.
-model: gemini-4-carbon
-effort: high
+model: gemini-4-neon
+effort: xhigh
 tools:
   - view_file
   - grep_search

@@ -1,7 +1,7 @@
 ---
 name: bkit-ship-update-docs
 description: Senior tech writer syncing project docs with state shipped this cycle.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

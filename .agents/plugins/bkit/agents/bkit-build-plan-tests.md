@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-tests
 description: Senior test engineer writing one task group's planned tests before any of its code exists.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: medium
 tools:
   - view_file

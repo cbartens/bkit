@@ -1,7 +1,7 @@
 ---
 name: bkit-utility-update-deferrals
 description: Senior editor closing deferrals the codebase has already resolved.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: medium
 tools:
   - view_file

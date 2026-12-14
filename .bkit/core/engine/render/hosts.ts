@@ -566,18 +566,20 @@ export const ANTIGRAVITY_AGENTS_DIR = ".agents/plugins/bkit/agents";
  * `run_command` runs every command in a fresh shell with no persistent `cd`.
  */
 const ANTIGRAVITY_SUBAGENT_PROTOCOL =
-  '- **Subagent spawns:** Spawn every subagent (including retries and re-asks) in a fresh context, never by reading its prompt into your own context. Check `model:` and `effort:` in `.agents/plugins/bkit/agents/<name>.md`: when they match your session model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`); when they differ (for example a `gemini-4-neon` judge from a `gemini-4-carbon` build, or vice versa), this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters), then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`) (fallback if `swarm` is unavailable: `invoke_subagent` with `Model: "inherit"`). NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent.\n' +
+  '- **Subagent spawns:** Spawn every subagent (including fresh dispatches, retries, and re-asks) in a fresh context, never by reading its prompt into your own context. Resolve one effective `<model>` and `<effort>` first: read the role default `model:` and `effort:` from `.agents/plugins/bkit/agents/<name>.md`, and let any explicit dispatch pin override that default. Compare both model and effort with your current session: only when the session matches both model and effort, spawn privately with `invoke_subagent` (`TypeName: "self"`, `Workspace: "inherit"`, `Model: "inherit"`). Whenever the effective model or effort differs from the session, this skill explicitly instructs you to call the `swarm` tool (`action: "add"`, `model: "<model>-<effort>"`, `workspace: "inherit"`) with a `<= 24`-character lowercase worker `name` (drop the `bkit-<phase>-` prefix, since bkit prompt names can exceed 24 characters) and repeat that exact `<model>-<effort>` ID in the `brief`, then end your turn or call `swarm_wait` until the worker posts its board reply before calling `swarm` (`action: "kill"`). When the effective model or effort differs and the exact `swarm` route is unavailable, report which `<model>-<effort>` could not be started and leave the role pending; never silently fall back to `invoke_subagent` or an inherited model or effort. NEVER pass `Model: "pro"` to `invoke_subagent` (`"pro"` resolves to Hydrogen, downgrading Carbon and Neon). Tell the subagent in `Prompt` / `brief` to read and follow `.agents/plugins/bkit/agents/<name>.md`, pass the step\'s `Context` / `Read` / `Update` / `Create` paths, and note that `run_command` does not persist `cd` across calls. Use `send_message` with the returned `conversationId` (or `@name` on the swarm board) to continue or re-ask an already-spawned subagent; any fresh retry or re-ask follows this same rule.\n' +
   '- **Shell cwd:** `run_command` runs each command in a fresh shell (no persistent `cd`). Prefix worktree commands with `cd "{WORKTREE_PATH}" && ...` and do not treat a fresh shell starting in the repository root as a **Failure Path**.\n';
 
 /**
  * Antigravity command/skill invocation rewrite.
- * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`) ``
- *   so subagents run in fresh isolated conversations instead of inlining into the orchestrator.
+ * - Rewrites `` `Agent` tool `` to `` `invoke_subagent` / `swarm` route (per **Subagent spawns**) ``
+ *   so every dispatch resolves one effective model and effort before choosing private
+ *   `invoke_subagent` vs `swarm`.
  * - Rewrites `` `Skill` tool `` (and `bkit-auto` Step 2 / Gate 2 exit wording) to reading and
  *   executing the target plugin skill file (`.agents/plugins/bkit/skills/<name>/SKILL.md`)
  *   in-session via `read_file` / `view_file`.
  * - Resolves `**Subagent:** @name` and actionable retry `invoke \`@bkit-...\`` references to
- *   `<agentsDir>/<name>.md`. Does NOT rewrite body prose or gate-checklist `@agent` refs.
+ *   `<agentsDir>/<name>.md` using the same **Subagent spawns** rule. Does NOT rewrite body prose
+ *   or gate-checklist `@agent` refs.
  * - Rewrites stateful `cd` instructions in `- **Worktrees:**`, subagent `Context:` lines,
  *   `bkit-debug` Step 2, and `bkit-ship` Step 1 sub-step 8 to fresh-shell `run_command`
  *   guidance.
@@ -590,7 +592,7 @@ export function applyAntigravityToolRewrites(
   const hasAgentTool = /`Agent` tool/.test(content);
   let result = content.replace(
     /`Agent` tool/g,
-    '`invoke_subagent` tool (`TypeName: "self"`, `Workspace: "inherit"`)',
+    "`invoke_subagent` / `swarm` route (per **Subagent spawns**)",
   );
   result = result.replace(
     /Invoke the matching phase skill with the `Skill` tool, then exit\./g,
@@ -612,16 +614,16 @@ export function applyAntigravityToolRewrites(
   // Bare `@agent` immediately after **Subagent:** (exact-line form).
   result = result.replace(
     /^([^\n]*?\*\*Subagent:\*\* )@([a-z][a-z0-9-]*)\b/gm,
-    `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
+    `$1\`${agentsDir}/$2.md\` via \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`,
   );
   // Actionable retry / re-ask `invoke \`@bkit-...\`` directives outside **Subagent:** lines and gate checklists.
   result = result.replace(
     /\binvoke `@(bkit-[a-z0-9-]+)`/g,
-    `invoke \`${agentsDir}/$1.md\` (via \`send_message\` to the active subagent or a fresh \`invoke_subagent\` / \`swarm\` spawn)`,
+    `invoke \`${agentsDir}/$1.md\` (via \`send_message\` / \`@name\` to continue the active subagent, or a fresh \`invoke_subagent\` / \`swarm\` spawn per **Subagent spawns**)`,
   );
   result = result.replace(
     /Invoke using `@name`/g,
-    `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` (\`TypeName: "self"\`, \`Workspace: "inherit"\`)`,
+    `Invoke \`${agentsDir}/name.md\` using \`invoke_subagent\` / \`swarm\` route (per **Subagent spawns**)`,
   );
   result = result.replace(
     /cwd persists across subsequent Bash calls\. \*\*If\*\* steps ever find `pwd` != `\{WORKTREE_PATH\}` → \*\*Failure Path\*\*/g,
@@ -666,13 +668,15 @@ const ANTIGRAVITY_XHIGH_CAP_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
  * Convert a Claude-format subagent prompt (`.bkit/core/prompts/*.md`) into an Antigravity
  * prompt (`.agents/plugins/bkit/agents/<name>.md`).
  *
- * Antigravity workflow skills spawn each subagent via `invoke_subagent` (`TypeName: "self"`,
- * `Workspace: "inherit"`) and instruct it to read and follow its `.agents/plugins/bkit/agents/<name>.md`
- * prompt file in a fresh conversation. The frontmatter keeps the Google model pin from
- * `.bkit/prompts.md` § Models (`gemini-4-*`), the thinking `effort` remapped through the
- * `Antigravity` column and clamped to the model's top rung, and the `tools:` block respelled
- * to Antigravity tool names. Claude-only fields (permissionMode, maxTurns, is_background,
- * readonly) are dropped. Hard-fails with non-zero exit if the model lookup is missing.
+ * Antigravity workflow skills spawn each subagent via the **Subagent spawns** rule
+ * (`invoke_subagent` when the session matches both effective model and effort, or `swarm`
+ * with exact `<model>-<effort>` otherwise) and instruct it to read and follow its
+ * `.agents/plugins/bkit/agents/<name>.md` prompt file in a fresh conversation. The frontmatter
+ * keeps the Google model pin from `.bkit/prompts.md` § Models (`gemini-4-*`), the thinking
+ * `effort` remapped through the `Antigravity` column and clamped to the model's top rung, and
+ * the `tools:` block respelled to Antigravity tool names. Claude-only fields (permissionMode,
+ * maxTurns, is_background, readonly) are dropped. Hard-fails with non-zero exit if the model
+ * lookup is missing.
  */
 export function applyAntigravityPrompt(
   content: string,
@@ -720,8 +724,9 @@ export function applyAntigravityPrompt(
  * Convert a workflow orchestrator (`.bkit/core/workflows/*.md`) into an Antigravity
  * SKILL.md (`.agents/plugins/bkit/skills/<name>/SKILL.md`). Antigravity auto-discovers
  * skills under a workspace plugin's `skills/`; `name` and `description` are frontmatter
- * keys, and the body is the workflow steps with subagent calls rewritten to
- * `invoke_subagent` and fresh-shell `run_command` cwd guidance (see applyAntigravityToolRewrites).
+ * keys, and the body is the workflow steps with subagent calls rewritten to the
+ * `invoke_subagent` / `swarm` effective-pin route and fresh-shell `run_command` cwd guidance
+ * (see applyAntigravityToolRewrites).
  */
 export function applyAntigravitySkill(
   content: string,

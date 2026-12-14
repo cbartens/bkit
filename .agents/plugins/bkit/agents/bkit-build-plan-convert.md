@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-convert
 description: Senior engineer turning an issue or a free-form plan into a plan in task-block form.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

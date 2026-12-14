@@ -1,7 +1,7 @@
 ---
 name: bkit-design-brainstorm-ideate-2
 description: Senior architect proposing 2-3 long-term design approaches with explicit trade-offs.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

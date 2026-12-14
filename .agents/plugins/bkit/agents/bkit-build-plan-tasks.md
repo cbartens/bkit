@@ -1,7 +1,7 @@
 ---
 name: bkit-build-plan-tasks
 description: Senior engineer implementing plan tasks step-by-step against checklists and gates.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: medium
 tools:
   - view_file

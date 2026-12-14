@@ -1,7 +1,7 @@
 ---
 name: bkit-debug-failure-reproduce
 description: Senior QE engineer turning bug reports into failing tests that reproduce them, before any fix.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file

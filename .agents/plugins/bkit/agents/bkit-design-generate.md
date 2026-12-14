@@ -1,7 +1,7 @@
 ---
 name: bkit-design-generate
 description: Senior architect generating a unified design doc from parallel exploration brainstorms.
-model: gemini-4-carbon
+model: gemini-4-neon
 effort: high
 tools:
   - view_file
