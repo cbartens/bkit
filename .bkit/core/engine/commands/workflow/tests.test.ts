@@ -5604,6 +5604,45 @@ describe("bkit tests red / green", () => {
     ]);
   });
 
+  it("green: a DELETE named only in a superseded keyed-ledger row is not a reference; the current row still is", async () => {
+    fs.mkdirSync(path.join(cwd, "docs"), { recursive: true });
+    const ledger = path.join(cwd, "docs/decisions.jsonl");
+    const row = (ts: number, references: string[]) =>
+      JSON.stringify({
+        schema: 3,
+        ts,
+        kind: "decision",
+        key: "drop-the-shim",
+        repo: "o/r",
+        references,
+        summary: "Drop the shim",
+      });
+    fs.writeFileSync(
+      ledger,
+      `${row(1793000000001, ["src/legacyShim.ts"])}\n${row(1793000000002, [])}\n`,
+    );
+    writePlan([testTask(1, [[TEST, NAME]], ["  - **DELETE:** `src/legacyShim.ts`: gone"])]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    let r = await green();
+    expect(r.json.gaps).toEqual([]);
+    fs.appendFileSync(ledger, `${row(1793000000003, ["src/legacyShim.ts"])}\n`);
+    r = await green();
+    expect(r.json.gaps).toEqual([
+      {
+        task: 1,
+        kind: "delete-still-referenced",
+        detail:
+          "DELETE `src/legacyShim.ts` is still referenced as `legacyShim`: `docs/decisions.jsonl:3`",
+        fixable: null,
+        logLine: "TASK 1: delete-still-referenced — Fixable: null",
+      },
+    ]);
+  });
+
   it("green with no gaps prints verdict PASS and an empty gaps", async () => {
     writePlan([
       TASK_1,

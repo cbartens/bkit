@@ -28,6 +28,8 @@ import {
   BKIT_TEST_FILE_SCRIPT,
 } from "../../install/manifest.js";
 import { clampLogPath } from "../../ledgers/clamp-log.js";
+import { COMPACT_LEDGERS } from "../../ledgers/compact.js";
+import { fold, normalizeEvent, type TelemetryEvent } from "../../ledgers/telemetry.js";
 import {
   appendLine,
   createExclusive,
@@ -2101,6 +2103,30 @@ function namesOldPath(stem: string, targets: string[]) {
 /** The gap for a DELETE line whose file or symbol the tree still holds or refers to. */
 export const DELETE_STILL_REFERENCED = "delete-still-referenced";
 
+/** The repo-relative keyed ledgers, whose readers fold rows by key (`.bkit/jsonl.md` § Read Idiom). */
+const KEYED_LEDGERS: ReadonlySet<string> = new Set(Object.values(COMPACT_LEDGERS));
+
+/**
+ * The 1-based lines of a keyed ledger's `text` a reader still reads: each fold winner,
+ * plus every line that is not a JSON object row. A row a newer same-key row supersedes
+ * is left out.
+ */
+function currentLedgerLines(text: string): Set<number> {
+  const rows: Array<{ line: number; row: TelemetryEvent }> = [];
+  const lines = new Set<number>();
+  text.split("\n").forEach((body, i) => {
+    const parsed = parseJson(body.trim());
+    const value = parsed.ok ? parsed.value : undefined;
+    if (value !== null && typeof value === "object" && !Array.isArray(value))
+      rows.push({ line: i + 1, row: normalizeEvent(value) });
+    else lines.add(i + 1);
+  });
+  // `fold` keeps an already-normalized row as the same object, so a winner matches by reference.
+  const winners = new Set(fold(rows.map((r) => r.row)).values());
+  for (const r of rows) if (winners.has(r.row)) lines.add(r.line);
+  return lines;
+}
+
 /**
  * One `delete-still-referenced` gap per DELETE line of `tasks` the tree at `top` still
  * holds: a file-only line whose file exists, or whose file name (no extension) a tracked
@@ -2109,7 +2135,8 @@ export const DELETE_STILL_REFERENCED = "delete-still-referenced";
  * file and the folder it sits in are not searched. A line naming what a task of
  * `planTasks` CREATEs is a move, not checked. A file-only line whose file name a CREATE
  * of `planTasks` reuses is a file move: the created file, and lines whose every mention
- * of the name is a path to the created file, are not references. A word search hits
+ * of the name is a path to the created file, are not references. In a keyed ledger only
+ * the current row per key counts; a superseded row is history. A word search hits
  * other things of the same name, so this is a gap for verify to judge, never a refusal.
  */
 function deleteGaps(
@@ -2121,6 +2148,16 @@ function deleteGaps(
   const created = planTasks.flatMap((t) => t.create);
   const planDir = path.posix.dirname(planRel);
   const excludes = [`:(exclude)${planRel}`, ...(planDir === "." ? [] : [`:(exclude)${planDir}`])];
+  const ledgerLines = new Map<string, Set<number>>();
+  const current = (file: string, line: string) => {
+    if (!KEYED_LEDGERS.has(file)) return true;
+    let lines = ledgerLines.get(file);
+    if (lines === undefined) {
+      lines = currentLedgerLines(fs.readFileSync(path.join(top, file), "utf-8"));
+      ledgerLines.set(file, lines);
+    }
+    return lines.has(Number(line));
+  };
   const grep = (term: string, word: boolean, keep?: (file: string, text: string) => boolean) => {
     const res = spawnSync(
       "git",
@@ -2149,7 +2186,10 @@ function deleteGaps(
       .split("\n")
       .filter(Boolean)
       .map((l) => l.split("\0"))
-      .filter(([file, , text]) => keep === undefined || keep(file!, text ?? ""))
+      .filter(
+        ([file, line, text]) =>
+          current(file!, line!) && (keep === undefined || keep(file!, text ?? "")),
+      )
       .map((parts) => parts.slice(0, 2).join(":"));
     return { hits };
   };
