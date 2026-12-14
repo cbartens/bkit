@@ -333,10 +333,11 @@ describe("readBkitConfig", () => {
     const asks = readBkitConfig(
       root(JSON.stringify({ bkit: { workflows: { build: { verify: { ask: true } } } } })),
     ).asks;
-    expect(asks["build.verify"]).toEqual({ ask: true, max: 2 });
-    for (const p of ASK_POINTS.filter((p) => p !== "design.grill" && p !== "build.verify"))
-      expect(asks[p]).toEqual({ ask: false, max: 2 });
-    expect(asks["design.grill"]).toEqual({ ask: true, max: 6 });
+    expect(asks).toEqual({
+      ...Object.fromEntries(ASK_POINTS.map((p) => [p, { ask: false, max: 2 }])),
+      "build.verify": { ask: true, max: 2 },
+      "design.grill": { ask: true, max: 6 },
+    });
   });
 
   it("reads each ask point's ask and limit, falling back per key", () => {
