@@ -88,6 +88,7 @@ import {
   addAllButCopied,
   assertShipEligible,
   copyExcludes,
+  devBase,
   droppedLogsDir,
   hasLeftovers,
   keepAside,
@@ -3668,10 +3669,16 @@ function anchorReadVerb(ctx: RunContext): number {
   if (field !== undefined && !(ANCHOR_FIELDS as readonly string[]).includes(field)) {
     throw new CommandError(EXIT.USAGE, `--field must be one of ${ANCHOR_FIELDS.join(", ")}`);
   }
-  const against = str(ctx.flags.against);
+  const named = str(ctx.flags.against);
+  const onDevBase = ctx.flags.againstDevBase === true;
+  if (named !== undefined && onDevBase) {
+    throw new CommandError(EXIT.USAGE, "give --against or --against-dev-base, not both");
+  }
+  // The dev the feature branch is based on: a landing on local dev not yet pushed still counts.
+  const against = onDevBase ? devBase(ctx.cwd) : named;
   const skip = (reason: string, message: string, fields: Record<string, unknown>) => {
     ctx.log(message);
-    ctx.emit({ ...fields, value: null, skip: reason, landed: null });
+    ctx.emit({ ...fields, value: null, skip: reason, landed: null, against: against ?? null });
     return EXIT_ANCHOR_SKIP;
   };
   const none = Object.fromEntries(ANCHOR_FIELDS.map((f) => [f, null]));
@@ -3684,7 +3691,7 @@ function anchorReadVerb(ctx: RunContext): number {
   const fields = Object.fromEntries(ANCHOR_FIELDS.map((f) => [f, anchor[f] ?? null]));
   const value = field === undefined ? null : (anchor[field as AnchorField] ?? null);
   if (against === undefined) {
-    ctx.emit({ ...fields, value, skip: null, landed: null });
+    ctx.emit({ ...fields, value, skip: null, landed: null, against: null });
     return EXIT.OK;
   }
   const base = anchor.baseSha ?? "";
@@ -3698,7 +3705,7 @@ function anchorReadVerb(ctx: RunContext): number {
   const landed = diff.stdout.split("\n").filter(Boolean).length;
   if (landed === 0)
     return skip("nothing-landed", `nothing landed on ${against} since ${base}`, fields);
-  ctx.emit({ ...fields, value, skip: null, landed });
+  ctx.emit({ ...fields, value, skip: null, landed, against });
   return EXIT.OK;
 }
 
@@ -4279,6 +4286,11 @@ export const branchesCommand: CommandSpec = {
           type: "string",
           help: `ref to compare baseSha with, e.g. ${UPSTREAM}: exits ${EXIT_ANCHOR_SKIP} when the check should be skipped`,
         },
+        {
+          name: "against-dev-base",
+          type: "boolean",
+          help: `as --against, on the ${DEV} a feature branch is based on: local ${DEV} while it is a fast-forward of ${UPSTREAM} (landings not yet pushed count), else ${UPSTREAM}; not with --against`,
+        },
       ],
       output: {
         baseSha: "anchor baseSha (null when absent)",
@@ -4290,6 +4302,7 @@ export const branchesCommand: CommandSpec = {
         value: "the --field value (null when absent or no --field)",
         skip: "with --against: no-file | no-anchor | unreachable | nothing-landed (null = run the check)",
         landed: "with --against: paths changed between baseSha and the ref",
+        against: "the ref compared with (null without --against or --against-dev-base)",
       },
       exitCodes: {
         [EXIT_ANCHOR_SKIP]:

@@ -1652,6 +1652,7 @@ describe("branches anchor-read", { timeout: GIT_TIMEOUT }, () => {
       value: "origin/dev",
       skip: null,
       landed: null,
+      against: null,
     });
   });
 
@@ -1735,6 +1736,50 @@ describe("branches anchor-read", { timeout: GIT_TIMEOUT }, () => {
       const { clone, plan } = await planRepo();
       const r = await run(clone, ["anchor-read", `--file=${plan}`, "--against=origin/nope"]);
       expect(r.code).toBe(2);
+    });
+
+    describe("--against-dev-base (the dev a feature branch is based on)", () => {
+      it("sees a landing on local dev that is not pushed yet (#1220)", async () => {
+        const { clone, plan, base } = await planRepo();
+        // Commits the plan file too: two paths landed on local dev only.
+        commit(clone, { "src.txt": "local only\n" }, "local landing");
+        const pushedOnly = await run(clone, [
+          "anchor-read",
+          `--file=${plan}`,
+          "--against=origin/dev",
+        ]);
+        expect(pushedOnly.json).toMatchObject({ skip: "nothing-landed" });
+        const r = await run(clone, ["anchor-read", `--file=${plan}`, "--against-dev-base"]);
+        expect(r.code).toBe(0);
+        expect(r.json).toMatchObject({ baseSha: base, skip: null, landed: 2, against: "dev" });
+      });
+
+      it("compares with origin/dev when local dev is behind it", async () => {
+        const { origin, clone, plan } = await planRepo();
+        landOnDev(origin, { "new.txt": "n\n" });
+        git(clone, "fetch", "-q", "origin", "dev");
+        const r = await run(clone, ["anchor-read", `--file=${plan}`, "--against-dev-base"]);
+        expect(r.code).toBe(0);
+        expect(r.json).toMatchObject({ skip: null, landed: 1, against: "origin/dev" });
+      });
+
+      it("names the ref it skipped on when local dev and origin/dev match", async () => {
+        const { clone, plan } = await planRepo();
+        const r = await run(clone, ["anchor-read", `--file=${plan}`, "--against-dev-base"]);
+        expect(r.code).toBe(12);
+        expect(r.json).toMatchObject({ skip: "nothing-landed", against: "origin/dev" });
+      });
+
+      it("errors (2) when --against is given as well", async () => {
+        const { clone, plan } = await planRepo();
+        const r = await run(clone, [
+          "anchor-read",
+          `--file=${plan}`,
+          "--against=origin/dev",
+          "--against-dev-base",
+        ]);
+        expect(r.code).toBe(2);
+      });
     });
   });
 
