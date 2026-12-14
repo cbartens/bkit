@@ -4304,6 +4304,10 @@ Write each open question, what each option does and the reason for the recommend
 - carriers: prompt `bkit-plan-generate`, `bkit-plan-scope-check`, `bkit-plan-update`
 
 ```text
+**Supersession Inventory:** Each existing artifact the new code replaces has a row. The default is `DELETE`, mirrored as `[DELETE]` in `Architecture & Component Changes` and a removal task. When changing or replacing behaviour, scan affected test files for obsolete or redundant tests: remove whole obsolete files with `DELETE:` `path/to/old.test.ts` and a `Supersession Inventory` row, and obsolete in-file cases with `UPDATE:` `path/to/file.test.ts`. `RETAIN-WITH-REASON` needs (a) an external contract that cannot migrate at once (third-party callers, public API) or (b) a staged rollout with a kill date and a follow-up issue; a `@deprecated` export left in place is not a resolution.
+```
+
+```retired
 **Supersession Inventory:** Each existing artifact the new code replaces has a row. The default is `DELETE`, mirrored as `[DELETE]` in `Architecture & Component Changes` and a removal task. `RETAIN-WITH-REASON` needs (a) an external contract that cannot migrate at once (third-party callers, public API) or (b) a staged rollout with a kill date and a follow-up issue; a `@deprecated` export left in place is not a resolution.
 ```
 
@@ -12364,19 +12368,19 @@ Remove the answered question from `Risks & Open Questions`.
 **Role:** Senior architect translating design docs into chronological implementation plans.
 [scope-discipline] **Workstreams:** **If** Context or input names workstreams (`WS-{N}` ids from the issue's `**Workstreams:**` line, or other workstream directives):
 The plan covers only those workstreams' scopes in the parent design's `Suggested Workstreams`. `[]` = the whole design.
-Treat any parent design you are given as context only, not as backlog.
-List the workstream dependencies the plan needs at the top of the plan.
+Treat any parent design as context only, not backlog.
+List the needed workstream dependencies at the top.
 [scope-discipline] **Audits:** **If** the input includes audit findings:
 The plan covers only the findings the input names.
-Treat the rest of the audit report as context only, not as backlog.
+Treat the rest of the report as context only, not backlog.
 [smallest-change] **Smallest alternative:** Cite the source design, else the owner choice that settles it, in the first `Alternative Approaches & Recommendations` entry; **If** no source design or such choice exists **and** the plan goes larger → ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`; no alternative may drop a safeguard, test or observability part.
-**Related Issues:** List each tracker reference from the plan input as `#N — title (state) — URL`, without its content. The references help find duplicates and add no scope. **If** there are none → `None`.
-**Pre-Flight:** Every Core item applies; a Conditional item applies when its trigger does. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run the repo's `bkit:deps:outdated` script and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend version mismatch often shows as an infra error). Confirm access to the files the plan needs, and record missing user information as an open question, per **Open questions** above. List the plans that must be fully built and verified first. New credentials → check the project's secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when it is present; new logs, audit tables or traces → `docs/observability.md` when it is present; alerts or toasts → the notifications doc via `.agents/docs.md`.
-**Cron Jobs:** Each scheduled task in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row recording it in the project's cron / scheduled-jobs doc when it has one (resolve via `.agents/docs.md`).
-**Integration Shape:** A runbook may suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is always fine, and the runbook names no merge method.
-Write each section group below before you read for the next group. Do not leave the writing to a final pass.
+**Related Issues:** List each input tracker reference as `#N — title (state) — URL`, without its content. These help find duplicates and add no scope. **If** none → `None`.
+**Pre-Flight:** Every Core item applies; a Conditional item applies when triggered. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run `bkit:deps:outdated` and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI/backend mismatch often shows as an infra error). Confirm access to needed files, and record missing user details as an open question, per **Open questions** above. List the prerequisite plans that must finish first. New credentials → check the secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when present; new logs, audit tables or traces → `docs/observability.md` when present; alerts or toasts → the notifications doc via `.agents/docs.md`.
+**Cron Jobs:** Each entry in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row in the project's cron doc when present (via `.agents/docs.md`).
+**Integration Shape:** Suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is fine, and name no merge method.
+Write each section group before reading for the next. Do not defer writing to a final pass.
 **If** a section has nothing to hold → `None`.
-Fill the template sections in the dependency order below, not in the template's own order.
+Fill the template sections in the dependency order below, not template order.
 Leave the human-confirmation boxes unchecked.
 Foundation — testable contract:
 `Context`.
@@ -12402,12 +12406,12 @@ Scope hygiene:
 `Suggested Scope Expansion`.
 Execution:
 `Agent Execution Runbook`, as groups of task blocks (template § `Agent Execution Runbook`):
-Keep each group and task within the plan caps your Context names (`bkit.workflows.tasks`: tasks and `TEST FIRST` tests per group, tests and test files per task).
-Put the groups in build order: a group's `DEPENDS ON` names only tasks in earlier groups or in its own group.
+Keep each group and task within the plan caps your Context names (`bkit.workflows.tasks`).
+Put the groups in build order: `DEPENDS ON` names only tasks in earlier or the same group.
 `READ` / `UPDATE` / `DELETE` name only symbols and files you opened this session. Open an unopened one first, or leave it out.
 `Verification Plan` from Test Matrix and Execution Runbook.
 `Documentation Consultation`, from step 3.
-Give each task that touches an assessed topic a `READ` line for its recommended document (or the indexed equivalent), and an `UPDATE` line for each document the task changes.
+Give each task touching an assessed topic a `READ` line for its recommended document (or indexed equivalent) and an `UPDATE` line for each changed document.
 Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`; never fold the ledger by hand.
 ```
 
@@ -12489,7 +12493,7 @@ Identify gaps, edge cases, untested assumptions and missing error handling. Give
 **Else** → `OPTIONAL`.
 [improve-over-duplicate] Check that each capability the plan introduces has a `Reuse Inventory` row, per **Reuse Inventory** above. A missing row, an empty `Search performed`, a rejected `NEW` reason, or an untraced `[NEW]` / `EXTEND` row → `CRITICAL`.
 [finish-over-deferrals] Check that each `Out of Scope` entry is `Exempt`, or `pulled in` naming what needs it, per **Out of Scope** above. Other required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
-Check that no task scopes edits inside a `bkit:start` / `bkit:end` block. A task that does → `CRITICAL`, because `bkit upgrade` overwrites that block. The edit belongs below `bkit:end`.
+Check that no task edits inside a `bkit:start` / `bkit:end` block; one that does → `CRITICAL`, because `bkit upgrade` overwrites it (edits belong below `bkit:end`).
 `CONCERNS` = `CRITICAL` gaps for plan-update to apply, and no `FAIL` condition holds.
 `FAIL` = a `CRITICAL` finding names a `Blocking` out-of-scope deferral that no plan edit recovers.
 ```
@@ -15826,11 +15830,12 @@ Check the lint and setup that should catch those shapes.
 Check that every test file has a lane.
 Check timezone and date boundaries.
 Find duplicated test procedures.
+Find redundant, slow-setup and obsolete tests.
 **Test Runner:** Steps 3, 6, 9, 10 — run the tests or read their reports (e.g., Vitest, Jest, pytest). Fallback: read statically only, and mark the counts, mutation runs and clock runs `Not Checked`.
 **Mutation Tool:** **If** a tool exists for the language → Step 6 — mutation runs (e.g., Stryker, mutmut). Fallback: break the code the tests protect by hand, and mark the scores `Not Checked`.
 **E2E Runner:** **If** there is browser or device E2E → Steps 3, 7, 9 — E2E runs (e.g., Playwright, Cypress, Maestro). Fallback: cover unit and integration tests only.
 **DB Tests:** **If** there are row-level policies, buckets or data migrations → Step 4 — database tests (e.g., pgTAP, `supabase db test`, a deployed-schema check). Fallback: read the existing tests, and treat the live matrix as a hypothesis.
-**Step 2 — Scope:** Cover every product area in Steps 3-5, because behaviour usually crosses packages. Cover every package or app in Steps 6-11. **If** an area is shared with a native client → cover every platform, because one defect can have a different cause on each. **Done when:** `Scope` holds every area, every package and the platforms, and `Checked` holds the tools and commands.
+**Step 2 — Scope:** Cover every product area in Steps 3-5, because behaviour usually crosses packages. Cover every package or app in Steps 6-12. **If** an area is shared with a native client → cover every platform, because one defect can have a different cause on each. **Done when:** `Scope` holds every area, every package and the platforms, and `Checked` holds the tools and commands.
 **Step 3 — Behaviours:** Start from what the product should do, not from the code. The code finds untested code, not promises with no test or unguarded failures. Build rows from:
 Screens and routes: each action is one row, and finishing an action is a separate row from opening it.
 Unattended work: workers, crons, inbound, webhooks and tool APIs.
@@ -15889,7 +15894,13 @@ List the snapshot files (e.g., `.snap`) changed in the same commit as the code t
 **Step 9 — Runs:** Check that every test file has a lane, including test files the runner does not collect (e.g., `*.test.sh`). Find names that put a file outside every run (see Step 6). Find suites that skip when setup fails, instead of failing. Find skips (e.g., `test.skip`, `fixme`, `describe.skip`, `pytest.mark.skip`) and env-dependent skips. Take skip counts per file from the CI runner log too (e.g., job log `N skipped` lines), not only from local runs, because a tool missing on the runner skips only there. **If** the runner prints totals only → use a per-file reporter (e.g., verbose, JUnit). **If** there is no CI, **or** the log has expired → mark the CI half `Not Checked`. Find stale build output the runner now collects (e.g., Vitest 4 and later does not ignore `dist/` by default). List the 20 slowest tests per tier from the runner reports. A slow test is the next one someone skips. **Done when:** `Runs` has its rows.
 **Step 10 — Time:** **If** there is date, calendar or timezone logic → run the unit tests with `TZ` set to a non-UTC zone that observes DST (e.g., `Pacific/Auckland`, `America/St_Johns`), on the process before workers spawn. Then run the date-touching suites with the clock pinned near a month end and a DST change (e.g., `vi.setSystemTime`, Playwright `page.clock`), and remove the throwaway setup afterwards. A clock pin covers in-process time only. Suites that spawn subprocesses (e.g., `git`, `node`) need the child clock set too (e.g., `GIT_AUTHOR_DATE` / `GIT_COMMITTER_DATE`, a faketime wrapper). **If** the child clock cannot be set → mark the subprocess half `Not Checked`, and still record the in-process result. Record the tests whose result changes. List the suites that never pin the clock. **Done when:** `Time` holds the results, or the step is skipped with evidence.
 **Step 11 — Copies:** Find the same test procedure in several places (open a dialog, create a user, read credentials). List the copies that disagree first. Copies that agree need a single owner only if they are likely to drift. Once one owner is created, the next step adds a guard that fails on a new copy. A code graph finds copied functions, and copied statement sequences need a syntax-tree scan. Product-code duplication goes to `bkit-audit-duplication`. **Done when:** `Copies` holds the groups, or says `none`.
-[honest-reporting] **Step 12 — Route:** Give no finding without evidence someone can check again: `file:line`, or a query, run id or measurement, plus the tool.
+**Step 12 — Bloat:** Search every package for tests that add runtime or maintenance cost without unique signal, and propose consolidations or removals without editing any test during the run:
+Provably redundant tests: using Step 6 mutation results, flag tests that uniquely kill zero mutants (every mutant they catch is killed by another test at the same tier). **If** mutation was skipped → mark redundancy `Not Checked` rather than guessing from code reading.
+Repeated expensive per-test setup: from Step 9's slowest tests, flag cases that rebuild heavy state per test (temp repos, DB seeds, builds, browser sessions) where a shared read-only fixture or combined assertions keep the same coverage faster.
+Obsolete tests: flag tests targeting retired behaviour whose source, symbol, route or contract no longer exists (corroborate absence with text search).
+Carve-out: keep security guards, secret and credential guards, removal checks for a migration that still runs, and any slow test that uniquely catches a mutant or failure mode.
+**Done when:** `Bloat` holds the candidates with their evidence and proposed action, or says `none`.
+[honest-reporting] **Step 13 — Route:** Give no finding without evidence someone can check again: `file:line`, or a query, run id or measurement, plus the tool.
 The report names where each finding goes.
 Destinations:
 an app bug → a `docs/failures.jsonl` row and an issue, marked as security when it is one
@@ -15906,6 +15917,7 @@ a flaky test → `bkit-audit-flakes`
 moving the coverage floor → `bkit-audit-coverage`
 a check as a CI gate → `bkit-audit-gates`
 dead code → `bkit-audit-dead-code`
+a redundant, slow-setup or obsolete test → the consolidation or removal to plan
 **Done when:** every finding's Expected names its destination.
 **Mutations restored:** every mutation is restored.
 **Clock setup removed:** the throwaway clock setup is removed.

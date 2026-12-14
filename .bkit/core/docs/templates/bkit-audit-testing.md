@@ -53,6 +53,7 @@ A green suite means the tests passed. It does not mean they could fail, that eve
 - Check that every test file has a lane.
 - Check timezone and date boundaries.
 - Find duplicated test procedures.
+- Find redundant, slow-setup and obsolete tests.
 
 ### Out of Scope
 
@@ -73,9 +74,9 @@ A green suite means the tests passed. It does not mean they could fail, that eve
 #### Core
 
 - [ ] **Permissions:** every blocked call is recorded.
-- [ ] **Git:** Steps 1, 14 — `git rev-parse`, and the diff since the previous report. Fallback: mark the run as baseline, and mark the ages and the what-changed pass `Not Checked`.
+- [ ] **Git:** Steps 1, 15 — `git rev-parse`, and the diff since the previous report. Fallback: mark the run as baseline, and mark the ages and the what-changed pass `Not Checked`.
 - [ ] **Test Runner:** Steps 3, 6, 9, 10 — run the tests or read their reports (e.g., Vitest, Jest, pytest). Fallback: read statically only, and mark the counts, mutation runs and clock runs `Not Checked`.
-- [ ] **Web:** Step 13 — fetch the anchor standards. Fallback: record the versions as unread.
+- [ ] **Web:** Step 14 — fetch the anchor standards. Fallback: record the versions as unread.
 
 #### Conditional
 
@@ -93,7 +94,7 @@ A green suite means the tests passed. It does not mean they could fail, that eve
 ### Probe Steps
 
 - [ ] **Step 1 — Previous Run:** **Done when:** `Previous Run` holds the closure rate, or the run is marked baseline.
-- [ ] **Step 2 — Scope:** Cover every product area in Steps 3-5, because behaviour usually crosses packages. Cover every package or app in Steps 6-11. **If** an area is shared with a native client → cover every platform, because one defect can have a different cause on each. **Done when:** `Scope` holds every area, every package and the platforms, and `Checked` holds the tools and commands.
+- [ ] **Step 2 — Scope:** Cover every product area in Steps 3-5, because behaviour usually crosses packages. Cover every package or app in Steps 6-12. **If** an area is shared with a native client → cover every platform, because one defect can have a different cause on each. **Done when:** `Scope` holds every area, every package and the platforms, and `Checked` holds the tools and commands.
 - [ ] **Step 3 — Behaviours:** Start from what the product should do, not from the code. The code finds untested code, not promises with no test or unguarded failures. Build rows from:
   - Screens and routes: each action is one row, and finishing an action is a separate row from opening it.
   - Unattended work: workers, crons, inbound, webhooks and tool APIs.
@@ -158,7 +159,15 @@ A green suite means the tests passed. It does not mean they could fail, that eve
 - [ ] **Step 9 — Runs:** Check that every test file has a lane, including test files the runner does not collect (e.g., `*.test.sh`). Find names that put a file outside every run (see Step 6). Find suites that skip when setup fails, instead of failing. Find skips (e.g., `test.skip`, `fixme`, `describe.skip`, `pytest.mark.skip`) and env-dependent skips. Take skip counts per file from the CI runner log too (e.g., job log `N skipped` lines), not only from local runs, because a tool missing on the runner skips only there. **If** the runner prints totals only → use a per-file reporter (e.g., verbose, JUnit). **If** there is no CI, **or** the log has expired → mark the CI half `Not Checked`. Find stale build output the runner now collects (e.g., Vitest 4 and later does not ignore `dist/` by default). List the 20 slowest tests per tier from the runner reports. A slow test is the next one someone skips. **Done when:** `Runs` has its rows.
 - [ ] **Step 10 — Time:** **If** there is date, calendar or timezone logic → run the unit tests with `TZ` set to a non-UTC zone that observes DST (e.g., `Pacific/Auckland`, `America/St_Johns`), on the process before workers spawn. Then run the date-touching suites with the clock pinned near a month end and a DST change (e.g., `vi.setSystemTime`, Playwright `page.clock`), and remove the throwaway setup afterwards. A clock pin covers in-process time only. Suites that spawn subprocesses (e.g., `git`, `node`) need the child clock set too (e.g., `GIT_AUTHOR_DATE` / `GIT_COMMITTER_DATE`, a faketime wrapper). **If** the child clock cannot be set → mark the subprocess half `Not Checked`, and still record the in-process result. Record the tests whose result changes. List the suites that never pin the clock. **Done when:** `Time` holds the results, or the step is skipped with evidence.
 - [ ] **Step 11 — Copies:** Find the same test procedure in several places (open a dialog, create a user, read credentials). List the copies that disagree first. Copies that agree need a single owner only if they are likely to drift. Once one owner is created, the next step adds a guard that fails on a new copy. A code graph finds copied functions, and copied statement sequences need a syntax-tree scan. Product-code duplication goes to `bkit-audit-duplication`. **Done when:** `Copies` holds the groups, or says `none`.
-- [ ] **Step 12 — Route:** Give no finding without evidence someone can check again: `file:line`, or a query, run id or measurement, plus the tool.
+- [ ] **Step 12 — Bloat:** Search every package for tests that add runtime or maintenance cost without unique signal, and propose consolidations or removals without editing any test during the run:
+  - Provably redundant tests: using Step 6 mutation results, flag tests that uniquely kill zero mutants (every mutant they catch is killed by another test at the same tier). **If** mutation was skipped → mark redundancy `Not Checked` rather than guessing from code reading.
+  - Repeated expensive per-test setup: from Step 9's slowest tests, flag cases that rebuild heavy state per test (temp repos, DB seeds, builds, browser sessions) where a shared read-only fixture or combined assertions keep the same coverage faster.
+  - Obsolete tests: flag tests targeting retired behaviour whose source, symbol, route or contract no longer exists (corroborate absence with text search).
+  - Carve-out: keep security guards, secret and credential guards, removal checks for a migration that still runs, and any slow test that uniquely catches a mutant or failure mode.
+
+  **Done when:** `Bloat` holds the candidates with their evidence and proposed action, or says `none`.
+
+- [ ] **Step 13 — Route:** Give no finding without evidence someone can check again: `file:line`, or a query, run id or measurement, plus the tool.
   - An empty language-server result is inconclusive, so corroborate it with text search.
   - The report names where each finding goes.
   - This run writes the `docs/failures.jsonl` rows. Sending to every other destination is the next step's job.
@@ -177,11 +186,12 @@ A green suite means the tests passed. It does not mean they could fail, that eve
     - moving the coverage floor → `bkit-audit-coverage`
     - a check as a CI gate → `bkit-audit-gates`
     - dead code → `bkit-audit-dead-code`
+    - a redundant, slow-setup or obsolete test → the consolidation or removal to plan
 
   **Done when:** every finding's Expected names its destination.
 
-- [ ] **Step 13 — Standards:** Confirm the current version of each anchor standard, and read what changed since the previous report's version. Give `Standards Coverage` one row per OWASP API Security Top 10 item and ASVS chapter (the attack rows from Step 3), and one per test smell in the catalogue (the shapes from Step 7), each marked checked (naming the step), not applicable (saying why) or finding. Give each bkit anchor (a doc section, rule or issue shape) one row, marked followed (with the step or evidence), not applicable (saying why) or finding. A departure with no recorded reason (e.g., a `docs/decisions.jsonl` row or an accepted-divergence entry) is a finding. Mark each recommended practice the project does not apply as adopt (with a proposed step), reject (saying why) or not applicable. Do not change the steps during the run. **Done when:** no row is empty.
-- [ ] **Step 14 — Anything Else:** (a) Give a one-line verdict on each change since the previous report's commit that touches the suite: test files and helpers, fixtures and factories, unit, browser and device runner config, CI test lanes, and the routes, workers, migrations and external services the tests cover. (b) In a bounded pass of about 30 minutes, note what a senior test engineer would flag that no step asks about. Read what happened since the previous run (incidents, `bkit-audit-logs`, new `docs/failures.jsonl` rows, vendor status), and ask what no step would catch. **Done when:** `Beyond the Steps` holds both passes, or says `none`. **If** one class of issue is seen on 2 runs → propose a step for it in `Process Improvements`.
+- [ ] **Step 14 — Standards:** Confirm the current version of each anchor standard, and read what changed since the previous report's version. Give `Standards Coverage` one row per OWASP API Security Top 10 item and ASVS chapter (the attack rows from Step 3), and one per test smell in the catalogue (the shapes from Step 7), each marked checked (naming the step), not applicable (saying why) or finding. Give each bkit anchor (a doc section, rule or issue shape) one row, marked followed (with the step or evidence), not applicable (saying why) or finding. A departure with no recorded reason (e.g., a `docs/decisions.jsonl` row or an accepted-divergence entry) is a finding. Mark each recommended practice the project does not apply as adopt (with a proposed step), reject (saying why) or not applicable. Do not change the steps during the run. **Done when:** no row is empty.
+- [ ] **Step 15 — Anything Else:** (a) Give a one-line verdict on each change since the previous report's commit that touches the suite: test files and helpers, fixtures and factories, unit, browser and device runner config, CI test lanes, and the routes, workers, migrations and external services the tests cover. (b) In a bounded pass of about 30 minutes, note what a senior test engineer would flag that no step asks about. Read what happened since the previous run (incidents, `bkit-audit-logs`, new `docs/failures.jsonl` rows, vendor status), and ask what no step would catch. **Done when:** `Beyond the Steps` holds both passes, or says `none`. **If** one class of issue is seen on 2 runs → propose a step for it in `Process Improvements`.
 
 ### 🔒 Gate 2: Probes Check
 
@@ -201,7 +211,7 @@ A green suite means the tests passed. It does not mean they could fail, that eve
 | `CRITICAL` | An untested or cannot-fail guard on cross-tenant access, money, or a workflow with no workaround. The lane that should run that guard does not |
 | `HIGH` | Core behaviour with no test, or with a test that cannot go red. A security guard with no test. An untyped external contract, or untested signature rejection. A timezone-dependent result hiding a real bug |
 | `MEDIUM` | A tier too low or too high. A missing failure path. A lint rule turned off that would catch a cannot-fail shape. Duplicated procedures that disagree. A snapshot that matches anything. A suite that skips itself |
-| `LOW` | An equivalent mutant without a disable comment. A cosmetic screen without a visual assertion. Duplicates that agree |
+| `LOW` | An equivalent mutant without a disable comment. A cosmetic screen without a visual assertion. Duplicates that agree. A redundant, slow-setup or obsolete test |
 
 Within a severity, list security and data findings first.
 
@@ -259,6 +269,10 @@ PENDING
 PENDING
 
 ### Copies
+
+PENDING
+
+### Bloat
 
 PENDING
 

@@ -276,4 +276,33 @@ describe("template shape", () => {
       .sort();
     expect(deferring).toEqual([]);
   });
+
+  it("bkit-audit-testing.md includes Step 12 Bloat, Bloat report section, and sequential steps 1 to 15", () => {
+    const block = managed(path.join(templatesDir(), "bkit-audit-testing.md"));
+    const steps = [...block.matchAll(/^- \[ \] \*\*Step (\d+) — ([^:*]+):\*\*/gm)].map((m) => ({
+      num: Number(m[1]),
+      title: m[2],
+    }));
+    expect(steps.map((s) => s.num)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(steps.slice(11)).toEqual([
+      { num: 12, title: "Bloat" },
+      { num: 13, title: "Route" },
+      { num: 14, title: "Standards" },
+      { num: 15, title: "Anything Else" },
+    ]);
+    const step12Start = block.indexOf("**Step 12 — Bloat:**");
+    const step13Start = block.indexOf("**Step 13 — Route:**");
+    const step12 = block.slice(step12Start, step13Start);
+    expect(step12).toMatch(/mutation/i);
+    expect(step12).toMatch(/read-only fixture|shared[^\n]*fixture/i);
+    expect(step12).toMatch(/retired/i);
+    expect(step12).toMatch(/security|secret/i);
+    expect(step12).toMatch(/migration/i);
+    expect(block).toContain("**No test weakened:** no test was weakened, skipped or deleted.");
+    expect(block).toContain("**Git:** Steps 1, 15 —");
+    expect(block).toContain("**Web:** Step 14 —");
+    expect(block).toContain("Steps 6-12");
+    const report = block.slice(block.indexOf("\n## Report\n"));
+    expect(report).toMatch(/^### Bloat$/m);
+  });
 });

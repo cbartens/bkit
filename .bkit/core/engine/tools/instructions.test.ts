@@ -639,6 +639,30 @@ describe("the plan-out-of-scope clause, record of needed items", () => {
   );
 });
 
+describe("the plan-supersession-inventory clause", () => {
+  it(
+    "plan-supersession-inventory covers superseded whole test files via DELETE and in-file cases via UPDATE",
+    CORPUS_CASE,
+    () => {
+      const entry = clause("plan-supersession-inventory");
+      const text = entry.texts[0]!;
+      expect(text).toMatch(/affected test files/i);
+      expect(text).toMatch(/obsolete|redundant/i);
+      expect(text).toMatch(/DELETE[^\n]*path\/to\/old\.test\.ts/);
+      expect(text).toContain("`Supersession Inventory` row");
+      expect(text).toMatch(/UPDATE[^\n]*path\/to\/file\.test\.ts/);
+      for (const name of ["bkit-plan-generate", "bkit-plan-scope-check", "bkit-plan-update"]) {
+        const body = fs.readFileSync(
+          path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+          "utf-8",
+        );
+        expect(body, name).toContain(text);
+      }
+      expect(checkClauses(CLAUSES, CORPUS).filter((f) => f.clause === entry.name)).toEqual([]);
+    },
+  );
+});
+
 describe("the prompts.md untrusted-input doctrine row", () => {
   // `.bkit/core/.bkit/prompts.md` ships to consumers, and its doctrine row is the
   // deliverable the universal-coverage decision names. The catalog sits outside the
