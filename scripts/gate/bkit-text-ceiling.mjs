@@ -112,9 +112,24 @@ function stagedLister(root, command) {
   };
 }
 
+/** True when `root` is a shallow clone and `sha` is one of its shallow boundary commits. */
+function isShallowBoundary(root, sha) {
+  if (git(root, ["rev-parse", "--is-shallow-repository"])?.trim() !== "true") return false;
+  const rel = git(root, ["rev-parse", "--git-path", "shallow"])?.trim();
+  if (!rel) return false;
+  const shallowFile = path.resolve(root, rel);
+  if (!fs.existsSync(shallowFile)) return false;
+  const boundaries = fs
+    .readFileSync(shallowFile, "utf-8")
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+  return boundaries.includes(sha);
+}
+
 /** Files of one folder that grew since the record's last commit; the five largest without one. */
 function grownFiles(root, recordPath, files) {
-  const sha = git(root, ["log", "-1", "--format=%H", "--", recordPath])?.trim();
+  const rawSha = git(root, ["log", "-1", "--format=%H", "--", recordPath])?.trim();
+  const sha = rawSha && !isShallowBoundary(root, rawSha) ? rawSha : null;
   let rows;
   if (sha) {
     rows = files.map((f) => {
@@ -488,9 +503,10 @@ export async function updateCeilings({ root, record, reason, confirm }) {
 /** Shows the old ceiling, change and new ceiling on `output` and resolves true only when `input` answers UPDATE. */
 export async function typedConfirm(shown, { input = process.stdin, output = process.stdout } = {}) {
   const rl = readline.createInterface({ input, output });
+  const closed = new Promise((resolve) => rl.once("close", () => resolve("")));
   try {
     output.write(`Update the text ceilings (owner only):\n${shown}\n`);
-    const answer = await rl.question("Type UPDATE to write the record: ");
+    const answer = await Promise.race([rl.question("Type UPDATE to write the record: "), closed]);
     return answer.trim() === "UPDATE";
   } finally {
     rl.close();
@@ -541,7 +557,7 @@ async function main(argv) {
     );
     if (above || grew) {
       console.error(
-        `[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Owner only: ${UPDATE}`,
+        "[bkit:text:ceiling] lower refused: a total is above its ceiling or the record is missing. Only the owner raises the ceiling, at a terminal, with: pnpm bkit:text:ceiling update --reason",
       );
       process.exit(1);
     }
@@ -576,7 +592,7 @@ async function main(argv) {
 function isEntryScript() {
   if (!process.argv[1]) return false;
   try {
-    return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
   } catch (e) {
     if (e.code === "ENOENT") return false;
     throw e;

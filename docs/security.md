@@ -143,6 +143,10 @@ Only explicit session or exact-run ownership authorizes editing an engine progre
 
 The outbox holds the progress source cache and the session folders, whose names end in a random suffix; it stays under Git-common `bkit-outbox`, outside committed content. The progress source cache and each session's `progress-id` file have private file permissions; each session folder and the `invocation-context/` folder are owner-only (`0700`) too. The run's committed `progress` link holds no path. Missing or invalid ownership evidence causes a new comment. MCP fallback is create-only and publishes the existing fallback file verbatim. Reporting diagnostics exclude report bodies, credentials and personal data; see `observability.md` § Tracker reporting diagnostics.
 
+## Word ceiling update
+
+`pnpm bkit:text:ceiling update` refuses unless stdin and stdout are a terminal and the person types `UPDATE`, which stops an agent from running a printed update command by habit; it is not a boundary.
+
 ## Secrets
 
 ### `.bkit/.env` scope

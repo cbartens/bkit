@@ -218,6 +218,36 @@ describe("bkit-text-ceiling check", () => {
     expect(r.out).toContain("grew.md");
     expect(r.out).not.toContain("same.md");
   });
+
+  it("check in a shallow clone names the largest files when the record commit is the shallow boundary", () => {
+    const fx = makeFixture({ "big.md": 10, "small.md": 5 }, { "p.md": 5 });
+    const git = gitIn(fx);
+    expect(git("init", "-q", "-b", "main").status).toBe(0);
+    expect(git("add", "-A").status).toBe(0);
+    expect(git("commit", "-q", "-m", "baseline").status).toBe(0);
+    fs.writeFileSync(path.join(fx.root, ".bkit/core/workflows/big.md"), words(20));
+    expect(git("commit", "-q", "-am", "grow workflow above ceiling").status).toBe(0);
+    const parent = scratchDir();
+    const clone = path.join(parent, "shallow");
+    const cloned = spawnSync(
+      "git",
+      ["clone", "-q", "--depth", "1", pathToFileURL(fx.root).href, clone],
+      {
+        encoding: "utf-8",
+        env: cleanEnv(),
+      },
+    );
+    expect(cloned.status, `${cloned.stdout}${cloned.stderr}`).toBe(0);
+    const r = spawnSync("node", [SCRIPT, "check", "--root", clone], {
+      encoding: "utf-8",
+      cwd: clone,
+      env: cleanEnv(),
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(r.status, out).toBe(1);
+    expect(out).toMatch(/Files that grew most:\n\s+\.bkit\/core\//);
+    expect(out).toContain(".bkit/core/workflows/big.md");
+  });
 });
 
 describe("bkit-text-ceiling lower and update", () => {
@@ -376,6 +406,28 @@ describe("bkit-text-ceiling lower and update", () => {
     expect(readRecord(fx).workflows.ceiling).toBe(20);
   });
 
+  it("update counts a closed input at the confirmation prompt as declined and leaves the record unchanged", async () => {
+    const mod: {
+      typedConfirm?: (shown: string, io: { input: Readable; output: Writable }) => Promise<boolean>;
+    } = await import(pathToFileURL(SCRIPT).href);
+    expect(typeof mod.typedConfirm).toBe("function");
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const before = fs.readFileSync(fx.record);
+    const ended = new PassThrough();
+    ended.end();
+    const sink = new PassThrough();
+    await expect(
+      callUpdate({
+        root: fx.root,
+        record: fx.record,
+        reason: "needed",
+        confirm: async (shown) =>
+          Boolean(await mod.typedConfirm?.(String(shown), { input: ended, output: sink })),
+      }),
+    ).rejects.toThrow(/cancelled/);
+    expect(fs.readFileSync(fx.record).equals(before)).toBe(true);
+  });
+
   it("check run through a symlinked script path still starts and exits 1 above the ceiling", () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
     const link = path.join(fx.root, "linked-script.mjs");
@@ -385,6 +437,26 @@ describe("bkit-text-ceiling lower and update", () => {
       cwd: fx.root,
     });
     expect(r.status).toBe(1);
+  });
+
+  it("check run with --preserve-symlinks-main through a symlinked script path exits 1 above the ceiling", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    const link = path.join(fx.root, "linked-script.mjs");
+    fs.symlinkSync(SCRIPT, link);
+    const viaFlag = spawnSync(
+      "node",
+      ["--preserve-symlinks-main", link, "check", "--root", fx.root, "--record", fx.record],
+      { encoding: "utf-8", cwd: fx.root, env: cleanEnv() },
+    );
+    expect(viaFlag.status).toBe(1);
+    expect(`${viaFlag.stdout}${viaFlag.stderr}`).toContain("above the ceiling");
+    const viaEnv = spawnSync("node", [link, "check", "--root", fx.root, "--record", fx.record], {
+      encoding: "utf-8",
+      cwd: fx.root,
+      env: { ...cleanEnv(), NODE_OPTIONS: "--preserve-symlinks-main" },
+    });
+    expect(viaEnv.status).toBe(1);
+    expect(`${viaEnv.stdout}${viaEnv.stderr}`).toContain("above the ceiling");
   });
 
   it("lower rewrites both ceilings and keeps each reason", () => {
@@ -406,6 +478,15 @@ describe("bkit-text-ceiling lower and update", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("update --reason");
     expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+  });
+
+  it("lower's refusal names the owner-only raise and holds no ready-to-paste raise line", () => {
+    const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 9 });
+    const r = run(["lower"], fx);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Only the owner raises the ceiling");
+    expect(r.out).toContain("pnpm bkit:text:ceiling update --reason");
+    expect(r.out).not.toContain('"<why>"');
   });
 });
 
@@ -940,7 +1021,9 @@ function scratchDir(): string {
 describe("bkit-text-ceiling on the real repo", () => {
   it("bkit's own workflow and prompt folders sit exactly at the committed ceilings", () => {
     const r = spawnSync("node", [SCRIPT, "check"], { encoding: "utf-8", cwd: path.resolve(".") });
-    expect(`${r.stdout}${r.stderr}`).not.toContain("update --reason");
-    expect(r.status, r.stderr).toBe(0);
+    const out = `${r.stdout}${r.stderr}`;
+    expect(out).not.toContain("update --reason");
+    expect(r.status, out).toBe(0);
+    expect(r.stdout).toContain("[bkit:text:ceiling] ok");
   });
 });

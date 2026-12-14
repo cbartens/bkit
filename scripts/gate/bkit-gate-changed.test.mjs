@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -21,6 +22,7 @@ import {
   planChanged,
   writeStaticJunit,
 } from "./bkit-gate-changed.mjs";
+import * as gateChanged from "./bkit-gate-changed.mjs";
 import {
   buildStaticJunitXml as templateBuildStaticJunitXml,
   groupDiagnosticsByFile as templateGroupDiagnosticsByFile,
@@ -95,6 +97,62 @@ test("a changed workflow or prompt file runs the text ceiling test", () => {
     const out = res.stdout + res.stderr;
     assert.match(out, /named: vitest run .*agent-text-ceiling\.test\.ts/, out);
   }
+});
+
+function gitRepo(t, files) {
+  mkdirSync(join(root, "tmp"), { recursive: true });
+  const dir = mkdtempSync(join(root, "tmp", "gate-changed-git-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  const runGit = (...args) =>
+    spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args],
+      { cwd: dir, encoding: "utf-8", env },
+    );
+  assert.equal(runGit("init", "-q", "-b", "main").status, 0);
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(dir, rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+  }
+  assert.equal(runGit("add", "-A").status, 0);
+  assert.equal(runGit("commit", "-q", "-m", "baseline").status, 0);
+  return dir;
+}
+
+test("a deleted tracked prompt file runs the text ceiling test", (t) => {
+  const repo = gitRepo(t, {
+    ".bkit/core/prompts/a.md": "hello\n",
+    ".bkit/core/engine/audits/repo/agent-text-ceiling.test.ts": "// test\n",
+    ".bkit/prompts.md": "# Prompts\n",
+  });
+  rmSync(join(repo, ".bkit/core/prompts/a.md"));
+  const plan = planChanged([".bkit/prompts.md"], repo);
+  assert.equal(plan.touchesCeiling, true);
+  assert.equal(plan.ceilingMissing, false);
+});
+
+test("a missing ceiling test file fails the named stage when a text path changed", (t) => {
+  const repo = gitRepo(t, {
+    ".bkit/core/prompts/a.md": "hello\n",
+  });
+  const plan = planChanged([".bkit/core/prompts/a.md"], repo);
+  assert.equal(plan.touchesCeiling, true);
+  assert.equal(plan.ceilingMissing, true);
+  assert.equal(typeof gateChanged.namedCeilingTarget, "function");
+  const errors = [];
+  const target = gateChanged.namedCeilingTarget(plan, (line) => errors.push(line));
+  assert.equal(target.failed, true);
+  assert.deepEqual(target.tests, []);
+  assert.equal(errors.length, 1);
+  assert.match(
+    errors[0],
+    /\[bkit:gate:changed\] named: the text ceiling test \.bkit\/core\/engine\/audits\/repo\/agent-text-ceiling\.test\.ts is missing/,
+  );
 });
 
 test("planChanged widens to the unit suite when Vitest config, setup, or manifest files change", () => {

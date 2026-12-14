@@ -8,7 +8,9 @@
  *   named        → each test file that names a changed path, batched by runner through
  *                  `runnerCommand` in `scripts/ci/bkit-test-file.mjs` (writing JUnit XML into
  *                  `$BKIT_TEST_REPORT_DIR` when set); also the text ceiling test when a changed
- *                  path is under .bkit/core/workflows/ or .bkit/core/prompts/, or is the ceiling record
+ *                  path or a deletion against HEAD is under .bkit/core/workflows/ or
+ *                  .bkit/core/prompts/, or is the ceiling record (fails the named stage when
+ *                  the ceiling test file is missing)
  *   lint         → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
  *   types        → pnpm typecheck when a .ts file changed (writes JUnit XML with scope-entry labels)
@@ -43,19 +45,55 @@ export const VITEST_CONFIG_FILES = new Set([
   "vitest.repo-config-guard.ts",
 ]);
 
+const CEILING_PATHS = [
+  ".bkit/core/workflows",
+  ".bkit/core/prompts",
+  "scripts/gate/bkit-text-ceiling.json",
+];
+
 const touchesCeiling = (f) =>
   f.startsWith(".bkit/core/workflows/") ||
   f.startsWith(".bkit/core/prompts/") ||
   f === "scripts/gate/bkit-text-ceiling.json";
 
-/** Pure stage plan for a list of repo-relative changed paths. */
-export function planChanged(files) {
+/** True when any tracked workflow, prompt or ceiling-record file under `root` is deleted against HEAD. */
+function hasDeletedCeilingPath(root) {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  const res = spawnSync(
+    "git",
+    ["-C", root, "diff", "--name-only", "--diff-filter=D", "HEAD", "--", ...CEILING_PATHS],
+    { encoding: "utf-8", env },
+  );
+  return res.status === 0 && res.stdout.trim() !== "";
+}
+
+/**
+ * Stage plan for a list of repo-relative changed paths under `root`.
+ * Reads `git -C <root> diff --name-only --diff-filter=D HEAD` for deleted workflow, prompt or
+ * ceiling-record files, and checks whether `CEILING_TEST` exists under `root`.
+ */
+export function planChanged(files, root = ROOT) {
+  const ceilingTouched = files.some(touchesCeiling) || hasDeletedCeilingPath(root);
   return {
     fullVitestUnit: files.some((f) => VITEST_CONFIG_FILES.has(f)),
-    touchesCeiling: files.some(touchesCeiling),
+    touchesCeiling: ceilingTouched,
+    ceilingMissing: ceilingTouched && !fs.existsSync(path.join(root, CEILING_TEST)),
     engineTs: files.filter((f) => f.startsWith(".bkit/core/engine/") && f.endsWith(".ts")),
     needsTypecheck: files.some((f) => f.endsWith(".ts")),
   };
+}
+
+/** Resolves the text ceiling test for the `named` stage, failing closed when it is missing. */
+export function namedCeilingTarget(plan, reportError = console.error) {
+  if (!plan.touchesCeiling) return { tests: [], failed: false };
+  if (plan.ceilingMissing) {
+    reportError(`[bkit:gate:changed] named: the text ceiling test ${CEILING_TEST} is missing`);
+    return { tests: [], failed: true };
+  }
+  return { tests: [CEILING_TEST], failed: false };
 }
 
 function run(stage, cmd, args, env = process.env) {
@@ -464,11 +502,12 @@ function runCli() {
   }
 
   const isTest = (f) => TEST_GLOBS.some((g) => f.endsWith(g.slice(1)));
+  const ceiling = namedCeilingTarget(plan);
+  if (ceiling.failed) stage("named", 1);
   const named = testsNaming(files);
   if (named === null) stage("named", 1);
   else {
-    const ceiling = plan.touchesCeiling ? [CEILING_TEST] : [];
-    const tests = [...new Set([...named, ...files.filter(isTest), ...ceiling])].sort();
+    const tests = [...new Set([...named, ...files.filter(isTest), ...ceiling.tests])].sort();
     for (const kind of ["vitest", "node", "bats"]) {
       if (kind === "vitest" && plan.fullVitestUnit) continue;
       const batch = tests.filter((f) => kindOf(f) === kind);
