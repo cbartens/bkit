@@ -280,11 +280,12 @@ describe("deletedFiles", () => {
 });
 
 describe("importersOf", () => {
-  it("importersOf lists the unchanged files that mention a deleted file's name", () => {
+  it("importersOf lists the unchanged files that import or reference a deleted file's path", () => {
     checkout({});
     write("src/widget.ts", "export const w = 1;\n");
     write("src/user.ts", 'import { w } from "./widget";\n');
-    write("docs/notes.md", "see widget for details\n");
+    write("docs/notes.md", "see src/widget.ts for details\n");
+    write("docs/prose.md", "see widget for details\n");
     write("src/other.ts", "export const o = 2;\n");
     const base = commit("widget");
     fs.rmSync(path.join(cwd, "src/widget.ts"));
@@ -334,13 +335,76 @@ describe("importersOf", () => {
     checkout({});
     write("src/widget.ts", "export const w = 1;\n");
     write("src/user.ts", 'import { w } from "./widget";\n');
-    write("docs/plans/202611/1-widget-plan.md", "delete widget\n");
-    write("docs/decisions.jsonl", '{"summary":"widget"}\n');
-    write(".bkit/friction.jsonl", '{"summary":"widget"}\n');
+    write("docs/plans/202611/1-widget-plan.md", "delete src/widget.ts\n");
+    write("docs/decisions.jsonl", '{"summary":"src/widget.ts"}\n');
+    write(".bkit/friction.jsonl", '{"summary":"src/widget.ts"}\n');
     const base = commit("widget");
     fs.rmSync(path.join(cwd, "src/widget.ts"));
     expect(importersOf(cwd, base, ["src/widget.ts"])).toEqual(
       new Map([["src/widget.ts", ["src/user.ts"]]]),
+    );
+  });
+
+  it("importersOf ignores bare common stems like config or user while finding real importers", () => {
+    checkout({});
+    write("packages/ai/src/prompts/error-analysis/config.ts", "export const cfg = 1;\n");
+    write("packages/ai/src/prompts/error-analysis/user.ts", "export const usr = 1;\n");
+    write(
+      "packages/ai/src/prompts/error-analysis/runner.ts",
+      'import { cfg } from "./config.js";\nimport { usr } from "./user";\n',
+    );
+    write(
+      "packages/ai/src/prompts/error-analysis/sub/helper.ts",
+      'import { cfg } from "../config";\n',
+    );
+    write("packages/ai/src/prompts/index.ts", 'import { cfg } from "./error-analysis/config";\n');
+    write("packages/ai/src/app.ts", 'import { usr } from "@/prompts/error-analysis/user";\n');
+    write("packages/web/src/app.ts", 'export const config = { user: "alice" };\n');
+    write("packages/web/src/other.ts", 'import { c } from "./config";\n');
+    write(
+      "packages/ai/src/prompts/error-analysis/other.ts",
+      'import { s } from "./config-schema";\n',
+    );
+    write("packages/ai/src/prompts/error-analysis/sub/local.ts", 'import { c } from "./config";\n');
+    const base = commit("prompts");
+    fs.rmSync(path.join(cwd, "packages/ai/src/prompts/error-analysis/config.ts"));
+    fs.rmSync(path.join(cwd, "packages/ai/src/prompts/error-analysis/user.ts"));
+    expect(
+      importersOf(cwd, base, [
+        "packages/ai/src/prompts/error-analysis/config.ts",
+        "packages/ai/src/prompts/error-analysis/user.ts",
+      ]),
+    ).toEqual(
+      new Map([
+        [
+          "packages/ai/src/prompts/error-analysis/config.ts",
+          [
+            "packages/ai/src/prompts/error-analysis/runner.ts",
+            "packages/ai/src/prompts/error-analysis/sub/helper.ts",
+            "packages/ai/src/prompts/index.ts",
+          ],
+        ],
+        [
+          "packages/ai/src/prompts/error-analysis/user.ts",
+          ["packages/ai/src/app.ts", "packages/ai/src/prompts/error-analysis/runner.ts"],
+        ],
+      ]),
+    );
+  });
+
+  it("importersOf matches relative and filename references for root-level deleted files without matching bare words", () => {
+    checkout({});
+    write("config.ts", "export const rootCfg = 1;\n");
+    write("index.ts", 'import { rootCfg } from "./config";\n');
+    write("src/app.ts", 'import { rootCfg } from "../config.js";\n');
+    write("scripts/run.sh", "tsx config.ts\n");
+    write("src/other.ts", 'import { localCfg } from "./config";\n');
+    write("src/prose.ts", "export const config = 1;\n");
+    write("docs/nested.md", "see packages/a/config.ts\n");
+    const base = commit("root-config");
+    fs.rmSync(path.join(cwd, "config.ts"));
+    expect(importersOf(cwd, base, ["config.ts"])).toEqual(
+      new Map([["config.ts", ["index.ts", "scripts/run.sh", "src/app.ts"]]]),
     );
   });
 });

@@ -5,16 +5,19 @@
 // import them, the tests that name their paths and static checks on them. Undeclared →
 // the --fallback whole gate runs, exactly as before the script existed.
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { BKIT_GATE_CHANGED_SCRIPT } from "../../install/manifest.js";
+import { gitEnv } from "../../ledgers/telemetry.js";
 import { HELPER_WHO_FLAG, helperGateWho } from "./tests-jump.js";
 import {
   CommandError,
   EXIT,
   git,
+  OUTPUT_LIMIT,
   resolveActiveRun,
   runGit,
   wholeNumber,
@@ -165,9 +168,149 @@ export function deletedFiles(top: string, base: string): string[] {
   return [...all].filter((f) => !isBookkeepingPath(f) && !fs.existsSync(path.join(top, f))).sort();
 }
 
+const stripExt = (p: string): string => {
+  const ext = path.posix.extname(p);
+  return ext === "" ? p : p.slice(0, -ext.length);
+};
+
+export interface FileRefTarget {
+  file: string;
+  dir: string;
+  parentDir: string | null;
+  baseName: string;
+  ext: string;
+  stem: string;
+  bare: string;
+}
+
+/** Normalized path pieces used to match import specifiers and path references to `file`. */
+export function parseFileRefTarget(file: string): FileRefTarget {
+  const norm = path.posix.normalize(file);
+  const dir = path.posix.dirname(norm);
+  const baseName = path.posix.basename(norm);
+  const ext = path.posix.extname(norm);
+  const stem = ext === "" ? baseName : baseName.slice(0, -ext.length);
+  return {
+    file: norm,
+    dir,
+    parentDir: dir === "." ? null : path.posix.basename(dir),
+    baseName,
+    ext,
+    stem,
+    bare: dir === "." ? stem : `${dir}/${stem}`,
+  };
+}
+
+/** Scoped fixed-string `git grep` queries matching import specifiers and path references to `target`. */
+export function fileRefQueries(target: FileRefTarget): Array<{ scope: string; terms: string[] }> {
+  if (target.stem === "") return [];
+  if (target.parentDir === null) {
+    const terms = [`./${target.stem}`, `../${target.stem}`];
+    if (target.ext !== "") terms.push(target.baseName);
+    return [{ scope: ".", terms }];
+  }
+  const repoTerms = [`${target.parentDir}/${target.stem}`];
+  if (target.parentDir === "src") {
+    repoTerms.push(`@/${target.stem}`, `~/${target.stem}`, `#/${target.stem}`);
+  }
+  return [
+    { scope: ".", terms: repoTerms },
+    { scope: target.dir, terms: [`./${target.stem}`, `../${target.stem}`] },
+  ];
+}
+
+function tokenReferencesFile(rawTok: string, hitFile: string, target: FileRefTarget): boolean {
+  const tok = rawTok
+    .replace(/^\[+|\]+$/g, "")
+    .replace(/(?<=.)#.*$/, "")
+    .replace(/\.+$/, "");
+  if (tok === "") return false;
+  const stripped = stripExt(tok);
+
+  if (tok.startsWith("./") || tok.startsWith("../")) {
+    return path.posix.join(path.posix.dirname(hitFile), stripped) === target.bare;
+  }
+  if (target.parentDir === null) {
+    return target.ext !== "" && !tok.includes("/") && tok === target.baseName;
+  }
+  const norm =
+    stripped.startsWith("/") && !stripped.startsWith("//") ? stripped.slice(1) : stripped;
+  if (!norm.includes("/")) return false;
+  if (target.bare === norm || target.bare.endsWith(`/${norm}`)) return true;
+
+  const suffix = `${target.parentDir}/${target.stem}`;
+  if (/^[@~#]/.test(norm)) {
+    if (norm.endsWith(`/${suffix}`)) return true;
+    if (target.parentDir === "src" && /^[@~#]\/[^/]+$/.test(norm) && norm.slice(2) === target.stem)
+      return true;
+  }
+  const slash = norm.indexOf("/");
+  if (slash > 0) {
+    const elided = `${norm.slice(0, slash)}/src/${norm.slice(slash + 1)}`;
+    if (target.bare === elided || target.bare.endsWith(`/${elided}`)) return true;
+  }
+  return false;
+}
+
+/** Whether `lineText` in `hitFile` contains an import specifier or path token referencing `target`. */
+export function lineReferencesFile(
+  hitFile: string,
+  lineText: string,
+  target: FileRefTarget,
+): boolean {
+  for (const tok of lineText.split(/[^A-Za-z0-9_./@~#[\]-]+/)) {
+    if (tok !== "" && tokenReferencesFile(tok, hitFile, target)) return true;
+  }
+  return false;
+}
+
+export interface GitGrepResult {
+  failed: boolean;
+  noMatch: boolean;
+  stdout: string;
+  stderr: string;
+  failure: string;
+}
+
+/** Run `git grep` with `OUTPUT_LIMIT` (64 MiB), surfacing signal, spawn and non-0/1 exit errors. */
+export function runGitGrep(cwd: string, args: string[]): GitGrepResult {
+  const res = spawnSync("git", args, {
+    cwd,
+    encoding: "utf-8",
+    env: gitEnv(),
+    maxBuffer: OUTPUT_LIMIT,
+  });
+  const stderr = (res.stderr ?? "").trim();
+  const err = res.error;
+  if (err !== undefined || res.signal !== null || (res.status !== 0 && res.status !== 1)) {
+    const errCode =
+      err !== undefined && "code" in err && typeof err.code === "string" ? err.code : undefined;
+    const why =
+      errCode === "ENOBUFS"
+        ? `output passed the ${OUTPUT_LIMIT / (1 << 20)} MiB limit (ENOBUFS)`
+        : err?.message;
+    const detail = [why, stderr].filter(Boolean).join(": ");
+    const code = res.status ?? res.signal ?? errCode ?? "error";
+    return {
+      failed: true,
+      noMatch: false,
+      stdout: "",
+      stderr,
+      failure: `git grep exited ${code}${detail ? `: ${detail}` : ""}`,
+    };
+  }
+  return {
+    failed: false,
+    noMatch: res.status === 1,
+    stdout: res.stdout ?? "",
+    stderr,
+    failure: "",
+  };
+}
+
 /**
- * For each deleted file, the files of the `base` tree that mention its name without the
- * extension (`git grep -l -F`) and still exist, sorted; a file nothing mentions maps to
+ * For each deleted file, the files of the `base` tree that import or reference its path
+ * (never bare stem occurrences) and still exist, sorted; a file nothing references maps to
  * `[]`. Null when a search fails (`base` names no tree, or the tree cannot be read):
  * the caller cannot tell which tests the deletion touches.
  */
@@ -177,25 +320,44 @@ export function importersOf(
   deleted: readonly string[],
 ): Map<string, string[]> | null {
   const found = new Map<string, string[]>();
+  const prefix = `${base}:`;
   for (const file of deleted) {
-    const name = path.basename(file, path.extname(file));
-    const res = runGit(top, ["grep", "-l", "-z", "-F", "-e", name, base, "--"]);
-    // Exit 1 with nothing on stderr is "no match". Any stderr fails the search: git grep
-    // exits 0 when it found a match even though it could not read another blob.
-    if (res.stderr !== "") return null;
-    const prefix = `${base}:`;
-    found.set(
-      file,
-      res.stdout
-        .split("\0")
-        .filter(Boolean)
-        .map((hit) => (hit.startsWith(prefix) ? hit.slice(prefix.length) : hit))
-        .filter(
-          (hit) =>
-            !deleted.includes(hit) && !isBookkeepingPath(hit) && fs.existsSync(path.join(top, hit)),
+    const target = parseFileRefTarget(file);
+    const hits = new Set<string>();
+    for (const q of fileRefQueries(target)) {
+      const res = runGitGrep(top, [
+        "grep",
+        "-n",
+        "-z",
+        "-I",
+        "-F",
+        ...q.terms.flatMap((t) => ["-e", t]),
+        base,
+        "--",
+        q.scope,
+        ":(exclude)docs/plans",
+      ]);
+      // Exit 1 with nothing on stderr is "no match". Any error, signal, non-0/1 exit, or
+      // stderr fails the search: git grep exits 0 when it found a match even though it
+      // could not read another blob.
+      if (res.failed || res.stderr !== "") return null;
+      if (res.noMatch) continue;
+      for (const line of res.stdout.split(/\r?\n/)) {
+        if (line === "") continue;
+        const [rawFile, , ...rest] = line.split("\0");
+        if (rawFile === undefined) continue;
+        const hit = rawFile.startsWith(prefix) ? rawFile.slice(prefix.length) : rawFile;
+        if (
+          hits.has(hit) ||
+          deleted.includes(hit) ||
+          isBookkeepingPath(hit) ||
+          !fs.existsSync(path.join(top, hit))
         )
-        .sort(),
-    );
+          continue;
+        if (lineReferencesFile(hit, rest.join("\0"), target)) hits.add(hit);
+      }
+    }
+    found.set(file, [...hits].sort());
   }
   return found;
 }

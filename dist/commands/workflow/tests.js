@@ -41,7 +41,7 @@ import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runWithReceipt } from "../ci/push-gate.js";
 import { testsBaseVerb } from "./tests-base.js";
-import { changedBetween, changedFiles, commitExists, declares, snapshotTree, deletedFiles, importersOf, runStartSlopEnv, testsChangedVerb, } from "./tests-changed.js";
+import { changedBetween, changedFiles, commitExists, declares, deletedFiles, fileRefQueries, importersOf, lineReferencesFile, parseFileRefTarget, runGitGrep, runStartSlopEnv, snapshotTree, testsChangedVerb, } from "./tests-changed.js";
 import { ORIGIN_DEV, featureBase } from "./feature-base.js";
 import { HELPER_WHO_FLAG, helperGateWho, lockScript, testsJumpVerb } from "./tests-jump.js";
 import { readPlanRows } from "./ledgers.js";
@@ -1655,20 +1655,25 @@ function currentLedgerLines(text) {
 }
 /**
  * One `delete-still-referenced` gap per DELETE line of `tasks` the tree at `top` still
- * holds: a file-only line whose file exists, or whose file name (no extension) a tracked
- * or untracked file names as a word; a symbol (a dotted key's last segment) named as a
+ * holds: a file-only line whose file exists, or whose path / import specifier a tracked
+ * or untracked file still references; a symbol (a dotted key's last segment) named as a
  * word; a `§ heading` written as `§ heading`, or still a heading of its file. The plan
- * file and the folder it sits in are not searched. A line naming what a task of
- * `planTasks` CREATEs is a move, not checked. A file-only line whose file name a CREATE
- * of `planTasks` reuses is a file move: the created file, and lines whose every mention
- * of the name is a path to the created file, are not references. In a keyed ledger only
- * the current row per key counts; a superseded row is history. A word search hits
- * other things of the same name, so this is a gap for verify to judge, never a refusal.
+ * file, the folder it sits in, and run logs under `docs/plans/.../logs/` are not searched.
+ * A line naming what a task of `planTasks` CREATEs is a move, not checked. A file-only
+ * line whose file name a CREATE of `planTasks` reuses is a file move: the created file,
+ * and lines whose every mention of the name is a path to the created file, are not
+ * references. In a keyed ledger only the current row per key counts; a superseded row is
+ * history. A failed `git grep` is returned in `failures` as a tool failure, never as a
+ * `delete-still-referenced` gap.
  */
 function deleteGaps(top, planRel, tasks, planTasks) {
     const created = planTasks.flatMap((t) => t.create);
     const planDir = path.posix.dirname(planRel);
-    const excludes = [`:(exclude)${planRel}`, ...(planDir === "." ? [] : [`:(exclude)${planDir}`])];
+    const excludes = [
+        `:(exclude)${planRel}`,
+        ...(planDir === "." ? [] : [`:(exclude)${planDir}`]),
+        ":(glob,exclude)docs/plans/**/logs/**",
+    ];
     const ledgerLines = new Map();
     const current = (file, line) => {
         if (!KEYED_LEDGERS.has(file))
@@ -1680,33 +1685,35 @@ function deleteGaps(top, planRel, tasks, planTasks) {
         }
         return lines.has(Number(line));
     };
-    const grep = (term, word, keep) => {
-        const res = spawnSync("git", [
+    const grep = (terms, opts = {}) => {
+        if (terms.length === 0)
+            return { hits: [] };
+        const res = runGitGrep(top, [
             "grep",
             "-n",
             "-z",
             "-I",
             "--untracked",
-            ...(word ? ["-w"] : []),
+            ...(opts.word ? ["-w"] : []),
             "-F",
-            "-e",
-            term,
+            ...terms.flatMap((t) => ["-e", t]),
             "--",
-            ".",
+            opts.scope ?? ".",
             ...excludes,
-        ], { cwd: top, encoding: "utf-8" });
-        if (res.status === 1)
+        ]);
+        if (res.failed)
+            return { failed: res.failure };
+        if (res.noMatch)
             return { hits: [] };
-        if (res.status !== 0)
-            return {
-                failed: `git grep exited ${res.status ?? res.signal}: ${(res.stderr ?? "").trim()}`,
-            };
         const hits = res.stdout
-            .split("\n")
+            .split(/\r?\n/)
             .filter(Boolean)
-            .map((l) => l.split("\0"))
-            .filter(([file, line, text]) => current(file, line) && (keep === undefined || keep(file, text ?? "")))
-            .map((parts) => parts.slice(0, 2).join(":"));
+            .map((l) => {
+            const [hitFile, line, ...rest] = l.split("\0");
+            return [hitFile, line, rest.join("\0")];
+        })
+            .filter(([hitFile, line, text]) => current(hitFile, line) && (opts.keep === undefined || opts.keep(hitFile, text)))
+            .map(([hitFile, line]) => `${hitFile}:${line}`);
         return { hits };
     };
     const listed = (hits) => hits
@@ -1714,6 +1721,7 @@ function deleteGaps(top, planRel, tasks, planTasks) {
         .map((h) => `\`${h}\``)
         .join(", ") + (hits.length > 5 ? `, and ${hits.length - 5} more` : "");
     const gaps = [];
+    const failures = [];
     for (const t of tasks)
         for (const ref of t.delete) {
             const file = path.posix.normalize(ref.file);
@@ -1736,28 +1744,43 @@ function deleteGaps(top, planRel, tasks, planTasks) {
                     gap(`DELETE \`${ref.file}\`: the file still exists`);
                     continue;
                 }
-                const stem = path.posix.basename(file).replace(/\.[^.]*$/, "");
-                what = `DELETE \`${ref.file}\` is still referenced as \`${stem}\``;
-                found = grep(stem, true, movedTo.length === 0 ? undefined : namesOldPath(stem, movedTo));
+                const target = parseFileRefTarget(file);
+                what = `DELETE \`${ref.file}\` is still referenced as \`${target.stem}\``;
+                const movedCheck = movedTo.length === 0 ? undefined : namesOldPath(target.stem, movedTo);
+                const allHits = [];
+                let failed;
+                for (const q of fileRefQueries(target)) {
+                    const res = grep(q.terms, {
+                        scope: q.scope,
+                        keep: (hitFile, text) => lineReferencesFile(hitFile, text, target) &&
+                            (movedCheck === undefined || movedCheck(hitFile, text)),
+                    });
+                    if (res.failed !== undefined) {
+                        failed = res.failed;
+                        break;
+                    }
+                    allHits.push(...res.hits);
+                }
+                found = failed !== undefined ? { failed } : { hits: allHits };
             }
             else if (ref.symbol.startsWith("§")) {
                 const heading = ref.symbol.replace(/^§\s*/, "").trim();
                 what = `DELETE ${ref.symbol} in \`${ref.file}\` is still referenced`;
-                found = grep(`§ ${heading}`, false);
+                found = grep([`§ ${heading}`]);
                 if (exists && found.hits !== undefined)
                     found.hits.push(...headingLines(fs.readFileSync(abs, "utf-8"), heading).map((n) => `${file}:${n}`));
             }
             else {
                 const bare = ref.symbol.replace(/\(\)$/, "");
                 what = `DELETE \`${ref.symbol}\` in \`${ref.file}\` is still referenced`;
-                found = grep(bare.split(".").at(-1), true);
+                found = grep([bare.split(".").at(-1)], { word: true });
             }
             if (found.failed !== undefined)
-                gap(`${what.replace(/ is still referenced.*$/, "")}: references not checked — ${found.failed}`);
+                failures.push(`${what.replace(/ is still referenced.*$/, "")}: reference check failed (tool failure) — ${found.failed}`);
             else if (found.hits.length > 0)
                 gap(`${what}: ${listed([...new Set(found.hits)].sort())}`);
         }
-    return gaps;
+    return { gaps, failures };
 }
 /** The `Updated` entry for a planned test: its own lines at `base` against the file now. */
 function updatedEntry(top, task, t, base) {
@@ -3210,7 +3233,7 @@ export const testsCommand = {
                 log: "where the report was written (as given)",
             },
             exitCodes: {
-                [EXIT_COULD_NOT_RUN]: `${BKIT_TEST_FILE_SCRIPT} could not run (exit 126 / 127)`,
+                [EXIT_COULD_NOT_RUN]: `${BKIT_TEST_FILE_SCRIPT} could not run (exit 126 / 127), or git grep failed while checking DELETE references`,
             },
             run: (ctx) => {
                 const workflow = String(ctx.flags.workflow);
@@ -3393,7 +3416,13 @@ export const testsCommand = {
                         }
                     }
                 }
-                gaps.push(...deleteGaps(top, repoRel(top, ctx.cwd, plan), parsed.tasks.filter((t) => group === undefined || t.group === group), parsed.tasks));
+                const deleted = deleteGaps(top, repoRel(top, ctx.cwd, plan), parsed.tasks.filter((t) => group === undefined || t.group === group), parsed.tasks);
+                if (deleted.failures.length > 0) {
+                    for (const failure of deleted.failures)
+                        ctx.log(failure);
+                    return EXIT_COULD_NOT_RUN;
+                }
+                gaps.push(...deleted.gaps);
                 for (const e of parsed.errors)
                     gaps.push(gapOf(null, "test-first-unread", `\`${plan}:${e.line}\` ${e.message} — tests there were not audited; the plan's blocks need fixing`));
                 // A planned test of a group this audit skips still holds its recorded lines.

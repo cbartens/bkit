@@ -5796,6 +5796,91 @@ describe("bkit tests red / green", () => {
     ]);
   });
 
+  it("green: DELETE file check ignores bare-word mentions and historical docs/plans/**/logs/** while catching real imports", async () => {
+    fs.mkdirSync(path.join(cwd, "packages/web/src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "packages/web/src/app.ts"),
+      "export const config = loadConfig();\n",
+    );
+    fs.writeFileSync(
+      path.join(cwd, "packages/web/src/other.ts"),
+      'import { config } from "./config";\n',
+    );
+    fs.mkdirSync(path.join(cwd, "docs/plans/202611/logs/other-fid"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "docs/plans/202611/logs/other-fid/log.md"),
+      "deleted packages/ai/src/prompts/error-analysis/config.ts\n",
+    );
+    writePlan([
+      testTask(
+        1,
+        [[TEST, NAME]],
+        ["  - **DELETE:** `packages/ai/src/prompts/error-analysis/config.ts`: gone"],
+      ),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    let r = await green();
+    expect(r.code).toBe(0);
+    expect(r.json.gaps).toEqual([]);
+    expect(r.json.verdict).toBe("PASS");
+
+    fs.mkdirSync(path.join(cwd, "packages/ai/src/prompts/error-analysis"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, "packages/ai/src/prompts/error-analysis/runner.ts"),
+      'import { cfg } from "./config.js";\n',
+    );
+    fs.writeFileSync(
+      path.join(cwd, "packages/ai/src/prompts/index.ts"),
+      'import { cfg } from "./error-analysis/config";\n',
+    );
+    r = await green();
+    expect(r.code).toBe(1);
+    expect(r.json.gaps).toEqual([
+      {
+        task: 1,
+        kind: "delete-still-referenced",
+        detail:
+          "DELETE `packages/ai/src/prompts/error-analysis/config.ts` is still referenced as `config`: `packages/ai/src/prompts/error-analysis/runner.ts:1`, `packages/ai/src/prompts/index.ts:1`",
+        fixable: null,
+        logLine: "TASK 1: delete-still-referenced — Fixable: null",
+      },
+    ]);
+  });
+
+  it("green: a killed git grep during DELETE check exits 4 as a tool failure, not a delete-still-referenced gap", async () => {
+    writePlan([
+      testTask(
+        1,
+        [[TEST, NAME]],
+        ["  - **DELETE:** `packages/ai/src/prompts/error-analysis/config.ts`: gone"],
+      ),
+    ]);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    expect((await red()).code).toBe(0);
+
+    const realGit = spawnSync("which", ["git"], { encoding: "utf-8" }).stdout.trim();
+    const fakeBin = tmp("bkit-fake-git-grep-");
+    fs.writeFileSync(
+      path.join(fakeBin, "git"),
+      `#!/bin/sh\nif [ "$1" = "grep" ]; then kill -TERM $$; fi\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${fakeBin}:${process.env.PATH}`);
+    vi.stubEnv("FAKE_EXIT", "0");
+    vi.stubEnv("FAKE_JUNIT", junit(passed(NAME)));
+    const r = await green();
+    expect(r.code).toBe(4);
+    expect(r.json).toBeUndefined();
+    expect(r.err).toContain("tool failure");
+    expect(r.err).toContain("SIGTERM");
+    expect(r.err).not.toContain("delete-still-referenced");
+  });
+
   it("green with no gaps prints verdict PASS and an empty gaps", async () => {
     writePlan([
       TASK_1,
