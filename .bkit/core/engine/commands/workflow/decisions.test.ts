@@ -2556,6 +2556,9 @@ describe("bkit decisions apply --by=owner and pending", () => {
   };
   const owner = (root: string, out: string, ...extra: string[]) =>
     run(["decisions", "apply", "--by=owner", `--file=${out}`, ...extra], root);
+  /** The lone `--fix-task` form: no `--by`, the recorded answer keeps its own. */
+  const lone = (root: string, out: string, ...extra: string[]) =>
+    run(["decisions", "apply", `--file=${out}`, ...extra], root);
   const answerRows = (out: string) => statusRows(out).filter((x) => x.type === "decision-answer");
 
   it("--answer appends the loop answer as a Q1 row after the counts row", async () => {
@@ -2615,13 +2618,13 @@ describe("bkit decisions apply --by=owner and pending", () => {
     ).toBe(0);
     const headless = answerRows(out).find((x) => x.q === 2)!;
     expect(headless).toMatchObject({ by: "headless" });
-    const r = await owner(root, out, "--fix-task=Q2=31");
+    const r = await lone(root, out, "--fix-task=Q2=31");
     expect(r.code).toBe(0);
     const last = answerRows(out).at(-1)!;
     expect(last).toMatchObject({ q: 2, by: "headless", fixTask: 31, answer: headless.answer });
     expect(pauseItems(out).find((i) => i.n === 2)).toMatchObject({ by: "headless", fixTask: 31 });
     const before = answerRows(out).length;
-    const refused = await owner(root, out, "--fix-task=Q1=32");
+    const refused = await lone(root, out, "--fix-task=Q1=32");
     expect(refused.code).toBe(2);
     expect(refused.err).toContain("Q1");
     expect(answerRows(out)).toHaveLength(before);
@@ -2641,12 +2644,105 @@ describe("bkit decisions apply --by=owner and pending", () => {
     ).toBe(0);
     const headless = answerRows(out).find((x) => x.q === 2)!;
     expect(headless.runtime).toBe("LOCAL");
-    expect((await owner(root, out, "--fix-task=Q2=31")).code).toBe(0);
+    expect((await lone(root, out, "--fix-task=Q2=31")).code).toBe(0);
     const last = answerRows(out).at(-1)!;
     const { at: _a, ...was } = headless;
     const { at: _b, fixTask, ...now } = last;
     expect(fixTask).toBe(31);
     expect(now).toEqual(was);
+  });
+
+  it("a lone --fix-task needs no --by and keeps the recorded answer's by", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+    const r = await lone(root, out, "--fix-task=Q2=31");
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toContain("missing required flag --by");
+    expect(answerRows(out).at(-1)).toMatchObject({ q: 2, by: "headless", fixTask: 31 });
+  });
+
+  it("a lone --fix-task with --by is refused, naming the lone form", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+    const before = answerRows(out).length;
+    const r = await owner(root, out, "--fix-task=Q2=31");
+    expect(r.code).toBe(2);
+    expect(`${r.err}${JSON.stringify(r.json)}`).toContain("--fix-task alone takes no --by");
+    expect(answerRows(out)).toHaveLength(before);
+  });
+
+  it("--answer with --fix-task still requires --by=owner", async () => {
+    const { root, logs } = checkout();
+    const out = orchestratorPause(logs, ["Task 3 [src/a.ts:10]", "Task 4 [src/b.ts:2]"], 1);
+    seedStatus(logs);
+    const bare = await lone(root, out, "--answer=Q2=B", "--fix-task=Q2=31");
+    expect(bare.code).toBe(2);
+    expect(`${bare.err}${JSON.stringify(bare.json)}`).toContain("--answer needs --by=owner");
+    expect(answerRows(out)).toEqual([]);
+    const r = await owner(root, out, "--answer=Q2=B", "--fix-task=Q2=31");
+    expect(r.code).toBe(0);
+    expect(answerRows(out)).toHaveLength(1);
+    expect(answerRows(out)[0]).toMatchObject({ q: 2, by: "owner", fixTask: 31 });
+  });
+
+  it("--answer with no --by on a question already recorded Fix now names the lone --fix-task form", async () => {
+    const { root, logs } = checkout();
+    const { out } = await composeCounted(root, logs, ITEMS);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    expect(
+      (
+        await run(
+          ["decisions", "apply", "--by=headless", `--file=${out}`, "--point=build.verify"],
+          root,
+        )
+      ).code,
+    ).toBe(0);
+    expect(answerRows(out).find((x) => x.q === 2)).toMatchObject({ by: "headless" });
+    const before = answerRows(out).length;
+    const r = await lone(root, out, "--answer=Q2=B", "--fix-task=Q2=31");
+    const text = `${r.err}${JSON.stringify(r.json)}`;
+    expect(r.code).toBe(2);
+    expect(text).toContain("--answer needs --by=owner");
+    expect(text).toContain("--fix-task=Q");
+    expect(text).toContain("no --by");
+    expect(answerRows(out)).toHaveLength(before);
+  });
+
+  it("--answer with no --by on an in-file Fix now with no recorded by keeps the plain error", async () => {
+    const { root, logs } = checkout();
+    const { out } = await compose(root, logs, ITEMS);
+    process.env.BKIT_RUNTIME = "LOCAL";
+    const text = fs.readFileSync(out, "utf-8");
+    fs.writeFileSync(
+      out,
+      text.replace(
+        "Recommended: B) Fix now — a secret reaches the log\n",
+        "Recommended: B) Fix now — a secret reaches the log\nDecision: Fix now — a fix task is added\n",
+      ),
+    );
+    const r = await lone(root, out, "--answer=Q2=B", "--fix-task=Q2=31");
+    const msg = `${r.err}${JSON.stringify(r.json)}`;
+    expect(r.code).toBe(2);
+    expect(msg).toContain("--answer needs --by=owner");
+    expect(msg).not.toContain("no --by");
   });
 
   it("refuses an --answer that is not Q{n} and an option letter", async () => {
@@ -3112,7 +3208,7 @@ describe("a pause file and its decision-counts row", () => {
 
   it.each([
     ["--by=owner --answer", (_root: string) => ["--by=owner", "--answer=Q1=B"]],
-    ["--by=owner --fix-task alone", (_root: string) => ["--by=owner", "--fix-task=Q1=3"]],
+    ["--fix-task alone", (_root: string) => ["--fix-task=Q1=3"]],
     [
       "--by=owner --confirm",
       (root: string) => ["--by=owner", "--confirm", "--q=1", `--reason-file=${reasonFile(root)}`],
@@ -3153,7 +3249,7 @@ describe("a pause file and its decision-counts row", () => {
 
   it.each([
     ["--by=owner --answer", (_root: string) => ["--by=owner", "--answer=Q2=A"]],
-    ["--by=owner --fix-task alone", (_root: string) => ["--by=owner", "--fix-task=Q2=3"]],
+    ["--fix-task alone", (_root: string) => ["--fix-task=Q2=3"]],
     [
       "--by=owner --confirm",
       (root: string) => ["--by=owner", "--confirm", "--q=2", `--reason-file=${reasonFile(root)}`],

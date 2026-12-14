@@ -1580,6 +1580,26 @@ describe("build", () => {
     );
   });
 
+  it("Decision Pause step 5 takes the lone --fix-task form when decisions answers already lists the item answered Fix now", () => {
+    const pause = section(build, /Decision Pause/);
+    const step5 = pause.slice(
+      pause.indexOf("5. Apply each decision"),
+      pause.indexOf("6. Write the decisions"),
+    );
+    const answering = step5.indexOf("--by=owner --file=");
+    const lone = step5.indexOf('decisions apply --file="');
+    expect(answering).toBeGreaterThanOrEqual(0);
+    expect(lone).toBeGreaterThan(answering);
+    // The text between the answering block and the lone block names the check that picks the form.
+    const between = step5.slice(step5.indexOf("```", answering + 1) + 3, lone);
+    expect(between).toContain("decisions answers");
+    expect(between).toContain("`Fix now`");
+    expect(between).toMatch(/already lists/);
+    expect(between).toMatch(/\*\*If\*\*/);
+    expect(between).toMatch(/\*\*Else\*\*/);
+    expect(between).not.toMatch(/^\s*Otherwise:\s*$/m);
+  });
+
   it("Decision Pause step 5 records each Fix now item's Fix task line before tests plan-check", () => {
     const pause = section(build, /Decision Pause/);
     const step5 = pause.slice(

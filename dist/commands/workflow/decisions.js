@@ -769,11 +769,15 @@ export const decisionsCommand = {
             },
         },
         apply: {
-            summary: "Settle a pause's questions, appending decision-answer rows to the status.jsonl beside the decision file: --by=headless takes each recommendation; --by=owner confirms or rejects one assumed item, answers questions, or adds the fix task to a recorded Fix now; --by=rerun answers the loop question Try again.",
+            summary: "Settle a pause's questions, appending decision-answer rows to the status.jsonl beside the decision file: --by=headless takes each recommendation; --by=owner confirms or rejects one assumed item or answers questions; --by=rerun answers the loop question Try again; --fix-task alone, with no --by, adds the fix task to a recorded Fix now and keeps who answered it.",
             use: "workflow",
             flags: [
                 { name: "file", type: "string", required: true, help: "the decision file" },
-                { name: "by", type: "string", required: true, help: "headless | owner | rerun" },
+                {
+                    name: "by",
+                    type: "string",
+                    help: "headless | owner | rerun; leave it off only for a lone --fix-task",
+                },
                 {
                     name: "point",
                     type: "string",
@@ -792,7 +796,7 @@ export const decisionsCommand = {
                     name: "fix-task",
                     type: "string",
                     repeatable: true,
-                    help: "--by=owner: Q{n}={task number} for a question answered Fix now in the same call; alone, for a Fix now already recorded, keeping who answered it",
+                    help: "--by=owner with --answer: Q{n}={task number} for a question answered Fix now in the same call; alone, with no --by, for a Fix now already recorded, keeping who answered it",
                 },
                 {
                     name: "reason-file",
@@ -824,7 +828,7 @@ export const decisionsCommand = {
             run: (ctx) => {
                 const file = path.resolve(ctx.cwd, String(ctx.flags.file));
                 const pause = pauseOf(file);
-                const by = String(ctx.flags.by);
+                const by = ctx.flags.by === undefined ? undefined : String(ctx.flags.by);
                 const statusNow = () => pauseStatus(readIf, file);
                 if (by === "headless") {
                     if (typeof ctx.flags.point !== "string" || ctx.flags.point === "")
@@ -891,8 +895,33 @@ export const decisionsCommand = {
                         ctx.log(`hard blockers need the owner: Q${r.hardBlockers.join(", Q")}`);
                     return r.hardBlockers.length > 0 ? EXIT_HARD_BLOCKERS : EXIT.OK;
                 }
-                if (by !== "owner" && by !== "rerun")
+                const answers = ctx.flags.answer ?? [];
+                const fixTasks = ctx.flags.fixTask ?? [];
+                const reasonFile = str(ctx.flags.reasonFile);
+                const confirmation = ctx.flags.confirm === true || ctx.flags.reject === true || ctx.flags.q !== undefined;
+                const loneFixTask = fixTasks.length > 0 && answers.length === 0 && !confirmation && reasonFile === undefined;
+                if (by === undefined) {
+                    if (answers.length > 0) {
+                        const recorded = decisionItems(readIf, file);
+                        const settled = recorded.length > 0 &&
+                            answers.every((a) => {
+                                const n = Number(/^Q(\d+)=/.exec(a)?.[1]);
+                                const it = recorded.find((i) => i.n === n);
+                                return (it !== undefined && it.by !== null && it.decision?.startsWith("Fix now") === true);
+                            });
+                        throw new CommandError(EXIT.USAGE, settled
+                            ? "--answer needs --by=owner. A Fix now is already recorded: pass --fix-task=Q{n}={N} alone, with no --by and no --answer, so the recorded answer keeps who gave it"
+                            : "--answer needs --by=owner");
+                    }
+                    if (!loneFixTask)
+                        throw new CommandError(EXIT.USAGE, "--by must be headless, owner or rerun; leave it off only for a lone --fix-task");
+                }
+                else if (by !== "owner" && by !== "rerun") {
                     throw new CommandError(EXIT.USAGE, "--by must be headless, owner or rerun");
+                }
+                else if (by === "owner" && loneFixTask) {
+                    throw new CommandError(EXIT.USAGE, "--fix-task alone takes no --by: it adds the task to a recorded Fix now and keeps who answered it");
+                }
                 // The full check the fold applies, so a row is written exactly when it counts. An old
                 // file passes.
                 const refused = pauseProblem(readIf, file);
@@ -906,9 +935,6 @@ export const decisionsCommand = {
                     ctx.emit({ status: statusNow() });
                     return EXIT.OK;
                 }
-                const answers = ctx.flags.answer ?? [];
-                const fixTasks = ctx.flags.fixTask ?? [];
-                const reasonFile = str(ctx.flags.reasonFile);
                 if (answers.length > 0) {
                     if (ctx.flags.confirm === true ||
                         ctx.flags.reject === true ||
@@ -958,9 +984,9 @@ export const decisionsCommand = {
                             throw new CommandError(EXIT.USAGE, `--fix-task=${f}: Q${q} has no recorded Fix now answer; pass --answer=Q${q}={letter} with it`);
                         recorded.push({ it, task });
                     }
-                    const answers = decisionRows(readIf, file).filter((r) => r.type === "decision-answer");
+                    const recordedAnswers = decisionRows(readIf, file).filter((r) => r.type === "decision-answer");
                     for (const { it, task } of recorded) {
-                        const last = answers.filter((r) => Number(r.q) === it.n).at(-1);
+                        const last = recordedAnswers.filter((r) => Number(r.q) === it.n).at(-1);
                         // A fresh `at`; every other field of the recorded answer is kept.
                         const { at: _at, ...copy } = last;
                         appendRow(file, ctx.cwd, { ...copy, type: "decision-answer", fixTask: task });
