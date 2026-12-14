@@ -3933,3 +3933,81 @@ describe("plan reviewer smaller-alternative finding", () => {
     expect(line!).toMatch(/Default if unanswered:[^\n]*plan as written/);
   });
 });
+
+describe("verify ceiling record exemption", () => {
+  const verifyPrompt = (): string =>
+    fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-verify.md"),
+      "utf-8",
+    );
+  const step9Bullet = (): string => {
+    const text = verifyPrompt();
+    const step9 = text.slice(text.indexOf("\n9. For each task"));
+    const bullet = step9.split("\n").find((l) => l.includes("bkit-text-ceiling.json"));
+    expect(bullet, "no ceiling bullet under step 9").toBeDefined();
+    return bullet!;
+  };
+
+  it("holistic integration step exempts a reason-carrying ceiling raise", () => {
+    const text = verifyPrompt();
+    const start = text.indexOf("7. **If** `Mode` = `Holistic`");
+    const end = text.indexOf("8. **If** a test-first audit report");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const step7 = text.slice(start, end);
+    expect(step7).toContain("bkit-text-ceiling.json");
+    expect(step7).toContain("`reason`");
+    expect(step7).toMatch(/no gap/);
+  });
+
+  it("verify's ceiling bullet says a lowered ceiling is no gap", () => {
+    const bullet = step9Bullet();
+    const sentences = bullet.split(/(?<=\.)\s+/);
+    const lowered = sentences.find((s) => /lowered ceiling/i.test(s));
+    expect(lowered, "no sentence about a lowered ceiling").toBeDefined();
+    expect(lowered!).toMatch(/no gap/i);
+    expect(lowered!).not.toMatch(/keep their gap status/);
+    expect(bullet).toMatch(/raise with no `reason` change/);
+    expect(bullet).toMatch(/keep their gap status/);
+  });
+
+  it("verify reads the ceiling record from git when a partial diff leaves it out", () => {
+    const bullet = step9Bullet();
+    expect(bullet).toContain("`git diff`");
+    expect(bullet).toContain("not shown whole");
+  });
+
+  it("holistic integration step applies the partial-diff and lowered-ceiling rules on its ceiling bullet", () => {
+    const text = verifyPrompt();
+    const start = text.indexOf("7. **If** `Mode` = `Holistic`");
+    const end = text.indexOf("8. **If** a test-first audit report");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const step7 = text.slice(start, end);
+    const bullet = step7.split("\n").find((l) => l.includes("bkit-text-ceiling.json"));
+    expect(bullet, "no ceiling bullet under step 7").toBeDefined();
+    expect(bullet!).toContain("bkit-text-ceiling.json");
+    expect(bullet!).toContain("`reason`");
+    expect(bullet!).toMatch(/no gap/);
+    expect(bullet!).not.toMatch(/not a gap/);
+    const coversRules = [
+      /\bstep\s*9\b/i.test(bullet!),
+      [/partial diff coverage|not shown whole|git diff/i, /\blowered\b/i].every((re) =>
+        re.test(bullet!),
+      ),
+    ].some(Boolean);
+    expect(
+      coversRules,
+      "step 7 ceiling bullet must point to step 9 or state both the partial-diff and lowered-ceiling rules",
+    ).toBe(true);
+  });
+
+  it("verify's partial-diff ceiling lookup triggers on partial diff coverage and scopes git diff to scripts/gate/bkit-text-ceiling.json", () => {
+    const bullet = step9Bullet();
+    expect(bullet).toContain("partial diff coverage");
+    expect(bullet).toContain("-- ':(glob)**/bkit-text-ceiling.json'");
+    expect(bullet).toMatch(/git diff\b[^.\n]*--\s+':\(glob\)\*\*\/bkit-text-ceiling\.json'/);
+    expect(bullet).not.toContain("scripts/gate/bkit-text-ceiling.json");
+    expect(bullet).not.toContain("origin/dev");
+  });
+});
