@@ -43,7 +43,7 @@ developer_instructions = """
    - **If** the entry spans several lines → append it with a heredoc instead.
    - **If** any task `Broken` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 5. For each task block in the plan, record the paths, symbols and commands that its `CREATE`, `READ`, `UPDATE`, `DELETE` and `DONE WHEN` fields depend on. Together they are the task's in-scope set.
-6. Run `bkit tasks currency --plan={plan file} --base={BASE_SHA} --against=origin/dev`. It prints each task whose in-scope path or symbol moved in `{BASE_SHA}...origin/dev`, with that task's matched paths, needles and diff hunks.
+6. Run `bkit tasks currency --plan={plan file} --base={BASE_SHA} --against={CURRENT_AGAINST}`. It prints each task whose in-scope path or symbol moved in `{BASE_SHA}...{CURRENT_AGAINST}`, with that task's matched paths, needles and diff hunks.
    - **If** no task is printed → no task is affected, which ends in `Verdict` = `PASS`. Read no diff.
    - **Else** → continue with the printed tasks only.
 7. For each matched task, read the diff hunks that `currency` printed. Read no path outside that task's matched set.

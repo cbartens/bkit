@@ -554,13 +554,13 @@ A resume reads `verificationRecovery` before this section applies or asks for an
 
 ## 🧠 Step 5 — Plan Current
 
-1. Resolve the plan's base commit and collect the code landed since it:
+1. Resolve the plan's base and the code landed since:
    ```bash
-   "{BKIT}" branches anchor-read --file=docs/plans/{YYYYMM}/{FID}-plan.md --field=baseSha --against=origin/dev
+   "{BKIT}" branches anchor-read --file=docs/plans/{YYYYMM}/{FID}-plan.md --field=baseSha --against-dev-base
    ```
    Route:
    - **If** exit 12 → sub-step 2.
-   - **If** exit 0 → hold `value` as `BASE_SHA` → sub-step 3.
+   - **If** exit 0 → hold `value` as `BASE_SHA`, `against` as `CURRENT_AGAINST` → sub-step 3.
    - **Else** → **Failure Path**.
 2. The plan has no anchor. Finish the step with no agent and no artifact, and let its comment name the skip:
    ```bash
@@ -568,7 +568,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    ```
    Every outcome → Step 6.
 3. **Subagent:** Invoke `@bkit-build-plan-current` using `spawn_agent` tool (`fork_turns: "none"`):
-   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. The plan was written against base commit `{BASE_SHA}`; judge it against `origin/dev`.
+   Context: You are a subagent in the Build phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. The plan was written against base commit `{BASE_SHA}`; judge it against `{CURRENT_AGAINST}`.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md`.
 4. Finish:
