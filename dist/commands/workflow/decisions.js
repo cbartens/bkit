@@ -600,7 +600,13 @@ export const decisionsCommand = {
                             const unchecked = b.undetermined > 0
                                 ? ` ${b.undetermined} could not be checked: ${b.reason ?? "no reason given"}.`
                                 : "";
-                            reason = `a round can fix ${b.branch} of ${b.failing}; the build will still stop on the ${b.baseRed} from \`dev\`.${unchecked} ${trendReason}`;
+                            // At a used-up limit, tests red on base keep every further round from a green gate.
+                            if (limitUsed)
+                                loopRecommended = "Decide";
+                            const why = limitUsed
+                                ? `The limit is used up and the ${b.baseRed} from \`dev\` stay red in every round here, so no round here can get the gate green. Fix \`dev\`, then resume${own > 0 ? ", or decide the items below" : ""}.`
+                                : trendReason;
+                            reason = `a round can fix ${b.branch} of ${b.failing}; the build will still stop on the ${b.baseRed} from \`dev\`.${unchecked} ${why}`;
                         }
                         else if (b.verdict === "none") {
                             reason = `none of the ${b.failing} failing tests fail on \`dev\`; the failures come from this branch or this run (a timeout, for example). ${trendReason}`;

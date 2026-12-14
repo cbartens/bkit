@@ -2219,7 +2219,12 @@ describe("bkit decisions counts", () => {
   });
 
   /** Counts a used-up verify limit (attempt 2 of 2, closing trend) whose run froze `ask`. */
-  async function usedUpVerify(ask: boolean, titles: string[], earlierPause = false) {
+  async function usedUpVerify(
+    ask: boolean,
+    titles: string[],
+    earlierPause = false,
+    base?: Record<string, unknown>,
+  ) {
     const { root, logs } = checkout();
     const out = orchestratorPause(logs, titles, 2);
     const status = statusOf(logs, [5, 2]);
@@ -2242,7 +2247,8 @@ describe("bkit decisions counts", () => {
       });
     }
     fs.writeFileSync(status, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
-    const r = await countsAt(root, out, status);
+    const extra = base === undefined ? [] : [`--base-check=${baseFile(root, base)}`];
+    const r = await countsAt(root, out, status, ...extra);
     return { r, logs };
   }
 
@@ -2251,6 +2257,23 @@ describe("bkit decisions counts", () => {
     expect(r.code).toBe(0);
     expect(countsRows(logs)[0]).toMatchObject({ loop: { recommended: "Try again" } });
     expect(r.json.loopRecommended).toBe("Try again");
+  });
+
+  it("a used-up limit with failures also red on dev recommends Decide even when the last round made progress", async () => {
+    const some = { verdict: "some", failing: 4, baseRed: 2, branch: 2 };
+    const { r, logs } = await usedUpVerify(true, ["Task 3 [src/a.ts:10]"], false, some);
+    expect(r.code).toBe(0);
+    expect(r.json.loopRecommended).toBe("Decide");
+    expect(countsRows(logs)[0]).toMatchObject({
+      loop: { recommended: "Decide", options: ["Try again", "Decide"] },
+    });
+    expect(shownOf(r.json)).toMatch(
+      /Recommended: B\) Decide — step 3: a round can fix 2 of 4; the build will still stop on the 2 from `dev`/,
+    );
+    expect(shownOf(r.json)).toContain("so no round here can get the gate green");
+    expect(shownOf(r.json)).not.toContain("the last round made progress");
+    const none = await usedUpVerify(true, [], false, some);
+    expect(none.r.json.loopRecommended).toBe("Stop");
   });
 
   it("a used-up limit with ask false recommends Decide, and Stop with no items of its own", async () => {
