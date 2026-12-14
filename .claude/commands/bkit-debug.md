@@ -653,7 +653,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    "{BKIT}" workflows summary --workflow=debug --file="{STATUS}"
    ```
    **If** exit non-zero → **Failure Path**. Hold `verdict` as `SUMMARY_VERDICT`, `failures` as `SUMMARY_FAILURES`.
-   The summary's `## Documentation Warnings` section lists this run's attributed documentation gaps once per topic and gap, with the evidence and action each agent gave. It is advisory: it changes no verdict. Show it in the final return and do not re-aggregate it.
+   The summary's `## Documentation Warnings` section lists each unfilled project document's path and state (`missing|empty|starter`). It is advisory: it changes no verdict. Show it in the final return.
 2. Finish:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-summary --attempt=1 --verdict={SUMMARY_VERDICT} --failures={SUMMARY_FAILURES} --artifact=docs/plans/{YYYYMM}/logs/{FID}/debug-summary.md --message="chore({FID}): summary" --verbose-ci-local --number=10 --post --title="Summary" --link-ref={BRANCH} --comment-body

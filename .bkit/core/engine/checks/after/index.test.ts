@@ -1056,6 +1056,73 @@ describe("project documentation advisories", () => {
     expect(suppressed).toContainEqual({ id: "project-docs-missing", scope: "." });
     expect(formatChecklist(after, suppressed)).toContain("- project-docs-missing (.)");
   });
+
+  it("returns per-doc missing, empty, and starter states matching detectProjectDocs", () => {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ name: "root" }));
+    fs.mkdirSync(path.join(tmpDir, ".agents"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "docs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".agents", "docs.md"),
+      [
+        "<!-- bkit:start -->",
+        "# Document Index",
+        "<!-- bkit:end -->",
+        "",
+        "## Project Documents",
+        "",
+        "| Doc | Design | Plan | Build | Debug | Ship | Scope |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| `docs/areas.md` | ○ | ● | ○ | ○ | ○ | Responsibility map. |",
+        "| `docs/architecture.md` | ● | ● | ● | ○ | ○ | System architecture. |",
+        "| `docs/technology.md` | ● | ● | ○ | ○ | ○ | Tech stack. |",
+        "| `docs/custom-security.md` | ● | ● | ● | ○ | ○ | Equivalent to docs/security.md |",
+        "| `docs/testing.md` | ○ | ● | ● | ● | — | Test tiers. |",
+        "",
+      ].join("\n"),
+    );
+    // empty
+    fs.writeFileSync(path.join(tmpDir, "docs", "areas.md"), "");
+    // filled candidate (must not appear)
+    fs.writeFileSync(
+      path.join(tmpDir, "docs", "architecture.md"),
+      "# Architecture\n\nThis repository runs a single TypeScript CLI with file-backed ledgers.\n",
+    );
+    // starter
+    fs.writeFileSync(
+      path.join(tmpDir, "docs", "technology.md"),
+      "> Starter document. Replace with project facts.\n\n# Technology\n\n## Stack\n",
+    );
+    // indexed equivalent starter
+    fs.writeFileSync(
+      path.join(tmpDir, "docs", "custom-security.md"),
+      "> Starter document. Replace with project facts.\n\n# Security\n",
+    );
+    // whitespace-only empty
+    fs.writeFileSync(path.join(tmpDir, "docs", "testing.md"), "   \n\t\n");
+
+    const unfilled = tools.listUnfilledProjectDocs(tmpDir);
+    const findings = tools.detectProjectDocs(tmpDir);
+
+    expect(unfilled).toEqual([
+      { path: "docs/areas.md", state: "empty" },
+      { path: "docs/technology.md", state: "starter" },
+      { path: "docs/design.md", state: "missing" },
+      { path: "docs/setup.md", state: "missing" },
+      { path: "docs/custom-security.md", state: "starter" },
+      { path: "docs/testing.md", state: "empty" },
+      { path: "docs/observability.md", state: "missing" },
+      { path: "docs/data-schema.md", state: "missing" },
+      { path: "docs/deployments.md", state: "missing" },
+      { path: "docs/noise.md", state: "missing" },
+    ]);
+
+    const missingPaths = unfilled.filter((d) => d.state === "missing").map((d) => d.path);
+    const unpopulatedPaths = unfilled.filter((d) => d.state !== "missing").map((d) => d.path);
+    const missingFinding = findings.find((f) => f.id === "project-docs-missing");
+    const unpopulatedFinding = findings.find((f) => f.id === "project-docs-unpopulated");
+    expect(missingFinding?.detect).toContain(missingPaths.join(", "));
+    expect(unpopulatedFinding?.detect).toContain(unpopulatedPaths.join(", "));
+  });
 });
 
 // ---------------------------------------------------------------------------

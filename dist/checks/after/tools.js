@@ -381,22 +381,11 @@ function assessDocText(cwd, name, text) {
         .filter((l) => l !== "" && !l.startsWith("#") && !/^<!--.*-->$/.test(l) && !/^[-*_|: ]+$/.test(l));
     return meaningful.length === 0 ? "unpopulated" : "candidate";
 }
-/**
- * Report the state of the ten project documents (`docs/architecture.md` ... `docs/setup.md`):
- * the index missing, a document absent, empty, an untouched starter, still opening with the
- * starter's introduction, present but unindexed, or unreadable. A document the index lists at
- * another path (same basename, or a Scope cell `Equivalent to docs/<topic>.md`) counts for its
- * topic. `docs/areas.md` is reported too when it is absent or unfilled. Findings are
- * advisories only and read no file outside the repository. A document that differs from every
- * starter is a candidate for the agent to assess; the mechanical read makes no claim about
- * what it covers.
- */
-export function detectProjectDocs(cwd) {
+function scanProjectDocs(cwd) {
     const index = readProjectIndex(cwd);
     const rows = index.status === "ok" ? index.rows : [];
     const indexedPaths = new Set(rows.map((r) => r.path));
-    const missing = [];
-    const unpopulated = [];
+    const unfilled = [];
     const unindexed = [];
     const unindexedWrapped = [];
     const unindexedBlocked = [];
@@ -405,7 +394,7 @@ export function detectProjectDocs(cwd) {
     const cleanup = [];
     const areasState = inspectRepoFile(cwd, AREAS_DOC_PATH);
     if (areasState === "absent")
-        missing.push(AREAS_DOC_PATH);
+        unfilled.push({ path: AREAS_DOC_PATH, state: "missing" });
     else if (areasState !== "regular") {
         ambiguous.push(`${AREAS_DOC_PATH} (${areasState.unsafe})`);
     }
@@ -413,8 +402,12 @@ export function detectProjectDocs(cwd) {
         const read = readTextFile(path.join(cwd, AREAS_DOC_PATH));
         if (!read.ok)
             ambiguous.push(`${AREAS_DOC_PATH} (it could not be read)`);
-        else if (assessDocText(cwd, AREAS_DOC, read.text) !== "candidate") {
-            unpopulated.push(AREAS_DOC_PATH);
+        else {
+            const assessed = assessDocText(cwd, AREAS_DOC, read.text);
+            if (assessed === "empty")
+                unfilled.push({ path: AREAS_DOC_PATH, state: "empty" });
+            else if (assessed === "unpopulated")
+                unfilled.push({ path: AREAS_DOC_PATH, state: "starter" });
         }
     }
     for (const topic of PROJECT_DOC_TOPICS) {
@@ -431,7 +424,7 @@ export function detectProjectDocs(cwd) {
                     ambiguous.push(`${candidates.join(", ")} (${recommended}: every indexed row for it is unusable)`);
                 }
                 else {
-                    missing.push(recommended);
+                    unfilled.push({ path: recommended, state: "missing" });
                 }
                 continue;
             }
@@ -443,7 +436,7 @@ export function detectProjectDocs(cwd) {
         }
         const state = target === recommended ? defaultState : inspectRepoFile(cwd, target);
         if (state === "absent") {
-            missing.push(recommended);
+            unfilled.push({ path: recommended, state: "missing" });
             continue;
         }
         if (state !== "regular") {
@@ -459,8 +452,10 @@ export function detectProjectDocs(cwd) {
         if (wrapper.status === "ambiguous")
             cleanup.push(`${target} (${wrapper.problem})`);
         const assessed = assessDocText(cwd, topic, read.text);
-        if (assessed === "empty" || assessed === "unpopulated")
-            unpopulated.push(target);
+        if (assessed === "empty")
+            unfilled.push({ path: target, state: "empty" });
+        else if (assessed === "unpopulated")
+            unfilled.push({ path: target, state: "starter" });
         else if (index.status === "ok" && !indexedPaths.has(target)) {
             const covering = findIndexedEquivalent(rows, topic, (row) => isInTreePath(row) && inspectRepoFile(cwd, row) === "regular");
             if (covering !== null && target === recommended)
@@ -473,6 +468,38 @@ export function detectProjectDocs(cwd) {
                 unindexed.push(target);
         }
     }
+    return {
+        index,
+        unfilled,
+        unindexed,
+        unindexedWrapped,
+        unindexedBlocked,
+        duplicates,
+        ambiguous,
+        cleanup,
+    };
+}
+/**
+ * Unfilled project documents (`docs/areas.md` and the ten recommended topics, or their indexed
+ * equivalents) with each document's state (`missing`, `empty`, or `starter`).
+ */
+export function listUnfilledProjectDocs(cwd) {
+    return scanProjectDocs(cwd).unfilled;
+}
+/**
+ * Report the state of the ten project documents (`docs/architecture.md` ... `docs/setup.md`):
+ * the index missing, a document absent, empty, an untouched starter, still opening with the
+ * starter's introduction, present but unindexed, or unreadable. A document the index lists at
+ * another path (same basename, or a Scope cell `Equivalent to docs/<topic>.md`) counts for its
+ * topic. `docs/areas.md` is reported too when it is absent or unfilled. Findings are
+ * advisories only and read no file outside the repository. A document that differs from every
+ * starter is a candidate for the agent to assess; the mechanical read makes no claim about
+ * what it covers.
+ */
+export function detectProjectDocs(cwd) {
+    const { index, unfilled, unindexed, unindexedWrapped, unindexedBlocked, duplicates, ambiguous, cleanup, } = scanProjectDocs(cwd);
+    const missing = unfilled.filter((d) => d.state === "missing").map((d) => d.path);
+    const unpopulated = unfilled.filter((d) => d.state !== "missing").map((d) => d.path);
     const findings = [];
     if (index.status === "missing") {
         findings.push({

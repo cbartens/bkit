@@ -6,7 +6,6 @@ import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionItems, gateRerunAtCounts, settledPause, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
-import { parseJson } from "../../shared/json.js";
 import { oneLine } from "../../shared/text.js";
 import { challengeResolution, taskVerified } from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
@@ -115,131 +114,6 @@ const taskGroupOf = (r) => {
     const taskGroup = r.group ?? r.subPlan;
     return typeof taskGroup === "number" ? taskGroup : undefined;
 };
-const WARNING_FIELDS = [
-    "topic",
-    "gap",
-    "recommendedPath",
-    "alternativeEvidence",
-    "action",
-];
-/** Each field's length cap after folding to one line, in `WARNING_FIELDS` order. */
-const WARNING_FIELD_MAX = [80, 80, 200, 400, 400];
-/** Raw inputs (`*-input-N.md`) are untrusted: never a source of warnings. */
-const isRawInput = (rel) => /(^|\/)[a-z-]*-?input-[^/]*$/.test(rel) ||
-    /(^|\/)related-(issues|failures|deferrals)\.md$/.test(rel) ||
-    /(^|\/)context-related-[^/]*$/.test(rel);
-/** Text between the untrusted-content markers is external data: never a source of warnings. */
-const stripUntrusted = (text) => {
-    const open = /^[^\n]*={5} BEGIN UNTRUSTED ={5}/m.exec(text);
-    if (!open)
-        return text;
-    // The fence ends at the LAST closing marker: any earlier closer inside the payload is forged.
-    const closers = [...text.matchAll(/^[^\n]*={5} END UNTRUSTED ={5}[^\n]*(?:\r?\n|$)/gm)].filter((m) => m.index >= open.index + open[0].length);
-    const last = closers.at(-1);
-    const end = last ? last.index + last[0].length : text.length;
-    return text.slice(0, open.index) + text.slice(end);
-};
-/**
- * The top-level `{...}` objects in a fence body, in order. Each may span several lines (prettier
- * rewrites a one-line record into that shape); braces inside strings are ignored. Text outside
- * an object and an unterminated object are dropped.
- */
-function jsonObjectChunks(body) {
-    const chunks = [];
-    let depth = 0;
-    let start = -1;
-    let inString = false;
-    let escaped = false;
-    for (let i = 0; i < body.length; i++) {
-        const ch = body[i];
-        if (inString) {
-            if (escaped)
-                escaped = false;
-            else if (ch === "\\")
-                escaped = true;
-            else if (ch === '"')
-                inString = false;
-            continue;
-        }
-        if (ch === '"' && depth > 0)
-            inString = true;
-        else if (ch === "{") {
-            if (depth === 0)
-                start = i;
-            depth++;
-        }
-        else if (ch === "}" && depth > 0) {
-            depth--;
-            if (depth === 0)
-                chunks.push(body.slice(start, i + 1));
-        }
-    }
-    if (depth > 0) {
-        // An unterminated object must not swallow the records after it: rescan after its first line.
-        const nl = body.indexOf("\n", start);
-        if (nl !== -1)
-            chunks.push(...jsonObjectChunks(body.slice(nl + 1)));
-    }
-    return chunks;
-}
-/**
- * The structured records under `## Documentation Warnings` (JSON objects, one per line or pretty-printed, in a
- * `jsonl` fence) of the run's own step artifacts, merged by normalised topic and gap. A missing
- * section, a malformed line or a record without all five non-empty fields is skipped. Each
- * field is folded to one line and capped (`oneLine`), and the path loses its backticks, so a
- * record cannot add lines or markup to the summary.
- */
-function documentationWarnings(rows, read) {
-    const merged = new Map();
-    const seenFiles = new Set();
-    for (const row of rows) {
-        if (row.type !== "step-done")
-            continue;
-        for (const rel of artifactsOf(row)) {
-            if (!rel.endsWith(".md") || isRawInput(rel) || seenFiles.has(rel))
-                continue;
-            seenFiles.add(rel);
-            const raw = read(rel);
-            if (raw === null)
-                continue;
-            const text = stripUntrusted(raw);
-            const section = /^## Documentation Warnings[ \t]*\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
-            const fence = section === null
-                ? null
-                : /```jsonl[ \t]*\r?\n([\s\S]*?)(?:```|(?![\s\S]))/.exec(section[1]);
-            if (fence === null)
-                continue;
-            for (const chunk of jsonObjectChunks(fence[1])) {
-                const parsed = parseJson(chunk);
-                if (!parsed.ok)
-                    continue;
-                const value = parsed.value;
-                if (typeof value !== "object" || value === null || Array.isArray(value))
-                    continue;
-                const rec = value;
-                const fields = WARNING_FIELDS.map((f) => rec[f]);
-                if (!fields.every((f) => typeof f === "string" && f.trim() !== ""))
-                    continue;
-                const [topic, gap, path, evidence, action] = fields.map((f, i) => oneLine(f, WARNING_FIELD_MAX[i]));
-                const recommendedPath = path.replace(/`/g, "").replace(/ {2,}/g, " ").trim();
-                const key = `${topic.toLowerCase()}\u0000${gap.toLowerCase()}`;
-                const found = merged.get(key) ?? {
-                    topic: topic.toLowerCase(),
-                    gap: gap.toLowerCase(),
-                    recommendedPath: recommendedPath,
-                    evidence: [],
-                    actions: [],
-                };
-                if (!found.evidence.includes(evidence))
-                    found.evidence.push(evidence);
-                if (!found.actions.includes(action))
-                    found.actions.push(action);
-                merged.set(key, found);
-            }
-        }
-    }
-    return [...merged.values()];
-}
 /** The run's step rows grouped per step (and task group), in first-seen order. */
 function stepGroups(rows) {
     const groups = new Map();
@@ -818,16 +692,12 @@ export function buildSummary(input) {
         out.push("", "## Pull Request", "", `PR #${pr.number}: +${pr.additions} / -${pr.deletions} lines across ${pr.changedFiles} files.`);
     }
     // Documentation warnings: advisory only, never part of the verdict.
-    const docWarnings = documentationWarnings(input.rows, read);
-    if (docWarnings.length > 0) {
+    const unfilledDocs = input.unfilledDocs ?? [];
+    if (unfilledDocs.length > 0) {
         out.push("", "## Documentation Warnings", "");
-        for (const w of docWarnings) {
-            out.push(`- **${w.topic}** (${w.gap}) — \`${w.recommendedPath}\``);
-            for (const e of w.evidence)
-                out.push(`  - Evidence: ${e}`);
-            for (const a of w.actions)
-                out.push(`  - Action: ${a}`);
-        }
+        for (const doc of unfilledDocs)
+            out.push(`- \`${doc.path}\` — ${doc.state}`);
+        out.push("", "Fill these project documents in the order of `.bkit/templates.md` § Project docs — adoption order.");
     }
     // Risks and action items.
     const items = [];

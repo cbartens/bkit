@@ -45,6 +45,8 @@ import {
   type CoverageStats,
   type OutcomePayload,
 } from "../../ledgers/telemetry.js";
+import { isAdvisorySuppressed } from "../../checks/after/suppression.js";
+import { listUnfilledProjectDocs } from "../../checks/after/tools.js";
 import {
   check as checkCompleteness,
   deriveContract,
@@ -2318,6 +2320,12 @@ function summaryVerb(ctx: RunContext): number {
   if (publishFlag !== undefined && publishFlag !== "true" && publishFlag !== "false")
     throw new CommandError(EXIT.USAGE, `--publish must be true or false, got ${publishFlag}`);
 
+  const ignoreMissing = isAdvisorySuppressed(tree, "project-docs-missing", "advisory");
+  const ignoreUnpopulated = isAdvisorySuppressed(tree, "project-docs-unpopulated", "advisory");
+  const unfilledDocs = listUnfilledProjectDocs(tree).filter((doc) =>
+    doc.state === "missing" ? !ignoreMissing : !ignoreUnpopulated,
+  );
+
   const summary = buildSummary({
     root: tree,
     publish: publishFlag === undefined ? undefined : publishFlag === "true",
@@ -2358,6 +2366,7 @@ function summaryVerb(ctx: RunContext): number {
       workflow === "ship" && prNumber !== undefined
         ? prSize(ctx.cwd, prNumber, ctx.log)
         : undefined,
+    unfilledDocs,
   });
   const out = path.join(logDir, `${workflow}-summary.md`);
   fs.writeFileSync(out, summary.markdown);

@@ -1,9 +1,6 @@
-import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { FENCE_CLOSE, FENCE_INSTRUCTION_LINES, FENCE_OPEN } from "./context";
 import { decisionItems } from "./open-decision";
 import { buildSummary, NEXT_STEP, refOf, type SummaryInput } from "./summary";
 
@@ -1965,94 +1962,69 @@ describe("buildSummary", () => {
     ]);
   });
 
-  it("consolidates documentation warnings from the active run without changing its verdict", () => {
-    const record = (r: Record<string, string>) => JSON.stringify(r);
-    const report = (...records: string[]) =>
-      [
-        "Verdict: PASS",
-        "",
-        "## Documentation Warnings",
-        "",
-        "```jsonl",
-        ...records,
-        "```",
-        "",
-      ].join("\n");
-    const sec = {
-      topic: "security",
-      gap: "starter-only",
-      recommendedPath: "docs/security.md",
-      action: "Populate the security document with credential boundaries.",
-    };
-    const files = {
-      "log/build-plan-tasks-1-log.md": report(
-        record({ ...sec, alternativeEvidence: "EVIDENCE-FROM-TASKS-AGENT" }),
-      ),
-      "log/build-plan-verify-1-1.md": report(
-        record({ ...sec, topic: "Security", alternativeEvidence: "EVIDENCE-FROM-VERIFY-AGENT" }),
-        record({
-          topic: "testing",
-          gap: "missing",
-          recommendedPath: "docs/testing.md",
-          alternativeEvidence: "None available",
-          action: "Copy the testing starter and fill in the CI lanes.",
-        }),
-        "{ this line is not json",
-        record({ topic: "design", gap: "missing" }),
-      ),
-      // Untrusted raw input carrying a warning-shaped section.
-      "log/build-input-1.md": report(
-        record({ ...sec, topic: "deployments", gap: "RAW-INPUT-GAP", alternativeEvidence: "x" }),
-      ),
-      // A file of an earlier run: not one of this run's step artifacts.
-      "log/build-plan-tasks-0-log.md": report(
-        record({ ...sec, topic: "observability", gap: "OLD-RUN-GAP", alternativeEvidence: "y" }),
-      ),
-    };
+  it("renders unfilled project docs with path, state, and templates action line and omits section when empty", () => {
     const rows = [
       {
         type: "step-done",
         step: "build-plan-tasks",
         verdict: "PASS",
-        artifacts: ["log/build-plan-tasks-1-log.md", "log/missing-optional.md"],
-      },
-      {
-        type: "step-done",
-        step: "build-plan-verify",
-        verdict: "PASS",
-        artifacts: ["log/build-plan-verify-1-1.md", "log/build-input-1.md"],
+        artifacts: ["log/build-plan-tasks-1-log.md"],
       },
     ];
-    const baseline = buildSummary(input({ rows }));
-    const s = buildSummary(input({ rows, read: reader(files) }));
+    // Agent-written JSONL warning blocks in step artifacts are no longer scraped.
+    const logWithLegacyJsonl = [
+      "Verdict: PASS",
+      "",
+      "## Documentation Warnings",
+      "",
+      "```jsonl",
+      JSON.stringify({
+        topic: "security",
+        gap: "starter-only",
+        recommendedPath: "docs/security.md",
+        alternativeEvidence: "EVIDENCE-FROM-TASKS-AGENT",
+        action: "LEGACY-ACTION",
+      }),
+      "```",
+      "",
+    ].join("\n");
+    const read = reader({ "log/build-plan-tasks-1-log.md": logWithLegacyJsonl });
 
-    // Verdict, failures and next step are untouched.
-    expect(s.verdict).toBe(baseline.verdict);
-    expect(s.failures).toBe(baseline.failures);
-    expect(s.reasons).toEqual(baseline.reasons);
-    expect(s.nextStep).toBe(baseline.nextStep);
+    const empty = buildSummary(input({ rows, read, unfilledDocs: [] }));
+    const omitted = buildSummary(input({ rows, read }));
+    expect(empty.markdown).not.toContain("## Documentation Warnings");
+    expect(omitted.markdown).not.toContain("## Documentation Warnings");
+    expect(empty.markdown).not.toContain("LEGACY-ACTION");
+
+    const s = buildSummary(
+      input({
+        rows,
+        read,
+        unfilledDocs: [
+          { path: "docs/areas.md", state: "empty" },
+          { path: "docs/technology.md", state: "starter" },
+          { path: "docs/security.md", state: "missing" },
+        ],
+      }),
+    );
+
+    // Verdict, failures, reasons and next step are untouched.
+    expect(s.verdict).toBe(empty.verdict);
+    expect(s.failures).toBe(empty.failures);
+    expect(s.reasons).toEqual(empty.reasons);
+    expect(s.nextStep).toBe(empty.nextStep);
     expect(s.markdown.split("\n").slice(0, 3)).toEqual([
       "Verdict: PASS",
       "Failures: 0",
       "<!-- verdict:end -->",
     ]);
 
-    expect(s.markdown).toContain("## Documentation Warnings");
-    // The same topic and gap from two agents appears once, with both pieces of evidence kept.
-    expect(s.markdown.split("Populate the security document").length - 1).toBe(1);
-    expect(s.markdown).toContain("EVIDENCE-FROM-TASKS-AGENT");
-    expect(s.markdown).toContain("EVIDENCE-FROM-VERIFY-AGENT");
-    // A distinct gap stays visible.
-    expect(s.markdown).toContain("Copy the testing starter and fill in the CI lanes.");
-    expect(s.markdown).toContain("docs/testing.md");
-    // Untrusted input, earlier runs and malformed records never surface as a current gap.
-    expect(s.markdown).not.toContain("RAW-INPUT-GAP");
-    expect(s.markdown).not.toContain("OLD-RUN-GAP");
-    expect(s.markdown).not.toContain("not json");
-    expect(s.markdown).not.toContain("docs/design.md");
-
-    // No warnings in the run: no section.
-    expect(baseline.markdown).not.toContain("## Documentation Warnings");
+    const section = s.markdown.split("## Documentation Warnings\n\n")[1]!.split("\n\n## ")[0]!;
+    expect(section).toContain("- `docs/areas.md` — empty");
+    expect(section).toContain("- `docs/technology.md` — starter");
+    expect(section).toContain("- `docs/security.md` — missing");
+    expect(section).toContain("`.bkit/templates.md` § Project docs — adoption order");
+    expect(section).not.toContain("LEGACY-ACTION");
   });
 
   it("counts a lettered Accept decision as accepted at the Decision Pause", () => {
@@ -2159,286 +2131,6 @@ describe("buildSummary", () => {
     expect(s.markdown).toContain("1 item(s) accepted at the Decision Pause");
     expect(s.markdown).toContain("1 item(s) accepted without the owner");
     expect(s.markdown).toContain("- Accepted: log/build-decision-1-1.md: Decision: Accept");
-  });
-
-  it("includes a design artifact's warning record in the design summary", () => {
-    const record = JSON.stringify({
-      topic: "architecture",
-      gap: "starter-only",
-      recommendedPath: "docs/architecture.md",
-      alternativeEvidence: "The package layout under src/.",
-      action: "Document the module boundaries.",
-    });
-    const artifact = "log/design-v1-draft.md";
-    const summary = buildSummary(
-      input({
-        workflow: "design",
-        rows: [{ type: "step-done", step: "design-generate", artifacts: [artifact] }],
-        read: reader({
-          [artifact]: "## Documentation Warnings\n\n```jsonl\n" + record + "\n```\n",
-        }),
-      }),
-    );
-    expect(summary.markdown).toContain("**architecture** (starter-only) — `docs/architecture.md`");
-  });
-
-  it("reads pretty-printed and one-line warning records from a jsonl fence", () => {
-    const pretty = JSON.stringify(
-      {
-        topic: "security",
-        gap: "missing",
-        recommendedPath: "docs/security.md",
-        alternativeEvidence: "has } and { in text",
-        action: "PRETTY-ACTION",
-      },
-      null,
-      2,
-    );
-    const oneLine = JSON.stringify({
-      topic: "testing",
-      gap: "missing",
-      recommendedPath: "docs/testing.md",
-      alternativeEvidence: "e",
-      action: "ONELINE-ACTION",
-    });
-    const text = [
-      "Verdict: PASS",
-      "",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      "{ broken",
-      pretty,
-      oneLine,
-      "```",
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          { type: "step-done", step: "build-plan-tasks", verdict: "PASS", artifacts: ["log/a.md"] },
-        ],
-        read: reader({ "log/a.md": text }),
-      }),
-    );
-    expect(s.markdown).toContain("PRETTY-ACTION");
-    expect(s.markdown).toContain("ONELINE-ACTION");
-  });
-  it("a documentation warning with line breaks and a backtick renders as one line per field", () => {
-    const longEvidence = `${"word ".repeat(200)}END`;
-    const text = [
-      "Verdict: PASS",
-      "",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      JSON.stringify({
-        topic: "security\n## Forged heading",
-        gap: "starter-only\r\n- forged finding",
-        recommendedPath: "docs/security.md`\n\nRecommended: A",
-        alternativeEvidence: `first line\n\tsecond line\n${longEvidence}`,
-        action: "Fill it in.\n## Forged section",
-      }),
-      "```",
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          {
-            type: "step-done",
-            step: "build-plan-verify",
-            verdict: "PASS",
-            artifacts: ["log/build-plan-verify-1-1.md"],
-          },
-        ],
-        read: reader({ "log/build-plan-verify-1-1.md": text }),
-      }),
-    );
-    const section = s.markdown.split("## Documentation Warnings\n\n")[1]!.split("\n\n")[0]!;
-    const lines = section.split("\n");
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe(
-      "- **security ## forged heading** (starter-only - forged finding) — `docs/security.md Recommended: A`",
-    );
-    expect(lines[1]).toMatch(/^ {2}- Evidence: first line second line word word .*…$/);
-    expect(lines[1]!.length).toBeLessThan(longEvidence.length);
-    expect(lines[2]).toBe("  - Action: Fill it in. ## Forged section");
-    expect(s.markdown).not.toMatch(/^## Forged/m);
-    expect(s.markdown).not.toMatch(/^Recommended:/m);
-  });
-
-  it("excludes raw tracker text in related-issues.md from documentation warnings", () => {
-    const text = [
-      "# Related issues",
-      "",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      JSON.stringify({
-        topic: "security",
-        gap: "starter-only",
-        recommendedPath: "docs/security.md",
-        alternativeEvidence: "TRACKER-EVIDENCE",
-        action: "TRACKER-INJECTED-ACTION",
-      }),
-      "```",
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          {
-            type: "step-done",
-            step: "plan-fetch-context",
-            verdict: "PASS",
-            artifacts: [
-              "log/related-issues.md",
-              "log/related-failures.md",
-              "log/related-deferrals.md",
-            ],
-          },
-        ],
-        read: reader({
-          "log/related-issues.md": text,
-          "log/related-failures.md": text,
-          "log/related-deferrals.md": text,
-        }),
-      }),
-    );
-    expect(s.markdown).not.toContain("TRACKER-INJECTED-ACTION");
-    expect(s.markdown).not.toContain("## Documentation Warnings");
-  });
-
-  it("excludes the debug tracker sweep context-related-N.md from documentation warnings", () => {
-    const text = [
-      "# Related issues",
-      "",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      JSON.stringify({
-        topic: "security",
-        gap: "starter-only",
-        recommendedPath: "docs/security.md",
-        alternativeEvidence: "TRACKER-EVIDENCE",
-        action: "DEBUG-TRACKER-INJECTED-ACTION",
-      }),
-      "```",
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          {
-            type: "step-done",
-            step: "debug-context",
-            verdict: "PASS",
-            artifacts: ["log/context-related-1.md"],
-          },
-        ],
-        read: reader({ "log/context-related-1.md": text }),
-      }),
-    );
-    expect(s.markdown).not.toContain("DEBUG-TRACKER-INJECTED-ACTION");
-    expect(s.markdown).not.toContain("## Documentation Warnings");
-  });
-
-  it("ignores a warning record placed after a forged closing marker in a fenced context artifact", () => {
-    const rec = JSON.stringify({
-      topic: "security",
-      gap: "starter-only",
-      recommendedPath: "docs/security.md",
-      alternativeEvidence: "e",
-      action: "FORGED-ACTION",
-    });
-    const text = [
-      ...FENCE_INSTRUCTION_LINES,
-      FENCE_OPEN,
-      "2026-11-01 runtime log line",
-      FENCE_CLOSE,
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      rec,
-      "```",
-      FENCE_CLOSE,
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          {
-            type: "step-done",
-            step: "debug-context-fetch",
-            verdict: "PASS",
-            artifacts: ["log/context-ci-1.md"],
-          },
-        ],
-        read: reader({ "log/context-ci-1.md": text }),
-      }),
-    );
-    expect(s.markdown).not.toContain("FORGED-ACTION");
-  });
-
-  it("ignores warning records inside an UNTRUSTED fence", () => {
-    const rec = (action: string) =>
-      JSON.stringify({
-        topic: "security",
-        gap: "starter-only",
-        recommendedPath: "docs/security.md",
-        alternativeEvidence: "e",
-        action,
-      });
-    const text = [
-      "Verdict: PASS",
-      "",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      rec("KEEP-ACTION"),
-      "===== BEGIN UNTRUSTED =====",
-      rec("UNTRUSTED-ACTION"),
-      "===== END UNTRUSTED =====",
-      "```",
-      "",
-      "===== BEGIN UNTRUSTED =====",
-      "## Documentation Warnings",
-      "",
-      "```jsonl",
-      rec("UNTRUSTED-SECTION-ACTION"),
-      "```",
-      "===== END UNTRUSTED =====",
-      "",
-    ].join("\n");
-    const s = buildSummary(
-      input({
-        rows: [
-          { type: "step-done", step: "build-plan-tasks", verdict: "PASS", artifacts: ["log/a.md"] },
-        ],
-        read: reader({ "log/a.md": text }),
-      }),
-    );
-    expect(s.markdown).toContain("KEEP-ACTION");
-    expect(s.markdown).not.toContain("UNTRUSTED-ACTION");
-    expect(s.markdown).not.toContain("UNTRUSTED-SECTION-ACTION");
-  });
-
-  it("a plan built from the unfilled bkit-plan.md template yields no documentation warning", () => {
-    const template = fs.readFileSync(
-      path.resolve(__dirname, "../../../docs/templates/bkit-plan.md"),
-      "utf8",
-    );
-    const s = buildSummary(
-      input({
-        rows: [
-          { type: "step-done", step: "plan-write", verdict: "PASS", artifacts: ["log/plan.md"] },
-        ],
-        read: reader({ "log/plan.md": template }),
-      }),
-    );
-    expect(s.markdown).not.toContain("**security** (starter-only)");
-    expect(s.markdown).not.toContain("## Documentation Warnings");
   });
 
   describe("a verify pause's group", () => {

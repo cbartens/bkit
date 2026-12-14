@@ -24,6 +24,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { appendLine, DECISION_LEDGER_APPEND_ROW, fold, lastRun, runNumber, runOrStepField, statusTimestamp, withTargetLock, } from "../../ledgers/status.js";
 import { compareTs, foldFrom, normalize, resolveRepoSlug, workflowTelemetry, } from "../../ledgers/telemetry.js";
+import { isAdvisorySuppressed } from "../../checks/after/suppression.js";
+import { listUnfilledProjectDocs } from "../../checks/after/tools.js";
 import { check as checkCompleteness, deriveContract, parseRows, readCompleteness, } from "../../checks/status-holes.js";
 import { getWorkflowsRoot } from "../../shared/package-roots.js";
 import { ASK_POINTS, readBkitConfig } from "../../shared/settings.js";
@@ -1878,6 +1880,9 @@ function summaryVerb(ctx) {
     const publishFlag = str(ctx.flags.publish);
     if (publishFlag !== undefined && publishFlag !== "true" && publishFlag !== "false")
         throw new CommandError(EXIT.USAGE, `--publish must be true or false, got ${publishFlag}`);
+    const ignoreMissing = isAdvisorySuppressed(tree, "project-docs-missing", "advisory");
+    const ignoreUnpopulated = isAdvisorySuppressed(tree, "project-docs-unpopulated", "advisory");
+    const unfilledDocs = listUnfilledProjectDocs(tree).filter((doc) => doc.state === "missing" ? !ignoreMissing : !ignoreUnpopulated);
     const summary = buildSummary({
         root: tree,
         publish: publishFlag === undefined ? undefined : publishFlag === "true",
@@ -1912,6 +1917,7 @@ function summaryVerb(ctx) {
         pr: workflow === "ship" && prNumber !== undefined
             ? prSize(ctx.cwd, prNumber, ctx.log)
             : undefined,
+        unfilledDocs,
     });
     const out = path.join(logDir, `${workflow}-summary.md`);
     fs.writeFileSync(out, summary.markdown);

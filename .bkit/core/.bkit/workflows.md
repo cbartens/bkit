@@ -1220,18 +1220,18 @@ Every rule group, workflow step and plan-template section was reviewed for the p
 | `.bkit/core/docs/templates/bkit-plan.md` § Verification Plan | `docs/testing.md`, `docs/observability.md` | retained | Gate items verify tests and logging against the named documents. |
 | `.bkit/core/docs/templates/bkit-plan.md` § all other sections | n/a | not-applicable | Context, scenario, matrix, scope and rollback sections describe the change itself and cite no project document. |
 | `.bkit/core/workflows/bkit-design.md` § Step 3 Grill and Step 5 Generate Design | `docs/architecture.md`, `docs/technology.md`, `docs/security.md` | added | A design needs no plan: the generator reads the index, consults the documents and records its sources. |
-| `.bkit/core/workflows/bkit-design.md` § Step 10 Summary | `docs/architecture.md` | added | The summary carries Documentation Warnings from the run unchanged. |
+| `.bkit/core/workflows/bkit-design.md` § Step 10 Summary | `docs/architecture.md` | added | The summary lists each unfilled project document's path and state (`missing|empty|starter`), advisory only. |
 | `.bkit/core/workflows/bkit-design.md` § all other steps | n/a | not-applicable | Worktree, review, spike, organise and close steps handle files and verdicts, not project facts. |
 | `.bkit/core/workflows/bkit-plan.md` § Step 3 Generate Plan | `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md` | added | Plan generation fills Documentation Consultation. |
-| `.bkit/core/workflows/bkit-plan.md` § Step 7 Summary | `docs/testing.md` | added | Summary shows attributed warnings once per topic and gap, advisory only. |
+| `.bkit/core/workflows/bkit-plan.md` § Step 7 Summary | `docs/testing.md` | added | The summary lists each unfilled project document's path and state (`missing|empty|starter`), advisory only. |
 | `.bkit/core/workflows/bkit-plan.md` § all other steps | n/a | not-applicable | Start, fetch, review, apply and close steps move artifacts; reviewers consult through their prompts. |
 | `.bkit/core/workflows/bkit-build.md` § Step 4 Plan Convert | `docs/architecture.md`, `docs/technology.md`, `docs/security.md`, `docs/testing.md` | added | Issue-to-plan conversion carries the same consultation contract as generation. |
-| `.bkit/core/workflows/bkit-build.md` § Step 15 Summary | `docs/testing.md` | added | Summary carries warnings from the applicable tasks without changing the verdict. |
+| `.bkit/core/workflows/bkit-build.md` § Step 15 Summary | `docs/testing.md` | added | The summary lists each unfilled project document's path and state (`missing|empty|starter`), advisory only. |
 | `.bkit/core/workflows/bkit-build.md` § all other steps | n/a | not-applicable | Group loop, tests, diagnosis and PR steps follow the plan; task prompts consult their documents. |
 | `.bkit/core/workflows/bkit-debug.md` § Step 5 Failure Reproduce | `docs/testing.md`, `docs/noise.md` | added | A debug run has no plan: subagents consult the testing and noise documents. |
-| `.bkit/core/workflows/bkit-debug.md` § Step 10 Summary | `docs/testing.md` | added | Summary keeps unresolved warnings. |
+| `.bkit/core/workflows/bkit-debug.md` § Step 10 Summary | `docs/testing.md` | added | The summary lists each unfilled project document's path and state (`missing|empty|starter`), advisory only. |
 | `.bkit/core/workflows/bkit-debug.md` § all other steps | n/a | not-applicable | Run-tests, context, push and close steps are mechanical and read no project document. |
-| `.bkit/core/workflows/bkit-ship.md` § Step 6 Update Docs and Summary | `docs/architecture.md`, `docs/deployments.md`, `docs/testing.md` | added | Documentation maintenance findings stay in the ship summary next to the edits. |
+| `.bkit/core/workflows/bkit-ship.md` § Step 6 Update Docs and Summary | `docs/architecture.md`, `docs/deployments.md`, `docs/testing.md` | added | Documentation maintenance findings and the unfilled project-document list stay in the ship summary. |
 | `.bkit/core/workflows/bkit-ship.md` § all other steps | n/a | not-applicable | Verify, integrate, merge and update steps handle git and CI state, not project facts. |
 | `.bkit/core/workflows/bkit-auto.md` § Step 2 Dispatch | n/a | not-applicable | Dispatch only routes to a phase; it forwards the phase summary and its warnings unchanged. |
 
