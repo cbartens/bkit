@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1331,9 +1331,11 @@ describe("agentContextBlock", () => {
     db.exec("create table steps(idx integer, step_type integer, step_payload blob)");
     db.prepare("insert into steps values (1, 101, x'00')").run();
     db.close();
-    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    // `agentContextBlock` must neither copy `${SID}.db` nor leave any `bkit-chats-db-*` folder.
     const privateTmp = tmp();
     vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    let copiedSources: string[] = [];
     let block: ReturnType<typeof agentContextBlock>;
     try {
       block = agentContextBlock(
@@ -1344,14 +1346,15 @@ describe("agentContextBlock", () => {
         undefined,
         ["claude-code"],
       );
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
     } finally {
+      copySpy.mockRestore();
       vi.unstubAllEnvs();
     }
-    const copies = fs
-      .readdirSync(privateTmp)
-      .filter((name) => name.startsWith("bkit-chats-db-"))
-      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
-    expect(copies).not.toContain(`${SID}.db`);
+    expect(copiedSources).not.toContain(file);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
     expect(block).toBeUndefined();
   });
 });
@@ -1449,7 +1452,7 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
     fs.writeFileSync(
       path.join(dir, "probe.test.mjs"),
       [
-        'import * as fs from "node:fs";',
+        'import fs from "node:fs";',
         "import { hostChat } from " +
           JSON.stringify(path.join(root, ".bkit/core/engine/commands/workflow/run-facts.ts")) +
           ";",
@@ -2333,9 +2336,11 @@ describe("modelsBlock", TIMEOUT, () => {
     const db = new DatabaseSync(opencode);
     db.exec("create table session_v2 (id text primary key)");
     db.close();
-    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    // `modelsBlock` must neither copy `opencode.db` nor leave any `bkit-chats-db-*` folder.
     const privateTmp = tmp();
     vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    let copiedSources: string[] = [];
     let models: ReturnType<typeof modelsBlock>;
     try {
       models = modelsBlock({
@@ -2345,14 +2350,15 @@ describe("modelsBlock", TIMEOUT, () => {
         root,
         home,
       });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
     } finally {
+      copySpy.mockRestore();
       vi.unstubAllEnvs();
     }
-    const copies = fs
-      .readdirSync(privateTmp)
-      .filter((name) => name.startsWith("bkit-chats-db-"))
-      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
-    expect(copies).not.toContain("opencode.db");
+    expect(copiedSources).not.toContain(opencode);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
     expect(models).toEqual([entry("main", "claude-code", "claude-opus-5-5", "high", null, "read")]);
   });
 
@@ -2364,9 +2370,11 @@ describe("modelsBlock", TIMEOUT, () => {
     const db = new DatabaseSync(opencode);
     db.exec("create table session_v2 (id text primary key)");
     db.close();
-    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    // `modelsBlock` must neither copy `opencode.db` nor leave any `bkit-chats-db-*` folder.
     const privateTmp = tmp();
     vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    let copiedSources: string[] = [];
     try {
       modelsBlock({
         rows: runRows(["unknown", "d0d0d0d0-1111-2222-3333-444455556666"]),
@@ -2377,14 +2385,15 @@ describe("modelsBlock", TIMEOUT, () => {
         repo: "acme/widget",
         issue: 12,
       });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
     } finally {
+      copySpy.mockRestore();
       vi.unstubAllEnvs();
     }
-    const copies = fs
-      .readdirSync(privateTmp)
-      .filter((name) => name.startsWith("bkit-chats-db-"))
-      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
-    expect(copies).not.toContain("opencode.db");
+    expect(copiedSources).not.toContain(opencode);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
   });
 
   it("a run naming no host still reports its Codex chat as matched at close", () => {

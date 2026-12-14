@@ -8,7 +8,7 @@
 // readers in promises for async callers.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -143,58 +143,163 @@ function sqlite() {
     }
     return sqliteModule;
 }
-const dbCopies = new Map();
-const dbTempDirs = [];
-let cleanupArmed = false;
-/**
- * Opens a copy of a host's SQLite file read-only; null when it cannot be opened. The database and
- * its `-wal` are copied into a temp folder first, so the host's folder stays as it was and rows
- * still in the `-wal` are read.
- */
-export function openDbSync(file) {
-    const mod = sqlite();
-    if (mod === null)
-        return null;
+const CLEANUP_SIGNALS = ["SIGINT", "SIGTERM"];
+const activeTempDirs = new Set();
+const signalHandlers = new Map();
+let exitArmed = false;
+let signalsArmed = false;
+function disarmSignals() {
+    if (!signalsArmed)
+        return;
+    signalsArmed = false;
+    for (const [sig, handler] of signalHandlers)
+        process.off(sig, handler);
+    signalHandlers.clear();
+}
+function cleanupActiveTempDirs() {
+    for (const dir of [...activeTempDirs]) {
+        activeTempDirs.delete(dir);
+        try {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        catch {
+            // Teardown is best-effort: keep cleaning remaining dirs.
+        }
+    }
+    disarmSignals();
+}
+function armSignals() {
+    if (signalsArmed)
+        return;
+    signalsArmed = true;
+    for (const sig of CLEANUP_SIGNALS) {
+        const handler = () => {
+            cleanupActiveTempDirs();
+            if (process.listenerCount(sig) === 0)
+                process.kill(process.pid, sig);
+        };
+        signalHandlers.set(sig, handler);
+        process.on(sig, handler);
+    }
+}
+function trackTempDir(dir) {
+    activeTempDirs.add(dir);
+    if (!exitArmed) {
+        exitArmed = true;
+        process.once("exit", cleanupActiveTempDirs);
+    }
+    armSignals();
+}
+function removeTempDir(dir) {
+    activeTempDirs.delete(dir);
+    try {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    catch {
+        // Best-effort cleanup of a temporary copy directory.
+    }
+    if (activeTempDirs.size === 0)
+        disarmSignals();
+}
+function copyDbTemp(file) {
     const st = statPath(file, true);
     if (!st.ok || !st.stats.isFile())
         return null;
     const wal = statPath(`${file}-wal`, true);
     const walSize = wal.ok ? wal.stats.size : 0;
-    const key = [file, st.stats.size, st.stats.mtimeMs, walSize, wal.ok ? wal.stats.mtimeMs : 0].join("|");
-    let copy = dbCopies.get(key);
-    if (copy === undefined || !fs.existsSync(copy)) {
-        try {
-            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-chats-db-"));
-            dbTempDirs.push(dir);
-            copy = path.join(dir, path.basename(file));
-            fs.copyFileSync(file, copy);
-            if (walSize > 0)
-                fs.copyFileSync(`${file}-wal`, `${copy}-wal`);
-        }
-        catch {
-            // The copy failed (disk, permissions): the database counts as unreadable.
-            return null;
-        }
-        dbCopies.set(key, copy);
-        if (!cleanupArmed) {
-            cleanupArmed = true;
-            process.once("exit", () => {
-                for (const d of dbTempDirs)
-                    fs.rmSync(d, { recursive: true, force: true });
-            });
-        }
+    let dir = null;
+    try {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-chats-db-"));
+        trackTempDir(dir);
+        const copy = path.join(dir, path.basename(file));
+        fs.copyFileSync(file, copy, fs.constants.COPYFILE_FICLONE);
+        if (walSize > 0)
+            fs.copyFileSync(`${file}-wal`, `${copy}-wal`, fs.constants.COPYFILE_FICLONE);
+        return { dir, copy };
     }
+    catch {
+        // The copy failed (disk, permissions): remove the temp folder and count as unreadable.
+        if (dir !== null)
+            removeTempDir(dir);
+        return null;
+    }
+}
+function openCopiedDb(mod, copy) {
+    let db = null;
     try {
         const url = pathToFileURL(copy);
         url.search = "mode=ro";
-        const db = new mod.DatabaseSync(url, { readOnly: true });
+        db = new mod.DatabaseSync(url, { readOnly: true });
         db.prepare("select 1 from sqlite_master limit 1").all();
         return db;
     }
     catch {
         // Not a database, or one SQLite cannot read: the host counts as having no chat here.
+        try {
+            db?.close();
+        }
+        catch {
+            // Ignore close errors after a failed open.
+        }
         return null;
     }
+}
+/**
+ * Opens a temporary read-only copy of `file` for `fn`, then closes the database and deletes its
+ * temporary folder before returning. Passes `null` when `file` is null or cannot be read.
+ */
+function withDbSync(file, fn) {
+    const mod = sqlite();
+    if (file === null || mod === null)
+        return fn(null);
+    const copied = copyDbTemp(file);
+    if (copied === null)
+        return fn(null);
+    const db = openCopiedDb(mod, copied.copy);
+    if (db === null) {
+        removeTempDir(copied.dir);
+        return fn(null);
+    }
+    try {
+        return fn(db);
+    }
+    finally {
+        try {
+            db.close();
+        }
+        catch {
+            // Ignore close errors during teardown.
+        }
+        removeTempDir(copied.dir);
+    }
+}
+/**
+ * Opens a copy of a host's SQLite file read-only; null when it cannot be opened. The database and
+ * its `-wal` are copied into a temp folder first, so the host's folder stays as it was and rows
+ * still in the `-wal` are read. Calling `db.close()` removes the temp folder immediately.
+ */
+export function openDbSync(file) {
+    const mod = sqlite();
+    if (mod === null)
+        return null;
+    const copied = copyDbTemp(file);
+    if (copied === null)
+        return null;
+    const db = openCopiedDb(mod, copied.copy);
+    if (db === null) {
+        removeTempDir(copied.dir);
+        return null;
+    }
+    const close = db.close.bind(db);
+    db.close = () => {
+        try {
+            close();
+        }
+        finally {
+            removeTempDir(copied.dir);
+        }
+    };
+    return db;
 }
 export function openDb(file) {
     return Promise.resolve(openDbSync(file));
@@ -880,39 +985,49 @@ function opencodeRecords(session, messages) {
     return o.records;
 }
 function listOpencode(home) {
-    const db = openDbSync(path.join(home, ".local", "share", "opencode", "opencode.db"));
-    if (!db)
-        return [];
-    const tables = tableNames(db);
-    if (!tables.has("session_v2") || !tables.has("session_message"))
-        return [];
-    const msgStats = new Map(db
-        .prepare("select session_id, min(time_created) first, max(time_updated) last, sum(length(data)) size from session_message group by session_id")
-        .all()
-        .map((r) => [String(r.session_id), r]));
-    const messages = db.prepare("select type, seq, time_created, data from session_message where session_id = ? and time_created >= ? order by seq");
-    const raws = [];
-    for (const s of db
-        .prepare("select id, parent_id, agent, directory, version, time_created, time_updated, time_idle from session_v2")
-        .all()) {
-        const id = String(s.id);
-        const m = msgStats.get(id);
-        if (!m)
-            continue;
-        const created = num(s.time_created) ?? 0;
-        // A fork starts with a copy of the original's messages: read only the ones after the fork.
-        const since = (num(m.first) ?? 0) < created ? created : 0;
-        const cwd = str(s.directory);
-        raws.push({
-            id,
-            parent: str(s.parent_id),
-            agent: str(s.agent),
-            size: num(m.size) ?? 0,
-            mtime: Math.max(num(s.time_updated) ?? 0, num(s.time_idle) ?? 0, num(m.last) ?? 0),
-            cwd: () => cwd,
-            read: () => opencodeRecords({ cwd, version: str(s.version) }, messages.all(id, since)),
-        });
-    }
+    const dbFile = path.join(home, ".local", "share", "opencode", "opencode.db");
+    const raws = withDbSync(dbFile, (db) => {
+        if (!db)
+            return [];
+        const tables = tableNames(db);
+        if (!tables.has("session_v2") || !tables.has("session_message"))
+            return [];
+        const msgStats = new Map(db
+            .prepare("select session_id, min(time_created) first, max(time_updated) last, sum(length(data)) size from session_message group by session_id")
+            .all()
+            .map((r) => [String(r.session_id), r]));
+        const out = [];
+        for (const s of db
+            .prepare("select id, parent_id, agent, directory, version, time_created, time_updated, time_idle from session_v2")
+            .all()) {
+            const id = String(s.id);
+            const m = msgStats.get(id);
+            if (!m)
+                continue;
+            const created = num(s.time_created) ?? 0;
+            // A fork starts with a copy of the original's messages: read only the ones after the fork.
+            const since = (num(m.first) ?? 0) < created ? created : 0;
+            const cwd = str(s.directory);
+            const version = str(s.version);
+            out.push({
+                id,
+                parent: str(s.parent_id),
+                agent: str(s.agent),
+                size: num(m.size) ?? 0,
+                mtime: Math.max(num(s.time_updated) ?? 0, num(s.time_idle) ?? 0, num(m.last) ?? 0),
+                cwd: () => cwd,
+                read: () => withDbSync(dbFile, (readDb) => {
+                    if (!readDb)
+                        return [];
+                    const rows = readDb
+                        .prepare("select type, seq, time_created, data from session_message where session_id = ? and time_created >= ? order by seq")
+                        .all(id, since);
+                    return opencodeRecords({ cwd, version }, rows);
+                }),
+            });
+        }
+        return out;
+    });
     return groupByRoot("opencode", raws);
 }
 // Cursor: composer chats in globalStorage/state.vscdb, CLI chats in ~/.cursor/chats/*/*/store.db,
@@ -1068,8 +1183,10 @@ function listCursor(home) {
             generating: Boolean(e.generating),
         });
     };
-    const db = openDbSync(path.join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb"));
-    if (db && tableNames(db).has("composerHeaders")) {
+    const vscdbFile = path.join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb");
+    withDbSync(vscdbFile, (db) => {
+        if (!db || !tableNames(db).has("composerHeaders"))
+            return;
         const kv = db.prepare("select value from cursorDiskKV where key = ?");
         const value = (key) => bytesOf(kv.get(key)?.value);
         for (const h of db
@@ -1104,51 +1221,64 @@ function listCursor(home) {
                 mtime: updated,
                 generating: arr(data.generatingBubbleIds).length > 0,
                 load: hashes.length
-                    ? () => hashes
-                        .map((x) => jsonOr(value(`agentKv:blob:${x}`)?.toString() ?? "", {}))
-                        .filter((m) => Object.keys(m).length > 0)
+                    ? () => withDbSync(vscdbFile, (readDb) => {
+                        if (!readDb)
+                            return [];
+                        const readKv = readDb.prepare("select value from cursorDiskKV where key = ?");
+                        const readVal = (key) => bytesOf(readKv.get(key)?.value);
+                        return hashes
+                            .map((x) => jsonOr(readVal(`agentKv:blob:${x}`)?.toString() ?? "", {}))
+                            .filter((m) => Object.keys(m).length > 0);
+                    })
                     : null,
             });
         }
-    }
+    });
     for (const file of walkFiles(path.join(home, ".cursor", "chats"), (n) => n === "store.db")) {
         const id = path.basename(path.dirname(file));
         if (entries.has(id))
             continue;
-        const store = openDbSync(file);
-        // A store the Cursor CLI is still creating has no `meta` or `blobs` table yet.
-        if (!store)
-            continue;
-        const storeTables = tableNames(store);
-        if (!storeTables.has("meta") || !storeTables.has("blobs"))
-            continue;
-        const metaHex = store.prepare("select value from meta where key = '0'").get()?.value;
-        const meta = metaHex ? jsonOr(Buffer.from(String(metaHex), "hex").toString()) : {};
-        const blob = store.prepare("select data from blobs where id = ?");
-        const get = (x) => bytesOf(blob.get(x)?.data);
-        const root = str(meta.latestRootBlobId) ? get(String(meta.latestRootBlobId)) : null;
-        const hashes = root ? stateHashes(root) : [];
-        const sidecar = readJsonFile(path.join(path.dirname(file), "meta.json"));
-        const side = sidecar.ok && isObj(sidecar.value) ? sidecar.value : {};
-        const st = sizeOf(file);
-        const info = isObj(meta.subagentInfo) ? meta.subagentInfo : {};
-        add({
-            id,
-            parent: str(info.parentAgentId),
-            agent: str(info.typeName),
-            cwd: pbStr(root, "21.1") ?? str(side.cwd),
-            entrypoint: pbStr(root, "22") ?? "cli",
-            model: null,
-            modelConfig: {},
-            start: num(side.createdAtMs) ?? num(meta.createdAt) ?? null,
-            end: num(side.updatedAtMs) ?? st?.mtime ?? null,
-            size: st?.size ?? 0,
-            mtime: st?.mtime ?? 0,
-            load: hashes.length
-                ? () => hashes
-                    .map((x) => jsonOr(get(x)?.toString() ?? "", {}))
-                    .filter((m) => Object.keys(m).length > 0)
-                : null,
+        withDbSync(file, (store) => {
+            // A store the Cursor CLI is still creating has no `meta` or `blobs` table yet.
+            if (!store)
+                return;
+            const storeTables = tableNames(store);
+            if (!storeTables.has("meta") || !storeTables.has("blobs"))
+                return;
+            const metaHex = store.prepare("select value from meta where key = '0'").get()?.value;
+            const meta = metaHex ? jsonOr(Buffer.from(String(metaHex), "hex").toString()) : {};
+            const blob = store.prepare("select data from blobs where id = ?");
+            const get = (x) => bytesOf(blob.get(x)?.data);
+            const root = str(meta.latestRootBlobId) ? get(String(meta.latestRootBlobId)) : null;
+            const hashes = root ? stateHashes(root) : [];
+            const sidecar = readJsonFile(path.join(path.dirname(file), "meta.json"));
+            const side = sidecar.ok && isObj(sidecar.value) ? sidecar.value : {};
+            const st = sizeOf(file);
+            const info = isObj(meta.subagentInfo) ? meta.subagentInfo : {};
+            add({
+                id,
+                parent: str(info.parentAgentId),
+                agent: str(info.typeName),
+                cwd: pbStr(root, "21.1") ?? str(side.cwd),
+                entrypoint: pbStr(root, "22") ?? "cli",
+                model: null,
+                modelConfig: {},
+                start: num(side.createdAtMs) ?? num(meta.createdAt) ?? null,
+                end: num(side.updatedAtMs) ?? st?.mtime ?? null,
+                size: st?.size ?? 0,
+                mtime: st?.mtime ?? 0,
+                load: hashes.length
+                    ? () => withDbSync(file, (readStore) => {
+                        if (!readStore)
+                            return [];
+                        const readBlob = readStore.prepare("select data from blobs where id = ?");
+                        const readGet = (x) => bytesOf(readBlob.get(x)?.data);
+                        return hashes
+                            .map((x) => jsonOr(readGet(x)?.toString() ?? "", {}))
+                            .filter((m) => Object.keys(m).length > 0);
+                    })
+                    : null,
+            });
         });
     }
     // Chats whose state is gone (archived) survive only as transcripts; subagents sit beside them.
@@ -1243,82 +1373,83 @@ function agyMetaOrNull(db, id) {
     }
 }
 function agyRecords(file, rootDir, id, agent) {
-    const db = file ? openDbSync(file) : null;
-    const tables = db ? tableNames(db) : new Set();
-    if (!db || !tables.has("steps") || !tables.has("gen_metadata")) {
-        return agyTranscriptRecords(rootDir, id);
-    }
-    const o = new Out();
-    const meta = tables.has("trajectory_metadata_blob") ? agyMetaOrNull(db, id) : null;
-    o.meta({ cwd: meta?.cwd, entrypoint: path.basename(rootDir), slugHint: meta?.slug });
-    o.at(meta?.created ?? NaN);
-    const steps = db
-        .prepare("select idx, step_type, status, metadata, step_payload from steps order by idx")
-        .all();
-    const stepTime = new Map();
-    for (const s of steps)
-        stepTime.set(Number(s.idx), pbTime(bytesOf(s.metadata), "1"));
-    for (const g of db.prepare("select idx, data from gen_metadata order by idx").all()) {
-        const b = bytesOf(g.data);
-        if (!b)
-            continue;
-        const { model, effort } = splitModel(pbStr(b, "1.19"), pbStr(b, "1.21"));
-        const time = pbAll(b, "2")
-            .filter((v) => typeof v === "number")
-            .map((idx) => stepTime.get(idx))
-            .find((t) => t !== undefined && Number.isFinite(t));
-        o.call({
-            id: `g${String(g.idx)}`,
-            time: time ?? null,
-            model,
-            effort,
-            agent,
-            tokens: {
-                input: pbNum(b, "1.4.2"),
-                cacheWrite: null,
-                cacheRead: pbNum(b, "1.4.5"),
-                output: pbNum(b, "1.4.3"),
-                thinking: pbNum(b, "1.4.9"),
-            },
-        });
-    }
-    for (const s of steps) {
-        const md = bytesOf(s.metadata);
-        const pay = bytesOf(s.step_payload);
-        const ms = pbTime(md, "1");
-        o.at(ms);
-        if (s.step_type === 14) {
-            const text = pbStr(pay, "19.2");
-            if (text)
-                o.user(text, finite(ms));
+    return withDbSync(file, (db) => {
+        const tables = db ? tableNames(db) : new Set();
+        if (!db || !tables.has("steps") || !tables.has("gen_metadata")) {
+            return agyTranscriptRecords(rootDir, id);
         }
-        else if (s.step_type === 15) {
-            o.text(null, (pbStr(pay, "20.3") ?? "").length);
-            for (const call of pay ? pbAll(pay, "20.7") : []) {
-                if (!Buffer.isBuffer(call))
+        const o = new Out();
+        const meta = tables.has("trajectory_metadata_blob") ? agyMetaOrNull(db, id) : null;
+        o.meta({ cwd: meta?.cwd, entrypoint: path.basename(rootDir), slugHint: meta?.slug });
+        o.at(meta?.created ?? NaN);
+        const steps = db
+            .prepare("select idx, step_type, status, metadata, step_payload from steps order by idx")
+            .all();
+        const stepTime = new Map();
+        for (const s of steps)
+            stepTime.set(Number(s.idx), pbTime(bytesOf(s.metadata), "1"));
+        for (const g of db.prepare("select idx, data from gen_metadata order by idx").all()) {
+            const b = bytesOf(g.data);
+            if (!b)
+                continue;
+            const { model, effort } = splitModel(pbStr(b, "1.19"), pbStr(b, "1.21"));
+            const time = pbAll(b, "2")
+                .filter((v) => typeof v === "number")
+                .map((idx) => stepTime.get(idx))
+                .find((t) => t !== undefined && Number.isFinite(t));
+            o.call({
+                id: `g${String(g.idx)}`,
+                time: time ?? null,
+                model,
+                effort,
+                agent,
+                tokens: {
+                    input: pbNum(b, "1.4.2"),
+                    cacheWrite: null,
+                    cacheRead: pbNum(b, "1.4.5"),
+                    output: pbNum(b, "1.4.3"),
+                    thinking: pbNum(b, "1.4.9"),
+                },
+            });
+        }
+        for (const s of steps) {
+            const md = bytesOf(s.metadata);
+            const pay = bytesOf(s.step_payload);
+            const ms = pbTime(md, "1");
+            o.at(ms);
+            if (s.step_type === 14) {
+                const text = pbStr(pay, "19.2");
+                if (text)
+                    o.user(text, finite(ms));
+            }
+            else if (s.step_type === 15) {
+                o.text(null, (pbStr(pay, "20.3") ?? "").length);
+                for (const call of pay ? pbAll(pay, "20.7") : []) {
+                    if (!Buffer.isBuffer(call))
+                        continue;
+                    const name = pbStr(call, "2") ?? "?";
+                    const raw = pbStr(call, "3") ?? "";
+                    const args = jsonOr(raw);
+                    o.text(null, raw.length);
+                    o.tool(pbStr(call, "1"), name, {
+                        shell: name === "run_command" ? str(args.CommandLine) : null,
+                        readPath: name === "view_file" ? str(args.AbsolutePath) : null,
+                        partial: args.StartLine !== undefined || args.EndLine !== undefined,
+                    });
+                }
+            }
+            else if (s.step_type === 101)
+                o.records.push({ kind: "close-output", text: pbStr(pay, "114.2.2") ?? "" });
+            else {
+                const useId = pbStr(md, "4.1");
+                if (!useId)
                     continue;
-                const name = pbStr(call, "2") ?? "?";
-                const raw = pbStr(call, "3") ?? "";
-                const args = jsonOr(raw);
-                o.text(null, raw.length);
-                o.tool(pbStr(call, "1"), name, {
-                    shell: name === "run_command" ? str(args.CommandLine) : null,
-                    readPath: name === "view_file" ? str(args.AbsolutePath) : null,
-                    partial: args.StartLine !== undefined || args.EndLine !== undefined,
-                });
+                const exit = s.step_type === 21 ? pbNum(pay, "28.6") : null;
+                o.result(useId, s.status === 7 || (exit !== null && exit !== 0), s.step_type === 21 ? pbStr(pay, "28.21.1") : undefined);
             }
         }
-        else if (s.step_type === 101)
-            o.records.push({ kind: "close-output", text: pbStr(pay, "114.2.2") ?? "" });
-        else {
-            const useId = pbStr(md, "4.1");
-            if (!useId)
-                continue;
-            const exit = s.step_type === 21 ? pbNum(pay, "28.6") : null;
-            o.result(useId, s.status === 7 || (exit !== null && exit !== 0), s.step_type === 21 ? pbStr(pay, "28.21.1") : undefined);
-        }
-    }
-    return o.records;
+        return o.records;
+    });
 }
 function listAntigravity(home, opts) {
     const roots = opts.antigravityDir !== undefined
@@ -1389,7 +1520,7 @@ function listAntigravity(home, opts) {
         run.sessions.includes(chatFingerprint("antigravity", e.id)) ||
         (run.chat?.platform === "antigravity" && run.chat.id === e.id);
     const raws = [...found.values()].filter(canLink).flatMap((e) => {
-        const head = headOf(e.file ? openDbSync(e.file) : null);
+        const head = withDbSync(e.file, headOf);
         if (head === null)
             return [];
         const { brief, cwd } = head;

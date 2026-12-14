@@ -19,6 +19,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+
+// Isolate fixture scans from a live Antigravity session's real data directory.
+delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+
 import * as harvestModule from "./bkit-harvest.mjs";
 import { fixtureReport, FIXTURE_PLATFORMS, reportsByPlatform } from "./fixture-report.mjs";
 import {

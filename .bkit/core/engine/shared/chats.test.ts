@@ -12,7 +12,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -556,19 +556,50 @@ describe("shared/chats: openDb", () => {
       const before = fs.readdirSync(dir).sort();
       const walBefore = fs.statSync(`${file}-wal`).size;
 
-      const db = await openDb(file);
-      expect(db).not.toBeNull();
-      expect(
-        db
-          ?.prepare("select x from t")
-          .all()
-          .map((r) => (r as { x: string }).x),
-      ).toEqual(["in-wal"]);
-      db?.close();
+      const privateTmp = path.join(tmp, "open-db-tmp");
+      fs.mkdirSync(privateTmp);
+      vi.stubEnv("TMPDIR", privateTmp);
+      try {
+        const db = await openDb(file);
+        expect(db).not.toBeNull();
+        expect(
+          db
+            ?.prepare("select x from t")
+            .all()
+            .map((r) => (r as { x: string }).x),
+        ).toEqual(["in-wal"]);
+        db?.close();
+        expect(
+          fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-")),
+        ).toEqual([]);
 
-      expect(fs.readdirSync(dir).sort()).toEqual(before);
-      expect(fs.statSync(`${file}-wal`).size).toBe(walBefore);
-      expect(await openDb(path.join(dir, "missing.db"))).toBeNull();
+        // A non-database file fails to open and must leave no temp copy behind.
+        const corrupt = path.join(dir, "not-a-db.db");
+        fs.writeFileSync(corrupt, "not sqlite");
+        expect(await openDb(corrupt)).toBeNull();
+        expect(
+          fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-")),
+        ).toEqual([]);
+
+        // A copy error (e.g. disk full) must also remove the temp folder immediately.
+        const copyFail = vi.spyOn(fs, "copyFileSync").mockImplementationOnce(() => {
+          throw new Error("ENOSPC");
+        });
+        try {
+          expect(await openDb(file)).toBeNull();
+        } finally {
+          copyFail.mockRestore();
+        }
+        expect(
+          fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-")),
+        ).toEqual([]);
+
+        expect(fs.readdirSync(dir).sort()).toEqual([...before, "not-a-db.db"].sort());
+        expect(fs.statSync(`${file}-wal`).size).toBe(walBefore);
+        expect(await openDb(path.join(dir, "missing.db"))).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     } finally {
       writer.close();
     }
@@ -1304,10 +1335,12 @@ describe("shared/chats: Antigravity", () => {
     const named = path.join(antigravityDir, "conversations", "ag-named.db");
     agyDb(named, { steps, gens: [plain] });
     fs.utimesSync(named, ms(-120) / 1000, ms(-120) / 1000);
-    // `openDbSync` copies each database it opens into a `bkit-chats-db-*` folder under TMPDIR.
+    // `listChatsSync` must never copy `ag-stale.db` and must remove any temp copy before returning.
     const privateTmp = path.join(tmp, "private-tmp");
     fs.mkdirSync(privateTmp);
     vi.stubEnv("TMPDIR", privateTmp);
+    const copySpy = vi.spyOn(fs, "copyFileSync");
+    let copiedSources: string[] = [];
     let entries: ReturnType<typeof listChatsSync>;
     try {
       entries = listChatsSync(home, {
@@ -1321,15 +1354,79 @@ describe("shared/chats: Antigravity", () => {
           end: ms(60),
         },
       });
+      copiedSources = copySpy.mock.calls.map(([src]) => String(src));
+    } finally {
+      copySpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    expect(copiedSources).toContain(named);
+    expect(copiedSources).not.toContain(stale);
+    expect(fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-"))).toEqual(
+      [],
+    );
+    expect(entries.map((e) => [e.id, e.link])).toEqual([["ag-named", "read"]]);
+  });
+
+  it("listChats then readChat for OpenCode, Cursor and Antigravity leave no bkit-chats-db copy in TMPDIR", async () => {
+    const ocDir = path.join(home, ".local", "share", "opencode");
+    fs.mkdirSync(ocDir, { recursive: true });
+    const ocDb = new DatabaseSync(path.join(ocDir, "opencode.db"));
+    ocDb.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer);
+      create table session_message (id text primary key, session_id text, type text, seq integer,
+      time_created integer, time_updated integer, data text)`);
+    ocDb
+      .prepare("insert into session_v2 values (?, 'p1', null, ?, 't', '1.0', null, ?, ?, ?)")
+      .run("oc-clean", "/repo", ms(0), ms(2), ms(2));
+    ocDb.prepare("insert into session_message values (?, ?, 'assistant', 1, ?, ?, ?)").run(
+      "m1",
+      "oc-clean",
+      ms(1),
+      ms(1),
+      JSON.stringify({
+        role: "assistant",
+        model: { modelID: "claude-opus-5-5", variant: "high" },
+        tokens: { input: 10, output: 5 },
+      }),
+    );
+    ocDb.close();
+
+    const agDir = path.join(tmp, "agy-clean");
+    agyDb(path.join(agDir, "conversations", "ag-clean.db"), {
+      steps: [
+        { idx: 0, type: 14 },
+        { idx: 1, type: 15 },
+      ],
+      gens: [{ model: "gemini-3.5-flash", input: 100, output: 10, cacheRead: 0, steps: [1] }],
+    });
+
+    const ide = cursorIde("/repo");
+    ide.data("cur-clean", [asstMsg("claude-opus-5-5-high")]);
+    ide.header("cur-clean");
+    ide.close();
+
+    const privateTmp = path.join(tmp, "cleanup-tmp");
+    fs.mkdirSync(privateTmp);
+    vi.stubEnv("TMPDIR", privateTmp);
+    try {
+      const entries = await listChats(home, {
+        platforms: ["opencode", "cursor", "antigravity"],
+        antigravityDir: agDir,
+      });
+      expect(
+        fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-")),
+      ).toEqual([]);
+      expect(entries.map((e) => e.id).sort()).toEqual(["ag-clean", "cur-clean", "oc-clean"]);
+      for (const entry of entries) {
+        const contents = await readChat(entry);
+        expect(contents.main.length).toBeGreaterThanOrEqual(0);
+      }
+      expect(
+        fs.readdirSync(privateTmp).filter((name) => name.startsWith("bkit-chats-db-")),
+      ).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
-    const copies = fs
-      .readdirSync(privateTmp)
-      .filter((name) => name.startsWith("bkit-chats-db-"))
-      .flatMap((name) => fs.readdirSync(path.join(privateTmp, name)));
-    expect(copies).not.toContain("ag-stale.db");
-    expect(entries.map((e) => [e.id, e.link])).toEqual([["ag-named", "read"]]);
   });
 });
 
