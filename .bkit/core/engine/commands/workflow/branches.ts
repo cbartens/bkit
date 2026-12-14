@@ -52,7 +52,9 @@ import {
   type BkitVersion,
 } from "../../install/version-file.js";
 import { DEV_REFSPEC, fetchDev, landBackoffMs, landDir, pushToDev, sleep } from "../land.js";
+import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
+import { schedule as scheduleDiskPrune } from "./disk.js";
 import {
   activeRecord,
   bookPathspecs,
@@ -2998,6 +3000,22 @@ function syncVerb(ctx: RunContext): number {
   return EXIT.OK;
 }
 
+/** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
+function maybePruneDisk(root: string, log: (m: string) => void): void {
+  try {
+    const plan = scheduleDiskPrune({
+      cwd: root,
+      mode: "min",
+      minFreeGb: readBkitConfig(root).diskMinFreeGb,
+    });
+    if (plan.started !== null) {
+      log(`disk prune (${plan.started}) started in the background`);
+    }
+  } catch (err) {
+    log(`disk prune skipped: ${(err as Error).message}`);
+  }
+}
+
 /**
  * Ship Step 11: after the merge, bring local dev up to origin/dev by a pure
  * fast-forward without checking anything out, then a frozen install when the
@@ -3013,6 +3031,7 @@ function syncDevVerb(ctx: RunContext): number {
   const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
   const branch = currentBranch(root);
   const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+  maybePruneDisk(root, ctx.log);
   ctx.emit({ devLocal, branch, installed });
   return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
 }
@@ -3601,6 +3620,7 @@ async function landVerb(ctx: RunContext): Promise<number> {
       token: str(ctx.flags.token),
     });
     if (released.removeFailed) throw new Stop(EXIT_LOCK_LEFT, "Lock removal failed");
+    maybePruneDisk(root, ctx.log);
     ctx.emit({
       shape: landed.shape,
       transport: landed.transport,

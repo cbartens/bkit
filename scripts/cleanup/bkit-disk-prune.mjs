@@ -18,7 +18,7 @@
  *          (relative, `~/…`, or globs)
  *
  * Keep a step only when what it deletes comes back by itself. Edit, add or drop freely:
- * this repo builds no apps and runs no Turborepo, so only the worktree step is kept.
+ * this repo builds no apps and runs no Turborepo, so only the worktree and outbox steps are kept.
  */
 
 import { spawnSync } from "node:child_process";
@@ -86,6 +86,38 @@ function judge(cwd, wt, fid) {
   return {};
 }
 
+/** Absolute path of the shared `.git` folder (`--git-common-dir`); null outside git. */
+function commonGitDir(cwd) {
+  const r = spawnSync(
+    "git",
+    ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    {
+      encoding: "utf8",
+    },
+  );
+  return r.status === 0 && r.stdout.trim() !== "" ? r.stdout.trim() : null;
+}
+
+/** Newest mtime (ms) under `entry` without following symlinks; Infinity if unreadable. */
+function newestMtimeMs(entry) {
+  const st = fs.lstatSync(entry, { throwIfNoEntry: false });
+  if (!st) return Infinity;
+  let newest = st.mtimeMs;
+  if (st.isDirectory()) {
+    let names;
+    try {
+      names = fs.readdirSync(entry);
+    } catch {
+      return Infinity;
+    }
+    for (const name of names) {
+      const child = newestMtimeMs(path.join(entry, name));
+      if (child > newest) newest = child;
+    }
+  }
+  return newest;
+}
+
 /** Remove worktree `wt`; null when gone, else why not. */
 function removeWorktree(cwd, wt, fid) {
   const r = spawnSync("pnpm", ["-s", "bkit", "worktrees", "remove", `--fid=${fid}`, "--json"], {
@@ -126,6 +158,52 @@ export default [
           if (failed === null) log(`.worktrees/${fid}: removed`);
           else note(`.worktrees/${fid}: ${failed}`);
         }
+      }
+    },
+  },
+  {
+    // Comes back: workflow runs and push-gate checks write fresh outbox and gate-evidence
+    // folders when they run. Keeps shared locks (`publication-locks`, `compat-locks`), any
+    // entry whose worktree or workflow lock is still present, and anything touched in the
+    // last 2 days.
+    name: "Stale bkit outbox and gate-evidence folders untouched for 2 days",
+    mode: "min",
+    run: ({ cwd, log }) => {
+      const common = commonGitDir(cwd);
+      if (!common) return;
+      const outbox = path.join(common, "bkit-outbox");
+      if (!fs.existsSync(outbox)) return;
+      const mainRoot = path.dirname(common);
+      const cutoff = Date.now() - 2 * 86400 * 1000;
+      let removedOutbox = 0;
+      let removedEvidence = 0;
+      for (const name of fs.readdirSync(outbox)) {
+        const full = path.join(outbox, name);
+        if (name === "gate-evidence") {
+          const st = fs.lstatSync(full, { throwIfNoEntry: false });
+          if (!st?.isDirectory()) continue;
+          for (const child of fs.readdirSync(full)) {
+            const entry = path.join(full, child);
+            if (newestMtimeMs(entry) < cutoff) {
+              fs.rmSync(entry, { recursive: true, force: true });
+              removedEvidence++;
+            }
+          }
+          continue;
+        }
+        if (name === "publication-locks" || name === "compat-locks") continue;
+        if (fs.existsSync(path.join(mainRoot, ".worktrees", name))) continue;
+        if (fs.globSync(path.join(mainRoot, "docs/plans/*/logs", name, ".lock")).length > 0)
+          continue;
+        if (newestMtimeMs(full) < cutoff) {
+          fs.rmSync(full, { recursive: true, force: true });
+          removedOutbox++;
+        }
+      }
+      if (removedOutbox > 0 || removedEvidence > 0) {
+        log(
+          `removed ${removedOutbox} stale outbox folder(s) and ${removedEvidence} gate-evidence capture(s)`,
+        );
       }
     },
   },

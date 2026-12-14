@@ -4481,6 +4481,26 @@ describe("branches sync-dev", { timeout: GIT_TIMEOUT }, () => {
     expect(currentBranchOf(clone)).toBe("feat/1-x");
   });
 
+  it("schedules a detached disk prune sweep when step files exist without blocking sync-dev", async () => {
+    const { clone } = shipped("sync-disk-prune");
+    write(clone, "scripts/cleanup/bkit-disk-prune.mjs", "export default [];\n");
+    const cacheDir = tmp("sync-disk-cache");
+    const configDir = tmp("sync-disk-config");
+    const r = await run(clone, ["sync-dev"], {
+      CI: "",
+      CLAUDE_CODE_REMOTE: "",
+      CURSOR_REMOTE_AGENT: "",
+      XDG_CACHE_HOME: cacheDir,
+      XDG_CONFIG_HOME: configDir,
+    });
+    expect(r.code).toBe(0);
+    const stamps = fs
+      .readdirSync(path.join(cacheDir, "bkit"))
+      .filter((n) => /^disk-prune-min-.*\.stamp$/.test(n));
+    expect(stamps.length).toBeGreaterThanOrEqual(1);
+    expect(r.err).toContain("disk prune");
+  });
+
   it("on dev: moves the checkout too, and installs only because dev moved", async () => {
     const { origin, clone } = shipped("sync-on-dev");
     git(clone, "checkout", "-q", "dev");

@@ -22,7 +22,9 @@ import { bodySkipToken, CommandError, DEV, EXIT, ghUnavailable, git, isSharedBra
 import { bkitVersionStatus } from "../../shared/bkit-latest.js";
 import { parseBkitVersion, serializeBkitVersion, } from "../../install/version-file.js";
 import { DEV_REFSPEC, fetchDev, landBackoffMs, landDir, pushToDev, sleep } from "../land.js";
+import { readBkitConfig } from "../../shared/settings.js";
 import { TIMEOUTS } from "../../shared/timeouts.js";
+import { schedule as scheduleDiskPrune } from "./disk.js";
 import { activeRecord, bookPathspecs, checkOnlyBookkeeping, commitBookkeeping, gitRaw, markRecordPushed, nulList, recordOnBranch, } from "./ledgers.js";
 import { releaseLock, resolveMonth, workflowLockPath } from "./locks.js";
 import { underTestsLock } from "./junit.js";
@@ -2505,6 +2507,22 @@ function syncVerb(ctx) {
     ctx.emit(out);
     return EXIT.OK;
 }
+/** Start a best-effort detached `min` disk prune after local dev updates; never throws. */
+function maybePruneDisk(root, log) {
+    try {
+        const plan = scheduleDiskPrune({
+            cwd: root,
+            mode: "min",
+            minFreeGb: readBkitConfig(root).diskMinFreeGb,
+        });
+        if (plan.started !== null) {
+            log(`disk prune (${plan.started}) started in the background`);
+        }
+    }
+    catch (err) {
+        log(`disk prune skipped: ${err.message}`);
+    }
+}
 /**
  * Ship Step 11: after the merge, bring local dev up to origin/dev by a pure
  * fast-forward without checking anything out, then a frozen install when the
@@ -2520,6 +2538,7 @@ function syncDevVerb(ctx) {
     const devLocal = fastForwardDev(root, git(root, ["rev-parse", UPSTREAM]) ?? "", ctx.log);
     const branch = currentBranch(root);
     const installed = branch === DEV && devLocal === "fast-forwarded" ? install(ctx, root) : null;
+    maybePruneDisk(root, ctx.log);
     ctx.emit({ devLocal, branch, installed });
     return installed === false ? EXIT_INSTALL_FAILED : EXIT.OK;
 }
@@ -2970,6 +2989,7 @@ async function landVerb(ctx) {
         });
         if (released.removeFailed)
             throw new Stop(EXIT_LOCK_LEFT, "Lock removal failed");
+        maybePruneDisk(root, ctx.log);
         ctx.emit({
             shape: landed.shape,
             transport: landed.transport,

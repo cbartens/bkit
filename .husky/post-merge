@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+# bkit post-merge. Example. Copy into the repo and own it.
+# bkit install does not write this file and does not overwrite a copy.
+#
+# Runs after a local `git merge` (including fast-forward merges onto `dev`, which skip
+# `pre-commit`). Starts your min cleanup steps detached at most once a day.
+
+# disk prune — keep this block last. Starts your min cleanup steps (`bkit disk prune`,
+# .bkit/templates.md § Disk prune) in the background, at most once a day; with no step
+# files it does nothing. Not a gate: a failure warns and the merge goes on.
+pnpm -s bkit disk prune --mode=min --auto < /dev/null > /dev/null ||
+  echo "[post-merge] WARN: disk prune failed; merge continues" >&2

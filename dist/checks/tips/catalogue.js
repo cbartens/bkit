@@ -561,13 +561,33 @@ export const SETUP_TIPS = [
         id: "disk-prune",
         workflows: ALL_WORKFLOWS,
         title: "Keep enough disk free for new worktrees",
-        line: "Build caches, Docker images and simulators fill the disk until a workflow cannot make its worktree. Add your own clean-up steps, run after commits and pushes.",
-        why: "bkit deletes nothing on its own: you choose the steps, starting from examples that only delete what comes back by itself. Commits run the cheap steps, pushes run the rest, and a workflow runs them before making a worktree on a nearly full disk.",
-        ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and/or .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+        line: "Build caches, Docker images and simulators fill the disk until a workflow cannot make its worktree. Add your own clean-up steps, run after commits, merges and pushes.",
+        why: "bkit deletes nothing on its own: you choose the steps, starting from examples that only delete what comes back by itself. Commits and merges run the cheap steps, pushes run the rest, and a workflow runs them before making a worktree on a nearly full disk.",
+        ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
         steps: "`.bkit/templates.md` § Disk prune.",
+        resolve: (cwd) => {
+            const hasRepo = exists(cwd, REPO_STEPS);
+            const hasMachine = isCloudOrCi() || fs.existsSync(machineStepsPath());
+            const steps = "`.bkit/templates.md` § Disk prune.";
+            if (hasRepo && !hasMachine) {
+                return {
+                    ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs and edit the steps for the tools installed on this machine.",
+                    steps,
+                };
+            }
+            if (!hasRepo && hasMachine) {
+                return {
+                    ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+                    steps,
+                };
+            }
+            return {
+                ask: "Copy .bkit/templates/scripts/cleanup/bkit-disk-prune.mjs to scripts/cleanup/ and .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs to ~/.config/bkit/disk-prune.mjs, edit the steps, then paste the `disk prune` block from the end of each .bkit/templates/.husky hook at the end of yours.",
+                steps,
+            };
+        },
         fires: (cwd) => exists(cwd, ".husky/pre-push") &&
-            !exists(cwd, REPO_STEPS) &&
-            !fs.existsSync(machineStepsPath()),
+            (!exists(cwd, REPO_STEPS) || (!isCloudOrCi() && !fs.existsSync(machineStepsPath()))),
     },
     {
         id: "share-friction",

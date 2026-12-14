@@ -664,22 +664,42 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("pre-push-direnv").fires(cwd)).toBe(false);
   });
 
-  it("disk-prune fires only once a pre-push hook exists without either step file", () => {
-    expect(tip("disk-prune").fires(cwd)).toBe(false);
-    write(".husky/pre-push");
-    expect(tip("disk-prune").fires(cwd)).toBe(true);
-    write("scripts/cleanup/bkit-disk-prune.mjs");
-    expect(tip("disk-prune").fires(cwd)).toBe(false);
-  });
-
-  it("disk-prune stays quiet once the machine step file exists", () => {
-    write(".husky/pre-push");
+  it("disk-prune fires until both repo and machine step files exist (or repo alone in CI)", () => {
     const config = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tip-config-"));
     vi.stubEnv("XDG_CONFIG_HOME", config);
+    vi.stubEnv("CI", "");
+    vi.stubEnv("CLAUDE_CODE_REMOTE", "");
+    vi.stubEnv("CURSOR_REMOTE_AGENT", "");
     try {
+      const t = tip("disk-prune");
+      expect(t.fires(cwd)).toBe(false);
+      write(".husky/pre-push");
+      // Neither file exists: fires with combined ask.
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.mjs");
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.machine.mjs");
+
+      // Repo file exists, machine file still missing: keeps firing for the machine file.
+      write("scripts/cleanup/bkit-disk-prune.mjs");
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.machine.mjs");
+      expect(t.resolve?.(cwd).ask).not.toContain("bkit-disk-prune.mjs");
+
+      // In CI, repo file alone is enough (no machine file expected).
+      vi.stubEnv("CI", "true");
+      expect(t.fires(cwd)).toBe(false);
+      vi.stubEnv("CI", "");
+
+      // Machine file added: now both exist, tip stays quiet.
       fs.mkdirSync(path.join(config, "bkit"));
       fs.writeFileSync(path.join(config, "bkit", "disk-prune.mjs"), "export default [];\n");
-      expect(tip("disk-prune").fires(cwd)).toBe(false);
+      expect(t.fires(cwd)).toBe(false);
+
+      // Machine file exists alone, repo file missing: fires for the repo file.
+      fs.rmSync(path.join(cwd, "scripts/cleanup/bkit-disk-prune.mjs"));
+      expect(t.fires(cwd)).toBe(true);
+      expect(t.resolve?.(cwd).ask).toContain("bkit-disk-prune.mjs");
+      expect(t.resolve?.(cwd).ask).not.toContain("bkit-disk-prune.machine.mjs");
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(config, { recursive: true, force: true });

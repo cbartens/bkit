@@ -139,4 +139,76 @@ describe("example repo step — leftover worktrees", () => {
     expect(notes).toEqual([]);
     expect(logs).toContain("kept .worktrees/locked: a bkit workflow holds its lock");
   });
+
+  it("outbox step prunes stale run dirs and gate-evidence while keeping active locks, active worktrees and recent entries", async () => {
+    const main = checkout();
+    const outbox = path.join(main, ".git", "bkit-outbox");
+    const staleDate = new Date(Date.now() - 4 * 86400 * 1000);
+    const touchOld = (p: string) => fs.utimesSync(p, staleDate, staleDate);
+
+    // Stale finished run outbox: should be deleted.
+    const staleRun = path.join(outbox, "100-old-run");
+    fs.mkdirSync(staleRun, { recursive: true });
+    fs.writeFileSync(path.join(staleRun, "log.txt"), "old\n");
+    touchOld(path.join(staleRun, "log.txt"));
+    touchOld(staleRun);
+
+    // Recent run outbox: should stay.
+    const recentRun = path.join(outbox, "200-recent-run");
+    fs.mkdirSync(recentRun, { recursive: true });
+    fs.writeFileSync(path.join(recentRun, "log.txt"), "new\n");
+
+    // Stale outbox belonging to an active worktree: should stay.
+    worktree(main, "300-active-wt");
+    const activeWtOutbox = path.join(outbox, "300-active-wt");
+    fs.mkdirSync(activeWtOutbox, { recursive: true });
+    fs.writeFileSync(path.join(activeWtOutbox, "marker"), "x\n");
+    touchOld(path.join(activeWtOutbox, "marker"));
+    touchOld(activeWtOutbox);
+
+    // Stale outbox belonging to a locked workflow: should stay.
+    const lockedOutbox = path.join(outbox, "400-locked");
+    fs.mkdirSync(lockedOutbox, { recursive: true });
+    fs.writeFileSync(path.join(lockedOutbox, "log.txt"), "x\n");
+    touchOld(path.join(lockedOutbox, "log.txt"));
+    touchOld(lockedOutbox);
+    const lockFile = path.join(main, "docs", "plans", "202612", "logs", "400-locked", ".lock");
+    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    fs.writeFileSync(lockFile, "x\n");
+
+    // Reserved lock dirs: always stay even if old.
+    for (const reserved of ["publication-locks", "compat-locks"]) {
+      const dir = path.join(outbox, reserved);
+      fs.mkdirSync(dir, { recursive: true });
+      touchOld(dir);
+    }
+
+    // gate-evidence: stale capture deleted, fresh capture kept.
+    const oldEvidence = path.join(outbox, "gate-evidence", "gen-old");
+    fs.mkdirSync(oldEvidence, { recursive: true });
+    fs.writeFileSync(path.join(oldEvidence, "report.xml"), "<x/>\n");
+    touchOld(path.join(oldEvidence, "report.xml"));
+    touchOld(oldEvidence);
+
+    const freshEvidence = path.join(outbox, "gate-evidence", "gen-fresh");
+    fs.mkdirSync(freshEvidence, { recursive: true });
+    fs.writeFileSync(path.join(freshEvidence, "report.xml"), "<x/>\n");
+
+    const steps = (await import(TEMPLATE)).default as Step[];
+    const step = steps.find((s) => s.name.includes("bkit outbox"));
+    expect(step, "outbox cleanup step exists").toBeDefined();
+    const logs: string[] = [];
+    await step!.run({ cwd: main, log: (m) => logs.push(m), note: () => {} });
+
+    expect(fs.existsSync(staleRun)).toBe(false);
+    expect(fs.existsSync(oldEvidence)).toBe(false);
+    expect(fs.existsSync(recentRun)).toBe(true);
+    expect(fs.existsSync(activeWtOutbox)).toBe(true);
+    expect(fs.existsSync(lockedOutbox)).toBe(true);
+    expect(fs.existsSync(path.join(outbox, "publication-locks"))).toBe(true);
+    expect(fs.existsSync(path.join(outbox, "compat-locks"))).toBe(true);
+    expect(fs.existsSync(freshEvidence)).toBe(true);
+    expect(logs.join("\n")).toContain("1 stale outbox");
+    expect(logs.join("\n")).toContain("1 gate-evidence");
+  });
 });

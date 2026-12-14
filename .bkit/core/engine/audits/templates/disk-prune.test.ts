@@ -106,6 +106,8 @@ describe("disk prune hook lines", () => {
   it.each([
     [".bkit/templates/.husky/pre-commit", "min", "pre-commit", "commit"],
     [".husky/pre-commit", "min", "pre-commit", "commit"],
+    [".bkit/templates/.husky/post-merge", "min", "post-merge", "merge"],
+    [".husky/post-merge", "min", "post-merge", "merge"],
     [".bkit/templates/.husky/pre-push", "max", "pre-push", "push"],
     [".husky/pre-push", "max", "pre-push", "push"],
   ])("%s ends by starting the %s sweep, and its failure never blocks", (hook, mode, tag, act) => {

@@ -303,6 +303,7 @@ const ADOPTED: Record<string, Entry> = {
       },
     ],
   },
+  ".husky/post-merge": identical,
   ".husky/pre-push": {
     status: "adopted",
     edits: [
@@ -791,9 +792,9 @@ const ADOPTED: Record<string, Entry> = {
     edits: [
       {
         kind: "adapt",
-        what: "header: only the worktree step applies",
+        what: "header: only the worktree and outbox steps apply",
         fill: " * paths below assume a monorepo with apps under `apps/`.",
-        with: " * this repo builds no apps and runs no Turborepo, so only the worktree step is kept.",
+        with: " * this repo builds no apps and runs no Turborepo, so only the worktree and outbox steps are kept.",
       },
       {
         kind: "adapt",

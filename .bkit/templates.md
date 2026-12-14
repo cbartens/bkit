@@ -39,7 +39,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | Trivy | Fails CI on a known-vulnerable package in any language, a risky container or cluster setting, or a committed secret; a daily run catches advisories with no fix yet. | A vulnerable package or leaked key merges unnoticed; an advisory with no fixed release never shows up anywhere. |
 | Prettier tables | One edited cell = one changed row in the diff. | A one-word table edit diffs as the whole table. |
 | tmp/ prune | Each push deletes scratch files agents left in `tmp/` untouched for a week. | `tmp/` keeps growing; old logs and scratch files are never cleared. |
-| Disk prune | Your own cleanup steps (build caches, Docker, simulators) run on commit, on push, and before a worktree is made on a low disk. bkit deletes nothing itself. | Caches fill the disk until no worktree can be made; every workflow stops. |
+| Disk prune | Your own cleanup steps (build caches, stale outbox folders, Docker, simulators) run on commit, on merge, on push, and before a worktree is made on a low disk. bkit deletes nothing itself. | Caches fill the disk until no worktree can be made; every workflow stops. |
 | Machine lock | Named locks run one gate at a time across repositories; the unnamed lock protects local services every worktree shares. A second run waits and names the holder, and `run` stops a command that holds the tests lock past the hold limit. | Test gates compete for CPU, a reset stops the stack under another worktree's test run, or a hung gate holds the lock and every push waits. |
 | Changed-files gate | Reference `bkit:gate:changed` script with commented patterns for usage-based test selection, runner-config widening, batched execution and scoped integration runs. | Per-group gates fall back to the full test suite or cold-start one process per file. |
 | Cursor editor + cloud agent | Format-on-save, recommended extensions, Cursor cloud-agent image. | Cursor edits miss project formatting; no Cursor cloud agent. |
@@ -54,7 +54,7 @@ The adoption order of the tool templates is the `bkit tips` order; for the proje
 | CI scripts | `.bkit/templates/scripts/ci/` | `scripts/ci/` | the scripts you adopt (`lanes/bkit-resolve-push-base.mjs` + `.test.mjs`, CI's push base, also run by pre-push; `bkit-check-accepted-divergences.mjs` + `bkit-accepted-divergences.json`; `bkit-check-dependency-audit.mjs` + `bkit-accepted-advisories.json`, also run by pre-push). `bkit-check-capstone.mjs` + `bkit-check-capstone.test.mjs` are required with `bkit-ci.yml`, not optional |
 | Health check | `.bkit/templates/.github/workflows/bkit-health.yml` | `.github/workflows/bkit-health.yml` | that file |
 | Cloud-agent workflow | `.bkit/templates/.github/workflows/bkit-cloud.yml` | `.github/workflows/bkit-cloud.yml` | that file |
-| Git hooks (Husky) | `.bkit/templates/.husky/pre-commit`, `.bkit/templates/.husky/pre-push` | `.husky/pre-commit`, `.husky/pre-push` | both files |
+| Git hooks (Husky) | `.bkit/templates/.husky/pre-commit`, `.bkit/templates/.husky/post-merge`, `.bkit/templates/.husky/pre-push` | `.husky/pre-commit`, `.husky/post-merge`, `.husky/pre-push` | all three files |
 | Prettier ignore list | `.bkit/templates/prettierignore.example` | `.prettierignore` | that file |
 | lint-staged | `.bkit/templates/lintstagedrc.example.json` | `.lintstagedrc.json` | that file |
 | Vale | `.bkit/templates/.vale.ini`, `.bkit/templates/.vale/styles/Bkit/` | `.vale.ini`, `.vale/styles/Bkit/` | `.vale.ini` + the four Bkit styles |
@@ -987,7 +987,7 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
 <!-- prettier-ignore -->
 | File | Steps for | Runs from | Committed |
 | --- | --- | --- | --- |
-| `scripts/cleanup/bkit-disk-prune.mjs` | this checkout: build caches, leftover agent worktrees | checkout top, first | yes |
+| `scripts/cleanup/bkit-disk-prune.mjs` | this checkout: build caches, leftover agent worktrees, stale `.git/bkit-outbox` folders | checkout top, first | yes |
 | `~/.config/bkit/disk-prune.mjs` (`$XDG_CONFIG_HOME/bkit/` when set) | shared tools: Docker, pnpm store, Xcode, Gradle, simulators | home folder | never |
 
 - Step list, default-exported: `{ name, mode, run, skip?, paths? }`.
@@ -1001,12 +1001,14 @@ cp .bkit/templates/scripts/cleanup/bkit-disk-prune.machine.mjs ~/.config/bkit/di
 - The example worktree step removes a `.worktrees/*` only when nothing is lost: it is clean, and every commit is on a remote or at a merged pull request's head (`gh`; squash merges). It removes it via `bkit worktrees remove`, or plain `git worktree remove` when no workflow made it.
   - Branches stay.
   - It keeps a locked worktree, or one committed to in 2 days, and notes the rest.
+- The example outbox step deletes stale `.git/bkit-outbox` run folders and `gate-evidence` captures untouched for 2 days. It keeps shared lock folders (`publication-locks`, `compat-locks`), active worktrees and locked workflows.
 - Adapt: keep a step only when what it deletes comes back by itself. These are left out on purpose: named Docker volumes (local databases), runtimes and SDKs, and the whole pnpm store (`node_modules` hard-link into it).
 - macOS clutter the steps leave out (caches, logs and temporary files outside build tools, leftovers of uninstalled apps): run Mole (`brew install mole`) by hand, `mo clean --dry-run` first, then `mo clean`.
   - Keep `mo clean` out of the step files: Mole's own whitelist, not the step, decides what it deletes, and deleted logs do not come back.
   - Keep `mo purge` out as well: it deletes build output in every project folder it scans, including checkouts in use.
-- Wiring: it is the last block of each Husky template.
+- Wiring: it is the last block of each Husky template, and `bkit branches sync-dev` / `bkit branches land` also trigger detached `--mode=min --auto` after landing to `dev`.
   - `pre-commit` → `--mode=min --auto`.
+  - `post-merge` → `--mode=min --auto` (covers fast-forward local merges onto `dev`).
   - `pre-push` → `--mode=max --auto`, after every gate (workflow pushes too).
   - **If** the block is missing → paste it at the end of yours.
 - `--auto`: runs detached, and always exits 0.
