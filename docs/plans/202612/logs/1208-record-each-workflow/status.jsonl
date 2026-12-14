@@ -406,3 +406,4 @@
 {"type":"engine-call","workflow":"build","at":"2026-12-13T06:30:55Z","noun":"status","verb":"route","flags":["file","workflow","step","require"]}
 {"workflow":"ship","at":"2026-12-13T07:22:36Z","file":"docs/plans/202612/logs/1208-record-each-workflow/build-decision-1-1.md","type":"decision-answer","q":1,"answer":"Accept — confirmed by the owner at ship (owner, 2026-12-13)","by":"owner"}
 {"workflow":"ship","at":"2026-12-13T07:22:36Z","file":"docs/plans/202612/logs/1208-record-each-workflow/build-decision-1-1.md","type":"decision-answer","q":2,"answer":"Accept — confirmed by the owner at ship (owner, 2026-12-13)","by":"owner"}
+{"type":"engine-call","workflow":"build","at":"2026-12-14T09:15:16Z","noun":"worktrees","verb":"remove","flags":["fid","branch","json"]}
