@@ -66,9 +66,9 @@ autoCompactWindow: 300000
 6. Explore each bug and edge-case vector below, favouring depth over breadth:
    - Null and undefined values: missing guards, optional-chaining gaps and drifting defaults.
    - Off-by-one errors and boundaries: range queries, pagination, and `slice` / `splice` limits.
-   - Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and carries on is a finding, because that code must fail closed.
+   - Error paths: unhandled exceptions, missing error boundaries, silent failures, swallowed rejections, retry storms and timeout gaps. A `catch` that only logs around an irreversible side effect (delete, charge, send, deploy) and carries on is a finding, because it must fail closed.
    - Edge cases: empty states, large payloads, Unicode, time zones, `NaN` and negative numbers.
-   - Data integrity: races, concurrent mutations, missing constraints, orphaned records, gaps in transactions, and guards or filters relaxed with no compensating limit, which opens a rate, quota or cost-amplification vector.
+   - Data integrity: races, concurrent mutations, missing constraints, orphaned records, transaction gaps, and relaxed guards or filters lacking a compensating limit (a rate, quota or cost-amplification vector).
    - **Static gate:** Do not report a formatting, lint or type-checking problem that the project's static gate checks, but still report one the gate cannot see, such as a type escape or lint suppression that hides a real bug, a change to the gate's own configuration, or a class of problem the project's gate has no check for.
 7. Write one task block per finding under `Findings Log`, in the Output format shape:
    - Fill in every field of the block:
@@ -86,8 +86,9 @@ autoCompactWindow: 300000
    - Read the test's logic against the code the diff leaves. The test must fail there, and never pass already.
    - Write no task block for a finding that an existing plan task or test already covers.
    - Number the tasks from 1, worst `severity` first.
-   - `class: mechanical` = a surgical edit with no redesign, such as a missing predicate, join or null guard, a missing column in a test fixture, a test that silently does nothing, or a test client to swap → `fixable: true`.
-   - `class: architectural` = a redesign, such as a wrong layer or abstraction, an expansion of scope, a multi-step write that is not atomic, a broken design principle, or work that needs the plan or design redone → `fixable: false`. Its `done when` names why no agent can settle it and the decision the owner must make.
+   - `class: mechanical` = a surgical edit without redesign (a missing predicate, join, null guard or fixture column, a no-op test, or a test client swap) → `fixable: true`.
+   - `class: architectural` = a redesign needing a choice nobody has made, such as a wrong layer or abstraction, scope expansion, a non-atomic multi-step write, a broken design principle, or plan or design rework → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
+   - `fixable: false` applies only when closing the finding needs a choice nobody has made. A planned test made wrong by a fix is `fixable: true` through a takeover task. A finding that a recorded owner decision settles is `fixable: true` under that decision, and its `done when` names the decision key.
 8. Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
 9. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each `CRITICAL` task block under `## Findings Log`.
 10. Set `Verdict` in **Create** with `Edit`:

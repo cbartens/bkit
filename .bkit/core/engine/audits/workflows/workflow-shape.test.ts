@@ -4011,3 +4011,50 @@ describe("verify ceiling record exemption", () => {
     expect(bullet).not.toContain("origin/dev");
   });
 });
+
+describe("verify and challenge Fixable rules", () => {
+  const readPrompt = (name: string): string =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
+
+  it("plan-verify marks takeover-fixable tests and decision-settled gaps Fixable: true and reserves Fixable: false for unmade choices", () => {
+    const text = readPrompt("bkit-build-plan-verify");
+    const step4Start = text.indexOf("4. Update **Create**");
+    const step5Start = text.indexOf("5. Determine `Mode`");
+    expect(step4Start).toBeGreaterThanOrEqual(0);
+    expect(step5Start).toBeGreaterThan(step4Start);
+    const step4 = text.slice(step4Start, step5Start);
+
+    expect(step4).toMatch(/`Fixable: false`[^\n]*choice nobody has made/i);
+    expect(step4).toMatch(
+      /planned test made wrong by a fix[^\n]*`Fixable: true`[^\n]*takeover task/i,
+    );
+    expect(step4).toMatch(/recorded owner decision[^\n]*`Fixable: true`[^\n]*decision key/i);
+
+    const step7Start = text.indexOf("7. **If** `Mode` = `Holistic`");
+    const step8Start = text.indexOf("8. **If** a test-first audit report");
+    expect(step7Start).toBeGreaterThanOrEqual(0);
+    expect(step8Start).toBeGreaterThan(step7Start);
+    const step7 = text.slice(step7Start, step8Start);
+    expect(step7).not.toContain("choice the plan does not make");
+    expect(step7).toMatch(/Step 4|choice nobody has made/i);
+  });
+
+  it.each(["bkit-build-challenge-1", "bkit-build-challenge-2"])(
+    "%s marks takeover-fixable tests and decision-settled findings fixable: true and reserves fixable: false for unmade choices",
+    (name) => {
+      const text = readPrompt(name);
+      const step7Start = text.indexOf("7. Write one task block per finding");
+      const step8Start = text.indexOf("8. Cross-reference each finding");
+      expect(step7Start).toBeGreaterThanOrEqual(0);
+      expect(step8Start).toBeGreaterThan(step7Start);
+      const step7 = text.slice(step7Start, step8Start);
+
+      expect(step7).toMatch(/`fixable: false`[^\n]*choice nobody has made/i);
+      expect(step7).toMatch(
+        /planned test made wrong by a fix[^\n]*`fixable: true`[^\n]*takeover task/i,
+      );
+      expect(step7).toMatch(/recorded owner decision[^\n]*`fixable: true`[^\n]*decision key/i);
+      expect(step7).toMatch(/`class: architectural`[^\n]*choice nobody has made/i);
+    },
+  );
+});

@@ -61,7 +61,7 @@ tools:
 5. Read the supplied diff in full.
    - **If** its first line says `partial diff coverage`:
      - Record `partial diff coverage` in the verdict.
-     - Its second line lists the files not shown whole. For each whose path touches auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` with the range its first line names, and challenge it.
+     - For each file its second line lists touching auth, sessions, permissions, data-access policies, secrets or input handling, run `git diff <range> -- <file>` using line one's range, and challenge it.
      - Skip every other file.
 6. Explore each security vector below on every modified surface, as an attacker would:
    - Authentication and authorisation: missing checks, role or permission gaps, session and token handling, and privilege escalation.
@@ -89,8 +89,9 @@ tools:
    - Read the test's logic against the code the diff leaves. The test must fail there, and never pass already.
    - Write no task block for a finding that an existing plan task or test already covers.
    - Number the tasks from 1, worst `severity` first.
-   - `class: mechanical` = a surgical edit with no redesign, such as a missing soft-delete filter, auth check, input validator or redaction, or a hardcoded secret to move into an env var → `fixable: true`.
-   - `class: architectural` = a redesign, such as a wrong auth model, a tenancy boundary in the wrong layer, a data-access policy broken by design, or work that needs the plan or design redone → `fixable: false`. Its `done when` names why no agent can settle it and the decision the owner must make.
+   - `class: mechanical` = a surgical edit without redesign (a missing soft-delete filter, auth check, validator or redaction, or a hardcoded secret moved to an env var) → `fixable: true`.
+   - `class: architectural` = a redesign needing a choice nobody has made, such as a wrong auth model, a misplaced tenancy boundary, a broken data-access policy, or plan or design rework → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
+   - `fixable: false` applies only when closing the finding needs a choice nobody has made. A planned test made wrong by a fix is `fixable: true` through a takeover task. A finding that a recorded owner decision settles is `fixable: true` under that decision, and its `done when` names the decision key.
 8. Cross-reference each finding against the relevant docs that `.agents/docs.md` lists, including `docs/security.md` when it is present.
 9. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each `CRITICAL` task block under `## Findings Log`.
 10. Set `Verdict` in **Create** with `Edit`:

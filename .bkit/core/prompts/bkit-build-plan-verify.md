@@ -63,17 +63,18 @@ autoCompactWindow: 300000
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
    - For each gap, append the entry at EOF with Bash `echo {log entry} >> {output}`.
      - **If** the entry spans several lines → append it with a heredoc instead.
-   - Each `{log entry}` is the gap's report `logLine`, with your decided `Fixable: true` or `Fixable: false` in place of the engine's `Fixable: null`.
+   - Each `{log entry}` is the gap's report `logLine`, replacing `Fixable: null` with your decided `Fixable: true` or `Fixable: false`.
    - Each entry ends `— Fixable: true` or `— Fixable: false`.
+   - `Fixable: false` applies only when closing the gap needs a choice nobody has made. A planned test made wrong by a fix is `Fixable: true` through a takeover task. A gap that a recorded owner decision settles is `Fixable: true` under that decision, and the gap names the decision key.
    - **If** any gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
 5. Determine `Mode` from input Context (`Group` or `Holistic`).
 6. **If** `Mode` = `Group`:
    - The supplied briefs' task blocks are the work.
    - Judge them against the supplied group diff, not the whole branch.
-   - **If** a brief has a `Deviations` section → judge the tasks it names as the owner's instructions there direct.
+   - **If** a brief has `Deviations` → judge the named tasks as those instructions direct.
    - Check that every task field and gate maps to real changes in the codebase.
    - Find missing components, skipped steps and unimplemented edge cases.
-   - A failing test that the group gate (`bkit:gate:static-unit`, run on the files changed since the group started) runs is not a gap, unless a task's `DONE WHEN` or `TEST FIRST` names that test: the workflow routes the gate's result itself. After the last group, the holistic gate and the final test run cover it.
+   - A failing test the group gate (`bkit:gate:static-unit`) runs is not a gap unless a task's `DONE WHEN` or `TEST FIRST` names it, because the workflow routes that gate. The holistic gate and the final run cover it after the last group.
 7. **If** `Mode` = `Holistic`:
    - Run the same task and gate check across every group of the plan.
    - Check the integration between groups:
@@ -82,19 +83,19 @@ autoCompactWindow: 300000
      - Shared state is consistent.
      - Cross-domain boundaries are respected.
    - Log each integration gap as one gap: append `INTEGRATION: {what does not work together, naming the groups or tasks} — Fixable: true|false` with Bash `echo >>`, and describe it under `Integration Gaps`.
-     - `Fixable: false` only when closing the gap needs a choice the plan does not make; the owner then decides. Every other gap is `Fixable: true`.
+     - Decide `Fixable` by Step 4's rule.
      - **If** a supplied decision record accepts the gap → no gap. Name the record in `Notes`.
      - A `reason` change in `bkit-text-ceiling.json` is no gap (apply Step 9's ceiling rule).
 8. **If** a test-first audit report is supplied (its header has `Enforced`, `Verdict` and `Gaps`) → decide each of its gaps. A gap's `fixable` stands unless it is `null`. Decide each `null` one from the diff it names:
    - `delete-still-referenced` → read each hit:
      - **If** the hit is a different thing with the same name → no gap.
      - **Else** → `Fixable: true`.
-   - `Taken over` section → each test is an earlier task's planned test that a later task rewrote, with the line diff since its owner's red. It is no gap by itself: judge it as a new planned test of its task (its `DONE WHEN` and `Derived Test Matrix` row), and list it in `Notes`.
+   - `Taken over` section → an earlier planned test a later task rewrote. No gap by itself: judge its line diff against that task's `DONE WHEN` and `Derived Test Matrix` row, and list it in `Notes`.
    - `Unproven` section → list each test in `Notes`. No gap: the owner answers it once, at the end of the build.
-   - `Updated tests` section → each test is an existing test the tests step changed. Its entry carries the engine's line diff of the test's own lines since `base`, and says whether the change is additive (no line removed). Read that diff, and the supplied group diff when the entry says the lines could not be read:
-     - **If** the update only adds expectations → no gap. An additive change is one unless an added line disables or overrides an earlier expectation (a skip, an early return, a reassignment).
+   - `Updated tests` section → an existing test the tests step changed. Read its line diff since `base`, or the supplied group diff when its lines could not be read:
+     - **If** it only adds expectations → no gap, unless an added line disables or overrides an earlier expectation (a skip, an early return, a reassignment).
      - **Else** → the update removes or loosens an expectation. The tests step restores it and keeps the additions, because no code step may rewrite a planned test:
-       - **If** a supplied earlier verify report of the group already logged `test-loosened` for that test → append ``TASK {N}: `{file}` `{name}` — test-loosened: {what} — Fixable: false``, because the tests step loosened it again, so the owner decides.
+       - **If** an earlier group verify report logged `test-loosened` for that test → append ``TASK {N}: `{file}` `{name}` — test-loosened: {what} — Fixable: false``, so the owner decides.
        - **Else** → append ``TASK {N}: `{file}` `{name}` — test-loosened: {what} — Fixable: true``, and name the test on the header's `Loosened` line, which sends it back to the tests step.
    - `Enforced: false` → record the reason in `Notes`. No gap.
    - `Already landed` section → list each test and the tests step's reason in `Notes`. No gap.
@@ -102,7 +103,7 @@ autoCompactWindow: 300000
 9. For each task, check that the codebase satisfies its `DONE WHEN` and that the task has no test-first audit gap:
    - `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
    - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`.
-   - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note, because an assumed accept is taken without the owner.
+   - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
    - A `reason` change in `bkit-text-ceiling.json` is the owner's raise: no gap. Name it in `Notes`. **If** the diff says `partial diff coverage` (`not shown whole` truncates) → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`. A lowered ceiling is no gap. A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
    - **If** the task is satisfied → name its number on the header's `Tasks` line.
    - **If** the task is not satisfied, or its work is missing:
