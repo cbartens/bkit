@@ -1611,7 +1611,7 @@ async function finish(ctx) {
             if (tests.length > 0) {
                 const touched = [...new Set(tests.map((t) => t.test))];
                 const named = tests.map((t) => `\`${t.test}\` "${t.name}"`).join(", ");
-                const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names. Restore its recorded lines; other edits to the file stay. ${locked.map(recordedTestBaseline).join(" ")} To change its assertions, an open task of this group must name it on TEST FIRST (a takeover). (nothing written)`;
+                const problem = `${named} ${tests.length > 1 ? "are" : "is"} an earlier task's planned test that no open task of group ${group} names. Restore its recorded lines; other edits to the file stay. ${locked.map(recordedTestBaseline).join(" ")} To change its assertions, an open task of this group must name it on TEST FIRST, or leave the change to the code step: when \`bkit steps finish --step=build-plan-tasks\` finds the test changed, it refuses with exit ${EXIT_TESTS_TOUCHED} and adds a takeover task whose tests step rewrites it. (nothing written)`;
                 ctx.log(problem);
                 recordTestLockFriction(top, step, named);
                 ctx.emit({

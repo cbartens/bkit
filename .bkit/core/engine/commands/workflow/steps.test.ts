@@ -3580,6 +3580,16 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   });
 
+  it("the tests step's refusal names the code step's takeover route next to the restore", async () => {
+    const { cwd, body, args } = testsStepInGroup2();
+    write(cwd, TEST.file, body("2", "1"));
+    const r = await run(cwd, args);
+    expect(r.code).toBe(EXIT_TESTS_TOUCHED);
+    expect(r.json.problem).toContain("Restore its recorded lines");
+    expect(r.json.problem).toContain("`bkit steps finish --step=build-plan-tasks`");
+    expect(r.json.problem).toContain("adds a takeover task whose tests step rewrites it");
+  });
+
   it("the tests step's finish passes its own group's and taken-over tests", async () => {
     const { cwd, body, args } = testsStepInGroup2([
       `    - \`${TEST.file}\` \`${TEST.name}\` fails on the stub`,
