@@ -1450,14 +1450,43 @@ const REPO_AUTHORING_RULE =
 
 const AUTHORING_SOURCE = ".bkit/core/.bkit/authoring.md";
 const AUTHORING_DOC = ".bkit/authoring.md";
+const TESTING_DOC = "docs/testing.md";
+const COVERAGE_HEADING = "## Authoring rule test coverage";
+
+/** Rule leads listed in `docs/testing.md` § Authoring rule test coverage; empty set if unreadable. */
+function checkedAuthoringLeads() {
+  const file = path.join(bkitRepoRoot(), TESTING_DOC);
+  if (!fs.existsSync(file)) return new Set();
+  const lines = fs.readFileSync(file, "utf-8").split("\n");
+  const start = lines.findIndex((l) => l.trim() === COVERAGE_HEADING);
+  if (start < 0) return new Set();
+  const leads = new Set();
+  let sawHeader = false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|")) continue;
+    const cells = trimmed
+      .replace(/^\||\|$/g, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.every((c) => /^:?-{3,}:?$/.test(c))) continue;
+    if (!sawHeader) {
+      sawHeader = true;
+      continue;
+    }
+    if (cells[0]) leads.add(cells[0]);
+  }
+  return leads;
+}
 
 /**
  * Every rule of `.bkit/core/.bkit/authoring.md` § `heading` as advisory bullets: each
- * `- **Lead:** text` first line with the bold unwrapped. A rule with a `Checked by:`
- * line is left out, because its test enforces it. Missing doc or section → one bullet
- * naming where to read it instead.
+ * `- **Lead:** text` first line with the bold unwrapped. A rule listed in
+ * `docs/testing.md` § Authoring rule test coverage is left out, because its test
+ * enforces it. Missing doc or section → one bullet naming where to read it instead.
  */
-function authoringRules(heading) {
+function authoringRules(heading, checkedLeads = checkedAuthoringLeads()) {
   const file = path.join(bkitRepoRoot(), AUTHORING_SOURCE);
   const src = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
   const start = src.indexOf(`\n## ${heading}\n`);
@@ -1466,22 +1495,10 @@ function authoringRules(heading) {
   const end = rest.indexOf("\n## ");
   const body = end >= 0 ? rest.slice(0, end) : rest;
   const out = [];
-  let rule = null;
-  let checked = false;
-  const close = () => {
-    if (rule && !checked) out.push(rule);
-    rule = null;
-    checked = false;
-  };
   for (const line of body.split("\n")) {
     const lead = /^- \*\*([^*]+):\*\* (.*)$/.exec(line);
-    if (lead) {
-      close();
-      rule = `- ${lead[1]}: ${lead[2]}`;
-    } else if (/^\s+- Checked by:/.test(line)) checked = true;
-    else if (/^\S/.test(line)) close();
+    if (lead && !checkedLeads.has(lead[1])) out.push(`- ${lead[1]}: ${lead[2]}`);
   }
-  close();
   return out;
 }
 
@@ -1507,9 +1524,10 @@ const AUTHORING_KINDS = [
 ];
 
 function authoringAdvisory(kind) {
+  const checkedLeads = checkedAuthoringLeads();
   return [
     `[bkit GateGuard] ${kind.label} authoring:`,
-    ...kind.sections.flatMap(authoringRules),
+    ...kind.sections.flatMap((section) => authoringRules(section, checkedLeads)),
     REPO_AUTHORING_RULE,
     "Advisory: proceed once satisfied.",
   ].join("\n");

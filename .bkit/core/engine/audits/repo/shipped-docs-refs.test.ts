@@ -691,17 +691,25 @@ describe("starter section citations", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The shipped authoring doc names no bkit-repo-only command
+// Shipped docs and execution surfaces name no bkit-repo-only command
 // ---------------------------------------------------------------------------
 
 /** Commands and files that exist only in the bkit repo, never in a consumer repo. */
 const BKIT_ONLY_COMMANDS =
-  /instructions\.ts|instructions:sync|instructions:show|instructions\.test\.ts/;
+  /instructions\.ts|instructions:sync|instructions:show|instructions(?:-coverage)?\.test\.ts/;
 
-describe("shipped authoring doc", () => {
-  it("the shipped authoring.md names no command that exists only in the bkit repo", () => {
+describe("shipped repo-only references", () => {
+  it("no shipped doc or execution surface names a command that exists only in the bkit repo", () => {
+    expect(fs.existsSync(path.join(REPO_ROOT, ".bkit/core/.bkit/authoring.md"))).toBe(true);
+    const hits = [...FILES, ...EXECUTION_SURFACES].flatMap((rel) =>
+      allLines(rel, BKIT_ONLY_COMMANDS),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("the shipped authoring.md names no bkit engine test file", () => {
     const rel = ".bkit/core/.bkit/authoring.md";
     expect(fs.existsSync(path.join(REPO_ROOT, rel))).toBe(true);
-    expect(allLines(rel, BKIT_ONLY_COMMANDS)).toEqual([]);
+    expect(allLines(rel, /\.bkit\/core\/engine\/\S*\.test\.ts/)).toEqual([]);
   });
 });

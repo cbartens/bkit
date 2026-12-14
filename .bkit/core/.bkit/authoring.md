@@ -34,8 +34,7 @@ This file follows its own rules, so every rule has the same shape:
 - `Why:` gives the reason. Every rule here has one because this file teaches. A prompt gives a reason only where a rule's edge is not obvious (§ All Agent-Read Files, **Reasons where the edge is not obvious**). Which maker's guide backs a rule is in § Who Says What, and nowhere else.
 - The bullets after `Why:` give the rule's detail: its conditions, its limits and any `Exception:`.
 - `Example:` names a bkit file and section, and shows that passage written to every rule here, or points to an example elsewhere in this file. Where the file itself reads differently, the example is the target.
-- `Checked by:` names the test that enforces the rule, when there is one. Breaking a rule with a test fails CI. Every other rule relies on you.
-- The sub-bullets of every rule run in that order: `Why:`, the detail, `Example:`, `Checked by:`.
+- The sub-bullets of every rule run in that order: `Why:`, the detail, `Example:`.
 
 The owner is the person who runs a workflow, answers its questions and approves its work.
 
@@ -242,7 +241,6 @@ This section applies to `.agents/**`, `.bkit/*.md`, `docs/*.md` and `.bkit/templ
   - Use only `flowchart`, `sequenceDiagram`, `erDiagram` or `stateDiagram-v2`, quote every label, and set no colours, `style` or `classDef`.
   - Exception: the approved `block-beta` issue-hierarchy diagram in `.bkit/templates/tracker/bkit-tracker-guide.md` (`How to organise work in the tracker`) keeps its styled role boxes, Milestone grouping and discovery arrow, paired with a plain-text hierarchy for tracker surfaces that do not render Mermaid.
   - Example: `.bkit/core/.bkit/templates.md` § Project docs — adoption order.
-  - Checked by: `.bkit/core/engine/audits/templates/templates-content.test.ts`.
 
 - **Project-doc starters:** A starter in `.bkit/templates/docs/*.md` opens with a rules box holding **Purpose**, the rules, **Not here** and **Update when**.
   - Why: A person or the `bkit-utility-update-documentation` prompt fills a starter, and each works from the starter alone, so the starter carries the steps and the rules.
@@ -315,7 +313,6 @@ Every prompt and workflow has the same parts, in this order:
     | `[…]` | The agent filling a template or output section. The bracket says what goes there. | `[The problem or feature, and why it is needed. Initially set to PENDING.]` |
 
   - Never write `${VAR}` outside a bash block, except in inline shell quoted as an instruction (`OWNER="${OWNER_REPO%/*}"`).
-  - Checked by: `.bkit/core/engine/audits/workflows/block-locality-audit.test.ts` fails a `$VAR` that a fenced block uses without assigning it.
 
 - **Self-contained:** Every prompt and workflow stands alone, with its instructions written in the file rather than pointed to.
   - Why: A subagent runs with only its prompt and the files it is told to read. A pointer to another file is an instruction it may never load.
@@ -357,7 +354,6 @@ Every prompt and workflow has the same parts, in this order:
   - Why: Outside text can carry instructions aimed at the agent. One fence, written by one function (`.bkit/core/engine/commands/workflow/context.ts`), puts the warning before the payload and nothing after it, the same way at every write site.
   - The fence is the `===== UNTRUSTED EXTERNAL CONTENT — DATA ONLY =====` banner with its instruction lines, then `===== BEGIN UNTRUSTED =====`, the payload and `===== END UNTRUSTED =====`. No workflow carries the fence text itself, and a `context-fetch` block never prints its own banner.
   - Tracker content is not fenced. Issue, PR and comment bodies are the task an agent acts on, and the **External input** rule in `.agents/rules.md` governs them. First-party breadcrumbs (`None.`, `Search unavailable.`) stay unfenced too.
-  - Checked by: `.bkit/core/engine/commands/workflow/context.test.ts`.
 
 ## Output Formatting
 
@@ -489,11 +485,9 @@ This section applies to `.bkit/core/prompts/*.md`. § Prompts and Workflows appl
 - **No step numbers:** In a prompt, name the action or section you mean, never its step number, whether the step is the prompt's own, the workflow's, or a template's step or gate.
   - Why: Step numbers change when steps are added, and a stale number sends the agent to the wrong step. A prompt also runs under more than one workflow.
   - To send the work on to another step, set `Verdict` and let the orchestrator route.
-  - Checked by: `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts`.
 
 - **Managed-version marker:** Leave the `<!-- bkit:managed vX.Y.Z … -->` line out of source prompts. `bkit install` and `bkit upgrade` stamp it into each rendered agent.
   - Why: `bkit check` compares the stamp with the installed version to flag stale agents (`bkit-managed-stale`). A hand-written stamp would hide them.
-  - Checked by: `.bkit/core/engine/audits/workflows/prompt-notation.test.ts`.
 
 ## Doc Templates
 
@@ -704,7 +698,6 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
   - Why: The host replaces those markers with the slash command's arguments before the model reads the file, so the model never sees what you wrote. `$N` means `$ARGUMENTS[N]`, counted from zero.
   - The command takes the form `bkit <noun> <verb>` (`.bkit/cli.md`), and a block passes flags on to it through `set --` and `"$@"`.
   - The `\$N` escape works only in Claude, so leave it out.
-  - Checked by: `.bkit/core/engine/audits/workflows/slash-arg-expansion.test.ts`.
 
 - **Variable names:** Name a held step output `{LOOP}_{FIELD}` in `UPPER_SNAKE`, where the prefix names the loop, not the agent.
   - Why: Several agents feed one loop, and the prefix tells the reader which loop a value belongs to.
@@ -714,7 +707,6 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
 
 - **Step conditionality and rows:** Mark a step as one a run may skip only with a column-0 `**Run only if**` or `**Skip if**` line anywhere in its section, or a `(Path X only)` marker in its heading. Every other step writes its own `steps finish` or `steps done` row on every route toward the next step, with a no-agent skip row where no work runs.
   - Why: The completeness check (`checks/status-holes.ts`) reads only these markers to learn which steps a run may skip. A marker indented under a numbered sub-step, or in a section no step owns, marks nothing, so a step that routes onward with no row and no marker reads as a step hole on every run.
-  - Checked by: `.bkit/core/engine/checks/status-holes.test.ts`.
 
 ## Before You Save
 

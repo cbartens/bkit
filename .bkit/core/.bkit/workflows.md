@@ -230,7 +230,7 @@ Local `dev` being ahead of origin does not matter at start or at close. Every cl
 
 ### Header bullets
 
-The table lists the header bullets of the 6 workflow files, block by block, in file order. `.bkit/authoring.md` § Prompts and Workflows, `Header blocks` defines the blocks. Every bullet carried by 2+ workflows has one canonical wording in `.bkit/instructions.md` § Clauses. Where each workflow carries its own detail (placeholders, lock release, counters), that wording is a `{{slot}}` template. Ship's `Status branch` is its own. `Modes` and `External tools` sit in one workflow each and stay local. To change a bullet, change it in `.bkit/instructions.md` § Clauses, then run `pnpm instructions:sync`. A header does not repeat what `.agents/rules.md` already says (auto-apply, deferred work, discovered bugs, flaky tests, gates, subagents, verify every tool return, git safety), because the `Rules file` line loads it.
+The table lists the header bullets of the 6 workflow files, block by block, in file order. `.bkit/authoring.md` § Prompts and Workflows, `Header blocks` defines the blocks. Every bullet carried by 2+ workflows has one shared wording that bkit keeps identical. Where each workflow carries its own detail (placeholders, lock release, counters), the shared wording leaves a per-workflow slot. Ship's `Status branch` is its own. `Modes` and `External tools` sit in one workflow each and stay local. A header does not repeat what `.agents/rules.md` already says (auto-apply, deferred work, discovered bugs, flaky tests, gates, subagents, verify every tool return, git safety), because the `Rules file` line loads it.
 
 <!-- prettier-ignore -->
 | Bullet | Block | Carried by | Says |

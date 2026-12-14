@@ -882,7 +882,7 @@ Replay a stored verdict: each `completeness` row carries `sourceSha` (the sha256
 - `checks/after/tools.test.ts` and `checks/after/index.test.ts` cover `detectProjectDocs` states, equivalents, unsafe paths, suppression and the advisory-only severity.
 - `install/project-docs.test.ts` (starter shape, `adoptedProjectDocPath`, equivalence), `checks/tips/catalogue.test.ts` (the `project-docs` tip), `checks/after/tools.test.ts` (advisory text and equivalence), `install/template-copies.integration.test.ts` and `commands/install/upgrade.integration.test.ts` (the adopted-starter marker in the upgrade report) cover the adoption pointers.
 - `commands/workflow/summary.test.ts` and `commands/workflow/workflows.integration.test.ts` cover warning aggregation for the active run through the real `workflows summary` command.
-- `audits/repo/shipped-docs-refs.test.ts` covers the responsibility inventory in the workflow and prompt catalogs, the named references and the warning contracts. It also fails when the shipped `authoring.md` names a command that exists only in the bkit repo.
+- `audits/repo/shipped-docs-refs.test.ts` covers the responsibility inventory in the workflow and prompt catalogs, the named references and the warning contracts. It also fails when any shipped doc or execution surface names a command that exists only in the bkit repo, or when the shipped `authoring.md` names a bkit engine test file.
 
 ### Key test files
 
@@ -933,7 +933,7 @@ Tests that compare against text an older bkit shipped read it from `tests/fixtur
 | `.bkit/core/engine/audits/hooks/claude-hook-commands.integration.test.ts` | Integration | Real `bkit install --claude` into a temp repo; runs the installed `.claude/settings.json` hook commands via `sh -c` from `src/` with `CLAUDE_PROJECT_DIR` set to the project root: guardrails asks on a `main` push, GateGuard gives its one-time new-file advisory, ReadGuard gives the repeat-read note on the identical second read, and preflight prints the rules-read advisory; every bkit hook command reaches its script through `"$CLAUDE_PROJECT_DIR"/.claude/hooks/`; control with the hook scripts deleted: the guarded commands (guardrails, GateGuard, ReadGuard, cloud-bootstrap) print nothing and exit 0. |
 | `.bkit/core/engine/audits/hooks/codex-hook-commands.integration.test.ts` | Integration | Real `bkit install --codex` into a temp repo whose path holds a space; runs the installed `.codex/hooks.json` commands via `sh -c`: from `src/` guardrails denies an always-denied command and SessionStart prints the rules-read advisory; outside a git repository, run from the project root, guardrails still finds its script; control with the hook scripts deleted: every command prints nothing and exits 0. |
 | `.bkit/core/engine/audits/hooks/readguard-parity.integration.test.ts` | Integration | One ReadGuard behaviour table asserted on all five hosts' generated hooks through per-host adapters — repeat / sub-range / wider / changed-file reads, shell-read forms and untracked shapes, sessions, `BKIT_READGUARD=off`, compaction reset — plus Antigravity App 2.0 `read_file` 800-line cap, `ByteOffset > 0` pass-through and top-level `payload.cwd` fallback, host registrations, documented deviations (subagent key, Antigravity envelope, OpenCode whole-file read, fail-open) and managed-block structure. |
-| `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` | Integration | bkit-repo-only authoring advisories in all four installed hooks: each agent-read file (workflows, prompts, doc templates, docs, other `.bkit/**` and `docs/**` markdown, `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`) gets the rule lines of exactly the `.bkit/core/.bkit/authoring.md` sections whose scope names it, rules with a `Checked by:` test left out; every `Checked by:` test exists; a missing doc names each section to read; placement after `bkit:end`, byte-identical regions, never present in a template; every section the Repo Authoring rules name exists. |
+| `.bkit/core/engine/audits/hooks/gateguard-dogfood.integration.test.ts` | Integration | bkit-repo-only authoring advisories in all four installed hooks: each agent-read file (workflows, prompts, doc templates, docs, other `.bkit/**` and `docs/**` markdown, `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`) gets the rule lines of exactly the `.bkit/core/.bkit/authoring.md` sections whose scope names it, rules listed in `docs/testing.md` § Authoring rule test coverage left out; every listed rule lead exists in `authoring.md` and every named test exists; a missing doc names each section to read; placement after `bkit:end`, byte-identical regions, never present in a template; every section the Repo Authoring rules name exists. |
 | `.bkit/core/engine/audits/repo/json-parse-owner.test.ts` | Unit | No non-test `.ts` under `.bkit/core/engine/` except `shared/json.ts` has a `JSON.parse` inside a `try` statement (block, `catch` or `finally`); a failed parse goes through `parseJson` / `readJsonFile`. Lists `file:line` per finding. Parses with prettier's bundled TypeScript parser (TypeScript 7 has no JS compiler API). Unguarded `JSON.parse` (deep clones, bkit-owned templates, fail-closed teardown) is allowed. |
 | `.bkit/core/engine/audits/templates/branding.test.ts` | Unit | Branding guard: template script names that run bkit code start `bkit:`, template file names, workflow and job display names and the shipped Vale style start `bkit-` / `Bkit`; each rule runs on a seeded negative. |
 | `.bkit/core/engine/audits/repo/dogfood-templates.test.ts` | Unit | Every template has an entry; each repo-root copy equals the template after its listed edits (placeholder / adapt / bkit-only), else the test fails. Change a copy → list the edit there. |
@@ -1147,6 +1147,21 @@ Any read-only filesystem invariant: step 6 = `fileUnchanged` (not mtime). `after
 - `.claude/` / `.cursor/` mirror contents — generated at install; test transforms (`applyT1`/`applyT2`/`applyT3`) + `dispatchModules`, not snapshot regen.
 - Real `gh`/`vercel` CLIs — stub via `process.env`.
 - Network — isolate `.bkit/core/engine/install/placeholders.ts` behind injectable resolvers.
+
+## Authoring rule test coverage
+
+> **Project slot:** Engine tests that enforce rules in `.bkit/core/.bkit/authoring.md`. Breaking a listed rule fails CI; GateGuard leaves listed rules out of its authoring advisory, and `utility-pre-release-check` skips them because the test suite already ran them.
+
+<!-- prettier-ignore -->
+| Rule | Section | Test | Notes |
+| --- | --- | --- | --- |
+| Mermaid for diagrams | Docs | `.bkit/core/engine/audits/templates/templates-content.test.ts` | — |
+| Placeholders say who fills them | Prompts and Workflows | `.bkit/core/engine/audits/workflows/block-locality-audit.test.ts` | Fails a `$VAR` that a fenced block uses without assigning it. |
+| Untrusted content is fenced at the write | Prompts and Workflows | `.bkit/core/engine/commands/workflow/context.test.ts` | — |
+| No step numbers | Prompts Only | `.bkit/core/engine/audits/repo/shipped-docs-refs.test.ts` | — |
+| Managed-version marker | Prompts Only | `.bkit/core/engine/audits/workflows/prompt-notation.test.ts` | — |
+| No slash-command argument markers | Workflows Only | `.bkit/core/engine/audits/workflows/slash-arg-expansion.test.ts` | — |
+| Step conditionality and rows | Workflows Only | `.bkit/core/engine/checks/status-holes.test.ts` | — |
 
 ## Open questions
 
