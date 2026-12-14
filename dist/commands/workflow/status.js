@@ -10,7 +10,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, allRunsDoneSteps, appendLine, ENGINE_ROW_TYPES, fold, lastDoneStepAllRuns, lastRun, parseStatusLines, repeatStrategy, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
-import { gateRerun, hasOpenTakeover, openDecision, readRunPlan, sourceChangedSinceVerify, } from "./open-decision.js";
+import { gateRerun, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
 // ---------------------------------------------------------------------------
 // Shared with counters / steps
@@ -157,7 +157,7 @@ function debugTestRound(runs, workflow) {
         normalAttempt: rows.length === 0 ? null : rows.length,
     };
 }
-function route(runs, rows, workflow, step, group) {
+function route(runs, rows, workflow, step, group, file) {
     const out = {
         verdict: null,
         failures: null,
@@ -175,8 +175,24 @@ function route(runs, rows, workflow, step, group) {
     const problems = {};
     if (step !== undefined) {
         const last = activeDoneSteps(runs, workflow, { step, group }).at(-1);
-        if (typeof last?.parentSha === "string")
-            out.parentSha = last.parentSha;
+        if (typeof last?.parentSha === "string") {
+            if (step === "build-group-start" && file !== undefined) {
+                const raw = rows
+                    .filter((r) => r.type === "step-done" &&
+                    r.workflow === workflow &&
+                    r.step === last.step &&
+                    r.status === last.status &&
+                    (r.group ?? r.subPlan) === (last.group ?? last.subPlan) &&
+                    r.parentSha === last.parentSha &&
+                    r.at === last.at)
+                    .at(-1);
+                out.parentSha =
+                    raw === undefined ? last.parentSha : resolveGroupStartSha(file, raw, last.parentSha);
+            }
+            else {
+                out.parentSha = last.parentSha;
+            }
+        }
         if (typeof last?.source === "string")
             out.source = last.source;
         if (!last) {
@@ -513,7 +529,7 @@ export const statusCommand = {
                 }
                 const statusRows = promptFile !== undefined && !fs.existsSync(file) ? [] : readStatusRows(file);
                 const runs = fold(statusRows);
-                const { out, problems } = route(runs, statusRows, String(ctx.flags.workflow), step, positiveInt(ctx.flags.group, "group"));
+                const { out, problems } = route(runs, statusRows, String(ctx.flags.workflow), step, positiveInt(ctx.flags.group, "group"), file);
                 if (promptFile !== undefined) {
                     const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
                     const config = readBkitConfig(root);

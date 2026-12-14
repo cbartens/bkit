@@ -35,6 +35,7 @@ import { FILE_FLAG, GROUP_FLAG, WORKFLOW_FLAG, positiveInt, readStatusRows, read
 import { CODE_SPAN, NO_MARKERS_REASON, derivedTestMatrix, fenceNeverClosed, isEngineAppendedGroupTitle, parsePlanBlocks, reuseInventory, spanValue, supersessionInventory, } from "./plan-blocks.js";
 import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
+import { resolveGroupStartSha } from "./open-decision.js";
 import { FAILED_TESTS_CAP, REPORT_ENV, caseLabel, checkoutRelPath, failedTestsField, fileHash, inventoryJunitReports, reportFailures, publishTargetProblem, resolvePreservingLeaf, runGateUnderLock, runTestFile, runToLog, } from "./junit.js";
 import { clampFile } from "./context.js";
 import { minPushPathspecs } from "../ci/ci.js";
@@ -986,7 +987,7 @@ export function blockHash(text, name) {
     const block = testBlock(text, name);
     return block === null ? null : createHash("sha1").update(block).digest("hex");
 }
-/** The commit the group started at: its `build-group-start` row's `parentSha`. */
+/** The commit the group started at: its `build-group-start` row's `parentSha`, mapped onto HEAD after a rebase. */
 function groupStartSha(file, workflow, group) {
     if (!fs.existsSync(file))
         return undefined;
@@ -996,7 +997,9 @@ function groupStartSha(file, workflow, group) {
         r.step === "build-group-start" &&
         r.group === group)
         .at(-1);
-    return typeof row?.parentSha === "string" ? row.parentSha : undefined;
+    return typeof row?.parentSha === "string"
+        ? resolveGroupStartSha(file, row, row.parentSha)
+        : undefined;
 }
 const NO_TEST_FILE_HINT = `declare "${BKIT_TEST_FILE_SCRIPT}" in package.json: it runs the one test file passed as its ` +
     `argument and writes a JUnit report to $${REPORT_ENV} ` +

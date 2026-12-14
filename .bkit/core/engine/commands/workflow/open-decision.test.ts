@@ -14,6 +14,7 @@ import {
   optionAnswer,
   parseDecisionItems,
   pauseStatus,
+  resolveGroupStartSha,
   settledPause,
   skipProblem,
   sourceChangedSinceVerify,
@@ -960,5 +961,80 @@ describe("pause settlement and live source change", () => {
     r.git("commit", "-q", "-m", "fix: change a");
     expect(r.git("status", "--porcelain")).toContain("docs/");
     expect(sourceChangedSinceVerify(r.status, r.root, 1)).toBeNull();
+  });
+
+  it("resolveGroupStartSha keeps an ancestor parentSha, maps a rebased or pruned one to the holding commit's parent, and falls back gracefully", () => {
+    const r = repo();
+    r.git("checkout", "-q", "-b", "side");
+    fs.writeFileSync(path.join(r.root, "README.md"), "side\n");
+    r.git("add", "README.md");
+    r.git("commit", "-q", "-m", "side");
+    r.git("checkout", "-q", "dev");
+
+    fs.writeFileSync(path.join(r.root, "src/b.ts"), "export const b = 1;\n");
+    r.git("add", "src/b.ts");
+    r.git("commit", "-q", "-m", "feat: b");
+    const parent = r.git("rev-parse", "HEAD");
+    const groupRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-group-start",
+      status: "DONE",
+      at: "2026-12-01T00:01:00Z",
+      group: 1,
+      parentSha: parent,
+    };
+    r.write([startRow(true), groupRow]);
+    r.commitStep();
+
+    // Un-rebased ancestor stays unchanged.
+    expect(resolveGroupStartSha(r.status, groupRow, parent)).toBe(parent);
+
+    // Rebased onto side: original parentSha leaves HEAD's history, resolves to holding commit's parent.
+    r.git("rebase", "-q", "side");
+    const rebasedParent = r.git("rev-parse", "HEAD~1");
+    expect(rebasedParent).not.toBe(parent);
+    expect(resolveGroupStartSha(r.status, groupRow, parent)).toBe(rebasedParent);
+
+    // Pruned pre-rebase commit still resolves via HEAD's history.
+    r.git("reflog", "expire", "--expire=now", "--all");
+    r.git("gc", "--prune=now", "-q");
+    expect(resolveGroupStartSha(r.status, groupRow, parent)).toBe(rebasedParent);
+
+    // Fallback when no commit on HEAD holds the row.
+    const uncommittedRow = { ...groupRow, group: 2, parentSha: "0".repeat(40) };
+    expect(resolveGroupStartSha(r.status, uncommittedRow, "0".repeat(40))).toBe("0".repeat(40));
+
+    // Fallback outside a git repo.
+    const plainDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-od-nogit-")));
+    tmpDirs.push(plainDir);
+    const plainStatus = path.join(plainDir, "status.jsonl");
+    fs.writeFileSync(plainStatus, `${JSON.stringify(groupRow)}\n`);
+    expect(resolveGroupStartSha(plainStatus, groupRow, parent)).toBe(parent);
+
+    // Fallback when the holding commit is a root commit (no parent).
+    const rootDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-od-root-")));
+    tmpDirs.push(rootDir);
+    const gitRoot = (...args: string[]) =>
+      spawnSync(
+        "git",
+        [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: rootDir, encoding: "utf-8" },
+      );
+    gitRoot("init", "-q", "-b", "dev");
+    const rootStatus = path.join(rootDir, "status.jsonl");
+    const rootRow = { ...groupRow, parentSha: "f".repeat(40) };
+    fs.writeFileSync(rootStatus, `${JSON.stringify(rootRow)}\n`);
+    gitRoot("add", "status.jsonl");
+    gitRoot("commit", "-q", "-m", "root");
+    expect(resolveGroupStartSha(rootStatus, rootRow, "f".repeat(40))).toBe("f".repeat(40));
   });
 });

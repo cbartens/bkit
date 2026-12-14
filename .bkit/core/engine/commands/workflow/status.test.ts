@@ -418,6 +418,101 @@ describe("bkit status route", () => {
     expect(none.json.parentSha).toBeNull();
   });
 
+  it("maps a rebased build-group-start parentSha to the rebased commit's parent while keeping an un-rebased ancestor unchanged", async () => {
+    const root = tmp();
+    const gitIn = (...args: string[]) => {
+      const res = spawnSync(
+        "git",
+        [
+          "-c",
+          "user.email=t@example.invalid",
+          "-c",
+          "user.name=T",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: root, encoding: "utf-8" },
+      );
+      expect(res.status, res.stderr).toBe(0);
+      return res.stdout.trim();
+    };
+    gitIn("init", "-q", "-b", "dev");
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/base.ts"), "export const base = 0;\n");
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "base");
+
+    gitIn("checkout", "-q", "-b", "feat/1-rebase");
+    const logs = path.join(root, "docs/plans/202612/logs/1-rebase");
+    fs.mkdirSync(logs, { recursive: true });
+    const file = path.join(logs, "status.jsonl");
+    const append = (row: object) => fs.appendFileSync(file, `${JSON.stringify(row)}\n`);
+    append(started("build", "2026-12-01T00:00:00Z"));
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "chore: start build");
+    const g1Start = gitIn("rev-parse", "HEAD");
+
+    append(
+      done("build", "build-group-start", "2026-12-01T00:01:00Z", { group: 1, parentSha: g1Start }),
+    );
+    fs.writeFileSync(path.join(root, "src/g1.ts"), "export const g1 = 1;\n");
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "feat: group 1");
+    const g2Start = gitIn("rev-parse", "HEAD");
+
+    append(
+      done("build", "build-group-start", "2026-12-01T00:02:00Z", { group: 2, parentSha: g2Start }),
+    );
+    fs.writeFileSync(path.join(root, "src/g2.ts"), "export const g2 = 2;\n");
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "feat: group 2");
+
+    const routeGroup = (group: number) =>
+      run(
+        [
+          ...base,
+          `--file=${file}`,
+          "--workflow=build",
+          "--step=build-group-start",
+          `--group=${group}`,
+        ],
+        root,
+      );
+
+    // Un-rebased ancestor parentShas stay unchanged.
+    expect((await routeGroup(1)).json.parentSha).toBe(g1Start);
+    expect((await routeGroup(2)).json.parentSha).toBe(g2Start);
+
+    // Advance dev and rebase the feature branch so the original parentShas leave HEAD's ancestry.
+    gitIn("checkout", "-q", "dev");
+    fs.writeFileSync(path.join(root, "src/dev-only.ts"), "export const devOnly = true;\n");
+    gitIn("add", "-A");
+    gitIn("commit", "-q", "-m", "feat: dev advances");
+    gitIn("checkout", "-q", "feat/1-rebase");
+    gitIn("rebase", "-q", "dev");
+
+    const rebasedG1Base = gitIn("rev-parse", "HEAD~2");
+    const rebasedG2Base = gitIn("rev-parse", "HEAD~1");
+    expect(rebasedG1Base).not.toBe(g1Start);
+    expect(rebasedG2Base).not.toBe(g2Start);
+
+    expect((await routeGroup(1)).json.parentSha).toBe(rebasedG1Base);
+    expect((await routeGroup(2)).json.parentSha).toBe(rebasedG2Base);
+    const diffNames = gitIn("diff", "--name-only", `${rebasedG2Base}..HEAD`).split("\n");
+    expect(diffNames).toContain("src/g2.ts");
+    expect(diffNames).not.toContain("src/dev-only.ts");
+    expect(diffNames).not.toContain("src/g1.ts");
+
+    // Still resolves when git has pruned the old pre-rebase commits.
+    gitIn("reflog", "expire", "--expire=now", "--all");
+    gitIn("gc", "--prune=now", "-q");
+    const pruned = spawnSync("git", ["cat-file", "-e", `${g2Start}^{commit}`], { cwd: root });
+    expect(pruned.status).not.toBe(0);
+    expect((await routeGroup(1)).json.parentSha).toBe(rebasedG1Base);
+    expect((await routeGroup(2)).json.parentSha).toBe(rebasedG2Base);
+  });
+
   it("prints the source of the step's last row in the active run, else null", async () => {
     const file = log([
       started("debug", "2026-10-01T00:00:00Z"),

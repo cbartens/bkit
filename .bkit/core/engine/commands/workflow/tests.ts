@@ -77,6 +77,7 @@ import {
 } from "./plan-blocks.js";
 import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
+import { resolveGroupStartSha } from "./open-decision.js";
 import {
   FAILED_TESTS_CAP,
   REPORT_ENV,
@@ -1287,7 +1288,7 @@ export function blockHash(text: string | null, name: string): string | null {
   return block === null ? null : createHash("sha1").update(block).digest("hex");
 }
 
-/** The commit the group started at: its `build-group-start` row's `parentSha`. */
+/** The commit the group started at: its `build-group-start` row's `parentSha`, mapped onto HEAD after a rebase. */
 function groupStartSha(file: string, workflow: string, group: number): string | undefined {
   if (!fs.existsSync(file)) return undefined;
   const row = (readStatusRows(file) as Array<Record<string, unknown>>)
@@ -1299,7 +1300,9 @@ function groupStartSha(file: string, workflow: string, group: number): string | 
         r.group === group,
     )
     .at(-1);
-  return typeof row?.parentSha === "string" ? row.parentSha : undefined;
+  return typeof row?.parentSha === "string"
+    ? resolveGroupStartSha(file, row, row.parentSha)
+    : undefined;
 }
 
 const NO_TEST_FILE_HINT =

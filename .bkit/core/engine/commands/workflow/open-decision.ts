@@ -806,7 +806,12 @@ export function sourceChangedSinceVerify(
  * history), the first commit of HEAD's history whose `statusRel` holds the row: the rebased copy
  * of the step's commit. Null when no such commit exists.
  */
-function rowCommit(top: string, parentSha: string, statusRel: string, row: string): string | null {
+export function rowCommit(
+  top: string,
+  parentSha: string,
+  statusRel: string,
+  row: string,
+): string | null {
   return (
     firstCommitHolding(top, ["--ancestry-path", `${parentSha}..HEAD`], statusRel, row) ??
     firstCommitHolding(top, ["HEAD"], statusRel, row)
@@ -814,7 +819,7 @@ function rowCommit(top: string, parentSha: string, statusRel: string, row: strin
 }
 
 /** The oldest commit `git rev-list {range} -- statusRel` lists whose `statusRel` holds `row`. */
-function firstCommitHolding(
+export function firstCommitHolding(
   top: string,
   range: string[],
   statusRel: string,
@@ -830,6 +835,36 @@ function firstCommitHolding(
     if (parsed.rows.some((r) => JSON.stringify(r) === row)) return c;
   }
   return null;
+}
+
+/**
+ * Resolve a `build-group-start` row's `parentSha` onto HEAD's history. Keeps `parentSha` unchanged
+ * when it is already an ancestor of HEAD or when `statusFile` is not inside a git repo. When a
+ * rebase rewrote or pruned `parentSha` off HEAD's history, finds the oldest commit on HEAD whose
+ * `status.jsonl` holds `row` and returns its parent commit (`<commit>^`), falling back to
+ * `parentSha` when no matching commit or parent exists.
+ */
+export function resolveGroupStartSha(
+  statusFile: string,
+  row: Record<string, unknown>,
+  parentSha: string,
+): string {
+  if (!/^[0-9a-f]{7,64}$/i.test(parentSha)) return parentSha;
+  const absFile = path.resolve(statusFile);
+  if (!fs.existsSync(absFile)) return parentSha;
+  const topRes = runGit(path.dirname(absFile), ["rev-parse", "--show-toplevel"]);
+  if (!topRes.ok || topRes.stdout === "") return parentSha;
+  const top = topRes.stdout;
+  if (runGit(top, ["merge-base", "--is-ancestor", parentSha, "HEAD"]).ok) return parentSha;
+  const realTop = fs.realpathSync(top);
+  const realFile = fs.realpathSync(absFile);
+  const statusRel = path.relative(realTop, realFile).split(path.sep).join("/");
+  if (statusRel === "" || statusRel.startsWith("..") || path.isAbsolute(statusRel))
+    return parentSha;
+  const commit = firstCommitHolding(top, ["HEAD"], statusRel, JSON.stringify(row));
+  if (commit === null) return parentSha;
+  const parent = runGit(top, ["rev-parse", "-q", "--verify", `${commit}^`]);
+  return parent.ok && parent.stdout !== "" ? parent.stdout : parentSha;
 }
 
 /**

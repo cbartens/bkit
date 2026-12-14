@@ -22,6 +22,7 @@ import { PACKAGE_RUNNER } from "../../shared/package-manager";
 import { CONFIG_DEFAULTS, type TaskCaps } from "../../shared/settings";
 import { getCoreRoot } from "../../shared/package-roots";
 import { taskCapDefaultsNamed } from "../../checks/before/repo";
+import { statusCommand } from "./status";
 import {
   blockHash,
   checkPlanText,
@@ -1684,6 +1685,109 @@ describe("bkit tests run --changed-since", () => {
         }),
       ]);
       expect(r.json.row).toEqual(rows()[0]);
+    },
+    timeout,
+  );
+
+  it(
+    "rebased build-group-start parentSha from status route scopes --changed-since to the group's own commits even after pruning",
+    async () => {
+      checkout(scripts({ [SHALLOW]: "x", [CHANGED]: "z" }));
+      fs.writeFileSync(path.join(cwd, ".gitignore"), "/logs/\n");
+      fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, "src/base.ts"), "export const base = 0;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "base");
+      const devBranch = gitIn("rev-parse", "--abbrev-ref", "HEAD");
+      gitIn("checkout", "-q", "-b", "feat/rebase-gate");
+
+      const statusRel = "docs/plans/202612/logs/1-rebase/status.jsonl";
+      const statusAbs = path.join(cwd, statusRel);
+      fs.mkdirSync(path.dirname(statusAbs), { recursive: true });
+      const append = (row: object) => fs.appendFileSync(statusAbs, `${JSON.stringify(row)}\n`);
+      append({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" });
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "chore: start build");
+      const g1Start = gitIn("rev-parse", "HEAD");
+
+      append({
+        type: "step-done",
+        workflow: "build",
+        step: "build-group-start",
+        status: "DONE",
+        at: "2026-12-01T00:01:00Z",
+        group: 1,
+        parentSha: g1Start,
+      });
+      fs.writeFileSync(path.join(cwd, "src/group1.ts"), "export const g1 = 1;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: group 1");
+      const g2Start = gitIn("rev-parse", "HEAD");
+
+      append({
+        type: "step-done",
+        workflow: "build",
+        step: "build-group-start",
+        status: "DONE",
+        at: "2026-12-01T00:02:00Z",
+        group: 2,
+        parentSha: g2Start,
+      });
+      fs.writeFileSync(path.join(cwd, "src/group2.ts"), "export const g2 = 2;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: group 2");
+
+      // Advance dev and rebase the feature branch, then prune the old pre-rebase commits.
+      gitIn("checkout", "-q", devBranch);
+      fs.writeFileSync(path.join(cwd, "src/dev-only.ts"), "export const devOnly = true;\n");
+      gitIn("add", "-A");
+      gitIn("commit", "-q", "-m", "feat: dev change");
+      gitIn("checkout", "-q", "feat/rebase-gate");
+      gitIn("rebase", "-q", devBranch);
+      gitIn("reflog", "expire", "--expire=now", "--all");
+      gitIn("gc", "--prune=now", "-q");
+
+      const rebasedG2Base = gitIn("rev-parse", "HEAD~1");
+      const out: string[] = [];
+      const err: string[] = [];
+      const routeCode = await runCommand(
+        [
+          "status",
+          "route",
+          `--file=${statusRel}`,
+          "--workflow=build",
+          "--step=build-group-start",
+          "--group=2",
+          "--json",
+        ],
+        [statusCommand],
+        {
+          classicVerbs: new Set(["status"]),
+          cwd,
+          io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+        },
+      );
+      expect(routeCode, err.join("")).toBe(0);
+      const routed = JSON.parse(out.join("")) as { parentSha: string };
+      expect(routed.parentSha).toBe(rebasedG2Base);
+
+      argsLog = path.join(bin, "args.log");
+      vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      const r = await run([
+        `--gate=${SHALLOW}`,
+        "--log=logs/test.md",
+        `--file=${statusRel}`,
+        "--workflow=build",
+        "--step=build-group-gate-2",
+        `--changed-since=${routed.parentSha}`,
+      ]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.json).toMatchObject({ verdict: "PASS", gate: CHANGED, failures: 0 });
+      const handed = fs.readFileSync(argsLog, "utf-8");
+      expect(handed).toContain("src/group2.ts");
+      expect(handed).not.toContain("src/dev-only.ts");
+      expect(handed).not.toContain("src/group1.ts");
     },
     timeout,
   );
@@ -5101,6 +5205,55 @@ describe("bkit tests red / green", () => {
       ]);
       expect(g.json.updated[0].diff).not.toContain("\n-");
       expect(report()).toContain("additive: no line of the test was removed");
+    });
+
+    it("groupStartSha maps a rebased build-group-start parentSha to the rebased commit's parent so updated tests keep their base even after pruning", async () => {
+      const gitIn = (...args: string[]) => {
+        const res = spawnSync("git", ["-C", cwd, ...args], { env: GIT_ENV, encoding: "utf-8" });
+        expect(res.status, res.stderr).toBe(0);
+        return res.stdout.trim();
+      };
+      fs.writeFileSync(path.join(cwd, TEST), body("5", "1"));
+      commitAll("existing tests");
+      const devBranch = gitIn("rev-parse", "--abbrev-ref", "HEAD");
+      gitIn("checkout", "-q", "-b", "feat/rebase-red");
+
+      fs.mkdirSync(path.join(cwd, "logs"), { recursive: true });
+      const statusAbs = path.join(cwd, STATUS);
+      fs.writeFileSync(
+        statusAbs,
+        `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-12-01T00:00:00Z" })}\n`,
+      );
+      const start = commitAll("start build");
+
+      fs.appendFileSync(
+        statusAbs,
+        `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-group-start", status: "DONE", at: "2026-12-01T00:01:00Z", group: 1, parentSha: start })}\n` +
+          `${JSON.stringify({ type: "step-done", workflow: "build", step: "build-plan-tests", status: "DONE", at: "2026-12-01T00:01:10Z", group: 1, attempt: 1, parentSha: start })}\n`,
+      );
+      fs.writeFileSync(path.join(cwd, TEST), body("5).not.toBe(6", "1"));
+      commitAll("plan tests");
+
+      // Advance dev, rebase the feature branch onto dev, and prune the old pre-rebase commits.
+      gitIn("checkout", "-q", devBranch);
+      fs.writeFileSync(path.join(cwd, "src/dev.ts"), "export const dev = 1;\n");
+      commitAll("dev advances");
+      gitIn("checkout", "-q", "feat/rebase-red");
+      gitIn("rebase", "-q", devBranch);
+      gitIn("reflog", "expire", "--expire=now", "--all");
+      gitIn("gc", "--prune=now", "-q");
+
+      const rebasedStart = gitIn("rev-parse", "HEAD~1");
+      expect(rebasedStart).not.toBe(start);
+
+      vi.stubEnv("FAKE_EXIT", "0");
+      vi.stubEnv("FAKE_JUNIT", junit(passed(`clamp > ${NAME}`)));
+      const r = await red();
+      expect(r.code).toBe(0);
+      expect(r.json.tests).toEqual([
+        expect.objectContaining({ testName: NAME, state: "updated", base: rebasedStart }),
+      ]);
+      expect(r.json.gaps).toEqual([]);
     });
   });
 

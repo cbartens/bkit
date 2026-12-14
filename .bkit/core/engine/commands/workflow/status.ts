@@ -51,6 +51,7 @@ import {
   type OpenDecision,
   openDecision,
   readRunPlan,
+  resolveGroupStartSha,
   sourceChangedSinceVerify,
 } from "./open-decision.js";
 import {
@@ -230,6 +231,7 @@ function route(
   workflow: string,
   step: string | undefined,
   group?: number,
+  file?: string,
 ) {
   const out: Record<string, unknown> = {
     verdict: null,
@@ -249,7 +251,26 @@ function route(
 
   if (step !== undefined) {
     const last = activeDoneSteps(runs, workflow, { step, group }).at(-1);
-    if (typeof last?.parentSha === "string") out.parentSha = last.parentSha;
+    if (typeof last?.parentSha === "string") {
+      if (step === "build-group-start" && file !== undefined) {
+        const raw = rows
+          .filter(
+            (r) =>
+              r.type === "step-done" &&
+              r.workflow === workflow &&
+              r.step === last.step &&
+              r.status === last.status &&
+              (r.group ?? r.subPlan) === (last.group ?? last.subPlan) &&
+              r.parentSha === last.parentSha &&
+              r.at === last.at,
+          )
+          .at(-1);
+        out.parentSha =
+          raw === undefined ? last.parentSha : resolveGroupStartSha(file, raw, last.parentSha);
+      } else {
+        out.parentSha = last.parentSha;
+      }
+    }
     if (typeof last?.source === "string") out.source = last.source;
     if (!last) {
       problems.verdict = `no DONE ${step} row in the active ${workflow} run`;
@@ -635,6 +656,7 @@ export const statusCommand: CommandSpec = {
           String(ctx.flags.workflow),
           step,
           positiveInt(ctx.flags.group, "group"),
+          file,
         );
         if (promptFile !== undefined) {
           const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
