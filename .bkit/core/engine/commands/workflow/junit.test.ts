@@ -1,11 +1,19 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCK_STATUS_FILE_ENV } from "../lib";
-import { logEnv, parseJunit, reportFailures, runGateUnderLock, underTestsLock } from "./junit";
+import {
+  caseLabel,
+  logEnv,
+  parseJunit,
+  reportFailures,
+  runGateUnderLock,
+  underTestsLock,
+} from "./junit";
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -351,5 +359,80 @@ describe("JUnit report symlink containment", () => {
     fs.symlinkSync(reportsDir, reportsDirSymlink, "dir");
     expect(reportFailures(reportsDirSymlink)).toBeNull();
     expect(reportFailures(path.join(root, "nonexistent-reports-dir"))).toBeNull();
+  });
+});
+
+describe("bkit-gate-changed static lint JUnit integration", () => {
+  it("parses warning-only lint XML from the gate template into non-null failures with file, rule, and scope labels", async () => {
+    const templatePath = path.resolve(".bkit/templates/scripts/ci/bkit-gate-changed.mjs");
+    const mod = (await import(pathToFileURL(templatePath).href)) as {
+      parseLintJson: (text: string, root?: string) => unknown[] | null;
+      groupDiagnosticsByFile: (
+        diagnostics: unknown[],
+        changedFiles: string[],
+        scopeReasons?: Map<string, string> | Record<string, string>,
+      ) => unknown[];
+      buildStaticJunitXml: (
+        stage: string,
+        fileFailures: unknown[],
+        opts?: { exitCode?: number; checkedFiles?: string[]; changedFiles?: string[] },
+      ) => string;
+      writeStaticJunit: (reportDir: string, stage: string, xml: string) => string | null;
+    };
+
+    const root = process.cwd();
+    const warningsJson = JSON.stringify([
+      {
+        filePath: path.join(root, "src/edited.ts"),
+        messages: [
+          {
+            ruleId: "no-unused-vars",
+            severity: 1,
+            message: "Value <T> & 'x' is unused",
+            line: 3,
+            column: 9,
+          },
+        ],
+      },
+      {
+        filePath: path.join(root, "src/imported.ts"),
+        messages: [
+          {
+            ruleId: "no-console",
+            severity: 1,
+            message: "Unexpected console statement",
+            line: 7,
+            column: 1,
+          },
+        ],
+      },
+    ]);
+
+    const diags = mod.parseLintJson(warningsJson, root);
+    expect(diags).not.toBeNull();
+    const grouped = mod.groupDiagnosticsByFile(diags!, ["src/edited.ts"]);
+    const xml = mod.buildStaticJunitXml("lint", grouped, { exitCode: 1 });
+
+    const dir = tmp();
+    const written = mod.writeStaticJunit(dir, "lint", xml);
+    expect(written).not.toBeNull();
+
+    const failures = reportFailures(dir);
+    expect(failures).not.toBeNull();
+    expect(failures).toHaveLength(2);
+    expect(failures!.map(caseLabel)).toEqual([
+      "src/edited.ts > lint [directly changed]: no-unused-vars",
+      "src/imported.ts > lint [in scope by import]: no-console",
+    ]);
+    expect(failures![0]!.detail).toContain("Value <T> & 'x' is unused");
+
+    const cleanDir = tmp();
+    const cleanXml = mod.buildStaticJunitXml("lint", [], {
+      exitCode: 0,
+      checkedFiles: ["src/edited.ts"],
+      changedFiles: ["src/edited.ts"],
+    });
+    mod.writeStaticJunit(cleanDir, "lint", cleanXml);
+    expect(reportFailures(cleanDir)).toEqual([]);
   });
 });

@@ -13,7 +13,22 @@ import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { planChanged } from "./bkit-gate-changed.mjs";
+import {
+  buildStaticJunitXml,
+  groupDiagnosticsByFile,
+  parseLintJson,
+  parseTscOutput,
+  planChanged,
+  writeStaticJunit,
+} from "./bkit-gate-changed.mjs";
+import {
+  buildStaticJunitXml as templateBuildStaticJunitXml,
+  groupDiagnosticsByFile as templateGroupDiagnosticsByFile,
+  parseLintJson as templateParseLintJson,
+  parseTscOutput as templateParseTscOutput,
+  writeStaticJunit as templateWriteStaticJunit,
+} from "../../.bkit/templates/scripts/ci/bkit-gate-changed.mjs";
+import { caseLabel, parseJunit, reportFailures } from "../../dist/commands/workflow/junit.js";
 
 const script = fileURLToPath(new URL("./bkit-gate-changed.mjs", import.meta.url));
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -28,12 +43,17 @@ function scratch(t) {
   return dir;
 }
 
-const gate = (files, env = {}) =>
-  spawnSync(process.execPath, [script, ...(Array.isArray(files) ? files : [files])], {
+const gate = (files, env = {}) => {
+  const mergedEnv = { ...process.env, ...env };
+  for (const [k, v] of Object.entries(mergedEnv)) {
+    if (v === undefined) delete mergedEnv[k];
+  }
+  return spawnSync(process.execPath, [script, ...(Array.isArray(files) ? files : [files])], {
     cwd: root,
     encoding: "utf-8",
-    env: { ...process.env, ...env },
+    env: mergedEnv,
   });
+};
 
 test("format skips a changed symlink instead of failing on it", (t) => {
   const dir = scratch(t);
@@ -106,4 +126,182 @@ test("named node --test stage writes a JUnit XML report into BKIT_TEST_REPORT_DI
   const xmlFiles = readdirSync(reports).filter((f) => f.startsWith("node-") && f.endsWith(".xml"));
   assert.equal(xmlFiles.length, 1, `expected one node-*.xml report, got ${xmlFiles.join(", ")}`);
   assert.match(readFileSync(join(reports, xmlFiles[0]), "utf-8"), /junit probe passes/);
+});
+
+test("lint-only failure writes per-file JUnit XML into BKIT_TEST_REPORT_DIR parsed as non-null failures", (t) => {
+  const dir = scratch(t);
+  const reports = join(dir, "reports");
+  const engineProbeDir = mkdtempSync(join(root, ".bkit", "core", "engine", "probe-lint-"));
+  t.after(() => rmSync(engineProbeDir, { recursive: true, force: true }));
+  const probe = join(engineProbeDir, `lint-only-${process.pid}.test.ts`);
+  writeFileSync(
+    probe,
+    'import { it } from "vitest";\n\nit("lint probe without assertion", () => {});\n',
+  );
+  const rel = relative(root, probe);
+  const res = gate(rel, { BKIT_TEST_REPORT_DIR: reports });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stderr, /failed: .*\blint\b/);
+  assert.doesNotMatch(res.stderr, /failed: .*\b(format|types)\b/);
+  const xmlFiles = readdirSync(reports).filter((f) => f.startsWith("lint-") && f.endsWith(".xml"));
+  assert.equal(xmlFiles.length, 1, `expected one lint-*.xml report, got ${xmlFiles.join(", ")}`);
+  const parsed = reportFailures(reports);
+  assert.ok(Array.isArray(parsed), "expected reportFailures to return non-null array");
+  assert.equal(parsed.length, 1, `expected 1 lint failure, got ${JSON.stringify(parsed)}`);
+  assert.equal(parsed[0].file, rel);
+  assert.match(parsed[0].name, /directly changed/);
+  assert.match(parsed[0].name, /vitest\(expect-expect\)/);
+  assert.match(caseLabel(parsed[0]), /directly changed/);
+  assert.match(caseLabel(parsed[0]), /vitest\(expect-expect\)/);
+});
+
+test("format-only failure writes per-file JUnit XML into BKIT_TEST_REPORT_DIR and clean pass writes 0 failures", (t) => {
+  const dir = scratch(t);
+  const failReports = join(dir, "fail-reports");
+  const bad = join(dir, `probe-${process.pid}-bad.md`);
+  writeFileSync(bad, "#   Probe\n\n\n\n*  item\n");
+  const badRel = relative(root, bad);
+  const badRes = gate(badRel, { BKIT_TEST_REPORT_DIR: failReports });
+  assert.equal(badRes.status, 1, badRes.stdout + badRes.stderr);
+  const failParsed = reportFailures(failReports);
+  assert.ok(Array.isArray(failParsed));
+  assert.equal(failParsed.length, 1);
+  assert.equal(failParsed[0].file, badRel);
+  assert.match(failParsed[0].name, /directly changed/);
+  assert.match(failParsed[0].name, /prettier/);
+
+  const okReports = join(dir, "ok-reports");
+  const ok = join(dir, `probe-${process.pid}-ok.md`);
+  writeFileSync(ok, "# Probe\n\n- item\n");
+  const okRes = gate(relative(root, ok), { BKIT_TEST_REPORT_DIR: okReports });
+  assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+  assert.deepEqual(reportFailures(okReports), []);
+});
+
+test("unset or empty BKIT_TEST_REPORT_DIR does not crash or write stray XML files", (t) => {
+  const dir = scratch(t);
+  const bad = join(dir, `probe-${process.pid}-no-report.md`);
+  writeFileSync(bad, "#   Probe\n\n\n\n*  item\n");
+  for (const env of [{ BKIT_TEST_REPORT_DIR: "" }, { BKIT_TEST_REPORT_DIR: undefined }]) {
+    const res = gate(relative(root, bad), env);
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    assert.match(res.stderr, /failed: format/);
+  }
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.endsWith(".xml")),
+    [],
+  );
+  // Direct helper call is also a safe no-op when reportDir is empty.
+  const unused = join(dir, "should-not-exist");
+  writeStaticJunit("", "lint", "<testsuite/>");
+  templateWriteStaticJunit("", "lint", "<testsuite/>");
+  assert.equal(readdirSync(dir).includes("should-not-exist"), false);
+  void unused;
+});
+
+test("both gate and template emit parseable JUnit XML for warning-only lint, scope labels, XML escaping, and tsc", () => {
+  const impls = [
+    {
+      label: "gate",
+      parseLintJson,
+      parseTscOutput,
+      groupDiagnosticsByFile,
+      buildStaticJunitXml,
+    },
+    {
+      label: "template",
+      parseLintJson: templateParseLintJson,
+      parseTscOutput: templateParseTscOutput,
+      groupDiagnosticsByFile: templateGroupDiagnosticsByFile,
+      buildStaticJunitXml: templateBuildStaticJunitXml,
+    },
+  ];
+
+  const eslintWarningsOnly = JSON.stringify([
+    {
+      filePath: join(root, "src/changed.ts"),
+      messages: [
+        {
+          ruleId: "no-unused-vars",
+          severity: 1,
+          message: "Type 'Array<string>' & \"quoted\" 'x' is unused",
+          line: 4,
+          column: 7,
+        },
+      ],
+    },
+    {
+      filePath: join(root, "src/importer.ts"),
+      messages: [
+        {
+          ruleId: "@typescript-eslint/no-explicit-any",
+          severity: 1,
+          message: "Unexpected any",
+          line: 12,
+          column: 3,
+        },
+      ],
+    },
+  ]);
+
+  const oxlintWarningsOnly = JSON.stringify({
+    diagnostics: [
+      {
+        message: "Avoid empty function",
+        code: "eslint(no-empty-function)",
+        severity: "warning",
+        filename: "src/importer.ts",
+        labels: [{ span: { line: 8, column: 2 } }],
+      },
+    ],
+  });
+
+  const tscOutput = [
+    "src/changed.ts(5,3): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "src/importer.ts(19,10): error TS2345: Argument of type 'Array<string>' is not assignable.",
+  ].join("\n");
+
+  for (const impl of impls) {
+    const eslintDiags = impl.parseLintJson(eslintWarningsOnly, root);
+    assert.ok(eslintDiags, `${impl.label}: parseLintJson failed on ESLint JSON`);
+    const grouped = impl.groupDiagnosticsByFile(eslintDiags, ["src/changed.ts"]);
+    const xml = impl.buildStaticJunitXml("lint", grouped, { exitCode: 1 });
+    const cases = parseJunit(xml);
+    assert.equal(cases.length, 2, `${impl.label}: expected 2 per-file cases`);
+    assert.equal(cases[0].file, "src/changed.ts");
+    assert.equal(cases[0].state, "failure");
+    assert.match(cases[0].name, /directly changed/);
+    assert.match(cases[0].name, /no-unused-vars/);
+    assert.match(cases[0].detail, /Type 'Array<string>' & "quoted" 'x' is unused/);
+    assert.equal(cases[1].file, "src/importer.ts");
+    assert.equal(cases[1].state, "failure");
+    assert.match(cases[1].name, /in scope by import/);
+    assert.match(cases[1].name, /@typescript-eslint\/no-explicit-any/);
+
+    const oxDiags = impl.parseLintJson(oxlintWarningsOnly, root);
+    assert.ok(oxDiags, `${impl.label}: parseLintJson failed on Oxlint JSON`);
+    const oxGrouped = impl.groupDiagnosticsByFile(oxDiags, ["src/changed.ts"]);
+    const oxCases = parseJunit(impl.buildStaticJunitXml("lint", oxGrouped, { exitCode: 1 }));
+    assert.equal(oxCases.length, 1);
+    assert.equal(oxCases[0].file, "src/importer.ts");
+    assert.match(oxCases[0].name, /in scope by import/);
+    assert.match(oxCases[0].name, /eslint\(no-empty-function\)/);
+
+    const tscDiags = impl.parseTscOutput(tscOutput, root);
+    const tscGrouped = impl.groupDiagnosticsByFile(tscDiags, ["src/changed.ts"]);
+    const tscCases = parseJunit(impl.buildStaticJunitXml("types", tscGrouped, { exitCode: 2 }));
+    assert.equal(tscCases.length, 2);
+    assert.match(tscCases[0].name, /directly changed/);
+    assert.match(tscCases[0].name, /TS2322/);
+    assert.match(tscCases[1].name, /in scope by import/);
+    assert.match(tscCases[1].name, /TS2345/);
+
+    // Stage-level fallback when exitCode !== 0 and no per-file diagnostics exist.
+    const fallbackCases = parseJunit(
+      impl.buildStaticJunitXml("lint", [], { exitCode: 2, fallbackOutput: "fatal <config> error" }),
+    );
+    assert.equal(fallbackCases.length, 1);
+    assert.equal(fallbackCases[0].state, "failure");
+    assert.match(fallbackCases[0].detail, /fatal <config> error/);
+  }
 });
