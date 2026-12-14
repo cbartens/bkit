@@ -6,7 +6,9 @@
  *   check   exit 1 when a total is above or below its ceiling, 0 when equal
  *   lower   rewrite both ceilings to the current totals; refuses when a total is above its ceiling
  *   update  --reason "<why>": rewrite both ceilings to the current totals, up or down; owner only,
- *           refuses unless stdin and stdout are a terminal and the person types the confirmation
+ *           refuses unless stdin and stdout are a terminal and the person types the confirmation;
+ *           refuses before asking when no total is above its ceiling, and names each other worktree
+ *           of the repo whose total on disk is above its own record, with a cd command
  * Counted text: check counts the *.md files on disk. Inside a git work tree, lower and update count
  *   them as staged in the index, name each file whose unstaged changes they leave out and each
  *   counted file whose staged change is not yet in HEAD, and refuse before any count while a
@@ -373,8 +375,67 @@ function next(ctx, reasonFor) {
   return rec;
 }
 
+/** `s` quoted for a POSIX shell. */
+const shellQuote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+
 /**
- * The write path of `update`. `confirm` receives one aligned line per folder with its old ceiling,
+ * Other worktrees of the repo at `root` where a folder's total on disk is above the ceiling in
+ * that worktree's own record, with how far above; unreadable ones are left out.
+ */
+function worktreesAbove(root) {
+  const out = git(root, ["worktree", "list", "--porcelain", "-z"]);
+  if (out === null) return [];
+  const self = fs.realpathSync(root);
+  const found = [];
+  for (const entry of names(out)) {
+    if (!entry.startsWith("worktree ")) continue;
+    const wt = entry.slice("worktree ".length);
+    if (!fs.existsSync(wt) || fs.realpathSync(wt) === self) continue;
+    let ctx;
+    try {
+      ctx = load(wt, path.join(wt, RECORD_REL));
+    } catch (e) {
+      if (e instanceof CeilingError) continue;
+      throw e;
+    }
+    const over = Object.keys(FOLDERS)
+      .map((n) => ({ n, ceiling: ctx.record?.[n]?.ceiling, total: ctx.state[n].total }))
+      .filter((r) => typeof r.ceiling === "number" && r.total > r.ceiling)
+      .map((r) => `${r.n} +${r.total - r.ceiling}`);
+    if (over.length > 0) found.push({ wt: fs.realpathSync(wt), over });
+  }
+  return found;
+}
+
+/** The refusal of an `update` that would raise nothing in `root`. */
+function nothingToRaise(root, ctx, why) {
+  const totals = Object.keys(FOLDERS)
+    .map((n) => `${n} ${ctx.state[n].total} of ${ctx.record[n].ceiling}`)
+    .join(", ");
+  const lines = [
+    `update refused: nothing to raise in ${root}; no total is above its ceiling: ${totals} words. The record is unchanged.`,
+  ];
+  if (Object.keys(FOLDERS).some((n) => ctx.state[n].total < ctx.record[n].ceiling)) {
+    lines.push(
+      "A total below its ceiling needs no owner: stage the text edits, then run: pnpm bkit:text:ceiling lower",
+    );
+  }
+  const elsewhere = worktreesAbove(root);
+  if (elsewhere.length > 0) {
+    lines.push("Above its ceiling in another folder of this repository; run update there:");
+    for (const { wt, over } of elsewhere) {
+      lines.push(
+        `  ${wt} (${over.join(", ")}):`,
+        `    cd ${shellQuote(wt)} && pnpm bkit:text:ceiling update --reason ${shellQuote(why)}`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The write path of `update`. Refuses before asking when no total is above its ceiling, and names
+ * any other worktree of the repo where one is. `confirm` receives one aligned line per folder with its old ceiling,
  * the signed change and the new ceiling, and resolves true only when the person typed the
  * confirmation; the record is written only then.
  * Returns true when written.
@@ -387,6 +448,13 @@ export async function updateCeilings({ root, record, reason, confirm }) {
   const why = (reason ?? "").trim();
   if (!why) {
     throw new CeilingError(`update refused: a non-empty --reason is required. Usage: ${UPDATE}`);
+  }
+  const rising = Object.keys(FOLDERS).filter((n) => {
+    const old = ctx.record?.[n]?.ceiling;
+    return typeof old !== "number" || ctx.state[n].total > old;
+  });
+  if (rising.length === 0) {
+    throw new CeilingError(nothingToRaise(path.resolve(root), ctx, why));
   }
   const proposed = next(ctx, why);
   const rows = Object.keys(FOLDERS).map((n) => {

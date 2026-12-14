@@ -250,6 +250,50 @@ describe("bkit-text-ceiling lower and update", () => {
     expect(run(["check"], fx).status).toBe(0);
   });
 
+  it.each([
+    { label: "every total at its ceiling", wf: 10, ceilings: { workflows: 10, prompts: 5 } },
+    { label: "a total below its ceiling", wf: 8, ceilings: { workflows: 10, prompts: 5 } },
+  ])(
+    "update with nothing to raise ($label) refuses before asking and leaves the record unchanged",
+    async ({ wf, ceilings }) => {
+      const fx = makeFixture({ "a.md": wf }, { "p.md": 5 }, ceilings);
+      const before = fs.readFileSync(fx.record, "utf-8");
+      const confirm = vi.fn(() => true);
+      await expect(
+        callUpdate({ root: fx.root, record: fx.record, reason: "why", confirm }),
+      ).rejects.toThrow(/nothing to raise/);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(fs.readFileSync(fx.record, "utf-8")).toBe(before);
+    },
+  );
+
+  it("update with a total below its ceiling and none above names the lower command", async () => {
+    const fx = makeFixture({ "a.md": 8 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
+    await expect(
+      callUpdate({ root: fx.root, record: fx.record, reason: "why", confirm: () => true }),
+    ).rejects.toThrow(/pnpm bkit:text:ceiling lower/);
+  });
+
+  it("update with nothing to raise names the other worktree whose total is above its ceiling, with a cd command", async () => {
+    const { fx, git } = repoFixture();
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-text-ceiling-wt-"));
+    made.push(parent);
+    const wt = path.join(parent, "build");
+    expect(git("worktree", "add", "-q", "-b", "build", wt).status).toBe(0);
+    fs.writeFileSync(path.join(wt, ".bkit/core/prompts/p1.md"), words(8));
+    const confirm = vi.fn(() => true);
+    const err = await callUpdate({ root: fx.root, record: fx.record, reason: "why", confirm }).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toMatch(/nothing to raise/);
+    expect(err?.message).toContain(fs.realpathSync(wt));
+    expect(err?.message).toContain("prompts +3");
+    expect(err?.message).toContain(`cd '${fs.realpathSync(wt)}' && pnpm bkit:text:ceiling update`);
+    expect(err?.message).not.toContain(`cd '${fs.realpathSync(fx.root)}'`);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it("update from a non-interactive caller refuses and leaves the record unchanged", () => {
     const fx = makeFixture({ "a.md": 20 }, { "p.md": 5 }, { workflows: 10, prompts: 5 });
     const before = fs.readFileSync(fx.record, "utf-8");
