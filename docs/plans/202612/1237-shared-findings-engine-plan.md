@@ -154,7 +154,7 @@ Three review steps report findings in one shared format: the build challenge, pl
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-14)_
 
 ---
 
@@ -184,7 +184,7 @@ Three review steps report findings in one shared format: the build challenge, pl
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-14)_
 
 ---
 
@@ -198,6 +198,7 @@ Three review steps report findings in one shared format: the build challenge, pl
   - A) Follow the status-row naming reference for free-text explanations (`why` on `finding-check` rows) — keeps free-text explanations distinct from fixed-list reasons across status rows (`#1193` § Field names) and avoids a later rename.
   - B) Keep the parent design's draft field name (`reason` on `finding-check` rows) — matches the parent design's draft schema text verbatim (`docs/plans/202612/883-validate-findings-make-design.md` § Data Model), at the cost of diverging from `#1193` § Field names.
   - Recommended: A) Follow the status-row naming reference (`why`) — earlier owner-settled conventions govern status-row field naming, and the parent design explicitly defers check-row naming to that convention (`Decision order` step 2: `#1193` and `#883` § Risks).
+  - **Settled (owner, 2026-12-14):** A) `why` on `finding-check` rows and `--why` on `bkit review check` (decision `1237-finding-check-explanation-field-why`).
   - Default if unanswered: the plan assumes A (`why` on `finding-check` rows and a single canonical `--why` flag on `bkit review check`, with no unused alias per decision `489-no-code-without-a-production-caller`).
 - **Assumption:** The new status row type name `finding-check` is valid under `#1193` (it does not use any reserved prefix `directed-*`, `owner-*`, `manager-*`, or `manage-*`, and is listed in `ENGINE_ROW_TYPES` and both `MARK_ROWS` copies) → If `#1193` later reserves `finding-*`, `bkit status row` and `bkit-harvest.mjs` parity tests would require a rename.
 - **Assumption:** A planned test that stays green before its fix keeps `bkit tests red`'s existing exit-1 gap handling and leaves the finding unsettled/needs-validation with no new refusal → If a new refusal were expected, Step 7's test-first loop would need an extra route.
@@ -206,7 +207,7 @@ Three review steps report findings in one shared format: the build challenge, pl
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-14)_
 
 ---
 
