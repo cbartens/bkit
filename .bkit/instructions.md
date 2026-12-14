@@ -10894,7 +10894,7 @@ Add one `Derived Test Matrix` row per test in that `TEST FIRST`: ``| {test name}
 Shape it by the owner's direction, if given.
 Place it:
 **If** `From: verify` **and** group `{GROUP}` stays within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests with it → put it inside group `{GROUP}`.
-**If** `From: verify` **and** it would take group `{GROUP}` over either cap → put it in a new group right after `{GROUP}`. Add 1 to every later group's number, in its markers and its `### TASK GROUP` heading.
+**If** `From: verify` **and** it would take group `{GROUP}` over either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
 A fix that changes what an earlier task's planned test asserts names that test (same file, same name) on the rewritten or new task's `**TEST FIRST:**` too: the build takes it over and records it failing again, and `tests plan-check` lists it under `takeovers`.
 Check the plan:
 **If** exit non-zero → **Failure Path** naming each problem in the report.

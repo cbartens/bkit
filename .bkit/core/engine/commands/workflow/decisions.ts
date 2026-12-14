@@ -77,6 +77,7 @@ import {
   runPlanPath,
   skipProblem,
   splitReason,
+  tickCarriedVerifyTasks,
   tickDecisionTasks,
   undecidedBesidesLoop,
   type DecisionItem,
@@ -1362,7 +1363,7 @@ export const decisionsCommand: CommandSpec = {
     },
     route: {
       summary:
-        "Settle an answered pause for /bkit-build: the route it takes, the step and sub-step it goes to, the loop allowance it grants and the accepted tasks it ticks, once. With --rerun, an open gate-only red pause is answered Try again first. Exit 6 for an open or invalid pause, and exit 2 for a missing or unknown From or a From: verify pause without a numeric Group, with nothing written.",
+        "Settle an answered pause for /bkit-build: the route it takes, the step and sub-step it goes to, the loop allowance it grants and the accepted or carried-forward tasks it ticks, once. With --rerun, an open gate-only red pause is answered Try again first. Exit 6 for an open or invalid pause, and exit 2 for a missing or unknown From or a From: verify pause without a numeric Group, with nothing written.",
       use: "workflow",
       flags: [
         { name: "file", type: "string", required: true, help: "the decision file" },
@@ -1593,9 +1594,13 @@ export const decisionsCommand: CommandSpec = {
             group: from === "verify" ? group : undefined,
           }).granted;
         const ticked =
-          route === "continue" && planText !== null
-            ? tickDecisionTasks(planFile, readIf, file, from === "verify" ? group : undefined)
-            : [];
+          planText === null
+            ? []
+            : route === "continue"
+              ? tickDecisionTasks(planFile, readIf, file, from === "verify" ? group : undefined)
+              : route === "fix" && from === "verify" && group !== undefined
+                ? tickCarriedVerifyTasks(planFile, readIf, file, group)
+                : [];
         ctx.emit({
           ...base,
           ticked,

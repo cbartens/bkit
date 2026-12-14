@@ -1542,6 +1542,19 @@ describe("build", () => {
     expect(pause).toContain("**TEST EXCEPTION:**");
   });
 
+  it("a verify Fix now placed in a new group ticks the gapped task as carried by the new fix task", () => {
+    const pause = section(build, /Decision Pause/);
+    const fix = pause.slice(
+      pause.indexOf("- **Fix now**:"),
+      pause.indexOf("6. Write the decisions"),
+    );
+    const newGroup = fix
+      .split("\n")
+      .find((line) => line.includes("new group right after `{GROUP}`"));
+    expect(newGroup, "new-group placement line").toBeDefined();
+    expect(newGroup).toMatch(/tick[^\n]*gapped task[^\n]*`\[x\]`[^\n]*gaps carried by TASK \{N\}/i);
+  });
+
   it("a Fix now challenge task is rewritten to the owner's direction in place", () => {
     const pause = section(build, /Decision Pause/);
     const fixNow = pause.slice(pause.indexOf("- **Fix now**:"));

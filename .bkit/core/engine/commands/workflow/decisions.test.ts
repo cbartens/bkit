@@ -4911,6 +4911,240 @@ describe("bkit decisions route", () => {
       }
     }
   });
+
+  const newGroupPlan = (
+    o: {
+      task1Ticked?: boolean;
+      task2Ticked?: boolean;
+      task2Suffix?: string;
+      fixInGroup1?: boolean;
+      extraFixInGroup2?: number;
+      extraFixInGroup1?: number;
+    } = {},
+  ) =>
+    [
+      "# Plan",
+      "",
+      "## The work",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Group 1 title",
+      "",
+      ...taskBlock(1, { ticked: o.task1Ticked ?? true }),
+      ...(o.task2Suffix === undefined
+        ? taskBlock(2, { ticked: o.task2Ticked ?? false })
+        : [
+            "<!-- bkit:task 2 start -->",
+            `- [${o.task2Ticked === true ? "x" : " "}] **TASK 2:** Task 2 title.${o.task2Suffix}`,
+            "  - **DONE WHEN:** passes",
+            "  - **TEST FIRST:**",
+            `    - \`${TEST_FILE}\` \`case 2\` fails on the stub`,
+            "<!-- bkit:task 2 end -->",
+            "",
+          ]),
+      ...taskBlock(3, { ticked: true }),
+      ...(o.fixInGroup1 === true ? taskBlock(4) : []),
+      ...(o.extraFixInGroup1 === undefined ? [] : taskBlock(o.extraFixInGroup1)),
+      "<!-- bkit:group 1 end -->",
+      "",
+      ...(o.fixInGroup1 === true
+        ? []
+        : [
+            "<!-- bkit:group 2 start -->",
+            "### TASK GROUP 2: Fix group 1 gaps",
+            "",
+            ...taskBlock(4),
+            ...(o.extraFixInGroup2 === undefined ? [] : taskBlock(o.extraFixInGroup2)),
+            "<!-- bkit:group 2 end -->",
+            "",
+          ]),
+    ].join("\n");
+
+  const countedFixFixture = (o: {
+    plan: string;
+    items: Array<{ q: number; title: string; answer: string; fixTask?: number }>;
+    gate?: "FAIL";
+  }) => {
+    const pause = [
+      "Question: VERIFY_GAPS",
+      "From: verify",
+      "Group: 1",
+      "Verify attempt: 2",
+      "",
+      ...o.items.flatMap((it) => [
+        `**Q${it.q} — ${it.title}:** MEDIUM: gap remains. Accept it?`,
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: B) Fix now — step 1: fix required",
+        "Default if unanswered: the run waits for you; taken as B when nobody can be asked",
+        "",
+      ]),
+    ].join("\n");
+    const f = fixture({
+      pause,
+      rows: () => [
+        {
+          type: "decision-counts",
+          workflow: "build",
+          at: at(4),
+          file: "docs/plans/202610/logs/7-x/build-decision-1-1.md",
+          sourceChanged: false,
+          ...(o.gate === undefined ? {} : { gate: o.gate }),
+          provenance: 1,
+        },
+        ...o.items.map((it, idx) => ({
+          type: "decision-answer",
+          workflow: "build",
+          at: at(5 + idx),
+          file: "docs/plans/202610/logs/7-x/build-decision-1-1.md",
+          q: it.q,
+          answer: it.answer,
+          by: "owner",
+          ...(it.fixTask === undefined ? {} : { fixTask: it.fixTask }),
+        })),
+      ],
+    });
+    fs.writeFileSync(f.plan, o.plan);
+    return f;
+  };
+
+  it("decisions route ticks a verify Fix now gapped task as carried when its fix task is placed in a later group so plan-check passes and context brief --next picks the new group", async () => {
+    // 1. Full group 1 + new group 2 holding TASK 4: TASK 2 is ticked as carried, plan-check passes,
+    // and context brief --next picks group 2 instead of re-briefing group 1.
+    const carried = countedFixFixture({
+      plan: newGroupPlan(),
+      items: [{ q: 1, title: "Task 2 gap", answer: "Fix now — add test", fixTask: 4 }],
+    });
+    const r = await carried.route();
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      step: "build-plan-tasks",
+      number: 7,
+      ticked: [2],
+    });
+    const updatedPlan = fs.readFileSync(carried.plan, "utf-8");
+    expect(updatedPlan).toContain("- [x] **TASK 2:** Task 2 title. — gaps carried by TASK 4");
+    expect(ticks(carried.plan)).toEqual([1, 2, 3]);
+
+    // Idempotent on repeat: nothing ticked again and no duplicate suffix.
+    const repeat = await carried.route();
+    expect(repeat.code).toBe(0);
+    expect(repeat.json).toMatchObject({ route: "fix", ticked: [] });
+    expect(fs.readFileSync(carried.plan, "utf-8")).toBe(updatedPlan);
+
+    // tests plan-check accepts the carried-task heading cleanly.
+    const planCheck = await run(
+      [
+        "tests",
+        "plan-check",
+        `--plan=${carried.plan}`,
+        "--existence=report",
+        "--no-packing",
+        `--log=${path.join(carried.logs, "build-plan-check.md")}`,
+      ],
+      carried.root,
+    );
+    expect(planCheck.code, JSON.stringify({ err: planCheck.err, json: planCheck.json })).toBe(0);
+
+    // Step 7's context brief --next sees group 1 finished and immediately briefs group 2.
+    const brief = await run(
+      [
+        "context",
+        "brief",
+        `--plan=${carried.plan}`,
+        "--next",
+        `--dir=${carried.logs}`,
+        `--file=${carried.status}`,
+      ],
+      carried.root,
+    );
+    expect(brief.code).toBe(0);
+    expect(brief.json).toMatchObject({ group: 2, tasks: [4] });
+
+    // 2. Same-group Fix now (TASK 4 placed inside group 1): TASK 2 stays unticked.
+    const sameGroup = countedFixFixture({
+      plan: newGroupPlan({ fixInGroup1: true }),
+      items: [{ q: 1, title: "Task 2 gap", answer: "Fix now — add test", fixTask: 4 }],
+    });
+    const sameRes = await sameGroup.route();
+    expect(sameRes.code).toBe(0);
+    expect(sameRes.json).toMatchObject({ route: "fix", ticked: [] });
+    expect(ticks(sameGroup.plan)).toEqual([1, 3]);
+
+    // 3. Mixed Accept (Task 1) + carried Fix now (Task 2 -> TASK 4 in group 2):
+    // green gate ticks both Task 1 and carried Task 2 so group 1 finishes; red gate ticks only carried Task 2.
+    const mixedGreen = countedFixFixture({
+      plan: newGroupPlan({ task1Ticked: false }),
+      items: [
+        { q: 1, title: "Task 1 gap", answer: "Accept — minor" },
+        { q: 2, title: "Task 2 gap", answer: "Fix now — add test", fixTask: 4 },
+      ],
+    });
+    const mixedGreenRes = await mixedGreen.route();
+    expect(mixedGreenRes.code).toBe(0);
+    expect(mixedGreenRes.json).toMatchObject({ route: "fix", ticked: [1, 2] });
+    expect(ticks(mixedGreen.plan)).toEqual([1, 2, 3]);
+
+    const mixedRed = countedFixFixture({
+      plan: newGroupPlan({ task1Ticked: false }),
+      gate: "FAIL",
+      items: [
+        { q: 1, title: "Task 1 gap", answer: "Accept — minor" },
+        { q: 2, title: "Task 2 gap", answer: "Fix now — add test", fixTask: 4 },
+      ],
+    });
+    const mixedRedRes = await mixedRed.route();
+    expect(mixedRedRes.code).toBe(0);
+    expect(mixedRedRes.json).toMatchObject({ route: "fix", ticked: [2] });
+    expect(ticks(mixedRed.plan)).toEqual([2, 3]);
+
+    // 4. Multiple carried fix tasks for the same gapped task list every carrier task.
+    const multiCarried = countedFixFixture({
+      plan: newGroupPlan({ extraFixInGroup2: 5 }),
+      items: [
+        { q: 1, title: "Task 2 gap A", answer: "Fix now — fix A", fixTask: 4 },
+        { q: 2, title: "Task 2 gap B", answer: "Fix now — fix B", fixTask: 5 },
+      ],
+    });
+    const multiRes = await multiCarried.route();
+    expect(multiRes.code).toBe(0);
+    expect(multiRes.json).toMatchObject({ route: "fix", ticked: [2] });
+    expect(fs.readFileSync(multiCarried.plan, "utf-8")).toContain(
+      "- [x] **TASK 2:** Task 2 title. — gaps carried by TASK 4, TASK 5",
+    );
+
+    // 5. Split fixes (one in group 1, one in group 2) for the same task leave TASK 2 open in group 1.
+    const splitFixes = countedFixFixture({
+      plan: newGroupPlan({ extraFixInGroup1: 5 }),
+      items: [
+        { q: 1, title: "Task 2 gap A", answer: "Fix now — in group 1", fixTask: 5 },
+        { q: 2, title: "Task 2 gap B", answer: "Fix now — in group 2", fixTask: 4 },
+      ],
+    });
+    const splitRes = await splitFixes.route();
+    expect(splitRes.code).toBe(0);
+    expect(splitRes.json).toMatchObject({ route: "fix", ticked: [] });
+    expect(ticks(splitFixes.plan)).toEqual([1, 3]);
+
+    // 6. When step 5 already ticked TASK 2 as carried, decisions route is a no-op for TASK 2
+    // and still ticks an unticked Accept task in the same group.
+    const alreadyTicked = countedFixFixture({
+      plan: newGroupPlan({
+        task1Ticked: false,
+        task2Ticked: true,
+        task2Suffix: " — gaps carried by TASK 4",
+      }),
+      items: [
+        { q: 1, title: "Task 1 gap", answer: "Accept — minor" },
+        { q: 2, title: "Task 2 gap", answer: "Fix now — add test", fixTask: 4 },
+      ],
+    });
+    const alreadyRes = await alreadyTicked.route();
+    expect(alreadyRes.code).toBe(0);
+    expect(alreadyRes.json).toMatchObject({ route: "fix", ticked: [1] });
+    expect(ticks(alreadyTicked.plan)).toEqual([1, 2, 3]);
+  });
 });
 
 describe("bkit decisions route with missing verification evidence", () => {

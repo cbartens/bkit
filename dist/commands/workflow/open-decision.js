@@ -891,6 +891,91 @@ export function tickDecisionTasks(planFile, read, rel, group) {
         fs.writeFileSync(planFile, lines.join(text.includes("\r\n") ? "\r\n" : "\n"));
     return ticked;
 }
+/**
+ * Ticks, once, each gapped task in `group` whose `From: verify` `Fix now` answer(s) placed every
+ * fix task in a later group (`fixTask.group > group`), appending ` — gaps carried by TASK {M}` so
+ * Step 7 moves straight to the new group instead of re-briefing `group`. When every `Fix now` item
+ * in the pause moved to a later group and the gate is not red, also ticks any `Accept` task in
+ * `group` so no open task remains behind in `group`.
+ */
+export function tickCarriedVerifyTasks(planFile, read, rel, group) {
+    const header = decisionFileHeader(read, rel);
+    if (header.From !== "verify" || header.Group !== String(group))
+        return [];
+    const text = fs.readFileSync(planFile, "utf-8");
+    const blocks = parsePlanBlocks(text);
+    if (blocks.errors.length > 0)
+        return [];
+    const items = decisionItems(read, rel);
+    const loop = loopItemOf(items, undecidedBesidesLoop(read, rel).hasLoop);
+    const gaps = items.filter((it) => it !== loop);
+    const fixNowItems = gaps.filter((it) => /^Fix now\b/.test(it.decision ?? ""));
+    if (fixNowItems.length === 0)
+        return [];
+    const byNumber = new Map(blocks.tasks.map((t) => [t.task, t]));
+    const isCarried = (it) => {
+        const fix = it.fixTask === null ? undefined : byNumber.get(it.fixTask);
+        return fix !== undefined && fix.group > group;
+    };
+    const allFixNowCarried = fixNowItems.every(isCarried);
+    const byGappedTask = new Map();
+    for (const it of gaps) {
+        const m = /^task\s+(\d+)\b/i.exec(it.title.trim());
+        if (m === null)
+            continue;
+        const n = Number(m[1]);
+        if (byNumber.get(n)?.group !== group)
+            continue;
+        const list = byGappedTask.get(n);
+        if (list === undefined)
+            byGappedTask.set(n, [it]);
+        else
+            list.push(it);
+    }
+    const carriedBy = new Map();
+    for (const [n, taskItems] of byGappedTask) {
+        const taskFixes = taskItems.filter((it) => /^Fix now\b/.test(it.decision ?? ""));
+        if (taskFixes.length === 0)
+            continue;
+        if (taskItems.some((it) => it.decision === null || it.rejected))
+            continue;
+        if (!taskFixes.every(isCarried))
+            continue;
+        carriedBy.set(n, [...new Set(taskFixes.map((it) => it.fixTask))].sort((a, b) => a - b));
+    }
+    const acceptedSet = allFixNowCarried && decisionProblem(header, group) === null
+        ? new Set(acceptedTaskNumbers(read, rel))
+        : new Set();
+    if (carriedBy.size === 0 && acceptedSet.size === 0)
+        return [];
+    const lines = text.split(/\r?\n/);
+    const ticked = [];
+    const tickTask = (task, suffix) => {
+        for (let i = task.line - 1; i < task.end; i++) {
+            const box = TASK_BOX.exec(lines[i]);
+            if (box === null || Number(box[3]) !== task.task)
+                continue;
+            if (box[2] === " ") {
+                let updated = lines[i].replace(/^(\s*)- \[ \] /, "$1- [x] ");
+                if (suffix !== undefined && !updated.trimEnd().endsWith(suffix))
+                    updated = `${updated.trimEnd()}${suffix}`;
+                lines[i] = updated;
+                ticked.push(task.task);
+            }
+            break;
+        }
+    };
+    for (const task of blocks.tasks.filter((t) => t.group === group)) {
+        const carriers = carriedBy.get(task.task);
+        if (carriers !== undefined)
+            tickTask(task, ` — gaps carried by ${carriers.map((m) => `TASK ${m}`).join(", ")}`);
+        else if (acceptedSet.has(task.task))
+            tickTask(task);
+    }
+    if (ticked.length > 0)
+        fs.writeFileSync(planFile, lines.join(text.includes("\r\n") ? "\r\n" : "\n"));
+    return ticked;
+}
 /** The pauses whose `decisions counts` takes no flags, so a resume can write their row. */
 export const BARE_COUNT_QUESTIONS = ["CHALLENGE", "CHANGED_TESTS", "UNPROVEN"];
 /**

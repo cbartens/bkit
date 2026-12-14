@@ -293,7 +293,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
        - Shape it by the owner's direction, if given.
        - Place it:
          - **If** `From: verify` **and** group `{GROUP}` stays within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests with it → put it inside group `{GROUP}`.
-         - **If** `From: verify` **and** it would take group `{GROUP}` over either cap → put it in a new group right after `{GROUP}`. Add 1 to every later group's number, in its markers and its `### TASK GROUP` heading.
+         - **If** `From: verify` **and** it would take group `{GROUP}` over either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
          - **If** `From: holistic`, `From: tests` **or** `From: challenge` → put it in a new last group, keeping each new group within the caps.
      - A fix that changes what an earlier task's planned test asserts names that test (same file, same name) on the rewritten or new task's `**TEST FIRST:**` too: the build takes it over and records it failing again, and `tests plan-check` lists it under `takeovers`.
      - Check the plan:
@@ -315,7 +315,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    "{BKIT}" ledgers commit --root="{WORKTREE_PATH}" --month={YYYYMM} --fid={FID} --mode=commit --path="docs/plans/{YYYYMM}/{FID}-plan.md" --message="docs({FID}): test exception accepted by owner bkit [skip ci]" >/dev/null || exit 1
    ```
 
-   Route the answers through the engine. It picks the route, gives a used-up verify, holistic or tests loop one more allowance, ticks the accepted tasks once, and settles the challenge round, so run it once:
+   Route the answers through the engine once: it picks the route, grants a used-up loop one more allowance, ticks accepted or carried tasks once, and settles the challenge round:
 
    ```bash
    "{BKIT}" decisions route --file="docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md"
