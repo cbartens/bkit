@@ -68,6 +68,7 @@ import { WORKFLOW_FLAG, readRuns } from "./status.js";
 
 const WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
 const ORIGIN_DEV = `origin/${DEV}`;
+const LOCAL_DEV = `refs/heads/${DEV}`;
 
 export const EXIT_REBASE_CONFLICT = 3;
 export const EXIT_FETCH = 4;
@@ -1555,49 +1556,81 @@ function committedLines(root: string, rev: string, file: string): string[] {
   return result.stdout.split("\n").filter(Boolean);
 }
 
-/** True when some origin/dev commit since the merge base holds the branch's tree entry for the file. */
-function devHeldEntry(root: string, base: string, file: string, entry: string | null): boolean {
+/** True when some `target` commit since the merge base holds the branch's tree entry for the file. */
+function devHeldEntry(
+  root: string,
+  base: string,
+  file: string,
+  entry: string | null,
+  target: string,
+): boolean {
   const log = cleanupRead(
     root,
-    ["rev-list", "--full-history", `${base}..${ORIGIN_DEV}`, "--", file],
+    ["rev-list", "--full-history", `${base}..${target}`, "--", file],
     true,
   );
-  if (!log.ok) throw new Error(`cannot inspect ${base}..${ORIGIN_DEV} for ${file}: ${log.stderr}`);
+  if (!log.ok) throw new Error(`cannot inspect ${base}..${target} for ${file}: ${log.stderr}`);
   return log.stdout
     .split("\n")
     .filter(Boolean)
     .some((commit) => treeEntry(root, commit, file) === entry);
 }
 
-/** Branch changes absent from dev, including deletions and tree-entry mode/type. */
-export function notOnDev(root: string, branch: string): string[] {
-  const base = git(root, ["merge-base", ORIGIN_DEV, branch]);
-  if (base === null) return [`${branch}: no common history with ${ORIGIN_DEV}`];
+/**
+ * Files the branch changed whose content `target` does not hold, including deletions
+ * and tree-entry mode/type. Throws when the comparison cannot be made.
+ */
+function unlandedFiles(root: string, branch: string, target: string): string[] {
+  const base = git(root, ["merge-base", target, branch]);
+  if (base === null) throw new Error(`${branch}: no common history with ${target}`);
   const changed = cleanupRead(root, ["diff", "--name-only", "-z", "--no-renames", base, branch]);
-  if (!changed.ok) return [`cannot inspect ${branch}: ${changed.stderr}`];
+  if (!changed.ok) throw new Error(`cannot inspect ${branch}: ${changed.stderr}`);
+  return changed.stdout
+    .split("\0")
+    .filter((file) => file !== "" && file !== "docs/roadmap.md")
+    .filter((file) => {
+      const feature = treeEntry(root, branch, file);
+      const dev = treeEntry(root, target, file);
+      if (feature === dev) return false;
+      if (devHeldEntry(root, base, file, feature, target)) return false;
+      if (
+        feature === null ||
+        dev === null ||
+        !file.endsWith(".jsonl") ||
+        !/^100(?:644|755) blob /.test(feature) ||
+        feature.split(" ").slice(0, 2).join(" ") !== dev.split(" ").slice(0, 2).join(" ")
+      )
+        return true;
+      const before = new Set(committedLines(root, base, file));
+      const onDev = new Set(committedLines(root, target, file));
+      return committedLines(root, branch, file).some(
+        (line) => !before.has(line) && !onDev.has(line),
+      );
+    });
+}
+
+/** Branch changes absent from origin/dev, including deletions and tree-entry mode/type. */
+export function notOnDev(root: string, branch: string): string[] {
   try {
-    return changed.stdout
-      .split("\0")
-      .filter((file) => file !== "" && file !== "docs/roadmap.md")
-      .filter((file) => {
-        const feature = treeEntry(root, branch, file);
-        const dev = treeEntry(root, ORIGIN_DEV, file);
-        if (feature === dev) return false;
-        if (devHeldEntry(root, base, file, feature)) return false;
-        if (
-          feature === null ||
-          dev === null ||
-          !file.endsWith(".jsonl") ||
-          !/^100(?:644|755) blob /.test(feature) ||
-          feature.split(" ").slice(0, 2).join(" ") !== dev.split(" ").slice(0, 2).join(" ")
-        )
-          return true;
-        const before = new Set(committedLines(root, base, file));
-        const onDev = new Set(committedLines(root, ORIGIN_DEV, file));
-        return committedLines(root, branch, file).some(
-          (line) => !before.has(line) && !onDev.has(line),
-        );
-      });
+    return unlandedFiles(root, branch, ORIGIN_DEV);
+  } catch (error) {
+    return [(error as Error).message];
+  }
+}
+
+/**
+ * Branch changes absent from both origin/dev and local dev, so work squash-landed on
+ * local dev and not yet pushed counts as landed. A file is landed when either branch
+ * holds its content; any comparison that cannot be made keeps every file unlanded.
+ */
+function notLanded(root: string, branch: string): string[] {
+  try {
+    const remote = unlandedFiles(root, branch, ORIGIN_DEV);
+    if (remote.length === 0) return remote;
+    if (git(root, ["rev-parse", "--verify", "--quiet", `${LOCAL_DEV}^{commit}`]) === null)
+      return remote;
+    const local = new Set(unlandedFiles(root, branch, LOCAL_DEV));
+    return remote.filter((file) => local.has(file));
   } catch (error) {
     return [(error as Error).message];
   }
@@ -1821,9 +1854,11 @@ export function removeWorktree(
         log(`cannot read local ${branch}; cleanup evidence unavailable — preserved`);
         return result(false, "unavailable");
       }
-      const missing = notOnDev(root, expected);
+      const missing = notLanded(root, expected);
       if (missing.length > 0) {
-        log(`${branch} carries work ${ORIGIN_DEV} does not — preserved: ${missing.join(", ")}`);
+        log(
+          `${branch} carries work neither ${ORIGIN_DEV} nor local ${DEV} holds — preserved: ${missing.join(", ")}`,
+        );
         return result(false, "not-landed");
       }
       const remote = remoteHas(root, branch);
@@ -1833,7 +1868,7 @@ export function removeWorktree(
       }
       if (remote === "yes") {
         fetchBranch(root, branch);
-        const remoteMissing = notOnDev(root, `refs/remotes/origin/${branch}`);
+        const remoteMissing = notLanded(root, `refs/remotes/origin/${branch}`);
         if (remoteMissing.length > 0) {
           log(
             `remote origin/${branch} holds unlanded work — local worktree and remote branch preserved: ${remoteMissing.join(", ")}`,

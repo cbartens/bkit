@@ -1509,6 +1509,45 @@ describe("bkit worktrees remove", () => {
       expect(remoteHas(origin)).toBe(false);
     });
 
+    /** Two branch commits squashed onto local dev only; origin/dev never sees them. */
+    function squashOntoLocalDev(cwd: string) {
+      withOrigin(cwd);
+      git(cwd, "push", "-q", "origin", "dev");
+      const wt = linked(cwd, FID, true);
+      fs.writeFileSync(path.join(wt, "a.txt"), "branch a\n");
+      git(wt, "add", "a.txt");
+      git(wt, "commit", "-qm", "branch a");
+      fs.writeFileSync(path.join(wt, "b.txt"), "branch b\n");
+      git(wt, "add", "b.txt");
+      git(wt, "commit", "-qm", "branch b");
+      git(cwd, "merge", "-q", "--squash", `feat/${FID}`);
+      git(cwd, "commit", "-qm", "squash-land branch");
+      return wt;
+    }
+
+    it("removes the worktree when its work landed on local dev only, as a squash", async () => {
+      const cwd = repo();
+      const wt = squashOntoLocalDev(cwd);
+      const r = await remove(cwd, `--branch=feat/${FID}`);
+      expect(r.code).toBe(0);
+      expect(r.json).toMatchObject({ removed: true, reason: null, branchDeleted: true });
+      expect(fs.existsSync(wt)).toBe(false);
+      expect(git(cwd, "branch", "--list", `feat/${FID}`)).toBe("");
+    });
+
+    it("still refuses as not-landed when a branch file differs from local dev", async () => {
+      const cwd = repo();
+      const wt = squashOntoLocalDev(cwd);
+      fs.writeFileSync(path.join(wt, "a.txt"), "branch a\nunlanded edit\n");
+      git(wt, "commit", "-qam", "unlanded edit");
+      const r = await remove(cwd, `--branch=feat/${FID}`);
+      expect(r.json).toMatchObject({ removed: false, reason: "not-landed", branchDeleted: false });
+      expect(r.err).toContain("a.txt");
+      expect(r.err).not.toContain("b.txt");
+      expect(fs.existsSync(wt)).toBe(true);
+      expect(git(cwd, "branch", "--list", `feat/${FID}`)).toContain(`feat/${FID}`);
+    });
+
     it("an unmarked worktree holding the branch blocks BOTH deletes and is named", async () => {
       const cwd = repo();
       const origin = withOrigin(cwd);
