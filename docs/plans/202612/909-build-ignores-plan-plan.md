@@ -126,7 +126,7 @@ Build never stops for a plan review. Every report says plainly which plans the o
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-15)_
 
 ---
 
@@ -149,7 +149,7 @@ Build never stops for a plan review. Every report says plainly which plans the o
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-15)_
 
 ---
 
@@ -166,21 +166,24 @@ Build never stops for a plan review. Every report says plainly which plans the o
   - A) Keep the first owner review valid in this change, and handle revision-triggered re-review in a follow-up — keeps the engine simple because build itself edits the plan file (task ticks, challenge groups, takeover groups), at the cost of not automatically flagging a post-review edit.
   - B) Record a hash of the non-runbook plan sections on the owner's `decision-answer` row and mark the plan unreviewed whenever those sections change — catches post-review edits automatically, but adds a canonical section-hashing layer and extra edge cases across resumptions.
   - Recommended: A) Keep the first owner review valid in this change — step 5: fewest moving parts once built, avoiding brittle plan-diff invalidation while build mutates the same file.
+  - **Owner decision (2026-12-15):** A — keep the first owner review valid in this change (`909-plan-review-q1-q3-defaults-confirmed`).
   - Default if unanswered: the plan assumes A
 - **Q2 — Surfacing a revision comment's Dropped list:** When an agent posts a plan-revision change comment with a `Dropped` list, should the plan summary call out those dropped items as "check this first" points? → Owner resolves at Gate 1 (or accepts the default).
   - A) Have the plan converter (`bkit-build-plan-convert`) promote up to two items from a newer revision comment's `Dropped` list into `[check this first]` markers when it updates the plan — reuses the single marker mechanism across all plan sources with no comment-parsing code in the summary builder.
   - B) Have the engine's summary builder parse issue-comment JSON directly to extract `### Dropped` lists — works even if conversion did not run, but couples a pure plan reader to tracker comment formats.
   - Recommended: A) Have the plan converter promote `Dropped` items into `[check this first]` markers — step 5: reuses one marker contract with fewer moving parts.
+  - **Owner decision (2026-12-15):** A — plan converter promotes `Dropped` items into `[check this first]` markers (`909-plan-review-q1-q3-defaults-confirmed`).
   - Default if unanswered: the plan assumes A
 - **Q3 — Default ask setting for plan review (`build.plan`):** Earlier owner decision `1136-non-grill-ask-defaults-false` set all seven existing non-grill ask points to default to not asking (`ask: false`), while `#909` owner decisions (`909-unticked-plan-boxes-asked-at-decision-pause` and `909-plan-review-reminders-not-a-stop`) say attended builds ask the owner once about an unreviewed plan and unattended runs record assumed acceptance. Should new installs default `build.plan` to asking in attended sessions (`ask: true`) as an explicit carve-out alongside `design.grill`, or follow the `ask: false` default? → Owner resolves at Gate 1 (or accepts the default).
   - A) Default `build.plan` to `ask: true` (max 1) as an explicit carve-out from `1136-non-grill-ask-defaults-false` — matches `#909` Success Criterion #2 so attended builds ask the owner once about `[check this first]` points while headless/unattended runs still record `Accept (assumed)` without waiting; `bkit install` / `bkit upgrade` seeds `plan: { ask: true, maxAttempts: 1 }` under `bkit.workflows.build` in `package.json`.
   - B) Default `build.plan` to `ask: false` (max 1) following `1136-non-grill-ask-defaults-false` — keeps `design.grill` as the only `ask: true` default, but attended builds would silently record `Accept (assumed)` unless a consumer opts in via `package.json`.
   - Recommended: A) Default `build.plan` to `ask: true` (max 1) — step 2: follows the newer, more specific `#909` owner decisions (`909-unticked-plan-boxes-asked-at-decision-pause` and `909-plan-review-reminders-not-a-stop`) that require attended builds to ask once.
+  - **Owner decision (2026-12-15):** A — default `build.plan` to `ask: true` (`max: 1`) carve-out (`909-plan-review-q1-q3-defaults-confirmed`).
   - Default if unanswered: the plan assumes A
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-15)_
 
 ---
 
