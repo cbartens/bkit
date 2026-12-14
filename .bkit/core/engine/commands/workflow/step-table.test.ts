@@ -233,6 +233,83 @@ describe("bkit status resume", () => {
     });
   });
 
+  it("a passing build-group-gate after a PASS verify resumes at Plan Execute (Step 7) with no group", async () => {
+    for (const verdict of ["PASS", "CONCERNS", "SKIPPED"]) {
+      const file = log([
+        ...setUp("build"),
+        done("build", "build-plan-verify", { group: 1, verdict: "FAIL" }),
+        done("build", "build-plan-gaps-remediate", { group: 1 }),
+        done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+        done("build", "build-group-gate", { group: 1, verdict }),
+      ]);
+      expect((await resume("build", file)).json, verdict).toMatchObject({
+        step: "build-plan-tasks",
+        number: 7,
+        title: "Plan Execute",
+        after: "build-group-gate",
+        group: null,
+      });
+    }
+  });
+
+  it("a failed build-group-gate or a non-PASS verify resumes at Plan Verify (Step 8) for the same group", async () => {
+    const cases: Array<[string, () => object[], number]> = [
+      [
+        "gate FAIL after verify PASS",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "FAIL" }),
+        ],
+        1,
+      ],
+      [
+        "gate PASS after verify CONCERNS",
+        () => [
+          done("build", "build-plan-verify", { group: 2, verdict: "CONCERNS" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS after verify FAIL",
+        () => [
+          done("build", "build-plan-verify", { group: 2, verdict: "FAIL" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS with no verify row for that group",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 2, verdict: "PASS" }),
+        ],
+        2,
+      ],
+      [
+        "gate PASS when latest verify for that group regressed from PASS to CONCERNS",
+        () => [
+          done("build", "build-plan-verify", { group: 1, verdict: "PASS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "FAIL" }),
+          done("build", "build-plan-gaps-remediate", { group: 1 }),
+          done("build", "build-plan-verify", { group: 1, verdict: "CONCERNS" }),
+          done("build", "build-group-gate", { group: 1, verdict: "PASS" }),
+        ],
+        1,
+      ],
+    ];
+    for (const [label, rows, group] of cases) {
+      const file = log([...setUp("build"), ...rows()]);
+      expect((await resume("build", file)).json, label).toMatchObject({
+        step: "build-plan-verify",
+        number: 8,
+        title: "Plan Verify",
+        after: "build-group-gate",
+        group,
+      });
+    }
+  });
+
   it("the challenge round comes from status.jsonl, not the plan files", async () => {
     // No plan file exists here: the round is read from the build-challenge row alone.
     const round = async (rows: object[]) => (await resume("build", log(rows))).json.challengeRound;

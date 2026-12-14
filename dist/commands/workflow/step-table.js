@@ -63,7 +63,8 @@ export const WORKFLOW_STEPS = {
             title: "Plan Execute",
             resumeOnVerdict: { HANDOVER: "build-plan-tasks" },
         },
-        // Verify, its group gate and the gaps fix route on the verify verdict: Step 8 again.
+        // Verify, an unpassed group gate and the gaps fix route on the verify verdict: Step 8 again.
+        // A passing group gate after a PASS verify resumes at Step 7 (`resumePoint`).
         { step: "build-plan-verify", number: 8, title: "Plan Verify", resumeAt: "build-plan-verify" },
         { step: "build-group-gate", number: 8, title: "Plan Verify", resumeAt: "build-plan-verify" },
         {
@@ -358,6 +359,17 @@ export function resumePoint(runs, workflow, challengeMax = CONFIG_DEFAULTS.asks[
     }
     const group = last.group ?? last.subPlan ?? null;
     const verdict = String(last.verdict);
+    // A passing group gate finishes a PASS verify round: Step 7 picks the next pending group.
+    if (last.step === "build-group-gate" &&
+        typeof last.verdict === "string" &&
+        last.verdict !== "FAIL") {
+        const lastVerify = done
+            .slice(0, done.lastIndexOf(last))
+            .filter((s) => s.step === "build-plan-verify" && (s.group ?? s.subPlan ?? null) === group)
+            .at(-1);
+        if (lastVerify?.verdict === "PASS")
+            return at(byStep.get("build-plan-tasks"), last.step, null);
+    }
     const target = retired[last.step] ??
         byStep.get(last.step).resumeOnVerdict?.[verdict] ??
         byStep.get(last.step).resumeAt;
