@@ -29,6 +29,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { originOwnerRepo } from "./repo.js";
 import { lastRun } from "../../ledgers/status.js";
 import { monthBuckets, readRunsLenient } from "./locks.js";
+import { highestVersion } from "./plan-versions.js";
 import { WORKFLOW_FLAG, str } from "./status.js";
 export const FID_PATTERNS = {
     github: /^[0-9]+-[a-z0-9-]+$/,
@@ -388,10 +389,17 @@ export function planFiles(root, fid, month) {
         ? { source: "single", plan: `docs/plans/${month}/${name}` }
         : { source: "none", plan: null };
 }
-/** The `**Parent design:**` link target's FID and month in the text, or null. */
+/** The `**Parent design:**` link target's FID, month, repo-relative path and promotion status, or null. */
 export function parentDesignLink(text) {
-    const m = /\*\*Parent design:\*\*[^\n]*?docs\/plans\/([0-9]{6})\/([a-z0-9][a-z0-9-]*)-design\.md/.exec(text);
-    return m ? { month: m[1], fid: m[2] } : null;
+    const m = /\*\*Parent design:\*\*[^\n]*?(docs\/plans\/([0-9]{6})\/(?:([a-z0-9][a-z0-9-]*)-design\.md|logs\/([a-z0-9][a-z0-9-]*)\/design-v[0-9]+-([a-z0-9][a-z0-9-]*)\.md))/.exec(text);
+    if (!m)
+        return null;
+    if (m[3] !== undefined)
+        return { month: m[2], fid: m[3], path: m[1], promoted: true };
+    const suffix = m[5];
+    if (/^[0-9]+$/.test(suffix) || suffix === "split")
+        return null;
+    return { month: m[2], fid: m[4], path: m[1], promoted: false };
 }
 /** The `WS-{N}` ids on the first `**Workstreams:**` line in the texts; [] when none. */
 export function workstreamIds(...texts) {
@@ -412,21 +420,37 @@ export function auditPaths(...texts) {
     return [...seen];
 }
 /**
- * The canonical design doc for a feature, `docs/plans/{YYYYMM}/{fid}-design.md`: the
- * `month` bucket first, else the newest bucket holding one. null when none exists.
+ * The design doc for a feature: canonical `docs/plans/{YYYYMM}/{fid}-design.md` first
+ * (`promoted: true`), else the highest `design-v{N}-{name}.md` draft under
+ * `docs/plans/{YYYYMM}/logs/{fid}/` (`promoted: false`). Checks the `month` bucket first,
+ * then the newest bucket holding one. null when none exists.
  */
 export function designDoc(root, fid, month) {
     const plans = path.join(root, "docs", "plans");
     if (!fs.existsSync(plans))
         return null;
-    const at = (m) => fs.existsSync(path.join(plans, m, `${fid}-design.md`));
     const months = fs
         .readdirSync(plans)
         .filter((m) => /^[0-9]{6}$/.test(m))
         .sort()
         .reverse();
-    const hit = month !== undefined && months.includes(month) && at(month) ? month : months.find(at);
-    return hit === undefined ? null : { month: hit, path: `docs/plans/${hit}/${fid}-design.md` };
+    const order = month !== undefined && months.includes(month)
+        ? [month, ...months.filter((m) => m !== month)]
+        : months;
+    const promoted = order.find((m) => fs.statSync(path.join(plans, m, `${fid}-design.md`), { throwIfNoEntry: false })?.isFile());
+    if (promoted !== undefined) {
+        return { month: promoted, path: `docs/plans/${promoted}/${fid}-design.md`, promoted: true };
+    }
+    for (const m of order) {
+        const logDir = path.join(plans, m, "logs", fid);
+        if (!fs.statSync(logDir, { throwIfNoEntry: false })?.isDirectory())
+            continue;
+        const draft = highestVersion(logDir, "design");
+        if (draft !== null) {
+            return { month: m, path: `docs/plans/${m}/logs/${fid}/${draft.file}`, promoted: false };
+        }
+    }
+    return null;
 }
 /** `package.json` `bkit` config at the main checkout (cwd outside git). */
 function mainConfig(cwd) {
@@ -837,7 +861,7 @@ export const fidsCommand = {
             },
         },
         design: {
-            summary: "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md; plus the audit reports and the **Workstreams:** ids they name (exit 0 a parent, exit 1 none).",
+            summary: "The plan's parent design: the **Parent design:** link in the description or prompt, else the feature's own docs/plans/{YYYYMM}/{FID}-design.md or highest design-v{N}-*.md log draft; plus the audit reports and the **Workstreams:** ids they name (exit 0 a parent, exit 1 none).",
             use: "by-hand",
             flags: [
                 { name: "fid", type: "string", required: true, help: "feature id" },
@@ -858,12 +882,14 @@ export const fidsCommand = {
                 },
             ],
             output: {
-                fid: "the FID when its own design doc exists, else null",
+                fid: "the FID when its own design doc or draft exists, else null",
                 month: "the bucket holding it, else null",
                 path: "repo-relative path, else null",
+                promoted: "true for {FID}-design.md, false for an unpromoted log draft, else null",
                 parentFid: "the parent design's FID (the link's, else the feature's own), else null",
                 parentMonth: "its bucket, else null",
                 parentPath: "its repo-relative path, else null",
+                parentPromoted: "true when the parent design is promoted, false for an unpromoted log draft, else null",
                 parentSource: "link | fid | null",
                 auditPaths: "every docs/audits/{YYYYMM}/*.md path the description, then the prompt, names, first mention order",
                 workstreams: "the WS-{N} ids the first **Workstreams:** line (description, then prompt) names: the plan covers only those; [] = the whole design",
@@ -888,11 +914,12 @@ export const fidsCommand = {
                     ? {
                         fid: link.fid,
                         month: link.month,
-                        path: `docs/plans/${link.month}/${link.fid}-design.md`,
+                        path: link.path,
+                        promoted: link.promoted,
                         source: "link",
                     }
                     : own
-                        ? { fid, month: own.month, path: own.path, source: "fid" }
+                        ? { fid, month: own.month, path: own.path, promoted: own.promoted, source: "fid" }
                         : null;
                 const audits = auditPaths(...texts);
                 for (const rel of [...(link && parent ? [parent.path] : []), ...audits]) {
@@ -901,11 +928,12 @@ export const fidsCommand = {
                 }
                 ctx.emit({
                     ...(own
-                        ? { fid, month: own.month, path: own.path }
-                        : { fid: null, month: null, path: null }),
+                        ? { fid, month: own.month, path: own.path, promoted: own.promoted }
+                        : { fid: null, month: null, path: null, promoted: null }),
                     parentFid: parent?.fid ?? null,
                     parentMonth: parent?.month ?? null,
                     parentPath: parent?.path ?? null,
+                    parentPromoted: parent?.promoted ?? null,
                     parentSource: parent?.source ?? null,
                     auditPaths: audits,
                     workstreams: workstreamIds(...texts),

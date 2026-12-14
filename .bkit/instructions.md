@@ -11361,8 +11361,9 @@ No tracker connected → Step 12.
 **If** exit 1 **and** `problems` is nonempty **and** every `kind` is `format|stray` **and** `existence` is empty → sub-step 3; the check findings go to Step 5 for review and Step 6 for correction.
 [scope-discipline] **Scope:** Create the plan in `docs/plans/{YYYYMM}/`, the canonical month bucket found or set at the start. Write no code, and do not carry out the plan.
 Read repo facts, fetching `origin/dev` first:
-Find the parent design, the workstreams this plan covers and the audit reports: a `**Parent design:**` link, else this feature's own design doc; the `**Workstreams:**` line; and every `docs/audits/{YYYYMM}/*.md` path the prompt or the issue description names.
+Find the parent design (`**Parent design:**` link, else this feature's design or draft), `**Workstreams:**` and every `docs/audits/{YYYYMM}/*.md` path in the prompt or description.
 **If** exit 1 → leave `PARENT_FID` empty.
+`{PARENT_FILE}` and `{AUDIT_FILE}` = path basenames. **If** `PARENT_PROMOTED` = false → append `(unpromoted draft)`. `Audit reports`: one comma-separated link per `AUDIT_PATHS` entry.
 Check the plan's groups and task blocks, and that every symbol it names exists:
 **No commit:** **If** this is the second exit 1 → tell the user what `{OUTBOX}/plan-answers-check.md` names; commit nothing from this round.
 [local-tests; existing-evidence-first] **If** exit 1 → invoke `@bkit-plan-update` again with Context `"Fix only what 'docs/plans/{YYYYMM}/logs/{FID}/plan-update-check.md' names; edit only those lines, do not seed the file again. Invocation id: {UPDATE_INVOCATION}."` and the plan caps above, Update: `docs/plans/{YYYYMM}/logs/{FID}/plan-v2-reviewed.md` → re-run this sub-step.

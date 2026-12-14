@@ -2634,11 +2634,18 @@ describe("issue-less runs", () => {
   });
 
   it("plan reads the parent design and audit reports from `fids design`", () => {
-    const step1 = section(workflow("plan"), /Step 1 — Start Workflow/);
+    const plan = workflow("plan");
+    const step1 = section(plan, /Step 1 — Start Workflow/);
+    const step2 = section(plan, /Step 2 — Worktree Setup/);
     expect(step1).toContain('--prompt-file="{SESSION_DIR}/prompt.md"');
     expect(step1).toContain('--description-file="{SESSION_DIR}/issue-description.md"');
     expect(step1).toContain("Hold `auditPaths` as `AUDIT_PATHS`");
-    expect(step1).toContain("hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`");
+    expect(step1).toContain(
+      "hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`, `parentPath` as `PARENT_PATH`, `parentPromoted` as `PARENT_PROMOTED`",
+    );
+    expect(step1).toContain("blob/dev/{PARENT_PATH}");
+    expect(step1).toContain("(unpromoted draft)");
+    expect(step2).toContain('--design="{PARENT_PATH}"');
   });
 
   it.each(["design", "plan"])(

@@ -112,12 +112,12 @@ _No tracker connected, skip step._
    "{BKIT}" locks acquire --kind=workflow --workflow=plan --fid={FID}
    ```
    Route: hold `token` as `LOCK_TOKEN`, `month` as `YYYYMM`. Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row, because the other run is healthy and keeps its lock; no `route` → **Failure Path**.
-6. Find the parent design, the workstreams this plan covers and the audit reports: a `**Parent design:**` link, else this feature's own design doc; the `**Workstreams:**` line; and every `docs/audits/{YYYYMM}/*.md` path the prompt or the issue description names.
+6. Find the parent design (`**Parent design:**` link, else this feature's design or draft), `**Workstreams:**` and every `docs/audits/{YYYYMM}/*.md` path in the prompt or description.
    ```bash
    "{BKIT}" fids design --fid={FID} --month={YYYYMM} --prompt-file="{SESSION_DIR}/prompt.md"
    ```
    Hold `auditPaths` as `AUDIT_PATHS`, `workstreams` as `WORKSTREAMS`. Route:
-   - **If** exit 0 → hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`.
+   - **If** exit 0 → hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`, `parentPath` as `PARENT_PATH`, `parentPromoted` as `PARENT_PROMOTED`.
    - **If** exit 1 → leave `PARENT_FID` empty.
    - **Else** → **Failure Path**.
 7.
@@ -169,7 +169,7 @@ _No tracker connected, skip step._
    - **If** `PARENT_FID` empty → drop `--design`.
    - **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
    ```bash
-   "{BKIT}" workflows input --workflow=plan --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --design="docs/plans/{PARENT_YYYYMM}/{PARENT_FID}-design.md" --audit="<path>" || exit 1
+   "{BKIT}" workflows input --workflow=plan --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --design="{PARENT_PATH}" --audit="<path>" || exit 1
    ```
 5. Finish:
    ```bash

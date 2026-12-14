@@ -690,7 +690,13 @@ describe("bkit fids design", () => {
     const d = plans("202609/50-sync-design.md", "202610/50-sync-design.md");
     expect(await run(d, ["design", "--fid=50-sync", "--month=202609"])).toMatchObject({
       code: 0,
-      json: { fid: "50-sync", month: "202609", path: "docs/plans/202609/50-sync-design.md" },
+      json: {
+        fid: "50-sync",
+        month: "202609",
+        path: "docs/plans/202609/50-sync-design.md",
+        promoted: true,
+        parentPromoted: true,
+      },
     });
   });
 
@@ -700,15 +706,80 @@ describe("bkit fids design", () => {
     expect((await run(d, ["design", "--fid=50-sync"])).json.month).toBe("202609");
   });
 
+  it("falls back to the highest unpromoted design draft in logs when no promoted doc exists", async () => {
+    const d = plans(
+      "202610/logs/50-sync/design-v1-draft.md",
+      "202610/logs/50-sync/design-v2-reviewed.md",
+      "202610/logs/50-sync/design-v3-organised.md",
+      "202610/logs/50-sync/design-v4-split.md",
+      "202610/logs/50-sync/design-v5-1.md",
+      "202610/logs/50-sync/design-review-1.md",
+    );
+    expect(await run(d, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
+      code: 0,
+      json: {
+        fid: "50-sync",
+        month: "202610",
+        path: "docs/plans/202610/logs/50-sync/design-v3-organised.md",
+        promoted: false,
+        parentFid: "50-sync",
+        parentMonth: "202610",
+        parentPath: "docs/plans/202610/logs/50-sync/design-v3-organised.md",
+        parentPromoted: false,
+        parentSource: "fid",
+      },
+    });
+  });
+
+  it("prefers a promoted design doc over an unpromoted draft and falls back to the newest draft bucket", async () => {
+    const both = plans("202609/50-sync-design.md", "202610/logs/50-sync/design-v3-organised.md");
+    expect(await run(both, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
+      code: 0,
+      json: {
+        month: "202609",
+        path: "docs/plans/202609/50-sync-design.md",
+        promoted: true,
+        parentPromoted: true,
+      },
+    });
+
+    const drafts = plans(
+      "202608/logs/50-sync/design-v2-reviewed.md",
+      "202609/logs/50-sync/design-v3-organised.md",
+    );
+    expect(await run(drafts, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
+      code: 0,
+      json: {
+        month: "202609",
+        path: "docs/plans/202609/logs/50-sync/design-v3-organised.md",
+        promoted: false,
+        parentPromoted: false,
+      },
+    });
+  });
+
   it("exits 1 for no design doc, another feature's doc, a plan only, or no docs/plans", async () => {
     const d = plans(
       "202610/51-other-design.md",
       "202610/50-sync-plan.md",
+      "202610/logs/50-sync/plan-v1-draft.md",
+      "202610/logs/50-sync/design-review-1.md",
+      "202610/logs/50-sync/design-v1-split.md",
       "archive/50-sync-design.md",
     );
     expect(await run(d, ["design", "--fid=50-sync", "--month=202610"])).toMatchObject({
       code: 1,
-      json: { fid: null, month: null, path: null },
+      json: {
+        fid: null,
+        month: null,
+        path: null,
+        promoted: null,
+        parentFid: null,
+        parentMonth: null,
+        parentPath: null,
+        parentPromoted: null,
+        parentSource: null,
+      },
     });
     expect((await run(plans(), ["design", "--fid=50-sync"])).code).toBe(1);
   });
@@ -1235,10 +1306,34 @@ describe("bkit fids design --description-file --prompt-file", () => {
         parentFid: "40-parent",
         parentMonth: "202609",
         parentPath: DESIGN,
+        parentPromoted: true,
         parentSource: "link",
         auditPaths: ["docs/audits/202609/b.md", "docs/audits/202609/a.md"],
       },
     });
+  });
+
+  it("a Parent design link can point to an unpromoted draft in logs", async () => {
+    const draft = "docs/plans/202609/logs/40-parent/design-v3-organised.md";
+    const r = await design(
+      { [draft]: "# draft\n" },
+      `**Parent design:** [design-v3-organised.md](https://github.com/o/r/blob/dev/${draft})\n`,
+    );
+    expect(r).toMatchObject({
+      code: 0,
+      json: {
+        parentFid: "40-parent",
+        parentMonth: "202609",
+        parentPath: draft,
+        parentPromoted: false,
+        parentSource: "link",
+      },
+    });
+    const missing = await design(
+      {},
+      `**Parent design:** [design-v3-organised.md](https://github.com/o/r/blob/dev/${draft})\n`,
+    );
+    expect(missing.code).toBe(7);
   });
 
   it("a plan issue's Workstreams line lists the workstreams the plan covers", async () => {
@@ -1252,14 +1347,31 @@ describe("bkit fids design --description-file --prompt-file", () => {
     expect(none.json.workstreams).toEqual([]);
   });
 
-  it("no link: the feature's own design doc", async () => {
+  it("no link: the feature's own design doc or highest unpromoted draft", async () => {
     const r = await design({ "docs/plans/202610/50-sync-design.md": "# own\n" }, "nothing here");
     expect(r.json).toMatchObject({
       parentFid: "50-sync",
       parentMonth: "202610",
       parentPath: "docs/plans/202610/50-sync-design.md",
+      parentPromoted: true,
       parentSource: "fid",
       auditPaths: [],
+    });
+    const draftPath = "docs/plans/202610/logs/50-sync/design-v3-organised.md";
+    const draft = await design({ [draftPath]: "# draft\n" }, "nothing here");
+    expect(draft).toMatchObject({
+      code: 0,
+      json: {
+        fid: "50-sync",
+        month: "202610",
+        path: draftPath,
+        promoted: false,
+        parentFid: "50-sync",
+        parentMonth: "202610",
+        parentPath: draftPath,
+        parentPromoted: false,
+        parentSource: "fid",
+      },
     });
   });
 

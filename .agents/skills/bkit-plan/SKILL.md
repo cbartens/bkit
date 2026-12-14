@@ -139,13 +139,13 @@ description: "Plan Feature — Autonomous plan generation (Codex)"
    "{BKIT}" locks acquire --kind=workflow --workflow=plan --fid={FID}
    ```
    Route: hold `token` as `LOCK_TOKEN`, `month` as `YYYYMM`. Follow `route`: `go` → next sub-step; `stop` → tell the owner `message` → **STOP**, with no **Failure Path**, label, comment or status row, because the other run is healthy and keeps its lock; no `route` → **Failure Path**.
-6. Find the parent design, the workstreams this plan covers and the audit reports: a `**Parent design:**` link, else this feature's own design doc; the `**Workstreams:**` line; and every `docs/audits/{YYYYMM}/*.md` path the prompt or the issue description names.
+6. Find the parent design (`**Parent design:**` link, else this feature's design or draft), `**Workstreams:**` and every `docs/audits/{YYYYMM}/*.md` path in the prompt or description.
    Pass `--description-file` only when `ISSUE_ID` is non-empty.
    ```bash
    "{BKIT}" fids design --fid={FID} --month={YYYYMM} --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md"
    ```
    Hold `auditPaths` as `AUDIT_PATHS`, `workstreams` as `WORKSTREAMS`. Route:
-   - **If** exit 0 → hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`.
+   - **If** exit 0 → hold `parentFid` as `PARENT_FID`, `parentMonth` as `PARENT_YYYYMM`, `parentPath` as `PARENT_PATH`, `parentPromoted` as `PARENT_PROMOTED`.
    - **If** exit 1 → leave `PARENT_FID` empty.
    - **Else** → **Failure Path**.
 7. **Skip if** `ISSUE_ID` empty. Compute the phase transition — `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
@@ -156,9 +156,9 @@ description: "Plan Feature — Autonomous plan generation (Codex)"
    **If** `tracker.done` = false **or** `boardWrite.done` = false → apply the printed `labels` / `trackerState` / `board` via the tracker MCP (**Labels** fallback).
 8. **Skip if** `ISSUE_ID` empty. Comment:
    ```bash
-   "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=plan --workflow-heading --step-number=1 --step-title="Start Workflow" --owner-repo={OWNER_REPO} --tree=dev --line="Parent design: {None|[{PARENT_FID}-design.md](https://github.com/{OWNER_REPO}/blob/dev/docs/plans/{PARENT_YYYYMM}/{PARENT_FID}-design.md)}" --line="Audit reports: {None|[{AUDIT_FILE}](https://github.com/{OWNER_REPO}/blob/dev/{AUDIT_PATH})}" --session-dir="{SESSION_DIR}"
+   "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=plan --workflow-heading --step-number=1 --step-title="Start Workflow" --owner-repo={OWNER_REPO} --tree=dev --line="Parent design: {None|[{PARENT_FILE}](https://github.com/{OWNER_REPO}/blob/dev/{PARENT_PATH})}" --line="Audit reports: {None|[{AUDIT_FILE}](https://github.com/{OWNER_REPO}/blob/dev/{AUDIT_PATH})}" --session-dir="{SESSION_DIR}"
    ```
-   `Audit reports`: one link per `AUDIT_PATHS` entry, comma-separated; `{AUDIT_FILE}` = file name of `{AUDIT_PATH}`.
+   `{PARENT_FILE}` and `{AUDIT_FILE}` = path basenames. **If** `PARENT_PROMOTED` = false → append `(unpromoted draft)`. `Audit reports`: one comma-separated link per `AUDIT_PATHS` entry.
 
 ### 🔒 Gate 1 — Start Workflow
 
@@ -210,7 +210,7 @@ description: "Plan Feature — Autonomous plan generation (Codex)"
    - **If** `AUDIT_PATHS` empty → drop `--audit`. **Else** → pass one `--audit` per path, in order.
    **If** `ISSUE_ID` empty → drop `--description-file` and `--comments-file`.
    ```bash
-   "{BKIT}" workflows input --workflow=plan --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" --design="docs/plans/{PARENT_YYYYMM}/{PARENT_FID}-design.md" --audit="<path>" || exit 1
+   "{BKIT}" workflows input --workflow=plan --fid={FID} --run={RUN} --file="{STATUS}" --prompt-file="{SESSION_DIR}/prompt.md" --description-file="{SESSION_DIR}/issue-description.md" --comments-file="{SESSION_DIR}/issue-comments.json" --design="{PARENT_PATH}" --audit="<path>" || exit 1
    ```
 5. Finish:
    ```bash
