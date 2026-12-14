@@ -603,7 +603,7 @@ function stepProgress(cwd, r, number) {
     const attempt = point === "debug.soak" && Number.isSafeInteger(soakAttempt) && soakAttempt > 0
         ? soakAttempt
         : point === "debug.fix" && r.step === "debug-failure-remediate"
-            ? allRunsDoneSteps(runs, r.workflow, { step: r.step }).length + 1
+            ? same.length + 1
             : point === "build.challenge" && Number.isSafeInteger(challengeRound) && challengeRound > 0
                 ? challengeRound
                 : (r.attempt ?? same.at(-1)?.attempt);
@@ -614,9 +614,7 @@ function stepProgress(cwd, r, number) {
         groups,
         group: r.group,
         attempt,
-        max: point === undefined
-            ? undefined
-            : savedPointLimit(r.file, r.workflow, point, r.group, point === "debug.fix" || point === "debug.soak"),
+        max: point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
     }).progressLine;
 }
 /** Exit code: a debug run on a shared branch has no shared-checkout record, so nothing was written or committed. */

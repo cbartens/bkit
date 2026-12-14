@@ -744,7 +744,7 @@ export function activeDoneStepsSinceClean(
     .filter((s) => matches(s, f));
 }
 
-/** DONE rows for the step across ALL runs of `workflow`: debug's limits span every run. */
+/** DONE rows for the step across ALL runs of `workflow` (used by `--all-runs` and `:all`). */
 export function allRunsDoneSteps(runs: WorkflowRun[], workflow: string, f: StepFilter): Step[] {
   return runs
     .filter((r) => r.workflow === workflow)

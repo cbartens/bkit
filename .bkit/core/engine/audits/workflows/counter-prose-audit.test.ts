@@ -970,3 +970,54 @@ describe("10. unattended loops and used-up limits take their recommendation (Dec
     }
   });
 });
+
+describe("11. debug per-run counters and Step 1 budget", () => {
+  const debug = () => readRepo(".bkit/core/workflows/bkit-debug.md");
+
+  it("debug fix and soak counters stay within the active run", () => {
+    const text = debug();
+    expect(text).not.toContain("--all-runs");
+    const fixRoutes = text
+      .split("\n")
+      .filter((l) => /counters route\b.*--name=FIX_ATTEMPT\b.*--point=debug\.fix\b/.test(l));
+    expect(fixRoutes).toHaveLength(1);
+    expect(fixRoutes[0]).toContain("--of=debug-failure-remediate:next");
+    expect(fixRoutes[0]).not.toContain("--all-runs");
+
+    const soakRoutes = text
+      .split("\n")
+      .filter((l) => /counters route\b.*--name=SOAK_ATTEMPT\b.*--point=debug\.soak\b/.test(l));
+    expect(soakRoutes).toHaveLength(1);
+    expect(soakRoutes[0]).toContain("--of=debug-failure-soak:next");
+    expect(soakRoutes[0]).not.toContain("--all-runs");
+
+    const soakGrants = text
+      .split("\n")
+      .filter((l) => /counters grant\b.*--name=SOAK_ATTEMPT\b.*--point=debug\.soak\b/.test(l));
+    expect(soakGrants).toHaveLength(1);
+    expect(soakGrants[0]).toContain("--of=debug-failure-soak:next");
+    expect(soakGrants[0]).not.toContain("--all-runs");
+
+    const soakFinish = text
+      .split("\n")
+      .filter((l) => /steps finish\b.*--step=debug-failure-soak\b/.test(l));
+    expect(soakFinish).toHaveLength(1);
+    expect(soakFinish[0]).toMatch(/--count-field=soakAttempt=debug-failure-soak:next(?:\s|$)/);
+    expect(soakFinish[0]).not.toContain("debug-failure-soak:next:all");
+  });
+
+  it("debug Step 1 holds budget and posts it on the first comment", () => {
+    const text = debug();
+    const start = text.indexOf("## 🤖 Step 1 — Start Workflow");
+    const end = text.indexOf("## 🤖 Step 2 — Worktree Setup");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const step1 = text.slice(start, end);
+    expect(step1).toContain("`budget` as `DEBUG_BUDGET`");
+    const commentLine = step1
+      .split("\n")
+      .find((l) => /issues comment\b.*--step-number=1\b/.test(l));
+    expect(commentLine, "Step 1 posts a tracker comment").toBeDefined();
+    expect(commentLine).toContain('--field="Budget={DEBUG_BUDGET}"');
+  });
+});

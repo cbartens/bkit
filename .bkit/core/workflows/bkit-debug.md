@@ -94,8 +94,8 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 
 <!-- bkit:tracker true end -->
 
-- **Limits:** `bkit.workflows.debug.fix` / `.soak` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. `{FIX_ATTEMPT}` (Remediate rows) and `{SOAK_ATTEMPT}` (Soak rows) count across every debug run of the feature (`--all-runs`), before and after merge; there is no limit on runs. `{DEBUG_ATTEMPT}` is the run number, `{NORMAL_ATTEMPT}` the run's test round. A limit used up → fix → SOAK. Soak attempts used up with `ask` = true and not headless → the **Loop Question**, where `Try again` gives soak one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Loop Question** stops. `ask` = true and not headless → the **Loop Question** before each further attempt; a question never resets a count.
-- **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or once the feature's runs hold `debug.fix.maxAttempts` Remediate rows. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
+- **Limits:** `bkit.workflows.debug.fix` / `.soak` each hold `ask` and `maxAttempts`, read via `bkit counters route --point=`. `{FIX_ATTEMPT}` (Remediate rows) and `{SOAK_ATTEMPT}` (Soak rows) count within the active run; each new run starts fresh, with no limit on runs. `{DEBUG_ATTEMPT}` is the run number, `{NORMAL_ATTEMPT}` the run's test round. A limit used up → fix → SOAK. Soak attempts used up with `ask` = true and not headless → the **Loop Question**, where `Try again` gives soak one more full allowance (`bkit counters grant`) and it asks again once that allowance is used up too; `ask` = false, or headless → **Loop Question** stops. `ask` = true and not headless → the **Loop Question** before each further attempt; a question never resets a count.
+- **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 
 **Rules:** Copied word for word from `.agents/rules.md`.
 
@@ -173,7 +173,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
    - **If** the answer is `Try again` **and** `LOOP_LIMIT` = true → give soak one more full allowance, clear `LOOP_LIMIT` → return to the calling step:
      ```bash
-     "{BKIT}" counters grant --name=SOAK_ATTEMPT --of=debug-failure-soak:next --all-runs --point=debug.soak --file="{STATUS}" --workflow=debug >/dev/null || exit 1
+     "{BKIT}" counters grant --name=SOAK_ATTEMPT --of=debug-failure-soak:next --point=debug.soak --file="{STATUS}" --workflow=debug >/dev/null || exit 1
      ```
    - **If** the answer is `Try again` → return to the calling step.
    - **If** the answer is `Stop` → step 5.
@@ -287,12 +287,12 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
      - **If** it finds a PR → hold its number as `PR_NUMBER` → `PUSH_MODE` = PR.
      - **Else** → `PUSH_MODE` = LOCAL.
    - **Else** → **Failure Path**.
-7. Decide this run's attempt, mode, repro and gates from the session prompt and the current run (a resume keeps its attempt; a finished run's soak never carries over):
+7. Decide this run's attempt, mode, budget, repro and gates from the session prompt and the current run (a resume keeps its attempt and spent counts; finished runs never carry over):
    ```bash
    "{BKIT}" status route --workflow=debug --fid={FID} --month={YYYYMM} --prompt-file="{SESSION_DIR}/prompt.md"
    ```
    Route:
-   - **If** exit 0 → hold `debugAttempt` as `DEBUG_ATTEMPT`, `debugMode` as `DEBUG_MODE`, `repro` as `REPRO`, `gates` as `GATES`.
+   - **If** exit 0 → hold `debugAttempt` as `DEBUG_ATTEMPT`, `debugMode` as `DEBUG_MODE`, `budget` as `DEBUG_BUDGET`, `repro` as `REPRO`, `gates` as `GATES`.
    - **Else** → **Failure Path**.
 8. <!-- bkit:tracker true start -->
    **Skip if** `ISSUE_ID` empty. Set the phase label `bkit:debug`, and drop the prior phase label, `next:*` and `bkit:failed`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
@@ -305,7 +305,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
 9. <!-- bkit:tracker true start -->
    **Skip if** `ISSUE_ID` empty. Comment:
    ```bash
-   "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=debug --workflow-heading --step-number=1 --step-title="Start Workflow" --field=Mode={DEBUG_MODE} --field=Push={PUSH_MODE} --attempt={DEBUG_ATTEMPT} --owner-repo={OWNER_REPO} --tree={BRANCH} --session-dir="{SESSION_DIR}"
+   "{BKIT}" issues comment --post --issue="{ISSUE_ID}" --workflow=debug --workflow-heading --step-number=1 --step-title="Start Workflow" --field=Mode={DEBUG_MODE} --field=Push={PUSH_MODE} --field="Budget={DEBUG_BUDGET}" --attempt={DEBUG_ATTEMPT} --owner-repo={OWNER_REPO} --tree={BRANCH} --session-dir="{SESSION_DIR}"
    ```
    <!-- bkit:tracker true end -->
 
@@ -448,10 +448,10 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    - **If** exit 0 **and** `REPRO` = true → Step 4.
    - **If** exit 0 → Step 10.
    - **Else** → **Failure Path**.
-4. **If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = NORMAL → route on fix attempts across the feature's debug runs:
+4. **If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = NORMAL → route on fix attempts in the active run:
    ```bash
    "{BKIT}" status route --file="{STATUS}" --workflow=debug --step=debug-run-tests --expect=verdict=FAIL --expect=debugMode=NORMAL >/dev/null || exit 2
-   "{BKIT}" counters route --name=FIX_ATTEMPT --of=debug-failure-remediate:next --all-runs --file="{STATUS}" --workflow=debug --point=debug.fix --continue=step-4 --exceeded=soak-escalation
+   "{BKIT}" counters route --name=FIX_ATTEMPT --of=debug-failure-remediate:next --file="{STATUS}" --workflow=debug --point=debug.fix --continue=step-4 --exceeded=soak-escalation
    ```
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
@@ -463,10 +463,10 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
      "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-mode=SOAK >/dev/null || exit 1
      ```
    - **Else** → **Failure Path**.
-5. **If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = SOAK → route on soak attempts across the feature's debug runs:
+5. **If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = SOAK → route on soak attempts in the active run:
    ```bash
    "{BKIT}" status route --file="{STATUS}" --workflow=debug --step=debug-run-tests --expect=verdict=FAIL --expect=debugMode=SOAK >/dev/null || exit 2
-   "{BKIT}" counters route --name=SOAK_ATTEMPT --of=debug-failure-soak:next --all-runs --file="{STATUS}" --workflow=debug --point=debug.soak --continue=step-4 --exceeded=failure-path
+   "{BKIT}" counters route --name=SOAK_ATTEMPT --of=debug-failure-soak:next --file="{STATUS}" --workflow=debug --point=debug.soak --continue=step-4 --exceeded=failure-path
    ```
    Hold `value` as `LOOP_ATTEMPT`, `max` as `LOOP_MAX` and `ask` as `LOOP_ASK`.
    Route — first match wins:
@@ -656,9 +656,9 @@ description: "Debug Feature — Autonomous diagnosis and remediation"
    Read: `{CI_SELECTION_FILE}`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-input-*.md`, the current-generation `context-*` artifacts recorded in Step 4, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md`.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-{NORMAL_ATTEMPT}-log.md`.
-2. Finish. The row carries the soak attempt, counted across the feature's debug runs:
+2. Finish. The row carries the active run's soak attempt:
    ```bash
-   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-failure-soak --field=ciGeneration={CI_GENERATION} --attempt-of=debug-run-tests:current --count-field=soakAttempt=debug-failure-soak:next:all --agent=bkit-debug-failure-soak --artifact="docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-<attempt>-log.md" --message="fix({FID}): soak <done>" --done-fallback="soak attempt <attempt>" --verbose-ci-local --number=8 --post --title="Failure Remediate Soak"
+   "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-failure-soak --field=ciGeneration={CI_GENERATION} --attempt-of=debug-run-tests:current --count-field=soakAttempt=debug-failure-soak:next --agent=bkit-debug-failure-soak --artifact="docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-<attempt>-log.md" --message="fix({FID}): soak <done>" --done-fallback="soak attempt <attempt>" --verbose-ci-local --number=8 --post --title="Failure Remediate Soak"
    ```
    → Step 3.
 

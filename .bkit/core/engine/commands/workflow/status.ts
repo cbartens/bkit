@@ -13,7 +13,6 @@ import {
   activeDoneSteps,
   validateCiSelection,
   ciSelectionIdentity,
-  allRunsDoneSteps,
   appendLine,
   ENGINE_ROW_TYPES,
   type InvocationEvent,
@@ -328,22 +327,72 @@ function route(
 }
 
 /**
- * The debug run's start decisions, from the session prompt and the feature's debug runs.
- * `fixMax` is `bkit.workflows.debug.fix.maxAttempts`: once that many fix rounds ran across
- * every debug run, the run starts in SOAK.
+ * An open debug run's active limit for `point`: its frozen `workflow-started.limits[point].max`
+ * (else `fallback`), multiplied by `1 + grants` where `grants` counts active-run `allowance-granted`
+ * rows after that run's `workflow-started` row. When no debug run is open, returns `fallback`.
  */
-export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: number) {
+function openDebugLimit(
+  runs: WorkflowRun[],
+  rows: readonly StatusRow[],
+  point: "debug.fix" | "debug.soak",
+  fallback: number,
+): number {
+  const latest = runs.at(-1);
+  if (latest?.workflow !== "debug" || latest.status !== "IN_PROGRESS") return fallback;
+  let start = -1;
+  rows.forEach((r, i) => {
+    if (r.type === "workflow-started" && r.workflow === "debug") start = i;
+  });
+  const startRow = start >= 0 ? rows[start] : undefined;
+  const limits = startRow?.limits;
+  const frozen =
+    limits !== null && typeof limits === "object"
+      ? (limits as Record<string, unknown>)[point]
+      : undefined;
+  const ask =
+    frozen !== null && typeof frozen === "object"
+      ? (frozen as Record<string, unknown>).ask
+      : undefined;
+  const max =
+    frozen !== null && typeof frozen === "object"
+      ? (frozen as Record<string, unknown>).max
+      : undefined;
+  const base =
+    typeof ask === "boolean" && typeof max === "number" && Number.isInteger(max) && max >= 0
+      ? max
+      : fallback;
+  const grants = rows
+    .slice(start + 1)
+    .filter(
+      (r) => r.type === "allowance-granted" && r.workflow === "debug" && r.point === point,
+    ).length;
+  return base * (1 + grants);
+}
+
+/**
+ * The debug run's start decisions, from the session prompt and the active debug run.
+ * `fixMax` and `soakMax` are the active run's fix and soak limits: once an open run
+ * spends `fixMax` fix rounds, resuming it enters SOAK; finished prior runs do not count.
+ */
+export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: number, soakMax = 2) {
   const attempt = runNumber(runs, "debug");
   const latest = runs.at(-1);
-  // A resume: the newest run is debug's and still open. A finished run's modes never
-  // carry into the next run; its fix rounds count against `fixMax`.
+  // A resume: the newest run is debug's and still open. Finished runs never carry modes or
+  // attempt counts into a later run.
   const open = latest?.workflow === "debug" && latest.status === "IN_PROGRESS" ? latest : null;
+  const openSteps = open?.steps ?? [];
   const soaking =
     open !== null &&
     (runOrStepField([open], "debug", "debugMode") === "SOAK" ||
-      open.steps.some((s) => s.step === "debug-failure-soak" && s.status === "DONE"));
-  const fixes = allRunsDoneSteps(runs, "debug", { step: "debug-failure-remediate" }).length;
+      openSteps.some((s) => s.step === "debug-failure-soak" && s.status === "DONE"));
+  const fixes = openSteps.filter(
+    (s) => s.step === "debug-failure-remediate" && s.status === "DONE",
+  ).length;
+  const soaks = openSteps.filter(
+    (s) => s.step === "debug-failure-soak" && s.status === "DONE",
+  ).length;
   const debugMode = promptText.includes("[soak]") || soaking || fixes >= fixMax ? "SOAK" : "NORMAL";
+  const budget = `${Math.max(0, fixMax - fixes)}/${fixMax} fix, ${Math.max(0, soakMax - soaks)}/${soakMax} soak`;
   const selection =
     !promptText.includes("[local]") && validateCiSelection(open?.ciSelection)
       ? open.ciSelection
@@ -366,6 +415,7 @@ export function debugStart(runs: WorkflowRun[], promptText: string, fixMax: numb
   return {
     debugAttempt: attempt,
     debugMode,
+    budget,
     repro: promptText.includes("[repro]"),
     gates: [...new Set([...covering, ...defaults])],
     ciRun: ci?.runId ?? null,
@@ -587,7 +637,9 @@ export const statusCommand: CommandSpec = {
         repeatTests:
           "the tests failing now that also failed in an earlier attempt, across every run (empty without --step)",
         debugMode:
-          "NORMAL|SOAK of the active run, or null; with --prompt-file, the mode this invocation runs in (SOAK on [soak] in the prompt, an open run already in SOAK, or bkit.workflows.debug.fix.maxAttempts fix rounds already run across every debug run; else NORMAL)",
+          "NORMAL|SOAK of the active run, or null; with --prompt-file, the mode this invocation runs in (SOAK on [soak] in the prompt, an open run already in SOAK, or an open run that already spent its fix limit; else NORMAL)",
+        budget:
+          "with --workflow=debug and --prompt-file: remaining/total active-run fix and soak attempts, e.g. `2/2 fix, 2/2 soak`",
         pushMode: "PR|LOCAL of the active run, or null",
         debugAttempt:
           "debugAttempt of the active run (0 when unset); with --prompt-file, this invocation's run number (a resume keeps its number)",
@@ -662,7 +714,19 @@ export const statusCommand: CommandSpec = {
           const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
           const config = readBkitConfig(root);
           if (ctx.flags.workflow === "debug") {
-            Object.assign(out, debugStart(runs, promptText, config.asks["debug.fix"].max));
+            const fixMax = openDebugLimit(
+              runs,
+              statusRows,
+              "debug.fix",
+              config.asks["debug.fix"].max,
+            );
+            const soakMax = openDebugLimit(
+              runs,
+              statusRows,
+              "debug.soak",
+              config.asks["debug.soak"].max,
+            );
+            Object.assign(out, debugStart(runs, promptText, fixMax, soakMax));
             delete problems.debugMode;
           } else {
             Object.assign(out, publishRoute(statusRows, promptText, config.buildPublish));

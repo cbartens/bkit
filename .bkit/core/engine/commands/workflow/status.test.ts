@@ -201,7 +201,8 @@ describe("debug evidence state", () => {
     expect(noCurrent.json).toMatchObject({
       ciFixDone: false,
       ciReproduced: false,
-      debugMode: "SOAK",
+      debugMode: "NORMAL",
+      budget: "1/2 fix, 2/2 soak",
     });
     fs.appendFileSync(
       file,
@@ -1277,16 +1278,122 @@ describe("bkit status route --prompt-file (debug Step 1)", () => {
     expect((await route(file)).json).toMatchObject({ debugAttempt: 2, debugMode: "NORMAL" });
   });
 
-  it("fix rounds used up across runs (debug.fix.maxAttempts) enter SOAK", async () => {
+  it("finished prior runs do not force SOAK and start with full budget", async () => {
     const file = log([
-      started("debug", "2026-10-01T00:00:00Z"),
+      {
+        ...started("debug", "2026-10-01T00:00:00Z"),
+        limits: { "debug.fix": { ask: false, max: 1 }, "debug.soak": { ask: true, max: 1 } },
+      },
       fixRound("2026-10-01T00:01:00Z"),
+      soak("2026-10-01T00:01:30Z"),
+      {
+        type: "allowance-granted",
+        workflow: "debug",
+        at: "2026-10-01T00:01:45Z",
+        point: "debug.soak",
+      },
       closed("2026-10-01T00:02:00Z"),
       started("debug", "2026-10-01T00:03:00Z"),
       fixRound("2026-10-01T00:04:00Z"),
+      fixRound("2026-10-01T00:04:30Z"),
       closed("2026-10-01T00:05:00Z"),
     ]);
-    expect((await route(file)).json).toMatchObject({ debugAttempt: 3, debugMode: "SOAK" });
+    expect((await route(file)).json).toMatchObject({
+      debugAttempt: 3,
+      debugMode: "NORMAL",
+      budget: "2/2 fix, 2/2 soak",
+    });
+  });
+
+  it("a resumed run keeps its own fix count and remaining budget", async () => {
+    const cwd = tmp();
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { debug: { fix: { maxAttempts: 1 }, soak: { maxAttempts: 1 } } } },
+      }),
+    );
+    const file = log([
+      started("debug", "2026-10-01T00:00:00Z"),
+      fixRound("2026-10-01T00:01:00Z"),
+      fixRound("2026-10-01T00:01:30Z"),
+      {
+        type: "allowance-granted",
+        workflow: "debug",
+        at: "2026-10-01T00:01:45Z",
+        point: "debug.soak",
+      },
+      closed("2026-10-01T00:02:00Z"),
+      {
+        ...started("debug", "2026-10-01T00:03:00Z"),
+        limits: { "debug.fix": { ask: false, max: 3 }, "debug.soak": { ask: true, max: 2 } },
+      },
+      fixRound("2026-10-01T00:04:00Z"),
+      {
+        type: "allowance-granted",
+        workflow: "debug",
+        at: "2026-10-01T00:04:30Z",
+        point: "debug.soak",
+      },
+      soak("2026-10-01T00:05:00Z"),
+    ]);
+    const r = await run(
+      [
+        "status",
+        "route",
+        `--file=${file}`,
+        "--workflow=debug",
+        `--prompt-file=${prompt("/bkit-debug 7-x")}`,
+      ],
+      cwd,
+    );
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      debugAttempt: 2,
+      debugMode: "SOAK",
+      budget: "2/3 fix, 3/4 soak",
+    });
+
+    const normalFile = log([
+      started("debug", "2026-10-01T00:00:00Z"),
+      fixRound("2026-10-01T00:01:00Z"),
+      fixRound("2026-10-01T00:01:30Z"),
+      closed("2026-10-01T00:02:00Z"),
+      {
+        ...started("debug", "2026-10-01T00:03:00Z"),
+        limits: { "debug.fix": { ask: false, max: 3 }, "debug.soak": { ask: false, max: 2 } },
+      },
+      fixRound("2026-10-01T00:04:00Z"),
+    ]);
+    const normal = await run(
+      [
+        "status",
+        "route",
+        `--file=${normalFile}`,
+        "--workflow=debug",
+        `--prompt-file=${prompt("/bkit-debug 7-x")}`,
+      ],
+      cwd,
+    );
+    expect(normal.code).toBe(0);
+    expect(normal.json).toMatchObject({
+      debugAttempt: 2,
+      debugMode: "NORMAL",
+      budget: "2/3 fix, 2/2 soak",
+    });
+  });
+
+  it("a resumed run that spent its fix limit enters SOAK", async () => {
+    const file = log([
+      started("debug", "2026-10-01T00:00:00Z"),
+      fixRound("2026-10-01T00:01:00Z"),
+      fixRound("2026-10-01T00:02:00Z"),
+    ]);
+    expect((await route(file)).json).toMatchObject({
+      debugAttempt: 1,
+      debugMode: "SOAK",
+      budget: "0/2 fix, 2/2 soak",
+    });
   });
 
   it("the fix limit comes from bkit.workflows.debug.fix.maxAttempts", async () => {

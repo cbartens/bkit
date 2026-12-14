@@ -11168,7 +11168,7 @@ With selected CI, adapt legacy blocks only in this temporary script to honor all
 **Else**, including a red, skipped, cancelled, absent or unavailable verification → **Failure Path**, naming the original and verifying evidence. A green configured workflow alone does not resolve a different selected workflow.
 Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
 **Scope:** Fix the feature's failures, and push the fixes to its branch.
-**Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or once the feature's runs hold `debug.fix.maxAttempts` Remediate rows. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
+**Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
 **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step. **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question; a resume with nobody to ask (headless) stops again. Else **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5; record it → step 5:
 The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
@@ -11185,7 +11185,7 @@ Read repo facts (fetches `origin/dev` first):
 **If** exit 1 → `PUSH_MODE` = LOCAL.
 **If** it finds a PR → hold its number as `PR_NUMBER` → `PUSH_MODE` = PR.
 **Else** → `PUSH_MODE` = LOCAL.
-Decide this run's attempt, mode, repro and gates from the session prompt and the current run (a resume keeps its attempt; a finished run's soak never carries over):
+Decide this run's attempt, mode, budget, repro and gates from the session prompt and the current run (a resume keeps its attempt and spent counts; finished runs never carry over):
 Push mode decided
 Debug attempt derived
 Debug mode decided
@@ -11201,10 +11201,10 @@ Hold `value` as `NORMAL_ATTEMPT`. Exit non-zero → **Failure Path**.
 **If** exit 1 **and** it printed `step-9` → Step 9.
 **If** exit 1 **and** it printed `step-10` → Step 10.
 **If** exit 0 **and** `REPRO` = true → Step 4.
-**If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = NORMAL → route on fix attempts across the feature's debug runs:
+**If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = NORMAL → route on fix attempts in the active run:
 **If** exit 0 **and** `{LOOP_ATTEMPT}` = 1 → Step 4.
 **If** exit 1 (it printed `soak-escalation`: the fix attempts are used up) → record the switch → `DEBUG_MODE` = SOAK → sub-step 5:
-**If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = SOAK → route on soak attempts across the feature's debug runs:
+**If** `TEST_VERDICT` = FAIL **and** `DEBUG_MODE` = SOAK → route on soak attempts in the active run:
 Current evidence round or local tests recorded (`tests run`)
 Current round artifact checked
 [debug-on-demand] Selected CI fail-then-pass proved at the pushed head, when selected
@@ -11229,7 +11229,7 @@ Read the strategy ladder from status.jsonl:
 Strategy computed
 [commit-format] Finish. The fix commit subject is the log's first `DONE` line, with ` bkit [verbose ci]` added in `PUSH_MODE` = LOCAL:
 Strategy read
-Finish. The row carries the soak attempt, counted across the feature's debug runs:
+Finish. The row carries the active run's soak attempt:
 Finish, with no commit:
 **Run only if** `PUSH_MODE` = PR. Add `bkit [verbose ci]` to the PR title (a no-op when it is already there):
 **Skip if** `BRANCH` = `dev` (the Step 11 close pushes). Push:

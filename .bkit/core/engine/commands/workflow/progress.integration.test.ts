@@ -190,7 +190,7 @@ afterEach(() => {
 });
 
 describe("workflow progress command wiring", () => {
-  it("progress uses saved cross-run soak attempts and grants", async () => {
+  it("progress ignores prior-run soak grants", async () => {
     const cwd = repo("debug", { "debug.soak": { ask: true, max: 3 } });
     fs.appendFileSync(
       path.join(cwd, STATUS),
@@ -207,11 +207,11 @@ describe("workflow progress command wiring", () => {
     );
     const result = await run(
       cwd,
-      doneArgs("debug", "debug-failure-soak", "--attempt=1", "--field=soakAttempt=4"),
+      doneArgs("debug", "debug-failure-soak", "--attempt=2", "--field=soakAttempt=2"),
     );
     expect(result.code).toBe(0);
     expect(result.json.progressLine).toBe(
-      "Progress: ███████░░░ 73% · Step 8/11 Failure Remediate Soak · Attempt 4 of 6",
+      "Progress: ███████░░░ 73% · Step 8/11 Failure Remediate Soak · Attempt 2 of 3",
     );
   });
 
@@ -599,7 +599,7 @@ describe("workflow progress command wiring", () => {
     expect(released.code).toBe(0);
   });
 
-  it("progress normal debug attempts span runs", async () => {
+  it("progress normal debug attempts reset per run", async () => {
     const cwd = repo("debug", { "debug.fix": { ask: true, max: 3 } });
     write(
       cwd,
@@ -612,22 +612,28 @@ describe("workflow progress command wiring", () => {
         { type: "workflow-meta", workflow: "debug", at: at(), debugMode: "NORMAL" },
       ]),
     );
-    const result = await run(cwd, doneArgs("debug", "debug-failure-remediate", "--attempt=1"));
-    expect(result.code).toBe(0);
-    expect(result.json.row).toMatchObject({ step: "debug-failure-remediate", attempt: 1 });
-    expect(result.json.progressLine).toBe(
+    const first = await run(cwd, doneArgs("debug", "debug-failure-remediate", "--attempt=1"));
+    expect(first.code).toBe(0);
+    expect(first.json.row).toMatchObject({ step: "debug-failure-remediate", attempt: 1 });
+    expect(first.json.progressLine).toBe("Progress: ██████░░░░ 64% · Step 7/11 Failure Remediate");
+    const second = await run(cwd, doneArgs("debug", "debug-failure-remediate", "--attempt=2"));
+    expect(second.code).toBe(0);
+    expect(second.json.progressLine).toBe(
       "Progress: ██████░░░░ 64% · Step 7/11 Failure Remediate · Attempt 2 of 3",
     );
-    expect(domainRows(cwd).filter((row) => row.step === "debug-failure-remediate")).toHaveLength(2);
+    expect(domainRows(cwd).filter((row) => row.step === "debug-failure-remediate")).toHaveLength(3);
   });
 
-  it("progress reuses saved soak counter on later completions", async () => {
+  it("progress reuses active-run soak counter and active-run grant", async () => {
     const cwd = repo("debug", { "debug.soak": { ask: true, max: 3 } });
     fs.appendFileSync(
       path.join(cwd, STATUS),
       jsonl([
+        { type: "allowance-granted", workflow: "debug", point: "debug.soak", at: at() },
+        { type: "workflow-done", workflow: "debug", at: at() },
+        started("debug", { "debug.soak": { ask: true, max: 3 } }),
         { type: "workflow-meta", workflow: "debug", at: at(), debugMode: "SOAK" },
-        completed(cwd, "debug", "debug-failure-soak", { attempt: 1, soakAttempt: 4 }),
+        completed(cwd, "debug", "debug-failure-soak", { attempt: 1, soakAttempt: 2 }),
         { type: "allowance-granted", workflow: "debug", point: "debug.soak", at: at() },
       ]),
     );
@@ -638,10 +644,10 @@ describe("workflow progress command wiring", () => {
     expect(result.code).toBe(0);
     expect(result.json.row).toMatchObject({ step: "debug-run-tests", attempt: 2, scope: "unit" });
     expect(result.json.progressLine).toBe(
-      "Progress: ███░░░░░░░ 27% · Step 3/11 Run Tests · Attempt 4 of 6",
+      "Progress: ███░░░░░░░ 27% · Step 3/11 Run Tests · Attempt 2 of 6",
     );
     expect(domainRows(cwd).filter((row) => row.step === "debug-failure-soak")).toEqual([
-      expect.objectContaining({ soakAttempt: 4 }),
+      expect.objectContaining({ soakAttempt: 2 }),
     ]);
   });
 

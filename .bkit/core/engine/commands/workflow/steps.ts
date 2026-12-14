@@ -754,7 +754,7 @@ function stepProgress(cwd: string, r: StepRow, number?: number): string | undefi
     point === "debug.soak" && Number.isSafeInteger(soakAttempt) && soakAttempt > 0
       ? soakAttempt
       : point === "debug.fix" && r.step === "debug-failure-remediate"
-        ? allRunsDoneSteps(runs, r.workflow, { step: r.step }).length + 1
+        ? same.length + 1
         : point === "build.challenge" && Number.isSafeInteger(challengeRound) && challengeRound > 0
           ? challengeRound
           : (r.attempt ?? same.at(-1)?.attempt);
@@ -766,15 +766,7 @@ function stepProgress(cwd: string, r: StepRow, number?: number): string | undefi
     group: r.group,
     attempt,
     max:
-      point === undefined
-        ? undefined
-        : savedPointLimit(
-            r.file,
-            r.workflow,
-            point,
-            r.group,
-            point === "debug.fix" || point === "debug.soak",
-          ),
+      point === undefined ? undefined : savedPointLimit(r.file, r.workflow, point, r.group, false),
   }).progressLine;
 }
 

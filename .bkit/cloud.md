@@ -641,7 +641,7 @@ Skip conditions emit a single GitHub-comment no-op line and exit 0. Only real fa
 
 ## Operating notes
 
-- **Loop bound (pre-merge `feat/**`):** `/bkit-debug` enforces `bkit.workflows.debug.fix` and `.soak` `maxAttempts` internally, counted across every debug run of the feature. The router never counts attempts. Once the fix attempts are used up, debug switches to soak. Once the soak attempts are used up, it takes the Failure Path (handover) and stops.
+- **Loop bound (pre-merge `feat/**`):** `/bkit-debug` enforces `bkit.workflows.debug.fix` and `.soak` `maxAttempts` internally, counted within each active run (each new run starts fresh). The router never counts attempts. Once a run's fix attempts are used up, debug switches to soak. Once its soak attempts are used up, the Loop Question handles the limit (with `ask` false or headless, it records `Stop` and ends in a handover).
 - **Loop bound (`dev`):** The cap is `bkit.workflows.debug.fix.maxAttempts` + `bkit.workflows.debug.soak.maxAttempts` (2 + 2 by default) distinct failed CI SHAs per `{FID}`, all-time. Every debug run makes at least one attempt, so more dispatches could never run one.
   - The router reads both values from `package.json` with `jq`, because bkit is not installed at that point. It falls back to 2 for a missing or bad value, as the engine does.
   - This is the surface that needs a cross-session cap. `/bkit-debug` adopts `dev` in place, so its fix push re-reds `dev` CI and re-triggers this same router.
