@@ -1489,9 +1489,9 @@ export const decisionsCommand: CommandSpec = {
               target === "build-plan-tasks"
                 ? 1
                 : g.rerunFrom === "verify"
-                  ? 8
+                  ? 7
                   : g.rerunFrom === "holistic"
-                    ? 5
+                    ? 4
                     : 1,
             gateRerun: true,
             rerunFrom: g.rerunFrom,
@@ -1555,8 +1555,8 @@ export const decisionsCommand: CommandSpec = {
         if (route === "retry" && rerun.gateRerun && rerun.rerunFrom !== null) {
           target = resolveDecisionTarget("build", rerun.rerunFrom, undefined, { openTakeover });
           if (target !== "build-plan-tasks")
-            subStep = rerun.rerunFrom === "verify" ? 8 : rerun.rerunFrom === "holistic" ? 5 : 1;
-        } else if (target === "build-plan-gaps-remediate-holistic") subStep = 9;
+            subStep = rerun.rerunFrom === "verify" ? 7 : rerun.rerunFrom === "holistic" ? 4 : 1;
+        } else if (target === "build-plan-gaps-remediate-holistic") subStep = 8;
         if (target === undefined)
           return refuse(`no step follows route ${route} from a ${from || "headerless"} pause`);
 

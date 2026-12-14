@@ -33,7 +33,7 @@ import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, extraF
 import { COMMENT_FILE_OUTPUT, POST_FLAG, TRACKER_OUTPUT, commentFileOf, postForVerb, } from "./tracker.js";
 import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
 import { PLAN_TASKS_STEP, isGitObjectSha, managedActiveWorkflowRows, planCaps, readTestFirst, resolveGate, runPlanPath, sameTestName, touchedTests, doneTasks, } from "./tests.js";
-import { addTakeoverTasks } from "./tasks.js";
+import { addTakeoverTasks, PlanTickTasksError, preparePlanTick, } from "./tasks.js";
 import { addAllButCopied } from "./worktrees.js";
 /** The recorded file blob an agent can inspect while restoring one locked test. */
 function recordedTestBaseline(test) {
@@ -1749,6 +1749,38 @@ async function finish(ctx) {
             return EXIT_OUTSIDE_DOCS;
         }
     }
+    const greenFlag = str(f.green);
+    const isVerifyTickStep = workflow === "build" && (step === "build-plan-verify" || step === "build-plan-verify-holistic");
+    if (greenFlag !== undefined && !isVerifyTickStep)
+        throw new CommandError(EXIT.USAGE, "--green is only valid on build-plan-verify");
+    if (greenFlag !== undefined && str(f.plan) === undefined)
+        throw new CommandError(EXIT.USAGE, "--green requires --plan");
+    let planTick;
+    if (isVerifyTickStep && str(f.plan) !== undefined) {
+        if (fields.Tasks === undefined)
+            throw new CommandError(EXIT.USAGE, `--plan on ${step} requires a Tasks header field`);
+        try {
+            planTick = preparePlanTick({
+                cwd: ctx.cwd,
+                planArg: str(f.plan),
+                group: step === "build-plan-verify" ? group : undefined,
+                tasks: [fields.Tasks],
+                tasksLabel: "Tasks:",
+                greenArg: greenFlag === undefined ? undefined : fill(greenFlag, attempt),
+                allowCrossGroup: step === "build-plan-verify-holistic",
+            });
+        }
+        catch (err) {
+            if (err instanceof PlanTickTasksError && agents.length > 0) {
+                const detail = err.message.startsWith("Tasks:") ? err.message : `Tasks: ${err.message}`;
+                const problem = `${artifacts[0]}: ${detail}`;
+                ctx.log(problem);
+                ctx.emit({ reask: { agent: agents[0], artifact: artifacts[0] }, problem });
+                return EXIT_INVALID;
+            }
+            throw err;
+        }
+    }
     let message = str(f.message);
     if (message !== undefined) {
         message = fill(message, attempt);
@@ -1823,21 +1855,37 @@ async function finish(ctx) {
                 : "routine",
         });
     }
-    const written = writeStepRow(ctx.cwd, {
-        file,
-        workflow,
-        step,
-        verdict,
-        failures,
-        attempt,
-        group,
-        strategy,
-        artifacts: allArtifacts,
-        extras,
-        parentSha: str(f.parentSha),
-        commit: commit,
-        message,
-    }, ctx.log);
+    if (planTick !== undefined && planTick.ticked.length > 0)
+        fs.writeFileSync(planTick.planFile, planTick.nextText);
+    let written;
+    try {
+        written = writeStepRow(ctx.cwd, {
+            file,
+            workflow,
+            step,
+            verdict,
+            failures,
+            attempt,
+            group,
+            strategy,
+            artifacts: allArtifacts,
+            extras,
+            parentSha: str(f.parentSha),
+            commit: commit,
+            message,
+        }, ctx.log);
+    }
+    catch (err) {
+        if (planTick !== undefined && planTick.ticked.length > 0)
+            fs.writeFileSync(planTick.planFile, planTick.originalText);
+        throw err;
+    }
+    if (written.code !== EXIT.OK && planTick !== undefined && planTick.ticked.length > 0)
+        fs.writeFileSync(planTick.planFile, planTick.originalText);
+    if (written.code === EXIT.OK && planTick !== undefined) {
+        for (const n of planTick.ticked)
+            ctx.log(`ticked TASK ${n}`);
+    }
     const checks = gateChecks(ctx.cwd, {
         file,
         workflow,
@@ -1862,6 +1910,7 @@ async function finish(ctx) {
         parentSha: written.row.parentSha,
         commit: written.commit,
         ...(written.progressLine === undefined ? {} : { progressLine: written.progressLine }),
+        ...(planTick === undefined ? {} : { ticked: written.code === EXIT.OK ? planTick.ticked : [] }),
         pass,
         generate,
         ...(addedWorkflowKeys.length > 0 ? { generatedWorkflows: addedWorkflowKeys } : {}),
@@ -2110,7 +2159,12 @@ export const stepsCommand = {
                 {
                     name: "plan",
                     type: "string",
-                    help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there); the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
+                    help: `${PLAN_TESTS_STEP}: the plan file whose TEST FIRST lines bound the step's commit (required there); build-plan-verify / build-plan-verify-holistic: the plan file whose verified tasks are ticked before the commit; the code steps: the plan whose TEST FIRST lines name the planned tests the lock checks (default: the plan beside the status file)`,
+                },
+                {
+                    name: "green",
+                    type: "string",
+                    help: `build-plan-verify: a \`bkit tests green\` report whose gapped tasks stay unticked (${ATTEMPT_TOKEN} becomes the attempt)`,
                 },
                 ...COMMIT_FLAGS.map((c) => c.name === "message"
                     ? {
@@ -2169,6 +2223,7 @@ export const stepsCommand = {
                 generate: "a build code step's `bkit:generate`: ran, undeclared, failed (the step still lands; its last 20 lines are logged and a friction row is appended), or null (not a code step, or --commit=none)",
                 pass: "every gate check passed",
                 progressLine: "the exact chat progress line after a successful numbered completion",
+                ticked: "[task numbers] ticked in --plan before the verify commit (build-plan-verify / build-plan-verify-holistic with --plan only)",
                 checks: "[{check, ok, detail}] per gate check",
                 comment: "the step's tracker comment body (with --number), else null",
                 commentFile: COMMENT_FILE_OUTPUT,

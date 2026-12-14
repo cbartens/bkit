@@ -5972,4 +5972,521 @@ describe("bkit steps finish — a build code step makes the generated output cur
     expect(rerun.code, rerun.err).toBe(0);
     expect(git(cwd, "rev-parse", "HEAD")).not.toBe(headBefore);
   });
+
+  it("folds task ticking into build-plan-verify so partial ticks do not leak into Step 9 scan-diff --since-step", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: Demo",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** First task",
+      "<!-- bkit:task 1 end -->",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Second task",
+      "<!-- bkit:task 2 end -->",
+      "",
+      "<!-- bkit:task 3 start -->",
+      "- [ ] **TASK 3:** Gapped task",
+      "<!-- bkit:task 3 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+    ].join("\n");
+    write(cwd, planRel, planBody);
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      statusRel,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start build");
+
+    const greenRel = "docs/plans/202612/logs/1-x/build-tests-green-1-1.md";
+    write(
+      cwd,
+      greenRel,
+      [
+        "Enforced: true",
+        "Verdict: FAIL",
+        "Gaps: 1",
+        "Unproven: 0",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "## Gaps",
+        "",
+        "- Task 3 `red`: test still failing",
+        "",
+      ].join("\n"),
+    );
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(
+      cwd,
+      verifyRel,
+      [
+        "Verdict: CONCERNS",
+        "Failures: 1",
+        "Fixable: true",
+        "Tasks: 2, 3",
+        "Loosened: none",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Verify",
+        "",
+        "## Scope",
+        "Group 1",
+        "",
+        "## Groups Verified",
+        "None",
+        "",
+        "## Integration Gaps",
+        "None",
+        "",
+        "## Previously Attempted",
+        "None",
+        "",
+        "## Notes",
+        "Task 2 done; Task 1 open; Task 3 gapped by tests green.",
+        "",
+        "## Identified Gaps Log",
+        "TASK 1: missing implementation — Fixable: true",
+        "",
+      ].join("\n"),
+    );
+
+    const verified = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md`,
+      `--plan=${planRel}`,
+      `--green=docs/plans/202612/logs/1-x/build-tests-green-1-<attempt>.md`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ]);
+    expect(verified.code, verified.err).toBe(0);
+    expect(verified.json.ticked).toEqual([2]);
+    const planAfterVerify = fs.readFileSync(path.join(cwd, planRel), "utf-8");
+    expect(planAfterVerify).toContain("- [ ] **TASK 1:**");
+    expect(planAfterVerify).toContain("- [x] **TASK 2:**");
+    expect(planAfterVerify).toContain("- [ ] **TASK 3:**");
+    // Working tree is clean: the [x] tick landed inside the build-plan-verify commit.
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+
+    // Step 9 runs an empty / log-only fix round (build-group-gate was skipped on CONCERNS).
+    const fixLogRel = "docs/plans/202612/logs/1-x/build-plan-gaps-remediate-1-1-log.md";
+    write(
+      cwd,
+      fixLogRel,
+      [
+        "Verdict: PASS",
+        "Strategy: STANDARD",
+        "Fixed: 1",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Gaps",
+        "",
+        "## Remediation Log",
+        "DONE — Gap 1: log-only round",
+        "",
+      ].join("\n"),
+    );
+    const fixFinish = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt-of=build-plan-verify:current",
+      "--agent=bkit-build-plan-gaps-remediate",
+      `--artifact=${fixLogRel}`,
+      "--message=chore(1-x): plan-gaps-remediate group 1 attempt 1",
+    ]);
+    expect(fixFinish.code, fixFinish.err).toBe(0);
+
+    // stepBase for build-plan-gaps-remediate resolves the build-plan-verify commit (which already
+    // holds Task 2's [x] tick), so scan-diff --since-step on the plan file exits 1 (no progress).
+    const noProgress = await run(cwd, [
+      "branches",
+      "scan-diff",
+      "--since-step=build-plan-gaps-remediate",
+      `--file=${statusRel}`,
+      "--paths=^docs/plans/202612/1-x-plan\\.md$",
+    ]);
+    expect(noProgress.code, noProgress.err).toBe(1);
+
+    // A fix round that genuinely edits the plan file (e.g. fixing a matrix row) exits 0.
+    write(cwd, planRel, planAfterVerify + "\n<!-- matrix update -->\n");
+    const fixLog2Rel = "docs/plans/202612/logs/1-x/build-plan-gaps-remediate-1-2-log.md";
+    write(
+      cwd,
+      fixLog2Rel,
+      [
+        "Verdict: PASS",
+        "Strategy: PIVOT",
+        "Fixed: 1",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Plan Gaps",
+        "",
+        "## Remediation Log",
+        "DONE — Gap 1: updated plan matrix",
+        "",
+      ].join("\n"),
+    );
+    const fixFinish2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-gaps-remediate",
+      `--artifact=${fixLog2Rel}`,
+      "--message=chore(1-x): plan-gaps-remediate group 1 attempt 2",
+    ]);
+    expect(fixFinish2.code, fixFinish2.err).toBe(0);
+
+    const planProgress = await run(cwd, [
+      "branches",
+      "scan-diff",
+      "--since-step=build-plan-gaps-remediate",
+      `--file=${statusRel}`,
+      "--paths=^docs/plans/202612/1-x-plan\\.md$",
+    ]);
+    expect(planProgress.code, planProgress.err).toBe(0);
+  });
+
+  it("folds cross-group task ticking into build-plan-verify-holistic commit", async () => {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    write(
+      cwd,
+      planRel,
+      [
+        "# Plan",
+        "",
+        "<!-- bkit:group 1 start -->",
+        "### TASK GROUP 1: First",
+        "",
+        "<!-- bkit:task 1 start -->",
+        "- [x] **TASK 1:** Already ticked",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:group 1 end -->",
+        "",
+        "<!-- bkit:group 2 start -->",
+        "### TASK GROUP 2: Second",
+        "",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Satisfied in holistic",
+        "<!-- bkit:task 2 end -->",
+        "<!-- bkit:group 2 end -->",
+        "",
+      ].join("\n"),
+    );
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    write(
+      cwd,
+      statusRel,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n",
+    );
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start holistic");
+
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-1.md";
+    write(
+      cwd,
+      verifyRel,
+      [
+        "Verdict: PASS",
+        "Failures: 0",
+        "Fixable: false",
+        "Tasks: 1, 2",
+        "Loosened: none",
+        "",
+        "<!-- verdict:end -->",
+        "",
+        "# Verify",
+        "",
+        "## Scope",
+        "Holistic",
+        "",
+        "## Groups Verified",
+        "Group 1, Group 2",
+        "",
+        "## Integration Gaps",
+        "None",
+        "",
+        "## Previously Attempted",
+        "None",
+        "",
+        "## Notes",
+        "All satisfied.",
+        "",
+        "## Identified Gaps Log",
+        "None",
+        "",
+      ].join("\n"),
+    );
+
+    const finished = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify-holistic",
+      "--attempt-of=build-plan-verify-holistic:next",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-<attempt>.md`,
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify-holistic attempt <attempt>",
+    ]);
+    expect(finished.code, finished.err).toBe(0);
+    expect(finished.json.ticked).toEqual([2]);
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toContain("- [x] **TASK 2:**");
+    expect(git(cwd, "status", "--porcelain")).toBe("");
+  });
+});
+
+describe("bkit steps finish — plan tick rollback and Tasks validation", () => {
+  function seedVerifyRepo() {
+    const cwd = repo();
+    fs.mkdirSync(path.join(cwd, "docs/plans/202612/logs/1-x"), { recursive: true });
+    const planRel = "docs/plans/202612/1-x-plan.md";
+    const statusRel = "docs/plans/202612/logs/1-x/status.jsonl";
+    const planBody = [
+      "# Plan",
+      "",
+      "<!-- bkit:group 1 start -->",
+      "### TASK GROUP 1: First",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** First task",
+      "<!-- bkit:task 1 end -->",
+      "<!-- bkit:group 1 end -->",
+      "",
+      "<!-- bkit:group 2 start -->",
+      "### TASK GROUP 2: Second",
+      "",
+      "<!-- bkit:task 2 start -->",
+      "- [ ] **TASK 2:** Second task",
+      "<!-- bkit:task 2 end -->",
+      "<!-- bkit:group 2 end -->",
+      "",
+    ].join("\n");
+    write(cwd, planRel, planBody);
+    const baseSha = git(cwd, "rev-parse", "HEAD");
+    const statusBody =
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-14T10:00:00Z",
+        parentSha: baseSha,
+      }) + "\n";
+    write(cwd, statusRel, statusBody);
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-q", "-m", "start build");
+    return { cwd, planRel, statusRel, planBody, statusBody };
+  }
+
+  function verifyArtifact(tasksHeader: string, scope = "Group 1") {
+    return [
+      "Verdict: PASS",
+      "Failures: 0",
+      "Fixable: false",
+      `Tasks: ${tasksHeader}`,
+      "Loosened: none",
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Verify",
+      "",
+      "## Scope",
+      scope,
+      "",
+      "## Groups Verified",
+      scope,
+      "",
+      "## Integration Gaps",
+      "None",
+      "",
+      "## Previously Attempted",
+      "None",
+      "",
+      "## Notes",
+      "All satisfied.",
+      "",
+      "## Identified Gaps Log",
+      "None",
+      "",
+    ].join("\n");
+  }
+
+  it("rolls back ticked plan file when writeStepRow throws during build-plan-verify finish", async () => {
+    const { cwd, planRel, statusRel, planBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(cwd, verifyRel, verifyArtifact("1"));
+
+    const res = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+    ]);
+
+    expect(res.code).toBe(2);
+    expect(res.err).toContain("--message");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(git(cwd, "diff", "--", planRel)).toBe("");
+  });
+
+  it("emits empty ticked array when build-plan-verify commit fails and rolls back plan ticks", async () => {
+    const { cwd, planRel, statusRel, planBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    write(cwd, verifyRel, verifyArtifact("1"));
+    write(cwd, ".git/hooks/pre-commit", "#!/bin/sh\necho blocked >&2\nexit 1\n");
+    fs.chmodSync(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+    const res = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ]);
+
+    expect(res.code).toBe(8);
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(res.json.ticked).toEqual([]);
+  });
+
+  it("returns EXIT_INVALID with reask when build-plan-verify artifact has malformed or out-of-group Tasks header", async () => {
+    const { cwd, planRel, statusRel, planBody, statusBody } = seedVerifyRepo();
+    const verifyRel = "docs/plans/202612/logs/1-x/build-plan-verify-1-1.md";
+    const verifyArgs = [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt-of=build-plan-verify:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify group 1 attempt <attempt>",
+    ];
+
+    // Malformed Tasks header in group mode.
+    write(cwd, verifyRel, verifyArtifact("TASK 1"));
+    const malformed = await run(cwd, verifyArgs);
+    expect(malformed.code, malformed.err).toBe(6);
+    expect(malformed.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: verifyRel,
+    });
+    expect(malformed.json.problem).toContain("Tasks:");
+    expect(malformed.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Out-of-group task number (task 2 belongs to group 2, not group 1).
+    write(cwd, verifyRel, verifyArtifact("2"));
+    const outOfGroup = await run(cwd, verifyArgs);
+    expect(outOfGroup.code, outOfGroup.err).toBe(6);
+    expect(outOfGroup.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: verifyRel,
+    });
+    expect(outOfGroup.json.problem).toContain("Tasks:");
+    expect(outOfGroup.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Malformed Tasks header in holistic mode.
+    const holisticRel = "docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-1.md";
+    const holisticArgs = [
+      "steps",
+      "finish",
+      `--file=${statusRel}`,
+      "--workflow=build",
+      "--step=build-plan-verify-holistic",
+      "--attempt-of=build-plan-verify-holistic:next",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=docs/plans/202612/logs/1-x/build-plan-verify-holistic-1-<attempt>.md",
+      `--plan=${planRel}`,
+      "--message=chore(1-x): plan-verify-holistic attempt <attempt>",
+    ];
+    write(cwd, holisticRel, verifyArtifact("Group 1: 1", "Holistic"));
+    const holisticMalformed = await run(cwd, holisticArgs);
+    expect(holisticMalformed.code, holisticMalformed.err).toBe(6);
+    expect(holisticMalformed.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: holisticRel,
+    });
+    expect(holisticMalformed.json.problem).toContain("Tasks:");
+    expect(holisticMalformed.json.problem).not.toContain("--tasks");
+    expect(fs.readFileSync(path.join(cwd, planRel), "utf-8")).toBe(planBody);
+    expect(fs.readFileSync(path.join(cwd, statusRel), "utf-8")).toBe(statusBody);
+
+    // Task absent from the plan in holistic mode.
+    write(cwd, holisticRel, verifyArtifact("99", "Holistic"));
+    const missingTask = await run(cwd, holisticArgs);
+    expect(missingTask.code, missingTask.err).toBe(6);
+    expect(missingTask.json.reask).toEqual({
+      agent: "bkit-build-plan-verify",
+      artifact: holisticRel,
+    });
+    expect(missingTask.json.problem).toContain("Tasks:");
+    expect(missingTask.json.problem).not.toContain("--tasks");
+
+    // CLI input errors (e.g. missing --plan file) still exit 2 without reask.
+    write(cwd, verifyRel, verifyArtifact("1"));
+    const badPlan = await run(cwd, [
+      ...verifyArgs.filter((a) => !a.startsWith("--plan=")),
+      "--plan=docs/plans/202612/missing-plan.md",
+    ]);
+    expect(badPlan.code).toBe(2);
+    expect(badPlan.json).toBeUndefined();
+  });
 });

@@ -4763,7 +4763,7 @@ describe("bkit decisions route", () => {
         pause: pauseText({ from: "verify", headers: gateFail, loop: "A", items: [] }),
         step: "build-plan-verify",
         number: 8,
-        shape: { subStep: 8 },
+        shape: { subStep: 7 },
         gateRerun: true,
       },
       {
@@ -4771,7 +4771,7 @@ describe("bkit decisions route", () => {
         pause: pauseText({ from: "holistic", headers: gateFail, loop: "A", items: [] }),
         step: "build-plan-verify-holistic",
         number: 10,
-        shape: { subStep: 5 },
+        shape: { subStep: 4 },
         gateRerun: true,
       },
       {
@@ -4786,7 +4786,7 @@ describe("bkit decisions route", () => {
         pause: pauseText({ from: "holistic", headers: gateFail, loop: "A", items: ACCEPT }),
         step: "build-plan-gaps-remediate-holistic",
         number: 10,
-        shape: { subStep: 9 },
+        shape: { subStep: 8 },
         gateRerun: false,
       },
     ];
@@ -4812,13 +4812,13 @@ describe("bkit decisions route", () => {
     const unrecorded = await withTakeover(false).route();
     expect(unrecorded.json).toMatchObject({
       step: "build-plan-verify",
-      subStep: 8,
+      subStep: 7,
       pendingTakeovers: true,
     });
     const recorded = await withTakeover(true).route();
     expect(recorded.json).toMatchObject({
       step: "build-plan-verify",
-      subStep: 8,
+      subStep: 7,
       pendingTakeovers: false,
     });
   });
@@ -4854,7 +4854,7 @@ describe("bkit decisions route", () => {
         route: "continue",
         ...toStep7,
       });
-      // --rerun on an OPEN gate-only holistic pause: Step 7, not Step 10 sub-step 5.
+      // --rerun on an OPEN gate-only holistic pause: Step 7, not Step 10 sub-step 4.
       const rerun = fixture({
         pause: pauseText({
           from: "holistic",

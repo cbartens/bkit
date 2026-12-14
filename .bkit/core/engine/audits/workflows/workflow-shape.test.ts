@@ -1,7 +1,7 @@
 // Workflow shapes the reviews pinned: each test reads the shipped `.bkit/core/workflows/*.md`
 // and fails when the shape a command or route depends on is gone.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -734,9 +734,9 @@ describe("resume facts", () => {
     const verify = lines.find((line) => /`rerunFrom` = `verify`/.test(line))!;
     const holistic = lines.find((line) => /`rerunFrom` = `holistic`/.test(line))!;
     expect(verify).toContain("Pending takeovers");
-    expect(verify).toMatch(/`VERIFY_VERDICT` = PASS[^\n]*Step 8 sub-step 8/);
+    expect(verify).toMatch(/`VERIFY_VERDICT` = PASS[^\n]*Step 8 sub-step 7/);
     expect(holistic).toContain("Pending takeovers");
-    expect(holistic).toMatch(/`HOLISTIC_VERDICT` = PASS[^\n]*Step 10 sub-step 5/);
+    expect(holistic).toMatch(/`HOLISTIC_VERDICT` = PASS[^\n]*Step 10 sub-step 4/);
     expect(jump).toMatch(/\*\*Else\*\* → the printed step and sub-step/);
     const resume = bulletBlock(workflow("build"), "Resume");
     expect(resume).toContain("`--rerun` added");
@@ -1635,8 +1635,8 @@ describe("build", () => {
     expect(fixChecks[0]).toContain("--no-packing");
 
     const step8 = stepBody(build, /Step 8 — Plan Verify/);
-    const sub7 = step8.slice(step8.indexOf("7. Route:"), step8.indexOf("8. Test group files"));
-    const step8Checks = commandLines(sub7, "tests plan-check");
+    const sub6 = step8.slice(step8.indexOf("6. Route:"), step8.indexOf("7. Test group files"));
+    const step8Checks = commandLines(sub6, "tests plan-check");
     expect(step8Checks).toHaveLength(1);
     expect(step8Checks[0]).toContain("--no-packing");
 
@@ -2897,7 +2897,7 @@ describe("debug on dev", () => {
 
   it("build migration scan and debug off-dev no-leak scan pass --base=origin/dev", () => {
     const migration = commandLines(workflow("build"), "branches scan-diff").filter((l) =>
-      l.includes("--paths="),
+      /--paths=.*migrations/.test(l),
     );
     expect(migration.length).toBeGreaterThan(0);
     for (const line of migration) expect(line).toContain("--base=origin/dev");
@@ -3387,23 +3387,217 @@ describe("build gaps-fix source checks", () => {
     const calls = commandLines(build, "branches scan-diff").filter((l) =>
       l.includes("--since-step"),
     );
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
     const [step9, step10] = [
       stepBody(build, /Step 9 — /),
       stepBody(build, /Step 10 — Plan Verify Holistic/),
     ];
+    const planFlag = '--paths="^docs/plans/{YYYYMM}/{FID}-plan\\.md$"';
     const in9 = commandLines(step9, "branches scan-diff");
     const in10 = commandLines(step10, "branches scan-diff");
-    expect(in9).toHaveLength(1);
+    expect(in9).toHaveLength(2);
     expect(in9[0]).toContain("--since-step=build-plan-gaps-remediate ");
     expect(in9[0]).toContain('--file="{STATUS}"');
     expect(in9[0]).toContain("--code");
-    expect(in10).toHaveLength(1);
+    expect(in9[1]).toContain("--since-step=build-plan-gaps-remediate ");
+    expect(in9[1]).toContain('--file="{STATUS}"');
+    expect(in9[1]).toContain(planFlag);
+    expect(in10).toHaveLength(2);
     expect(in10[0]).toContain("--since-step=build-plan-gaps-remediate-holistic ");
     expect(in10[0]).toContain('--file="{STATUS}"');
     expect(in10[0]).toContain("--code");
+    expect(in10[1]).toContain("--since-step=build-plan-gaps-remediate-holistic ");
+    expect(in10[1]).toContain('--file="{STATUS}"');
+    expect(in10[1]).toContain(planFlag);
+  });
+
+  it("Step 8 does not leave an uncommitted tasks tick plan edit before Step 9 plan scan-diff", () => {
+    const cases = [
+      {
+        label: "Step 8",
+        body: stepBody(build, /Step 8 — Plan Verify/),
+        finishStep: "build-plan-verify",
+        nextBoundary: /\n\d+\. Route:/,
+      },
+      {
+        label: "Step 10",
+        body: stepBody(build, /Step 10 — Plan Verify Holistic/),
+        finishStep: "build-plan-verify-holistic",
+        nextBoundary: /tests run --gate=/,
+      },
+    ];
+    for (const { label, body, finishStep, nextBoundary } of cases) {
+      expect(
+        verifyTickCommittedAtBoundary(body, finishStep, nextBoundary),
+        `${label}: tasks tick must be folded into or committed at ${finishStep} before the fix round plan scan-diff`,
+      ).toBe(true);
+    }
+  });
+
+  it("build gaps-fix no-progress blocks run the plan fallback under set -e and avoid exiting the host shell on exit 0", () => {
+    const fakeBkit = [
+      "fake_bkit() {",
+      '  case " $* " in',
+      '    *" --code "*) printf "%s\\n" "code" >&2; return "$CODE_RC" ;;',
+      '    *" --paths="*) printf "%s\\n" "paths" >&2; return "$PATHS_RC" ;;',
+      '    *) printf "%s\\n" "unexpected:$*" >&2; return 99 ;;',
+      "  esac",
+      "}",
+    ].join("\n");
+
+    const cases = [
+      {
+        label: "Step 9",
+        body: stepBody(build, /Step 9 — /),
+        sinceStep: "build-plan-gaps-remediate",
+      },
+      {
+        label: "Step 10",
+        body: stepBody(build, /Step 10 — Plan Verify Holistic/),
+        sinceStep: "build-plan-gaps-remediate-holistic",
+      },
+    ];
+
+    for (const { label, body, sinceStep } of cases) {
+      const fence = [...body.matchAll(/```bash\n([\s\S]*?)```/g)]
+        .map((m) => m[1]!)
+        .find((b) => b.includes(`--since-step=${sinceStep}`));
+      expect(fence, `${label}: missing scan-diff bash fence`).toBeDefined();
+      const rendered = fence!
+        .replaceAll("{WORKTREE_PATH}", os.tmpdir())
+        .replaceAll("{BKIT}", "fake_bkit")
+        .replaceAll("{STATUS}", "status.jsonl")
+        .replaceAll("{YYYYMM}", "202612")
+        .replaceAll("{FID}", "1216");
+
+      const runStrict = (codeRc: number, pathsRc: number) =>
+        spawnSync("sh", ["-ec", `${fakeBkit}\n${rendered}`], {
+          encoding: "utf8",
+          env: { ...process.env, CODE_RC: String(codeRc), PATHS_RC: String(pathsRc) },
+        });
+
+      const planOnly = runStrict(1, 0);
+      expect(planOnly.status, `${label}: sh -e plan-only fallback status`).toBe(0);
+      expect(planOnly.stderr.trim().split("\n"), `${label}: sh -e plan-only calls`).toEqual([
+        "code",
+        "paths",
+      ]);
+
+      const neither = runStrict(1, 1);
+      expect(neither.status, `${label}: sh -e no-change status`).toBe(1);
+      expect(neither.stderr.trim().split("\n"), `${label}: sh -e no-change calls`).toEqual([
+        "code",
+        "paths",
+      ]);
+
+      const diffFailed = runStrict(23, 0);
+      expect(diffFailed.status, `${label}: sh -e EXIT_DIFF_FAILED status`).toBe(23);
+      expect(
+        diffFailed.stderr.trim().split("\n"),
+        `${label}: sh -e EXIT_DIFF_FAILED calls`,
+      ).toEqual(["code"]);
+
+      const wrapperScript = [
+        fakeBkit,
+        rendered,
+        "BLOCK_STATUS=$?",
+        'printf "AFTER:%s:%s\\n" "$BLOCK_STATUS" "$(pwd)"',
+      ].join("\n");
+      const sourceEdit = spawnSync("sh", ["-c", wrapperScript], {
+        encoding: "utf8",
+        env: { ...process.env, CODE_RC: "0", PATHS_RC: "1" },
+      });
+      expect(sourceEdit.status, `${label}: cwd wrapper source-edit status`).toBe(0);
+      expect(sourceEdit.stdout, `${label}: cwd wrapper must continue after exit 0`).toMatch(
+        /^AFTER:0:.+/m,
+      );
+      expect(
+        sourceEdit.stderr.trim().split("\n"),
+        `${label}: cwd wrapper source-edit calls`,
+      ).toEqual(["code"]);
+    }
+  });
+
+  it("build gaps-fix no-progress blocks route non-0 and non-1 exits to Failure Path before Fixed 0", () => {
+    const cases = [
+      {
+        label: "Step 9",
+        body: stepBody(build, /Step 9 — /),
+        fixedVar: "VERIFY_FIXED",
+      },
+      {
+        label: "Step 10",
+        body: stepBody(build, /Step 10 — Plan Verify Holistic/),
+        fixedVar: "HOLISTIC_FIXED",
+      },
+    ];
+
+    for (const { label, body, fixedVar } of cases) {
+      const { hasFirstMatch, failureIdx, fixedZeroIdx } = noProgressRouteOrder(body, fixedVar);
+      expect(hasFirstMatch, `${label}: missing first-match route`).toBe(true);
+      expect(
+        failureIdx,
+        `${label}: must route non-0 and non-1 exits to Failure Path with an explicit If condition`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(fixedZeroIdx, `${label}: missing ${fixedVar} = 0 route`).toBeGreaterThanOrEqual(0);
+      expect(
+        failureIdx,
+        `${label}: non-0/non-1 Failure Path route must precede ${fixedVar} = 0`,
+      ).toBeLessThan(fixedZeroIdx);
+    }
   });
 });
+
+function verifyTickCommittedAtBoundary(
+  body: string,
+  finishStep: string,
+  nextBoundary: RegExp,
+): boolean {
+  const finishLine = commandLines(body, "steps finish").find((l) =>
+    l.includes(`--step=${finishStep} `),
+  );
+  const finishAt = body.indexOf(`--step=${finishStep} `);
+  if (!finishLine || finishAt < 0) return false;
+  const beforeFinish = body.slice(0, finishAt);
+  const afterFinish = body.slice(finishAt);
+  const ticksAfter = commandLines(afterFinish, "tasks tick");
+  if (ticksAfter.length === 0) {
+    return (
+      commandLines(beforeFinish, "tasks tick").length > 0 ||
+      finishLine.includes("--plan=") ||
+      /--tick\b/.test(finishLine)
+    );
+  }
+  const boundaryMatch = nextBoundary.exec(afterFinish);
+  if (!boundaryMatch) return false;
+  const betweenFinishAndFix = afterFinish.slice(0, boundaryMatch.index);
+  return (
+    ticksAfter.every((l) => l.includes("--commit")) || /\bgit commit\b/.test(betweenFinishAndFix)
+  );
+}
+
+function noProgressRouteOrder(
+  body: string,
+  fixedVar: string,
+): { hasFirstMatch: boolean; failureIdx: number; fixedZeroIdx: number } {
+  const scanAt = body.lastIndexOf("branches scan-diff");
+  if (scanAt < 0) return { hasFirstMatch: false, failureIdx: -1, fixedZeroIdx: -1 };
+  const afterScan = body.slice(scanAt);
+  const gateAt = afterScan.indexOf("### 🔒 Gate");
+  const route = gateAt === -1 ? afterScan : afterScan.slice(0, gateAt);
+  const bullets = route.split("\n").filter((l) => /^\s*- \*\*(?:If|Else)\*\*/.test(l));
+  const failureIdx = bullets.findIndex(
+    (l) =>
+      l.includes("**Failure Path**") &&
+      /\*\*If\*\*[^\n]*exit[^\n]*(?:>=?\s*2|not\s+0|!=?\s*0|neither\s+0|other\s+than\s+0)/i.test(l),
+  );
+  const fixedZeroIdx = bullets.findIndex((l) => new RegExp(`\`${fixedVar}\`\\s*=\\s*0`).test(l));
+  return {
+    hasFirstMatch: route.includes("Route — first match wins:"),
+    failureIdx,
+    fixedZeroIdx,
+  };
+}
 
 describe("Owner Answers comment posts", () => {
   const statusFlag = '--file="{REPO_ROOT}/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl"';
@@ -3574,10 +3768,10 @@ describe("Decision Pause routing and Debug loop questions live in the engine", (
     // The route the engine prints is held, and the gate re-run jumps keep their PASS holds.
     expect(pause).toMatch(/`DECISION_ROUTE`/);
     expect(pause).toMatch(
-      /`VERIFY_VERDICT` = `?PASS`?[^\n]*(?:sub-step 8)|(?:sub-step 8)[^\n]*`VERIFY_VERDICT` = `?PASS/,
+      /`VERIFY_VERDICT` = `?PASS`?[^\n]*(?:sub-step 7)|(?:sub-step 7)[^\n]*`VERIFY_VERDICT` = `?PASS/,
     );
     expect(pause).toMatch(
-      /`HOLISTIC_VERDICT` = `?PASS`?[^\n]*(?:sub-step 5)|(?:sub-step 5)[^\n]*`HOLISTIC_VERDICT` = `?PASS/,
+      /`HOLISTIC_VERDICT` = `?PASS`?[^\n]*(?:sub-step 4)|(?:sub-step 4)[^\n]*`HOLISTIC_VERDICT` = `?PASS/,
     );
     // No prose route table: no line picks a step from the route and `From:`.
     const table = pause

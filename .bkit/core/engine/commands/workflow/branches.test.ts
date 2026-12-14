@@ -5454,6 +5454,38 @@ describe("branches scan-diff --since-step", { timeout: GIT_TIMEOUT }, () => {
     expect(r.code).toBe(0);
     expect(r.json).toEqual({ found: true, paths: ["src/fix.ts"] });
   });
+
+  it("scan-diff --since-step with --paths on the plan file finds a plan-only change", async () => {
+    const planPath = "docs/plans/202611/1-x-plan.md";
+    const planPattern = "^docs/plans/202611/1-x-plan\\.md$";
+
+    const planOnly = runWithEarlierStep("since-plan-only");
+    commit(planOnly.clone, { [planPath]: "# Plan\n" }, "plan fix");
+    finish(planOnly.clone);
+    const codeScan = await scan(planOnly.clone, planOnly.file);
+    expect(codeScan.code).toBe(1);
+    expect(codeScan.json).toEqual({ found: false, paths: [] });
+    const planScan = await run(planOnly.clone, [
+      "scan-diff",
+      `--since-step=${STEP}`,
+      `--paths=${planPattern}`,
+      `--file=${planOnly.file}`,
+    ]);
+    expect(planScan.code).toBe(0);
+    expect(planScan.json).toEqual({ found: true, paths: [planPath] });
+
+    const logsOnly = runWithEarlierStep("since-plan-logs-only");
+    commit(logsOnly.clone, { "docs/plans/202611/logs/1-x/note.md": "note\n" }, "subagent logs");
+    finish(logsOnly.clone);
+    const logScan = await run(logsOnly.clone, [
+      "scan-diff",
+      `--since-step=${STEP}`,
+      `--paths=${planPattern}`,
+      `--file=${logsOnly.file}`,
+    ]);
+    expect(logScan.code).toBe(1);
+    expect(logScan.json).toEqual({ found: false, paths: [] });
+  });
 });
 
 describe("restoreBranchRows", { timeout: GIT_TIMEOUT }, () => {
