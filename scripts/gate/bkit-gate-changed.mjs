@@ -13,6 +13,7 @@
  *                  the ceiling test file is missing)
  *   lint         → oxlint on the changed engine .ts files (writes JUnit XML into `$BKIT_TEST_REPORT_DIR`)
  *   format       → prettier --check on every changed file it knows, symlinks excluded (writes JUnit XML)
+ *   prose        → bkit ci prose on changed .md files matching package.json bkit:lint:prose globs, symlinks excluded
  *   types        → pnpm typecheck when a .ts file changed (writes JUnit XML with scope-entry labels)
  * Exit: 0 when every stage passed or no file was named; 1 when any stage failed.
  */
@@ -70,18 +71,59 @@ function hasDeletedCeilingPath(root) {
   return res.status === 0 && res.stdout.trim() !== "";
 }
 
+/** A `/`-separated glob (`*`, `**`, `?`) as an anchored regex over `/`-separated paths. */
+function globToRegExp(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      const slash = glob[i + 2] === "/";
+      re += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Parse `--glob` patterns from `scripts["bkit:lint:prose"]` in `package.json` under `root`. */
+function readProseGlobs(root) {
+  const pkgPath = path.join(root, "package.json");
+  if (!fs.existsSync(pkgPath)) return [];
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+  const script = pkg?.scripts?.["bkit:lint:prose"];
+  if (typeof script !== "string") return [];
+  const globs = [];
+  for (const match of script.matchAll(/--glob(?:=|\s+)(?:'([^']+)'|"([^"]+)"|(\S+))/g)) {
+    const value = (match[1] ?? match[2] ?? match[3] ?? "").replace(/^\.\//, "");
+    if (value) globs.push(value);
+  }
+  return globs;
+}
+
 /**
  * Stage plan for a list of repo-relative changed paths under `root`.
  * Reads `git -C <root> diff --name-only --diff-filter=D HEAD` for deleted workflow, prompt or
- * ceiling-record files, and checks whether `CEILING_TEST` exists under `root`.
+ * ceiling-record files, reads `scripts["bkit:lint:prose"]` globs from `package.json`, and checks
+ * whether `CEILING_TEST` exists under `root`.
  */
 export function planChanged(files, root = ROOT) {
   const ceilingTouched = files.some(touchesCeiling) || hasDeletedCeilingPath(root);
+  const proseMatchers = readProseGlobs(root).map(globToRegExp);
+  const proseFiles = [
+    ...new Set(
+      files.filter(
+        (f) => f.endsWith(".md") && proseMatchers.some((re) => re.test(f.replace(/^\.\//, ""))),
+      ),
+    ),
+  ].sort();
   return {
     fullVitestUnit: files.some((f) => VITEST_CONFIG_FILES.has(f)),
     touchesCeiling: ceilingTouched,
     ceilingMissing: ceilingTouched && !fs.existsSync(path.join(root, CEILING_TEST)),
     engineTs: files.filter((f) => f.startsWith(".bkit/core/engine/") && f.endsWith(".ts")),
+    proseFiles,
     needsTypecheck: files.some((f) => f.endsWith(".ts")),
   };
 }
@@ -560,6 +602,14 @@ function runCli() {
         checkedFiles: formattable,
         parseOutput: (stdout, stderr) => parsePrettierOutput(`${stdout}\n${stderr}`, ROOT),
       }),
+    );
+
+  // Exclude symlinks and non-regular files to match the format stage guard.
+  const proseTargets = plan.proseFiles.filter((f) => fs.lstatSync(path.join(ROOT, f)).isFile());
+  if (proseTargets.length > 0)
+    stage(
+      "prose",
+      run("prose", bin("bkit"), ["ci", "prose", ...proseTargets.map((f) => `--glob=${f}`)]),
     );
 
   if (plan.needsTypecheck)

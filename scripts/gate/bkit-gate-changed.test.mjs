@@ -1,7 +1,9 @@
 // bkit's own checkout only; never shipped. Run: node --test scripts/gate/bkit-gate-changed.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { delimiter, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -169,6 +171,151 @@ test("planChanged widens to the unit suite when Vitest config, setup, or manifes
     planChanged([".bkit/core/engine/commands/workflow/tests-changed.ts"]).fullVitestUnit,
     false,
   );
+});
+
+test("planChanged selects changed .md files matching package.json bkit:lint:prose globs", (t) => {
+  const covered = [
+    "README.md",
+    "docs/testing.md",
+    ".agents/rules.md",
+    ".bkit/core/workflows/bkit-build.md",
+    ".bkit/core/prompts/sub/example.md",
+    ".bkit/core/.bkit/cli.md",
+    ".bkit/core/.agents/rules.md",
+    ".bkit/core/docs/templates/bkit-plan.md",
+    ".bkit/templates/docs/testing.md",
+    "nonexistent-root.md",
+  ];
+  assert.deepEqual(planChanged(covered).proseFiles, [...covered].sort());
+
+  const customRepo = gitRepo(t, {
+    "package.json": JSON.stringify({
+      scripts: {
+        "bkit:lint:prose": "bkit ci prose --glob='custom/**/*.md' --glob='top?.md'",
+      },
+    }),
+  });
+  assert.deepEqual(
+    planChanged(["custom/a/b.md", "custom/c.md", "top1.md", "top12.md", "README.md"], customRepo)
+      .proseFiles,
+    ["custom/a/b.md", "custom/c.md", "top1.md"],
+  );
+});
+
+test("planChanged excludes .md files outside bkit:lint:prose globs and non-markdown files", () => {
+  const excluded = [
+    "docs/plans/202612/plan.md",
+    "docs/audits/202612/audit.md",
+    ".agents/skills/bash-scripting/SKILL.md",
+    "scripts/gate/probe.md",
+    "floorplan/README.md",
+    "docs/testing.ts",
+    "package.json",
+    "README.txt",
+    ".bkit/core/engine/cli.ts",
+  ];
+  assert.deepEqual(planChanged(excluded).proseFiles, []);
+  assert.deepEqual(planChanged([...excluded, "docs/testing.md"]).proseFiles, ["docs/testing.md"]);
+});
+
+function fakeVale(t) {
+  mkdirSync(join(root, "tmp"), { recursive: true });
+  const bin = mkdtempSync(join(root, "tmp", "gate-changed-vale-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const writeGoodDir = join(root, ".vale", "styles", "write-good");
+  const hadWriteGood = existsSync(writeGoodDir);
+  t.after(() => {
+    if (!hadWriteGood && existsSync(writeGoodDir)) {
+      rmSync(writeGoodDir, { recursive: true, force: true });
+    }
+  });
+  const log = join(bin, "calls.log");
+  writeFileSync(
+    join(bin, "vale"),
+    [
+      "#!/bin/sh",
+      'echo "$*" >> "$FAKE_VALE_LOG"',
+      'if [ "$1" = "sync" ]; then',
+      "  [ ! -d .vale/styles/write-good ] && mkdir -p .vale/styles/write-good",
+      "  exit 0",
+      "fi",
+      'if command grep -q "FAKE-VALE-ERROR" "$@" 2>/dev/null; then',
+      '  echo "FAKE-VALE-ERROR" >&2',
+      "  exit 1",
+      "fi",
+      "exit 0",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return {
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      FAKE_VALE_LOG: log,
+    },
+    calls: () => (existsSync(log) ? readFileSync(log, "utf-8").trim() : ""),
+  };
+}
+
+function rootProbeMd(t, content) {
+  const name = `probe-${randomBytes(6).toString("hex")}.md`;
+  const full = join(root, name);
+  writeFileSync(full, content);
+  t.after(() => rmSync(full, { force: true }));
+  return name;
+}
+
+test("prose stage runs bkit ci prose on a changed covered .md file and fails on a Vale error", (t) => {
+  const probe = rootProbeMd(t, "# Probe\n\nFAKE-VALE-ERROR\n");
+  const vale = fakeVale(t);
+  const res = gate(probe, vale.env);
+  const out = res.stdout + res.stderr;
+  assert.equal(res.status, 1, out);
+  assert.match(res.stderr, /failed: prose/);
+  assert.doesNotMatch(res.stderr, /failed: .*\bformat\b/);
+  assert.match(out, /\[bkit:gate:changed\] format:/);
+  assert.match(
+    out,
+    new RegExp(
+      `\\[bkit:gate:changed\\] prose: bkit ci prose --glob=${probe.replace(/\./g, "\\.")}`,
+    ),
+  );
+  assert.ok(
+    vale.calls().includes(probe),
+    `expected fake vale to receive ${probe}, got: ${vale.calls()}`,
+  );
+  assert.doesNotMatch(out, /slop/);
+});
+
+test("prose stage passes on a clean changed covered .md file", (t) => {
+  const probe = rootProbeMd(t, "# Probe\n\nClean prose line.\n");
+  const vale = fakeVale(t);
+  const res = gate(probe, vale.env);
+  const out = res.stdout + res.stderr;
+  assert.equal(res.status, 0, out);
+  assert.match(
+    out,
+    new RegExp(
+      `\\[bkit:gate:changed\\] prose: bkit ci prose --glob=${probe.replace(/\./g, "\\.")}`,
+    ),
+  );
+  assert.ok(
+    vale.calls().includes(probe),
+    `expected fake vale to receive ${probe}, got: ${vale.calls()}`,
+  );
+  assert.match(out, /every stage passed/);
+});
+
+test("prose stage is skipped when no changed file matches bkit:lint:prose globs", (t) => {
+  const dir = scratch(t);
+  const probe = join(dir, `probe-${process.pid}-uncovered.md`);
+  writeFileSync(probe, "# Probe\n\nFAKE-VALE-ERROR\n");
+  const vale = fakeVale(t);
+  const res = gate(relative(root, probe), vale.env);
+  const out = res.stdout + res.stderr;
+  assert.equal(res.status, 0, out);
+  assert.equal(vale.calls(), "");
+  assert.doesNotMatch(out, /\[bkit:gate:changed\] prose:/);
 });
 
 test("named node --test stage writes a JUnit XML report into BKIT_TEST_REPORT_DIR", (t) => {
