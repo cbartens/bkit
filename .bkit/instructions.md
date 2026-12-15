@@ -10947,11 +10947,11 @@ Set `TRIGGER_PR`:
 **If** exit 81 **or** 80 → **CI wait turn-loop** → re-run this block with the held `INVOCATION`.
 **If** `BRANCH` = `dev` **and** `DEV_PUSHED` = false → only release the lock (the last block below).
 **If** `BRANCH` = `dev` **and** `DEV_PUSHED` = true → gate the push-event CI run at `{DEV_SHA}`, then release the lock. `{LIVE_SKIPPED}` and `{LABEL_FLAGS}` as above:
-**If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording each poll with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"` and re-held `--sha="{DEV_SHA}"` (after `repoll` too).
+**If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"`, `--sha="{DEV_SHA}"` re-held from each printed `head` (including `repoll`).
 [fit `workflow-verdict-fail` 0.67; keep: fails on a missing CI run, not on a FAIL verdict] **If** `result` != `found` → **Failure Path**.
 **If** `conclusion` != `success` → **Failure Path** naming the run at `{DEV_SHA}`.
 [fit `workflow-else-failure` 0.67; keep: names what the failure report carries] **Else** → **Failure Path** naming the run (`runUrl`).
-With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. Empty `VERIFY_HEAD` → **Failure Path**. Wait for the configured workflow at that head:
+With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. `VERIFY_HEAD` empty → **Failure Path**. Wait for the configured workflow at that head:
 **If** `PR_NUMBER` is set (PR-mode only) → re-read the issue's labels after the push, to report a removed `bkit:auto`:
 PR title `[verbose ci]` stripped
 Auto-label presence re-read

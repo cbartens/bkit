@@ -823,7 +823,7 @@ $ARGUMENTS
 
      Route:
      - **If** exit 0 → hold the printed `head` as `DEV_SHA` → wait below.
-     - **If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording each poll with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"` and re-held `--sha="{DEV_SHA}"` (after `repoll` too).
+     - **If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"`, `--sha="{DEV_SHA}"` re-held from each printed `head` (including `repoll`).
      - **Else** → **Failure Path**.
 
      ```bash
@@ -844,7 +844,7 @@ $ARGUMENTS
    "{BKIT}" locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
    ```
 
-   With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. Empty `VERIFY_HEAD` → **Failure Path**. Wait for the configured workflow at that head:
+   With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. `VERIFY_HEAD` empty → **Failure Path**. Wait for the configured workflow at that head:
 
    ```bash
    "{BKIT}" runs wait --head="{VERIFY_HEAD}" --branch="{BRANCH}" --until=completed
