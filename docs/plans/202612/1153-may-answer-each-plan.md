@@ -115,7 +115,7 @@ As the repository owner running `/bkit-manage` across multiple issues, I want ev
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-16)_
 
 ---
 
@@ -135,7 +135,7 @@ As the repository owner running `/bkit-manage` across multiple issues, I want ev
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-16)_
 
 ---
 
@@ -155,11 +155,12 @@ As the repository owner running `/bkit-manage` across multiple issues, I want ev
     - A) Confirm the 43-row inventory, the exact five-rule wording updates, and the owner decision record (`1153-managed-run-ask-point-authority` in `docs/decisions.jsonl`), and land all four workstreams (`WS-1` through `WS-4`) in one continuous build run — settles Stage 1 owner sign-off and records `decided.by: owner` via `/bkit-plan` Step 8.8 with no extra PR cycle.
     - B) Confirm the 43-row inventory and owner decision record now, and land only the canonical table (`WS-1`) in a separate review PR before applying the five rule and paired prompt wording updates (`WS-2`) — adds an extra review cycle between Stage 1 and Stage 2 in exchange for inspecting `.bkit/core/.bkit/workflows.md` before `.bkit/core/.agents/rules.md` changes.
     - **Recommended:** A — `Decision order` Step 3 (`.agents/rules.md` § `Major changes` and `docs/plans/202612/1153-may-answer-each-design.md` § `Key Edge Cases` allow Stage 1 sign-off at Plan Gate 1 once the complete 43-row table and exact rule wording are presented for confirmation, avoiding a second run).
+    - **Owner decision (2026-12-16):** A — confirmed the 43-row four-group inventory, exact five-rule wording updates, and owner ADR `1153-managed-run-ask-point-authority` (`decided.by: owner`), landing `WS-1` through `WS-4` in one continuous build run.
     - **Default if unanswered:** the plan stops at Gate 1 until you answer.
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-16)_
 
 ---
 
@@ -298,7 +299,7 @@ None — no database tables, no new `status.jsonl` row schemas, and no `docs/dat
 
 This plan introduces **zero runtime `dist/` code** (`dist/cli.js` stays unchanged) and modifies only canonical markdown sources, synced host mirrors, one Vitest audit test file, `docs/testing.md`, and the `#260` design document.
 
-**Ledger rows:** `1153-manager-answer-command-and-attribution-readers`, `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics`, `1153-wire-managed-run-ask-flows-into-phase-workflows`, `1153-one-time-owner-passes-and-engine-check`, `1153-runtime-typescript-ask-policy-registry`, `1153-in-flight-sibling-ask-points-1155-1188`, `1188-guardrails-hard-deny-owner-answer-in-managed-run`
+**Ledger rows:** `1153-managed-run-ask-point-authority`, `1153-manager-answer-command-and-attribution-readers`, `1153-managed-run-guard-tier-permission-verb-and-stale-active-diagnostics`, `1153-wire-managed-run-ask-flows-into-phase-workflows`, `1153-one-time-owner-passes-and-engine-check`, `1153-runtime-typescript-ask-policy-registry`, `1153-in-flight-sibling-ask-points-1155-1188`, `1188-guardrails-hard-deny-owner-answer-in-managed-run`
 
 ### Database Migrations
 
