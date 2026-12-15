@@ -157,15 +157,8 @@ function disarmSignals() {
     signalHandlers.clear();
 }
 function cleanupActiveTempDirs() {
-    for (const dir of [...activeTempDirs]) {
-        activeTempDirs.delete(dir);
-        try {
-            fs.rmSync(dir, { recursive: true, force: true });
-        }
-        catch {
-            // Teardown is best-effort: keep cleaning remaining dirs.
-        }
-    }
+    for (const dir of [...activeTempDirs])
+        removeTempDir(dir);
     disarmSignals();
 }
 function armSignals() {
@@ -195,8 +188,8 @@ function removeTempDir(dir) {
     try {
         fs.rmSync(dir, { recursive: true, force: true });
     }
-    catch {
-        // Best-effort cleanup of a temporary copy directory.
+    catch (err) {
+        skipped("temp chat db cleanup failed", err, undefined, dir);
     }
     if (activeTempDirs.size === 0)
         disarmSignals();
@@ -238,8 +231,8 @@ function openCopiedDb(mod, copy) {
         try {
             db?.close();
         }
-        catch {
-            // Ignore close errors after a failed open.
+        catch (err) {
+            skipped("copied chat db close failed", err, undefined, copy);
         }
         return null;
     }
@@ -267,8 +260,8 @@ function withDbSync(file, fn) {
         try {
             db.close();
         }
-        catch {
-            // Ignore close errors during teardown.
+        catch (err) {
+            skipped("copied chat db close failed", err, undefined, copied.copy);
         }
         removeTempDir(copied.dir);
     }

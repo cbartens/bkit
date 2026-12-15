@@ -280,14 +280,7 @@ function disarmSignals(): void {
 }
 
 function cleanupActiveTempDirs(): void {
-  for (const dir of [...activeTempDirs]) {
-    activeTempDirs.delete(dir);
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // Teardown is best-effort: keep cleaning remaining dirs.
-    }
-  }
+  for (const dir of [...activeTempDirs]) removeTempDir(dir);
   disarmSignals();
 }
 
@@ -317,8 +310,8 @@ function removeTempDir(dir: string): void {
   activeTempDirs.delete(dir);
   try {
     fs.rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // Best-effort cleanup of a temporary copy directory.
+  } catch (err) {
+    skipped("temp chat db cleanup failed", err, undefined, dir);
   }
   if (activeTempDirs.size === 0) disarmSignals();
 }
@@ -355,8 +348,8 @@ function openCopiedDb(mod: SqliteModule, copy: string): DatabaseSync | null {
     // Not a database, or one SQLite cannot read: the host counts as having no chat here.
     try {
       db?.close();
-    } catch {
-      // Ignore close errors after a failed open.
+    } catch (err) {
+      skipped("copied chat db close failed", err, undefined, copy);
     }
     return null;
   }
@@ -381,8 +374,8 @@ function withDbSync<T>(file: string | null, fn: (db: DatabaseSync | null) => T):
   } finally {
     try {
       db.close();
-    } catch {
-      // Ignore close errors during teardown.
+    } catch (err) {
+      skipped("copied chat db close failed", err, undefined, copied.copy);
     }
     removeTempDir(copied.dir);
   }
