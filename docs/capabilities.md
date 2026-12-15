@@ -131,7 +131,7 @@ flowchart LR
     n_bkit_core_engine_ledgers["ledgers<br/>277 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>73 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>291 symbols · 14 files<br/>1 open finding"]
-    n_bkit_core_engine_tools["tools<br/>194 symbols · 4 files"]
+    n_bkit_core_engine_tools["tools<br/>193 symbols · 4 files"]
   end
   nscripts_harvest["scripts/harvest<br/>183 symbols · 4 files"]
   n_bkit_core_engine_commands -->|572| n_bkit_core_engine_ledgers
@@ -347,7 +347,7 @@ flowchart LR
       n_bkit_core_engine_shared_settings["settings<br/>35 symbols · 1 files"]
     end
     subgraph gn_bkit_core_engine_tools[".bkit/core/engine/tools"]
-      n_bkit_core_engine_tools_instructions["instructions<br/>102 symbols · 1 files"]
+      n_bkit_core_engine_tools_instructions["instructions<br/>101 symbols · 1 files"]
       n_bkit_core_engine_tools_instructions_sources["instructions-sources<br/>52 symbols · 1 files"]
     end
   end

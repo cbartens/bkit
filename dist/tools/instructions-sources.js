@@ -2,9 +2,9 @@
 // master elsewhere, read from that master and compared with the store.
 //
 // Masters: `## Rules` ← the `bkit:start` / `bkit:end` block of `.bkit/core/.agents/rules.md`;
-// `## Project Rules` ← `## Project Rules` of `.agents/rules.md`; `## Hook Text` ← the
-// messages built in `HOOK_SOURCES`; `## Permissions` ← the shipped Claude settings and
-// opencode config; `## Special Behaviors` and `## Authoring Rules` ← `CATALOG_SOURCES`.
+// `## Hook Text` ← the messages built in `HOOK_SOURCES`; `## Permissions` ← the shipped
+// Claude settings and opencode config; `## Special Behaviors` and `## Authoring Rules` ←
+// `CATALOG_SOURCES`.
 // Check mode runs in `tools/instructions-sources.test.ts`; `pnpm instructions:sync`
 // rewrites the rule text and catalog copies. Hook text and permissions are fixed by hand.
 import * as fs from "node:fs";
@@ -23,7 +23,6 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const CARRIER_SURFACES = [
     "workflow",
     "prompt",
-    "repo-agent",
     "audit",
     "plan-template",
     "entry",
@@ -68,21 +67,12 @@ export function entryKeys(section) {
     }
     return out;
 }
-const RULE_SECTIONS = [
-    { heading: "Rules", region: "bkit" },
-    { heading: "Project Rules", region: "project" },
-];
-/** Top-level `- ` bullets of the bkit block, or of `## Project Rules` below `bkit:end`, in file order. */
-export function ruleBullets(rulesMd, region) {
+const RULE_SECTIONS = [{ heading: "Rules", region: "bkit" }];
+/** Top-level `- ` bullets of the bkit block, in file order. */
+export function ruleBullets(rulesMd) {
     const start = rulesMd.indexOf("<!-- bkit:start -->");
     const end = rulesMd.indexOf("<!-- bkit:end -->");
-    let body;
-    if (region === "bkit") {
-        body = start === -1 || end === -1 ? "" : rulesMd.slice(start, end);
-    }
-    else {
-        body = sectionOf(end === -1 ? rulesMd : rulesMd.slice(end), "Project Rules") ?? "";
-    }
+    const body = start === -1 || end === -1 ? "" : rulesMd.slice(start, end);
     return body
         .split("\n")
         .filter((l) => l.startsWith("- "))
@@ -104,7 +94,7 @@ export function universalWorkflowSentences(rulesMd) {
         .filter((b) => /inside (a )?`\/bkit-\*` workflow|Exception: `\/bkit-\*` workflow/i.test(b));
 }
 /** One entry per `### {name}` of `## {heading}` in the store. */
-export function parseRuleEntries(md, heading) {
+export function parseRuleEntries(md, heading = "Rules") {
     const body = sectionOf(md, heading);
     if (body === undefined)
         throw new Error(`[bkit-instructions] no \`## ${heading}\` section`);
@@ -194,13 +184,16 @@ export function refExists(root, ref, section) {
     const heading = new RegExp(`^#{1,6} ${escapeRe(section)}$`, "m");
     return files.some((f) => fs.statSync(f).isFile() && heading.test(fs.readFileSync(f, "utf-8")));
 }
-/** Findings for `## Rules` and `## Project Rules` against their masters. */
+/** Findings for `## Rules` against its master; reports a `## Project Rules` section in the store. */
 export function checkRules(store, masters, exists) {
     const out = [];
+    if (sectionOf(store, "Project Rules") !== undefined) {
+        out.push("`## Project Rules`: bkit-only project rules belong in `.agents/rules.md`, not the register");
+    }
     const seen = new Set();
     for (const s of RULE_SECTIONS) {
         const entries = parseRuleEntries(store, s.heading);
-        const bullets = ruleBullets(masters[s.region], s.region);
+        const bullets = ruleBullets(masters[s.region]);
         const n = Math.max(entries.length, bullets.length);
         for (let i = 0; i < n; i++) {
             const e = entries[i];
@@ -238,7 +231,7 @@ export function checkRules(store, masters, exists) {
 export function syncRules(store, masters) {
     const lines = store.split("\n");
     for (const s of RULE_SECTIONS) {
-        const bullets = ruleBullets(masters[s.region], s.region);
+        const bullets = ruleBullets(masters[s.region]);
         const head = lines.indexOf(`## ${s.heading}`);
         if (head === -1)
             continue;
@@ -723,7 +716,6 @@ const readAt = (root, rel) => fs.readFileSync(path.join(root, rel), "utf-8");
 export function ruleMasters(root) {
     return {
         bkit: readAt(root, ".bkit/core/.agents/rules.md"),
-        project: readAt(root, ".agents/rules.md"),
     };
 }
 const catalogsAt = (root) => new Map(CATALOG_SOURCES.map((f) => [f, readAt(root, f)]));

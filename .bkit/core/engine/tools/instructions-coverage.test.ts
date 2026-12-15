@@ -68,8 +68,6 @@ const STORE_MD = [
   "**Rule:** NEVER skip. ALWAYS finish.",
   "```",
   "",
-  "## Project Rules",
-  "",
   "## Clauses",
   "",
   "### order",
@@ -380,6 +378,11 @@ describe("the repo", () => {
 
   it("every drift item is fixed or carries a kept reason", () => {
     expect(openDrift(STORE)).toEqual([]);
+  });
+
+  it("the store has no Repo agents section", () => {
+    expect(STORE).not.toMatch(/^### Repo agents$/m);
+    expect(STORE).not.toMatch(/repo-agent/);
   });
 });
 

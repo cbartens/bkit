@@ -29,10 +29,8 @@ export const SHARED_MIN = {
 };
 /** Surfaces a clause can set a mode for. */
 const SURFACES = ["prompt", "workflow", "rules", "audit", "doc"];
-/** Surfaces a clause can set a mode for: the shared-sentence surfaces plus the hand-authored repo agents. */
-const MODE_SURFACES = [...SURFACES, "repo-agent"];
 /** Surfaces whose files open with the Protocol / Contract / Rules header blocks. */
-const HEADED = ["prompt", "workflow", "repo-agent"];
+const HEADED = ["prompt", "workflow"];
 /** Surfaces checked inside the `bkit:start` / `bkit:end` block only. */
 const MANAGED = ["rules", "audit", "plan-template", "doc"];
 /** Files a surface's mode and cut-off reach: `doc` also takes the plan template and AGENTS.md. */
@@ -92,7 +90,7 @@ export function parseClauses(md) {
         };
         for (const m of section.matchAll(/^- ([a-z-]+): (.+)$/gm)) {
             const [key, value] = [m[1], m[2].trim()];
-            if (MODE_SURFACES.includes(key)) {
+            if (SURFACES.includes(key)) {
                 if (!MODES.includes(value)) {
                     throw new Error(`[bkit-instructions] ${name}: unknown mode "${value}" for ${key}`);
                 }
@@ -169,9 +167,6 @@ const RULES_FILES = [".bkit/core/.agents/rules.md", ".agents/rules.md"];
 /** Audit templates, then the repo's adopted copies (same basenames, same managed block). */
 const AUDIT_DIRS = [".bkit/core/docs/templates", "docs/templates"];
 const AUDIT_FILE = /^bkit-audit-.+\.md$/;
-/** Hand-authored repo-only agents. */
-const REPO_AGENT_DIR = ".claude/agents";
-const REPO_AGENT_FILE = /^utility-.+\.md$/;
 const PLAN_TEMPLATE = ".bkit/core/docs/templates/bkit-plan.md";
 const ENTRY_FILE = ".bkit/core/AGENTS.md";
 /**
@@ -248,15 +243,7 @@ export function loadCorpus(root) {
                 files.push({ surface: "doc", id, name: f.replace(DOC_FILE, ""), content });
         }
     }
-    const agentDir = path.join(root, REPO_AGENT_DIR);
-    const agents = fs.existsSync(agentDir)
-        ? fs
-            .readdirSync(agentDir)
-            .filter((n) => REPO_AGENT_FILE.test(n))
-            .sort()
-        : [];
     const singles = [
-        ...agents.map((f) => ["repo-agent", path.join(REPO_AGENT_DIR, f)]),
         ["plan-template", PLAN_TEMPLATE],
         ["entry", ENTRY_FILE],
     ];
@@ -611,7 +598,7 @@ function nearCopies(clause, lineIdx, line, allTexts) {
     return out;
 }
 /**
- * Header shape of a prompt, workflow or repo agent: no `> [!CAUTION]` box, and the
+ * Header shape of a prompt or workflow: no `> [!CAUTION]` box, and the
  * `**Protocol:**`, `**Contract:**` and `**Rules:**` blocks each exactly once, in that order.
  */
 export function checkBlocks(files) {
@@ -911,7 +898,6 @@ export function syncClauses(clauses, files) {
 const CARRIER_ORDER = [
     "workflow",
     "prompt",
-    "repo-agent",
     "audit",
     "plan-template",
     "entry",
@@ -1027,19 +1013,11 @@ export function syncStore(md, files) {
 // Coverage: every standing line has an entry, every entry is still carried
 // ---------------------------------------------------------------------------
 /** Surfaces whose standing lines the store covers; the rules files are `## Rules` itself. */
-const COVERED = [
-    "workflow",
-    "prompt",
-    "repo-agent",
-    "audit",
-    "plan-template",
-    "entry",
-];
+const COVERED = ["workflow", "prompt", "audit", "plan-template", "entry"];
 /** `## Local Instructions` sub-section per surface. */
 export const LOCAL_SECTION = {
     workflow: "Workflows",
     prompt: "Prompts",
-    "repo-agent": "Repo agents",
     audit: "Audit templates",
     "plan-template": "Plan template",
     entry: "Entry file",
@@ -1175,7 +1153,7 @@ function coverageIndex(store, corpus) {
             const lines = f.content.split("\n");
             return [f.id, proseLineIndexes(f).map((i) => lines[i])];
         })),
-        rules: [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")],
+        rules: parseRuleEntries(store, "Rules"),
         clauses,
         clauseForms: clauses.flatMap((c) => c.texts.map((t) => ({ clause: c, re: plain(compileText(t).re) }))),
         local: parseLocal(store),
@@ -1358,7 +1336,7 @@ export function openFits(store) {
 }
 /** Drift items with no `kept` reason. */
 export function openDrift(store) {
-    return [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")].flatMap((r) => r.drift.filter((d) => d.kept === undefined).map((d) => `\`${r.name}\`: ${d.raw}`));
+    return parseRuleEntries(store, "Rules").flatMap((r) => r.drift.filter((d) => d.kept === undefined).map((d) => `\`${r.name}\`: ${d.raw}`));
 }
 /** Label line opening a prompt's block of rule copies. */
 export const RULES_BLOCK = BLOCK_LABEL.rules;
@@ -1407,8 +1385,7 @@ export function checkRuleCopies(store, corpus) {
 export function checkCarry(store, corpus) {
     const prompts = corpus.filter((f) => f.surface === "prompt");
     const names = prompts.map((f) => f.name);
-    const bkit = parseRuleEntries(store, "Rules");
-    const rules = [...bkit, ...parseRuleEntries(store, "Project Rules")];
+    const rules = parseRuleEntries(store, "Rules");
     const standing = new Map(prompts.map((f) => [f.name, standingLines(f)]));
     const missing = [];
     const undeclared = [];
@@ -1421,8 +1398,6 @@ export function checkCarry(store, corpus) {
                 missing.push(`\`${r.name}\`: carry \`${n}\` lacks the whole rule bullet`);
             }
         }
-        if (!bkit.includes(r))
-            continue;
         for (const f of prompts) {
             if (!named.has(f.name) && standing.get(f.name).some((l) => l.text.includes(r.text))) {
                 undeclared.push(`\`${r.name}\`: \`${f.name}\` holds the rule but no carry line names it`);
@@ -1446,7 +1421,7 @@ export function checkCarry(store, corpus) {
 export function syncCarry(store, corpus) {
     const prompts = corpus.filter((f) => f.surface === "prompt");
     const names = prompts.map((f) => f.name);
-    const rules = [...parseRuleEntries(store, "Rules"), ...parseRuleEntries(store, "Project Rules")];
+    const rules = parseRuleEntries(store, "Rules");
     const out = new Map();
     for (const f of prompts) {
         const lines = f.content.split("\n");
@@ -1470,10 +1445,8 @@ export function syncCarry(store, corpus) {
 /** Rules and clause texts at least `NEAR_COPY` alike, unless a `- distinct-from:` records the pair. */
 export function similarEntries(store) {
     const entries = [];
-    for (const heading of ["Rules", "Project Rules"]) {
-        for (const r of parseRuleEntries(store, heading)) {
-            entries.push({ name: r.name, text: r.text, distinct: new Set(r.distinctFrom) });
-        }
+    for (const r of parseRuleEntries(store, "Rules")) {
+        entries.push({ name: r.name, text: r.text, distinct: new Set(r.distinctFrom) });
     }
     const body = sectionOf(store, "Clauses") ?? "";
     for (const section of body.split(/^### /m).slice(1)) {

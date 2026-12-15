@@ -341,14 +341,14 @@ describe("the corpus matches the instructions store", () => {
     },
   );
 
-  it("utility agents, the plan template and AGENTS.md load as their own surfaces", () => {
+  it("the plan template and AGENTS.md load as their own surfaces", () => {
     const ids = (s: string) => CORPUS.filter((f) => f.surface === s).map((f) => f.id);
-    expect(ids("repo-agent")).toEqual([
-      ".claude/agents/utility-new-release.md",
-      ".claude/agents/utility-pre-release-check.md",
-    ]);
     expect(ids("plan-template")).toEqual([".bkit/core/docs/templates/bkit-plan.md"]);
     expect(ids("entry")).toEqual([".bkit/core/AGENTS.md"]);
+  });
+
+  it("the corpus holds no file from .claude/agents", () => {
+    expect(CORPUS.filter((f) => f.id.startsWith(".claude/agents/"))).toEqual([]);
   });
 
   it("loads every shipped doc master with a bkit block as a doc, never an installed copy", () => {
@@ -384,8 +384,8 @@ describe("the corpus matches the instructions store", () => {
     ).toEqual([]);
   });
 
-  it("every prompt, workflow and utility agent has the three header blocks", () => {
-    const headed = CORPUS.filter((f) => ["prompt", "workflow", "repo-agent"].includes(f.surface));
+  it("every prompt and workflow has the three header blocks", () => {
+    const headed = CORPUS.filter((f) => ["prompt", "workflow"].includes(f.surface));
     expect(headed.length).toBeGreaterThan(0);
     expect(checkBlocks(CORPUS).map(formatFinding)).toEqual([]);
     expect(checkRuleCopies(STORE, CORPUS)).toEqual([]);
@@ -441,9 +441,9 @@ describe("the rule groups the Rules clauses name exist", () => {
     );
   });
 
-  it("the utility-* agents read all of rules.md", () => {
-    expect(clause("rules-orchestrator").modes["repo-agent"]).toBe("required");
-    expect(clause("rules-leaf").modes["repo-agent"]).toBe("forbidden");
+  it("workflows read all of rules.md", () => {
+    expect(clause("rules-orchestrator").modes.workflow).toBe("required");
+    expect(clause("rules-leaf").modes.workflow).toBe("forbidden");
   });
 
   it("every Orchestrator subsection name is shared with Universal", () => {
@@ -533,7 +533,7 @@ describe("the external-skills clause limits skill authority", () => {
   ])("%s", (boundary) => expect(text).toContain(boundary));
 
   it("requires the boundary on every agent surface", () => {
-    for (const surface of ["prompt", "workflow", "repo-agent", "rules"] as const) {
+    for (const surface of ["prompt", "workflow", "rules"] as const) {
       expect(clause("external-skills").modes[surface]).toBe("required");
     }
   });
@@ -1296,7 +1296,7 @@ describe("header blocks", () => {
     ]);
   });
 
-  it("files outside prompts, workflows and repo agents need no blocks", () => {
+  it("files outside prompts and workflows need no blocks", () => {
     const rules: CorpusFile = { surface: "rules", id: "r.md", name: "rules", content: "Body.\n" };
     expect(checkBlocks([rules])).toEqual([]);
   });
