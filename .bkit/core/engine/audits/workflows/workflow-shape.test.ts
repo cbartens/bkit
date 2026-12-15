@@ -4069,3 +4069,139 @@ describe("verify and challenge Fixable rules", () => {
     },
   );
 });
+
+describe("owner Stop writes full handover", () => {
+  const bashBlocks = (text: string): string[] =>
+    [...text.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]!);
+
+  it("bkit-debug.md: Loop Question Stop invokes bkit-debug-abort-handover before workflows handover", () => {
+    const loop = section(workflow("debug"), /Loop Question/);
+    expect(loop).not.toMatch(
+      /Create `docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/debug-handover\.md` with/,
+    );
+    const diffAt = loop.indexOf(
+      'context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" {BASE_FLAG} --fid={FID} --step=abort-handover',
+    );
+    const invokeAt = loop.indexOf(
+      "**Subagent:** Invoke `@bkit-debug-abort-handover` using `Agent` tool:",
+    );
+    const handoverAt = loop.indexOf('"{BKIT}" workflows handover --post --workflow=debug');
+    const lockAt = loop.indexOf('"{BKIT}" locks release --kind=workflow --workflow=debug');
+    expect(diffAt).toBeGreaterThan(-1);
+    expect(invokeAt).toBeGreaterThan(diffAt);
+    expect(handoverAt).toBeGreaterThan(invokeAt);
+    expect(lockAt).toBeGreaterThan(handoverAt);
+
+    const subagent = loop.slice(invokeAt, handoverAt);
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`");
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/debug-*.md`");
+    expect(subagent).toContain("`tmp/bkit-diff-{FID}.md`");
+    expect(subagent).toContain("Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`.");
+    expect(subagent).toContain(
+      "Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.",
+    );
+
+    const blocks = bashBlocks(loop);
+    const handoverBlock = blocks.find((b) => b.includes("workflows handover --post"));
+    const lockBlock = blocks.find((b) => b.includes("locks release"));
+    expect(handoverBlock).toBeDefined();
+    expect(lockBlock).toBeDefined();
+    expect(handoverBlock).not.toContain("locks release");
+    expect(loop).toContain("NEVER run `workflows fail`");
+  });
+
+  it("bkit-build.md: Decision Pause Stop invokes bkit-debug-abort-handover before workflows handover", () => {
+    const pause = section(workflow("build"), /Decision Pause/);
+    expect(pause).not.toMatch(
+      /Create `docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/build-handover\.md` =/,
+    );
+    const diffAt = pause.indexOf(
+      'context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=abort-handover',
+    );
+    const invokeAt = pause.indexOf(
+      "**Subagent:** Invoke `@bkit-debug-abort-handover` using `Agent` tool:",
+    );
+    const localHandoverAt = pause.indexOf(
+      '"{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --ref="{BRANCH}" --worktree="{WORKTREE_PATH}"',
+    );
+    const pushHandoverAt = pause.indexOf(
+      '"{BKIT}" workflows handover --post --workflow=build --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"',
+    );
+    const lockAt = pause.indexOf('"{BKIT}" locks release --kind=workflow --workflow=build');
+    expect(diffAt).toBeGreaterThan(-1);
+    expect(invokeAt).toBeGreaterThan(diffAt);
+    expect(localHandoverAt).toBeGreaterThan(invokeAt);
+    expect(pushHandoverAt).toBeGreaterThan(localHandoverAt);
+    expect(lockAt).toBeGreaterThan(pushHandoverAt);
+
+    const subagent = pause.slice(invokeAt, localHandoverAt);
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/{FID}-plan.md`");
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`");
+    expect(subagent).toContain(
+      "`docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-{DECISION}.md`",
+    );
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/build-*.md`");
+    expect(subagent).toContain("`tmp/bkit-diff-{FID}.md`");
+    expect(subagent).toContain("Create: `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md`.");
+    expect(subagent).toContain(
+      "Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.",
+    );
+
+    const blocks = bashBlocks(pause);
+    for (const b of blocks.filter((x) => x.includes("workflows handover --post"))) {
+      expect(b).not.toContain("locks release");
+    }
+    expect(blocks.some((b) => b.includes("locks release"))).toBe(true);
+    expect(pause).toContain("NEVER run `workflows fail`");
+  });
+
+  it("bkit-ship.md: Merge Question Stop invokes bkit-debug-abort-handover and separates handover from lock release", () => {
+    const merge = section(workflow("ship"), /Merge Question/);
+    expect(merge).not.toMatch(
+      /create `docs\/plans\/\{YYYYMM\}\/logs\/\{FID\}\/ship-handover\.md` with/,
+    );
+    const diffAt = merge.indexOf(
+      'context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --base=origin/dev --fid={FID} --step=abort-handover',
+    );
+    const invokeAt = merge.indexOf(
+      "**Subagent:** Invoke `@bkit-debug-abort-handover` using `Agent` tool:",
+    );
+    const handoverAt = merge.indexOf(
+      '"{BKIT}" workflows handover --post --workflow=ship --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"',
+    );
+    const lockAt = merge.indexOf('"{BKIT}" locks release --kind=workflow --workflow=ship');
+    expect(diffAt).toBeGreaterThan(-1);
+    expect(invokeAt).toBeGreaterThan(diffAt);
+    expect(handoverAt).toBeGreaterThan(invokeAt);
+    expect(lockAt).toBeGreaterThan(handoverAt);
+
+    const subagent = merge.slice(invokeAt, handoverAt);
+    expect(subagent).toContain("`{STATUS}`");
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/ship-input-{RUN}.md`");
+    expect(subagent).toContain("`docs/plans/{YYYYMM}/logs/{FID}/ship-deferred-sweep.md`");
+    expect(subagent).toContain("`tmp/bkit-diff-{FID}.md`");
+    expect(subagent).toContain("Create: `docs/plans/{YYYYMM}/logs/{FID}/ship-handover.md`.");
+    expect(subagent).toContain(
+      "Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-ship {FID} resumes at Step 10.",
+    );
+    expect(subagent).toContain("Next step: {NEXT_STEP}");
+
+    const blocks = bashBlocks(merge);
+    const handoverIdx = blocks.findIndex((b) => b.includes("workflows handover --post"));
+    const lockIdx = blocks.findIndex((b) => b.includes("locks release"));
+    expect(handoverIdx).toBeGreaterThan(-1);
+    expect(lockIdx).toBeGreaterThan(handoverIdx);
+    expect(blocks[handoverIdx]).not.toContain("locks release");
+    expect(blocks[lockIdx]).not.toContain("workflows handover");
+
+    const afterHandover = merge.slice(handoverAt);
+    expect(afterHandover).toContain(
+      "**If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.",
+    );
+    expect(afterHandover).toContain(
+      "**Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step 4.",
+    );
+    expect(afterHandover).not.toContain("**Failure Path**");
+    expect(merge).toContain("NEVER run `workflows fail`");
+  });
+});

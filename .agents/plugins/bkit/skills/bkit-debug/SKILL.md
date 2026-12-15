@@ -165,13 +165,21 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=loop >/dev/null || exit 1
      ```
-5. Create `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md` with the question, the answer, and the line `Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.`
+5. Write the run's diff to the file the agent reads (skip when `{WORKTREE_PATH}` is unset, a failure leaves it out):
+   ```bash
+   cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" {BASE_FLAG} --fid={FID} --step=abort-handover >/dev/null
+   ```
+   **Subagent:** Invoke `.agents/plugins/bkit/agents/bkit-debug-abort-handover.md` using `invoke_subagent` / `swarm` route (per **Subagent spawns**):
+   Context: Debug phase. Your working directory is `{WORKTREE_PATH}`: resolve every file path against `{WORKTREE_PATH}`, and prefix every `run_command` call with `cd "{WORKTREE_PATH}" && ...` (`run_command` does not persist `cd` across calls). Owner Stop: quote `LOOP_SHOW` and the answer, ending with `Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.`
+   Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
+   Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`.
+   **If** the agent fails or leaves no file → note the error, still run handover and step 6.
    Push the record, never to a branch with an open PR:
    ```bash
    "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
    ```
    Route: as **Failure Path** step 5 routes it, with step 6 here in place of its step 6.
-6. Release this run's lock. NEVER run `workflows fail`:
+6. Release the lock. NEVER run `workflows fail`:
    ```bash
    "{BKIT}" locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
    ```
@@ -462,7 +470,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
      "{BKIT}" context fetch --idx={IDX} --script="docs/plans/{YYYYMM}/logs/{FID}/context-fetch-{DEBUG_ATTEMPT}-{IDX}.sh" --fid={FID} --month={YYYYMM} --file="{STATUS}" --ci-selection-file="{CI_SELECTION_FILE}"
      ```
    Narrate each block's `outcome` separately, naming the blocks with fetch issues.
-   With selected CI, adapt legacy blocks only in this temporary script to honor all selection pins and emit the identity receipt plus complete nonempty logs. A mapped fallback writes normalized metadata/job/log evidence through the same `context fetch` validator. Require `outcome: checked` for the selected CI block collected in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path** before diagnosis. Older context artifacts cannot satisfy this check.
+   With selected CI, adapt legacy blocks only in this script to honor all pins and emit the identity receipt plus complete nonempty logs; a mapped fallback writes normalized metadata/job/log evidence through `context fetch`. Require `outcome: checked` in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path**.
 3. Confirm the current Step 3 artifact. When `TEST_SOURCE` = ci, narrate the selected identity and that no local gate executed; do not label it local output. Otherwise confirm the local-test artifact. Do not re-run the tests here:
    - **If** `docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md` is non-empty → narrate `[bkit-debug] local test output CHECKED — captured by Step 3`.
    - **Else** → narrate `[bkit-debug] local test output MISSING — Step 3 captured nothing; treat local-test evidence as unavailable, never as clean`.
@@ -815,7 +823,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
 
      Route:
      - **If** exit 0 → hold the printed `head` as `DEV_SHA` → wait below.
-     - **If** exit 81 **or** 80 → hold the printed `head` as `DEV_SHA` → **CI wait turn-loop**, polling `runs wait --head="{DEV_SHA}" --branch=dev --once` in place of `--pr`, and record each poll with `runs handoff` passing `--pr=` empty (this dev push has no PR) and `--head="{DEV_SHA}"` → re-run this block with `--invocation="{INVOCATION}"`, `--sha="{DEV_SHA}"` re-held from each printed `head` (after a `repoll` phase too).
+     - **If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording each poll with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"` and re-held `--sha="{DEV_SHA}"` (after `repoll` too).
      - **Else** → **Failure Path**.
 
      ```bash
@@ -836,7 +844,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Antigravit
    "{BKIT}" locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
    ```
 
-   With a saved CI selection, require fail-then-pass proof after the final push and applicable dispatch, before a success comment or final return. Keep the original `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches keep the exact head held from their final successful push or dispatch, including `main` without a PR. **If** `VERIFY_HEAD` is empty or not held → **Failure Path** with the missing pushed verification head. Wait for the configured workflow at that exact head:
+   With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. Empty `VERIFY_HEAD` → **Failure Path**. Wait for the configured workflow at that head:
 
    ```bash
    "{BKIT}" runs wait --head="{VERIFY_HEAD}" --branch="{BRANCH}" --until=completed

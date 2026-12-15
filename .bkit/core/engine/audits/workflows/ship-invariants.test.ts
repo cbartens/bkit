@@ -1108,10 +1108,12 @@ describe("bkit-ship.md — red CI names /bkit-debug", () => {
       /^ {3}- \*\*If\*\* the answer is `Stop`/,
     );
     expect(tryAgain).toMatch(/clear[^.\n]*NEXT_STEP/);
-    const stop = section(mq, /^ {3}- \*\*If\*\* the answer is `Stop`/, /^ {3}- \*\*Else\*\*/);
-    expect(stop, "Stop handover lacks Next step line").toMatch(/Next step: \{NEXT_STEP\}/);
-    expect(stop).toMatch(/final message/);
-    expect(stop).toMatch(/NEXT_STEP[^\n]*held|held[^\n]*NEXT_STEP/);
+    const stopArm = section(mq, /^ {3}- \*\*If\*\* the answer is `Stop`/, /^ {3}- \*\*Else\*\*/);
+    expect(stopArm).toContain("step 3");
+    const stopSteps = mq.slice(mq.search(/^3\. /m));
+    expect(stopSteps, "Stop handover lacks Next step line").toMatch(/Next step: \{NEXT_STEP\}/);
+    expect(stopSteps).toMatch(/final message/);
+    expect(stopSteps).toMatch(/NEXT_STEP[^\n]*held|held[^\n]*NEXT_STEP/);
   });
 
   it("Close Workflow routes a red squash capstone to the Failure Path holding NEXT_STEP", () => {

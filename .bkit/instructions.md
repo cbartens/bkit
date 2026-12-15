@@ -1253,7 +1253,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:492`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:501`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -5942,7 +5942,7 @@ Record the failure, abort any rebase, release the lock
 ### workflow-keep-record-open-pr
 
 - workflow: where-used
-- carriers: workflow all except `bkit-auto`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`
 
 ```text
 **If** exit 80 → call `list_pull_requests` (head `{BRANCH}`, state open) → re-run with `--open-pr={number}` or `--open-pr=none`.
@@ -5967,7 +5967,7 @@ Record the failure, abort any rebase, release the lock
 
 - workflow: where-used
 - anchored: yes
-- carriers: workflow all except `bkit-auto`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`
 
 ```text
 **Else** → add `message` to the final message when it is not empty → follow `route`: `stop`, or none printed → step {{step}}.
@@ -6028,6 +6028,44 @@ Post `comment` (when non-null).
 
 ```text
 Stopped by {{who}}{{runtime?}}; run stays IN_PROGRESS.
+```
+
+### workflow-stop-agent-fallback
+
+- workflow: where-used
+- anchored: yes
+- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+
+```text
+**If** the agent fails or leaves no file → note the error, still run handover and step {{step}}.
+```
+
+### workflow-stop-push-record
+
+- workflow: where-used
+- carriers: workflow `bkit-debug`, `bkit-ship`
+
+```text
+Push the record, never to a branch with an open PR:
+```
+
+### workflow-stop-release-lock
+
+- workflow: where-used
+- carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
+
+```text
+Release the lock. NEVER run `workflows fail`:
+```
+
+### workflow-stop-route
+
+- workflow: where-used
+- anchored: yes
+- carriers: workflow `bkit-debug`, `bkit-ship`
+
+```text
+**If** the answer is `Stop` → step {{step}}.
 ```
 
 ### workflow-related-decisions-unreadable
@@ -10448,7 +10486,7 @@ Go to **Decision Pause**.
 Set `PAUSE_STEP` = 10, `PAUSE_POINT` = `build.holistic` and `PAUSE_QUESTION` = `VERIFY_GAPS`.
 **If** `GATE_VERDICT` = FAIL → set `PAUSE_LOOP` = `holistic`.
 Go to **Decision Pause**.
-**Plan:** `docs/plans/{YYYYMM}/{FID}-plan.md`, in task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook). Each group holds at most `MAX_TASKS_PER_GROUP` tasks and at most `MAX_TESTS_PER_GROUP` `TEST FIRST` tests (`bkit.workflows.tasks`, held at Step 1). One group runs per pass of Steps 7-9. Only the verify steps and the **Decision Pause** tick a task `[x]`. The pause ticks a challenge task it accepts, whether the owner accepts it or the run assumes the accept.
+**Plan:** `docs/plans/{YYYYMM}/{FID}-plan.md`, in task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests per group (`bkit.workflows.tasks`). One group runs per Steps 7-9 pass. Only verify steps and **Decision Pause** tick tasks `[x]` (including accepted challenge tasks, owner or assumed).
 [secrets; workflow-pushes] List stray files first: `bkit workflows handover --list-stray` (`--workflow` / `--fid` / `--month` / `--worktree` as below) → on a feature branch remove only the `modified` / `untracked` files this run created by mistake, NEVER other agents' changes; on `dev` / `main` (`shared` = true) remove nothing (only the run's own record lands, through a throwaway checkout).
 **If** `PUBLISH` = false **or** `PUBLISH` is not held yet → keep the record in the worktree, linked by branch, and NEVER pass `--push`, because a held run pushes nothing and neither does a failure before `status route` resolves `publish`:
 [workflow-pushes] **Else** → commit and push the record, but NEVER onto a branch with an open PR:
@@ -10475,7 +10513,7 @@ Title each item with its task number, if any, then its `Location` in brackets.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
 **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write no items: the loop question carries a failing suite test.
-**If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per entry of `UNPROVEN_TESTS`, titled with its task number and test name. Each item is a planned test that never failed before its code existed, so nothing shows it catches its bug. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+**If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
 Check a red gate against the base commit, before the file exists. **If** `PAUSE_QUESTION` = `TESTS_LOOP` **or** `GATE_VERDICT` = FAIL → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
 Offer only the file's options for each question; NEVER add one.
@@ -10552,10 +10590,8 @@ No-progress holistic round routed
 **If** `CHALLENGE_ROUND` = `CHALLENGE_MAX` already → `CHALLENGE_DONE` = true.
 **Else** → `CHALLENGE_ROUND` = `CHALLENGE_ROUND` + 1.
 **If** exit >= 2 → **Failure Path**.
-[workflow-pushes] **If** `PAUSE_ASK` = true, record the wait (step 4 `owner-pause` block). Create `docs/plans/{YYYYMM}/logs/{FID}/build-handover.md` = `PAUSE_SHOW`, then the decision file, plus the line `Stopped by {the owner|the recommendation} ({RUNTIME}); run stays IN_PROGRESS. /bkit-build {REF} resumes at this pause.`; `REF` empty → `{FID}`. Then keep the record:
 [workflow-pushes] **If** `PUBLISH` = false → keep the record in the kept worktree, linked by branch, and NEVER pass `--push`:
 [workflow-pushes] **Else** → push the record, but NEVER onto a branch with an open PR:
-Release the lock. NEVER run `workflows fail`:
 Red gate checked against the base commit (`tests base`); counts written (`decisions counts`); decision file checked (`decisions check`)
 Questions asked in the session, or recommendations taken and recorded (`decisions apply --by=headless --point`)
 Hard blockers asked in a session, or sent to the Failure Path when headless
@@ -10791,7 +10827,7 @@ Record the wait with `status row --file="{STATUS}" --workflow=debug --type=owner
 **If** the answer is `Use local discovery` → treat the run as exit 1: local discovery, no CI identity.
 **Else** the answer names a reference → write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `runs locate` with `--prompt-file="{SESSION_DIR}/owner-answer.md"`, the other flags as above → route the new exit code again.
 **Else**, or fallback still unavailable → **Failure Path** with the unresolved evidence reference.
-With selected CI, adapt legacy blocks only in this temporary script to honor all selection pins and emit the identity receipt plus complete nonempty logs. A mapped fallback writes normalized metadata/job/log evidence through the same `context fetch` validator. Require `outcome: checked` for the selected CI block collected in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path** before diagnosis. Older context artifacts cannot satisfy this check.
+With selected CI, adapt legacy blocks only in this script to honor all pins and emit the identity receipt plus complete nonempty logs; a mapped fallback writes normalized metadata/job/log evidence through `context fetch`. Require `outcome: checked` in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path**.
 **If** CI is selected **and** `REPRO` = true **and** `CI_REPRODUCED` != true → Step 5 once for this generation, including a CI evidence FAIL.
 **If** exit 11 → the selected workflow is still running; poll the same exact-head gate once per turn, for at most six turns, retaining its workflow ID/path from the selection. Exhaustion → **Failure Path**.
 **Else**, including a red, skipped, cancelled, absent or unavailable verification → **Failure Path**, naming the original and verifying evidence. A green configured workflow alone does not resolve a different selected workflow.
@@ -10804,7 +10840,6 @@ The line `Reply with a letter per question, or "yes" to take every recommendatio
 Record the wait → end turn → wait for the answer:
 **If** the answer is `Try again` **and** `LOOP_LIMIT` = true → give soak one more full allowance, clear `LOOP_LIMIT` → return to the calling step:
 **If** the answer is `Try again` → return to the calling step.
-**If** the answer is `Stop` → step 5.
 Unasked non-routine choices recorded (`decisions record`)
 Used-up soak given its allowance on `Try again` (`counters grant`)
 Wait and reply recorded (`owner-pause`, `owner-answer`)
@@ -10895,11 +10930,11 @@ Set `TRIGGER_PR`:
 **If** exit 81 **or** 80 → **CI wait turn-loop** → re-run this block with the held `INVOCATION`.
 **If** `BRANCH` = `dev` **and** `DEV_PUSHED` = false → only release the lock (the last block below).
 **If** `BRANCH` = `dev` **and** `DEV_PUSHED` = true → gate the push-event CI run at `{DEV_SHA}`, then release the lock. `{LIVE_SKIPPED}` and `{LABEL_FLAGS}` as above:
-**If** exit 81 **or** 80 → hold the printed `head` as `DEV_SHA` → **CI wait turn-loop**, polling `runs wait --head="{DEV_SHA}" --branch=dev --once` in place of `--pr`, and record each poll with `runs handoff` passing `--pr=` empty (this dev push has no PR) and `--head="{DEV_SHA}"` → re-run this block with `--invocation="{INVOCATION}"`, `--sha="{DEV_SHA}"` re-held from each printed `head` (after a `repoll` phase too).
+**If** exit 81 **or** 80 → hold `head` as `DEV_SHA` → **CI wait turn-loop** polling `runs wait --head="{DEV_SHA}" --branch=dev --once`, recording each poll with `runs handoff` (`--pr=` empty, `--head="{DEV_SHA}"`) → re-run this block with `--invocation="{INVOCATION}"` and re-held `--sha="{DEV_SHA}"` (after `repoll` too).
 [fit `workflow-verdict-fail` 0.67; keep: fails on a missing CI run, not on a FAIL verdict] **If** `result` != `found` → **Failure Path**.
 **If** `conclusion` != `success` → **Failure Path** naming the run at `{DEV_SHA}`.
 [fit `workflow-else-failure` 0.67; keep: names what the failure report carries] **Else** → **Failure Path** naming the run (`runUrl`).
-With a saved CI selection, require fail-then-pass proof after the final push and applicable dispatch, before a success comment or final return. Keep the original `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches keep the exact head held from their final successful push or dispatch, including `main` without a PR. **If** `VERIFY_HEAD` is empty or not held → **Failure Path** with the missing pushed verification head. Wait for the configured workflow at that exact head:
+With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. Empty `VERIFY_HEAD` → **Failure Path**. Wait for the configured workflow at that head:
 **If** `PR_NUMBER` is set (PR-mode only) → re-read the issue's labels after the push, to report a removed `bkit:auto`:
 PR title `[verbose ci]` stripped
 Auto-label presence re-read
@@ -11100,7 +11135,7 @@ Each unconfirmed item deferred (`decisions pending --defer`)
 **If** `BASE_PATH` = A → Step 5 (skip integration — dev has not moved; no `bkit:generate`, because CI fails on a stale generated file and Step 10 regenerates when that is the only failure).
 **If** `BASE_PATH` = B → Step 4 (integration required; its merge runs `bkit:generate`).
 Ancestor verdict determined
-Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits the run's uncommitted work first, unions the append-only ledgers, regenerates a conflicted lockfile from `dev`'s copy, rebuilds a conflicted generated register from `dev`'s copy, takes `dev`'s copy of the generated block in a conflicted embedding doc (a doc the register's script copies that block into) and merges the rest of that doc, merges a conflicted install record (`.bkit/version`) entry by entry with `dev`'s value where both sides changed an entry, runs a declared `bkit:generate`, and leaves every other conflict in the tree for sub-step 2. GitHub ignores `merge=union`, so the merged commit, not a server-side update or a rebase, makes the PR mergeable. No commit the block makes carries a skip token, so the sub-step 3 push starts CI at the merged head and Step 9 waits on that run:
+Merge `origin/dev` into `SHIP_BRANCH` locally. The block commits uncommitted work, auto-resolves ledgers, lockfiles, generated registers, embedding-doc generated blocks and `.bkit/version`, runs any declared `bkit:generate`, and leaves other conflicts for sub-step 2. No commit carries a skip token, so sub-step 3 starts CI at the merged head:
 **If** exit 0 **and** `MERGE_OUTCOME` = merged → sub-step 3.
 **If** exit 0 **and** `MERGE_OUTCOME` = current → Step 5. `dev` has not moved since Step 3.
 **If** exit 24 → the merge is still in progress with the `PENDING` paths conflicted → sub-step 2.
@@ -11139,7 +11174,7 @@ CI re-validated (`runs revalidate`)
 **If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
 **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
 Used-up merge step sent to the **Merge Question**
-**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it, then the **Stop** handover below:
+**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
 Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
 Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 **If** exit 12 **and** `regenerable` = false → the CI run is red and regenerating cannot fix it. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
@@ -11177,21 +11212,21 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-deferred-s
 Reconciled feature-code state compared with recorded sweep coverage
 Read the latest successful `ship-feature-coverage` row for `step=ship-update-docs` from `{STATUS}`. **If** its recorded feature-code state matches `FEATURE_CODE_STATE` and the docs artifact exists → reuse it and skip sub-steps 1-3. **If** the state changed, differs or is missing → run the docs agent again. Always refresh the summary in sub-step 4.
 **If** `RECONCILE_REQUIRED` = true → clear it → Step 3 before validation. A previous `DONE` row alone never proves coverage of imported feature code.
-**If** exit 80 **or** `runtimeGithubCli` = false → use narrowly scoped MCP PR/Actions reads and compare `dev` against `VALIDATED_HEAD`. The engine must establish `base.ref` = `dev`; a mismatch takes the **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json`. `workflowRuns` and `jobs` use the Actions API payloads, and `base.sha` is the freshly read dev commit used by the compare API. Each run must carry its positive integer `id`, configured workflow `path` (or matching numeric `workflow_id`), `head_sha` and `head_branch`; the head must match `VALIDATED_HEAD` and `headRefName`. Each job must carry `run_id` and `head_sha` matching its selected run. Retain every jobs page in the paginated array. Independently reread the PR and base before accepting the facts, and record the single transport transition under **gh MCP fallback**. Missing, unavailable or mismatched evidence → **Failure Path** before mutation. Return the facts to the same gate:
+**If** exit 80 **or** `runtimeGithubCli` = false → read PR, Actions and `dev`-vs-`VALIDATED_HEAD` compare via MCP. The engine must establish `base.ref` = `dev`; a mismatch takes **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json` with full Actions payloads, every jobs page, fresh `base.sha`, run `id` / `path` (or `workflow_id`) / `head_sha` / `head_branch` matching `VALIDATED_HEAD` and `headRefName`, and job `run_id` / `head_sha`. Reread PR and base, record the fallback transition, and fail on missing or mismatched evidence before re-running:
 **If** exit 19 (stale base) → the gate already recorded one failed arrival; route to integration:
 **If** exit 0, 5, 7, 8, 9 **or** 10 → hold `route` as `MERGE_ROUTE`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, and hold `state` → sub-step 3. Missing output fields → **Failure Path**.
-**If** exit 80 **or** `runtimeGithubCli` = false → read fresh pre-attempt PR facts through `pull_request_read` (`get`). Refresh the scoped gate facts above with this PR, fresh CI and base evidence, and run that engine gate again before mutation. Only exit 0 authorizes `merge_pull_request`, with `sha` = the newly printed `GATE_HEAD`, the skip-token-free PR subject and an empty body. A gate refusal takes sub-step 1's route and consumes only its existing refusal row. After the attempt, independently reread post-attempt PR state through `pull_request_read`; never copy the mutation response or pre-attempt facts into `after`. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` to `{OUTBOX}/ship-merge-facts.json`, with complete `PrInfo` values for both reads and `matchHead` = `GATE_HEAD`. Missing or mismatched evidence → **Failure Path**. Record the single transport transition under **gh MCP fallback**, then classify without a second mutation:
+**If** exit 80 **or** `runtimeGithubCli` = false → read fresh PR facts via `pull_request_read` (`get`), refresh gate facts with fresh CI/base evidence, and run that engine gate again before mutation (refusal takes sub-step 1's route). Only exit 0 authorizes `merge_pull_request` (`sha` = `GATE_HEAD`, skip-token-free subject, empty body). Reread post-attempt PR state via `pull_request_read` (never copy mutation response or `before` into `after`), write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` (`matchHead` = `GATE_HEAD`) to `{OUTBOX}/ship-merge-facts.json`, record the fallback transition, fail on missing or mismatched evidence, and classify without mutating again:
 Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
 **If** `MERGE_ROUTE` = revalidate (exit 9) → Step 9 through the durable counter:
 **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
-Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (a refused push opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only a clean worktree and a local branch whose inspected content is landed, binding local deletion to the inspected tip. It preserves dirty or unlanded work and reports retained paths/refs. The remote feature branch is deleted only at its inspected landed tip and retained when origin refuses that conditional deletion; this does not block close-record landing or lock release. Repository-managed automatic branch deletion is a separate GitHub setting outside this cleanup guarantee:
+Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths/refs without blocking close or lock release:
 Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
 **If** the answer is `Confirm`:
 **If** `state` = MERGED → Step 11.
 **Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each attempted merge is counted by its one `ship-merge-pr` row; each refused gate is counted by its one `ship-gate-refusal` row. Do not add another refusal row for either event.
 **If** the answer is `Try again` → give the merge step one more full allowance, then clear `LIMIT_NEXT` and `NEXT_STEP` and go to the step `LIMIT_NEXT` named:
-**If** `NEXT_STEP` is held → add the line `Next step: {NEXT_STEP}` to the handover after the resume line, and end the final message with the same line.
+**If** `NEXT_STEP` is held → end the final message with `Next step: {NEXT_STEP}`.
 `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`
 ```
 
@@ -11623,11 +11658,15 @@ Set `Verdict` from the `Fixable` values you decided, never from the report's `nu
 - source: `.bkit/core/prompts/bkit-debug-abort-handover.md`
 
 ```text
-**Role:** Senior incident commander writing clear, calm handovers when automation cannot proceed.
+**Role:** Senior incident commander writing failure and stop handovers.
 [scope-discipline; fit `mandate` 0.71; keep: forbids fixing; building and installing never arise] **Mandate:** Write the handover. Do not fix anything or write code.
 **Output cap:** Apply max 500 token limit to **Create** prose; sections that list items verbatim are exempt.
-Extract `Rot Signals` from the diagnose attempts, and aggregate them into the handover: dedupe the slugs, and keep all the evidence.
-[scope-discipline] Extract `Out-of-Scope Recommendations` from the diagnose attempts, and aggregate them: dedupe the paths, and keep all the rationales.
+**If** the input gives an owner question and answer, or a decision file:
+Quote them verbatim under `## Owner Stop`.
+State in `## The Short Version` that the owner stopped the run, not a failure.
+Write `No input yet` in sections without prior input; keep every heading.
+End **Create** with the caller's resume line and any `Next step:` line.
+[scope-discipline] Aggregate `Rot Signals` (deduped slugs, evidence) and `Out-of-Scope Recommendations` (deduped paths, rationales) from diagnose attempts.
 ```
 
 #### bkit-debug-failure-diagnose
