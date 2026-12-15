@@ -66,47 +66,47 @@ autoCompactWindow: 300000
 
 ## Owner Stop
 
-[Quote the owner question and answer, or the decision file, verbatim. **If** none → omit this section. Initially set to PENDING.]
+[Quote the owner question and answer, or the decision file, verbatim. **If** none → omit this section. Initially set to `PENDING`.]
 
 ## The Short Version
 
-[Two or three plain sentences for a reader who is not an engineer: what is broken and why the run stopped, by owner stop or failure. Initially set to PENDING.]
+[Two or three plain sentences for a reader who is not an engineer: what is broken and why the run stopped, by owner stop or failure. Initially set to `PENDING`.]
 
 ## What's Actually Happening
 
-[Trace Symptom → Trigger → Proximate cause → Root cause → Contributing factors. Initially set to PENDING.]
+[Trace Symptom → Trigger → Proximate cause → Root cause → Contributing factors. Initially set to `PENDING`.]
 
 ## Rot Signals
 
-[List deduplicated comma-separated slugs and evidence. **If** none → None. Initially set to PENDING.]
+[List deduplicated comma-separated slugs and evidence. **If** none → None. Initially set to `PENDING`.]
 
 ## Out-of-Scope Recommendations
 
-[List deduplicated paths and rationales. **If** none → None. Initially set to PENDING.]
+[List deduplicated paths and rationales. **If** none → None. Initially set to `PENDING`.]
 
 ## Attempt History
 
-[Give a table of each attempt's Strategy (STANDARD|PIVOT|FINAL), what was tried and why it failed. Initially set to PENDING.]
+[Give a table of each attempt's Strategy (`STANDARD|PIVOT|FINAL`), what was tried and why it failed. Initially set to `PENDING`.]
 
 ## Verified Resolutions (do not roll back)
 
-[List working changes to keep. Initially set to PENDING.]
+[List working changes to keep. Initially set to `PENDING`.]
 
 ## Persistent Errors
 
-[List failed jobs or requirements, files, exact errors and the event sequence. Initially set to PENDING.]
+[List failed jobs or requirements, files, exact errors and the event sequence. Initially set to `PENDING`.]
 
 ## Recommended Next Steps
 
-[Give 3-4 ranked options with ✅ FIXES, ❌ does not FIX and ⚠️ COST. Initially set to PENDING.]
+[Give 3-4 ranked options with ✅ FIXES, ❌ does not FIX and ⚠️ COST. Initially set to `PENDING`.]
 
 ## Recommended Path
 
-[Name the chosen option and explain why. Initially set to PENDING.]
+[Name the chosen option and explain why. Initially set to `PENDING`.]
 
 ## Reference Docs
 
-[List diagnoses, remediations, CI runs and observability evidence. Initially set to PENDING.]
+[List diagnoses, remediations, CI runs and observability evidence. Initially set to `PENDING`.]
 
 [End with the caller's resume line and any Next step: line.]
 ```
