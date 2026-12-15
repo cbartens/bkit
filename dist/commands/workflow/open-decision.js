@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fold, parseStatusLines, } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
+import { doneTasks, parsePlanBlocks } from "./plan-blocks.js";
 import { headlessRun } from "./runtime.js";
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
 export const EXIT_NO_STATUS = 3;
@@ -827,6 +827,24 @@ export function readRunPlan(statusFile) {
 export function hasOpenTakeover(text, statusPath) {
     const { named } = takeoverState(statusPath);
     return parsePlanBlocks(text).tasks.some((t) => !t.done && named.has(t.task));
+}
+/**
+ * Whether every task in `group` is closed (`[x]` in the plan, or `DONE` / `BLOCKED` in
+ * `build-plan-tasks-{group}-log.md` beside `statusPath`). Returns false when the plan has
+ * parse errors, lacks `group` or has no tasks in it, or when the execute log is absent.
+ */
+export function groupHandoverClosed(planText, group, statusPath) {
+    const logFile = path.join(path.dirname(statusPath), `build-plan-tasks-${group}-log.md`);
+    if (fs.statSync(logFile, { throwIfNoEntry: false })?.isFile() !== true)
+        return false;
+    const blocks = parsePlanBlocks(planText);
+    if (blocks.errors.length > 0 || !blocks.groups.some((g) => g.group === group))
+        return false;
+    const candidates = blocks.tasks.filter((t) => t.group === group);
+    if (candidates.length === 0)
+        return false;
+    const closed = new Set(doneTasks(fs.readFileSync(logFile, "utf-8"), ["DONE", "BLOCKED"]));
+    return candidates.every((t) => t.done || closed.has(t.task));
 }
 /** The task numbers of the items answered `Accept`, each named at the start of its title (`Task {N}`). */
 export function acceptedTaskNumbers(read, rel) {

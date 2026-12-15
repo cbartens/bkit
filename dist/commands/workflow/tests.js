@@ -1573,15 +1573,7 @@ export const EXCEPTION_REFUSED = "exception-refused";
 /** The status row step plan-execute's finish writes; its commit carries the code of each task its log records DONE. */
 export const PLAN_TASKS_STEP = "build-plan-tasks";
 const repoRel = (top, cwd, p) => path.relative(top, path.resolve(cwd, p)).split(path.sep).join("/");
-/**
- * The task numbers a plan-execute log records `DONE — TASK N` for, in log order. `verbs`
- * widens the reader to the log's other closing lines (`BLOCKED`), so one parser serves
- * every caller; the default reads `DONE` only, which is what "the task is done" means.
- */
-export function doneTasks(log, verbs = ["DONE"]) {
-    const closing = verbs.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-    return [...log.matchAll(new RegExp(`^(?:${closing})\\s*[—–-]+\\s*TASK\\s+(\\d+)\\b`, "gim"))].map((m) => Number(m[1]));
-}
+export { doneTasks } from "./plan-blocks.js";
 /**
  * Why a task's `TEST EXCEPTION` lines do not count, or null when they do: every
  * line committed, and last changed by a commit that does not write the status file.

@@ -1130,8 +1130,8 @@ describe("build", () => {
 
   it("an execute cap stop is a handover, never a FAIL attempt", () => {
     const step7 = stepBody(build, /Step 7 — Plan Execute/);
-    expect(step7).toContain("Hold `verdict` as `TASKS_VERDICT`");
-    expect(step7).toContain("`TASKS_VERDICT` = HANDOVER");
+    expect(step7).toContain("Hold `handover` as `TASKS_HANDOVER`");
+    expect(step7).toContain("`TASKS_HANDOVER` = true");
     const prompt = fs.readFileSync(
       path.join(REPO_ROOT, ".bkit", "core", "prompts", "bkit-build-plan-tasks.md"),
       "utf-8",
@@ -1139,6 +1139,17 @@ describe("build", () => {
     expect(prompt).toMatch(/^Verdict: PASS \| HANDOVER \| FAIL/m);
     expect(prompt).toMatch(/^ {3}- \*\*Rerun:\*\* /m);
     expect(prompt).toContain("`HANDOVER` =");
+  });
+
+  it("Step 7 sub-step 9 gates handover re-run on TASKS_HANDOVER = true rather than TASKS_VERDICT = HANDOVER", () => {
+    const step7 = stepBody(build, /Step 7 — Plan Execute/);
+    const sub9 = step7.slice(step7.indexOf("\n9. "));
+    expect(sub9).toContain("tasks open");
+    expect(sub9).toContain("Hold `handover` as `TASKS_HANDOVER`");
+    expect(sub9).toMatch(
+      /\*\*If\*\* `TASKS_RESUMED` is not held for `GROUP` \*\*and\*\* `TASKS_HANDOVER` = true →/,
+    );
+    expect(sub9).not.toContain("`TASKS_VERDICT` = HANDOVER");
   });
 
   it("build challenge runs the size gate first", () => {

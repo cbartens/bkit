@@ -11001,7 +11001,7 @@ Record the reds, before any task code exists:
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → sub-step 2.
 Read the group's open tasks:
-**If** `TASKS_RESUMED` is not held for `GROUP` **and** either `TASKS_VERDICT` = HANDOVER **or** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
+**If** `TASKS_RESUMED` is not held for `GROUP` **and** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
 `TASKS_RESUMED` = `GROUP`.
 Re-run Step 7. Its briefs leave out the `DONE` tasks and the tests already proved red.
 Group briefed (`context brief`)

@@ -698,14 +698,13 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" steps finish --workflow=build --step=build-plan-tasks --file="{STATUS}" --attempt-of=build-plan-tasks:next --group={GROUP} --agent=bkit-build-plan-tasks --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md --number=7 --post --title="Plan Execute — code" --message="chore({FID}): plan-execute group {GROUP} attempt <attempt>"
    ```
    **If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-   Hold `verdict` as `TASKS_VERDICT`.
 9. Read the group's open tasks:
    ```bash
    "{BKIT}" tasks open --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --group={GROUP} --log="docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md"
    ```
    Hold `handover` as `TASKS_HANDOVER`.
    Route:
-   - **If** `TASKS_RESUMED` is not held for `GROUP` **and** either `TASKS_VERDICT` = HANDOVER **or** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
+   - **If** `TASKS_RESUMED` is not held for `GROUP` **and** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
      - `TASKS_RESUMED` = `GROUP`.
      - Re-run Step 7. Its briefs leave out the `DONE` tasks and the tests already proved red.
    - **Else** → Step 8.

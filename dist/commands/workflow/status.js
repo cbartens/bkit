@@ -10,7 +10,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, ENGINE_ROW_TYPES, fold, lastDoneStepAllRuns, lastRun, parseStatusLines, repeatStrategy, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
-import { gateRerun, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
+import { gateRerun, groupHandoverClosed, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
 // ---------------------------------------------------------------------------
 // Shared with counters / steps
@@ -852,6 +852,12 @@ export const statusCommand = {
                     });
                 else if (rerun.gateRerun && rerun.rerunFrom === "holistic" && openTakeover)
                     point = at("build-plan-tasks", {});
+                else if (resumed.after === "build-plan-tasks" &&
+                    resumed.step === "build-plan-tasks" &&
+                    resumed.group !== null &&
+                    plan !== null &&
+                    groupHandoverClosed(plan.text, resumed.group, file))
+                    point = at("build-plan-verify", {});
                 const round = debugTestRound(runs, workflow);
                 ctx.emit({
                     ...point,

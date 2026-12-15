@@ -46,6 +46,7 @@ import {
 import { fixTestStep, gatedCheckStep } from "./loops.js";
 import {
   gateRerun,
+  groupHandoverClosed,
   hasOpenTakeover,
   type OpenDecision,
   openDecision,
@@ -1063,6 +1064,14 @@ export const statusCommand: CommandSpec = {
           });
         else if (rerun.gateRerun && rerun.rerunFrom === "holistic" && openTakeover)
           point = at("build-plan-tasks", {});
+        else if (
+          resumed.after === "build-plan-tasks" &&
+          resumed.step === "build-plan-tasks" &&
+          resumed.group !== null &&
+          plan !== null &&
+          groupHandoverClosed(plan.text, resumed.group, file)
+        )
+          point = at("build-plan-verify", {});
         const round = debugTestRound(runs, workflow);
         ctx.emit({
           ...point,

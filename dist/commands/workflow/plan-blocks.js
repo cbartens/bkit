@@ -540,3 +540,12 @@ export function parsePlanBlocks(text) {
         ? { groups, tasks, errors }
         : { groups, tasks, errors, fenceOpen: fenceLine };
 }
+/**
+ * The task numbers a plan-execute log records `DONE — TASK N` for, in log order. `verbs`
+ * widens the reader to the log's other closing lines (`BLOCKED`), so one parser serves
+ * every caller; the default reads `DONE` only, which is what "the task is done" means.
+ */
+export function doneTasks(log, verbs = ["DONE"]) {
+    const closing = verbs.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    return [...log.matchAll(new RegExp(`^(?:${closing})\\s*[—–-]+\\s*TASK\\s+(\\d+)\\b`, "gim"))].map((m) => Number(m[1]));
+}

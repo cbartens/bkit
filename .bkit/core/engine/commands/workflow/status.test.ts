@@ -2575,3 +2575,133 @@ describe("bkit status resume with an unticked takeover task", () => {
     });
   });
 });
+
+describe("bkit status resume after build-plan-tasks HANDOVER", () => {
+  const planWithTwoTasks = [
+    "# Plan",
+    "",
+    "## The work",
+    "",
+    "<!-- bkit:group 1 start -->",
+    "### GROUP 1: First group",
+    "",
+    "<!-- bkit:task 1 start -->",
+    "- [x] **TASK 1:** Already done",
+    "  - **DONE WHEN:** passes",
+    "<!-- bkit:task 1 end -->",
+    "",
+    "<!-- bkit:group 1 end -->",
+    "",
+    "<!-- bkit:group 2 start -->",
+    "### GROUP 2: Active group",
+    "",
+    "<!-- bkit:task 2 start -->",
+    "- [ ] **TASK 2:** Implement A",
+    "  - **DONE WHEN:** passes",
+    "<!-- bkit:task 2 end -->",
+    "",
+    "<!-- bkit:task 3 start -->",
+    "- [ ] **TASK 3:** Implement B",
+    "  - **DONE WHEN:** passes",
+    "<!-- bkit:task 3 end -->",
+    "",
+    "<!-- bkit:group 2 end -->",
+    "",
+  ].join("\n");
+
+  function setupHandover(o: { plan?: string; log?: string }) {
+    const root = tmp();
+    const logs = path.join(root, "docs/plans/202612/logs/9-handover");
+    fs.mkdirSync(logs, { recursive: true });
+    const status = path.join(logs, "status.jsonl");
+    const rows = [
+      started("build", "2026-11-01T00:00:00Z"),
+      done("build", "build-plan-tasks", "2026-11-01T00:10:00Z", {
+        group: 2,
+        verdict: "HANDOVER",
+      }),
+    ];
+    fs.writeFileSync(status, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    if (o.plan !== undefined)
+      fs.writeFileSync(path.join(root, "docs/plans/202612/9-handover-plan.md"), o.plan);
+    if (o.log !== undefined) fs.writeFileSync(path.join(logs, "build-plan-tasks-2-log.md"), o.log);
+    return { root, status };
+  }
+
+  const resume = (f: { root: string; status: string }) =>
+    run(["status", "resume", "--workflow=build", `--file=${f.status}`], f.root);
+
+  it("routes HANDOVER to build-plan-verify (Step 8, same group) when every task in the group is logged DONE or BLOCKED", async () => {
+    const allDone = await resume(
+      setupHandover({
+        plan: planWithTwoTasks,
+        log: [
+          "Verdict: HANDOVER",
+          "<!-- verdict:end -->",
+          "DONE — TASK 2: implemented A",
+          "DONE — TASK 3: implemented B",
+          "",
+        ].join("\n"),
+      }),
+    );
+    expect(allDone.code).toBe(0);
+    expect(allDone.json).toMatchObject({
+      step: "build-plan-verify",
+      number: 8,
+      title: "Plan Verify",
+      after: "build-plan-tasks",
+      group: 2,
+      active: true,
+    });
+
+    const mixedClosed = await resume(
+      setupHandover({
+        plan: planWithTwoTasks,
+        log: [
+          "Verdict: HANDOVER",
+          "<!-- verdict:end -->",
+          "DONE — TASK 2: implemented A",
+          "BLOCKED — TASK 3: missing fixture",
+          "",
+        ].join("\n"),
+      }),
+    );
+    expect(mixedClosed.code).toBe(0);
+    expect(mixedClosed.json).toMatchObject({
+      step: "build-plan-verify",
+      number: 8,
+      title: "Plan Verify",
+      after: "build-plan-tasks",
+      group: 2,
+    });
+  });
+
+  it("keeps build-plan-tasks (Step 7, same group) on HANDOVER when at least one task in the group is still open", async () => {
+    const partial = await resume(
+      setupHandover({
+        plan: planWithTwoTasks,
+        log: ["Verdict: HANDOVER", "<!-- verdict:end -->", "DONE — TASK 2: implemented A", ""].join(
+          "\n",
+        ),
+      }),
+    );
+    expect(partial.code).toBe(0);
+    expect(partial.json).toMatchObject({
+      step: "build-plan-tasks",
+      number: 7,
+      title: "Plan Execute",
+      after: "build-plan-tasks",
+      group: 2,
+      active: true,
+    });
+
+    const noLog = await resume(setupHandover({ plan: planWithTwoTasks }));
+    expect(noLog.code).toBe(0);
+    expect(noLog.json).toMatchObject({
+      step: "build-plan-tasks",
+      number: 7,
+      after: "build-plan-tasks",
+      group: 2,
+    });
+  });
+});
