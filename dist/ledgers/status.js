@@ -383,11 +383,12 @@ export function fold(events) {
     }
     return runs;
 }
-/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, and `review check`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES = new Set([
     "decision-counts",
     "decision-answer",
     "decision-ledger-append",
+    "finding-check",
 ]);
 /** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */
 export const DIRECTED_ROW_TYPES = {

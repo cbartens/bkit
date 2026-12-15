@@ -1756,6 +1756,22 @@ describe("bkit status row", () => {
     }
   });
 
+  it("status row refuses finding-check and points to review check", async () => {
+    const file = log([started("build", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=finding-check",
+      "--field=id=C1-1",
+    ]);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toContain("review check");
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
   it("refuses --type=auto-decision and names bkit decisions record", async () => {
     const file = log([started("design", "2026-10-01T00:00:00Z")]);
     const before = fs.readFileSync(file, "utf-8");
@@ -2708,6 +2724,135 @@ describe("bkit status resume with an unticked takeover task", () => {
       step: "build-plan-tasks",
       number: 7,
       verificationRecovery: { scope: "build" },
+    });
+  });
+
+  it("status resume computes allowance-aware challengeMax and challengeDone false after UNSETTLED Try again grant", async () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
+    const file = path.join(dir, "status.jsonl");
+    const baseRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-01T00:00:00Z",
+        limits: { "build.challenge": { ask: false, max: 2 } },
+      },
+      done("build", "build-challenge", "2026-10-01T00:01:00Z", {
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+      }),
+      done("build", "build-plan-tasks", "2026-10-01T00:02:00Z", { group: 2, verdict: "PASS" }),
+      done("build", "build-challenge", "2026-10-01T00:03:00Z", {
+        attempt: 2,
+        round: 2,
+        verdict: "CONCERNS",
+      }),
+      done("build", "build-run-tests", "2026-10-01T00:04:00Z", { attempt: 1, verdict: "PASS" }),
+    ];
+
+    // Before the allowance grant, round 2 is the max so challengeDone is true.
+    fs.writeFileSync(file, baseRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const before = await run(["status", "resume", `--file=${file}`, "--workflow=build"], dir);
+    expect(before.code, before.err).toBe(0);
+    expect(before.json).toMatchObject({ challengeDone: true, challengeRound: 2 });
+
+    // After the UNSETTLED Try again allowance grant, effective challengeMax rises to 4.
+    fs.appendFileSync(
+      file,
+      `${JSON.stringify({
+        type: "allowance-granted",
+        workflow: "build",
+        at: "2026-10-01T00:05:00Z",
+        point: "build.challenge",
+        value: 2,
+      })}\n`,
+    );
+    const after = await run(["status", "resume", `--file=${file}`, "--workflow=build"], dir);
+    expect(after.code, after.err).toBe(0);
+    expect(after.json).toMatchObject({ challengeDone: false, challengeRound: 3 });
+  });
+
+  it("status resume keeps challengeRound and challengeDone false after a CHECK_HARM build-decision with route challenge", async () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ bkit: { workflows: { build: { challenge: { maxAttempts: 2 } } } } }),
+    );
+    const file = path.join(dir, "status.jsonl");
+
+    // Round 1: build-decision(route=challenge) right after build-challenge must not advance challengeRound to 2.
+    fs.writeFileSync(
+      file,
+      [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-10-01T00:00:00Z",
+          limits: { "build.challenge": { ask: false, max: 2 } },
+        },
+        done("build", "build-challenge", "2026-10-01T00:01:00Z", {
+          attempt: 1,
+          round: 1,
+          verdict: "CONCERNS",
+        }),
+        done("build", "build-decision", "2026-10-01T00:02:00Z", {
+          attempt: 1,
+          route: "challenge",
+        }),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    const r1 = await run(["status", "resume", `--file=${file}`, "--workflow=build"], dir);
+    expect(r1.code, r1.err).toBe(0);
+    expect(r1.json).toMatchObject({
+      step: "build-challenge",
+      number: 11,
+      challengeRound: 1,
+      challengeDone: false,
+    });
+
+    // Final round (round 2): build-decision(route=challenge) must not flip challengeDone to true.
+    fs.writeFileSync(
+      file,
+      [
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-10-01T00:00:00Z",
+          limits: { "build.challenge": { ask: false, max: 2 } },
+        },
+        done("build", "build-challenge", "2026-10-01T00:01:00Z", {
+          attempt: 1,
+          round: 1,
+          verdict: "CONCERNS",
+        }),
+        done("build", "build-plan-tasks", "2026-10-01T00:02:00Z", { group: 2, verdict: "PASS" }),
+        done("build", "build-challenge", "2026-10-01T00:03:00Z", {
+          attempt: 2,
+          round: 2,
+          verdict: "CONCERNS",
+        }),
+        done("build", "build-decision", "2026-10-01T00:04:00Z", {
+          attempt: 1,
+          route: "challenge",
+        }),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    const r2 = await run(["status", "resume", `--file=${file}`, "--workflow=build"], dir);
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.json).toMatchObject({
+      step: "build-challenge",
+      number: 11,
+      challengeRound: 2,
+      challengeDone: false,
     });
   });
 });

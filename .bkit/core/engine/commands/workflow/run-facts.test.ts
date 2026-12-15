@@ -2441,4 +2441,278 @@ describe("modelsBlock", TIMEOUT, () => {
     });
     expect(models).toEqual([entry("main", "codex", "gpt-5.5-codex", "high", null, "matched")]);
   });
+
+  it("build challenge verdict in run-facts uses floored reviewVerdict instead of raw header PASS", () => {
+    const started: StatusEvent = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const uncheckedHigh: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 1,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      at: "2026-10-01T00:01:00Z",
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/h.ts:10|HIGH|Possible high finding",
+          severity: "HIGH",
+          location: "src/h.ts:10",
+          title: "Possible high finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    expect(buildBlock([started, uncheckedHigh], [], []).challenge?.verdict).toBe("CONCERNS");
+
+    const unsettledCrit: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 1,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      at: "2026-10-01T00:01:00Z",
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/c.ts:5|CRITICAL|Possible critical finding",
+          severity: "CRITICAL",
+          location: "src/c.ts:5",
+          title: "Possible critical finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    const unsettledCheck: StatusEvent = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:02:00Z",
+      id: "C1-1",
+      key: "src/c.ts:5|CRITICAL|Possible critical finding",
+      step: "build-challenge",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "ran",
+      why: "inconclusive",
+      evidence: { run: "pnpm test", files: ["src/c.ts"] },
+      sha: "",
+    };
+    expect(buildBlock([started, unsettledCrit, unsettledCheck], [], []).challenge?.verdict).toBe(
+      "FAIL",
+    );
+  });
+
+  it("build challenge verdict in run-facts folds unsettled round-1 HIGH finding when round 2 finishes PASS with empty findings", () => {
+    const started: StatusEvent = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const round1Done: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 1,
+      round: 1,
+      verdict: "CONCERNS",
+      failures: 1,
+      at: "2026-10-01T00:01:00Z",
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/h.ts:10|HIGH|Unsettled round-1 high finding",
+          severity: "HIGH",
+          location: "src/h.ts:10",
+          title: "Unsettled round-1 high finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    const round1Check: StatusEvent = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:02:00Z",
+      id: "C1-1",
+      key: "src/h.ts:10|HIGH|Unsettled round-1 high finding",
+      step: "build-challenge",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "ran",
+      why: "could not reproduce in round 1",
+      evidence: { run: "pnpm test", files: ["src/h.ts"] },
+      sha: "",
+    };
+    const round2Done: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 2,
+      round: 2,
+      verdict: "PASS",
+      failures: 0,
+      at: "2026-10-01T00:10:00Z",
+      challengeFindings: [],
+    };
+    expect(
+      buildBlock([started, round1Done, round1Check, round2Done], [], []).challenge?.verdict,
+    ).toBe("CONCERNS");
+  });
+
+  it("buildBlock uses only the latest step-done attempt per round so a superseded null snapshot does not floor build challenge verdict", () => {
+    const started: StatusEvent = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const attempt1Null: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 1,
+      round: 1,
+      verdict: "CONCERNS",
+      failures: 1,
+      at: "2026-10-01T00:01:00Z",
+      challengeFindings: null,
+    };
+    const attempt2Pass: StatusEvent = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      status: "DONE",
+      parentSha: "",
+      artifacts: [],
+      attempt: 2,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      at: "2026-10-01T00:02:00Z",
+      challengeFindings: [],
+    };
+    expect(buildBlock([started, attempt1Null, attempt2Pass], [], []).challenge?.verdict).toBe(
+      "PASS",
+    );
+  });
+
+  it("buildBlock respects owner-accepted challenge findings when computing floored build.challenge.verdict", () => {
+    const decisionDir = tmp();
+    fs.writeFileSync(
+      path.join(decisionDir, "build-decision-1-1.md"),
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Run: 2026-10-01T00:00:00Z",
+        "",
+        "**Q1 — Task 9 C1-1 [src/c.ts:5]:** Possible critical finding.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    const statusFile = path.join(decisionDir, "status.jsonl");
+    const rawRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-01T00:00:00Z",
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        parentSha: "",
+        artifacts: [],
+        attempt: 1,
+        round: 1,
+        verdict: "PASS",
+        failures: 0,
+        at: "2026-10-01T00:01:00Z",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/c.ts:5|CRITICAL|Possible critical finding",
+            severity: "CRITICAL",
+            location: "src/c.ts:5",
+            title: "Possible critical finding",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        id: "C1-1",
+        key: "src/c.ts:5|CRITICAL|Possible critical finding",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "unsettled",
+        basis: "ran",
+        why: "inconclusive",
+        evidence: { run: "pnpm test", files: ["src/c.ts"] },
+        sha: "",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:03:00Z",
+        file: "build-decision-1-1.md",
+        questions: 1,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:04:00Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        by: "owner",
+        answer: "Accept — the item is recorded as accepted",
+      },
+    ];
+    fs.writeFileSync(
+      statusFile,
+      `${rawRows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+      "utf-8",
+    );
+    const rows = readStatusEvents(statusFile);
+
+    expect(buildBlock(rows, [], [], decisionDir).challenge?.verdict).toBe("PASS");
+  });
 });

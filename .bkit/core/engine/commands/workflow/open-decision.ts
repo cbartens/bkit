@@ -21,6 +21,12 @@ import {
 } from "../../ledgers/status.js";
 import { CommandError, runGit } from "../lib.js";
 import { doneTasks, parsePlanBlocks } from "./plan-blocks.js";
+import {
+  activeRunRows,
+  normalizeLocation,
+  snapshotFindings,
+  type SnapshotFinding,
+} from "./review-findings.js";
 import { headlessRun } from "./runtime.js";
 
 /** Exit code: the `status.jsonl` beside the decision file is missing or has a malformed line. */
@@ -463,6 +469,8 @@ function stepProblem(part: string, q: string): string | null {
  * runs it before it registers a pause no `decision-counts` row names yet.
  */
 export function newPauseProblem(text: string): string | null {
+  const questionHeader = (decisionHeader(text).Question ?? "").trim();
+  if (questionHeader === "UNSETTLED" || questionHeader === "CHECK_HARM") return null;
   for (const part of text.split(ITEM_SPLIT).slice(1)) {
     const n = /^\*\*Q(\d+) — /.exec(part)?.[1] ?? "0";
     const problem = stepProblem(part, `Q${n}`);
@@ -509,6 +517,8 @@ export function itemProblem(
     if ((own > 0 && offersStop) || (own === 0 && offersDecide))
       return "the `decision-counts` row's loop question was built for a different question count; re-run Decision Pause step 2's `decisions counts` block with the pause's own count flags, since the last row wins and a flag left out drops what it wrote (`Gate: FAIL` from `--base-check`), then check again; a resume does not re-run it, so there this ends in the Failure Path";
   }
+  const questionHeader = (decisionHeader(text).Question ?? "").trim();
+  const ownerOnlyPause = questionHeader === "UNSETTLED" || questionHeader === "CHECK_HARM";
   for (const part of text.split(ITEM_SPLIT).slice(1)) {
     const n = Number(/^\*\*Q(\d+) — /.exec(part)?.[1] ?? 0);
     const headLine = part.split("\n", 1)[0] ?? "";
@@ -532,16 +542,23 @@ export function itemProblem(
       if ((name ?? "").trim() === "" || effect.join(" — ").trim() === "")
         return `${q}: option ${m[1]} needs a name and an effect: "${m[1]}) {name} — {what happens}"`;
     }
-    const rec = /^Recommended:[ \t]*(.+?)[ \t]*$/m.exec(part)?.[1];
-    if (rec === undefined)
-      return `${q} has no Recommended: line; write "Recommended: A) {name} — {reason}" or "Recommended: none — {why}"`;
     const names = optionLines.map((m) => (m[2] ?? "").split(" — ")[0]!.trim());
-    const recName = (rec.split(" — ")[0] ?? "").replace(/^[A-Z]\)[ \t]*/, "").trim();
-    if (!isHardBlocker(recName, names) && !names.includes(recName))
-      return `${q}: the recommended option "${recName}" is not one of its options`;
-    if (strict) {
-      const stepless = stepProblem(part, q);
-      if (stepless !== null) return stepless;
+    if (ownerOnlyPause && names.some((name) => /^Accept\b/i.test(name)))
+      return `${q}: ${questionHeader} pauses are owner-only hard blockers and must not offer an Accept option`;
+    const rec = /^Recommended:[ \t]*(.+?)[ \t]*$/m.exec(part)?.[1];
+    if (rec === undefined) {
+      if (!ownerOnlyPause)
+        return `${q} has no Recommended: line; write "Recommended: A) {name} — {reason}" or "Recommended: none — {why}"`;
+    } else {
+      const recName = (rec.split(" — ")[0] ?? "").replace(/^[A-Z]\)[ \t]*/, "").trim();
+      if (ownerOnlyPause && recName.toLowerCase() !== "none")
+        return `${q}: ${questionHeader} pauses are owner-only hard blockers and must omit Recommended: or write "Recommended: none — {why}"`;
+      if (!isHardBlocker(recName, names) && !names.includes(recName))
+        return `${q}: the recommended option "${recName}" is not one of its options`;
+      if (strict) {
+        const stepless = stepProblem(part, q);
+        if (stepless !== null) return stepless;
+      }
     }
     if (!/^Default if unanswered:[ \t]*\S/m.test(part))
       return `${q} has no Default if unanswered: line`;
@@ -1153,7 +1170,13 @@ export interface OpenDecision {
 }
 
 /** The pauses whose `decisions counts` takes no flags, so a resume can write their row. */
-export const BARE_COUNT_QUESTIONS = ["CHALLENGE", "CHANGED_TESTS", "UNPROVEN"];
+export const BARE_COUNT_QUESTIONS = [
+  "CHALLENGE",
+  "CHANGED_TESTS",
+  "UNPROVEN",
+  "UNSETTLED",
+  "CHECK_HARM",
+];
 
 /**
  * Whether the pause file `rel` reads as never written: no `decision-counts` row names it, it
@@ -1291,4 +1314,114 @@ export function openDecision(
     };
   }
   return null;
+}
+
+export interface AcceptedFindings {
+  keys: Set<string>;
+  locations: Set<string>;
+}
+
+const FINDING_ID_RE = /\b([CPD]\d+-\d+)\b/g;
+
+/**
+ * Resolve accepted findings from `build-decision-*.md` files scoped to the active run.
+ * Items carrying a finding id (`Task {N} {id} [{loc}]` / `{id} [{loc}]`) resolve to exact
+ * finding keys against the pause attempt's snapshot (never matching a sibling finding on the
+ * same line); pre-P-1 items lacking an id fall back to bare locations.
+ */
+export function resolveAcceptedFindings(opts: {
+  decisionFiles: readonly string[];
+  read: (rel: string) => string | null;
+  cwd: string;
+  rows?: readonly StatusRow[];
+  workflow?: string;
+  fallbackFindings?: readonly Pick<SnapshotFinding, "id" | "key">[];
+}): AcceptedFindings {
+  const keys = new Set<string>();
+  const locations = new Set<string>();
+  const workflow = opts.workflow ?? "build";
+  const starts = (opts.rows ?? []).filter(
+    (r) => r.type === "workflow-started" && r.workflow === workflow,
+  );
+  const activeRunNum = starts.length;
+  const activeRunAt =
+    starts.length > 0 && typeof starts.at(-1)?.at === "string"
+      ? String(starts.at(-1)!.at)
+      : undefined;
+
+  const byAttempt = new Map<number, Map<string, string>>();
+  const byDecisionFile = new Map<string, Map<string, string>>();
+  const byId = new Map<string, string>();
+  for (const f of opts.fallbackFindings ?? []) byId.set(f.id, f.key);
+  let latestChallengeSnap: Map<string, string> | undefined;
+  for (const r of activeRunRows(opts.rows ?? [], workflow)) {
+    if (r.type === "step-done" && r.step === "build-challenge") {
+      const snap = snapshotFindings(r.challengeFindings, {
+        prefix: "C",
+        round: typeof r.round === "number" ? r.round : 1,
+      });
+      if (!snap) continue;
+      const snapMap = new Map<string, string>();
+      const attempt = typeof r.attempt === "number" ? r.attempt : undefined;
+      const attemptMap = attempt !== undefined ? (byAttempt.get(attempt) ?? new Map()) : undefined;
+      for (const f of snap) {
+        byId.set(f.id, f.key);
+        snapMap.set(f.id, f.key);
+        attemptMap?.set(f.id, f.key);
+      }
+      latestChallengeSnap = snapMap;
+      if (attempt !== undefined && attemptMap !== undefined) byAttempt.set(attempt, attemptMap);
+    } else if (
+      r.type === "decision-counts" &&
+      typeof r.file === "string" &&
+      latestChallengeSnap !== undefined &&
+      !byDecisionFile.has(path.basename(r.file))
+    ) {
+      byDecisionFile.set(path.basename(r.file), latestChallengeSnap);
+    }
+  }
+
+  for (const file of opts.decisionFiles) {
+    if (activeRunNum > 0) {
+      const m = /^build-decision-(\d+)-/.exec(path.basename(file));
+      if (m !== null && Number(m[1]) !== activeRunNum) continue;
+    }
+    const text = opts.read(file);
+    if (text === null) continue;
+    const header = decisionHeader(text);
+    const questionHeader = header.Question?.trim();
+    if (questionHeader !== undefined && questionHeader !== "" && questionHeader !== "CHALLENGE") {
+      continue;
+    }
+    const fromHeader = header.From?.trim();
+    if (fromHeader !== undefined && fromHeader !== "" && fromHeader !== "challenge") {
+      continue;
+    }
+    if (activeRunAt !== undefined) {
+      const runHeader = /^Run:[ \t]*(\S+)/m.exec(text)?.[1];
+      if (runHeader !== undefined && runHeader.includes("T") && runHeader !== activeRunAt) continue;
+    }
+    const attemptHeader = /^Attempt:[ \t]*(\d+)/m.exec(text)?.[1];
+    const attemptMap =
+      byDecisionFile.get(path.basename(file)) ??
+      (attemptHeader !== undefined ? byAttempt.get(Number(attemptHeader)) : undefined);
+    const items = decisionItems(opts.read, file);
+    for (const item of items) {
+      if (item.rejected || !/^Accept\b/.test(item.decision ?? "")) continue;
+      const ids = [...item.title.matchAll(FINDING_ID_RE)].map((x) => x[1]!);
+      if (ids.length > 0) {
+        const lookup = attemptMap ?? byId;
+        for (const id of ids) {
+          const key = lookup.get(id);
+          if (key !== undefined) keys.add(key);
+        }
+      } else {
+        for (const m of item.text.matchAll(/(?<![\w@./-])[\w@./-]*[A-Za-z_][\w@./-]*:\d+/g)) {
+          const loc = normalizeLocation(m[0], opts.cwd);
+          if (loc !== null) locations.add(loc);
+        }
+      }
+    }
+  }
+  return { keys, locations };
 }

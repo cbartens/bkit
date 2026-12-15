@@ -293,6 +293,10 @@ export type Step = {
   reproduced?: string;
   /** Where a debug-run-tests verdict came from: `local` (a gate ran) or `ci` (selected CI evidence). */
   source?: string;
+  /** Challenge round number on `build-challenge` rows. */
+  round?: number;
+  /** Snapshot of merged findings recorded on `build-challenge` rows. */
+  challengeFindings?: unknown;
 };
 
 export interface LocalEvidenceRef {
@@ -438,7 +442,8 @@ export type StatusEvent =
       ending?: "done" | "held";
       publish?: boolean;
     }
-  | { type: "workflow-failed"; workflow: string; at: string };
+  | { type: "workflow-failed"; workflow: string; at: string }
+  | ({ type: "finding-check"; workflow: string; at: string } & Record<string, unknown>);
 
 // Identity for de-dup under union merge. `step-done` is unique per
 // (workflow, step, parentSha, at); workflow-level events per (type, workflow, at).
@@ -518,11 +523,12 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
 
-/** Row types only the engine appends: `decisions counts`, `decisions apply` and `decisions record`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, and `review check`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "decision-counts",
   "decision-answer",
   "decision-ledger-append",
+  "finding-check",
 ]);
 
 /** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */

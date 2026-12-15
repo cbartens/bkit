@@ -58,10 +58,10 @@ description: "Build Feature — Autonomous implementation"
     - **Else** → Step `number`.
   - **Open decision:** Resume the pause `openDecision` returned:
     1. Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
-    2. Set `PAUSE_POINT` = `build.{from}`.
+    2. Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.verify`, else `build.{from}`.
     3. **If** `from` = `challenge` → restore the tasks:
-       - Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5: the merge writes nothing and prints the open tasks.
-       - Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`.
+       - Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5.
+       - Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`, `fixTaskIds` and `overflowIds`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
     4. Route on `status resume`:
        - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
@@ -194,11 +194,13 @@ A resume reads `verificationRecovery` before this section applies or asks for an
      - **If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per listed location.
      - **If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per `CHALLENGE_TASKS` task, naming `CHALLENGE_IN_GOAL_COUNTS`, with `Recommended: B) Fix now — step 1: {reason}` for each `CRITICAL` or `HIGH` task. `Fix now` with no direction keeps the task as written.
      - **Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
-     - Title each item with its task number, if any, then its `Location` in brackets.
+     - Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}]`.
      - **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
    - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → per unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, write one untasked `Sensitive files` item above plus option `Stop` (`Fix now` approves for Step 14); else write no items.
    - **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+   - **If** `PAUSE_QUESTION` = `CHECK_HARM` → one hard-blocker item naming id, location and command, options `Run check`, `Skip check` and `Stop`.
+   - **If** `PAUSE_QUESTION` = `UNSETTLED` → one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]` with checks, results and unknowns, options `Try again` and `Stop`, no `Accept`.
 
    `{COUNT_FLAGS}` = `--base-check="{OUTBOX}/base-check.json"` (base check ran), and for a pause with a loop `--file="{STATUS}" --max={PAUSE_MAX}` with `--loop=tests --attempt={TEST_ATTEMPT}` (`TESTS_LOOP`), `--loop=verify --group={GROUP} --attempt={VERIFY_ATTEMPT}` (`PAUSE_LOOP` = `verify`) or `--loop=holistic --attempt={HOLISTIC_ROUNDS}` (`PAUSE_LOOP` = `holistic`); empty when none applies:
 
@@ -245,7 +247,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
    - Route — first match wins:
      - **If** the owner says stop, **or** answers `Stop` → step 7.
-     - **If** the loop question is answered `Try again` → step 6. The items then need no decision.
+     - **If** the loop question or every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` or `Skip check` → step 6. On a loop pause, items need no decision.
      - **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
        - Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
        - Record the wait with the `owner-pause` block above.
@@ -1010,9 +1012,13 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    Route:
    - **If** exit 0 → hold `size` as `CHALLENGE_SIZE` → sub-step 3.
    - **Else** → **Failure Path**.
-3. Write the run's diff to the file the agent reads
+3. **If** `CHALLENGE_ROUND` = 1 → write the diff:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --step=build-challenge >/dev/null || exit 2
+   ```
+   **Else** → write round 2+ diff and open findings:
+   ```bash
+   cd "{WORKTREE_PATH}" && "{BKIT}" review open --step=build-challenge --round={CHALLENGE_ROUND} --file="{STATUS}" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --artifact="tmp/bkit-diff-{FID}.md" --fid={FID} --reset-log >/dev/null || exit 2
    ```
    Launch these subagents in parallel using `Agent` tool: **If** `CHALLENGE_SIZE` = small → launch `@bkit-build-challenge-2` only.
    - **Subagent:** Invoke `@bkit-build-challenge-1` using `Agent` tool:
@@ -1023,7 +1029,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
      Context: You are a subagent in the Build phase running in parallel with another agent. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.tasks`): {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task.
      Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `tmp/bkit-diff-{FID}.md` (the run's diff).
      Create: `docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md`.
-4. Apply **Interrupted review** recovery, then finish — `verdict` = worst of the reports (`FAIL > CONCERNS > PASS`), `failures` = their sum. **If** `CHALLENGE_SIZE` = small → drop the `--agent=bkit-build-challenge-1` / `--artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md` pair:
+4. Apply **Interrupted review** recovery, then finish — `verdict` = worst of the reports (`FAIL > CONCERNS > PASS`), `failures` = their sum. Hold `attempt` as `CHALLENGE_ATTEMPT`. **If** `CHALLENGE_SIZE` = small → drop the `--agent=bkit-build-challenge-1` / `--artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md` pair:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-challenge --file="{STATUS}" --attempt=next --agent=bkit-build-challenge-1 --agent=bkit-build-challenge-2 --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md --artifact=docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md --field=round={CHALLENGE_ROUND} --number=11 --post --title="Build Challenge" --message="chore({FID}): build-challenge attempt <attempt>"
    ```
@@ -1033,13 +1039,24 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    "{BKIT}" challenge merge --report="docs/plans/{YYYYMM}/logs/{FID}/build-challenge-1.md" --report="docs/plans/{YYYYMM}/logs/{FID}/build-challenge-2.md" --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --log="docs/plans/{YYYYMM}/logs/{FID}" --round={CHALLENGE_ROUND}
    ```
    Each out-of-goal finding becomes an `out-of-goal` deferral row. Route:
-   - **If** exit 0 → hold `route` as `MERGE_ROUTE`, `fixTasks` as `CHALLENGE_TASKS`, `overflow` as `CHALLENGE_OVERFLOW`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` (each empty when absent) → sub-step 6.
+   - **If** exit 0 → hold `route` as `MERGE_ROUTE`, `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `overflow` as `CHALLENGE_OVERFLOW`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`, `overflowIds` as `CHALLENGE_OVERFLOW_IDS` and `validationFindings` as `CHALLENGE_VALIDATE` → sub-step 6.
    - **If** `CHALLENGE_REFORMAT` is not held **and** either exit 22 **or** 23 → set `CHALLENGE_REFORMAT` = true, then re-run sub-steps 3-5 once with one line added to each Context:
      - **If** exit 22 → add `Your last report was not in task-block form: {printed reason}. Write every finding under ## Findings Log as a task block.`
      - **If** exit 23 → hold the printed `problems` and add `Your last findings failed the plan check: {problems}. Give every finding a TEST FIRST within the plan caps.`
    - **Else** → **Failure Path**.
 6. Clear `CHALLENGE_REFORMAT`.
    Route:
+   - **If** `MERGE_ROUTE` = `validate`:
+     - **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
+     - **If** `CHALLENGE_ATTEMPT` is unset → derive via `counters derive --step=build-challenge --position=current`.
+     - **If** a check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**. `Skip check` records `unsettled`.
+     - Check each `CHALLENGE_VALIDATE` item via `bkit:test:file` or a timed read-only command. Write no files.
+     - **If** locked, timed out or refused → record `unsettled`.
+     - Record each check with `--evidence-file` per file and omit `--run` for `read`:
+       ```bash
+       "{BKIT}" review check --file="{STATUS}" --step=build-challenge --round={CHALLENGE_ROUND} --attempt={CHALLENGE_ATTEMPT} --id="{FINDING_ID}" --key="{FINDING_KEY}" --result={CHECK_RESULT} --basis={CHECK_BASIS} --why="{CHECK_WHY}" --evidence-file="{EVIDENCE_FILE}" --run="{CHECK_RUN}"
+       ```
+     - Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
    - **If** `MERGE_ROUTE` = `none` → Step 12.
    - **If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
    - **If** `MERGE_ROUTE` = `fix`:
@@ -1182,7 +1199,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Run only if** all Step 12 tests PASS.
 
-1. Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → sub-step 2.
+1. Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → check unsettled findings below.
    ```bash
    "{BKIT}" tests green --file="{STATUS}" --workflow=build --plan="docs/plans/{YYYYMM}/{FID}-plan.md" --log="docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-final.md"
    ```
@@ -1193,7 +1210,13 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
      Hold `unproven` as `UNPROVEN_TESTS`.
      Route:
    - **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
-   - **Else** → sub-step 2.
+   - **Else** → check unsettled `HIGH` / `CRITICAL` challenge findings:
+     ```bash
+     "{BKIT}" review open --step=build-challenge --file="{STATUS}" --plan="docs/plans/{YYYYMM}/{FID}-plan.md"
+     ```
+     **If** exit non-zero → **Failure Path**. Hold `unsettledHigh` as `UNSETTLED_HIGH`.
+     - **If** `UNSETTLED_HIGH` is non-empty **and** no open or post-latest-`build-challenge` `Question: UNSETTLED` pause exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
+     - **Else** → sub-step 2.
 2. Write `build-summary.md` from this run's status rows and the plan's tasks:
    ```bash
    "{BKIT}" workflows summary --workflow=build --file="{STATUS}" --publish={PUBLISH}

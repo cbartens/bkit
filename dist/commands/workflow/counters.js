@@ -14,7 +14,7 @@ import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLin
 import { ASK_POINTS, readBkitConfig, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
 import { fixTestStep, gatedCheckStep, LOOPS } from "./loops.js";
-import { checkoutOf, SOURCE_PATHS, supersededDecisionNumber } from "./open-decision.js";
+import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
 import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
@@ -199,7 +199,7 @@ function lastIndex(items, test) {
  * `Try again` on the last `decision-counts` row (build), or an `owner-answer` row after the last
  * `owner-pause` row. An automatic `Stop` row does not count.
  */
-function continuedByOwner(file, workflow, point) {
+export function continuedByOwner(file, workflow, point, pauseFile) {
     const rows = readStatusRows(file);
     let start = -1;
     rows.forEach((r, i) => {
@@ -215,20 +215,72 @@ function continuedByOwner(file, workflow, point) {
         return (answered > lastAt("owner-pause") &&
             answered > lastIndex(run, (r) => r.type === ALLOWANCE_ROW && r.point === point));
     }
-    const counts = lastIndex(run, (r) => r.type === "decision-counts" &&
-        r.workflow === workflow &&
-        r.loop?.title === title);
-    if (counts < 0)
-        return false;
-    const pause = path.basename(String(run[counts].file));
-    return run
-        .slice(counts + 1)
-        .some((r) => r.type === "decision-answer" &&
-        r.workflow === workflow &&
-        path.basename(String(r.file)) === pause &&
-        Number(r.q) === 1 &&
-        (r.by === "owner" || r.by === "manager") &&
-        /^Try again\b/.test(String(r.answer)));
+    if (title !== undefined) {
+        const counts = lastIndex(run, (r) => r.type === "decision-counts" &&
+            r.workflow === workflow &&
+            r.loop?.title === title);
+        if (counts >= 0) {
+            const pause = path.basename(String(run[counts].file));
+            return run
+                .slice(counts + 1)
+                .some((r) => r.type === "decision-answer" &&
+                r.workflow === workflow &&
+                path.basename(String(r.file)) === pause &&
+                Number(r.q) === 1 &&
+                (r.by === "owner" || r.by === "manager") &&
+                /^Try again\b/.test(String(r.answer)));
+        }
+    }
+    if (point === "build.challenge") {
+        const targetPause = pauseFile !== undefined ? path.basename(pauseFile) : undefined;
+        const lastGrant = lastIndex(run, (r) => r.type === ALLOWANCE_ROW && r.workflow === workflow && r.point === point);
+        const afterGrant = run.slice(lastGrant + 1);
+        const relIdx = lastIndex(afterGrant, (r) => {
+            if (r.type !== "decision-counts" || r.workflow !== workflow)
+                return false;
+            if (r.loop !== undefined)
+                return false;
+            if (typeof r.file !== "string")
+                return false;
+            if (targetPause !== undefined && path.basename(r.file) !== targetPause)
+                return false;
+            const abs = path.join(path.dirname(file), path.basename(r.file));
+            if (!fs.existsSync(abs))
+                return false;
+            const text = fs.readFileSync(abs, "utf-8");
+            if (decisionHeader(text).Question?.trim() !== "UNSETTLED")
+                return false;
+            const qCount = r.questions !== undefined ? Number(r.questions) : parseDecisionItems(text).length;
+            return Number.isInteger(qCount) && qCount >= 1;
+        });
+        if (relIdx < 0)
+            return false;
+        const unsettledIdx = lastGrant + 1 + relIdx;
+        const countsRow = run[unsettledIdx];
+        const pause = path.basename(String(countsRow.file));
+        const pauseText = fs.readFileSync(path.join(path.dirname(file), pause), "utf-8");
+        const parsedItems = parseDecisionItems(pauseText);
+        const questionNumbers = parsedItems.length > 0
+            ? parsedItems.map((item) => item.n)
+            : Array.from({ length: Number(countsRow.questions) }, (_, idx) => idx + 1);
+        if (questionNumbers.length === 0)
+            return false;
+        const latestByQ = new Map();
+        for (const r of run.slice(unsettledIdx + 1)) {
+            if (r.type === "decision-answer" &&
+                r.workflow === workflow &&
+                path.basename(String(r.file)) === pause) {
+                latestByQ.set(Number(r.q), { by: String(r.by ?? ""), answer: String(r.answer ?? "") });
+            }
+        }
+        for (const q of questionNumbers) {
+            const ans = latestByQ.get(q);
+            if (ans === undefined || ans.by !== "owner" || !/^Try again\b/.test(ans.answer))
+                return false;
+        }
+        return true;
+    }
+    return false;
 }
 /** A loop's frozen allowance, including the owner's saved grants; absent for legacy runs. */
 export function savedPointLimit(file, workflow, point, group, allRuns = false) {
@@ -480,7 +532,7 @@ export function grantLoopAllowance(o) {
         allRuns: o.allRuns === true,
     });
     const grants = Number(limit.out.grants);
-    const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point);
+    const owned = !headlessRun(o.cwd) && continuedByOwner(o.file, o.workflow, o.point, o.pauseFile);
     if (!limit.ask && !owned)
         return { granted: false, reason: "ask-off", max: limit.max, grants };
     if (o.value < limit.max)

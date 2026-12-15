@@ -3800,6 +3800,7 @@ describe("Decision Pause routing and Debug loop questions live in the engine", (
     expect(conditionLines(pause)).toBeLessThan(76);
     // The engine's table holds every route the prose used to list.
     expect(Object.keys(DECISION_ROUTES.build!.routes).sort()).toEqual([
+      "challenge",
       "continue",
       "fix",
       "holistic",
@@ -4027,6 +4028,167 @@ describe("verify ceiling record exemption", () => {
     expect(bullet).toMatch(/git diff\b[^.\n]*--\s+':\(glob\)\*\*\/bkit-text-ceiling\.json'/);
     expect(bullet).not.toContain("scripts/gate/bkit-text-ceiling.json");
     expect(bullet).not.toContain("origin/dev");
+  });
+});
+
+describe("build challenge shared findings workflow shape", () => {
+  let renders: readonly Readonly<{ label: string; body: string }>[] = [];
+
+  beforeAll(() => {
+    const source = workflow("build");
+    renders = Object.freeze(
+      (["github", "linear", "jira", "none"] as const).flatMap((tracker) => {
+        const resolved = substituteWorkflow(source, tracker);
+        expect(resolved.orphans, tracker).toEqual([]);
+        return [
+          { host: "claude", body: resolved.output },
+          { host: "cursor", body: applyT2(applyT1(resolved.output)) },
+          { host: "codex", body: applyCodexSkill(source, "bkit-build", tracker) },
+          { host: "antigravity", body: applyAntigravitySkill(resolved.output, "bkit-build") },
+          { host: "opencode", body: applyOpencodeCommand(resolved.output) },
+        ].map(({ host, body }) => Object.freeze({ label: `${tracker}/${host}`, body }));
+      }),
+    );
+  });
+
+  it("bkit-build Step 11 routes validate, bounds second validate to Failure Path, and uses bkit review open on round 2", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const step11 = stepBody(body, /Step 11 — Build Challenge/);
+      expect(commandLines(step11, "challenge merge"), label).toHaveLength(1);
+      expect(commandLines(step11, "challenge gate"), label).toHaveLength(1);
+
+      const reviewOpen = commandLines(step11, "review open");
+      expect(reviewOpen.length, `${label}: Step 11 needs bkit review open`).toBeGreaterThanOrEqual(
+        1,
+      );
+      expect(reviewOpen[0], label).toContain("--step=build-challenge");
+      expect(reviewOpen[0], label).toContain("--artifact=");
+
+      const reviewCheck = commandLines(step11, "review check");
+      expect(
+        reviewCheck.length,
+        `${label}: Step 11 validate arm needs bkit review check`,
+      ).toBeGreaterThanOrEqual(1);
+      expect(reviewCheck[0], label).toContain("--step=build-challenge");
+
+      const validateAt = step11.search(/`MERGE_ROUTE`\s*=\s*`validate`/);
+      expect(validateAt, `${label}: Step 11 needs MERGE_ROUTE = validate arm`).toBeGreaterThan(-1);
+      const validateArm = step11.slice(validateAt);
+      expect(validateArm, label).toMatch(/sub-step 5/);
+      expect(validateArm, label).toContain("Failure Path");
+    }
+  });
+
+  const pauseItemBlock = (pause: string, question: string, label: string): string => {
+    const start = pause.search(new RegExp(`\`PAUSE_QUESTION\`\\s*=\\s*\`${question}\``));
+    expect(start, `${label}: Decision Pause needs ${question} items`).toBeGreaterThan(-1);
+    const tail = pause.slice(start);
+    const nextIdx = tail.search(/\n\s*-\s+\*\*If\*\*\s+`PAUSE_QUESTION`|\n\s*`\{COUNT_FLAGS\}`/);
+    return nextIdx > 0 ? tail.slice(0, nextIdx) : tail;
+  };
+
+  it("bkit-build Step 15 opens UNSETTLED hard-blocker pause with Try again and Stop and skips only on open or post-latest-challenge UNSETTLED", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const summary = stepBody(body, /Step 15 — Summary/);
+      const firstSkip = summary.split("\n").find((line) => line.includes("**Skip if**"));
+      expect(firstSkip, label).toContain("`Question: UNPROVEN`");
+
+      const reviewOpen = commandLines(summary, "review open");
+      expect(reviewOpen.length, `${label}: Step 15 needs bkit review open`).toBeGreaterThanOrEqual(
+        1,
+      );
+      expect(reviewOpen[0], label).toContain("--step=build-challenge");
+      expect(reviewOpen[0], label).toContain("--file=");
+
+      expect(summary, label).toMatch(/`PAUSE_POINT`\s*=\s*`build\.challenge`/);
+      expect(summary, label).toMatch(
+        /`PAUSE_QUESTION`\s*=\s*`UNSETTLED`[^\n]*\*\*Decision Pause\*\*/,
+      );
+      expect(summary, label).toContain("`Question: UNSETTLED`");
+      expect(summary, label).toMatch(/build-challenge/);
+
+      const pause = section(body, /Decision Pause/);
+      const unsettledBlock = pauseItemBlock(pause, "UNSETTLED", label);
+      expect(unsettledBlock, label).toContain("Try again");
+      expect(unsettledBlock, label).toContain("Stop");
+      expect(unsettledBlock, label).toMatch(/no `Accept`|without `Accept`|hard blocker/i);
+      expect(unsettledBlock, label).toMatch(/Task \{N\} \{id\} \[\{loc(?:ation)?\}\]/);
+
+      const step4 = pause.slice(
+        pause.indexOf("\n4. Ask the owner"),
+        pause.indexOf("\n5. Apply each decision"),
+      );
+      expect(step4, label).toMatch(/`UNSETTLED`[^\n]*step 6|`Try again`[^\n]*step 6/);
+    }
+  });
+
+  it("bkit-build Decision Pause names finding id after Task N for CHALLENGE items and id before location for overflow items", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const pause = section(body, /Decision Pause/);
+      const challengeBlock = pauseItemBlock(pause, "CHALLENGE", label);
+      expect(challengeBlock, label).toMatch(/`Task \{N\} \{id\} \[\{loc(?:ation)?\}\]`/);
+      expect(challengeBlock, label).toMatch(/`\{id\} \[\{loc(?:ation)?\}\]`/);
+    }
+  });
+
+  it("bkit-build Step 11 opens CHECK_HARM pause before harmful check and Resume maps UNSETTLED to build.challenge", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const step11 = stepBody(body, /Step 11 — Build Challenge/);
+      expect(step11, label).toMatch(
+        /`PAUSE_QUESTION`\s*=\s*`CHECK_HARM`[^\n]*\*\*Decision Pause\*\*/,
+      );
+      expect(step11, label).toMatch(/`PAUSE_POINT`\s*=\s*`build\.challenge`/);
+
+      const pause = section(body, /Decision Pause/);
+      const checkHarmBlock = pauseItemBlock(pause, "CHECK_HARM", label);
+      expect(checkHarmBlock, label).toContain("Run check");
+      expect(checkHarmBlock, label).toContain("Skip check");
+      expect(checkHarmBlock, label).toContain("Stop");
+
+      const step4 = pause.slice(
+        pause.indexOf("\n4. Ask the owner"),
+        pause.indexOf("\n5. Apply each decision"),
+      );
+      expect(step4, label).toMatch(/(?:`CHECK_HARM`|`Run check`[^\n]*`Skip check`)[^\n]*step 6/);
+      expect(step4, label).toMatch(/`Stop`[^\n]*step 7/);
+
+      const resume = bulletBlock(body, "Resume");
+      expect(resume, label).toMatch(
+        /`Question: UNSETTLED`[^\n]*`build\.challenge`|`UNSETTLED`[^\n]*`build\.challenge`/,
+      );
+      expect(resume, label).toMatch(
+        /`Question: UNPROVEN`[^\n]*`build\.verify`|`UNPROVEN`[^\n]*`build\.verify`/,
+      );
+      expect(resume, label).toContain("Step 11 sub-steps 2 and 5");
+    }
+  });
+
+  it("bkit-build Step 11 passes --round to review open, passes evidence flags to review check, holds validationFindings, and sets CHALLENGE_VALIDATED after CHECK_HARM", () => {
+    expect(renders).toHaveLength(4 * 5);
+    for (const { label, body } of renders) {
+      const step11 = stepBody(body, /Step 11 — Build Challenge/);
+      const reviewOpen = commandLines(step11, "review open");
+      expect(reviewOpen[0], label).toContain("--round={CHALLENGE_ROUND}");
+
+      expect(step11, label).toContain("`validationFindings`");
+
+      const reviewCheck = commandLines(step11, "review check");
+      expect(reviewCheck[0], label).toContain("--evidence-file=");
+      expect(reviewCheck[0], label).toContain("--run=");
+
+      const validateAt = step11.search(/`MERGE_ROUTE`\s*=\s*`validate`/);
+      const validateArm = step11.slice(validateAt);
+      const checkHarmIdx = validateArm.indexOf("CHECK_HARM");
+      const setValidatedIdx = validateArm.search(
+        /set\s+`CHALLENGE_VALIDATED`\s*=\s*`CHALLENGE_ROUND`/i,
+      );
+      expect(checkHarmIdx, label).toBeGreaterThan(-1);
+      expect(setValidatedIdx, label).toBeGreaterThan(checkHarmIdx);
+    }
   });
 });
 

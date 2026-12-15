@@ -927,7 +927,7 @@ const joinLines = (lines: Buffer[]): Buffer =>
   lines.length === 0 ? Buffer.alloc(0) : Buffer.concat([...lines.flatMap((l) => [l, lineOf("")])]);
 
 /** {@link writeDiffArtifact}; the artifact, or the error text when the write fails. */
-function tryWriteDiffArtifact(
+export function tryWriteDiffArtifact(
   ...args: Parameters<typeof writeDiffArtifact>
 ): { ok: true; result: DiffArtifact } | { ok: false; error: string } {
   try {

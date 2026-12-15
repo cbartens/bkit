@@ -108,7 +108,17 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 `[{Context}]` brackets are load-bearing, because consumer CI log-drain / grep alerting depends on this pattern. NEVER drop the brackets.
 
-One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
+One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, `[bkit-review]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
+
+### `[bkit-review]` prefix
+
+Shared findings engine (`commands/workflow/review.ts`, `commands/workflow/review-findings.ts`). Canonical stderr grep patterns:
+
+- `[bkit-review] warning: {source}: all {N} finding(s) omit **Confidence:**; treating as likely` — every finding in a review report omitted `**Confidence:**`; `steps finish` also appends a best-effort `.bkit/friction.jsonl` row.
+- `[bkit-review] ignored finding-check for {id}: key mismatch (row={rowKey}, finding={findingKey})` — a `finding-check` row matched an active finding id whose key differed from the snapshot.
+- `[bkit-review] ignored finding-check for {id}: unknown id and key` — a `finding-check` row did not match any finding id or key in the active run's snapshot.
+- `[bkit-review] stale-evidence git diff failed for {sha}: treating all checked findings as stale` — `git diff --name-only` failed for a recorded check commit, so every checked finding is treated as stale.
+- `[bkit-review] round-{round} base commit "{sha|missing}" unresolved; falling back to whole-run diff` — `bkit review open` could not resolve the prior round's base commit and wrote the full run diff instead.
 
 ### `[bkit-check]` prefix
 

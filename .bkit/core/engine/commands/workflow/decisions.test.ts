@@ -5517,3 +5517,500 @@ describe("bkit decisions counts --loop for the debug fix and soak loops", () => 
     );
   });
 });
+
+describe("decisions route — UNSETTLED and CHECK_HARM", () => {
+  function setupChallengePause(opts: {
+    question: "UNSETTLED" | "CHECK_HARM";
+    from: "summary" | "challenge";
+    items: Array<{ title: string; body: string; options: string[] }>;
+    answers: Array<{ q: number; by: "owner" | "headless"; answer: string }>;
+  }) {
+    const { root, logs } = checkout();
+    const sha = spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
+    expect(sha.status).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf-8",
+    }).stdout.trim();
+    const status = path.join(logs, "status.jsonl");
+    const initRows = [
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-01T00:00:00Z",
+        limits: { "build.challenge": { ask: false, max: 2 } },
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        parentSha: head,
+        artifacts: [],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-tasks",
+        status: "DONE",
+        at: "2026-10-01T00:02:00Z",
+        group: 2,
+        verdict: "PASS",
+        failures: 0,
+        parentSha: head,
+        artifacts: [],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:03:00Z",
+        attempt: 2,
+        round: 2,
+        verdict: "CONCERNS",
+        failures: 0,
+        parentSha: head,
+        artifacts: [],
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-run-tests",
+        status: "DONE",
+        at: "2026-10-01T00:04:00Z",
+        attempt: 1,
+        verdict: "PASS",
+        failures: 0,
+        parentSha: head,
+        artifacts: [],
+      },
+    ];
+    fs.writeFileSync(status, initRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+
+    const file = path.join(logs, "build-decision-1-1.md");
+    const lines = [
+      `Question: ${opts.question}`,
+      `From: ${opts.from}`,
+      "",
+      ...opts.items.flatMap((item, idx) => [
+        `**Q${idx + 1} — ${item.title}:** ${item.body}`,
+        ...item.options,
+        "Default if unanswered: the run waits for you",
+        "",
+      ]),
+    ];
+    fs.writeFileSync(file, lines.join("\n"));
+
+    return { root, status, file };
+  }
+
+  async function countAndAnswer(
+    root: string,
+    status: string,
+    file: string,
+    answers: Array<{ q: number; by: "owner" | "headless"; answer: string }>,
+  ) {
+    const counted = await run(["decisions", "counts", `--decision=${file}`], root);
+    expect(counted.code, counted.err).toBe(0);
+    const named = (
+      JSON.parse(fs.readFileSync(status, "utf-8").trim().split("\n").at(-1)!) as { file: string }
+    ).file;
+    for (const a of answers) {
+      fs.appendFileSync(
+        status,
+        `${JSON.stringify({
+          type: "decision-answer",
+          workflow: "build",
+          at: "2026-10-01T00:05:00Z",
+          file: named,
+          q: a.q,
+          by: a.by,
+          answer: a.answer,
+        })}\n`,
+      );
+    }
+  }
+
+  const readAllowances = (status: string) =>
+    fs
+      .readFileSync(status, "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r.type === "allowance-granted");
+
+  const unsettledItems = [
+    {
+      title: "Task 3 C1-1 [src/a.ts:10]",
+      body: "HIGH finding still unsettled after round 2.",
+      options: ["A) Try again — grant more challenge rounds", "B) Stop — end the build here"],
+    },
+    {
+      title: "Task 4 C1-2 [src/b.ts:20]",
+      body: "CRITICAL finding still unsettled after round 2.",
+      options: ["A) Try again — grant more challenge rounds", "B) Stop — end the build here"],
+    },
+  ];
+
+  it("decisions route grants build.challenge allowance, raises challenge limit, and routes to Step 11 on owner Try again for UNSETTLED", async () => {
+    const { root, status, file } = setupChallengePause({
+      question: "UNSETTLED",
+      from: "summary",
+      items: unsettledItems,
+      answers: [],
+    });
+    await countAndAnswer(root, status, file, [
+      { q: 1, by: "owner", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "owner", answer: "Try again — grant more challenge rounds" },
+    ]);
+
+    const r = await run(["decisions", "route", `--file=${file}`], root);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      granted: true,
+      step: "build-challenge",
+      number: 11,
+      challengeRound: 3,
+      challengeDone: false,
+    });
+    const grants = readAllowances(status);
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({
+      type: "allowance-granted",
+      workflow: "build",
+      point: "build.challenge",
+      value: 2,
+    });
+  });
+
+  it("decisions route routes to stop on UNSETTLED Stop and grants nothing headless", async () => {
+    // Owner answers Stop on one item -> stop, no allowance granted.
+    const ownerStop = setupChallengePause({
+      question: "UNSETTLED",
+      from: "summary",
+      items: unsettledItems,
+      answers: [],
+    });
+    await countAndAnswer(ownerStop.root, ownerStop.status, ownerStop.file, [
+      { q: 1, by: "owner", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "owner", answer: "Stop — end the build here" },
+    ]);
+    const stopRes = await run(["decisions", "route", `--file=${ownerStop.file}`], ownerStop.root);
+    expect(stopRes.code, stopRes.err).toBe(0);
+    expect(stopRes.json).toMatchObject({
+      route: "stop",
+      granted: false,
+    });
+    expect(readAllowances(ownerStop.status)).toHaveLength(0);
+
+    // Headless answers Try again on all items -> still stop, no allowance granted.
+    const headlessTry = setupChallengePause({
+      question: "UNSETTLED",
+      from: "summary",
+      items: unsettledItems,
+      answers: [],
+    });
+    await countAndAnswer(headlessTry.root, headlessTry.status, headlessTry.file, [
+      { q: 1, by: "headless", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "headless", answer: "Try again — grant more challenge rounds" },
+    ]);
+    const headlessRes = await run(
+      ["decisions", "route", `--file=${headlessTry.file}`],
+      headlessTry.root,
+    );
+    expect(headlessRes.code, headlessRes.err).toBe(0);
+    expect(headlessRes.json).toMatchObject({
+      route: "stop",
+      granted: false,
+    });
+    expect(readAllowances(headlessTry.status)).toHaveLength(0);
+  });
+
+  it("decisions route returns CHECK_HARM Run check and Skip check to Step 11 and routes Stop to stop", async () => {
+    const harmItems = [
+      {
+        title: "C1-1 [src/a.ts:10]",
+        body: "Reproducing check may modify external state. Run it?",
+        options: [
+          "A) Run check — run the command",
+          "B) Skip check — leave unsettled",
+          "C) Stop — end the build here",
+        ],
+      },
+    ];
+
+    const runCheck = setupChallengePause({
+      question: "CHECK_HARM",
+      from: "challenge",
+      items: harmItems,
+      answers: [],
+    });
+    await countAndAnswer(runCheck.root, runCheck.status, runCheck.file, [
+      { q: 1, by: "owner", answer: "Run check — run the command" },
+    ]);
+    const runRes = await run(["decisions", "route", `--file=${runCheck.file}`], runCheck.root);
+    expect(runRes.code, runRes.err).toBe(0);
+    expect(runRes.json).toMatchObject({
+      step: "build-challenge",
+      number: 11,
+    });
+
+    const skipCheck = setupChallengePause({
+      question: "CHECK_HARM",
+      from: "challenge",
+      items: harmItems,
+      answers: [],
+    });
+    await countAndAnswer(skipCheck.root, skipCheck.status, skipCheck.file, [
+      { q: 1, by: "owner", answer: "Skip check — leave unsettled" },
+    ]);
+    const skipRes = await run(["decisions", "route", `--file=${skipCheck.file}`], skipCheck.root);
+    expect(skipRes.code, skipRes.err).toBe(0);
+    expect(skipRes.json).toMatchObject({
+      step: "build-challenge",
+      number: 11,
+    });
+
+    const stopCheck = setupChallengePause({
+      question: "CHECK_HARM",
+      from: "challenge",
+      items: harmItems,
+      answers: [],
+    });
+    await countAndAnswer(stopCheck.root, stopCheck.status, stopCheck.file, [
+      { q: 1, by: "owner", answer: "Stop — end the build here" },
+    ]);
+    const stopRes = await run(["decisions", "route", `--file=${stopCheck.file}`], stopCheck.root);
+    expect(stopRes.code, stopRes.err).toBe(0);
+    expect(stopRes.json).toMatchObject({
+      route: "stop",
+    });
+  });
+
+  it("decisions route returns CHECK_HARM Run check and Skip check to Step 11 subStep 5", async () => {
+    const harmItems = [
+      {
+        title: "C1-1 [src/a.ts:10]",
+        body: "Reproducing check may modify external state. Run it?",
+        options: [
+          "A) Run check — run the command",
+          "B) Skip check — leave unsettled",
+          "C) Stop — end the build here",
+        ],
+      },
+    ];
+    for (const answer of ["Run check — run the command", "Skip check — leave unsettled"]) {
+      const pause = setupChallengePause({
+        question: "CHECK_HARM",
+        from: "challenge",
+        items: harmItems,
+        answers: [],
+      });
+      await countAndAnswer(pause.root, pause.status, pause.file, [{ q: 1, by: "owner", answer }]);
+      const res = await run(["decisions", "route", `--file=${pause.file}`], pause.root);
+      expect(res.code, res.err).toBe(0);
+      expect(res.json).toMatchObject({
+        step: "build-challenge",
+        number: 11,
+        subStep: 5,
+        route: "challenge",
+      });
+    }
+  });
+
+  it("decisions route stops CHECK_HARM without owner approval and decisions check refuses Recommended option or Accept on CHECK_HARM and UNSETTLED", async () => {
+    const harmItems = [
+      {
+        title: "C1-1 [src/a.ts:10]",
+        body: "Reproducing check may modify external state. Run it?",
+        options: [
+          "A) Run check — run the command",
+          "B) Skip check — leave unsettled",
+          "C) Stop — end the build here",
+        ],
+      },
+    ];
+
+    // 1. CHECK_HARM answered by headless in a non-headless checkout must route to stop.
+    const headlessHarm = setupChallengePause({
+      question: "CHECK_HARM",
+      from: "challenge",
+      items: harmItems,
+      answers: [],
+    });
+    await countAndAnswer(headlessHarm.root, headlessHarm.status, headlessHarm.file, [
+      { q: 1, by: "headless", answer: "Run check — run the command" },
+    ]);
+    const routeRes = await run(
+      ["decisions", "route", `--file=${headlessHarm.file}`],
+      headlessHarm.root,
+    );
+    expect(routeRes.code, routeRes.err).toBe(0);
+    expect(routeRes.json).toMatchObject({
+      route: "stop",
+    });
+
+    // 2. decisions check refuses a non-none Recommended option on CHECK_HARM and UNSETTLED.
+    for (const [question, from, optA] of [
+      ["CHECK_HARM", "challenge", "Run check — run the command"],
+      ["UNSETTLED", "summary", "Try again — grant more challenge rounds"],
+    ] as const) {
+      const recPause = setupChallengePause({
+        question,
+        from,
+        items: [],
+        answers: [],
+      });
+      fs.writeFileSync(
+        recPause.file,
+        [
+          `Question: ${question}`,
+          `From: ${from}`,
+          "",
+          "**Q1 — C1-1 [src/a.ts:10]:** Needs owner decision.",
+          `A) ${optA}`,
+          "B) Stop — end the build here",
+          `Recommended: A) ${optA}`,
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      const counted = await run(
+        ["decisions", "counts", `--decision=${recPause.file}`],
+        recPause.root,
+      );
+      expect(counted.code, counted.err).toBe(0);
+      const checked = await run(["decisions", "check", `--file=${recPause.file}`], recPause.root);
+      expect(checked.code, `${question} with Recommended option should fail`).not.toBe(0);
+    }
+
+    // 3. decisions check refuses an Accept option on CHECK_HARM and UNSETTLED.
+    for (const [question, from] of [
+      ["CHECK_HARM", "challenge"],
+      ["UNSETTLED", "summary"],
+    ] as const) {
+      const acceptPause = setupChallengePause({
+        question,
+        from,
+        items: [],
+        answers: [],
+      });
+      fs.writeFileSync(
+        acceptPause.file,
+        [
+          `Question: ${question}`,
+          `From: ${from}`,
+          "",
+          "**Q1 — C1-1 [src/a.ts:10]:** Needs owner decision.",
+          "A) Accept — accept the finding",
+          "B) Stop — end the build here",
+          "Recommended: none — hard blocker requires owner decision",
+          "Default if unanswered: the run waits for you",
+          "",
+        ].join("\n"),
+      );
+      const counted = await run(
+        ["decisions", "counts", `--decision=${acceptPause.file}`],
+        acceptPause.root,
+      );
+      expect(counted.code, counted.err).toBe(0);
+      const checked = await run(
+        ["decisions", "check", `--file=${acceptPause.file}`],
+        acceptPause.root,
+      );
+      expect(checked.code, `${question} with Accept option should fail`).not.toBe(0);
+    }
+  });
+
+  it("decisions route stays idempotent and keeps route challenge when retried on an UNSETTLED pause after allowance-granted", async () => {
+    const { root, status, file } = setupChallengePause({
+      question: "UNSETTLED",
+      from: "summary",
+      items: unsettledItems,
+      answers: [],
+    });
+    await countAndAnswer(root, status, file, [
+      { q: 1, by: "owner", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "owner", answer: "Try again — grant more challenge rounds" },
+    ]);
+
+    const first = await run(["decisions", "route", `--file=${file}`], root);
+    expect(first.code, first.err).toBe(0);
+    expect(first.json).toMatchObject({
+      route: "challenge",
+      step: "build-challenge",
+      number: 11,
+      subStep: 1,
+      granted: true,
+      challengeRound: 3,
+      challengeDone: false,
+    });
+    expect(readAllowances(status)).toHaveLength(1);
+
+    const second = await run(["decisions", "route", `--file=${file}`], root);
+    expect(second.code, second.err).toBe(0);
+    expect(second.json).toMatchObject({
+      route: "challenge",
+      step: "build-challenge",
+      number: 11,
+      subStep: 1,
+      granted: false,
+      challengeRound: 3,
+      challengeDone: false,
+    });
+    expect(readAllowances(status)).toHaveLength(1);
+  });
+
+  it("decisions route stops UNSETTLED when the routed pause lacks owner approval even if another pause matches continuedByOwner", async () => {
+    const {
+      root,
+      status,
+      file: ownerPause,
+    } = setupChallengePause({
+      question: "UNSETTLED",
+      from: "summary",
+      items: unsettledItems,
+      answers: [],
+    });
+    // First pause in status.jsonl has full owner Try again approval (satisfies continuedByOwner).
+    await countAndAnswer(root, status, ownerPause, [
+      { q: 1, by: "owner", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "owner", answer: "Try again — grant more challenge rounds" },
+    ]);
+
+    // Second UNSETTLED pause is answered by headless (not owner).
+    const routedPause = path.join(path.dirname(ownerPause), "build-decision-1-2.md");
+    fs.writeFileSync(
+      routedPause,
+      [
+        "Question: UNSETTLED",
+        "From: summary",
+        "",
+        ...unsettledItems.flatMap((item, idx) => [
+          `**Q${idx + 1} — ${item.title}:** ${item.body}`,
+          ...item.options,
+          "Default if unanswered: the run waits for you",
+          "",
+        ]),
+      ].join("\n"),
+    );
+    await countAndAnswer(root, status, routedPause, [
+      { q: 1, by: "headless", answer: "Try again — grant more challenge rounds" },
+      { q: 2, by: "headless", answer: "Try again — grant more challenge rounds" },
+    ]);
+
+    const r = await run(["decisions", "route", `--file=${routedPause}`], root);
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "stop",
+      granted: false,
+    });
+    expect(readAllowances(status)).toHaveLength(0);
+  });
+});

@@ -13,8 +13,10 @@ import { getHooksRoot } from "../../shared/package-roots.js";
 import { chatFingerprint, listChatsSync, PLATFORMS, readChatSync, } from "../../shared/chats.js";
 import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
+import { resolveAcceptedFindings } from "./open-decision.js";
 import { readStatusEvents } from "./status.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
+import { activeRunRows, deriveFindingStatuses, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 import { readTestFirst } from "./tests.js";
 const msOf = (iso) => (typeof iso === "string" ? Date.parse(iso) : NaN);
 /** Minutes to one decimal. */
@@ -181,7 +183,7 @@ const str = (v) => (typeof v === "string" ? v : null);
  * `plans`, LOW from its `build-challenge` rows among `deferrals` (the run's rows). The
  * challenge block carries the latest `challenge-gate` row's size as `gate`, when one exists.
  */
-export function buildBlock(rows, plans, deferrals) {
+export function buildBlock(rows, plans, deferrals, decisionDir, cwd) {
     const steps = rows.filter((r) => r.type === "step-done");
     const verify = steps
         .filter((r) => r.step === "build-plan-verify")
@@ -207,10 +209,13 @@ export function buildBlock(rows, plans, deferrals) {
         .filter((r) => r.type === "challenge-gate")
         .at(-1);
     let findings = null;
+    let challengeVerdict = ch ? str(ch.verdict) : null;
     if (ch !== undefined) {
         const f = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+        const allPlanTasks = [];
         for (const file of plans.filter((p) => fs.existsSync(p)))
             for (const t of parsePlanBlocks(fs.readFileSync(file, "utf-8")).tasks) {
+                allPlanTasks.push(t);
                 const sev = APPENDED_SEVERITY.exec(t.text)?.[1];
                 if (sev !== undefined && sev !== "LOW")
                     f[sev]++;
@@ -221,6 +226,100 @@ export function buildBlock(rows, plans, deferrals) {
             r.by?.step === "build-challenge")
             .map((r) => String(r.key))).size;
         findings = { total: f.CRITICAL + f.HIGH + f.MEDIUM + f.LOW, ...f };
+        const activeChallengeSteps = activeRunRows(rows, "build").filter((r) => r.type === "step-done" && r.step === "build-challenge");
+        const latestCh = activeChallengeSteps.at(-1);
+        if (latestCh !== undefined) {
+            const round = typeof latestCh.round === "number" ? latestCh.round : 1;
+            const latestByRound = new Map();
+            for (const r of activeChallengeSteps) {
+                const rowRound = typeof r.round === "number" ? r.round : 1;
+                if (rowRound > round)
+                    continue;
+                latestByRound.set(rowRound, r);
+            }
+            const folded = [];
+            const idxByKey = new Map();
+            const idxById = new Map();
+            let hasSnapshot = false;
+            let missingReport = false;
+            for (const rowRound of [...latestByRound.keys()].sort((a, b) => a - b)) {
+                const r = latestByRound.get(rowRound);
+                if (r.challengeFindings === null) {
+                    missingReport = true;
+                    continue;
+                }
+                const snap = snapshotFindings(r.challengeFindings, { prefix: "C", round: rowRound });
+                if (snap === undefined)
+                    continue;
+                hasSnapshot = true;
+                for (const item of snap) {
+                    const existingIdx = idxByKey.get(item.key) ?? idxById.get(item.id);
+                    if (existingIdx !== undefined) {
+                        const prev = folded[existingIdx];
+                        if (prev.key !== item.key)
+                            idxByKey.delete(prev.key);
+                        if (prev.id !== item.id)
+                            idxById.delete(prev.id);
+                        folded[existingIdx] = item;
+                        idxByKey.set(item.key, existingIdx);
+                        idxById.set(item.id, existingIdx);
+                    }
+                    else {
+                        const idx = folded.length;
+                        folded.push(item);
+                        idxByKey.set(item.key, idx);
+                        idxById.set(item.id, idx);
+                    }
+                }
+            }
+            if (hasSnapshot || missingReport) {
+                let acceptedKeys;
+                let acceptedLocations;
+                if (hasSnapshot && decisionDir !== undefined && fs.existsSync(decisionDir)) {
+                    const decisionFiles = fs
+                        .readdirSync(decisionDir)
+                        .filter((name) => name.startsWith("build-decision-") && name.endsWith(".md"));
+                    if (decisionFiles.length > 0) {
+                        const statusPath = path.join(decisionDir, "status.jsonl");
+                        const diskRows = fs.existsSync(statusPath) ? readStatusEvents(statusPath) : undefined;
+                        const diskStarts = diskRows?.filter((r) => r.type === "workflow-started" && r.workflow === "build")
+                            .length ?? 0;
+                        const rowStarts = rows.filter((r) => r.type === "workflow-started" && r.workflow === "build").length;
+                        const accepted = resolveAcceptedFindings({
+                            decisionFiles,
+                            read: (relFile) => {
+                                const p = path.join(decisionDir, relFile);
+                                return fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
+                            },
+                            cwd: cwd ?? decisionDir,
+                            rows: diskRows !== undefined && diskStarts > rowStarts ? diskRows : rows,
+                            workflow: "build",
+                            fallbackFindings: folded,
+                        });
+                        acceptedKeys = accepted.keys;
+                        acceptedLocations = accepted.locations;
+                    }
+                }
+                const derived = hasSnapshot
+                    ? deriveFindingStatuses({
+                        findings: folded,
+                        rows,
+                        workflow: "build",
+                        step: "build-challenge",
+                        round,
+                        planTasks: allPlanTasks,
+                        acceptedKeys,
+                        acceptedLocations,
+                        ...(cwd !== undefined ? { cwd } : {}),
+                    }).findings
+                    : [];
+                challengeVerdict = reviewVerdict({
+                    headerVerdict: str(latestCh.verdict) ?? "PASS",
+                    derived,
+                    ...(missingReport ? { missingReport: true } : {}),
+                });
+            }
+        }
     }
     return {
         verify,
@@ -228,7 +327,7 @@ export function buildBlock(rows, plans, deferrals) {
         holistic: hol ? { verdict: str(hol.verdict), failures: num(hol.failures) } : null,
         challenge: ch
             ? {
-                verdict: str(ch.verdict),
+                verdict: challengeVerdict,
                 findings,
                 ...(gate === undefined
                     ? {}
@@ -445,6 +544,7 @@ export const MARK_ROWS = new Set([
     "correction-candidate",
     "correction-succeeded",
     "decision-answer",
+    "finding-check",
 ]);
 /** The `session` fingerprints on the run's status rows, in row order, each once. */
 export function runChats(rows) {

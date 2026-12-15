@@ -21,6 +21,7 @@ import { locksCommand } from "./workflow/locks.js";
 import { plansCommand } from "./workflow/plans.js";
 import { prsCommand } from "./workflow/prs.js";
 import { repoCommand } from "./workflow/repo.js";
+import { reviewCommand } from "./workflow/review.js";
 import { roadmapCommand } from "./workflow/roadmap.js";
 import { runsCommand } from "./workflow/runs.js";
 import { runtimeCommand } from "./workflow/runtime.js";
@@ -41,6 +42,7 @@ export const COMMANDS = [
     fidsCommand,
     testsCommand,
     challengeCommand,
+    reviewCommand,
     decisionsCommand,
     locksCommand,
     workflowsCommand,

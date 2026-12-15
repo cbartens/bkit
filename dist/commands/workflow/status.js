@@ -9,6 +9,7 @@ import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastDoneStepAllRuns, lastRun, parseStatusLines, repeatStrategy, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
+import { frozenAskSetting, grantCount } from "./counters.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
 import { gateRerun, groupHandoverClosed, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
@@ -805,7 +806,7 @@ export const statusCommand = {
                 gateRerun: "true when the active run's open decision file (as `workflows start` prints it in openDecision) has a Gate: FAIL header, Status: OPEN, From verify, holistic or tests, and the loop question as its only undecided question: re-run that gate instead of asking again; else false",
                 rerunFrom: "verify | holistic | tests: the open decision file's From header, the check whose gate re-runs; null when gateRerun is false",
                 questions: "the number of questions in the active run's open decision file (the loop question included; 0 while its text or its missing decision-counts row fails decisions check), or null when no decision is open",
-                counted: "whether a decision-counts row names the active run's open decision file (false only for an old file with questions, or a CHALLENGE, CHANGED_TESTS or UNPROVEN pause), or null when no decision is open",
+                counted: "whether a decision-counts row names the active run's open decision file (false only for an old file with questions, or a CHALLENGE, CHANGED_TESTS, UNPROVEN, UNSETTLED or CHECK_HARM pause), or null when no decision is open",
                 testVerdict: "debug: the verdict of the active run's last DONE debug-run-tests row (PASS|CONCERNS|FAIL), or null; other workflows null",
                 testSource: "debug: that row's source (local|ci), or null; other workflows null",
                 normalAttempt: "debug: the active run's DONE debug-run-tests rows (the round Steps 4-11 name their artifacts by), or null when there is none; other workflows null",
@@ -820,7 +821,13 @@ export const statusCommand = {
                     throw new CommandError(EXIT.USAGE, `--workflow must be ${Object.keys(WORKFLOW_STEPS).join("|")}, got "${workflow}"`);
                 const file = statusFile(ctx);
                 const root = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
-                const challengeMax = readBkitConfig(root).asks["build.challenge"].max;
+                const baseChallengeMax = (fs.existsSync(file)
+                    ? frozenAskSetting(file, "build", "build.challenge")?.max
+                    : undefined) ?? readBkitConfig(root).asks["build.challenge"].max;
+                const challengeGrants = fs.existsSync(file)
+                    ? grantCount(file, "build", "build.challenge", undefined, false)
+                    : 0;
+                const challengeMax = baseChallengeMax * (1 + challengeGrants);
                 const runs = fs.existsSync(file) ? readRuns(file) : [];
                 const plan = workflow === "build" ? readRunPlan(file) : null;
                 const openTakeover = plan !== null && hasOpenTakeover(plan.text, file);
@@ -980,7 +987,7 @@ export const statusCommand = {
                 if (FOLDED_TYPES.has(type))
                     throw new CommandError(EXIT.USAGE, `--type ${type} is folded; write it with its own verb`);
                 if (ENGINE_ROW_TYPES.has(type))
-                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : type === "decision-ledger-append" ? "`ledgers append --ledger=decisions`" : "`decisions apply` or `decisions record`"}`);
+                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : type === "decision-ledger-append" ? "`ledgers append --ledger=decisions`" : type === "finding-check" ? "`review check`" : "`decisions apply` or `decisions record`"}`);
                 const fields = Object.fromEntries((ctx.flags.field ?? []).map(extraField));
                 const clash = ["type", "workflow", "at"].filter((k) => k in fields);
                 if (clash.length > 0)

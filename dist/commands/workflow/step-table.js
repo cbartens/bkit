@@ -197,6 +197,7 @@ export const DECISION_ROUTES = {
     build: {
         step: "build-decision",
         routes: {
+            challenge: "build-challenge",
             fix: "build-plan-tasks",
             verify: "build-plan-verify",
             holistic: "build-plan-verify-holistic",
@@ -288,12 +289,19 @@ export function runProgress(input) {
     return { percent, progressLine };
 }
 const CHALLENGE_ROUTES = new Set(["build-plan-tasks", "build-decision", "build-run-tests"]);
+const isChallengeRoute = (s) => {
+    if (!CHALLENGE_ROUTES.has(s.step))
+        return false;
+    if (s.step === "build-decision" && s.route === "challenge")
+        return false;
+    return true;
+};
 const roundOf = (s) => {
     const round = Number(s.round);
     return Number.isInteger(round) && round >= 1 ? round : 1;
 };
 /** The run's DONE `build-challenge` rows and the route rows after them, in order. */
-const challengeRows = (steps) => steps.filter((s) => s.status === "DONE" && (s.step === "build-challenge" || CHALLENGE_ROUTES.has(s.step)));
+const challengeRows = (steps) => steps.filter((s) => s.status === "DONE" && (s.step === "build-challenge" || isChallengeRoute(s)));
 /** Whether a challenge row at round `max` or later has a route row after it: no round is left. */
 function challengeDone(steps, max) {
     const rows = challengeRows(steps);

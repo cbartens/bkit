@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
-import { loopProgress, loopTrend } from "./counters";
+import { continuedByOwner, loopProgress, loopTrend } from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
 
 const dirs: string[] = [];
@@ -1833,5 +1833,315 @@ describe("bkit counters --since-clean retired from route and grant", () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain("unknown flag --since-clean");
+  });
+});
+
+describe("continuedByOwner — build.challenge UNSETTLED", () => {
+  const writeUnsettled = (rows: object[], question = "UNSETTLED") => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-unsettled-"));
+    dirs.push(dir);
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      `Question: ${question}\nFrom: summary\n`,
+      "utf-8",
+    );
+    const file = path.join(dir, "status.jsonl");
+    fs.writeFileSync(file, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+    return file;
+  };
+
+  it("requires owner Try again on every UNSETTLED item, rejects manager/partial/missing-questions, and respects lastGrant", () => {
+    const baseStart = started("build", "2026-10-01T00:00:00Z");
+    const counts = {
+      type: "decision-counts",
+      workflow: "build",
+      at: "2026-10-01T00:01:00Z",
+      file: "build-decision-1-1.md",
+      questions: 2,
+    };
+    const q1Owner = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:02:00Z",
+      file: "build-decision-1-1.md",
+      q: 1,
+      by: "owner",
+      answer: "Try again",
+    };
+    const q2Owner = {
+      type: "decision-answer",
+      workflow: "build",
+      at: "2026-10-01T00:02:01Z",
+      file: "build-decision-1-1.md",
+      q: 2,
+      by: "owner",
+      answer: "Try again",
+    };
+
+    // All items answered Try again by owner -> true.
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, q2Owner]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(true);
+
+    // Only Q1 Try again, Q2 Stop -> false (must not short-circuit on loop === undefined).
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, { ...q2Owner, answer: "Stop" }]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Manager Try again -> false (D34: owner only).
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          counts,
+          { ...q1Owner, by: "manager" },
+          { ...q2Owner, by: "manager" },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Non-UNSETTLED pause -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([baseStart, counts, q1Owner, q2Owner], "CHALLENGE"),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Bare decision-counts row (no questions field) with 0 items in file -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:01:00Z",
+            file: "build-decision-1-1.md",
+          },
+          q1Owner,
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Invalid non-integer questions count -> false.
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:01:00Z",
+            file: "build-decision-1-1.md",
+            questions: "bad",
+          },
+          q1Owner,
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Already granted after that UNSETTLED pause -> false (respects lastGrant).
+    expect(
+      continuedByOwner(
+        writeUnsettled([
+          baseStart,
+          counts,
+          q1Owner,
+          q2Owner,
+          {
+            type: "allowance-granted",
+            workflow: "build",
+            at: "2026-10-01T00:03:00Z",
+            point: "build.challenge",
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+  });
+
+  it("continuedByOwner ignores non-UNSETTLED pauses whose body quotes Question: UNSETTLED", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-quoted-unsettled-"));
+    dirs.push(dir);
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Group: 1",
+        "",
+        "**Q1 — Verify loop:** Should we run verify again? The log mentions:",
+        "Question: UNSETTLED",
+        "A) Try again — run verify again",
+        "B) Decide — settle the items below",
+        "Default if unanswered: the run waits for you",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    const statusFile = path.join(dir, "status.jsonl");
+    const rows = [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: "build-decision-1-1.md",
+        questions: 1,
+        loop: { title: "Verify loop", attempt: 2, max: 2 },
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: "build-decision-1-1.md",
+        q: 1,
+        by: "owner",
+        answer: "Try again — run verify again",
+      },
+    ];
+    fs.writeFileSync(statusFile, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+
+    expect(continuedByOwner(statusFile, "build", "build.challenge")).toBe(false);
+  });
+
+  it("continuedByOwner reads decisionHeader Question for UNSETTLED and ignores Question UNSETTLED prose in other pauses", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-unsettled-header-"));
+    dirs.push(dir);
+
+    // Owner-approved UNSETTLED pause with non-contiguous question numbers (Q2, Q4).
+    fs.writeFileSync(
+      path.join(dir, "build-decision-1-1.md"),
+      [
+        "Question: UNSETTLED",
+        "From: build-challenge",
+        "",
+        "**Q2 — First unsettled item:** Still unsettled after round 2.",
+        "A) Try again — grant one more challenge round",
+        "B) Stop — stop the build here",
+        "",
+        "**Q4 — Second unsettled item:** Also unsettled after round 2.",
+        "A) Try again — grant one more challenge round",
+        "B) Stop — stop the build here",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    // Later CHALLENGE pause whose body quotes `Question: UNSETTLED` on its own line.
+    fs.writeFileSync(
+      path.join(dir, "build-decision-2-1.md"),
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "",
+        "**Q1 — Quoted unsettled header:** The reviewer noted:",
+        "Question: UNSETTLED",
+        "A) Accept — record as accepted",
+        "B) Fix now — add a fix task",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    const statusFile = path.join(dir, "status.jsonl");
+    const writeRows = (rows: Array<Record<string, unknown>>) => {
+      fs.writeFileSync(statusFile, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf-8");
+      return statusFile;
+    };
+
+    const baseRows: Array<Record<string, unknown>> = [
+      started("build", "2026-10-01T00:00:00Z"),
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        file: "build-decision-1-1.md",
+        questions: 2,
+      },
+    ];
+
+    // Answering contiguous Q1/Q2 instead of the parsed Q2/Q4 must NOT satisfy the pause.
+    expect(
+      continuedByOwner(
+        writeRows([
+          ...baseRows,
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:00Z",
+            file: "build-decision-1-1.md",
+            q: 1,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:01Z",
+            file: "build-decision-1-1.md",
+            q: 2,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(false);
+
+    // Answering parsed Q2 and Q4 as owner, followed by a later CHALLENGE pause quoting
+    // `Question: UNSETTLED` in its body, must still recognize the UNSETTLED approval.
+    expect(
+      continuedByOwner(
+        writeRows([
+          ...baseRows,
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:00Z",
+            file: "build-decision-1-1.md",
+            q: 2,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-answer",
+            workflow: "build",
+            at: "2026-10-01T00:02:01Z",
+            file: "build-decision-1-1.md",
+            q: 4,
+            by: "owner",
+            answer: "Try again — grant one more challenge round",
+          },
+          {
+            type: "decision-counts",
+            workflow: "build",
+            at: "2026-10-01T00:03:00Z",
+            file: "build-decision-2-1.md",
+            questions: 1,
+          },
+        ]),
+        "build",
+        "build.challenge",
+      ),
+    ).toBe(true);
   });
 });

@@ -226,6 +226,7 @@ export const DECISION_ROUTES: Readonly<
   build: {
     step: "build-decision",
     routes: {
+      challenge: "build-challenge",
       fix: "build-plan-tasks",
       verify: "build-plan-verify",
       holistic: "build-plan-verify-holistic",
@@ -359,6 +360,11 @@ export interface ResumePoint {
 }
 
 const CHALLENGE_ROUTES = new Set(["build-plan-tasks", "build-decision", "build-run-tests"]);
+const isChallengeRoute = (s: WorkflowRun["steps"][number]): boolean => {
+  if (!CHALLENGE_ROUTES.has(s.step)) return false;
+  if (s.step === "build-decision" && (s as { route?: unknown }).route === "challenge") return false;
+  return true;
+};
 const roundOf = (s: WorkflowRun["steps"][number]): number => {
   const round = Number((s as { round?: unknown }).round);
   return Number.isInteger(round) && round >= 1 ? round : 1;
@@ -366,9 +372,7 @@ const roundOf = (s: WorkflowRun["steps"][number]): number => {
 
 /** The run's DONE `build-challenge` rows and the route rows after them, in order. */
 const challengeRows = (steps: WorkflowRun["steps"]) =>
-  steps.filter(
-    (s) => s.status === "DONE" && (s.step === "build-challenge" || CHALLENGE_ROUTES.has(s.step)),
-  );
+  steps.filter((s) => s.status === "DONE" && (s.step === "build-challenge" || isChallengeRoute(s)));
 
 /** Whether a challenge row at round `max` or later has a route row after it: no round is left. */
 function challengeDone(steps: WorkflowRun["steps"], max: number): boolean {

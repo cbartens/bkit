@@ -1750,7 +1750,16 @@ describe("bkit steps finish", () => {
     const r = await run(cwd, args);
     expect(r.code).toBe(0);
     expect(r.json.row.challengeFindings).toEqual([
-      { severity: "CRITICAL", location: "a.ts:10", title: "Handle missing value.", goal: "in" },
+      {
+        id: "C1-1",
+        key: "a.ts:10|CRITICAL|Handle missing value.",
+        severity: "CRITICAL",
+        location: "a.ts:10",
+        title: "Handle missing value.",
+        goal: "in",
+        confidence: "likely",
+        confidenceMarked: false,
+      },
     ]);
     write(
       cwd,
@@ -6488,5 +6497,217 @@ describe("bkit steps finish — plan tick rollback and Tasks validation", () => 
     ]);
     expect(badPlan.code).toBe(2);
     expect(badPlan.json).toBeUndefined();
+  });
+});
+
+describe("steps finish build-challenge shared findings", () => {
+  const challengeArgs = [
+    "steps",
+    "finish",
+    "--file=logs/status.jsonl",
+    "--workflow=build",
+    "--step=build-challenge",
+    "--attempt=1",
+    "--field=round=1",
+    "--agent=bkit-build-challenge-1",
+    "--artifact=logs/challenge.md",
+    "--commit=none",
+  ];
+
+  it("steps finish writes challengeFindings with id, key, confidence, and no status and re-asks with exit 6 on out-of-set confidence", async () => {
+    const cwd = repo();
+    write(
+      cwd,
+      "logs/challenge.md",
+      [
+        "Verdict: FAIL",
+        "Failures: 1",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Handle missing value.",
+        "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** possible · **Evidence:** `a.ts:10`",
+        "  - **DONE WHEN:** Missing values work.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `missing value` fails on null",
+        "<!-- bkit:task 1 end -->",
+      ].join("\n"),
+    );
+
+    const ok = await run(cwd, challengeArgs);
+    expect(ok.code, ok.err).toBe(0);
+    const snapshot = ok.json.row.challengeFindings as Array<Record<string, unknown>>;
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0]).toEqual({
+      id: "C1-1",
+      key: "a.ts:10|CRITICAL|Handle missing value.",
+      severity: "CRITICAL",
+      location: "a.ts:10",
+      title: "Handle missing value.",
+      goal: "in",
+      confidence: "possible",
+      confidenceMarked: true,
+    });
+    expect("status" in snapshot[0]!).toBe(false);
+
+    const cwdBad = repo();
+    write(
+      cwdBad,
+      "logs/challenge.md",
+      [
+        "Verdict: FAIL",
+        "Failures: 1",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** Handle missing value.",
+        "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** maybe",
+        "  - **DONE WHEN:** Missing values work.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `missing value` fails on null",
+        "<!-- bkit:task 1 end -->",
+      ].join("\n"),
+    );
+
+    const bad = await run(cwdBad, challengeArgs);
+    expect(bad.code).toBe(6);
+    expect(bad.json.reask).toMatchObject({
+      agent: "bkit-build-challenge-1",
+      artifact: "logs/challenge.md",
+    });
+    expect(bad.json.problem).toContain("Confidence");
+  });
+
+  it("steps finish warns and appends best-effort friction row when all findings omit confidence", async () => {
+    const unmarkedReport = [
+      "Verdict: FAIL",
+      "Failures: 1",
+      "<!-- verdict:end -->",
+      "## Findings Log",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Handle missing value.",
+      "  **Severity:** CRITICAL · **Fixable:** true · **Location:** `a.ts:10`",
+      "  - **DONE WHEN:** Missing values work.",
+      "  - **TEST FIRST:**",
+      "    - `a.test.ts` `missing value` fails on null",
+      "<!-- bkit:task 1 end -->",
+    ].join("\n");
+
+    const cwd = repo();
+    write(cwd, "logs/challenge.md", unmarkedReport);
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    try {
+      const r = await run(cwd, challengeArgs);
+      expect(r.code, r.err).toBe(0);
+      expect(r.err).toMatch(/omit.*Confidence|unmarked/i);
+      const frictionPath = path.join(cwd, ".bkit", "friction.jsonl");
+      expect(fs.existsSync(frictionPath)).toBe(true);
+      const rows = fs
+        .readFileSync(frictionPath, "utf-8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(rows.some((row) => /confidence/i.test(JSON.stringify(row)))).toBe(true);
+
+      // Failing open when .bkit/friction.jsonl cannot be written (directory blocks file append).
+      const cwdFailOpen = repo();
+      fs.mkdirSync(path.join(cwdFailOpen, ".bkit", "friction.jsonl"), { recursive: true });
+      write(cwdFailOpen, "logs/challenge.md", unmarkedReport);
+      const rFailOpen = await run(cwdFailOpen, challengeArgs);
+      expect(rFailOpen.code, rFailOpen.err).toBe(0);
+      expect(rFailOpen.err).toMatch(/omit.*Confidence|unmarked/i);
+      const snap = rFailOpen.json.row.challengeFindings as Array<Record<string, unknown>>;
+      expect(snap).toHaveLength(1);
+      expect(snap[0]?.confidenceMarked).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("steps finish excludes same-round attempts from priorIds on a reformat retry", async () => {
+    const cwd = repo();
+    const statusLines = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:05:00Z",
+        attempt: 1,
+        round: 2,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: ["logs/challenge.md"],
+        challengeFindings: [
+          {
+            id: "C2-1",
+            key: "a.ts:10|HIGH|Attempt 1 first finding",
+            severity: "HIGH",
+            location: "a.ts:10",
+            title: "Attempt 1 first finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C2-2",
+            key: "b.ts:20|HIGH|Attempt 1 second finding",
+            severity: "HIGH",
+            location: "b.ts:20",
+            title: "Attempt 1 second finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ];
+    write(
+      cwd,
+      "logs/status.jsonl",
+      statusLines.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    );
+    write(
+      cwd,
+      "logs/challenge.md",
+      [
+        "Verdict: CONCERNS",
+        "Failures: 0",
+        "<!-- verdict:end -->",
+        "## Findings Log",
+        "<!-- bkit:task 1 start -->",
+        "- [ ] **TASK 1:** First retried finding.",
+        "  **Severity:** HIGH · **Fixable:** true · **Location:** `a.ts:10` · **Confidence:** likely · **Prior:** C2-2",
+        "  - **DONE WHEN:** First finding is fixed.",
+        "  - **TEST FIRST:**",
+        "    - `a.test.ts` `first retried` fails on bug",
+        "<!-- bkit:task 1 end -->",
+        "<!-- bkit:task 2 start -->",
+        "- [ ] **TASK 2:** Second retried finding.",
+        "  **Severity:** HIGH · **Fixable:** true · **Location:** `b.ts:20` · **Confidence:** likely",
+        "  - **DONE WHEN:** Second finding is fixed.",
+        "  - **TEST FIRST:**",
+        "    - `b.test.ts` `second retried` fails on bug",
+        "<!-- bkit:task 2 end -->",
+      ].join("\n"),
+    );
+
+    const r = await run(cwd, [
+      "steps",
+      "finish",
+      "--file=logs/status.jsonl",
+      "--workflow=build",
+      "--step=build-challenge",
+      "--attempt=2",
+      "--field=round=2",
+      "--agent=bkit-build-challenge-1",
+      "--artifact=logs/challenge.md",
+      "--commit=none",
+    ]);
+    expect(r.code, r.err).toBe(0);
+    const snapshot = r.json.row.challengeFindings as Array<{ id: string }>;
+    expect(snapshot.map((f) => f.id)).toEqual(["C2-1", "C2-2"]);
   });
 });

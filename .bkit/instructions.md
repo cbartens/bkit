@@ -1258,7 +1258,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:502`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:504`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -3639,6 +3639,24 @@ The title: the failure in one line, as an exploit scenario.
 
 ```retired
 `goal`: `in` or `out`, judged against the plan's `Context & Goals`, `Narrative`, `Success Criteria` and `Out of Scope`.
+```
+
+### challenge-field-confidence
+
+- prompt: where-used
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+`confidence` (`proven|likely|possible`): `proven` with proof, `likely` from read, `possible` if suspected.
+```
+
+### challenge-field-prior
+
+- prompt: where-used
+- carriers: prompt `bkit-build-challenge-*`
+
+```text
+`prior`: returning id on round 2 only. Write no status.
 ```
 
 ### challenge-goal-accident
@@ -10528,8 +10546,8 @@ Hold `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DON
 **If** `after` = `build-challenge` → Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then sub-steps 2 and 5.
 **Open decision:** Resume the pause `openDecision` returned:
 **If** `from` = `challenge` → restore the tasks:
-Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5: the merge writes nothing and prints the open tasks.
-Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS` and `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`.
+Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5.
+Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`, `fixTaskIds` and `overflowIds`.
 NEVER go on to Step 11 sub-step 6: the pause routes.
 **If** `gateRerun` = true → the **Gate rerun** steps below.
 **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
@@ -10571,13 +10589,15 @@ A group-gate failure is never an item: the loop question carries it.
 **If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.holistic.maxAttempts` is used up.
 **If** either exit 1 **or** `TEST_ROUNDS` = `PAUSE_MAX` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause** — `build.tests.maxAttempts` is used up.
 **Else** → write one item per task of `CHALLENGE_TASKS` whose plan block says `**Fixable:** false`.
-Title each item with its task number, if any, then its `Location` in brackets.
+Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}]`.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
 **If** `PAUSE_QUESTION` = `TESTS_LOOP` → per unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, write one untasked `Sensitive files` item above plus option `Stop` (`Fix now` approves for Step 14); else write no items.
 **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task, because Step 14 reads the owner answer directly.
 **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` with no `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}` in place, apply any owner direction to it, and record `--fix-task=Q{n}={N}` instead of minting a new task.
 **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+**If** `PAUSE_QUESTION` = `CHECK_HARM` → one hard-blocker item naming id, location and command, options `Run check`, `Skip check` and `Stop`.
+**If** `PAUSE_QUESTION` = `UNSETTLED` → one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]` with checks, results and unknowns, options `Try again` and `Stop`, no `Accept`.
 Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
 Offer only the file's options for each question; NEVER add one.
@@ -10602,7 +10622,7 @@ Route on `status resume`:
 On success → **Decision Pause** step 2's final hold, then step 3.
 **Owner decisions:** A subagent learns the owner's answers by running `bkit decisions answers --file=<decision file>` on each decision file in its `Read`, plus that file's `Owner:` lines, and a `Fix now` direction from its task block. NEVER restate, summarise or paraphrase an owner's answer in a subagent's `Context`.
 Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
-**If** the loop question is answered `Try again` → step 6. The items then need no decision.
+**If** the loop question or every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` or `Skip check` → step 6. On a loop pause, items need no decision.
 **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
 Record the wait with the `owner-pause` block above.
 **Wait:** End the turn and wait for the answers.
@@ -10714,7 +10734,7 @@ Record the reds, before any task code exists:
 **If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → sub-step 2.
+Ask once about the planned tests that never failed before their code existed. **Skip if** a `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` file holds the line `Question: UNPROVEN` → check unsettled findings below.
 Read the group's open tasks:
 **If** `TASKS_RESUMED` is not held for `GROUP` **and** `TASKS_HANDOVER` = true → the agent stopped at its turn cap. This is a handover, not a failed attempt:
 `TASKS_RESUMED` = `GROUP`.
@@ -10768,12 +10788,22 @@ Set `CHALLENGE_ROUND` = `challengeRound`.
 **If** `challengeDone` = true → Step 12.
 Hold `value` as `CHALLENGE_MAX` → sub-step 2. Sub-step 5's `challenge merge --round` refuses a round over the limit with exit 2 → **Failure Path**.
 Size the change. A change under 300 lines and 10 files, not counting `docs/plans/**`, is small:
+**If** `CHALLENGE_ROUND` = 1 → write the diff:
+**Else** → write round 2+ diff and open findings:
 Merge the findings into the plan. `CRITICAL` / `HIGH` / `MEDIUM` findings become task blocks in new groups of at most `MAX_TASKS_PER_GROUP` tasks, and `LOW` findings become deferral rows.
 **If** `CHALLENGE_SIZE` = small → drop the `--report` for `build-challenge-1.md`:
 **If** `CHALLENGE_REFORMAT` is not held **and** either exit 22 **or** 23 → set `CHALLENGE_REFORMAT` = true, then re-run sub-steps 3-5 once with one line added to each Context:
 **If** exit 22 → add `Your last report was not in task-block form: {printed reason}. Write every finding under ## Findings Log as a task block.`
 **If** exit 23 → hold the printed `problems` and add `Your last findings failed the plan check: {problems}. Give every finding a TEST FIRST within the plan caps.`
 Clear `CHALLENGE_REFORMAT`.
+**If** `MERGE_ROUTE` = `validate`:
+**If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
+**If** `CHALLENGE_ATTEMPT` is unset → derive via `counters derive --step=build-challenge --position=current`.
+**If** a check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**. `Skip check` records `unsettled`.
+Check each `CHALLENGE_VALIDATE` item via `bkit:test:file` or a timed read-only command. Write no files.
+**If** locked, timed out or refused → record `unsettled`.
+Record each check with `--evidence-file` per file and omit `--run` for `read`:
+Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
 **If** `MERGE_ROUTE` = `none` → Step 12.
 **If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
 **If** `MERGE_ROUTE` = `fix`:
@@ -10792,6 +10822,8 @@ Exhausted test loop sent to the Decision Pause
 Finish, then re-run Step 12:
 Strategy read before invocation
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
+**Else** → check unsettled `HIGH` / `CRITICAL` challenge findings:
+**If** `UNSETTLED_HIGH` is non-empty **and** no open or post-latest-`build-challenge` `Question: UNSETTLED` pause exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
 **Else** → sub-step 2.
 **If** `PUBLISH` = false → sub-step 5.
 **If** one is found → **Failure Path**.
@@ -10842,7 +10874,7 @@ Re-run from step 1.
 Go back to where this section was run from.
 **If** `verificationRecovery` != null → go to Step `number` at sub-step 1: the full group or whole-build verification runs again for the commit that is missing, and Step 7 runs first while a takeover task is unticked. Leave the old pause unanswered and unfinished; the newly recorded verification result routes the run.
 Hold its `decision` as `DECISION`, `question` as `PAUSE_QUESTION`, `pauseStep` as `PAUSE_STEP`, `group` as `GROUP`, `verifyAttempt` as `VERIFY_ATTEMPT` and `testAttempt` as `TEST_ATTEMPT`.
-Set `PAUSE_POINT` = `build.{from}`.
+Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.verify`, else `build.{from}`.
 **Gate rerun:** Skip **Decision Pause** step 3 and re-run the gate:
 Run **Decision Pause** step 6's `decisions route` block with `--rerun` added. The engine answers the loop question `Try again` and grants no allowance. An interruption before step 6's `steps finish` leaves the pause `OPEN`, so the next resume re-runs the gate.
 Run step 6's `steps finish --step=build-decision` block, then its jump.
@@ -11465,6 +11497,7 @@ Limit the findings to the content the diff shows.
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
+`evidence`: proof location.
 `class: mechanical` = a surgical edit without redesign (a missing predicate, join, null guard or fixture column, a no-op test, or a test client swap) → `fixable: true`.
 [review-docs-first] Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
 ```
@@ -11488,6 +11521,7 @@ Supply chain: each new dependency's CVEs, maintainers' trustworthiness and insta
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
+`evidence`: location only, no exploit payload.
 Mark `goal: unnamed-attacker` when the plan does not name the finding's attacker: built from `HIGH`, deferred at `MEDIUM`.
 `class: mechanical` = a surgical edit without redesign (a missing soft-delete filter, auth check, validator or redaction, or a hardcoded secret moved to an env var) → `fixable: true`.
 OWASP: the rest of the Top 10.

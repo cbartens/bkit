@@ -1,5 +1,5 @@
-import { parseFindings, mergeFindings, normalizeLocation, findingKey, matchesChallengeDeferral, findingGoal, snapshotFindings, } from "./challenge.js";
-import { decisionItems } from "./open-decision.js";
+import { matchesChallengeDeferral, resolveAcceptedFindings } from "./challenge.js";
+import { activeRunRows, assignFindingIds, deriveFindingStatuses, findingGoal, findingKey, mergeFindings, normalizeLocation, parseFindings, reviewVerdict, snapshotFindings, } from "./review-findings.js";
 const artifacts = (row) => Array.isArray(row.artifacts)
     ? row.artifacts.filter((p) => typeof p === "string")
     : [];
@@ -30,6 +30,52 @@ export function taskVerified(input, task, after) {
         return /^Verdict:[ \t]*PASS[ \t]*$/m.test(header) && numbers.includes(task.task);
     });
 }
+/** Latest active-run `build-challenge` round so later-round checks settle earlier-round findings. */
+function latestChallengeRound(rows, fallbackRound) {
+    let maxRound = fallbackRound;
+    for (const r of activeRunRows(rows, "build")) {
+        if (r.type === "step-done" && r.step === "build-challenge") {
+            const rRound = typeof r.round === "number" ? r.round : 1;
+            if (rRound > maxRound)
+                maxRound = rRound;
+        }
+    }
+    return maxRound;
+}
+/** Derive the floored `reviewVerdict` for a single `build-challenge` `step-done` row. */
+export function challengeRowVerdict(input, row, tasks) {
+    const header = typeof row.verdict === "string" ? row.verdict : "PASS";
+    const round = typeof row.round === "number" ? row.round : 1;
+    const checkRound = latestChallengeRound(input.rows, round);
+    const snap = snapshotFindings(row.challengeFindings, { prefix: "C", round });
+    if (snap === undefined) {
+        return reviewVerdict({
+            headerVerdict: header,
+            derived: [],
+            ...(row.challengeFindings === null ? { missingReport: true } : {}),
+        });
+    }
+    const accepted = resolveAcceptedFindings({
+        decisionFiles: input.decisionFiles,
+        read: input.read,
+        cwd: input.root ?? process.cwd(),
+        rows: input.rows,
+        workflow: "build",
+        fallbackFindings: snap,
+    });
+    const derived = deriveFindingStatuses({
+        findings: snap,
+        rows: input.rows,
+        workflow: "build",
+        step: "build-challenge",
+        round: checkRound,
+        planTasks: tasks,
+        acceptedKeys: accepted.keys,
+        acceptedLocations: accepted.locations,
+        cwd: input.root ?? process.cwd(),
+    });
+    return reviewVerdict({ headerVerdict: header, derived: derived.findings });
+}
 /** Unreadable or incomplete evidence leaves the recorded assessment unresolved. */
 export function challengeResolution(input, row, index, tasks) {
     const paths = artifacts(row);
@@ -43,7 +89,7 @@ export function challengeResolution(input, row, index, tasks) {
         later.some((r) => artifacts(r).some((p) => paths.includes(p)))) {
         const latest = later.at(-1);
         const roundTasks = tasks.filter((t) => (/\*\*Round:\*\*\s*([\d, ]+)/.exec(t.text)?.[1]?.split(",").map(Number) ?? []).includes(round));
-        if (latest.verdict !== "PASS" ||
+        if (challengeRowVerdict(input, latest, tasks) !== "PASS" ||
             !paths.every((p) => artifacts(latest).includes(p)) ||
             roundTasks.length === 0 ||
             !roundTasks.every((t) => taskVerified(input, t, index)))
@@ -54,11 +100,17 @@ export function challengeResolution(input, row, index, tasks) {
             ],
             failures: [],
             concerns: [],
+            rejected: [],
+            unsettledHigh: [],
+            unmarkedConfidence: 0,
+            unmarkedFindings: [],
+            effectiveVerdict: "PASS",
+            flooredVerdict: "PASS",
         };
     }
     let findings;
     if (row.challengeFindings !== undefined) {
-        const snapshot = snapshotFindings(row.challengeFindings);
+        const snapshot = snapshotFindings(row.challengeFindings, { prefix: "C", round });
         if (snapshot === undefined)
             return undefined;
         findings = snapshot;
@@ -68,42 +120,136 @@ export function challengeResolution(input, row, index, tasks) {
         if (reports.some((t) => t === null))
             return undefined;
         try {
-            findings = mergeFindings(reports.map((t, i) => parseFindings(t, paths[i], input.root ?? process.cwd())), new Set()).findings.map((f) => ({ ...f, goal: findingGoal(f) }));
+            const merged = mergeFindings(reports.map((t, i) => parseFindings(t, paths[i], input.root ?? process.cwd())), new Set());
+            findings = assignFindingIds(merged.findings, { prefix: "C", round }).findings.map((f) => ({
+                id: f.id,
+                key: f.key,
+                severity: f.severity,
+                location: f.location,
+                title: f.title,
+                goal: findingGoal(f),
+                confidence: f.confidence,
+                confidenceMarked: f.confidenceMarked,
+                ...(f.prior !== undefined ? { prior: f.prior } : {}),
+            }));
         }
         catch (error) {
+            const header = typeof row.verdict === "string" ? row.verdict : "FAIL";
             return {
                 resolved: [],
                 failures: row.verdict === "FAIL" ? [`build-challenge FAIL: ${String(error)}`] : [],
                 concerns: row.verdict === "CONCERNS" ? [`build-challenge CONCERNS: ${String(error)}`] : [],
+                rejected: [],
+                unsettledHigh: [],
+                unmarkedConfidence: 0,
+                unmarkedFindings: [],
+                effectiveVerdict: header === "FAIL" ? "FAIL" : header === "CONCERNS" ? "CONCERNS" : "PASS",
+                flooredVerdict: "PASS",
             };
         }
     }
     if (findings.length === 0)
         return undefined;
-    const result = { resolved: [], failures: [], concerns: [] };
-    for (const f of findings) {
-        const matches = tasks.filter((t) => {
+    const accepted = resolveAcceptedFindings({
+        decisionFiles: input.decisionFiles,
+        read: input.read,
+        cwd: input.root ?? process.cwd(),
+        rows: input.rows,
+        workflow: "build",
+        fallbackFindings: findings,
+    });
+    const checkRound = latestChallengeRound(input.rows, round);
+    const derivedResult = deriveFindingStatuses({
+        findings,
+        rows: input.rows,
+        workflow: "build",
+        step: "build-challenge",
+        round: checkRound,
+        planTasks: tasks,
+        acceptedKeys: accepted.keys,
+        acceptedLocations: accepted.locations,
+        cwd: input.root ?? process.cwd(),
+    });
+    const effectiveVerdict = reviewVerdict({
+        headerVerdict: typeof row.verdict === "string" ? row.verdict : "PASS",
+        derived: derivedResult.findings,
+    });
+    const flooredVerdict = reviewVerdict({
+        headerVerdict: "PASS",
+        derived: derivedResult.findings,
+    });
+    const unmarkedFindings = findings
+        .filter((f) => !f.confidenceMarked)
+        .map((f) => ({ id: f.id, key: f.key }));
+    const unmarkedConfidence = unmarkedFindings.length;
+    const result = {
+        resolved: [],
+        failures: [],
+        concerns: [],
+        rejected: [],
+        unsettledHigh: [],
+        unmarkedConfidence,
+        unmarkedFindings,
+        effectiveVerdict,
+        flooredVerdict,
+    };
+    for (const d of derivedResult.findings) {
+        if (d.status === "rejected") {
+            const rejCheck = d.checks.filter((c) => c.result === "rejected").at(-1);
+            result.rejected.push({
+                id: d.id,
+                key: d.key,
+                severity: d.severity,
+                location: d.location,
+                title: d.title,
+                basis: rejCheck?.basis ?? "ran",
+                why: rejCheck?.why ?? "",
+            });
+            continue;
+        }
+        if (d.unsettled && (d.severity === "HIGH" || d.severity === "CRITICAL")) {
+            const lastCheck = d.checks.at(-1);
+            result.unsettledHigh.push({
+                id: d.id,
+                key: d.key,
+                severity: d.severity,
+                location: d.location,
+                title: d.title,
+                ...(lastCheck?.why ? { why: lastCheck.why } : {}),
+            });
+        }
+        const confirmedLaterRound = d.checks
+            .filter((c) => c.result === "confirmed" && c.round > round)
+            .at(-1)?.round;
+        const exactMatches = [];
+        const laterMatches = [];
+        for (const t of tasks) {
             const location = /\*\*Location:\*\*\s*([^\n·]+)/.exec(t.text)?.[1];
             const severity = /\*\*Severity:\*\*\s*(\w+)/.exec(t.text)?.[1];
             const normalizedLocation = normalizeLocation(location ?? "", input.root ?? process.cwd());
             const rounds = /\*\*Round:\*\*\s*([\d, ]+)/.exec(t.text)?.[1]?.split(",").map(Number) ?? [];
-            return (normalizedLocation !== null &&
-                severity !== undefined &&
-                findingKey(normalizedLocation, severity, t.title) ===
-                    findingKey(f.location, f.severity, f.title) &&
-                rounds.includes(round));
-        });
-        const label = `build-challenge round ${round}: ${f.severity} ${f.location}`;
-        const accepted = input.decisionFiles.some((p) => decisionItems(input.read, p).some((item) => /^Accept\b/.test(item.decision ?? "") &&
-            [...item.text.matchAll(/(?<![\w@./-])[\w@./-]*[A-Za-z_][\w@./-]*:\d+/g)].some((m) => normalizeLocation(m[0], input.root ?? process.cwd()) === f.location)));
-        const outOfGoal = f.severity !== "LOW" && f.goal === "out";
-        const rowFor = (status) => (f.severity === "LOW" || outOfGoal) &&
-            input.deferrals.some((d) => d.status === status &&
-                typeof d.key === "string" &&
-                matchesChallengeDeferral(d.key, input.fid, f) &&
-                typeof d.source === "string" &&
-                normalizeLocation(d.source, input.root ?? process.cwd()) === f.location);
-        if (accepted)
+            if (normalizedLocation === null ||
+                severity === undefined ||
+                findingKey(normalizedLocation, severity, t.title) !==
+                    findingKey(d.location, d.severity, d.title)) {
+                continue;
+            }
+            if (rounds.includes(round))
+                exactMatches.push(t);
+            else if (confirmedLaterRound !== undefined && rounds.includes(confirmedLaterRound))
+                laterMatches.push(t);
+        }
+        const matches = exactMatches.length > 0 ? exactMatches : laterMatches;
+        const label = `build-challenge round ${round}: ${d.severity} ${d.location}`;
+        const isAccepted = accepted.keys.has(d.key) || accepted.locations.has(d.location);
+        const outOfGoal = d.severity !== "LOW" && d.goal === "out";
+        const rowFor = (status) => (d.severity === "LOW" || outOfGoal) &&
+            input.deferrals.some((def) => def.status === status &&
+                typeof def.key === "string" &&
+                matchesChallengeDeferral(def.key, input.fid, d) &&
+                typeof def.source === "string" &&
+                normalizeLocation(def.source, input.root ?? process.cwd()) === d.location);
+        if (isAccepted)
             result.concerns.push(`${label}, accepted limitation`);
         else if (rowFor("CLOSED"))
             result.resolved.push(`${label}, resolved by closed deferral`);
@@ -112,7 +258,7 @@ export function challengeResolution(input, row, index, tasks) {
         else if (matches.length === 1 && taskVerified(input, matches[0], index))
             result.resolved.push(`${label}, resolved by build-plan-verify (group ${matches[0].group}, task ${matches[0].task})`);
         else
-            (f.severity === "CRITICAL" ? result.failures : result.concerns).push(label);
+            (d.severity === "CRITICAL" ? result.failures : result.concerns).push(label);
     }
     return result;
 }

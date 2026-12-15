@@ -494,6 +494,16 @@ This is not a ledger but a row in a run's `status.jsonl` (`.bkit/workflows.md` �
 - **Same `key`, new `hash`** → a deliberate edit: act again, append another row.
 - **Helpers:** `actionKey`, `actionHash`, `alreadyDone`, `recordAction` in `.bkit/core/engine/ledgers/status.ts`. The row has no `workflow`; the fold, `runStatusRows`, `counters rows` and the status-holes audit all read by `type`, so they skip it.
 
+## `finding-check` rows and `challengeFindings` snapshots
+
+These records live in a run's `status.jsonl` rather than a ledger. `bkit review check` is the sole writer of `finding-check` rows (`status row` refuses `--type=finding-check`), and `steps finish --step=build-challenge` writes the `challengeFindings` snapshot array on its `step-done` row.
+
+<!-- prettier-ignore -->
+| Record | Fields | Notes |
+| --- | --- | --- |
+| `finding-check` | `type`, `workflow`, `step`, `round`, `attempt`, `id`, `key`, `result` (`confirmed\|rejected\|unsettled`), `basis` (`ran\|read`), `why`, `evidence` (`{run, files}`), `sha`, `at` | Active-run status is derived on read from the latest `workflow-started` row. Identical union-merged duplicates collapse before budget counting. `why` and `evidence.run` are secret-scrubbed and capped at 500 characters. `sha` records `HEAD` at check time for stale-evidence detection. |
+| `challengeFindings` | `id`, `key`, `severity`, `location`, `title`, `goal`, `confidence` (`proven\|likely\|possible`), `confidenceMarked`, optional `prior`, `match` (`cited\|key\|text\|new`) | Stores parsed findings without derived status. Legacy entries containing only `severity`, `location`, `title` and `goal` remain valid on read, with missing `confidence` treated as unmarked `likely`. |
+
 ## Versioning
 
 `schema: 3` = the row format, and `bkit.version` = the bkit that wrote it. `schema: 2` rows differ only in the `plan` block (§ Shared Blocks). They are read as stored and never rewritten.

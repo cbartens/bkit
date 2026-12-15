@@ -402,7 +402,7 @@ const TOKEN_SHAPES: Array<[RegExp, string]> = [
 ];
 
 /** Credentials, URL passwords and local account paths replaced in `input`. */
-function scrubSecrets(input: string, cwd: string): string {
+export function scrubSecrets(input: string, cwd: string): string {
   let text = input;
   const values: Array<[string, string]> = [];
   for (const [name, value] of Object.entries(process.env)) {
@@ -1652,7 +1652,13 @@ export function closeWorkflow(
     ...(plan === undefined ? {} : { plan }),
     ...(workflow === "build"
       ? {
-          build: buildBlock(runRowsOf, planFiles(where.tree, where.month, o.fid), runDeferrals()),
+          build: buildBlock(
+            runRowsOf,
+            planFiles(where.tree, where.month, o.fid),
+            runDeferrals(),
+            path.dirname(where.status),
+            where.tree,
+          ),
         }
       : {}),
     ...(context === undefined ? {} : { context }),
@@ -2683,7 +2689,7 @@ export const workflowsCommand: CommandSpec = {
         run: "which run of the workflow this is (1-based)",
         lastDoneStep: "the current run's last DONE step: resume after it (null on a new run)",
         openDecision:
-          "{file, decision, question, from, pauseStep, group, verifyAttempt, testAttempt, plan, gate, sourceChanged, status, questions, counted} of the current run's highest {workflow}-decision-{run}-{N}.md holding Status: OPEN, or DECIDED / ASSUMED when no {workflow}-decision row names it, else null; a file with questions 0 that no decision-counts row names is skipped unless its Question is CHALLENGE, CHANGED_TESTS or UNPROVEN, so the gate's step writes it again",
+          "{file, decision, question, from, pauseStep, group, verifyAttempt, testAttempt, plan, gate, sourceChanged, status, questions, counted} of the current run's highest {workflow}-decision-{run}-{N}.md holding Status: OPEN, or DECIDED / ASSUMED when no {workflow}-decision row names it, else null; a file with questions 0 that no decision-counts row names is skipped unless its Question is CHALLENGE, CHANGED_TESTS, UNPROVEN, UNSETTLED or CHECK_HARM, so the gate's step writes it again",
       },
       textOmit: ["row"],
       exitCodes: {

@@ -49,7 +49,20 @@ import type { AskPoint } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
 import { planFiles } from "./run-facts.js";
 import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
-import { findingGoal, mergeFindings, parseFindings, reportSection } from "./challenge.js";
+import {
+  activeRunRows,
+  assignFindingIds,
+  countedItems,
+  findingGoal,
+  mergeFindings,
+  orderReportPaths,
+  parseFindings,
+  reportSection,
+  reviewSectionText,
+  sectionLines,
+  snapshotFindings,
+  type ReportLine,
+} from "./review-findings.js";
 import { fidProblem, normaliseFid, readIssueTracker } from "./fids.js";
 import { buildComment } from "./issues.js";
 import {
@@ -84,7 +97,7 @@ import {
   postForVerb,
   type TrackerOutcome,
 } from "./tracker.js";
-import { ANY_SPAN, codeSpan, nextFence, parsePlanBlocks } from "./plan-blocks.js";
+import { codeSpan, parsePlanBlocks } from "./plan-blocks.js";
 import {
   PLAN_TASKS_STEP,
   isGitObjectSha,
@@ -413,38 +426,6 @@ export function readHeader(
 /** The content after an ordinary Markdown list marker and optional task checkbox. */
 const listContent = (line: string): string =>
   line.trim().replace(/^(?:[-+*]|\d+[.)])(?:\s+|$)(?:\[[ xX]\](?:\s+|$))?/, "");
-
-const REVIEW_SPAN_OR_COMMENT = new RegExp(`${ANY_SPAN.source}|<!--.*?(?:-->|$)`, "g");
-
-/**
- * Read section evidence outside comments, leaving quoted inline examples intact. Fenced
- * lines read as blank, or as written when `keepFenced`; the line count never changes.
- */
-function reviewSectionText(
-  report: string,
-  keepFenced = false,
-): { text: string; openComment: boolean } {
-  let fence: string | null = null;
-  let openComment = false;
-  const lines = report.split(/\r?\n/).map((line) => {
-    if (openComment) {
-      const end = line.indexOf("-->");
-      if (end < 0) return "";
-      openComment = false;
-      line = line.slice(end + 3);
-    } else {
-      const previous = fence;
-      fence = nextFence(line, fence);
-      if (previous !== null || fence !== null) return keepFenced ? line : "";
-    }
-    return line.replace(REVIEW_SPAN_OR_COMMENT, (token) => {
-      if (!token.startsWith("<!--")) return token;
-      openComment = token.indexOf("-->", 4) < 0;
-      return "";
-    });
-  });
-  return { text: lines.join("\n"), openComment };
-}
 
 /** A line's text without emphasis, brackets and a final period; code-span backticks stay. */
 const plainText = (text: string): string =>
@@ -1416,37 +1397,10 @@ function continueCheck(cwd: string, decisionFile: string | undefined, statusFile
     : { check, ok: false, detail: `${decisionFile}: ${problem}` };
 }
 
-/** One line of a report, numbered from 1 in the file. */
-interface ReportLine {
-  line: number;
-  text: string;
-}
-
-/** The non-blank lines of a report section, read outside comments and code fences. */
-function sectionLines(report: string, heading: string): ReportLine[] {
-  const section = reportSection(reviewSectionText(report).text, heading);
-  return section.body
-    .split("\n")
-    .map((text, i) => ({ line: section.line + i, text }))
-    .filter((l) => l.text.trim() !== "");
-}
-
-/** A list item: a `-`, `*` or `+` marker, or a number with `.` or `)`. */
-const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s/;
-/** `None` alone, or as the only text of a list item. */
-const NONE_LINE = /^(?:(?:[-*+]|\d+[.)])\s+)?None\.?\s*$/;
 /** A gap line's ending once emphasis and code-span backticks are dropped. */
 const FIXABLE_END = /Fixable:\s*(true|false)\.?$/;
 /** A line naming the `Fixable` field, emphasis or a code span allowed before its colon. */
 const FIXABLE_FIELD = /\bFixable[*`]*:/;
-
-/** The top-level items under `heading`, or the first top-level line that is neither an item nor `None`. */
-function countedItems(report: string, heading: string): { items: number; odd?: ReportLine } {
-  const lines = sectionLines(report, heading).filter(
-    (l) => !/^\s/.test(l.text) && !NONE_LINE.test(l.text),
-  );
-  return { items: lines.length, odd: lines.find((l) => !LIST_ITEM.test(l.text)) };
-}
 
 /** The gap-count line the prompt allows first: a number then `gap(s)`, or `Gap(s):` / `Gap count:` then a number. */
 const GAP_COUNT_LINE = /^(?:\d+ (?:[\w-]+ ){0,3}gaps?\b|gaps?(?: count)?:\s*\d)/i;
@@ -1701,19 +1655,74 @@ async function finish(ctx: RunContext): Promise<number> {
   delete fields.Strategy;
   if (workflow === "build" && step === "build-challenge") {
     try {
-      extras.challengeFindings = mergeFindings(
-        artifacts
-          .filter((a) => !isUrl(a))
-          .map((a) =>
-            parseFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd),
-          ),
+      const reportPaths = orderReportPaths(artifacts.filter((a) => !isUrl(a)));
+      const merged = mergeFindings(
+        reportPaths.map((a) =>
+          parseFindings(fs.readFileSync(path.resolve(ctx.cwd, a), "utf-8"), a, ctx.cwd),
+        ),
         new Set(),
-      ).findings.map((f) => ({
+      );
+      const roundNum =
+        typeof extras.round === "number" && Number.isInteger(extras.round) && extras.round > 0
+          ? extras.round
+          : 1;
+      const priorIds = new Set<string>();
+      if (fs.existsSync(file)) {
+        for (const r of activeRunRows(readStatusRows(file), workflow)) {
+          if (r.type !== "step-done" || r.step !== "build-challenge") continue;
+          const rowRound = typeof r.round === "number" ? r.round : 1;
+          if (rowRound >= roundNum) continue;
+          const snap = snapshotFindings(r.challengeFindings, {
+            prefix: "C",
+            round: rowRound,
+          });
+          if (snap) for (const item of snap) priorIds.add(item.id);
+        }
+      }
+      const { findings: withIds } = assignFindingIds(merged.findings, {
+        prefix: "C",
+        round: roundNum,
+        priorIds,
+      });
+      extras.challengeFindings = withIds.map((f) => ({
+        id: f.id,
+        key: f.key,
         severity: f.severity,
         location: f.location,
         title: f.title,
         goal: findingGoal(f),
+        confidence: f.confidence,
+        confidenceMarked: f.confidenceMarked,
+        ...(f.prior !== undefined ? { prior: f.prior } : {}),
       }));
+      if (withIds.length > 0 && merged.unmarkedConfidence === withIds.length) {
+        ctx.log(
+          `all ${withIds.length} finding(s) omit Confidence (unmarkedConfidence=${merged.unmarkedConfidence}); defaulting to likely`,
+        );
+        if (journalEnabled()) {
+          try {
+            const top = repoRoot(ctx.cwd);
+            const row = frictionRow({
+              workflow,
+              step,
+              noun: "steps",
+              verb: "finish",
+              code: null,
+              bookRoot: top,
+              parentSha: git(top, ["rev-parse", "HEAD"]) ?? undefined,
+            });
+            row["key"] = `steps-finish-unmarked-confidence/${step}`;
+            row["category"] = "agent-rework";
+            row["severity"] = "LOW";
+            row["summary"] = "all build-challenge findings omitted Confidence";
+            row["description"] =
+              `\`bkit steps finish\` saw ${withIds.length} finding(s) in ${step} with no **Confidence:** field; all defaulted to likely.`;
+            appendFrictionRow(top, row);
+          } catch (frictionError) {
+            ctx.log(`unmarked-confidence friction row skipped: ${String(frictionError)}`);
+          }
+        }
+      }
     } catch (error) {
       extras.challengeFindings = null;
       ctx.log(

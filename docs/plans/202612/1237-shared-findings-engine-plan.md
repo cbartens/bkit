@@ -151,6 +151,45 @@ Three review steps report findings in one shared format: the build challenge, pl
 | `bkit-build.md` Step 15 opens one `UNSETTLED` hard-blocker pause (`Try again` / `Stop`, no `Accept`) and skips only on an open or post-latest-challenge `Question: UNSETTLED` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | `bkit-build.md` Decision Pause names the finding id after `Task {N}` on `CHALLENGE` items and `{id} [{loc}]` on overflow items | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
 | `bkit-build.md` Step 11 opens `CHECK_HARM` before a harmful check and `Resume` maps `UNSETTLED` to `build.challenge` (and `UNPROVEN` to `build.verify`) | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 8 |
+| `run-facts.test.ts` `build challenge verdict in run-facts uses floored reviewVerdict instead of raw header PASS` fixture includes required `Step` fields (`status`, `parentSha`, `artifacts`) so `tsc -p tsconfig.test.json` passes | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 10 |
+| review open retains round-1 unsettled HIGH finding in unsettledHigh when round 2 finishes PASS with no findings | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 11 |
+| review open keeps confirmed finding settled and preserves unsettled check history after fix commits modify evidence files | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 12 |
+| resolveAcceptedFindings ignores sibling ids in question prose and preserves legacy accepts containing alphanumeric dash tokens | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 13 |
+| normalizeEvidenceFile returns empty string for blank or dot inputs and strips line-range suffixes | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 14 |
+| review open fails non-zero when round-2 base commit and fallback whole-run diff both fail to resolve | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 15 |
+| review open keeps partial diff coverage on line 1 and includes committed widened-file diffs when baseSha is unresolved | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 16 |
+| checkStaleEvidence marks empty sha stale, returns evidence files on diff failure, and matches modified Unicode paths | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 17 |
+| challenge merge ignores superseded round-1 checks with unresolved sha when round 2 holds a fresh check | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 18 |
+| checkStaleEvidence rejects leading-dash and empty sha without writing files and marks checks stale | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 19 |
+| decisions route stops CHECK_HARM without owner approval and decisions check refuses Recommended option or Accept on CHECK_HARM and UNSETTLED | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 20 |
+| review check refuses empty dot and out-of-repo evidence-file paths | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 21 |
+| resolveAcceptedFindings matches finding ids only in item title and ignores non-CHALLENGE pauses like UNPROVEN | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 22 |
+| review check refuses a round that has no step-done snapshot instead of falling back to an earlier round | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 23 |
+| review open exits EXIT_NO_STATUS with structured error on malformed or null status.jsonl lines | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 24 |
+| parseFindings accepts backticked Confidence and Prior and meta lines starting with Confidence before Severity | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 25 |
+| review check refuses a round that has no step-done snapshot instead of falling back to round 1 | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 26 |
+| review open rejects traversal fid and step and invalid or regex-meta workflow values | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 27 |
+| review open does not mark a round-1 rejected finding stale after round 2 finishes PASS without re-raising it | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 29 |
+| build challenge verdict in run-facts folds unsettled round-1 HIGH finding when round 2 finishes PASS with empty findings | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 30 |
+| buildSummary uses later-round finding checks to settle round-1 CRITICAL findings and deduplicates cross-round lists | Unit | `.bkit/core/engine/commands/workflow/summary.test.ts` | 31 |
+| decisions route stays idempotent and keeps route challenge when retried on an UNSETTLED pause after allowance-granted | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 32 |
+| review open uses only the latest step-done attempt per round so dropped findings from a reformat retry do not stay in unsettledHigh | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 33 |
+| buildBlock uses only the latest step-done attempt per round so a superseded null snapshot does not floor build challenge verdict | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 33 |
+| assignFindingIds avoids duplicate ids when a cited Prior id collides with a sequential slot | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 34 |
+| challenge merge includes legacy roundless round-1 snapshots in priorIds matching steps finish | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 34 |
+| steps finish excludes same-round attempts from priorIds on a reformat retry | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 34 |
+| mergeFindings keeps explicit possible confidence over an unmarked default from the other reviewer | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 35 |
+| review check supersedes a stale same-round rejected check instead of throwing EXIT_CONFLICT or replaying the stale sha | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 36 |
+| continuedByOwner ignores non-UNSETTLED pauses whose body quotes Question: UNSETTLED | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 37 |
+| decisions route stops UNSETTLED when the routed pause lacks owner approval even if another pause matches continuedByOwner | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 37 |
+| normalizeEvidenceFile and checkStaleEvidence enforce worktree root containment, return checkout-relative paths from subdirectories, and reject drive-letter paths | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 38 |
+| review check enforces active worktree containment and rejects drive-letter evidence-file paths | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 38 |
+| resolveAcceptedFindings ignores assumed accepts rejected by the owner | Unit | `.bkit/core/engine/commands/workflow/challenge.test.ts` | 39 |
+| normalizeEvidenceFile returns repo-relative paths from a repo subdirectory so checkStaleEvidence detects edits | Unit | `.bkit/core/engine/commands/workflow/review-findings.test.ts` | 40 |
+| review open includes working-tree diffs for widened stale-evidence files in the round-2 artifact | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 41 |
+| continuedByOwner reads decisionHeader Question for UNSETTLED and ignores Question UNSETTLED prose in other pauses | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 42 |
+| review open --reset-log leaves the existing clamp log intact when status.jsonl is malformed or diff resolution fails | Unit | `.bkit/core/engine/commands/workflow/review.test.ts` | 43 |
+| buildBlock respects owner-accepted challenge findings when computing floored build.challenge.verdict | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 44 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -499,7 +538,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Extract pure leaf module `review-findings.ts` and add confidence, evidence, `Prior`, first-line parsing, deterministic stronger-confidence merge, severity pairs, ids, and snapshot shape
+- [x] **TASK 1:** Extract pure leaf module `review-findings.ts` and add confidence, evidence, `Prior`, first-line parsing, deterministic stronger-confidence merge, severity pairs, ids, and snapshot shape
   - **CREATE:** `.bkit/core/engine/commands/workflow/review-findings.ts`: pure leaf module importing only `lib`, `shared/text`, `plan-blocks.ts`, `ledgers/status.ts` types/helpers, and Node (never `counters.ts` or `run-facts.ts`); moves `Finding`, `parseFindings`, `mergeFindings`, `findingKey`, `findingGoal`, `normalizeLocation`, `snapshotFindings`, `reportSection`, `fencedLines`, `sectionLines`, `reviewSectionText`, `countedItems`, `LIST_ITEM`, `NONE_LINE`; adds `**Confidence:**` (`proven|likely|possible`, case/whitespace normalised, out-of-set exit 22, absent → `likely` + `unmarkedConfidence` + all-unmarked warning), `**Evidence:**` (`proven` without evidence → `likely`), `**Prior:**` (unknown id → unmatched + `unknownPrior`), first-line field parsing (own-line wins, stripped before title/`key`, D35), deterministic report ordering (`build-challenge-1.md` before `build-challenge-2.md` regardless of flag order), stronger-confidence merge, `matchedBySeverity`, `{S}{round}-{n}` id assignment (preserving cited `Prior` id), and extended snapshot reader (legacy entries valid, no status stored)
   - **READ:** `docs/architecture.md`: package boundaries and leaf-module placement
   - **READ:** `docs/technology.md`: TypeScript ESM and Vitest naming conventions
@@ -521,7 +560,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add active-run status derivation, `finding-check` binding, `build-tests-red` plan-task join, round-2 `match`, stale-evidence check, check budget, and floored `reviewVerdict` to `review-findings.ts`
+- [x] **TASK 2:** Add active-run status derivation, `finding-check` binding, `build-tests-red` plan-task join, round-2 `match`, stale-evidence check, check budget, and floored `reviewVerdict` to `review-findings.ts`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/review-findings.ts`: slice active-run status rows locally from the workflow's last `workflow-started` row over passed-in `StatusRow[]` (no `counters.ts` or `run-facts.ts` import); deduplicate identical union-merged `finding-check` rows before counting against the check budget; bind `finding-check` rows by `id` + `key` (severity-pair settlement, ignored-row `[bkit-review]` log, keep/reset by key across renumbering); accept parsed `PlanTaskBlock[]` so `build-tests-red` `tests[].task` joins via `Location` + `Severity` + `title` → `findingKey` and confirms unsettled findings ONLY on `"red"` / `"red-not-loaded"` states; derive status (`open | needs-validation | confirmed | rejected | accepted`) with basis (`check | red-test | owner`); compute round-2 `match` (`cited | key | text | new`; only `cited`/`key` in `cameBack`; `text` in `matchedByText`); check stale evidence via working-tree `git diff --name-only {sha}` with normalised paths (fail-safe all-stale on diff failure); enforce `maxPerGroup` check budget (`overBudget` in severity-then-report order); and compute floored `reviewVerdict`
   - **READ:** `docs/security.md`: subprocess argv rules (`spawnSync` / `execFileSync`) for `git diff`
   - **READ:** `docs/testing.md`: unit tier rules for isolated Git temporary checkouts
@@ -540,8 +579,8 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Add `bkit review` noun (`open` and `check` verbs), export `context.ts` diff writer and `scrubSecrets`, register `finding-check` in `ENGINE_ROW_TYPES` and both `MARK_ROWS` copies, and sync `.bkit/core/.bkit/cli.md`
-  - **CREATE:** `reviewCommand` in `.bkit/core/engine/commands/workflow/review.ts`: `bkit review open` (prints open findings with status + basis, emits `unsettledHigh` with plan task numbers from `parsePlanBlocks` and full check histories for Step 15, builds round-2 scope reusing `context.ts`'s exported diff writer from round-1 commit with derived `--fid` / `--log` + `--reset-log` + stale `widened` file diffs, falls back to whole-run diff on unresolved base, writes `--artifact`) and `bkit review check` (canonical `--why` flag per Q1 default; validates id/key/result/basis/evidence, replays identical retry with `replayed: true`, refuses conflicting result or spent budget, normalises `evidence.files`, scrubs `why` and `evidence.run` with `scrubSecrets` + 500-char cap, appends `finding-check` row; declares all `[bkit-review]` events and `exitCodes`)
+- [x] **TASK 3:** Add `bkit review` noun (`open` and `check` verbs), export `context.ts` diff writer and `scrubSecrets`, register `finding-check` in `ENGINE_ROW_TYPES` and both `MARK_ROWS` copies, and sync `.bkit/core/.bkit/cli.md`
+  - **CREATE:** `reviewCommand` in `.bkit/core/engine/commands/workflow/review.ts`: `bkit review open` (prints open findings with status + basis, emits `unsettledHigh` with plan task numbers from `parsePlanBlocks` and full check histories for Step 15, builds round-2 scope reusing `context.ts`'s exported diff writer from round-1 commit with derived `--fid` / `--log` + `--reset-log` + stale `widened` file diffs, falls back to whole-run diff on unresolved base, writes `--artifact`) and `bkit review check` (canonical `--why` flag per settled Q1 / decision `1237-finding-check-explanation-field-why`; validates id/key/result/basis/evidence, replays identical retry with `replayed: true`, refuses conflicting result or spent budget, normalises `evidence.files`, scrubs `why` and `evidence.run` with `scrubSecrets` + 500-char cap, appends `finding-check` row; declares all `[bkit-review]` events and `exitCodes`)
   - **READ:** `docs/observability.md`: `[bkit-<noun>]` stderr format and `replayed: true` receipt contract
   - **READ:** `docs/security.md`: public-repo secret scrubbing and argv-safe subprocess calls
   - **UPDATE:** `tryWriteDiffArtifact` in `.bkit/core/engine/commands/workflow/context.ts`: export diff-artifact writer for reuse by `review.ts` (round-2 `--base` + `--fid` + `--reset-log` + widened-file diff assembly)
@@ -574,7 +613,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Wire `steps finish` (`build-challenge`) and `challenge merge` to shared findings, `validate` route, accept-by-key, finding-id outputs, and new merge counts
+- [x] **TASK 4:** Wire `steps finish` (`build-challenge`) and `challenge merge` to shared findings, `validate` route, accept-by-key, finding-id outputs, and new merge counts
   - **READ:** `docs/data-schema.md`: `status.jsonl` checkout record conventions
   - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.ts`: in `build-challenge` finish, assign ids via `review-findings.ts`, write extended `challengeFindings` snapshot (no status), keep `bodyProblem` catching `parseFindings` out-of-set confidence and returning exit `6` (`EXIT_INVALID`) + `{ reask, problem }` for report repair, and emit all-unmarked confidence warning + best-effort `.bkit/friction.jsonl` row via `appendFrictionRow` (failing open on write error); update existing `steps.test.ts:1752` snapshot assertion
   - **UPDATE:** `.bkit/core/engine/commands/workflow/challenge.ts`: derive same ids before accept filter; pass parsed plan tasks into status derivation; route `validate` (writing nothing) when any `possible` `HIGH`/`CRITICAL` finding has no valid check this round; exclude `rejected` findings from plan tasks; expose finding ids additively for appended `fixTasks` and overflow items without breaking `challenge.test.ts:1143-1165` or `workflow-shape.test.ts:1167`; scope `acceptedLocations` to the active run `{RUN}` (`D27`), resolving accepted finding ids (`Task {N} {id} [{loc}]` / `{id} [{loc}]`) against the snapshot of the attempt the pause was raised on (D8) with legacy location fallback ONLY for pre-P-1 decision items lacking an id; print `needsValidation`, `rejected`, `cameBack`, `new`, `matchedByText`, `matchedBySeverity`, `unknownPrior`, `unmarkedConfidence`, `overBudget`, and `widened` in JSON and stderr summary line
@@ -595,10 +634,10 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Wire `summary-findings.ts`, `summary.ts`, and `run-facts.ts` for summary lists, accept-by-key, and floored `reviewVerdict`
+- [x] **TASK 5:** Wire `summary-findings.ts`, `summary.ts`, and `run-facts.ts` for summary lists, accept-by-key, and floored `reviewVerdict`
   - **READ:** `docs/observability.md`: build summary and run-facts reporting contracts
   - **UPDATE:** `challengeResolution` in `.bkit/core/engine/commands/workflow/summary-findings.ts`: pass parsed plan tasks, match accepts by finding `key` (with legacy location fallback), collect rejected findings (read-based rejections apart), unsettled High/Critical findings, and `unmarkedConfidence`; update `summary-findings.test.ts:97-101`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.ts`: evaluate `reviewVerdict` across active-run `build-challenge` rows **before** the line-679 `verdict !== "FAIL" && verdict !== "CONCERNS"` skip and use it in Steps-table display (`summary.ts:915, 940`), and render rejected list (read-based apart), unsettled High/Critical list, and `unmarkedConfidence` count in `build-summary.md`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/summary.ts`: evaluate `reviewVerdict` across active-run `build-challenge` rows **before** the line-554 `row.verdict !== "FAIL" && row.verdict !== "CONCERNS"` skip and use it in Steps-table and Assessment History display (`summary.ts:784-792, 811-815`), and render rejected list (read-based apart), unsettled High/Critical list, and `unmarkedConfidence` count in `build-summary.md`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: derive `build.challenge.verdict` via `reviewVerdict` (passing parsed plan tasks) instead of raw `ch.verdict`
   - **DEPENDS ON:** 4
   - **DONE WHEN:** All 4 tests across `summary-findings.test.ts`, `summary.test.ts`, and `run-facts.test.ts` pass and no build-challenge verdict reader bypasses `reviewVerdict`
@@ -612,17 +651,17 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Wire `open-decision.ts`, `counters.ts`, `step-table.ts`, `status.ts`, `decisions.ts`, and `workflows.ts` for `UNSETTLED` `Try again` allowance grant, `CHECK_HARM` Step-11 return route, and post-grant resume
+- [x] **TASK 6:** Wire `open-decision.ts`, `counters.ts`, `step-table.ts`, `status.ts`, `decisions.ts`, and `workflows.ts` for `UNSETTLED` `Try again` allowance grant, `CHECK_HARM` Step-11 return route, and post-grant resume
   - **UPDATE:** `BARE_COUNT_QUESTIONS` in `.bkit/core/engine/commands/workflow/open-decision.ts`: add `"UNSETTLED"` and `"CHECK_HARM"`
   - **UPDATE:** `continuedByOwner` in `.bkit/core/engine/commands/workflow/counters.ts`: allow `point === "build.challenge"` when a non-headless `owner` answers all `Try again` on a multi-item `UNSETTLED` pause (without a loop question; never headless, never `manager`)
   - **UPDATE:** `DECISION_ROUTES` in `.bkit/core/engine/commands/workflow/step-table.ts`: add the `"build-challenge"` target route for `UNSETTLED` (`From: summary`) and `CHECK_HARM` (`From: challenge`)
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/status.ts`: compute effective `challengeMax` in `resumePoint` (`status.ts:936`) via `frozenAskSetting` + `grantCount` so post-grant `status resume` reports `challengeDone: false`, and list `UNSETTLED` and `CHECK_HARM` in help (`status.ts:915`)
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/status.ts`: compute effective `challengeMax` in `resumePoint` (`status.ts:1022-1026`) via `frozenAskSetting` + `grantCount` so post-grant `status resume` reports `challengeDone: false`, and list `UNSETTLED` and `CHECK_HARM` in help (`status.ts:1001`)
   - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.ts`: add allowance-aware `challengeMax` (`frozenAskSetting` + `grantCount`), recompute `challengeRound`/`challengeDone` **after** `grantLoopAllowance` (using highest DONE `build-challenge` `round` as `value`), route multi-item `UNSETTLED` all-`Try again` (non-headless `owner`) → grant `build.challenge` allowance + Step 11 (`build-challenge`) while any `Stop` or headless grants nothing and returns `route: "stop"` (without calling `stepAt("stop")`), and route `CHECK_HARM` `Run check` / `Skip check` back to Step 11 (`build-challenge`) while `Stop` / headless returns `route: "stop"`
-  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: list `UNSETTLED` and `CHECK_HARM` in `openDecision` help (`workflows.ts:2677`)
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.ts`: list `UNSETTLED` and `CHECK_HARM` in `openDecision` help (`workflows.ts:2686`)
   - **UPDATE:** `.bkit/core/.bkit/cli.md`: regenerate generated command region via `pnpm cli:sync`
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: reconcile `DECISION_ROUTES.build.routes` expected keys (`workflow-shape.test.ts:3579`)
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: reconcile `DECISION_ROUTES.build.routes` expected keys (`workflow-shape.test.ts:3793`)
   - **DEPENDS ON:** 5
-  - **DONE WHEN:** `cli-doc.test.ts` and `workflow-shape.test.ts:3579` pass, and all 4 tests in `decisions.test.ts` and `status.test.ts` pass
+  - **DONE WHEN:** `cli-doc.test.ts` and `workflow-shape.test.ts:3793` pass, and all 4 tests in `decisions.test.ts` and `status.test.ts` pass
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route grants build.challenge allowance, raises challenge limit, and routes to Step 11 on owner Try again for UNSETTLED` fails on no `allowance-granted` row written, challenge limit not raised, `challengeDone` staying true, or wrong target step
     - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route routes to stop on UNSETTLED Stop and grants nothing headless` fails on headless run granting an allowance or Stop crashing `stepAt` / not returning `"stop"`
@@ -630,6 +669,17 @@ Code-only — `git revert` sufficient.
     - `.bkit/core/engine/commands/workflow/status.test.ts` `status resume computes allowance-aware challengeMax and challengeDone false after UNSETTLED Try again grant` fails on `status resume` ignoring `allowance-granted` and returning `challengeDone: true`
 
 <!-- bkit:task 6 end -->
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Take over `run-facts.test.ts` `build challenge verdict in run-facts uses floored reviewVerdict instead of raw header PASS` to add missing required `Step` fields (`status`, `parentSha`, `artifacts`) on `uncheckedHigh` and `unsettledCrit` fixtures
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: add `status: "DONE"`, `parentSha: ""`, and `artifacts: []` to `uncheckedHigh` (line 2442) and `unsettledCrit` (line 2466) inside `build challenge verdict in run-facts uses floored reviewVerdict instead of raw header PASS` so `pnpm bkit:typecheck:tests` (`tsc -p tsconfig.test.json`) passes with 0 errors
+  - **DEPENDS ON:** 5
+  - **DONE WHEN:** `pnpm bkit:typecheck:tests` (`tsc -p tsconfig.test.json`) exits 0 with no TS2322 errors and `run-facts.test.ts` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `build challenge verdict in run-facts uses floored reviewVerdict instead of raw header PASS` fails on `tsc -p tsconfig.test.json` TS2322 when `uncheckedHigh` and `unsettledCrit` omit `status`, `parentSha`, and `artifacts`
+
+<!-- bkit:task 10 end -->
 
 <!-- bkit:group 2 end -->
 
@@ -639,9 +689,9 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Author the shared finding-fields clause and local entries in `.bkit/instructions.md` and apply them to `bkit-build-challenge-1.md` and `bkit-build-challenge-2.md`
+- [x] **TASK 7:** Author the shared finding-fields clause and local entries in `.bkit/instructions.md` and apply them to `bkit-build-challenge-1.md` and `bkit-build-challenge-2.md`
   - **READ:** `docs/security.md`: § Public repo content (security evidence names location only, no exploit payload)
-  - **UPDATE:** `.bkit/instructions.md`: add shared finding-fields clause under `## Clauses` (`**Confidence:** {proven|likely|possible}` in brace-delimited pipe form so `workflow-shape.test.ts:3439-3482` `filledBlock` expands cleanly, `**Evidence:**`, `**Prior:**` on round 2, reviewers never write a status, security evidence names place only, backticked / tight-union tokens for `prompt-notation.test.ts`, no `#NN` refs for `shipped-docs-refs.test.ts`, no forbidden wording for `agent-wording.test.ts`) and hand-edit `## Local Instructions` (`#### bkit-build-challenge-1`, `#### bkit-build-challenge-2`)
+  - **UPDATE:** `.bkit/instructions.md`: add shared finding-fields clause under `## Clauses` (`**Confidence:** {proven|likely|possible}` in brace-delimited pipe form so `workflow-shape.test.ts:3653-3690` `filledBlock` expands cleanly, `**Evidence:**`, `**Prior:**` on round 2, reviewers never write a status, security evidence names place only, backticked / tight-union tokens for `prompt-notation.test.ts`, no `#NN` refs for `shipped-docs-refs.test.ts`, no forbidden wording for `agent-wording.test.ts`) and hand-edit `## Local Instructions` (`#### bkit-build-challenge-1`, `#### bkit-build-challenge-2`)
   - **UPDATE:** `.bkit/core/prompts/bkit-build-challenge-1.md`: include shared finding-fields clause and update `## Findings Log` template with `**Confidence:** {proven|likely|possible}`, `**Evidence:**`, and round-2 `**Prior:**` (keeping `**Goal:**` build-only)
   - **UPDATE:** `.bkit/core/prompts/bkit-build-challenge-2.md`: include shared finding-fields clause and update `## Findings Log` template with `**Confidence:** {proven|likely|possible}`, `**Evidence:**`, and round-2 `**Prior:**` (keeping `**Goal:**` build-only)
   - **DEPENDS ON:** 1
@@ -652,11 +702,11 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Update `bkit-build.md` (`Resume`, Decision Pause, Step 11 `validate`/`CHECK_HARM`/`review open`, Step 15 `UNSETTLED` stop), hand-edit `.bkit/instructions.md` `#### bkit-build`, refresh render snapshots, and add workflow-shape guards
+- [x] **TASK 8:** Update `bkit-build.md` (`Resume`, Decision Pause, Step 11 `validate`/`CHECK_HARM`/`review open`, Step 15 `UNSETTLED` stop), hand-edit `.bkit/instructions.md` `#### bkit-build`, refresh render snapshots, and add workflow-shape guards
   - **READ:** `docs/testing.md`: § A guard asserts the rule, not the sentence that explains it
-  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: map `Resume` (`bkit-build.md:61`) open `Question: UNSETTLED` → `PAUSE_POINT = build.challenge` and `Question: UNPROVEN` → `PAUSE_POINT = build.verify`; in Decision Pause (`bkit-build.md:220-293`), name finding id after `Task {N}` on `CHALLENGE` items (`Task {N} {id} [{loc}]`) and `{id} [{loc}]` on overflow items, route `UNSETTLED` `Try again` and `CHECK_HARM` `Run check`/`Skip check` from step 4 to step 6 (`decisions route`) while keeping `Stop` routing directly to step 7, and keep condition lines `< 72`; in Step 11, keep one `challenge merge` line (`validate` loops back to sub-step 5; second `validate` in one round → Failure Path), under a `validate` `**If**` arm run orchestrator checks highest-severity-first up to budget (`bkit:test:file` else read-only command, no `--file`, own `--log`, time limit, no worktree files, held lock/timeout/refusal → `unsettled`, open `CHECK_HARM` pause with `Run check`/`Skip check`/`Stop` before any harmful check, record with `bkit review check`), under a round-2 `**If**` arm run `bkit review open --step=build-challenge --artifact=...` (fallback on unresolved base, `challenge gate` unchanged on whole-run diff), and keep `Resume` naming `Step 11 sub-steps 2 and 5`; in Step 15 sub-step 1, keep `UNPROVEN`'s `**Skip if**` line first (`workflow-shape.test.ts:3240`), then under an `**If**` arm call `bkit review open --step=build-challenge --file=...` and open one `UNSETTLED` hard-blocker pause (`PAUSE_STEP`=15, `PAUSE_POINT`=`build.challenge`, `PAUSE_QUESTION`=`UNSETTLED`, `From: summary`) listing each unsettled High/Critical finding titled `Task {N} {id} [{location}]` with every check, its result, and what is still unknown (`Try again`/`Stop`, no `Accept`, no recommendation; skip ONLY when an open `UNSETTLED` pause or one settled after the latest `build-challenge` `step-done` row exists; headless hits Failure Path with no `Accept (assumed)`); trace through resume, no-plan convert, per-group loop, and remediation
+  - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: map `Resume` (`bkit-build.md:61`) open `Question: UNSETTLED` → `PAUSE_POINT = build.challenge` and `Question: UNPROVEN` → `PAUSE_POINT = build.verify`; in Decision Pause (`bkit-build.md:220-293`), name finding id after `Task {N}` on `CHALLENGE` items (`Task {N} {id} [{loc}]`) and `{id} [{loc}]` on overflow items, route `UNSETTLED` `Try again` and `CHECK_HARM` `Run check`/`Skip check` from step 4 to step 6 (`decisions route`) while keeping `Stop` routing directly to step 7, and keep condition lines `< 72`; in Step 11, keep one `challenge merge` line (`validate` loops back to sub-step 5; second `validate` in one round → Failure Path), under a `validate` `**If**` arm run orchestrator checks highest-severity-first up to budget (`bkit:test:file` else read-only command, no `--file`, own `--log`, time limit, no worktree files, held lock/timeout/refusal → `unsettled`, open `CHECK_HARM` pause with `Run check`/`Skip check`/`Stop` before any harmful check, record with `bkit review check`), under a round-2 `**If**` arm run `bkit review open --step=build-challenge --artifact=...` (fallback on unresolved base, `challenge gate` unchanged on whole-run diff), and keep `Resume` naming `Step 11 sub-steps 2 and 5`; in Step 15 sub-step 1, keep `UNPROVEN`'s `**Skip if**` line first (`workflow-shape.test.ts:3261`), then under an `**If**` arm call `bkit review open --step=build-challenge --file=...` and open one `UNSETTLED` hard-blocker pause (`PAUSE_STEP`=15, `PAUSE_POINT`=`build.challenge`, `PAUSE_QUESTION`=`UNSETTLED`, `From: summary`) listing each unsettled High/Critical finding titled `Task {N} {id} [{location}]` with every check, its result, and what is still unknown (`Try again`/`Stop`, no `Accept`, no recommendation; skip ONLY when an open `UNSETTLED` pause or one settled after the latest `build-challenge` `step-done` row exists; headless hits Failure Path with no `Accept (assumed)`); trace through resume, no-plan convert, per-group loop, and remediation
   - **UPDATE:** `.bkit/instructions.md`: hand-edit `## Local Instructions` (`#### bkit-build`) to cover added/changed standing lines in `bkit-build.md`
-  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: reconcile `diff per reader` (`:1895-1925`) for round-2 `bkit review open`, and add 4 workflow-shape guards for Step 11 `validate`/`review open`, Step 15 `UNSETTLED` pause + post-grant skip guard, Decision Pause `CHALLENGE`/overflow finding-id naming, and `CHECK_HARM` + `Resume` `PAUSE_POINT` mapping
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: reconcile `diff per reader` (`:1896-1925`) for round-2 `bkit review open`, and add 4 workflow-shape guards for Step 11 `validate`/`review open`, Step 15 `UNSETTLED` pause + post-grant skip guard, Decision Pause `CHALLENGE`/overflow finding-id naming, and `CHECK_HARM` + `Resume` `PAUSE_POINT` mapping
   - **DEPENDS ON:** 6, 7
   - **DONE WHEN:** All 4 new workflow-shape tests in `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` pass across all rendered host variants, `instructions-coverage.test.ts`, `instructions-sources.test.ts`, `checks/status-holes.test.ts`, and `render/trackers.test.ts` (after `vitest run .bkit/core/engine/render -u`) pass
   - **TEST FIRST:**
@@ -669,7 +719,7 @@ Code-only — `git revert` sufficient.
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Update docs and indexes, refresh capability graph on working tree, check word ceilings, build `dist/`, render mirrors via `upgrade`, and run scratch consumer dogfood check
+- [x] **TASK 9:** Update docs and indexes, refresh capability graph on working tree, check word ceilings, build `dist/`, render mirrors via `upgrade`, and run scratch consumer dogfood check
   - **UPDATE:** `docs/observability.md`: add `[bkit-review]` prefix and its stderr events under § Log Format
   - **UPDATE:** `docs/deployments.md`: add build-challenge findings rollback sentence under § Consumer rollback path
   - **UPDATE:** `docs/data-schema.md`: add `finding-check` status row and extended `challengeFindings` keys under § Checkout records
@@ -685,6 +735,370 @@ Code-only — `git revert` sufficient.
 <!-- bkit:task 9 end -->
 
 <!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** `bkit review open` reads only the single latest `step-done` round, silently dropping unsettled `HIGH`/`CRITICAL` findings from Round 1 when Round 2 finishes without re-reporting them
+      **Severity:** CRITICAL · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:75` · **Round:** 1
+  - **DONE WHEN:** `bkit review open` folds active-run snapshots across all rounds up to `targetRound` (keyed by finding `id`/`key`, with later rounds updating earlier entries) so Round-1 findings that remain unsettled (without check confirmation/rejection, red-test confirmation, or owner accept) stay in `unsettledHigh` and `findings` even after Round 2 finishes with `PASS` or only new findings
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open retains round-1 unsettled HIGH finding in unsettledHigh when round 2 finishes PASS with no findings` fails on `unsettledHigh` returning empty after Round 2 writes an empty `challengeFindings` snapshot
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `bkit review open` marks current-round `confirmed` and `unsettled` checks stale after a fix commit edits `evidence.files`, triggering false `UNSETTLED` hard-blocker pauses for fixed confirmed findings and wiping check history at Step 15
+      **Severity:** CRITICAL · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:310` · **Round:** 1
+  - **DONE WHEN:** `bkit review open` applies stale-evidence invalidation only to `rejected` checks (never reverting `confirmed` findings to `needs-validation`/`unsettled: true` when a fix edits `evidence.files`) and preserves full check history in `unsettledHigh[].checks` after fixes modify `evidence.files`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open keeps confirmed finding settled and preserves unsettled check history after fix commits modify evidence files` fails on `confirmed` finding appearing in `unsettledHigh` and `unsettled` finding losing its `checks` array after a commit edits `evidence.files`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `resolveAcceptedFindings` scans full `item.text` with over-broad `/\b([A-Z]\d+-\d+)\b/g` and falls back past `attemptMap` to global `byId`, silently accepting unaccepted sibling findings or dropping legacy accepts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:212` · **Round:** 1
+  - **DONE WHEN:** `resolveAcceptedFindings` extracts finding ids only from `item.title` using review-step prefixes (`C|P|D`), resolves strictly against `attemptMap` when the pause attempt's snapshot is known (without leaking into later rounds via `byId`), and falls back to legacy `locations` whenever `item.title` carries no finding id
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `resolveAcceptedFindings ignores sibling ids in question prose and preserves legacy accepts containing alphanumeric dash tokens` fails on a sibling finding cited in Q1's body being added to `keys` and a legacy item mentioning `V1-2` dropping its `location` accept
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** `normalizeEvidenceFile` converts empty, whitespace, backtick-only, and cwd-equal inputs into `"."` and leaves `:start-end` line ranges intact, bypassing `--result=rejected` evidence checks and defeating stale-evidence matching
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:119` · **Round:** 1
+  - **DONE WHEN:** `normalizeEvidenceFile` returns `""` for empty, whitespace, backtick-only, `"."`, or cwd-equal inputs so `bkit review check --result=rejected --evidence-file=""` is refused with `EXIT_INVALID_CHECK`, and strips `:start-end` line ranges so normalized repo-relative paths match `git diff --name-only` (`docs/data-schema.md` § Checkout records, `docs/security.md` § Input validation)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `normalizeEvidenceFile returns empty string for blank or dot inputs and strips line-range suffixes` fails on `normalizeEvidenceFile("")` returning `"."` and `normalizeEvidenceFile("src/a.ts:10-20")` returning `"src/a.ts:10-20"`
+
+<!-- bkit:task 14 end -->
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** `bkit review open --round=2 --artifact=...` swallows `defaultRange` and `tryWriteDiffArtifact` errors and exits `0` with a diff-less artifact, turning Round 2 challenge into a vacuous `PASS`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:386` · **Round:** 1
+  - **DONE WHEN:** `bkit review open --round=2 --artifact=...` fails closed with a non-zero declared exit code and a `[bkit-review]` diagnostic whenever both the Round-1 base commit and fallback `defaultRange` fail to resolve or `tryWriteDiffArtifact` returns `ok: false`, never exiting `0` with a diff-less Round-2 artifact
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open fails non-zero when round-2 base commit and fallback whole-run diff both fail to resolve` fails on `review open --round=2 --artifact=...` exiting `0` and writing an artifact without a diff section when neither base SHA nor default branch resolves
+
+<!-- bkit:task 15 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `renderOpenArtifact` buries `# partial diff coverage` below line 1 and `widenedDiffs` diffs against `HEAD` on fallback (emitting empty diffs for committed files) and injects unclamped `git diff` stdout into the artifact
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:143` · **Round:** 1
+  - **DONE WHEN:** `renderOpenArtifact` places `# partial diff coverage: ...` on line 1 whenever `diffText` is truncated, and `widenedDiffs` diffs widened files against the resolved range (including `defaultRange` on fallback) with explicit clamping / `maxBuffer` handling rather than `git diff HEAD` or unbounded raw stdout
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open keeps partial diff coverage on line 1 and includes committed widened-file diffs when baseSha is unresolved` fails on line 1 of the written artifact not starting with `# partial diff coverage:` when truncated and on widened committed files getting empty diff blocks under fallback
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** `checkStaleEvidence` fails open when `finding-check.sha` is empty, drops `staleFiles` on `git diff` failure, and misses edits to Unicode paths under default Git `core.quotePath`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:628` · **Round:** 1
+  - **DONE WHEN:** `checkStaleEvidence` treats any check row with missing or empty `sha` as stale (emitting a `[bkit-review]` warning per `docs/observability.md` § `[bkit-review]` prefix), returns all checked rows' normalized `evidence.files` in `staleFiles` when `git diff` fails, and invokes `git -c core.quotepath=false diff --name-only <sha> --` (`docs/security.md` § Shell Injection) so Unicode file paths match reliably
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `checkStaleEvidence marks empty sha stale, returns evidence files on diff failure, and matches modified Unicode paths` fails on `sha: ""` staying fresh, `diffFailed` returning empty `staleFiles`, and edits to a non-ASCII filename not marking its check stale
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** `challenge merge` runs `checkStaleEvidence` on superseded Round-1 checks and skips `currentRoundChecks`, letting an unresolved superseded SHA trigger a spurious second `validate` route into the Failure Path
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:878` · **Round:** 1
+  - **DONE WHEN:** `challenge merge` excludes prior-round checks already superseded by a fresh current-round check (matching by both `id` and `key`) before calling `checkStaleEvidence`, checks current-round `rejected` checks for staleness consistently with `review open`, and avoids overcounting superseded files in `widened`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `challenge merge ignores superseded round-1 checks with unresolved sha when round 2 holds a fresh check` fails on `challenge merge --round=2` routing `validate` for an unaffected Round-1 finding because the superseded Round-1 check's SHA fails `git diff`
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** Unvalidated `finding-check` `sha` injects `git diff` options (overwriting/truncating arbitrary files) and empty `sha` silently bypasses stale-evidence invalidation
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:634` · **Round:** 1
+  - **DONE WHEN:** `checkStaleEvidence` validates every `FindingCheckRow.sha` against a strict hex commit SHA pattern before invoking `git`, treats any missing, empty, or non-hex `sha` as a diff failure (marking checked findings stale with a `[bkit-review]` warning and `diffFailed: true` without invoking `git`), passes `--end-of-options` / `--` to `git diff`, and `commitResolves` in `review.ts` validates hex SHA input before invoking `git rev-parse` (satisfying `docs/security.md` § Shell Injection and § CI Auto-Route Trust)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `checkStaleEvidence rejects leading-dash and empty sha without writing files and marks checks stale` fails on a leading-dash `git diff` output-redirection flag in `sha` creating or truncating a target file with `diffFailed: false` and on an empty `sha` leaving checked findings unstale
+
+<!-- bkit:task 19 end -->
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** `CHECK_HARM` routes harmful check execution without verifying owner approval (`by: "owner"`) and `itemProblem` allows option recommendations and `Accept` on `CHECK_HARM`/`UNSETTLED` pauses so default `ask: false` headless apply settles hard blockers without the owner
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1583` · **Round:** 1
+  - **DONE WHEN:** `itemProblem` in `open-decision.ts` reads `decisionHeader(text).Question` (rather than a file-wide regex) and refuses any `UNSETTLED` or `CHECK_HARM` item that carries a non-`none` `Recommended:` option or an `Accept` option, and `decisions route` in `decisions.ts` returns `route: "challenge"` for `CHECK_HARM` only when every item has `i.by === "owner"` (otherwise returning `route: "stop"`, matching `UNSETTLED` and `docs/security.md` § Authorization)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route stops CHECK_HARM without owner approval and decisions check refuses Recommended option or Accept on CHECK_HARM and UNSETTLED` fails on `decisions check` accepting a recommended option or `Accept` on `CHECK_HARM`/`UNSETTLED` and on `decisions route` returning `route: "challenge"` for a `by: "headless"` `Run check` answer in a non-headless checkout
+
+<!-- bkit:task 20 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 1 findings
+
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** `bkit review check --evidence-file` accepts empty/`.` and out-of-repo paths, bypassing `--result=rejected` evidence and staleness checks and leaking local paths, consumer directory names, or unscrubbed strings into committed `status.jsonl`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:539` · **Round:** 1
+  - **DONE WHEN:** `normalizeEvidenceFile` returns `""` for empty, whitespace, or `.` inputs and resolves repo containment using real paths against `repoRoot(cwd)`, and `bkit review check` refuses with `EXIT_INVALID_CHECK` any `--evidence-file` value that normalizes to empty or `.`, starts with `..` or `/`, contains a URI scheme, or escapes the repository root so empty rejections cannot pass and out-of-repo or unscrubbed strings never reach committed `status.jsonl` (satisfying `docs/security.md` § Public repo content, § PII, and `docs/data-schema.md`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check refuses empty dot and out-of-repo evidence-file paths` fails on an empty `--evidence-file` satisfying `--result=rejected` as `["."]` and on parent-traversal or out-of-repo absolute `--evidence-file` values being written verbatim to `status.jsonl`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** `resolveAcceptedFindings` scans full item prose across all decision pause types, letting an accepted item mentioning a sibling finding ID or a headless `Accept (assumed)` on `UNPROVEN` silently mark unrelated `CRITICAL`/`HIGH` findings `accepted` and bypass Step 15 `UNSETTLED` and the `reviewVerdict` floor
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:212` · **Round:** 1
+  - **DONE WHEN:** `resolveAcceptedFindings` skips decision files whose header explicitly declares a non-`CHALLENGE` `Question` or non-`challenge` `From` (preserving headerless legacy fixtures), and extracts finding IDs from `item.title` only rather than scanning prose in `item.text`, falling back to legacy location matching only when `item.title` carries no finding ID
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `resolveAcceptedFindings matches finding ids only in item title and ignores non-CHALLENGE pauses like UNPROVEN` fails on prose referencing another finding ID in an accepted `CHALLENGE` item and on an `Accept (assumed)` `UNPROVEN` pause item suppressing an unrelated `CRITICAL` finding
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** `bkit review check` silently validates against an earlier round's snapshot when the requested `--round` has no `step-done` row yet, writing an orphaned check row that consumes a future round's budget
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:559` · **Round:** 1
+  - **DONE WHEN:** `bkit review check` requires a `step-done` snapshot matching the exact requested `--round` (never falling back to an earlier round's snapshot) and refuses with `EXIT_NO_FINDING` when no snapshot exists for that round
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check refuses a round that has no step-done snapshot instead of falling back to an earlier round` fails on `review check --round=2` exiting `0` and appending a `round: 2` row when only a `round: 1` `step-done` row exists
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** `review.ts` `readStatusRows` calls raw `JSON.parse` without error handling or non-object validation, crashing with unhandled `SyntaxError` or `TypeError` instead of structured `EXIT_NO_STATUS`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:48` · **Round:** 1
+  - **DONE WHEN:** `review.ts` validates every non-empty `status.jsonl` line as a JSON object (reusing `parseStatusLines` / `status.ts` normalization) and throws a structured `CommandError(EXIT_NO_STATUS, ...)` naming the offending line on malformed JSON or non-object rows (`docs/observability.md` § Log Format, `docs/security.md` § Input validation)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open exits EXIT_NO_STATUS with structured error on malformed or null status.jsonl lines` fails on `review open` crashing with unhandled `SyntaxError` or `TypeError` instead of returning exit `21` with `[bkit-review]` diagnostic
+
+<!-- bkit:task 24 end -->
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** `parseFindings` fails to strip backticks on `Prior` and `Confidence`, and `metaFields` misparses a meta line that puts `Confidence`, `Evidence`, or `Prior` before `Severity`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:357` · **Round:** 1
+  - **DONE WHEN:** `parseFindings` strips surrounding backticks on `Prior` and `Confidence` (matching `normalizeLocation`), and `metaFields` extracts all `META` fields when an own-line `Confidence`/`Evidence`/`Prior` line also contains `Severity`/`Fixable`/`Location`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `parseFindings accepts backticked Confidence and Prior and meta lines starting with Confidence before Severity` fails on backticked `Confidence` throwing exit `22`, backticked `Prior` producing `unknownPrior: 1`, and a meta line leading with `Confidence` failing `Severity` validation
+
+<!-- bkit:task 25 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 1 findings
+
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** `bkit review check` falls back to an earlier round's snapshot when `--round` has no `step-done` snapshot, bypassing `EXIT_CONFLICT` and per-round check budget enforcement to override confirmed findings
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:83` · **Round:** 1
+  - **DONE WHEN:** `bkit review check` resolves its target finding strictly from a `step-done` snapshot whose `round` equals the requested `--round` (without falling back to `stepRows.at(-1)`), refusing calls for a round that has no recorded snapshot with `EXIT_NO_FINDING` (satisfying `docs/security.md` § Input validation)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check refuses a round that has no step-done snapshot instead of falling back to round 1` fails on `--round=2` succeeding against round 1's snapshot and appending a conflicting check row past round 1's conflict and budget guards
+
+<!-- bkit:task 26 end -->
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** `bkit review open` builds an unescaped `RegExp` from `--workflow`/`status.jsonl` (enabling ReDoS, crash, or cross-workflow decision matching) and passes unvalidated `--fid`/`--step` into `--reset-log` file truncation and `rawDirFor` outbox paths
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:291` · **Round:** 1
+  - **DONE WHEN:** `bkit review open` validates `workflow` and `step` against strict identifier allowlists, matches decision filenames with literal prefix/suffix checks instead of `new RegExp`, and validates `--fid` against the FID slug allowlist (rejecting `/`, `\`, and `..`) before `clampLogPath`, `--reset-log`, and `rawDirFor` (satisfying `docs/security.md` § Input validation and § FID slug allowlist)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open rejects traversal fid and step and invalid or regex-meta workflow values` fails on a path-traversal `--fid` with `--reset-log` truncating a file outside `tmp/` and on regex metacharacters in `--workflow` matching cross-workflow decision files or throwing an unhandled `SyntaxError`
+
+<!-- bkit:task 27 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Holistic Verification Fixes
+
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** Refresh `docs/capabilities.md` on the working tree so `pnpm bkit:graph:check` passes after Task 27
+  - **UPDATE:** `docs/capabilities.md`: regenerate on the working tree via `bash scripts/graphify/bkit-graphify.sh build && bash scripts/graphify/bkit-graphify.sh register && pnpm bkit:graph:check`
+  - **DEPENDS ON:** 9, 27
+  - **DONE WHEN:** `pnpm bkit:graph:check` exits 0 with no drift
+  - **TEST FIRST:** n/a — capability graph regeneration verified by `pnpm bkit:graph:check`
+
+<!-- bkit:task 28 end -->
+
+<!-- bkit:task 29 start -->
+
+- [x] **TASK 29:** Do not invalidate a prior-round `rejected` check as stale in `review.ts` once `targetRound` has a recorded `step-done` snapshot that did not re-raise the finding
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/review.ts`: when `targetRound` already has a recorded `step-done` snapshot and did not re-raise a prior-round `rejected` finding, skip stale-evidence invalidation on that prior-round `rejected` check so Step 15 `bkit review open` matches `summary-findings.ts` and does not trap Step 15 in an unresolvable `UNSETTLED` pause
+  - **DEPENDS ON:** 11, 12
+  - **DONE WHEN:** `review.test.ts` passes including the new test verifying a Round-1 `rejected` finding stays `rejected` (not in `unsettledHigh`) after Round-1 fixes edit `evidence.files` and Round 2 finishes `PASS` without re-raising it
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open does not mark a round-1 rejected finding stale after round 2 finishes PASS without re-raising it` fails on `review open` placing the Round-1 `rejected` finding into `unsettledHigh` after `evidence.files` is modified and Round 2 records `PASS` without re-raising it
+
+<!-- bkit:task 29 end -->
+
+<!-- bkit:task 30 start -->
+
+- [x] **TASK 30:** Fold active-run `build-challenge` snapshots across rounds in `run-facts.ts` `buildBlock` so `build.challenge.verdict` matches `review.ts` and `summary.ts`
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.ts`: in `buildBlock`, fold active-run `build-challenge` `step-done` snapshots across rounds (preserving `missingReport: true` on `null` snapshots) before calling `reviewVerdict` so an unsettled Round-1 HIGH/CRITICAL finding floors `build.challenge.verdict` below `PASS` even when Round 2 finishes `PASS` with `challengeFindings: []`
+  - **DEPENDS ON:** 5, 11
+  - **DONE WHEN:** `run-facts.test.ts` passes including the new test verifying `build.challenge.verdict` is floored below `PASS` when Round 1 leaves an unsettled HIGH finding and Round 2 finishes `PASS` with empty `challengeFindings`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `build challenge verdict in run-facts folds unsettled round-1 HIGH finding when round 2 finishes PASS with empty findings` fails on `build.challenge.verdict` returning `PASS` when Round 1 has an unsettled HIGH finding and Round 2 finishes `PASS` with `challengeFindings: []`
+
+<!-- bkit:task 30 end -->
+
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Challenge round 2 findings
+
+<!-- bkit:task 31 start -->
+
+- [x] **TASK 31:** `challengeResolution` and `challengeRowVerdict` filter `finding-check` rows to `c.round <= row.round`, causing `buildSummary` to return `Verdict: FAIL` (sending a settled build to the Failure Path) and emit contradictory/duplicate entries when Round 2 settles a Round-1 finding
+      **Severity:** CRITICAL · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/summary-findings.ts:220` · **Round:** 2
+  - **DONE WHEN:** `challengeResolution` and `challengeRowVerdict` evaluate `build-challenge` findings against active-run `finding-check` rows up to the latest active `build-challenge` round (so Round-2+ checks settle Round-1 findings consistently with `review open` and `run-facts.ts`), and `buildSummary` deduplicates `rejectedFindings`, `unsettledHighFindings`, and `unmarkedConfidence` across rounds by finding `id`/`key` (`docs/data-schema.md` § Checkout records, `docs/observability.md` § Signals)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/summary.test.ts` `buildSummary uses later-round finding checks to settle round-1 CRITICAL findings and deduplicates cross-round lists` fails on `buildSummary` returning `FAIL` and listing a Round-2-rejected finding under `### Unsettled High/Critical Findings`
+
+<!-- bkit:task 31 end -->
+<!-- bkit:task 32 start -->
+
+- [x] **TASK 32:** Re-running `bkit decisions route` on an owner-approved `UNSETTLED` pause after `allowance-granted` was written (e.g. on resume before `steps finish`) flips `route` from `"challenge"` to `"stop"` with `step: null`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/decisions.ts:1519` · **Round:** 2
+  - **DONE WHEN:** `decisions route` for `Question: UNSETTLED` checks `items.every((i) => i.by === "owner" && /^Try again\b/.test(i.decision ?? ""))` (matching `CHECK_HARM` at `decisions.ts:1586-1588`) and keeps `route: "challenge"`, `step: "build-challenge"`, `number: 11`, `subStep: 1` idempotently on retries after `grantLoopAllowance` already wrote `allowance-granted` (`docs/data-schema.md` § Checkout records)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route stays idempotent and keeps route challenge when retried on an UNSETTLED pause after allowance-granted` fails on a second `decisions route` call returning `route: "stop"` and `number: null` instead of `route: "challenge"` and `number: 11`
+
+<!-- bkit:task 32 end -->
+<!-- bkit:task 33 start -->
+
+- [x] **TASK 33:** `foldedStepSnapshot` and `run-facts.ts` `buildBlock` fold every attempt of a round instead of only the latest attempt per round, trapping Step 15 in a false `UNSETTLED` pause and flooring `build.challenge.verdict` with discarded findings or `challengeFindings: null` from retried attempts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:136` · **Round:** 2
+  - **DONE WHEN:** `foldedStepSnapshot` (`review.ts`) and `buildBlock` (`run-facts.ts`) normalize omitted `round` to `1` and fold only the latest `step-done` attempt per round up to `targetRound` (matching `summary.ts` `lastOf(g)` per round and `docs/data-schema.md` § Checkout records), so dropped findings and superseded `challengeFindings: null` attempts from earlier same-round retries never pollute `unsettledHigh` or `build.challenge.verdict`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open uses only the latest step-done attempt per round so dropped findings from a reformat retry do not stay in unsettledHigh` fails on a Round-1 attempt-1 finding dropped in attempt 2 remaining in `unsettledHigh`
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `buildBlock uses only the latest step-done attempt per round so a superseded null snapshot does not floor build challenge verdict` fails on `build.challenge.verdict` returning `CONCERNS` after attempt 1 recorded `challengeFindings: null` and attempt 2 passed with `[]`
+
+<!-- bkit:task 33 end -->
+<!-- bkit:task 34 start -->
+
+- [x] **TASK 34:** `steps finish` includes same-round attempts in `priorIds`, `challenge merge` drops legacy roundless Round-1 rows from `priorIds`, and `assignFindingIds` reuses occupied sequential slots, producing duplicate snapshot IDs and `EXIT_NO_FINDING` failures in `bkit review check`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:1672` · **Round:** 2
+  - **DONE WHEN:** Both `steps.ts` and `challenge.ts` build `priorIds` identically by normalizing omitted `round` to `1` and keeping only `rowRound < currentRound`, and `assignFindingIds` guarantees unique IDs even when a cited `Prior` ID matches a sequential slot (`docs/data-schema.md` § Checkout records)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `assignFindingIds avoids duplicate ids when a cited Prior id collides with a sequential slot` fails on two findings both receiving id `C2-2`
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `challenge merge includes legacy roundless round-1 snapshots in priorIds matching steps finish` fails on Round 2 citing `Prior: C1-1` after a roundless Round-1 row emitting `unknownPrior: 1` and `C2-1` instead of `C1-1`
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish excludes same-round attempts from priorIds on a reformat retry` fails on a Round-2 attempt-2 finding citing attempt 1's `C2-2` colliding with finding 2
+
+<!-- bkit:task 34 end -->
+<!-- bkit:task 35 start -->
+
+- [x] **TASK 35:** `mergeFindings` lets an unmarked finding (`confidenceMarked: false`, defaulting to `likely`) override an explicit `possible` confidence from the sibling reviewer and marks `confidenceMarked: true`, silently bypassing `route: "validate"` for `CRITICAL`/`HIGH` findings
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:508` · **Round:** 2
+  - **DONE WHEN:** `mergeFindings` prefers an explicitly marked `Confidence` over an unmarked default (`confidenceMarked: false`) regardless of report order, comparing `confidenceStrength` only when both findings are marked (or both unmarked)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `mergeFindings keeps explicit possible confidence over an unmarked default from the other reviewer` fails on merging an unmarked finding with an explicit `possible` duplicate producing `confidence: "likely"` in either report order
+
+<!-- bkit:task 35 end -->
+<!-- bkit:group 9 end -->
+
+<!-- bkit:group 10 start -->
+
+### TASK GROUP 10: Challenge round 2 findings
+
+<!-- bkit:task 36 start -->
+
+- [x] **TASK 36:** `bkit review check` refuses with `EXIT_CONFLICT` or replays the stale SHA when re-checking a current-round `rejected` finding that `challenge merge` invalidated as stale, deadlocking validation into Step 11's second-`validate` Failure Path
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:815` · **Round:** 2
+  - **DONE WHEN:** `bkit review check` detects stale same-round `rejected` rows via `checkStaleEvidence` and allows a fresh check at the current `HEAD` to supersede them (without throwing `EXIT_CONFLICT` or replaying the stale `sha`), while still enforcing replay and `EXIT_CONFLICT` on all non-stale checks (`docs/data-schema.md` § Checkout records, `docs/observability.md` § Bookkeeping effects and receipts)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check supersedes a stale same-round rejected check instead of throwing EXIT_CONFLICT or replaying the stale sha` fails on re-checking a stale round-2 `rejected` finding throwing `EXIT_CONFLICT` for `confirmed` and replaying the old `sha` for `rejected`
+
+<!-- bkit:task 36 end -->
+<!-- bkit:task 37 start -->
+
+- [x] **TASK 37:** `continuedByOwner` matches `Question: UNSETTLED` anywhere in non-`UNSETTLED` decision file bodies and `decisions route` omits `i.by === "owner"` on `UNSETTLED`, letting quoted prose or non-owner answers grant `build.challenge` allowances and bypass owner approval
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:363` · **Round:** 2
+  - **DONE WHEN:** `continuedByOwner` in `counters.ts` reads `decisionHeader(text).Question?.trim() === "UNSETTLED"` (never a file-wide regex), ignores `decision-counts` rows carrying a `loop`, checks `by === "owner"` and `Try again` across every parsed item number (or explicit `countsRow.questions` range), and accepts an optional target pause filename; and `decisions route` in `decisions.ts` requires `i.by === "owner"` on every item of the routed `UNSETTLED` pause (matching `CHECK_HARM`) and binds `continuedByOwner` to that pause file so neither quoted prose nor another pause can grant a `build.challenge` allowance or bypass owner approval (satisfying `docs/security.md` § Authorization)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `continuedByOwner ignores non-UNSETTLED pauses whose body quotes Question: UNSETTLED` fails on a `VERIFY_GAPS` loop pause quoting `Question: UNSETTLED` in its item body returning `true` for `build.challenge`
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions route stops UNSETTLED when the routed pause lacks owner approval even if another pause matches continuedByOwner` fails on `decisions route` returning `route: "challenge"` and `granted: true` for a non-owner-answered `UNSETTLED` pause when another pause in `status.jsonl` satisfies `continuedByOwner`
+
+<!-- bkit:task 37 end -->
+<!-- bkit:task 38 start -->
+
+- [x] **TASK 38:** `normalizeEvidenceFile` anchors containment to `mainCheckoutRoot` (`repoRoot`), prefers `cwd`-relative output, and misses single-letter drive paths, breaking stale-evidence invalidation in linked worktrees and subdirectories and allowing worktree escapes and local Windows paths into `status.jsonl`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:154` · **Round:** 2
+  - **DONE WHEN:** `normalizeEvidenceFile` in `review-findings.ts` anchors containment to the active worktree checkout root (`git(cwd, ["rev-parse", "--show-toplevel"]) ?? cwd` rather than `repoRoot(cwd)`), returns the checkout-root-relative path (`relRoot`, not `relCwd`), and rejects single-letter drive prefixes (`/^[a-zA-Z]:/`) alongside `URI_SCHEME`; `checkStaleEvidence` normalizes `git diff --name-only` output against the active checkout root and `readWidenedDiff` runs `git diff` from that root; and `bkit review check` refuses single-letter drive prefixes and paths escaping the active worktree with `EXIT_INVALID_CHECK` (satisfying `docs/security.md` § Input validation, § Public repo content, § PII, and `docs/data-schema.md`)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `normalizeEvidenceFile and checkStaleEvidence enforce worktree root containment, return checkout-relative paths from subdirectories, and reject drive-letter paths` fails on an external linked worktree returning empty strings and missing stale edits, on a subdirectory returning cwd-relative paths that miss `checkStaleEvidence`, and on a Windows drive-letter path not returning empty
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review check enforces active worktree containment and rejects drive-letter evidence-file paths` fails on a path escaping a nested `.worktrees/` worktree into the main checkout and on a Windows drive-letter `--evidence-file` being written to `status.jsonl` instead of exiting `EXIT_INVALID_CHECK`
+
+<!-- bkit:task 38 end -->
+<!-- bkit:task 39 start -->
+
+- [x] **TASK 39:** `resolveAcceptedFindings` ignores `item.rejected === true`, treating owner-rejected assumed accepts from `/bkit-ship` as accepted findings that drop security findings from `challenge merge`, hide them from `review open` / Step 15 `UNSETTLED`, and bypass the `reviewVerdict` floor
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/challenge.ts:220` · **Round:** 2
+  - **DONE WHEN:** `resolveAcceptedFindings` in `challenge.ts` skips any decision item with `item.rejected === true` (`if (item.rejected || !/^Accept\b/.test(item.decision ?? "")) continue;`) so an assumed `Accept` rejected by the owner never enters `accepted.keys` or `accepted.locations` and never suppresses findings in `challenge merge`, `review open`, `summary-findings.ts`, or `reviewVerdict` (matching `open-decision.ts` `skipProblem`/`settledPause` and `docs/security.md` § Authorization)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/challenge.test.ts` `resolveAcceptedFindings ignores assumed accepts rejected by the owner` fails on a `CHALLENGE` item carrying `Accept (assumed)` and `rejected: true` still being added to `accepted.keys` and `accepted.locations`
+
+<!-- bkit:task 39 end -->
+<!-- bkit:task 40 start -->
+
+- [x] **TASK 40:** `normalizeEvidenceFile` returns `cwd`-relative paths instead of repo-relative paths when invoked from a repo subdirectory, causing `checkStaleEvidence` to miss edits to `evidence.files`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review-findings.ts:172` · **Round:** 2
+  - **DONE WHEN:** `normalizeEvidenceFile` returns `relRoot` (canonical repo-root-relative path per `docs/data-schema.md` § Checkout records) whenever `cwd` lies inside a git repo, and `checkStaleEvidence` normalizes `git diff --name-only` output relative to `repoRoot(cwd)` so edits to subdirectory files always mark checks stale
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review-findings.test.ts` `normalizeEvidenceFile returns repo-relative paths from a repo subdirectory so checkStaleEvidence detects edits` fails on `normalizeEvidenceFile` returning `src/a.ts` instead of `packages/app/src/a.ts` and `checkStaleEvidence` leaving the check unstale after editing `packages/app/src/a.ts`
+
+<!-- bkit:task 40 end -->
+<!-- bkit:group 10 end -->
+
+<!-- bkit:group 11 start -->
+
+### TASK GROUP 11: Challenge round 2 findings
+
+<!-- bkit:task 41 start -->
+
+- [x] **TASK 41:** `bkit review open --round=2 --artifact=...` diffs widened stale-evidence files with commit range `${baseSha}..HEAD`, producing empty diffs for uncommitted working-tree edits and `diffFailed`-widened files untouched since `baseSha`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:598` · **Round:** 2
+  - **DONE WHEN:** `readWidenedDiff` diffs widened files against the working tree from `baseSha` (and falls back to `defaultRange` when `baseSha` shows no changes for a `diffFailed`-widened file) while preserving `DIFF_GUARD` line clamping and `PARTIAL_MARK` handling
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open includes working-tree diffs for widened stale-evidence files in the round-2 artifact` fails on an uncommitted edit to a checked `evidence.files` path appearing in `widened` with no diff block in the written artifact
+
+<!-- bkit:task 41 end -->
+<!-- bkit:task 42 start -->
+
+- [x] **TASK 42:** `continuedByOwner` matches `Question: UNSETTLED` with a file-wide regex instead of `decisionHeader(text).Question` and assumes contiguous `1..total` question numbering, letting prose in a later decision file shadow or spoof `build.challenge` allowance approval
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:363` · **Round:** 2
+  - **DONE WHEN:** `continuedByOwner` reads `decisionHeader(text).Question?.trim() === "UNSETTLED"` to identify `UNSETTLED` pauses and checks every parsed question number from `parseDecisionItems(pauseText)` against `latestByQ` (`docs/security.md` § Authorization)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `continuedByOwner reads decisionHeader Question for UNSETTLED and ignores Question UNSETTLED prose in other pauses` fails on a later `CHALLENGE` pause quoting `Question: UNSETTLED` in its body shadowing an owner-approved `UNSETTLED` pause
+
+<!-- bkit:task 42 end -->
+<!-- bkit:task 43 start -->
+
+- [x] **TASK 43:** `bkit review open --reset-log` truncates the clamp log file before validating `status.jsonl`, `workflow`, or round-2 diff resolution, destroying existing log state when the command exits non-zero
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/review.ts:424` · **Round:** 2
+  - **DONE WHEN:** `bkit review open --reset-log` validates `status.jsonl`, `workflow`, and (for `--artifact` round 2+) diff resolution before truncating or writing the clamp log (`docs/observability.md` § Bookkeeping effects and receipts)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/review.test.ts` `review open --reset-log leaves the existing clamp log intact when status.jsonl is malformed or diff resolution fails` fails on `--reset-log` truncating the clamp log to empty before exiting `EXIT_NO_STATUS`
+
+<!-- bkit:task 43 end -->
+<!-- bkit:task 44 start -->
+
+- [x] **TASK 44:** `run-facts.ts` `buildBlock` omits owner-accepted challenge findings when calling `deriveFindingStatuses`, falsely flooring telemetry `build.challenge.verdict` to `FAIL`/`CONCERNS` after an owner `Accept`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:335` · **Round:** 2
+  - **DONE WHEN:** `buildBlock` accepts resolved `acceptedKeys`/`acceptedLocations` (or resolves active-run `CHALLENGE` decision accepts without introducing an import cycle with `challenge.ts`, e.g. sharing `resolveAcceptedFindings` via `open-decision.ts`) and passes them to `deriveFindingStatuses`, and `workflows.ts:1655` supplies the active run's decision directory (`docs/architecture.md` § Package boundaries, `docs/data-schema.md` § Checkout records)
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `buildBlock respects owner-accepted challenge findings when computing floored build.challenge.verdict` fails on an owner-accepted unsettled `CRITICAL` finding still flooring `build.challenge.verdict` to `FAIL`
+
+<!-- bkit:task 44 end -->
+<!-- bkit:group 11 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

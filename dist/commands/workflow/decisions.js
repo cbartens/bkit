@@ -33,7 +33,7 @@ import * as path from "node:path";
 import { activeDoneSteps, appendLine, appendLocked, parseStatusLines, statusTimestamp, } from "../../ledgers/status.js";
 import { readJsonFile, readTextFile } from "../../shared/json.js";
 import { CommandError, EXIT, git } from "../lib.js";
-import { askPoint, askSetting, frozenAskSetting, grantLoopAllowance, loopProgress, } from "./counters.js";
+import { askPoint, askSetting, frozenAskSetting, grantCount, grantLoopAllowance, loopProgress, } from "./counters.js";
 import { appendLedgerRows, EXIT_ROW_REFUSED, monthAndFid } from "./ledgers.js";
 import { LOOPS, loopGateStep } from "./loops.js";
 import { checkProblem, decisionFileHeader, decisionItems, decisionRows, EXIT_NO_STATUS, gateRerun, gateRerunAtCounts, hasOpenTakeover, letterAt, loopAutoStopped, loopItemOf, newPauseProblem, openChallengeTasks, PROVENANCE_VERSION, pauseProblem, pauseSourceChanged, pauseStatus, parseDecisionItems, pendingTakeoverGroup, readRunPlan, routeProblem, runPlanPath, skipProblem, splitReason, tickCarriedVerifyTasks, tickDecisionTasks, undecidedBesidesLoop, } from "./open-decision.js";
@@ -1145,7 +1145,13 @@ export const decisionsCommand = {
                 const planText = plan?.text ?? null;
                 const openTakeover = planText !== null && hasOpenTakeover(planText, statusFile);
                 const pendingTakeovers = planText !== null && pendingTakeoverGroup(planText, statusFile) !== null;
-                const challengeMax = readBkitConfig(top).asks["build.challenge"].max;
+                const computeChallengeMax = () => {
+                    const baseMax = frozenAskSetting(statusFile, "build", "build.challenge")?.max ??
+                        readBkitConfig(top).asks["build.challenge"].max;
+                    const grants = grantCount(statusFile, "build", "build.challenge", undefined, false);
+                    return baseMax * (1 + grants);
+                };
+                let challengeMax = computeChallengeMax();
                 const runs = readRuns(statusFile);
                 const rows = resumePoint(runs, "build", challengeMax);
                 let state = { round: rows.challengeRound ?? 1, done: rows.challengeDone ?? false };
@@ -1208,6 +1214,111 @@ export const decisionsCommand = {
                 if (problem !== null)
                     return refuse(problem);
                 const items = decisionItems(readIf, file);
+                const question = header.Question ?? "";
+                if (question === "UNSETTLED") {
+                    const ownerContinued = items.length > 0 &&
+                        !headlessRun(top) &&
+                        items.every((i) => i.by === "owner" && /^Try again\b/.test(i.decision ?? ""));
+                    if (ownerContinued) {
+                        const challengeValue = Math.max(0, ...activeDoneSteps(runs, "build", { step: "build-challenge" }).map((s) => {
+                            const round = Number(s.round);
+                            return Number.isInteger(round) && round >= 1 ? round : 0;
+                        }));
+                        const granted = grantLoopAllowance({
+                            cwd: top,
+                            file: statusFile,
+                            workflow: "build",
+                            point: "build.challenge",
+                            value: challengeValue,
+                            pauseFile: file,
+                        }).granted;
+                        challengeMax = computeChallengeMax();
+                        const refreshed = resumePoint(readRuns(statusFile), "build", challengeMax);
+                        state = {
+                            round: refreshed.challengeRound ?? 1,
+                            done: refreshed.challengeDone ?? false,
+                        };
+                        const target = resolveDecisionTarget("build", "challenge", undefined, {
+                            openTakeover,
+                            pendingTakeover: pendingTakeovers,
+                        });
+                        ctx.emit({
+                            ...base,
+                            ticked: [],
+                            granted,
+                            challengeRound: state.round,
+                            challengeDone: state.done,
+                            route: "challenge",
+                            record: "challenge",
+                            step: target,
+                            number: stepAt(target).number,
+                            subStep: 1,
+                            gateRerun: false,
+                            rerunFrom: null,
+                            recovery: false,
+                        });
+                        return EXIT.OK;
+                    }
+                    ctx.emit({
+                        ...base,
+                        ticked: [],
+                        granted: false,
+                        challengeRound: state.round,
+                        challengeDone: state.done,
+                        route: "stop",
+                        record: "stop",
+                        step: null,
+                        number: null,
+                        subStep: null,
+                        gateRerun: false,
+                        rerunFrom: null,
+                        recovery: false,
+                    });
+                    return EXIT.OK;
+                }
+                if (question === "CHECK_HARM") {
+                    const continueCheck = items.length > 0 &&
+                        !headlessRun(top) &&
+                        items.every((i) => i.by === "owner" && /^(?:Run check|Skip check)\b/.test(i.decision ?? ""));
+                    if (continueCheck) {
+                        const target = resolveDecisionTarget("build", "challenge", undefined, {
+                            openTakeover,
+                            pendingTakeover: pendingTakeovers,
+                        });
+                        ctx.emit({
+                            ...base,
+                            ticked: [],
+                            granted: false,
+                            challengeRound: state.round,
+                            challengeDone: state.done,
+                            route: "challenge",
+                            record: "challenge",
+                            step: target,
+                            number: stepAt(target).number,
+                            subStep: 5,
+                            gateRerun: false,
+                            rerunFrom: null,
+                            recovery: false,
+                        });
+                        return EXIT.OK;
+                    }
+                    ctx.emit({
+                        ...base,
+                        ticked: [],
+                        granted: false,
+                        challengeRound: state.round,
+                        challengeDone: state.done,
+                        route: "stop",
+                        record: "stop",
+                        step: null,
+                        number: null,
+                        subStep: null,
+                        gateRerun: false,
+                        rerunFrom: null,
+                        recovery: false,
+                    });
+                    return EXIT.OK;
+                }
                 const loop = loopItemOf(items, undecidedBesidesLoop(readIf, file).hasLoop);
                 const gaps = items.filter((i) => i !== loop);
                 const named = new Set(items

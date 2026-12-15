@@ -154,6 +154,8 @@ function commandSources(): string[] {
  * commands next to them. Each still needs its test file.
  */
 const HELPER_SOURCES = new Set([
+  // The shared findings record, parser, status derivation, matching, stale check, budget, and verdict floor.
+  path.join("commands", "workflow", "review-findings.ts"),
   // The measured blocks of a run's outcome row, shared by `workflows close` and `runs dispatch`.
   path.join("commands", "workflow", "run-facts.ts"),
   // The engine's tracker client, shared by every verb that reads or writes the issue.

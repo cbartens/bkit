@@ -29,16 +29,13 @@ import { appendLine, statusTimestamp } from "../../ledgers/status.js";
 import { CommandError, DEV, EXIT, git, runGit, type CommandSpec } from "../lib.js";
 import { EXIT_BASE, diffNumstat, type DiffStat } from "./context.js";
 import { defaultRange } from "./feature-base.js";
-import { decisionItems } from "./open-decision.js";
+import { decisionItems, resolveAcceptedFindings, type AcceptedFindings } from "./open-decision.js";
 import { EXIT_ROW_REFUSED, EXIT_STAGE, appendLedgerRows } from "./ledgers.js";
 import {
   challengeGroupTitle,
   derivedTestMatrix,
-  nextFence,
   parsePlanBlocks,
-  type PlanTaskBlock,
   spansOf,
-  TASK_HEAD,
   testTier,
 } from "./plan-blocks.js";
 import { readBkitConfig, type TaskCaps } from "../../shared/settings.js";
@@ -48,6 +45,48 @@ import { readStatusEvents } from "./status.js";
 import { checkPlanText, planCaps, readTestFirst } from "./tests.js";
 import { ledgerRows } from "./workflows.js";
 
+import {
+  EXIT_OLD_FORMAT,
+  SEVERITY_ORDER,
+  activeCheckRows,
+  activeRunRows,
+  assignFindingIds,
+  checkStaleEvidence,
+  deriveFindingStatuses,
+  fencedLines,
+  findingGoal,
+  findingKey,
+  matchRoundFindings,
+  mergeFindings,
+  metaFields,
+  normalizeLocation,
+  normalizedTitle,
+  orderReportPaths,
+  parseFindings,
+  reportSection,
+  severityPairKey,
+  snapshotFindings,
+  type Finding,
+  type GoalMark,
+  type Severity,
+  type SnapshotFinding,
+} from "./review-findings.js";
+export {
+  EXIT_OLD_FORMAT,
+  fencedLines,
+  findingGoal,
+  findingKey,
+  mergeFindings,
+  normalizeLocation,
+  parseFindings,
+  reportSection,
+  snapshotFindings,
+  type Finding,
+  type GoalMark,
+  type Severity,
+  type SnapshotFinding,
+};
+
 /**
  * The most tasks one merge writes: four full groups. More fresh findings than this write
  * nothing and route to the Decision Pause, where the owner picks what to fix.
@@ -56,8 +95,6 @@ export const maxChallengeTasks = (caps: TaskCaps) => 4 * caps.maxPerGroup;
 
 /** Exit code: a `--report` file does not exist. */
 export const EXIT_NO_REPORT = 21;
-/** Exit code: a report is not in task-block form. */
-export const EXIT_OLD_FORMAT = 22;
 /** Exit code: the merged plan fails the plan check; nothing was written. */
 export const EXIT_PLAN_CHECK = 23;
 
@@ -87,198 +124,9 @@ export function challengeGate(
       };
 }
 
-export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
-const SEVERITY_ORDER: readonly Severity[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 const rank = (s: Severity) => SEVERITY_ORDER.indexOf(s);
 
-/** A finding's `**Goal:**` mark: inside the plan's goal, outside it, or a security finding whose attacker the plan does not name. */
-export type GoalMark = "in" | "out" | "unnamed-attacker";
-const GOAL_MARKS: readonly string[] = ["in", "out", "unnamed-attacker"];
-
-export interface Finding {
-  severity: Severity;
-  /** The reviewer's goal mark; absent when not given. */
-  goal?: GoalMark;
-  /** `mechanical` | `architectural`, as the reviewer wrote it; absent when not given. */
-  cls?: string;
-  fixable: boolean;
-  /** Repo-relative path and first line number: `src/a.ts:10`. */
-  location: string;
-  title: string;
-  doneWhen: string;
-  /** The TEST FIRST entries as written, one per planned test. */
-  tests: string[];
-}
-
-/** A finding block's line `**Severity:** … · **Class:** … · **Fixable:** … · **Location:** …`. */
-const META = /\*\*(Severity|Class|Fixable|Location|Round|Goal):\*\*/g;
-
-/** The Severity / Class / Fixable / Location / Round / Goal values of a task block's meta line: the first line after the TASK title line that carries a field. */
-function metaFields(text: string): Map<string, string> {
-  const values = new Map<string, string>();
-  const lines = text.split("\n");
-  const title = lines.findIndex((line) => TASK_HEAD.test(line));
-  for (const line of lines.slice(title + 1)) {
-    const hits = [...line.matchAll(META)];
-    if (hits.length === 0) continue;
-    hits.forEach((h, i) => {
-      const value = line.slice(h.index + h[0].length, hits[i + 1]?.index);
-      values.set(h[1]!, value.trim().replace(/[\s·]+$/, ""));
-    });
-    break;
-  }
-  return values;
-}
-
-/** A task block's TEST FIRST entries, each the sub-bullet's text as written. */
-function testEntries(block: PlanTaskBlock): string[] {
-  const lines = block.text.split("\n");
-  const at = (line: number) =>
-    lines[line - block.line]!.trim()
-      .replace(/^- /, "")
-      .replace(/^\*\*TEST FIRST:\*\*\s*/, "");
-  const tf = block.testFirst;
-  if (tf === undefined) return [];
-  return [...tf.tests.map((t) => t.line), ...tf.malformed].sort((a, b) => a - b).map(at);
-}
-
-/** `path:line` from a location value, the path repo-relative and normalised; null when none. */
-export function normalizeLocation(raw: string, cwd: string): string | null {
-  const m = /`?([^`\s]+?):(\d+)/.exec(raw);
-  if (!m) return null;
-  let p = m[1]!.replace(/\\/g, "/");
-  if (path.isAbsolute(p)) p = path.relative(cwd, p).split(path.sep).join("/");
-  p = path.posix.normalize(p).replace(/^\.\//, "");
-  return `${p}:${Number(m[2])}`;
-}
-
-/** The header line `{name}: value` above `<!-- verdict:end -->`, or undefined. */
-const headerValue = (text: string, name: string) =>
-  new RegExp(`^${name}:\\s*(\\S+)`, "m").exec(text.split("<!-- verdict:end -->")[0]!)?.[1];
-
-/** For each line, whether it sits inside a code fence (the fence lines themselves count as inside). */
-export function fencedLines(lines: string[]): boolean[] {
-  let open: string | null = null;
-  return lines.map((line) => {
-    const next = nextFence(line, open);
-    const fenced = open !== null || next !== null;
-    open = next;
-    return fenced;
-  });
-}
-
-/** The section of a report under `heading` (`## Name`) and its first line's number (1-based); "" when none. A fenced `## ` line neither starts nor ends a section. */
-export function reportSection(text: string, heading: string): { body: string; line: number } {
-  const lines = text.split("\n");
-  const fenced = fencedLines(lines);
-  const start = lines.findIndex(
-    (l, i) => !fenced[i] && (l === heading || l.startsWith(`${heading} `)),
-  );
-  if (start < 0) return { body: "", line: 0 };
-  const end = lines.findIndex((l, i) => i > start && !fenced[i] && /^## /.test(l));
-  return { body: lines.slice(start + 1, end < 0 ? undefined : end).join("\n"), line: start + 2 };
-}
-
-/** The group wrapper a Findings Log gets when the reviewer wrote task blocks only. */
-const WRAP = ["<!-- bkit:group 1 start -->", "### TASK GROUP 1: Findings"];
-
-/**
- * One report's findings: each task block under `## Findings Log` (read through
- * `parsePlanBlocks`; a log with no group marker is read as one group) with its
- * `Severity`, `Fixable` and `Location` line and its DONE WHEN field. Refused (exit 22):
- * a header naming findings with no task block, a block format error (old `**Task N:**`
- * task lines included), or a block missing one of those fields.
- */
-export function parseFindings(text: string, source: string, cwd: string): Finding[] {
-  const log = reportSection(text, "## Findings Log");
-  const wrapped = !/<!--\s*bkit:group\s/.test(log.body);
-  const body = wrapped ? [...WRAP, log.body, "<!-- bkit:group 1 end -->"].join("\n") : log.body;
-  const blocks = parsePlanBlocks(body);
-  const fileLine = (line: number) => log.line + line - 1 - (wrapped ? WRAP.length : 0);
-  const notBlocks = (why: string) =>
-    new CommandError(
-      EXIT_OLD_FORMAT,
-      `${source}: ${why} — the report is not in task-block form; re-run the challenge`,
-    );
-  const error = blocks.errors[0];
-  if (error !== undefined) throw notBlocks(`line ${fileLine(error.line)}: ${error.message}`);
-  const verdict = headerValue(text, "Verdict");
-  const failures = Number(headerValue(text, "Failures") ?? 0);
-  if (blocks.tasks.length === 0 && (verdict !== "PASS" || failures > 0))
-    throw notBlocks(`verdict ${verdict ?? "missing"} but no task block under ## Findings Log`);
-  return blocks.tasks.map((block) => {
-    const values = metaFields(block.text);
-    const refuse = (why: string) =>
-      new CommandError(EXIT_OLD_FORMAT, `${source}: finding TASK ${block.task} ${why}`);
-    const severity = values.get("Severity")?.split(/\s/)[0];
-    if (!SEVERITY_ORDER.includes(severity as Severity))
-      throw refuse("has no **Severity:** CRITICAL|HIGH|MEDIUM|LOW");
-    const fixable = values.get("Fixable")?.split(/\s/)[0];
-    if (fixable !== "true" && fixable !== "false") throw refuse("has no **Fixable:** true|false");
-    const location = normalizeLocation(values.get("Location") ?? "", cwd);
-    if (location === null) throw refuse("has no **Location:** path:line");
-    const doneWhen = block.doneWhen ?? "";
-    if (doneWhen === "") throw refuse("has no **DONE WHEN:**");
-    const cls = values.get("Class")?.split(/\s/)[0];
-    const goal = values.get("Goal")?.split(/\s/)[0];
-    if (goal !== undefined && !GOAL_MARKS.includes(goal))
-      throw refuse("has a **Goal:** other than in|out|unnamed-attacker");
-    return {
-      severity: severity as Severity,
-      ...(goal ? { goal: goal as GoalMark } : {}),
-      ...(cls ? { cls } : {}),
-      fixable: fixable === "true",
-      location,
-      title: block.title || `Challenge finding at ${location}`,
-      doneWhen,
-      tests: testEntries(block),
-    };
-  });
-}
-
-/**
- * Whether a finding is built (`in`) or deferred (`out`). `CRITICAL` and `HIGH` always
- * count as in goal; an unnamed-attacker finding below `HIGH` and an `out` finding are out;
- * an unmarked finding is in.
- */
-export function findingGoal(f: Pick<Finding, "severity" | "goal">): "in" | "out" {
-  if (f.severity === "CRITICAL" || f.severity === "HIGH") return "in";
-  return f.goal === "out" || f.goal === "unnamed-attacker" ? "out" : "in";
-}
-
-/** How strongly a mark keeps a repeated finding in goal. */
-const goalStrength = (goal: GoalMark | undefined): number =>
-  goal === undefined || goal === "in" ? 2 : goal === "unnamed-attacker" ? 1 : 0;
-
-/**
- * The reports' findings as one list, deduped by location, severity and normalized title.
- * A repeat keeps the first payload and is not fixable when either says so. Findings at an accepted
- * location are dropped and counted.
- */
-export function mergeFindings(
-  reports: Finding[][],
-  accepted: ReadonlySet<string>,
-): { findings: Finding[]; dropped: number } {
-  const byFinding = new Map<string, Finding>();
-  for (const f of reports.flat()) {
-    const key = findingKey(f.location, f.severity, f.title);
-    const prior = byFinding.get(key);
-    if (prior === undefined) {
-      byFinding.set(key, f);
-      continue;
-    }
-    const kept = goalStrength(f.goal) > goalStrength(prior.goal) ? f : prior;
-    const { goal: _drop, ...rest } = prior;
-    byFinding.set(key, {
-      ...rest,
-      ...(kept.goal ? { goal: kept.goal } : {}),
-      fixable: prior.fixable && f.fixable,
-    });
-  }
-  const all = [...byFinding.values()];
-  const findings = all.filter((f) => !accepted.has(f.location));
-  return { findings, dropped: all.length - findings.length };
-}
+export { resolveAcceptedFindings, type AcceptedFindings };
 
 /**
  * Locations named in a `Decision: Accept` item of any `build-decision-*.md` in `logDir`, the
@@ -297,7 +145,7 @@ export function acceptedLocations(logDir: string, cwd: string): Set<string> {
       return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
     }, file);
     for (const item of items) {
-      if (!/^Accept\b/.test(item.decision ?? "")) continue;
+      if (item.rejected || !/^Accept\b/.test(item.decision ?? "")) continue;
       // `path:line`, the path with or without an extension (`src/a.ts:10`, `Makefile:12`).
       for (const m of item.text.matchAll(/(?<![\w@./-])[\w@./-]*[A-Za-z_][\w@./-]*:\d+/g)) {
         const loc = normalizeLocation(m[0], cwd);
@@ -469,50 +317,44 @@ function planProblems(text: string, written: Written, added: number[], caps: Tas
   return problems;
 }
 
-/** One `challengeFindings` entry of a `build-challenge` `step-done` row. */
-export interface SnapshotFinding {
-  severity: Severity;
-  location: string;
-  title: string;
-  goal: "in" | "out";
-}
-
-/**
- * The entries of a `challengeFindings` snapshot, or `undefined` when it is not an array of
- * `{severity, location, title}` entries. An entry with no `goal` resolves as `findingGoal`
- * does for its severity.
- */
-export function snapshotFindings(value: unknown): SnapshotFinding[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const out: SnapshotFinding[] = [];
-  for (const f of value as unknown[]) {
-    if (f === null || typeof f !== "object") return undefined;
-    const e = f as Record<string, unknown>;
-    if (
-      !SEVERITY_ORDER.includes(e.severity as Severity) ||
-      typeof e.location !== "string" ||
-      typeof e.title !== "string" ||
-      (e.goal !== undefined && e.goal !== "in" && e.goal !== "out")
-    )
-      return undefined;
-    const severity = e.severity as Severity;
-    out.push({
-      severity,
-      location: e.location,
-      title: e.title,
-      goal: e.goal ?? findingGoal({ severity }),
-    });
-  }
-  return out;
-}
-
 /** In-goal, non-`LOW` findings outside `accepted`: what the round trend counts. */
 const inGoalCount = (
-  findings: Array<{ severity: Severity; location: string; goal: "in" | "out" }>,
-  accepted: ReadonlySet<string>,
+  findings: Array<{
+    severity: Severity;
+    location: string;
+    title: string;
+    goal: "in" | "out";
+    key?: string;
+  }>,
+  accepted: AcceptedFindings,
 ): number =>
-  findings.filter((f) => f.goal === "in" && f.severity !== "LOW" && !accepted.has(f.location))
-    .length;
+  findings.filter(
+    (f) =>
+      f.goal === "in" &&
+      f.severity !== "LOW" &&
+      !accepted.keys.has(f.key ?? findingKey(f.location, f.severity, f.title)) &&
+      !accepted.locations.has(f.location),
+  ).length;
+
+function countSeverityPairs(
+  findings: readonly Pick<Finding, "location" | "severity" | "title">[],
+): number {
+  const byLocTitle = new Map<string, Pick<Finding, "location" | "severity" | "title">[]>();
+  for (const f of findings) {
+    const k = severityPairKey(f.location, f.title);
+    byLocTitle.set(k, [...(byLocTitle.get(k) ?? []), f]);
+  }
+  let pairs = 0;
+  for (const group of byLocTitle.values()) {
+    if (group.length < 2) continue;
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        if (group[i]!.severity !== group[j]!.severity) pairs++;
+      }
+    }
+  }
+  return pairs;
+}
 
 /**
  * The trend of the in-goal counts between the run's first recorded round (before `round`)
@@ -523,7 +365,7 @@ function roundTrend(
   statusFile: string,
   roundN: number,
   now: number,
-  accepted: ReadonlySet<string>,
+  accepted: AcceptedFindings,
   reportPaths: string[],
   log: (m: string) => void,
 ): { trend: LoopTrend; inGoalCounts?: string } {
@@ -563,8 +405,6 @@ function roundTrend(
     inGoalCounts: `${before}->${now}`,
   };
 }
-
-const normalizedTitle = (title: string): string => title.trim().replace(/\s+/g, " ");
 
 const deferralLocationKey = (
   fid: string,
@@ -634,10 +474,6 @@ interface MergedTask {
   line: number;
   end: number;
 }
-
-/** The key a finding and an earlier merged task share: location, severity and normalized title. */
-export const findingKey = (location: string, severity: string, title: string) =>
-  `${location}|${severity}|${normalizedTitle(title)}`;
 
 /** Tasks the merge appended earlier, by `findingKey`, in plan order. */
 function mergedTasks(plan: string, cwd: string): Map<string, MergedTask[]> {
@@ -758,7 +594,7 @@ export const challengeCommand: CommandSpec = {
     },
     merge: {
       summary:
-        "Merge the challenge reports' findings into the plan as tasks (LOW and out-of-goal findings → deferral rows); prints the route: fix | pause | none.",
+        "Merge the challenge reports' findings into the plan as tasks (LOW and out-of-goal findings → deferral rows); prints the route: validate | fix | pause | none.",
       use: "workflow",
       flags: [
         {
@@ -789,9 +625,11 @@ export const challengeCommand: CommandSpec = {
       ],
       output: {
         route:
-          "fix (tasks to run, every one fixable), pause (a task is not fixable, or more than 4 x `bkit.workflows.tasks.maxPerGroup` new tasks) or none (nothing to run)",
+          "validate (unchecked possible HIGH/CRITICAL findings remain; plan unchanged), fix (tasks to run, every one fixable), pause (a task is not fixable, or more than 4 x `bkit.workflows.tasks.maxPerGroup` new tasks) or none (nothing to run)",
         fixTasks:
           "comma-separated task numbers in `plan` this round runs: every task reopened, then every task appended; empty when none",
+        fixTaskIds:
+          "comma-separated `{task}:{id}` pairs mapping each task in `fixTasks` to its finding id; empty when none",
         appended: "how many tasks this run wrote",
         reopened:
           "comma-separated numbers of open earlier tasks a finding reported again (same location and severity); this round is added to their **Round:** value; empty when none",
@@ -800,15 +638,31 @@ export const challengeCommand: CommandSpec = {
         outOfGoal:
           "`docs/deferrals.jsonl` `out-of-goal` rows this run wrote (one per out-of-goal MEDIUM finding not already deferred and not reported again as an open task)",
         unmarked: "findings that carried no **Goal:** mark; each was read as in goal",
-        dropped: "findings at a location a Decision Pause accepted",
+        dropped: "findings accepted by a Decision Pause in the active run",
+        needsValidation:
+          "possible HIGH/CRITICAL findings lacking a valid finding-check row in this round",
+        validationFindings:
+          "set when route is validate: in-budget findings needing validation ({id, key, severity, location, title}) in severity-then-report order",
+        rejected: "findings excluded from plan tasks because a finding-check row rejected them",
+        cameBack: "round-2+ findings matched to an earlier round by Prior id or finding key",
+        new: "findings not matched to an earlier round",
+        matchedByText: "round-2+ findings matched only by file and normalized title",
+        matchedBySeverity:
+          "severity pairs kept side by side (same location and title, different severity)",
+        unknownPrior: "findings whose Prior id did not match any earlier round id",
+        unmarkedConfidence: "findings that omitted Confidence and defaulted to likely",
+        overBudget:
+          "possible HIGH/CRITICAL findings left unchecked after spending the per-round check budget",
+        widened: "stale-evidence files widened into round-2 review scope",
         trend:
           "first-round (round 1), closing, stuck, worse or unknown (no first-round snapshot, or a first round run with a different reviewer set): the in-goal count against the run's first recorded round, as `loopTrend` judges it; stuck or worse routes pause",
         inGoalCounts:
-          "set from round 2 when the first round's snapshot was read: `{first}->{now}` in-goal CRITICAL / HIGH / MEDIUM findings, accepted locations dropped from both",
+          "set from round 2 when the first round's snapshot was read: `{first}->{now}` in-goal CRITICAL / HIGH / MEDIUM findings, accepted findings dropped from both",
         plan: "the plan file the tasks are in (repo-relative as given)",
         round: "the round, as given",
         overflow: `set only when the in-goal findings would add more than 4 x \`bkit.workflows.tasks.maxPerGroup\` tasks: how many new CRITICAL / HIGH / MEDIUM findings the Decision Pause must choose from; the plan was not changed, the deferral rows were written`,
         overflowLocations: "set with overflow: the in-goal findings' locations, comma-separated",
+        overflowIds: "set with overflow: the in-goal findings' ids, comma-separated",
         problems: "on exit 23: why the merged plan failed the plan check",
       },
       exitCodes: {
@@ -843,42 +697,239 @@ export const challengeCommand: CommandSpec = {
         const roundN = Number(round);
         const fid = path.basename(logDir);
 
-        const reports = (ctx.flags.report as string[]).map((r) => {
+        const statusFile = path.join(logDir, "status.jsonl");
+        const allStatusRows = fs.existsSync(statusFile) ? readStatusEvents(statusFile) : [];
+        const activeRows = activeRunRows(allStatusRows, "build");
+        const priorRows = activeRows.filter((r) => {
+          if (r.type !== "step-done" || r.step !== "build-challenge") return false;
+          const rowRound = typeof r.round === "number" ? r.round : 1;
+          return rowRound < roundN;
+        });
+        const priorIds = new Set<string>();
+        const priorById = new Map<string, SnapshotFinding>();
+        for (const r of priorRows) {
+          const snap = snapshotFindings(r.challengeFindings, {
+            prefix: "C",
+            round: typeof r.round === "number" ? r.round : 1,
+          });
+          if (!snap) continue;
+          for (const item of snap) {
+            priorIds.add(item.id);
+            priorById.set(item.id, item);
+          }
+        }
+        const priorRoundFindings = [...priorById.values()];
+
+        const warnNoPrefix = (msg: string) => ctx.log(msg.replace(/^\[bkit-review\]\s*/, ""));
+        const orderedReports = orderReportPaths(ctx.flags.report as string[]);
+        const reports = orderedReports.map((r) => {
           if (!fs.existsSync(abs(r)))
             throw new CommandError(EXIT_NO_REPORT, `--report ${r} does not exist`);
-          return parseFindings(fs.readFileSync(abs(r), "utf-8"), r, ctx.cwd);
+          return parseFindings(fs.readFileSync(abs(r), "utf-8"), r, ctx.cwd, warnNoPrefix);
         });
-        const acceptedAt = acceptedLocations(logDir, ctx.cwd);
-        const { findings, dropped } = mergeFindings(reports, acceptedAt);
-        const unmarked = findings.filter((f) => f.goal === undefined).length;
-        const low = findings.filter((f) => f.severity === "LOW");
-        const notLow = findings
-          .filter((f) => f.severity !== "LOW")
-          .sort((a, b) => rank(a.severity) - rank(b.severity));
-        const tasks = notLow.filter((f) => findingGoal(f) === "in");
-        const outOfGoal = notLow.filter((f) => findingGoal(f) === "out");
-        const { trend, inGoalCounts } = roundTrend(
-          path.join(logDir, "status.jsonl"),
-          roundN,
-          tasks.length,
-          acceptedAt,
-          ctx.flags.report as string[],
-          ctx.log,
+        const preAccept = mergeFindings(reports, new Set());
+        const { findings: allWithIds, unknownPrior } = assignFindingIds(preAccept.findings, {
+          prefix: "C",
+          round: roundN,
+          priorIds,
+        });
+
+        const decisionFiles = fs.existsSync(logDir)
+          ? fs.readdirSync(logDir).filter((f) => /^build-decision-.*\.md$/.test(f))
+          : [];
+        const accepted = resolveAcceptedFindings({
+          decisionFiles,
+          read: (relFile) => {
+            const p = path.join(logDir, relFile);
+            return fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
+          },
+          cwd: ctx.cwd,
+          rows: allStatusRows,
+          workflow: "build",
+          fallbackFindings: allWithIds,
+        });
+
+        const kept = allWithIds.filter(
+          (f) => !accepted.keys.has(f.key) && !accepted.locations.has(f.location),
         );
-        const trendOut = { trend, ...(inGoalCounts ? { inGoalCounts } : {}) };
+        const dropped = allWithIds.length - kept.length;
+        const unmarked = kept.filter((f) => f.goal === undefined).length;
+        const unmarkedConfidence = kept.filter((f) => !f.confidenceMarked).length;
+        const matchedBySeverity = countSeverityPairs(kept);
 
         const planAbs = abs(planArg);
         if (!fs.existsSync(planAbs))
           throw new CommandError(EXIT.USAGE, `--plan ${planArg} does not exist`);
         const before = fs.readFileSync(planAbs, "utf-8");
+        const planBlocks = parsePlanBlocks(before);
+        const caps = planCaps(ctx.cwd);
+
+        const keptAsSnapshots: SnapshotFinding[] = kept.map((f) => ({
+          id: f.id,
+          key: f.key,
+          severity: f.severity,
+          location: f.location,
+          title: f.title,
+          goal: findingGoal(f),
+          confidence: f.confidence,
+          confidenceMarked: f.confidenceMarked,
+          ...(f.prior !== undefined ? { prior: f.prior } : {}),
+        }));
+
+        const allChecks = activeCheckRows(allStatusRows, "build", "build-challenge").filter(
+          (c) => c.round <= roundN,
+        );
+        let staleIds: Set<string> | undefined;
+        let widened = 0;
+        if (roundN >= 2 && allChecks.length > 0) {
+          const latestCurrentById = new Map<string, (typeof allChecks)[number]>();
+          const latestPriorByKey = new Map<string, (typeof allChecks)[number]>();
+          for (const c of allChecks) {
+            if (c.round === roundN) latestCurrentById.set(c.id, c);
+            else if (c.round < roundN) latestPriorByKey.set(c.key, c);
+          }
+          const latestCurrentChecks = [...latestCurrentById.values()];
+          const currentRejectedChecks = latestCurrentChecks.filter((c) => c.result === "rejected");
+          const currentStale = checkStaleEvidence(currentRejectedChecks, ctx.cwd, warnNoPrefix);
+          const freshCurrentIds = new Set<string>();
+          const freshCurrentKeys = new Set<string>();
+          for (const c of latestCurrentChecks) {
+            if (c.result !== "rejected" || !currentStale.staleIds.has(c.id)) {
+              freshCurrentIds.add(c.id);
+              freshCurrentKeys.add(c.key);
+            }
+          }
+          const unsupersededPriorRejectedChecks = [...latestPriorByKey.values()].filter(
+            (c) =>
+              c.result === "rejected" && !freshCurrentIds.has(c.id) && !freshCurrentKeys.has(c.key),
+          );
+          const priorStale = checkStaleEvidence(
+            unsupersededPriorRejectedChecks,
+            ctx.cwd,
+            warnNoPrefix,
+          );
+          staleIds = new Set([...currentStale.staleIds, ...priorStale.staleIds]);
+          widened = new Set([...currentStale.staleFiles, ...priorStale.staleFiles]).size;
+        }
+
+        const derivedResult = deriveFindingStatuses({
+          findings: keptAsSnapshots,
+          rows: allStatusRows,
+          workflow: "build",
+          step: "build-challenge",
+          round: roundN,
+          planTasks: planBlocks.tasks,
+          maxChecksPerRound: caps.maxPerGroup,
+          acceptedKeys: accepted.keys,
+          acceptedLocations: accepted.locations,
+          ...(staleIds !== undefined ? { staleIds } : {}),
+          cwd: ctx.cwd,
+          warn: warnNoPrefix,
+        });
+        const derivedById = new Map(derivedResult.findings.map((d) => [d.id, d]));
+        const needsValidation = derivedResult.findings.filter(
+          (d) => d.status === "needs-validation" && !d.overBudget,
+        ).length;
+        const rejected = derivedResult.findings.filter((d) => d.status === "rejected").length;
+        const overBudget = derivedResult.overBudget;
+
+        let cameBack = 0;
+        let matchedByText = 0;
+        let newCount = kept.length;
+        if (roundN >= 2 && priorRoundFindings.length > 0) {
+          const matched = matchRoundFindings(keptAsSnapshots, priorRoundFindings);
+          cameBack = matched.cameBack;
+          matchedByText = matched.matchedByText;
+          newCount = matched.newCount;
+        }
+
+        const statsOut = {
+          needsValidation,
+          rejected,
+          cameBack,
+          new: newCount,
+          matchedByText,
+          matchedBySeverity,
+          unknownPrior,
+          unmarkedConfidence,
+          overBudget,
+          widened,
+        };
+        const statsSummary = `needsValidation=${needsValidation} rejected=${rejected} cameBack=${cameBack} new=${newCount} matchedByText=${matchedByText} matchedBySeverity=${matchedBySeverity} unknownPrior=${unknownPrior} unmarkedConfidence=${unmarkedConfidence} overBudget=${overBudget} widened=${widened}`;
+
+        if (needsValidation > 0) {
+          const validationFindings = derivedResult.findings
+            .map((f, idx) => ({ f, idx }))
+            .filter(({ f }) => f.status === "needs-validation" && !f.overBudget)
+            .sort(
+              (a, b) =>
+                SEVERITY_ORDER.indexOf(a.f.severity) - SEVERITY_ORDER.indexOf(b.f.severity) ||
+                a.idx - b.idx,
+            )
+            .map(({ f }) => ({
+              id: f.id,
+              key: f.key,
+              severity: f.severity,
+              location: f.location,
+              title: f.title,
+            }));
+          const { trend, inGoalCounts } = roundTrend(
+            statusFile,
+            roundN,
+            kept.filter((f) => f.severity !== "LOW" && findingGoal(f) === "in").length,
+            accepted,
+            ctx.flags.report as string[],
+            ctx.log,
+          );
+          const trendOut = { trend, ...(inGoalCounts ? { inGoalCounts } : {}) };
+          ctx.emit({
+            route: "validate",
+            fixTasks: "",
+            fixTaskIds: "",
+            appended: 0,
+            reopened: "",
+            deferred: 0,
+            outOfGoal: 0,
+            unmarked,
+            dropped,
+            validationFindings,
+            ...statsOut,
+            ...trendOut,
+            plan: rel(planAbs),
+            round: roundN,
+          });
+          ctx.log(
+            `challenge merge: validate — ${needsValidation} finding(s) need validation; plan unchanged; ${statsSummary}`,
+          );
+          return EXIT.OK;
+        }
+
+        const activeFindings = kept.filter((f) => derivedById.get(f.id)?.status !== "rejected");
+        const low = activeFindings.filter((f) => f.severity === "LOW");
+        const notLow = activeFindings
+          .filter((f) => f.severity !== "LOW")
+          .sort((a, b) => rank(a.severity) - rank(b.severity));
+        const tasks = notLow.filter((f) => findingGoal(f) === "in");
+        const outOfGoal = notLow.filter((f) => findingGoal(f) === "out");
+        const { trend, inGoalCounts } = roundTrend(
+          statusFile,
+          roundN,
+          tasks.length,
+          accepted,
+          ctx.flags.report as string[],
+          ctx.log,
+        );
+        const trendOut = { trend, ...(inGoalCounts ? { inGoalCounts } : {}) };
+
         // Each finding against earlier tasks with its location, severity and normalized title: an open one
         // runs again; a done one from this round is this round's re-run and is left alone;
         // otherwise (none, or every match done in an earlier round: the fix did not hold)
         // the finding is a new task.
         const merged = mergedTasks(before, ctx.cwd);
-        const fresh: Finding[] = [];
-        const open: Array<{ f: Finding; at: MergedTask }> = [];
-        const deferred: Finding[] = [...low];
+        type IdentifiedFinding = (typeof activeFindings)[number];
+        const fresh: IdentifiedFinding[] = [];
+        const open: Array<{ f: IdentifiedFinding; at: MergedTask }> = [];
+        const deferred: IdentifiedFinding[] = [...low];
         for (const f of outOfGoal) {
           const at = (merged.get(findingKey(f.location, f.severity, f.title)) ?? []).find(
             (t) => !t.done,
@@ -905,42 +956,48 @@ export const challengeCommand: CommandSpec = {
         const outRows = rows.length - lowRows;
 
         // More findings than one merge may add: no plan change, the owner picks at the pause.
-        const caps = planCaps(ctx.cwd);
         const most = maxChallengeTasks(caps);
         if (fresh.length > most) {
           if (rows.length > 0) appendLedgerRows(top, "deferrals", rows);
           ctx.emit({
             route: "pause",
             fixTasks: "",
+            fixTaskIds: "",
             appended: 0,
             reopened: "",
             deferred: lowRows,
             outOfGoal: outRows,
             unmarked,
             dropped,
+            ...statsOut,
             overflow: fresh.length,
             overflowLocations: fresh.map((f) => f.location).join(","),
+            overflowIds: fresh.map((f) => f.id).join(","),
             ...trendOut,
             plan: rel(planAbs),
             round: roundN,
           });
           ctx.log(
-            `challenge merge: pause — ${fresh.length} task(s) exceed what one merge adds (${most}); plan unchanged, ${lowRows} LOW and ${outRows} out-of-goal deferral row(s) written`,
+            `challenge merge: pause — ${fresh.length} task(s) exceed what one merge adds (${most}); plan unchanged, ${lowRows} LOW and ${outRows} out-of-goal deferral row(s) written; ${statsSummary}`,
           );
           return EXIT.OK;
         }
 
         // Reopened tasks carry this round in their Round value; the plan's lines keep their count.
         const reopened = [...new Map(open.map((x) => [x.at.task, x.at])).values()];
+        const reopenedIdByTask = new Map(open.map((x) => [x.at.task, x.f.id]));
         const stamped = stampRound(
           before,
           reopened.filter((t) => !t.rounds.includes(roundN)),
           roundN,
         );
         let fixTasks = reopened.map((t) => t.task);
+        const fixTaskIdPairs: string[] = reopened.map(
+          (t) => `${t.task}:${reopenedIdByTask.get(t.task) ?? ""}`,
+        );
         let after = stamped;
         if (fresh.length > 0) {
-          const firstTask = Math.max(0, ...parsePlanBlocks(before).tasks.map((t) => t.task)) + 1;
+          const firstTask = Math.max(0, ...planBlocks.tasks.map((t) => t.task)) + 1;
           const {
             text,
             tasks: added,
@@ -954,6 +1011,9 @@ export const challengeCommand: CommandSpec = {
           }
           after = text;
           fixTasks = [...fixTasks, ...added];
+          for (let i = 0; i < added.length; i++) {
+            fixTaskIdPairs.push(`${added[i]}:${fresh[i]!.id}`);
+          }
         }
 
         // Deferrals before the plan: a refused or failed append changes nothing, and a re-run
@@ -971,18 +1031,20 @@ export const challengeCommand: CommandSpec = {
         ctx.emit({
           route,
           fixTasks: fixTasks.join(","),
+          fixTaskIds: fixTaskIdPairs.join(","),
           appended: fresh.length,
           reopened: reopened.map((t) => t.task).join(","),
           deferred: lowRows,
           outOfGoal: outRows,
           unmarked,
           dropped,
+          ...statsOut,
           ...trendOut,
           plan: rel(planAbs),
           round: roundN,
         });
         ctx.log(
-          `challenge merge: ${route} — ${fresh.length} task(s) appended to ${rel(planAbs)}, ${reopened.length} open task(s) reported again, ${lowRows} LOW and ${outRows} out-of-goal deferral row(s) written, ${dropped} accepted`,
+          `challenge merge: ${route} — ${fresh.length} task(s) appended to ${rel(planAbs)}, ${reopened.length} open task(s) reported again, ${lowRows} LOW and ${outRows} out-of-goal deferral row(s) written, ${dropped} accepted; ${statsSummary}`,
         );
         return EXIT.OK;
       },

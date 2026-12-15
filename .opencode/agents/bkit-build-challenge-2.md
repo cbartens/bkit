@@ -81,6 +81,9 @@ tools:
      - `fixable` (`true|false`).
      - `location` (`file:line`).
      - `goal`: `in` or `out`, judged against the plan's `Context`, `Narrative`, `Success Criteria` and `Out of Scope`.
+     - `confidence` (`proven|likely|possible`): `proven` with proof, `likely` from read, `possible` if suspected.
+     - `evidence`: location only, no exploit payload.
+     - `prior`: returning id on round 2 only. Write no status.
      - `done when`: the end state the fix leaves.
      - `test first`: a test file and a test name that fails on the finding.
    - A crash or data loss that can happen by accident is always `in`.
@@ -119,7 +122,7 @@ Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-a
 <!-- bkit:task {N} start -->
 
 - [ ] **TASK {N}:** {title}
-      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}` · **Goal:** {in|out|unnamed-attacker}
+      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}` · **Goal:** {in|out|unnamed-attacker} · **Confidence:** {proven|likely|possible} · **Evidence:** {evidence} · **Prior:** {id, round 2 only}
   - **DONE WHEN:** {end state}
   - **TEST FIRST:**
     - `{test file}` `{test name}` fails on {what goes wrong}

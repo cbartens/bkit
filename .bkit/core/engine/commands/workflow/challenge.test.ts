@@ -6,6 +6,7 @@ import * as path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import type { StatusRow } from "../../ledgers/status";
 import { runCommand } from "../lib";
 import {
   acceptedLocations,
@@ -15,9 +16,11 @@ import {
   findingGoal,
   mergeFindings,
   parseFindings,
+  resolveAcceptedFindings,
 } from "./challenge";
 import type { Finding } from "./challenge";
 import { derivedTestMatrix, parsePlanBlocks } from "./plan-blocks";
+import { findingKey } from "./review-findings";
 import { checkPlanText, planCaps, readTestFirst } from "./tests";
 
 const MONTH = "202610";
@@ -49,6 +52,10 @@ const preMarkerRun = () =>
     `${JSON.stringify({ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" })}\n`,
   );
 const read = (rel: string) => fs.readFileSync(path.join(cwd, rel), "utf-8");
+const readIf = (rel: string): string | null => {
+  const abs = path.join(cwd, rel);
+  return fs.existsSync(abs) ? fs.readFileSync(abs, "utf-8") : null;
+};
 
 const planTask = (n: number) =>
   [
@@ -1347,6 +1354,8 @@ describe("challenge finding goal mark", () => {
     title: "Null deref",
     doneWhen: "guarded",
     tests: [],
+    confidence: "likely",
+    confidenceMarked: false,
     ...over,
   });
 
@@ -1785,5 +1794,1620 @@ describe("bkit challenge gate", () => {
     const r = await gate(`--file=${STATUS}`, "--base=origin/nope");
     expect(r.code).toBe(5);
     expect(rows()).toEqual([]);
+  });
+});
+
+describe("bkit challenge merge — shared findings integration", () => {
+  interface RichFinding extends F {
+    confidence?: "proven" | "likely" | "possible";
+    evidence?: string;
+    prior?: string;
+  }
+
+  const richBlock = (f: RichFinding, n: number) => {
+    const parts = [
+      `**Severity:** ${f.sev}`,
+      "**Class:** mechanical",
+      `**Fixable:** ${f.fixable === false ? "false" : "true"}`,
+      `**Location:** \`${f.loc}\``,
+    ];
+    if (f.goal !== undefined) parts.push(`**Goal:** ${f.goal}`);
+    if (f.confidence !== undefined) parts.push(`**Confidence:** ${f.confidence}`);
+    if (f.evidence !== undefined) parts.push(`**Evidence:** ${f.evidence}`);
+    if (f.prior !== undefined) parts.push(`**Prior:** ${f.prior}`);
+    return [
+      `<!-- bkit:task ${n} start -->`,
+      `- [ ] **TASK ${n}:** ${f.title ?? `Fix ${f.loc}`}`,
+      `  ${parts.join(" · ")}`,
+      `  - **DONE WHEN:** the bug at ${f.loc} is gone`,
+      "  - **TEST FIRST:**",
+      ...(f.tests ?? [`\`src/a.test.ts\` \`guards ${f.loc}\` fails on the bug at ${f.loc}`]).map(
+        (t) => `    - ${t}`,
+      ),
+      `<!-- bkit:task ${n} end -->`,
+    ].join("\n");
+  };
+
+  const richReport = (...findings: RichFinding[]) => {
+    const worst = findings.some((f) => f.sev === "CRITICAL")
+      ? "FAIL"
+      : findings.length > 0
+        ? "CONCERNS"
+        : "PASS";
+    return [
+      `Verdict: ${worst}`,
+      `Failures: ${findings.filter((f) => f.sev === "CRITICAL").length}`,
+      "",
+      "<!-- verdict:end -->",
+      "",
+      "# Build Challenge",
+      "",
+      "## Findings Log",
+      "",
+      ...findings.map((f, i) => richBlock(f, i + 1)),
+      "",
+      "## Notes",
+      "",
+      "None.",
+      "",
+    ].join("\n");
+  };
+
+  const writeStatus = (entries: Array<Record<string, unknown>>) =>
+    write(`${LOG}/status.jsonl`, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+  const findIdsInAdditiveFields = (json: Record<string, unknown>): string[] => {
+    const base = new Set(["route", "fixTasks", "overflowLocations", "plan", "reopened", "trend"]);
+    const found: string[] = [];
+    for (const [k, v] of Object.entries(json)) {
+      if (base.has(k)) continue;
+      const matches = JSON.stringify(v).match(/\bC\d+-\d+\b/g);
+      if (matches) found.push(...matches);
+    }
+    return [...new Set(found)];
+  };
+
+  it("challenge merge routes validate for unchecked possible HIGH or CRITICAL without modifying plan", async () => {
+    write(PLAN, plan(2));
+    writeStatus([{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }]);
+    const before = read(PLAN);
+
+    write(
+      R1,
+      richReport(
+        { sev: "HIGH", loc: "src/h.ts:10", title: "Possible high bug", confidence: "possible" },
+        { sev: "MEDIUM", loc: "src/m.ts:20", title: "Likely medium bug", confidence: "likely" },
+      ),
+    );
+    const highRes = await merge(...args([R1], 1));
+    expect(highRes.code, highRes.err).toBe(0);
+    expect(highRes.json).toMatchObject({
+      route: "validate",
+      needsValidation: 1,
+      appended: 0,
+      fixTasks: "",
+    });
+    expect(read(PLAN)).toBe(before);
+
+    write(
+      R1,
+      richReport({
+        sev: "CRITICAL",
+        loc: "src/c.ts:5",
+        title: "Possible critical bug",
+        confidence: "possible",
+      }),
+    );
+    const critRes = await merge(...args([R1], 1));
+    expect(critRes.code, critRes.err).toBe(0);
+    expect(critRes.json).toMatchObject({
+      route: "validate",
+      needsValidation: 1,
+      appended: 0,
+      fixTasks: "",
+    });
+    expect(read(PLAN)).toBe(before);
+  });
+
+  it("challenge merge excludes rejected findings from plan and builds confirmed and unsettled findings", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      richReport(
+        { sev: "HIGH", loc: "src/rej.ts:10", title: "False positive", confidence: "possible" },
+        { sev: "HIGH", loc: "src/conf.ts:20", title: "Real null deref", confidence: "possible" },
+        { sev: "HIGH", loc: "src/uns.ts:30", title: "Unsettled race", confidence: "possible" },
+      ),
+    );
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        id: "C1-1",
+        key: "src/rej.ts:10|HIGH|False positive",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "guard handles null",
+        evidence: { run: "pnpm test", files: ["src/rej.ts"] },
+        sha: "",
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        id: "C1-2",
+        key: "src/conf.ts:20|HIGH|Real null deref",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "confirmed",
+        basis: "ran",
+        why: "reproduced TypeError",
+        evidence: { run: "pnpm test", files: ["src/conf.ts"] },
+        sha: "",
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:03:00Z",
+        id: "C1-3",
+        key: "src/uns.ts:30|HIGH|Unsettled race",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "unsettled",
+        basis: "ran",
+        why: "timing could not be forced",
+        evidence: { run: "pnpm test", files: ["src/uns.ts"] },
+        sha: "",
+      },
+    ]);
+
+    const r = await merge(...args([R1], 1));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      rejected: 1,
+      needsValidation: 0,
+      appended: 2,
+    });
+    const updatedPlan = read(PLAN);
+    expect(updatedPlan).not.toContain("False positive");
+    expect(updatedPlan).not.toContain("src/rej.ts:10");
+    expect(updatedPlan).toContain("Real null deref");
+    expect(updatedPlan).toContain("Unsettled race");
+  });
+
+  it("challenge merge keeps a second distinct finding on the same line when one is accepted by id and key", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/same.ts:10",
+          title: "First bug on line 10",
+          confidence: "likely",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/same.ts:10",
+          title: "Second bug on line 10",
+          confidence: "likely",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/legacy.ts:5",
+          title: "Legacy accepted bug",
+          confidence: "likely",
+        },
+      ),
+    );
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/same.ts:10|HIGH|First bug on line 10",
+            severity: "HIGH",
+            location: "src/same.ts:10",
+            title: "First bug on line 10",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: "src/same.ts:10|HIGH|Second bug on line 10",
+            severity: "HIGH",
+            location: "src/same.ts:10",
+            title: "Second bug on line 10",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-3",
+            key: "src/legacy.ts:5|HIGH|Legacy accepted bug",
+            severity: "HIGH",
+            location: "src/legacy.ts:5",
+            title: "Legacy accepted bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    write(
+      `${LOG}/build-decision-1-1.md`,
+      [
+        "Status: DECIDED",
+        "Question: CHALLENGE",
+        "Run: 2026-10-01T00:00:00Z",
+        "",
+        "**Q1 — Task 3 C1-1 [src/same.ts:10]:** First bug on line 10.",
+        "Options: A) Accept / B) Fix now",
+        "Decision: A) Accept — acceptable risk",
+        "",
+        "**Q2 — Legacy bug in `src/legacy.ts:5`:** pre-P-1 item without finding id.",
+        "Options: A) Accept / B) Fix now",
+        "Decision: A) Accept — legacy accept",
+        "",
+      ].join("\n"),
+    );
+
+    const r = await merge(...args([R1], 1));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      dropped: 2,
+      appended: 1,
+    });
+    const updatedPlan = read(PLAN);
+    expect(updatedPlan).toContain("Second bug on line 10");
+    expect(updatedPlan).not.toContain("First bug on line 10");
+    expect(updatedPlan).not.toContain("Legacy accepted bug");
+  });
+
+  it("challenge merge derives stable ids across resume, exposes task and overflow ids, and prints all new counts in JSON and stderr", async () => {
+    write(PLAN, plan(2));
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/a.ts:10|HIGH|Alpha bug",
+            severity: "HIGH",
+            location: "src/a.ts:10",
+            title: "Alpha bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: "src/b.ts:20|HIGH|Beta bug",
+            severity: "HIGH",
+            location: "src/b.ts:20",
+            title: "Beta bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/a.ts:10",
+          title: "Alpha bug",
+          confidence: "likely",
+          prior: "C1-1",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/c.ts:30",
+          title: "Gamma bug",
+          prior: "C9-9",
+        },
+      ),
+    );
+
+    const first = await merge(...args([R1], 2));
+    expect(first.code, first.err).toBe(0);
+    expect(first.json).toMatchObject({
+      needsValidation: 0,
+      rejected: 0,
+      cameBack: 1,
+      new: 1,
+      matchedByText: 0,
+      matchedBySeverity: 0,
+      unknownPrior: 1,
+      unmarkedConfidence: 1,
+      overBudget: 0,
+      widened: 0,
+    });
+    for (const label of [
+      "needsValidation",
+      "rejected",
+      "cameBack",
+      "new",
+      "matchedByText",
+      "matchedBySeverity",
+      "unknownPrior",
+      "unmarkedConfidence",
+      "overBudget",
+      "widened",
+    ]) {
+      expect(first.err).toContain(label);
+    }
+    const firstIds = findIdsInAdditiveFields(first.json as Record<string, unknown>);
+    expect(firstIds).toContain("C1-1");
+    expect(firstIds).toContain("C2-2");
+
+    // Re-running on resume yields identical finding ids.
+    const resumed = await merge(...args([R1], 2));
+    expect(resumed.code, resumed.err).toBe(0);
+    expect(findIdsInAdditiveFields(resumed.json as Record<string, unknown>)).toEqual(firstIds);
+
+    // Overflow exposes finding ids additively alongside overflowLocations.
+    write(PLAN, plan(11));
+    writeStatus([{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }]);
+    const overflowFindings: RichFinding[] = Array.from({ length: 13 }, (_, k) => ({
+      sev: "HIGH",
+      loc: `src/ov.ts:${k + 1}`,
+      title: `Overflow bug ${k + 1}`,
+      confidence: "likely",
+    }));
+    write(R1, richReport(...overflowFindings));
+    const ov = await merge(...args([R1], 1));
+    expect(ov.code, ov.err).toBe(0);
+    expect(ov.json.overflow).toBe(13);
+    const ovIds = findIdsInAdditiveFields(ov.json as Record<string, unknown>);
+    expect(ovIds).toContain("C1-1");
+    expect(ovIds).toContain("C1-13");
+  });
+
+  it("challenge merge keeps severity pairs and settles both with one finding-check row", async () => {
+    write(PLAN, plan(2));
+    write(
+      R1,
+      richReport({
+        sev: "HIGH",
+        loc: "src/dup.ts:10",
+        title: "Missing auth check",
+        confidence: "possible",
+      }),
+    );
+    write(
+      R2,
+      richReport({
+        sev: "CRITICAL",
+        loc: "src/dup.ts:10",
+        title: "Missing auth check",
+        confidence: "possible",
+      }),
+    );
+    writeStatus([{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }]);
+
+    const beforeCheck = await merge(...args([R1, R2], 1));
+    expect(beforeCheck.code, beforeCheck.err).toBe(0);
+    expect(beforeCheck.json).toMatchObject({
+      route: "validate",
+      needsValidation: 2,
+      matchedBySeverity: 1,
+    });
+
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        id: "C1-1",
+        key: "src/dup.ts:10|HIGH|Missing auth check",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "auth middleware covers this route",
+        evidence: { run: "pnpm test", files: ["src/dup.ts"] },
+        sha: "",
+      },
+    ]);
+
+    const afterCheck = await merge(...args([R1, R2], 1));
+    expect(afterCheck.code, afterCheck.err).toBe(0);
+    expect(afterCheck.json).toMatchObject({
+      route: "none",
+      needsValidation: 0,
+      rejected: 2,
+      matchedBySeverity: 1,
+      appended: 0,
+    });
+  });
+
+  it("roundTrend inGoalCount filters accepted findings by key instead of bare location", async () => {
+    write(PLAN, plan(2));
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/same.ts:10|HIGH|First bug",
+            severity: "HIGH",
+            location: "src/same.ts:10",
+            title: "First bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: "src/same.ts:10|HIGH|Second bug",
+            severity: "HIGH",
+            location: "src/same.ts:10",
+            title: "Second bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    write(
+      `${LOG}/build-decision-1-1.md`,
+      [
+        "Status: DECIDED",
+        "Question: CHALLENGE",
+        "Run: 2026-10-01T00:00:00Z",
+        "",
+        "**Q1 — Task 3 C1-1 [src/same.ts:10]:** First bug.",
+        "Options: A) Accept / B) Fix now",
+        "Decision: A) Accept — acceptable",
+        "",
+      ].join("\n"),
+    );
+    write(
+      R1,
+      richReport({
+        sev: "HIGH",
+        loc: "src/same.ts:10",
+        title: "Second bug",
+        confidence: "likely",
+        prior: "C1-2",
+      }),
+    );
+
+    const r = await merge(...args([R1], 2));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "pause",
+      trend: "stuck",
+      inGoalCounts: "1->1",
+      appended: 1,
+    });
+  });
+
+  it("challenge merge proceeds to build over-budget unsettled findings once maxPerGroup checks are spent", async () => {
+    write(PLAN, plan(2));
+    write("package.json", JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 1 } } } }));
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/budget.ts:10",
+          title: "First suspect bug",
+          confidence: "possible",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/budget.ts:20",
+          title: "Second suspect bug",
+          confidence: "possible",
+        },
+      ),
+    );
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        id: "C1-1",
+        key: "src/budget.ts:10|HIGH|First suspect bug",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "repro disproved",
+        evidence: { run: "pnpm test", files: ["src/budget.ts"] },
+        sha: "",
+      },
+    ]);
+
+    const r = await merge(...args([R1], 1));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      needsValidation: 0,
+      rejected: 1,
+      overBudget: 1,
+      appended: 1,
+    });
+  });
+
+  it("challenge merge resets round-1 checked finding to needs-validation in round 2 when evidence.files were touched", async () => {
+    write(PLAN, plan(2));
+    write("src/stale.ts", "export const v = 1;\n");
+    const git = (gitArgs: string[]) =>
+      spawnSync("git", gitArgs, {
+        cwd,
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      });
+    git(["init"]);
+    git(["add", "src/stale.ts"]);
+    git(["commit", "-m", "initial"]);
+    const sha1 = git(["rev-parse", "HEAD"]).stdout.trim();
+
+    // Touch evidence file after round-1 check.
+    write("src/stale.ts", "export const v = 2;\n");
+
+    write(
+      R1,
+      richReport({
+        sev: "HIGH",
+        loc: "src/stale.ts:1",
+        title: "Stale suspect bug",
+        confidence: "possible",
+        prior: "C1-1",
+      }),
+    );
+    const baseRows = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/stale.ts:1|HIGH|Stale suspect bug",
+            severity: "HIGH",
+            location: "src/stale.ts:1",
+            title: "Stale suspect bug",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        id: "C1-1",
+        key: "src/stale.ts:1|HIGH|Stale suspect bug",
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "not reproducible in round 1",
+        evidence: { run: "pnpm test", files: ["src/stale.ts"] },
+        sha: sha1,
+      },
+    ];
+    writeStatus(baseRows);
+
+    const staleRes = await merge(...args([R1], 2));
+    expect(staleRes.code, staleRes.err).toBe(0);
+    expect(staleRes.json).toMatchObject({
+      route: "validate",
+      needsValidation: 1,
+      rejected: 0,
+      widened: 1,
+    });
+
+    // Re-checking in round 2 at the updated commit settles the finding again and clears widened.
+    git(["add", "src/stale.ts"]);
+    git(["commit", "-m", "round-2 edit"]);
+    const sha2 = git(["rev-parse", "HEAD"]).stdout.trim();
+    writeStatus([
+      ...baseRows,
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:03:00Z",
+        id: "C1-1",
+        key: "src/stale.ts:1|HIGH|Stale suspect bug",
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "rejected",
+        basis: "ran",
+        why: "still not reproducible in round 2",
+        evidence: { run: "pnpm test", files: ["src/stale.ts"] },
+        sha: sha2,
+      },
+    ]);
+    const settledRes = await merge(...args([R1], 2));
+    expect(settledRes.code, settledRes.err).toBe(0);
+    expect(settledRes.json).toMatchObject({
+      route: "none",
+      needsValidation: 0,
+      rejected: 1,
+      widened: 0,
+    });
+  });
+
+  it("resolveAcceptedFindings resolves renumbered ids against the build-challenge row preceding decision-counts", async () => {
+    write(PLAN, plan(2));
+    const decisionPath = `${LOG}/build-decision-1-1.md`;
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/renum.ts:10|HIGH|Original accepted bug",
+            severity: "HIGH",
+            location: "src/renum.ts:10",
+            title: "Original accepted bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: decisionPath,
+        questions: 1,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:10Z",
+        file: decisionPath,
+        q: 1,
+        answer: "A",
+        by: "owner",
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:03:00Z",
+        attempt: 2,
+        round: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/renum.ts:10|HIGH|Renumbered new bug",
+            severity: "HIGH",
+            location: "src/renum.ts:10",
+            title: "Renumbered new bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: "src/renum.ts:10|HIGH|Original accepted bug",
+            severity: "HIGH",
+            location: "src/renum.ts:10",
+            title: "Original accepted bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    // No Attempt: header — pause attempt must be resolved from the build-challenge row preceding decision-counts.
+    write(
+      decisionPath,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Run: 2026-10-01T00:00:00Z",
+        "",
+        "**Q1 — Task 3 C1-1 [src/renum.ts:10]:** Original accepted bug.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/renum.ts:10",
+          title: "Renumbered new bug",
+          confidence: "likely",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/renum.ts:10",
+          title: "Original accepted bug",
+          confidence: "likely",
+        },
+      ),
+    );
+
+    const r = await merge(...args([R1], 1));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "fix",
+      dropped: 1,
+      appended: 1,
+    });
+    const planText = fs.readFileSync(path.join(cwd, PLAN), "utf-8");
+    expect(planText).toContain("Renumbered new bug");
+    expect(planText).not.toContain("Original accepted bug");
+  });
+
+  it("challenge merge emits validationFindings with id and key in severity-then-report order when routing validate", async () => {
+    write(PLAN, plan(2));
+    writeStatus([{ type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" }]);
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/h.ts:10",
+          title: "Possible high race",
+          confidence: "possible",
+        },
+        {
+          sev: "CRITICAL",
+          loc: "src/c.ts:5",
+          title: "Possible critical leak",
+          confidence: "possible",
+        },
+      ),
+    );
+    const r = await merge(...args([R1], 1));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      route: "validate",
+      needsValidation: 2,
+    });
+    const vf = r.json?.validationFindings as Array<Record<string, unknown>>;
+    expect(vf).toHaveLength(2);
+    expect(vf[0]).toMatchObject({
+      severity: "CRITICAL",
+      location: "src/c.ts:5",
+      title: "Possible critical leak",
+    });
+    expect(typeof vf[0].id).toBe("string");
+    expect(typeof vf[0].key).toBe("string");
+    expect(vf[1]).toMatchObject({
+      severity: "HIGH",
+      location: "src/h.ts:10",
+      title: "Possible high race",
+    });
+    expect(typeof vf[1].id).toBe("string");
+    expect(typeof vf[1].key).toBe("string");
+  });
+
+  it("resolveAcceptedFindings ignores sibling ids in question prose and preserves legacy accepts containing alphanumeric dash tokens", () => {
+    const key1 = "src/a.ts:10|HIGH|Accepted primary bug";
+    const key2 = "src/a.ts:20|HIGH|Unaccepted sibling bug";
+    const keyR2 = "src/r2.ts:40|HIGH|Later round bug";
+    const decisionRel = `${LOG}/build-decision-1-1.md`;
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:01:00Z",
+        round: 1,
+        attempt: 1,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:10",
+            title: "Accepted primary bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: key2,
+            severity: "HIGH",
+            location: "src/a.ts:20",
+            title: "Unaccepted sibling bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: decisionRel,
+        pause: "CHALLENGE",
+        items: 3,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:03:00Z",
+        file: decisionRel,
+        q: 1,
+        answer: "A",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:03:01Z",
+        file: decisionRel,
+        q: 2,
+        answer: "A",
+        by: "owner",
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:03:02Z",
+        file: decisionRel,
+        q: 3,
+        answer: "A",
+        by: "owner",
+      },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:10:00Z",
+        round: 2,
+        attempt: 2,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C2-1",
+            key: keyR2,
+            severity: "HIGH",
+            location: "src/r2.ts:40",
+            title: "Later round bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ];
+    write(`${LOG}/status.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    write(
+      decisionRel,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Run: 2026-10-01T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Task 3 C1-1 [src/a.ts:10]:** Related to sibling C1-2 in src/a.ts:20.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+        "**Q2 — Legacy finding [src/legacy.ts:30]:** Mentions token V1-2 in prose.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+        "**Q3 — Task 4 C2-1 [src/r2.ts:40]:** Unknown in attempt 1 snapshot.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+
+    const accepted = resolveAcceptedFindings({
+      decisionFiles: [decisionRel],
+      read: readIf,
+      cwd,
+      rows,
+      workflow: "build",
+    });
+
+    expect(accepted.keys.has(key1)).toBe(true);
+    expect(accepted.keys.has(key2)).toBe(false);
+    expect(accepted.keys.has(keyR2)).toBe(false);
+    expect(accepted.locations.has("src/legacy.ts:30")).toBe(true);
+  });
+
+  it("challenge merge ignores superseded round-1 checks with unresolved sha when round 2 holds a fresh check", async () => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (...argv: string[]) => {
+      const res = spawnSync("git", argv, { cwd, env, encoding: "utf-8" });
+      expect(res.status, `git ${argv.join(" ")} failed: ${res.stderr}`).toBe(0);
+      return res.stdout.trim();
+    };
+    git("init", "-q", "-b", "feat/1237-test");
+    git("config", "commit.gpgsign", "false");
+    write("src/superseded.ts", "export const s = 1;\n");
+    write("src/unaffected.ts", "export const u = 1;\n");
+    git("add", "src/superseded.ts", "src/unaffected.ts");
+    git("commit", "-q", "-m", "init");
+    const validSha = git("rev-parse", "HEAD");
+
+    const key1 = findingKey("src/superseded.ts:1", "HIGH", "Superseded bug");
+    const key2 = findingKey("src/unaffected.ts:1", "HIGH", "Unaffected bug");
+
+    write(PLAN, plan(2));
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:01:00Z",
+        round: 1,
+        attempt: 1,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/superseded.ts:1",
+            title: "Superseded bug",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: key2,
+            severity: "HIGH",
+            location: "src/unaffected.ts:1",
+            title: "Unaffected bug",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        id: "C1-1",
+        key: key1,
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "round 1 rejected before rebase",
+        evidence: { run: "pnpm test", files: ["src/superseded.ts"] },
+        sha: "000000000000000000000000000000000000dead",
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:30Z",
+        id: "C1-2",
+        key: key2,
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "ran",
+        why: "round 1 unaffected finding rejected",
+        evidence: { run: "pnpm test", files: ["src/unaffected.ts"] },
+        sha: validSha,
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:05:00Z",
+        id: "C1-1",
+        key: key1,
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "rejected",
+        basis: "ran",
+        why: "round 2 fresh rejection supersedes round 1",
+        evidence: { run: "pnpm test", files: ["src/superseded.ts"] },
+        sha: validSha,
+      },
+    ]);
+
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/superseded.ts:1",
+          title: "Superseded bug",
+          goal: "in",
+          confidence: "possible",
+          prior: "C1-1",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/unaffected.ts:1",
+          title: "Unaffected bug",
+          goal: "in",
+          confidence: "possible",
+          prior: "C1-2",
+        },
+      ),
+    );
+
+    const res = await merge(...args([R1], 2));
+    expect(res.code, res.err).toBe(0);
+    expect(res.json).toMatchObject({
+      route: "none",
+      needsValidation: 0,
+      rejected: 2,
+      widened: 0,
+    });
+  });
+
+  it("resolveAcceptedFindings matches finding ids only in item title and ignores non-CHALLENGE pauses like UNPROVEN", () => {
+    const key1 = findingKey("src/a.ts:10", "HIGH", "Accepted challenge bug");
+    const key2 = findingKey("src/a.ts:20", "HIGH", "Sibling challenge bug");
+    const key3 = findingKey("src/crit.ts:30", "CRITICAL", "Unrelated critical bug");
+    const challengeDec = `${LOG}/build-decision-1-1.md`;
+    const unprovenDec = `${LOG}/build-decision-1-2.md`;
+    const legacyDec = `${LOG}/build-decision-1-3.md`;
+
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-10-01T00:01:00Z",
+        round: 1,
+        attempt: 1,
+        verdict: "FAIL",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:10",
+            title: "Accepted challenge bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: key2,
+            severity: "HIGH",
+            location: "src/a.ts:20",
+            title: "Sibling challenge bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-3",
+            key: key3,
+            severity: "CRITICAL",
+            location: "src/crit.ts:30",
+            title: "Unrelated critical bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: challengeDec,
+        pause: "CHALLENGE",
+        items: 1,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:02:30Z",
+        file: challengeDec,
+        q: 1,
+        answer: "A",
+        by: "owner",
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:03:00Z",
+        file: unprovenDec,
+        pause: "UNPROVEN",
+        items: 1,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:03:30Z",
+        file: unprovenDec,
+        q: 1,
+        answer: "A",
+        by: "headless",
+      },
+    ];
+    write(`${LOG}/status.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+
+    write(
+      challengeDec,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Run: 2026-10-01T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Task 3 C1-1 [src/a.ts:10]:** Mentions sibling C1-2 in src/a.ts:20 in prose.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+
+    write(
+      unprovenDec,
+      [
+        "Question: UNPROVEN",
+        "From: tests",
+        "Run: 2026-10-01T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Unproven test for C1-3 [src/crit.ts:30]:** Test could not prove red.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — rewrite the test",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+
+    write(
+      legacyDec,
+      [
+        "Status: DECIDED",
+        "",
+        "**Q1 — Legacy headerless finding [src/legacy.ts:44]:** Accepted without Question/From header.",
+        "Decision: Accept — owner accepted",
+        "",
+      ].join("\n"),
+    );
+
+    const accepted = resolveAcceptedFindings({
+      decisionFiles: [challengeDec, unprovenDec, legacyDec],
+      read: readIf,
+      cwd,
+      rows,
+      workflow: "build",
+    });
+
+    expect(accepted.keys.has(key1)).toBe(true);
+    expect(accepted.keys.has(key2)).toBe(false);
+    expect(accepted.keys.has(key3)).toBe(false);
+    expect(accepted.locations.has("src/crit.ts:30")).toBe(false);
+    expect(accepted.locations.has("src/legacy.ts:44")).toBe(true);
+  });
+
+  it("challenge merge includes legacy roundless round-1 snapshots in priorIds matching steps finish", async () => {
+    write(PLAN, plan(2));
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: "src/legacy.ts:10|HIGH|Legacy roundless bug",
+            severity: "HIGH",
+            location: "src/legacy.ts:10",
+            title: "Legacy roundless bug",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    write(
+      R1,
+      richReport({
+        sev: "HIGH",
+        loc: "src/legacy.ts:10",
+        title: "Legacy roundless bug",
+        confidence: "likely",
+        prior: "C1-1",
+      }),
+    );
+
+    const r = await merge(...args([R1], 2));
+    expect(r.code, r.err).toBe(0);
+    expect(r.json).toMatchObject({
+      unknownPrior: 0,
+      cameBack: 1,
+    });
+    const ids = findIdsInAdditiveFields(r.json as Record<string, unknown>);
+    expect(ids).toContain("C1-1");
+    expect(ids).not.toContain("C2-1");
+  });
+
+  it("resolveAcceptedFindings ignores assumed accepts rejected by the owner", () => {
+    const keyRejected = findingKey("src/auth.ts:10", "HIGH", "Rejected assumed finding");
+    const keyKept = findingKey("src/ok.ts:20", "MEDIUM", "Accepted finding");
+    const challengeDec = `${LOG}/build-decision-1-1.md`;
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        at: "2026-10-01T00:01:00Z",
+        round: 1,
+        attempt: 1,
+        verdict: "CONCERNS",
+        failures: 0,
+        artifacts: [R1],
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: keyRejected,
+            severity: "HIGH",
+            location: "src/auth.ts:10",
+            title: "Rejected assumed finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: keyKept,
+            severity: "MEDIUM",
+            location: "src/ok.ts:20",
+            title: "Accepted finding",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "decision-counts",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        file: challengeDec,
+        pause: "CHALLENGE",
+        items: 3,
+      },
+      {
+        type: "decision-answer",
+        workflow: "ship",
+        at: "2026-10-01T00:03:00Z",
+        file: challengeDec,
+        q: 1,
+        answer: "Accept (assumed) — minor (ask:false, LOCAL, 2026-10-01)",
+        by: "owner",
+        assumed: true,
+        rejected: true,
+      },
+      {
+        type: "decision-answer",
+        workflow: "ship",
+        at: "2026-10-01T00:03:01Z",
+        file: challengeDec,
+        q: 2,
+        answer: "Accept (assumed) — minor (ask:false, LOCAL, 2026-10-01)",
+        by: "owner",
+        assumed: true,
+        rejected: true,
+      },
+      {
+        type: "decision-answer",
+        workflow: "build",
+        at: "2026-10-01T00:03:02Z",
+        file: challengeDec,
+        q: 3,
+        answer: "Accept — owner confirmed",
+        by: "owner",
+      },
+    ];
+    write(`${LOG}/status.jsonl`, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+
+    write(
+      challengeDec,
+      [
+        "Question: CHALLENGE",
+        "From: challenge",
+        "Run: 2026-10-01T00:00:00Z",
+        "Attempt: 1",
+        "",
+        "**Q1 — Task 3 C1-1 [src/auth.ts:10]:** Rejected assumed accept by id.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+        "**Q2 — Legacy security finding [src/sec.ts:30]:** Rejected assumed accept by location.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+        "**Q3 — Task 4 C1-2 [src/ok.ts:20]:** Non-rejected accept stays accepted.",
+        "A) Accept — the item is recorded as accepted",
+        "B) Fix now — a fix task is added to the plan",
+        "Recommended: A) Accept — acceptable (step 5)",
+        "Default if unanswered: the run waits for you; taken as A when nobody can be asked",
+        "",
+      ].join("\n"),
+    );
+
+    const accepted = resolveAcceptedFindings({
+      decisionFiles: [challengeDec],
+      read: readIf,
+      cwd,
+      rows,
+      workflow: "build",
+    });
+
+    expect(accepted.keys.has(keyRejected)).toBe(false);
+    expect(accepted.locations.has("src/sec.ts:30")).toBe(false);
+    expect(accepted.keys.has(keyKept)).toBe(true);
+  });
+
+  it("challenge merge settles a stale same-round rejected check when superseded by a fresh HEAD check", async () => {
+    write(PLAN, plan(2));
+    write("src/stale-same.ts", "export const v = 1;\n");
+    write("src/stale-confirm.ts", "export const c = 1;\n");
+    const git = (gitArgs: string[]) =>
+      spawnSync("git", gitArgs, {
+        cwd,
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+      });
+    git(["init"]);
+    git(["add", "src/stale-same.ts", "src/stale-confirm.ts"]);
+    git(["commit", "-m", "initial"]);
+    const sha1 = git(["rev-parse", "HEAD"]).stdout.trim();
+
+    // Edit both evidence files and commit HEAD so sha1 checks are stale.
+    write("src/stale-same.ts", "export const v = 2;\n");
+    write("src/stale-confirm.ts", "export const c = 2;\n");
+    git(["add", "src/stale-same.ts", "src/stale-confirm.ts"]);
+    git(["commit", "-m", "edit both"]);
+    const sha2 = git(["rev-parse", "HEAD"]).stdout.trim();
+
+    write(
+      R1,
+      richReport(
+        {
+          sev: "HIGH",
+          loc: "src/stale-same.ts:1",
+          title: "Same-round re-rejected bug",
+          confidence: "possible",
+        },
+        {
+          sev: "HIGH",
+          loc: "src/stale-confirm.ts:1",
+          title: "Same-round confirmed bug",
+          confidence: "possible",
+        },
+      ),
+    );
+    const key1 = "src/stale-same.ts:1|HIGH|Same-round re-rejected bug";
+    const key2 = "src/stale-confirm.ts:1|HIGH|Same-round confirmed bug";
+    writeStatus([
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      // Stale round-2 rejected rows at sha1.
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:01:00Z",
+        id: "C2-1",
+        key: key1,
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "rejected",
+        basis: "ran",
+        why: "stale rejection 1",
+        evidence: { run: "pnpm test", files: ["src/stale-same.ts"] },
+        sha: sha1,
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:01:01Z",
+        id: "C2-2",
+        key: key2,
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "rejected",
+        basis: "ran",
+        why: "stale rejection 2",
+        evidence: { run: "pnpm test", files: ["src/stale-confirm.ts"] },
+        sha: sha1,
+      },
+      // Fresh superseding round-2 rows at sha2 (HEAD).
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:00Z",
+        id: "C2-1",
+        key: key1,
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "rejected",
+        basis: "ran",
+        why: "still disproved at HEAD",
+        evidence: { run: "pnpm test", files: ["src/stale-same.ts"] },
+        sha: sha2,
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-10-01T00:02:01Z",
+        id: "C2-2",
+        key: key2,
+        step: "build-challenge",
+        round: 2,
+        attempt: 2,
+        result: "confirmed",
+        basis: "ran",
+        why: "reproduced at HEAD",
+        evidence: { run: "pnpm test", files: ["src/stale-confirm.ts"] },
+        sha: sha2,
+      },
+    ]);
+
+    const res = await merge(...args([R1], 2));
+    expect(res.code, res.err).toBe(0);
+    expect(res.json).toMatchObject({
+      route: "fix",
+      needsValidation: 0,
+      rejected: 1,
+      widened: 0,
+      appended: 1,
+    });
+  });
+
+  it("challenge merge logs all-unmarked-confidence warning without double prefixing", async () => {
+    const unmarkedReport = [
+      "Verdict: CONCERNS",
+      "Failures: 0",
+      "<!-- verdict:end -->",
+      "",
+      "## Findings Log",
+      "",
+      "<!-- bkit:task 1 start -->",
+      "- [ ] **TASK 1:** Missing confidence warning check",
+      "      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `src/warn.ts:5` · **Goal:** in",
+      "  - **DONE WHEN:** fixed",
+      "  - **TEST FIRST:**",
+      "    - `src/warn.test.ts` `covers warning` fails on missing guard",
+      "<!-- bkit:task 1 end -->",
+    ].join("\n");
+    write(PLAN, plan(2));
+    write(R1, unmarkedReport);
+    const res = await merge(...args([R1], 1));
+    expect(res.code, res.err).toBe(0);
+    expect(res.err).toContain("all 1 finding(s) omit **Confidence:**; treating as likely");
+    expect(res.err).not.toContain("[bkit-challenge] [bkit-review]");
   });
 });

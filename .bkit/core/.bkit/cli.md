@@ -106,7 +106,7 @@ Size the build challenge (gate) and fold its reports into the plan (merge): in-g
 | Verb | Use | Flags | What it does |
 | --- | --- | --- | --- |
 | `gate` | workflow | **`--file`** `--base` | Size the run's diff ({base}...HEAD, docs/plans/** excluded) and name the reviewers: small runs challenge-2 alone, large runs both. Writes a challenge-gate status row. |
-| `merge` | workflow | **`--report`** **`--plan`** **`--log`** **`--round`** | Merge the challenge reports' findings into the plan as tasks (LOW and out-of-goal findings → deferral rows); prints the route: fix \| pause \| none. |
+| `merge` | workflow | **`--report`** **`--plan`** **`--log`** **`--round`** | Merge the challenge reports' findings into the plan as tasks (LOW and out-of-goal findings → deferral rows); prints the route: validate \| fix \| pause \| none. |
 
 ### `ci`
 
@@ -291,6 +291,16 @@ Repo facts for Step 1: owner/repo, current branch, and how far it trails dev.
 | --- | --- | --- | --- |
 | `info` | by hand | `--fetch` `--allow-detached` | owner/repo (gh, else the origin remote), the current branch, and commits behind origin/dev. |
 | `preflight` | by hand | `--owner-repo` | Advisory: whether gh can read the repo's Actions permissions (dispatch may 403 without them). |
+
+### `review`
+
+Inspect open review findings, build round-2 scope, and record engine-validated finding-check rows.
+
+<!-- prettier-ignore -->
+| Verb | Use | Flags | What it does |
+| --- | --- | --- | --- |
+| `open` | workflow | **`--step`** **`--file`** `--plan` `--artifact` `--round` `--workflow` `--log` `--fid` `--attempt` `--reset-log` | Print open findings with derived status and basis, emit unsettledHigh with plan task numbers and check history, and optionally write a round-2 scope artifact. |
+| `check` | workflow | **`--file`** **`--step`** **`--round`** **`--attempt`** **`--id`** **`--key`** **`--result`** **`--basis`** **`--why`** `--run` `--evidence-file` `--workflow` | Validate and append an engine-owned finding-check row to status.jsonl, with secret scrubbing, replay, and check-budget enforcement. |
 
 ### `roadmap`
 

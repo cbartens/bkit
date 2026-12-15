@@ -1,0 +1,574 @@
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { tierTimeouts } from "../../../../../vitest.timeout-budget";
+import { requireTsx } from "../../../../../vitest.tsx-bin";
+import { findingKey } from "./review-findings";
+
+const BUDGET = tierTimeouts(true);
+const CLI = path.resolve(".bkit/core/engine/cli.ts");
+const LOG_DIR = "docs/plans/202612/logs/1237-review-int";
+const STATUS = `${LOG_DIR}/status.jsonl`;
+
+let cwd: string;
+let env: NodeJS.ProcessEnv;
+
+function git(...args: string[]): string {
+  const res = spawnSync("git", args, { cwd, env, encoding: "utf-8" });
+  if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}
+
+function write(rel: string, body: string): void {
+  const abs = path.join(cwd, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, body);
+}
+
+function writeStatusRows(rows: object[]): void {
+  write(STATUS, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+}
+
+function readStatusRows(): Array<Record<string, unknown>> {
+  return fs
+    .readFileSync(path.join(cwd, STATUS), "utf-8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+}
+
+function bkit(...args: string[]) {
+  const res = spawnSync(requireTsx(), [CLI, ...args, "--json"], {
+    cwd,
+    env,
+    encoding: "utf-8",
+    timeout: BUDGET.testTimeout,
+  });
+  const text = res.stdout.trim();
+  const json = text ? (JSON.parse(text) as Record<string, unknown>) : undefined;
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr, json };
+}
+
+beforeEach(() => {
+  cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-review-int-")));
+  env = {
+    ...process.env,
+    BKIT_ENGINE_JOURNAL: "off",
+    GIT_AUTHOR_NAME: "test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  git("init", "-q", "-b", "dev");
+  git("config", "commit.gpgsign", "false");
+  write("package.json", JSON.stringify({ bkit: { workflows: { tasks: { maxPerGroup: 2 } } } }));
+  write("src/a.ts", "export const a = 1;\n");
+  write("src/b.ts", "export const b = 2;\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "base on dev");
+  git("update-ref", "refs/remotes/origin/dev", "dev");
+  git("checkout", "-q", "-b", "feat/1237-review-int");
+});
+
+afterEach(() => {
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
+
+describe("bkit review CLI integration", () => {
+  it("review open prints open findings with status basis and writes artifact", () => {
+    const sha = git("rev-parse", "HEAD");
+    const key1 = findingKey("src/a.ts:1", "HIGH", "Null dereference");
+    const key2 = findingKey("src/b.ts:1", "MEDIUM", "Missing log line");
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: sha,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:1",
+            title: "Null dereference",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: key2,
+            severity: "MEDIUM",
+            location: "src/b.ts:1",
+            title: "Missing log line",
+            goal: "in",
+            confidence: "likely",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-12-14T10:06:00Z",
+        id: "C1-1",
+        key: key1,
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "confirmed",
+        basis: "ran",
+        why: "reproduced with unit test",
+        evidence: { run: "pnpm bkit:test:file src/a.test.ts", files: ["src/a.ts"] },
+        sha,
+      },
+    ]);
+
+    const artifactRel = `${LOG_DIR}/build-review-open.md`;
+    const res = bkit(
+      "review",
+      "open",
+      "--step=build-challenge",
+      `--file=${STATUS}`,
+      `--artifact=${artifactRel}`,
+    );
+    expect(res.status, res.stderr).toBe(0);
+    const findings = res.json?.findings as Array<Record<string, unknown>>;
+    expect(findings).toHaveLength(2);
+    expect(findings[0]).toMatchObject({ id: "C1-1", status: "confirmed", statusBasis: "check" });
+
+    const artifact = fs.readFileSync(path.join(cwd, artifactRel), "utf-8");
+    expect(artifact).toContain("C1-1");
+    expect(artifact).toContain("confirmed");
+    expect(artifact).toContain("C1-2");
+  });
+
+  it("review open builds round-2 scope from round-1 commit plus stale-evidence files and falls back on unresolved base", () => {
+    write("src/a.ts", "export const a = 2;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "round 1 change");
+    const r1Sha = git("rev-parse", "HEAD");
+
+    // Touch src/b.ts after round 1 (in working tree/commit) -> makes check referencing src/b.ts stale.
+    write("src/b.ts", "export const b = 99;\n");
+    git("add", "src/b.ts");
+    git("commit", "-q", "-m", "round 1 fix");
+
+    const key1 = findingKey("src/b.ts:1", "HIGH", "Stale rejected finding");
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: r1Sha,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/b.ts:1",
+            title: "Stale rejected finding",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+      {
+        type: "finding-check",
+        workflow: "build",
+        at: "2026-12-14T10:06:00Z",
+        id: "C1-1",
+        key: key1,
+        step: "build-challenge",
+        round: 1,
+        attempt: 1,
+        result: "rejected",
+        basis: "read",
+        why: "was safe at round 1",
+        evidence: { run: "read src/b.ts", files: ["src/b.ts"] },
+        sha: r1Sha,
+      },
+    ]);
+
+    const artifactRel = `${LOG_DIR}/build-review-open-r2.md`;
+    const res = bkit(
+      "review",
+      "open",
+      "--step=build-challenge",
+      `--file=${STATUS}`,
+      "--round=2",
+      `--artifact=${artifactRel}`,
+    );
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.json?.widened).toEqual(["src/b.ts"]);
+    const artifact = fs.readFileSync(path.join(cwd, artifactRel), "utf-8");
+    expect(artifact).toContain("src/b.ts");
+
+    // Unresolved base sha -> falls back to whole-run diff with [bkit-review] warning and exits 0.
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: "f".repeat(40),
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/b.ts:1",
+            title: "Stale rejected finding",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+    const fallback = bkit(
+      "review",
+      "open",
+      "--step=build-challenge",
+      `--file=${STATUS}`,
+      "--round=2",
+      `--artifact=${LOG_DIR}/build-review-open-fallback.md`,
+    );
+    expect(fallback.status, fallback.stderr).toBe(0);
+    expect(fallback.stderr).toContain("[bkit-review]");
+  });
+
+  it("review check records finding-check row with scrubbed capped why and normalised evidence files", () => {
+    const sha = git("rev-parse", "HEAD");
+    const key1 = findingKey("src/a.ts:1", "HIGH", "Leak check");
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: sha,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:1",
+            title: "Leak check",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    const res = bkit(
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--step=build-challenge",
+      "--round=1",
+      "--attempt=1",
+      "--id=C1-1",
+      `--key=${key1}`,
+      "--result=rejected",
+      "--basis=read",
+      `--why=key AKIAIOSFODNN7EXAMPLE ${"z".repeat(600)}`,
+      `--run=https://user:secretpass@example.com/api ${"r".repeat(600)}`,
+      "--evidence-file=./src/a.ts:1",
+    );
+    expect(res.status, res.stderr).toBe(0);
+
+    const rows = readStatusRows();
+    const row = rows.at(-1) as Record<string, unknown>;
+    expect(row.type).toBe("finding-check");
+    expect(row.id).toBe("C1-1");
+    expect(row.key).toBe(key1);
+    expect(String(row.why)).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(String(row.why).length).toBeLessThanOrEqual(500);
+    const evidence = row.evidence as { run: string; files: string[] };
+    expect(evidence.run).not.toContain("secretpass");
+    expect(evidence.run.length).toBeLessThanOrEqual(500);
+    expect(evidence.files).toEqual(["src/a.ts"]);
+  });
+
+  it("review check replays identical retry with replayed true and refuses different result for checked finding", () => {
+    const sha = git("rev-parse", "HEAD");
+    const key1 = findingKey("src/a.ts:1", "HIGH", "Retry test");
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: sha,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:1",
+            title: "Retry test",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    const args = [
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--step=build-challenge",
+      "--round=1",
+      "--attempt=1",
+      "--id=C1-1",
+      `--key=${key1}`,
+      "--result=confirmed",
+      "--basis=ran",
+      "--why=reproduced",
+      "--run=pnpm bkit:test:file src/a.test.ts",
+      "--evidence-file=src/a.ts",
+    ];
+    const first = bkit(...args);
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.json?.replayed).toBe(false);
+    const countAfterFirst = readStatusRows().length;
+
+    const second = bkit(...args);
+    expect(second.status, second.stderr).toBe(0);
+    expect(second.json?.replayed).toBe(true);
+    expect(readStatusRows()).toHaveLength(countAfterFirst);
+
+    const conflict = bkit(
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--step=build-challenge",
+      "--round=1",
+      "--attempt=1",
+      "--id=C1-1",
+      `--key=${key1}`,
+      "--result=rejected",
+      "--basis=read",
+      "--why=actually fine",
+      "--evidence-file=src/a.ts",
+    );
+    expect(conflict.status).not.toBe(0);
+    expect(conflict.stderr).toContain("[bkit-review]");
+    expect(readStatusRows()).toHaveLength(countAfterFirst);
+  });
+
+  it("review check refuses unknown id, key mismatch, out-of-set result, rejection without evidence, and spent budget", () => {
+    const sha = git("rev-parse", "HEAD");
+    const key1 = findingKey("src/a.ts:1", "HIGH", "Finding 1");
+    const key2 = findingKey("src/a.ts:2", "HIGH", "Finding 2");
+    const key3 = findingKey("src/a.ts:3", "HIGH", "Finding 3");
+    writeStatusRows([
+      { type: "workflow-started", workflow: "build", at: "2026-12-14T10:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-challenge",
+        status: "DONE",
+        at: "2026-12-14T10:05:00Z",
+        round: 1,
+        attempt: 1,
+        parentSha: sha,
+        verdict: "CONCERNS",
+        challengeFindings: [
+          {
+            id: "C1-1",
+            key: key1,
+            severity: "HIGH",
+            location: "src/a.ts:1",
+            title: "Finding 1",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-2",
+            key: key2,
+            severity: "HIGH",
+            location: "src/a.ts:2",
+            title: "Finding 2",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+          {
+            id: "C1-3",
+            key: key3,
+            severity: "HIGH",
+            location: "src/a.ts:3",
+            title: "Finding 3",
+            goal: "in",
+            confidence: "possible",
+            confidenceMarked: true,
+          },
+        ],
+      },
+    ]);
+
+    // Unknown id
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-99",
+        `--key=${key1}`,
+        "--result=confirmed",
+        "--basis=ran",
+        "--why=x",
+        "--evidence-file=src/a.ts",
+      ).status,
+    ).not.toBe(0);
+
+    // Key mismatch
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-1",
+        `--key=${key2}`,
+        "--result=confirmed",
+        "--basis=ran",
+        "--why=x",
+        "--evidence-file=src/a.ts",
+      ).status,
+    ).not.toBe(0);
+
+    // Out-of-set result
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-1",
+        `--key=${key1}`,
+        "--result=dismissed",
+        "--basis=read",
+        "--why=x",
+        "--evidence-file=src/a.ts",
+      ).status,
+    ).not.toBe(0);
+
+    // Rejection without evidence
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-1",
+        `--key=${key1}`,
+        "--result=rejected",
+        "--basis=read",
+        "--why=not a bug",
+      ).status,
+    ).not.toBe(0);
+
+    // Fill budget (maxPerGroup = 2)
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-1",
+        `--key=${key1}`,
+        "--result=confirmed",
+        "--basis=ran",
+        "--why=first",
+        "--evidence-file=src/a.ts",
+      ).status,
+    ).toBe(0);
+    expect(
+      bkit(
+        "review",
+        "check",
+        `--file=${STATUS}`,
+        "--step=build-challenge",
+        "--round=1",
+        "--attempt=1",
+        "--id=C1-2",
+        `--key=${key2}`,
+        "--result=confirmed",
+        "--basis=ran",
+        "--why=second",
+        "--evidence-file=src/a.ts",
+      ).status,
+    ).toBe(0);
+
+    // Third check exceeds budget -> refused
+    const third = bkit(
+      "review",
+      "check",
+      `--file=${STATUS}`,
+      "--step=build-challenge",
+      "--round=1",
+      "--attempt=1",
+      "--id=C1-3",
+      `--key=${key3}`,
+      "--result=confirmed",
+      "--basis=ran",
+      "--why=third",
+      "--evidence-file=src/a.ts",
+    );
+    expect(third.status).not.toBe(0);
+    expect(third.stderr).toContain("[bkit-review]");
+  });
+});

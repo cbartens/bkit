@@ -7,7 +7,7 @@ import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionItems, gateRerunAtCounts, settledPause, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import { oneLine } from "../../shared/text.js";
-import { challengeResolution, taskVerified } from "./summary-findings.js";
+import { challengeResolution, challengeRowVerdict, taskVerified, } from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
 /** What a taken-over test's red state proves, in the summary's words. */
 const handedWords = (state) => {
@@ -345,6 +345,18 @@ export function buildSummary(input) {
     const concerns = [];
     const resolved = new Map();
     const resolvedFindings = [];
+    const rejectedFindings = [];
+    const unsettledHighFindings = [];
+    const unmarkedFindings = [];
+    const mergeByFinding = (target, incoming) => {
+        for (const item of incoming) {
+            const idx = target.findIndex((x) => x.key === item.key || x.id === item.id);
+            if (idx >= 0)
+                target[idx] = item;
+            else
+                target.push(item);
+        }
+    };
     const reassessed = [];
     const read = (rel) => input.read(rel);
     // Debug: a reproduce step that could not reproduce is a re-run, not a failure.
@@ -430,19 +442,44 @@ export function buildSummary(input) {
                 fails.push(`${g.label} FAIL`);
             continue;
         }
+        if (workflow === "build" && g.step === "build-challenge") {
+            const assessment = challengeResolution(input, row, index, tasks);
+            if (assessment !== undefined) {
+                mergeByFinding(rejectedFindings, assessment.rejected);
+                mergeByFinding(unsettledHighFindings, assessment.unsettledHigh);
+                mergeByFinding(unmarkedFindings, assessment.unmarkedFindings);
+                if (assessment.effectiveVerdict === "FAIL" ||
+                    assessment.effectiveVerdict === "CONCERNS" ||
+                    row.verdict === "FAIL" ||
+                    row.verdict === "CONCERNS") {
+                    fails.push(...assessment.failures);
+                    concerns.push(...assessment.concerns);
+                    resolvedFindings.push(...assessment.resolved);
+                    if (assessment.flooredVerdict === "FAIL" && assessment.failures.length === 0) {
+                        fails.push(`${g.label} FAIL`);
+                    }
+                    else if (assessment.flooredVerdict === "CONCERNS" &&
+                        assessment.failures.length === 0 &&
+                        assessment.concerns.length === 0) {
+                        concerns.push(`${g.label} CONCERNS`);
+                    }
+                }
+                continue;
+            }
+            const floored = challengeRowVerdict(input, row, tasks);
+            if (floored === "FAIL") {
+                fails.push(`${g.label} FAIL`);
+                continue;
+            }
+            if (floored === "CONCERNS") {
+                concerns.push(`${g.label} CONCERNS`);
+                continue;
+            }
+        }
         if (row.verdict !== "FAIL" && row.verdict !== "CONCERNS")
             continue;
         if (g.step === "debug-failure-reproduce" && notReproduced)
             continue;
-        if (workflow === "build" && g.step === "build-challenge") {
-            const assessment = challengeResolution(input, row, index, tasks);
-            if (assessment !== undefined) {
-                fails.push(...assessment.failures);
-                concerns.push(...assessment.concerns);
-                resolvedFindings.push(...assessment.resolved);
-                continue;
-            }
-        }
         if (workflow === "build" &&
             g.step === "build-plan-current" &&
             tasks.length > 0 &&
@@ -615,7 +652,10 @@ export function buildSummary(input) {
         const artifact = artifactsOf(row)
             .map((a) => `\`${a}\``)
             .join(", ");
-        out.push(`| ${g.label} | ${str(row.verdict) ?? "-"} | ${typeof row.failures === "number" ? row.failures : "-"} | ${g.rows.length} | ${artifact || "-"} |`);
+        const displayVerdict = workflow === "build" && g.step === "build-challenge"
+            ? challengeRowVerdict(input, row, tasks)
+            : (str(row.verdict) ?? "-");
+        out.push(`| ${g.label} | ${displayVerdict} | ${typeof row.failures === "number" ? row.failures : "-"} | ${g.rows.length} | ${artifact || "-"} |`);
     }
     out.push("", "## Resolved Findings", "");
     const resolutions = groups
@@ -629,7 +669,10 @@ export function buildSummary(input) {
     for (const { g, row } of groups
         .flatMap((g) => g.rows.map(({ row, index }) => ({ g, row, index })))
         .sort((a, b) => a.index - b.index)) {
-        out.push(`| ${g.label} | ${str(row.verdict) ?? "-"} | ${String(row.attempt ?? "-")} | ${artifactsOf(row)
+        const displayVerdict = workflow === "build" && g.step === "build-challenge"
+            ? challengeRowVerdict(input, row, tasks)
+            : (str(row.verdict) ?? "-");
+        out.push(`| ${g.label} | ${displayVerdict} | ${String(row.attempt ?? "-")} | ${artifactsOf(row)
             .map((a) => `\`${a}\``)
             .join(", ") || "-"} |`);
     }
@@ -641,7 +684,11 @@ export function buildSummary(input) {
         out.push("", "## Challenge", "");
         if (skipped)
             out.push(`- challenge-1 skipped: small change (${String(gate.linesChanged)} lines, ${String(gate.filesChanged)} files)`);
-        if (appended.length === 0 && low.length === 0 && !skipped)
+        const totalUnmarkedConfidence = unmarkedFindings.length;
+        const hasValidationSummary = rejectedFindings.length > 0 ||
+            unsettledHighFindings.length > 0 ||
+            totalUnmarkedConfidence > 0;
+        if (appended.length === 0 && low.length === 0 && !skipped && !hasValidationSummary)
             out.push("None");
         for (const t of appended)
             out.push(`- Task ${t.task} — ${SEVERITY.exec(t.text)[1]} — ${t.done ? "ticked" : "not ticked"} (\`${t.path}\`)`);
@@ -649,6 +696,29 @@ export function buildSummary(input) {
             const state = r.status === "CLOSED" ? "closed" : "deferred";
             const label = r.reason === "out-of-goal" ? `Out of goal, ${String(r.severity ?? "?")}` : "LOW";
             out.push(`- ${label}, ${state}: ${String(r.key ?? "")} — ${String(r.description ?? "")}`);
+        }
+        if (totalUnmarkedConfidence > 0) {
+            out.push(`- unmarkedConfidence: ${totalUnmarkedConfidence}`);
+        }
+        const ranRejected = rejectedFindings.filter((r) => r.basis !== "read");
+        const readRejected = rejectedFindings.filter((r) => r.basis === "read");
+        if (ranRejected.length > 0) {
+            out.push("", "### Rejected Findings", "");
+            for (const r of ranRejected) {
+                out.push(`- ${r.id} ${r.severity} ${r.location} — ${r.title} (${r.basis}): ${oneLine(r.why)}`);
+            }
+        }
+        if (readRejected.length > 0) {
+            out.push("", "### Read-Based Rejections", "");
+            for (const r of readRejected) {
+                out.push(`- ${r.id} ${r.severity} ${r.location} — ${r.title} (read-based): ${oneLine(r.why)}`);
+            }
+        }
+        if (unsettledHighFindings.length > 0) {
+            out.push("", "### Unsettled High/Critical Findings", "");
+            for (const u of unsettledHighFindings) {
+                out.push(`- ${u.id} ${u.severity} ${u.location} — ${u.title}${u.why ? `: ${oneLine(u.why)}` : ""}`);
+            }
         }
     }
     if (workflow === "build" || workflow === "debug") {

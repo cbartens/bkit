@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 85426,
-    "reason": "1155: landing-review fixes for Step 14 APPROVED_SENSITIVE, debug Q1/headless resume, and TESTS_LOOP item shape"
+    "ceiling": 85507,
+    "reason": "1237: shared findings engine challenge prompts and build workflow validation"
   },
   "workflows": {
-    "ceiling": 56717,
-    "reason": "1155: landing-review fixes for Step 14 APPROVED_SENSITIVE, debug Q1/headless resume, and TESTS_LOOP item shape"
+    "ceiling": 56987,
+    "reason": "1237: shared findings engine challenge prompts and build workflow validation"
   }
 }

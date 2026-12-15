@@ -41,8 +41,16 @@ import {
 } from "../../shared/chats.js";
 import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
+import { resolveAcceptedFindings } from "./open-decision.js";
 import { readStatusEvents } from "./status.js";
-import { parsePlanBlocks } from "./plan-blocks.js";
+import { parsePlanBlocks, type PlanTaskBlock } from "./plan-blocks.js";
+import {
+  activeRunRows,
+  deriveFindingStatuses,
+  reviewVerdict,
+  snapshotFindings,
+  type SnapshotFinding,
+} from "./review-findings.js";
 import { readTestFirst } from "./tests.js";
 
 type Row = StatusEvent & Record<string, unknown>;
@@ -238,6 +246,8 @@ export function buildBlock(
   rows: Row[],
   plans: string[],
   deferrals: Array<Record<string, unknown>>,
+  decisionDir?: string,
+  cwd?: string,
 ): BuildBlock {
   const steps = rows.filter((r) => r.type === "step-done");
   const verify = steps
@@ -264,10 +274,13 @@ export function buildBlock(
     .filter((r) => r.type === "challenge-gate")
     .at(-1);
   let findings: NonNullable<NonNullable<BuildBlock["challenge"]>["findings"]> | null = null;
+  let challengeVerdict: string | null = ch ? str(ch.verdict) : null;
   if (ch !== undefined) {
     const f = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+    const allPlanTasks: PlanTaskBlock[] = [];
     for (const file of plans.filter((p) => fs.existsSync(p)))
       for (const t of parsePlanBlocks(fs.readFileSync(file, "utf-8")).tasks) {
+        allPlanTasks.push(t);
         const sev = APPENDED_SEVERITY.exec(t.text)?.[1] as keyof typeof f | undefined;
         if (sev !== undefined && sev !== "LOW") f[sev]++;
       }
@@ -282,6 +295,100 @@ export function buildBlock(
         .map((r) => String(r.key)),
     ).size;
     findings = { total: f.CRITICAL + f.HIGH + f.MEDIUM + f.LOW, ...f };
+    const activeChallengeSteps = activeRunRows(rows, "build").filter(
+      (r) => r.type === "step-done" && r.step === "build-challenge",
+    );
+    const latestCh = activeChallengeSteps.at(-1);
+    if (latestCh !== undefined) {
+      const round = typeof latestCh.round === "number" ? latestCh.round : 1;
+      const latestByRound = new Map<number, (typeof activeChallengeSteps)[number]>();
+      for (const r of activeChallengeSteps) {
+        const rowRound = typeof r.round === "number" ? r.round : 1;
+        if (rowRound > round) continue;
+        latestByRound.set(rowRound, r);
+      }
+      const folded: SnapshotFinding[] = [];
+      const idxByKey = new Map<string, number>();
+      const idxById = new Map<string, number>();
+      let hasSnapshot = false;
+      let missingReport = false;
+      for (const rowRound of [...latestByRound.keys()].sort((a, b) => a - b)) {
+        const r = latestByRound.get(rowRound)!;
+        if (r.challengeFindings === null) {
+          missingReport = true;
+          continue;
+        }
+        const snap = snapshotFindings(r.challengeFindings, { prefix: "C", round: rowRound });
+        if (snap === undefined) continue;
+        hasSnapshot = true;
+        for (const item of snap) {
+          const existingIdx = idxByKey.get(item.key) ?? idxById.get(item.id);
+          if (existingIdx !== undefined) {
+            const prev = folded[existingIdx]!;
+            if (prev.key !== item.key) idxByKey.delete(prev.key);
+            if (prev.id !== item.id) idxById.delete(prev.id);
+            folded[existingIdx] = item;
+            idxByKey.set(item.key, existingIdx);
+            idxById.set(item.id, existingIdx);
+          } else {
+            const idx = folded.length;
+            folded.push(item);
+            idxByKey.set(item.key, idx);
+            idxById.set(item.id, idx);
+          }
+        }
+      }
+      if (hasSnapshot || missingReport) {
+        let acceptedKeys: Set<string> | undefined;
+        let acceptedLocations: Set<string> | undefined;
+        if (hasSnapshot && decisionDir !== undefined && fs.existsSync(decisionDir)) {
+          const decisionFiles = fs
+            .readdirSync(decisionDir)
+            .filter((name) => name.startsWith("build-decision-") && name.endsWith(".md"));
+          if (decisionFiles.length > 0) {
+            const statusPath = path.join(decisionDir, "status.jsonl");
+            const diskRows = fs.existsSync(statusPath) ? readStatusEvents(statusPath) : undefined;
+            const diskStarts =
+              diskRows?.filter((r) => r.type === "workflow-started" && r.workflow === "build")
+                .length ?? 0;
+            const rowStarts = rows.filter(
+              (r) => r.type === "workflow-started" && r.workflow === "build",
+            ).length;
+            const accepted = resolveAcceptedFindings({
+              decisionFiles,
+              read: (relFile) => {
+                const p = path.join(decisionDir, relFile);
+                return fs.existsSync(p) ? fs.readFileSync(p, "utf-8") : null;
+              },
+              cwd: cwd ?? decisionDir,
+              rows: diskRows !== undefined && diskStarts > rowStarts ? diskRows : rows,
+              workflow: "build",
+              fallbackFindings: folded,
+            });
+            acceptedKeys = accepted.keys;
+            acceptedLocations = accepted.locations;
+          }
+        }
+        const derived = hasSnapshot
+          ? deriveFindingStatuses({
+              findings: folded,
+              rows,
+              workflow: "build",
+              step: "build-challenge",
+              round,
+              planTasks: allPlanTasks,
+              acceptedKeys,
+              acceptedLocations,
+              ...(cwd !== undefined ? { cwd } : {}),
+            }).findings
+          : [];
+        challengeVerdict = reviewVerdict({
+          headerVerdict: str(latestCh.verdict) ?? "PASS",
+          derived,
+          ...(missingReport ? { missingReport: true } : {}),
+        });
+      }
+    }
   }
   return {
     verify,
@@ -289,7 +396,7 @@ export function buildBlock(
     holistic: hol ? { verdict: str(hol.verdict), failures: num(hol.failures) } : null,
     challenge: ch
       ? {
-          verdict: str(ch.verdict),
+          verdict: challengeVerdict,
           findings,
           ...(gate === undefined
             ? {}
@@ -552,6 +659,7 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "correction-candidate",
   "correction-succeeded",
   "decision-answer",
+  "finding-check",
 ]);
 
 /** The `session` fingerprints on the run's status rows, in row order, each once. */

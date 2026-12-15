@@ -2975,4 +2975,267 @@ describe("buildSummary", () => {
       expect(section).toContain(`state unknown (${gone} not found)`);
     });
   }
+
+  it("buildSummary floors a raw PASS build-challenge row via reviewVerdict when unchecked or unsettled findings remain", () => {
+    const started = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const uncheckedHigh = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      attempt: 1,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      artifacts: ["logs/challenge-1.md"],
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/h.ts:10|HIGH|Possible high finding",
+          severity: "HIGH",
+          location: "src/h.ts:10",
+          title: "Possible high finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    const sHigh = buildSummary(input({ rows: [started, uncheckedHigh] }));
+    expect(sHigh.verdict).toBe("CONCERNS");
+    expect(sHigh.markdown).toMatch(/\| build-challenge \| CONCERNS \|/);
+    expect(sHigh.markdown).not.toMatch(/\| build-challenge \| PASS \|/);
+
+    const unsettledCrit = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      attempt: 1,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      artifacts: ["logs/challenge-1.md"],
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/c.ts:5|CRITICAL|Possible critical finding",
+          severity: "CRITICAL",
+          location: "src/c.ts:5",
+          title: "Possible critical finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    const unsettledCheck = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:01:00Z",
+      id: "C1-1",
+      key: "src/c.ts:5|CRITICAL|Possible critical finding",
+      step: "build-challenge",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "ran",
+      why: "inconclusive",
+      evidence: { run: "pnpm test", files: ["src/c.ts"] },
+      sha: "",
+    };
+    const sCrit = buildSummary(input({ rows: [started, unsettledCrit, unsettledCheck] }));
+    expect(sCrit.verdict).toBe("FAIL");
+    expect(sCrit.markdown).toMatch(/\| build-challenge \| FAIL \|/);
+    expect(sCrit.markdown).not.toMatch(/\| build-challenge \| PASS \|/);
+  });
+
+  it("buildSummary does not stay PASS when an unsettled HIGH or CRITICAL finding has a verified task without a red test", () => {
+    const started = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const planText = [
+      "### TASK GROUP 2 — Challenge Round 1",
+      "",
+      "<!-- bkit:task 3 start -->",
+      "- [x] **TASK 3:** Unsettled critical finding",
+      "  **Severity:** CRITICAL · **Location:** `src/c.ts:5` · **Round:** 1",
+      "<!-- bkit:task 3 end -->",
+      "",
+    ].join("\n");
+    const chRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      attempt: 1,
+      round: 1,
+      verdict: "PASS",
+      failures: 0,
+      artifacts: ["logs/challenge-1.md"],
+      challengeFindings: [
+        {
+          id: "C1-1",
+          key: "src/c.ts:5|CRITICAL|Unsettled critical finding",
+          severity: "CRITICAL",
+          location: "src/c.ts:5",
+          title: "Unsettled critical finding",
+          goal: "in",
+          confidence: "possible",
+          confidenceMarked: true,
+        },
+      ],
+    };
+    const checkRow = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:01:00Z",
+      id: "C1-1",
+      key: "src/c.ts:5|CRITICAL|Unsettled critical finding",
+      step: "build-challenge",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "ran",
+      why: "inconclusive",
+      evidence: { run: "pnpm test", files: ["src/c.ts"] },
+      sha: "",
+    };
+    const verifyRow = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-plan-verify",
+      group: 2,
+      verdict: "PASS",
+      artifacts: [],
+    };
+    const s = buildSummary(
+      input({
+        rows: [started, chRow, checkRow, verifyRow],
+        plans: [{ path: "docs/plans/202610/test-plan.md", text: planText }],
+      }),
+    );
+    expect(s.verdict).toBe("FAIL");
+  });
+
+  it("buildSummary uses later-round finding checks to settle round-1 CRITICAL findings and deduplicates cross-round lists", () => {
+    const started = {
+      type: "workflow-started",
+      workflow: "build",
+      at: "2026-10-01T00:00:00Z",
+    };
+    const critFinding = {
+      id: "C1-1",
+      key: "src/c.ts:10|CRITICAL|Possible critical finding",
+      severity: "CRITICAL",
+      location: "src/c.ts:10",
+      title: "Possible critical finding",
+      goal: "in",
+      confidence: "possible",
+      confidenceMarked: true,
+    };
+    const unmarkedFinding = {
+      id: "C1-2",
+      key: "src/m.ts:20|MEDIUM|Unmarked medium finding",
+      severity: "MEDIUM",
+      location: "src/m.ts:20",
+      title: "Unmarked medium finding",
+      goal: "in",
+      confidence: "likely",
+      confidenceMarked: false,
+    };
+    const round1 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      attempt: 1,
+      round: 1,
+      verdict: "FAIL",
+      failures: 1,
+      artifacts: ["logs/challenge-1.md"],
+      challengeFindings: [critFinding, unmarkedFinding],
+    };
+    const round1UnsettledCheck = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:01:00Z",
+      id: "C1-1",
+      key: critFinding.key,
+      step: "build-challenge",
+      round: 1,
+      attempt: 1,
+      result: "unsettled",
+      basis: "ran",
+      why: "inconclusive in round 1",
+      evidence: { run: "pnpm test", files: ["src/c.ts"] },
+      sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    };
+    const round2 = {
+      type: "step-done",
+      workflow: "build",
+      step: "build-challenge",
+      attempt: 1,
+      round: 2,
+      verdict: "FAIL",
+      failures: 1,
+      artifacts: ["logs/challenge-2.md"],
+      challengeFindings: [
+        { ...critFinding, prior: "C1-1" },
+        { ...unmarkedFinding, prior: "C1-2" },
+      ],
+    };
+    const round2RejectedCrit = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:02:00Z",
+      id: "C1-1",
+      key: critFinding.key,
+      step: "build-challenge",
+      round: 2,
+      attempt: 1,
+      result: "rejected",
+      basis: "ran",
+      why: "disproved by regression run in round 2",
+      evidence: { run: "pnpm test", files: ["src/c.ts"] },
+      sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    const round2RejectedUnmarked = {
+      type: "finding-check",
+      workflow: "build",
+      at: "2026-10-01T00:02:30Z",
+      id: "C1-2",
+      key: unmarkedFinding.key,
+      step: "build-challenge",
+      round: 2,
+      attempt: 1,
+      result: "rejected",
+      basis: "ran",
+      why: "not reproducible in round 2",
+      evidence: { run: "pnpm test", files: ["src/m.ts"] },
+      sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    const s = buildSummary(
+      input({
+        rows: [
+          started,
+          round1,
+          round1UnsettledCheck,
+          round2,
+          round2RejectedCrit,
+          round2RejectedUnmarked,
+        ],
+      }),
+    );
+    expect(s.verdict).toBe("PASS");
+    expect(s.markdown).not.toContain("### Unsettled High/Critical Findings");
+    expect(s.markdown).toContain("### Rejected Findings");
+    const critRejectedLines = s.markdown
+      .split("\n")
+      .filter((line) => line.startsWith("- C1-1 CRITICAL src/c.ts:10"));
+    expect(critRejectedLines).toHaveLength(1);
+    expect(s.markdown).toContain("- unmarkedConfidence: 1");
+  });
 });
