@@ -12,7 +12,7 @@ Plan: `docs/plans/202612/1000-build-one-engine-plan.md`. Caps: 5 tasks and 25 TE
 <!-- prettier-ignore -->
 | Group | Title | Tasks | TEST FIRST tests | KB |
 | --- | --- | --- | --- | --- |
-| 1 | Build `bkit loops next`, pin mid-loop resumes, and unify `bkit-build.md` fix loops | 4 | 20 | 22.8 |
+| 1 | Build `bkit loops next`, align mid-loop resume and `decisions route`, and unify `bkit-build.md` fix loops | 5 | 21 | 30.4 |
 
 ## Tasks
 
@@ -20,9 +20,10 @@ Plan: `docs/plans/202612/1000-build-one-engine-plan.md`. Caps: 5 tasks and 25 TE
 | Task | Group | Tests | Test files |
 | --- | --- | --- | --- |
 | 1 | 1 | 7 | 3 |
-| 2 | 1 | 7 | 3 |
-| 3 | 1 | 6 | 3 |
-| 4 | 1 | 0 | 0 |
+| 2 | 1 | 5 | 1 |
+| 3 | 1 | 3 | 3 |
+| 4 | 1 | 6 | 3 |
+| 5 | 1 | 0 | 0 |
 
 ## Problems
 
