@@ -151,6 +151,22 @@ const ALLOWED: Array<{ file: string; text: string; why: string }> = [
     text: "in the code and in `docs/capabilities.md` when it is present",
     why: "the `**Rules:**` block copy of the Improve over duplicate rule: an optional read, used only when the consumer adopted the graphify template",
   })),
+  ...[
+    "bkit-build-plan-convert",
+    "bkit-build-plan-gaps-remediate",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-tests",
+    "bkit-debug-failure-diagnose",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-reproduce",
+    "bkit-debug-failure-soak",
+    "bkit-plan-generate",
+    "bkit-plan-update",
+  ].map((name) => ({
+    file: `.bkit/core/prompts/${name}.md`,
+    text: "CI workflows (always, including `.github/workflows/*`)",
+    why: "the `**Rules:**` block copy of the Sensitive files rule: the directory names the files the rule protects, and is not a template the consumer adopts",
+  })),
 ];
 
 /** True when `line` is covered by an allowed text that itself names `name`. */

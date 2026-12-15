@@ -239,6 +239,8 @@ export function resolveDecisionTarget(workflow, route, priorStep, flags = {}) {
     const table = DECISION_ROUTES[workflow];
     if (table === undefined || !Object.hasOwn(table.routes, route))
         return undefined;
+    if (workflow === "build" && route === "fix" && priorStep === "build-run-tests")
+        return "build-failure-remediate";
     const target = table.routes[route];
     const resolved = typeof target === "string"
         ? target

@@ -1023,6 +1023,8 @@ describe("bkit-text-ceiling on the real repo", () => {
     const r = spawnSync("node", [SCRIPT, "check"], { encoding: "utf-8", cwd: path.resolve(".") });
     const out = `${r.stdout}${r.stderr}`;
     expect(out).not.toContain("update --reason");
+    expect(out).not.toMatch(/^prompts: \d+ words is above the ceiling/m);
+    expect(out).not.toMatch(/^workflows: \d+ words is above the ceiling/m);
     expect(r.status, out).toBe(0);
     expect(r.stdout).toContain("[bkit:text:ceiling] ok");
   });

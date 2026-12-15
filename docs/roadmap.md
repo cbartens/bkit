@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-15T09:11:58Z)_
 _(refreshed 2026-12-15T09:40:05Z)_
 
 ### Design
@@ -99,6 +100,7 @@ _(refreshed 2026-12-15T09:40:05Z)_
 | 1135-keep-next-labels | Feature 1135-keep-next-labels reached BUILT after build close. | 1796906605513 |
 | 1148-local-build-quality | Feature 1148-local-build-quality reached BUILT after build close. | 1796859903682 |
 | 1151-rules-say-workflow | Feature 1151-rules-say-workflow reached BUILT after build close. | 1796389535166 |
+| 1155-ask-owner-change | Feature 1155-ask-owner-change reached BUILT after build close. | 1797325918229 |
 | 1157-challenge-merge-drops | Feature 1157-challenge-merge-drops reached BUILT after build close. | 1796803984389 |
 | 1169-cut-hardening-stops | Feature 1169-cut-hardening-stops reached BUILT after build close. | 1796716301996 |
 | 1171-use-each-host | Feature 1171-use-each-host reached BUILT after build close. | 1796619283249 |

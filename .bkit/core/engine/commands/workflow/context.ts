@@ -1086,6 +1086,49 @@ function loggedDone(dir: string): Set<number> {
 /** The plan sections whose entries a brief copies for the group's files. */
 const INVENTORY_SECTION = "Reuse Inventory";
 const ARCHITECTURE_SECTION = "Architecture & Component Changes";
+const BREAKING_SECTION = "Breaking Changes & Naming Review";
+const SENSITIVE_LABEL = /^(?:[-*]\s+)?\*\*Sensitive-file changes:\*\*(.*)$/;
+
+/**
+ * The plan's `**Sensitive-file changes:**` entry from `Breaking Changes & Naming Review`,
+ * stopping before any subheading (such as `Human Confirmation`) or horizontal rule.
+ */
+function sensitiveFileChanges(lines: string[]): string | undefined {
+  const body = planSection(lines, BREAKING_SECTION);
+  if (body === undefined) return undefined;
+  const sectionLines = body.split("\n");
+  let fence = false;
+  let start = -1;
+  let inline = "";
+  for (let i = 0; i < sectionLines.length; i++) {
+    const line = sectionLines[i]!;
+    if (/^\s*(`{3,}|~{3,})/.test(line)) fence = !fence;
+    if (fence) continue;
+    if (/^#{1,6}\s+/.test(line) || /^\s*---+\s*$/.test(line)) break;
+    const m = SENSITIVE_LABEL.exec(line.trim());
+    if (m !== null) {
+      start = i;
+      inline = m[1]!.trim();
+      break;
+    }
+  }
+  if (start < 0) return undefined;
+  const startIsBullet = /^[-*]\s+/.test(sectionLines[start]!.trimStart());
+  const collected = [sectionLines[start]!];
+  let sawContent = inline.length > 0;
+  for (let i = start + 1; i < sectionLines.length; i++) {
+    const line = sectionLines[i]!;
+    if (/^#{1,6}\s+/.test(line) || /^\s*---+\s*$/.test(line)) break;
+    if (line.trim() === "") {
+      if (sawContent) break;
+      continue;
+    }
+    if ((startIsBullet || inline.length > 0) && /^[-*]\s+/.test(line)) break;
+    collected.push(line);
+    sawContent = true;
+  }
+  return collected.join("\n").trim();
+}
 
 /** Backticked repo-relative paths in `text`, normalised. */
 const backticked = (text: string) => rawSpans(text).map((s) => path.posix.normalize(s));
@@ -1217,6 +1260,8 @@ export function briefText(o: BriefInput): { text: string; workBytes: number } {
     const body = planSection(lines, name);
     if (body !== undefined && body !== "") out.push(`### ${name}`, "", body, "");
   }
+  const sensitive = sensitiveFileChanges(lines);
+  if (sensitive !== undefined) out.push("### Sensitive-file changes", "", sensitive, "");
 
   const isSkipped = (t: PlanTaskBlock) => !o.isDone(t) && (o.skipped?.has(t.task) ?? false);
   const taskState = (t: PlanTaskBlock) =>

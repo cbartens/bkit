@@ -67,6 +67,19 @@ describe("every owner wait writes owner-pause and owner-answer", () => {
   }
 });
 
+describe("the debug sensitive-file wait", () => {
+  it("bkit-debug.md: the sensitive-file wait records owner-pause and owner-answer", () => {
+    const content = workflows.find((w) => w.name === "bkit-debug.md")!.content;
+    const all = content.split("\n");
+    const askAt = all.findIndex((l) => l.includes("**Q1 — Sensitive file:**"));
+    expect(askAt, "no Sensitive file question in bkit-debug.md").toBeGreaterThanOrEqual(0);
+    const body = all.slice(askAt).join("\n").split(/^## /m)[0]!;
+    expect(body).toMatch(/--workflow=debug --type=owner-pause --field=reason=decision/);
+    expect(body).toMatch(/end turn → wait for the answer/);
+    expect(body).toContain("--type=owner-answer");
+  });
+});
+
 describe("a wait before the run's status file exists", () => {
   it("a pre-status wait sits before workflows start and names no owner-pause row", () => {
     const lines = workflows.find((w) => w.name === "bkit-debug.md")!.content.split("\n");

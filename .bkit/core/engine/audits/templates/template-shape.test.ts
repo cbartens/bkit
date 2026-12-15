@@ -266,6 +266,21 @@ describe("template shape", () => {
     expect(carriers).toEqual([]);
   });
 
+  it("plan template names sensitive-file changes inside Breaking Changes", () => {
+    const text = planTemplate();
+    const from = text.indexOf("## 👤 ⚠️ Breaking Changes & Naming Review");
+    expect(from).toBeGreaterThan(-1);
+    const section = text.slice(from + 1).split(/^## /m)[0]!;
+    const listAt = section.indexOf("**Sensitive-file changes:**");
+    expect(listAt, "Sensitive-file changes list inside Breaking Changes").toBeGreaterThan(-1);
+    const boxAt = section.search(/^- \[ \] \*\*Breaking Changes confirmed:\*\*/m);
+    expect(boxAt, "the existing Breaking Changes confirmed box").toBeGreaterThan(-1);
+    expect(listAt).toBeLessThan(boxAt);
+    const box = section.slice(boxAt).split("\n")[0]!;
+    expect(box).toMatch(/sensitive/i);
+    expect(section.match(/^- \[[ x]\] \*\*Breaking Changes confirmed:\*\*/gm)).toHaveLength(1);
+  });
+
   it("no plan prompt defers a rule to the template", () => {
     const deferral =
       /per template\b|template rule|template shape|per `docs\/templates\/bkit-plan\.md` §|Follow all instruction in template/;

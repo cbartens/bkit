@@ -2365,6 +2365,165 @@ describe("bkit context brief", () => {
     expect(fs.readdirSync(logs).some((f) => f.startsWith("build-brief-"))).toBe(false);
   });
 
+  it("brief carries the plan's Sensitive-file changes list from Breaking Changes", async () => {
+    const withBreaking = (name: string, sensitiveBlock: string) => {
+      const s = setup(name);
+      const section = [
+        "## 👤 ⚠️ Breaking Changes & Naming Review",
+        "",
+        "None.",
+        "",
+        sensitiveBlock,
+        "",
+        "### 👤 ✅ Human Confirmation",
+        "",
+        "- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+        "",
+        "## Agent Execution Runbook",
+      ].join("\n");
+      fs.writeFileSync(s.plan, read(s.plan).replace("## Agent Execution Runbook", section));
+      return s;
+    };
+
+    // Multi-line bullet list under **Sensitive-file changes:**
+    const multi = withBreaking(
+      "sensitive-multi",
+      [
+        "**Sensitive-file changes:**",
+        "- `.github/workflows/ci.yml`: add cache step",
+        "- `.husky/pre-push`: run extra check",
+      ].join("\n"),
+    );
+    const rMulti = await run(
+      ["brief", `--plan=${multi.plan}`, "--group=2", `--dir=${multi.logs}`],
+      multi.dir,
+    );
+    expect(rMulti.code).toBe(0);
+    const multiBeforeWork = read(rMulti.json.artifact).split("## The work")[0]!;
+    expect(multiBeforeWork).toContain("Sensitive-file changes");
+    expect(multiBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(multiBeforeWork).toContain("`.husky/pre-push`: run extra check");
+    expect(multiBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Single-line **Sensitive-file changes:** entry
+    const single = withBreaking(
+      "sensitive-single",
+      "**Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rSingle = await run(
+      ["brief", `--plan=${single.plan}`, "--group=2", `--dir=${single.logs}`],
+      single.dir,
+    );
+    expect(rSingle.code).toBe(0);
+    const singleBeforeWork = read(rSingle.json.artifact).split("## The work")[0]!;
+    expect(singleBeforeWork).toContain("Sensitive-file changes");
+    expect(singleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+  });
+
+  it("brief carries bulleted Sensitive-file changes from Breaking Changes", async () => {
+    const withBreaking = (name: string, sensitiveBlock: string) => {
+      const s = setup(name);
+      const section = [
+        "## 👤 ⚠️ Breaking Changes & Naming Review",
+        "",
+        "- **Schema / API / behaviour:** None.",
+        sensitiveBlock,
+        "",
+        "### 👤 ✅ Human Confirmation",
+        "",
+        "- [x] **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.",
+        "",
+        "## Agent Execution Runbook",
+      ].join("\n");
+      fs.writeFileSync(s.plan, read(s.plan).replace("## Agent Execution Runbook", section));
+      return s;
+    };
+
+    // Dash-bulleted single-line entry
+    const dashSingle = withBreaking(
+      "sensitive-dash-single",
+      "- **Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rDashSingle = await run(
+      ["brief", `--plan=${dashSingle.plan}`, "--group=2", `--dir=${dashSingle.logs}`],
+      dashSingle.dir,
+    );
+    expect(rDashSingle.code).toBe(0);
+    const dashSingleBeforeWork = read(rDashSingle.json.artifact).split("## The work")[0]!;
+    expect(dashSingleBeforeWork).toContain("### Sensitive-file changes");
+    expect(dashSingleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(dashSingleBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Dash-bulleted nested list
+    const dashNested = withBreaking(
+      "sensitive-dash-nested",
+      [
+        "- **Sensitive-file changes:**",
+        "  - `.github/workflows/ci.yml`: add cache step",
+        "  - `.husky/pre-push`: run extra check",
+      ].join("\n"),
+    );
+    const rDashNested = await run(
+      ["brief", `--plan=${dashNested.plan}`, "--group=2", `--dir=${dashNested.logs}`],
+      dashNested.dir,
+    );
+    expect(rDashNested.code).toBe(0);
+    const dashNestedBeforeWork = read(rDashNested.json.artifact).split("## The work")[0]!;
+    expect(dashNestedBeforeWork).toContain("### Sensitive-file changes");
+    expect(dashNestedBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(dashNestedBeforeWork).toContain("`.husky/pre-push`: run extra check");
+    expect(dashNestedBeforeWork).not.toContain("Breaking Changes confirmed");
+
+    // Asterisk-bulleted single-line entry
+    const starSingle = withBreaking(
+      "sensitive-star-single",
+      "* **Sensitive-file changes:** `.github/workflows/ci.yml`: add cache step",
+    );
+    const rStarSingle = await run(
+      ["brief", `--plan=${starSingle.plan}`, "--group=2", `--dir=${starSingle.logs}`],
+      starSingle.dir,
+    );
+    expect(rStarSingle.code).toBe(0);
+    const starSingleBeforeWork = read(rStarSingle.json.artifact).split("## The work")[0]!;
+    expect(starSingleBeforeWork).toContain("### Sensitive-file changes");
+    expect(starSingleBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+
+    // Stops before a subsequent top-level bullet with no blank line
+    const adjacent = withBreaking(
+      "sensitive-adjacent-bullet",
+      [
+        "- **Sensitive-file changes:**",
+        "  - `.github/workflows/ci.yml`: add cache step",
+        "- **Naming review:** rename old helper",
+        "* **Follow-up:** unrelated bullet",
+      ].join("\n"),
+    );
+    const rAdjacent = await run(
+      ["brief", `--plan=${adjacent.plan}`, "--group=2", `--dir=${adjacent.logs}`],
+      adjacent.dir,
+    );
+    expect(rAdjacent.code).toBe(0);
+    const adjacentBeforeWork = read(rAdjacent.json.artifact).split("## The work")[0]!;
+    expect(adjacentBeforeWork).toContain("### Sensitive-file changes");
+    expect(adjacentBeforeWork).toContain("`.github/workflows/ci.yml`: add cache step");
+    expect(adjacentBeforeWork).not.toContain("Naming review");
+    expect(adjacentBeforeWork).not.toContain("unrelated bullet");
+
+    // Single-line unbulleted entry also stops before a top-level bullet with no blank line
+    const inlineAdjacent = withBreaking(
+      "sensitive-inline-adjacent",
+      ["**Sensitive-file changes:** None", "- [ ] **Breaking Changes confirmed:** Yes"].join("\n"),
+    );
+    const rInlineAdjacent = await run(
+      ["brief", `--plan=${inlineAdjacent.plan}`, "--group=2", `--dir=${inlineAdjacent.logs}`],
+      inlineAdjacent.dir,
+    );
+    expect(rInlineAdjacent.code).toBe(0);
+    const inlineAdjacentBeforeWork = read(rInlineAdjacent.json.artifact).split("## The work")[0]!;
+    expect(inlineAdjacentBeforeWork).toContain("**Sensitive-file changes:** None");
+    expect(inlineAdjacentBeforeWork).not.toContain("Breaking Changes confirmed");
+  });
+
   it("brief refuses a group the plan does not have", async () => {
     const { dir, plan, logs } = setup("nogroup");
     const r = await run(["brief", `--plan=${plan}`, "--group=9", `--dir=${logs}`], dir);

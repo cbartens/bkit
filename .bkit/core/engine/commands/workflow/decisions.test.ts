@@ -4912,6 +4912,100 @@ describe("bkit decisions route", () => {
     }
   });
 
+  it("TESTS_LOOP decision file allows Sensitive files items and routes Fix now", async () => {
+    const sensitivePause = [
+      "Question: TESTS_LOOP",
+      "From: tests",
+      "Pause step: 12",
+      "Plan: docs/plans/202610/7-x-plan.md",
+      "Test attempt: 1",
+      "",
+      "**Q2 — .github/workflows/ci.yml (Sensitive files):** Failure remediation needs to edit `.github/workflows/ci.yml` to add an env var. Approve this sensitive-file change?",
+      "A) Accept — the item is recorded as accepted and the build moves on",
+      "B) Fix now — one more fix round runs before the build moves on",
+      "Recommended: none — only you can approve a sensitive-file change",
+      "Default if unanswered: the run waits for you; the run stops when nobody can be asked",
+      "",
+    ].join("\n");
+    const make = () =>
+      fixture({
+        pause: sensitivePause,
+        rows: (sha) => [rowOf("build-run-tests", 4, sha, { verdict: "FAIL", failures: 2 })],
+      });
+
+    // Fix now on a TESTS_LOOP Sensitive files item passes counts/check and routes to Step 14.
+    const fixCase = make();
+    const counts = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${fixCase.file}`,
+        `--file=${fixCase.status}`,
+        "--loop=tests",
+        "--attempt=1",
+        "--max=2",
+      ],
+      fixCase.root,
+    );
+    expect(counts.code, counts.err).toBe(0);
+    expect(counts.json).toMatchObject({ questions: 1 });
+    const checked = await run(["decisions", "check", `--file=${fixCase.file}`], fixCase.root);
+    expect(checked.code, checked.err).toBe(0);
+    const appliedFix = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=owner",
+        `--file=${fixCase.file}`,
+        "--answer=Q1=B",
+        "--answer=Q2=B",
+      ],
+      fixCase.root,
+    );
+    expect(appliedFix.code, appliedFix.err).toBe(0);
+    const routedFix = await fixCase.route();
+    expect(routedFix.code, routedFix.err).toBe(0);
+    expect(routedFix.json).toMatchObject({
+      step: "build-failure-remediate",
+      number: 14,
+    });
+
+    // Accept on a TESTS_LOOP Sensitive files item passes counts/check and routes back to tests.
+    const acceptCase = make();
+    const countsAccept = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${acceptCase.file}`,
+        `--file=${acceptCase.status}`,
+        "--loop=tests",
+        "--attempt=1",
+        "--max=2",
+      ],
+      acceptCase.root,
+    );
+    expect(countsAccept.code, countsAccept.err).toBe(0);
+    const appliedAccept = await run(
+      [
+        "decisions",
+        "apply",
+        "--by=owner",
+        `--file=${acceptCase.file}`,
+        "--answer=Q1=B",
+        "--answer=Q2=A",
+      ],
+      acceptCase.root,
+    );
+    expect(appliedAccept.code, appliedAccept.err).toBe(0);
+    const routedAccept = await acceptCase.route();
+    expect(routedAccept.code, routedAccept.err).toBe(0);
+    expect(routedAccept.json).toMatchObject({
+      route: "tests",
+      step: "build-run-tests",
+      number: 12,
+    });
+  });
+
   const newGroupPlan = (
     o: {
       task1Ticked?: boolean;

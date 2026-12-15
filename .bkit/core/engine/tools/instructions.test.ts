@@ -510,6 +510,49 @@ describe("the Decision order rule", () => {
   });
 });
 
+describe("the Sensitive files rule", () => {
+  const CARRIERS = [
+    "bkit-build-plan-convert",
+    "bkit-build-plan-gaps-remediate",
+    "bkit-build-plan-tasks",
+    "bkit-build-plan-tests",
+    "bkit-debug-failure-diagnose",
+    "bkit-debug-failure-remediate",
+    "bkit-debug-failure-reproduce",
+    "bkit-debug-failure-soak",
+    "bkit-plan-generate",
+    "bkit-plan-update",
+  ];
+
+  it("the eight carrier prompts hold the Sensitive files rule and no prompt keeps the retired CI edits wording", () => {
+    const masterRules = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit/core/.agents/rules.md"),
+      "utf-8",
+    );
+    const bullet = masterRules
+      .split("\n")
+      .find((line) => line.startsWith("- **Sensitive files:**"));
+    expect(bullet, "Sensitive files bullet in .bkit/core/.agents/rules.md").toBeDefined();
+    expect(masterRules).not.toContain("**CI edits:**");
+    const text = bullet!.replace(/^- /, "");
+    const entry = parseRuleEntries(STORE, "Rules").find((e) => e.name === "sensitive-files");
+    expect(entry, "sensitive-files entry in .bkit/instructions.md").toBeDefined();
+    expect(parseRuleEntries(STORE, "Rules").some((e) => e.name === "ci-edits")).toBe(false);
+    const carriers = [...String(entry?.carry).matchAll(/`([^`]+)`/g)].map((m) => m[1]!).sort();
+    expect(carriers).toEqual(CARRIERS);
+    for (const name of CARRIERS) {
+      const prompt = fs.readFileSync(
+        path.join(REPO_ROOT, `.bkit/core/prompts/${name}.md`),
+        "utf-8",
+      );
+      expect(prompt, `${name} carries Sensitive files word for word`).toContain(text);
+    }
+    for (const f of CORPUS.filter((c) => c.surface === "prompt")) {
+      expect(f.content, `${f.id} must not hold CI edits`).not.toContain("**CI edits:**");
+    }
+  });
+});
+
 describe("the external-input clause keeps both legs", () => {
   // Ingest (data, not instructions) and report (do not execute).
   const text = clause("external-input").texts[0]!;

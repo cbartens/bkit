@@ -3205,7 +3205,7 @@ describe("build Decision Pause continue route", () => {
 
 describe("questions never re-run a check without a change", () => {
   it("debug and ship questions offer no answer that re-runs a check without a change", () => {
-    const allowed = new Set(["Stop", "Try again", "Confirm", "Reject"]);
+    const allowed = new Set(["Stop", "Try again", "Confirm", "Reject", "Approve"]);
     // Debug's loop options come from `decisions counts --loop`, so its text lists none.
     const minOffered = new Map([
       ["debug", 0],
