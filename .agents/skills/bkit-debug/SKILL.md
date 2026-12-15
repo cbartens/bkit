@@ -569,10 +569,10 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --point=debug.fix --question="Q1 — Fix" --chose="A) Switch to soak" --step=3 --reason="the diagnosis chose soak" >/dev/null || exit 1
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-mode=SOAK >/dev/null || exit 1
    ```
-5. Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 called this with `resumes at Step 8.`):
+5. Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 overrides it):
    - **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
    - **Else**:
-     - Ask in plain English before naming any file or identifier:
+     - Ask in plain English before naming files or identifiers:
        ```
        **Q1 — Sensitive file:** {what changes and why in plain English} ({file}). Allow it?
        A) Approve — allow this change and continue
@@ -581,7 +581,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
        Default if unanswered: the run waits for you; the run stops when nobody can be asked
        ```
        End with `Reply with a letter, or "stop" to hand over; "yes" never answers.`
-     - Record wait (`"{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision`) → end turn. On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+     - Record the wait (`"{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision`) → end turn → wait for the answer. On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
      - **If** the answer is `Approve` → hold each approved file and change as `SENSITIVE_APPROVED`.
      - **If** the answer is `Stop` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
      - **Else** → answer in plain text, ask again and record the wait.

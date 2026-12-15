@@ -11019,11 +11019,10 @@ Compose the loop question (writes nothing):
 `LOOP_ARTIFACT` in one line.
 Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
 **Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
-Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 called this with `resumes at Step 8.`):
+Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 overrides it):
 **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else**:
-Ask in plain English before naming any file or identifier:
-Record wait (`"{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision`) → end turn. On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+Ask in plain English before naming files or identifiers:
 **If** the answer is `Approve` → hold each approved file and change as `SENSITIVE_APPROVED`.
 **If** the answer is `Stop` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else** → answer in plain text, ask again and record the wait.
