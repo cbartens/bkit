@@ -1238,6 +1238,24 @@ describe("tests-lock status file", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("tests-lock status file a load-high give-up is a lock wait only with exit 75 or a collapsed exit", () => {
+    const file = lockStatusFile();
+    const reading = "1-minute load 12.27, limit 10.00, waited 60 s";
+    const loadHigh = readLockStatus(
+      write(file, `lock=tests\noutcome=load-high\nholder=${reading}\n`),
+    );
+    expect(loadHigh).toEqual({ lock: "tests", outcome: "load-high", holder: reading });
+    expect(classifyLockOutcome(75, loadHigh)).toBe("lock-wait");
+    expect(classifyLockOutcome(null, loadHigh)).toBe("lock-wait");
+    expect(classifyLockOutcome(1, loadHigh)).toBe("gate");
+    expect(classifyLockOutcome(0, loadHigh)).toBe("gate");
+    expect(classifyLockOutcome(73, loadHigh)).toBe("gate");
+    const otherLock = readLockStatus(
+      write(file, `lock=database\noutcome=load-high\nholder=${reading}\n`),
+    );
+    expect(classifyLockOutcome(75, otherLock)).toBe("gate");
+  });
 });
 
 describe("writeInvocation folder mode", () => {

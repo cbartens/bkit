@@ -1,8 +1,9 @@
 // vitest.setup.ts — runs in every test worker before its test files load.
 //
-// Five jobs: strip inherited git environment variables (below), fail any test that
+// Six jobs: strip inherited git environment variables (below), fail any test that
 // changes the git identity or core.bare of the repo the suite runs from, point the bkit
-// config and cache folders at an empty temp folder, and set the fixed CI / local test
+// config and cache folders at an empty temp folder, set `BKIT_LOAD_CHECKED=1` so fixture
+// CLI calls never wait on the machine's real load, set the fixed CI / local test
 // limits as each test file starts (bottom, via vitest.timeout-budget.ts), and give every
 // synchronous child call that sets no `timeout` the running test's remaining time, so a hung
 // child fails the test instead of blocking the worker (vitest.child-deadline.ts).
@@ -84,6 +85,12 @@ delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
 // run's `status.jsonl` found from the cwd, and a test run from this repo's own worktree would
 // write into the live run. A test of the journal sets `BKIT_ENGINE_JOURNAL` itself.
 process.env.BKIT_ENGINE_JOURNAL = "off";
+
+// Fixture CLI calls never wait on the machine's real 1-minute load (`commands/workflow/junit.ts`),
+// and never inherit an outer gate's `LOCAL_STACK_LOCK_WAIT_S` over a test's own `BKIT_LOCK_WAIT_S`.
+// Tests of the load check delete `BKIT_LOAD_CHECKED` or pass an explicit environment without it.
+process.env.BKIT_LOAD_CHECKED = "1";
+delete process.env.LOCAL_STACK_LOCK_WAIT_S;
 
 // Corepack resolves its cache under `XDG_CACHE_HOME` when `COREPACK_HOME` is unset, so pin
 // `COREPACK_HOME` before redirecting `XDG_CACHE_HOME` to reuse the host's cached pnpm across

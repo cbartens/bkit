@@ -50,6 +50,7 @@ export const CONFIG_DEFAULTS = {
     worktreeCopy: [".env", ".env.local"],
     worktreeInstall: true,
     diskMinFreeGb: 40,
+    maxLoadPerCore: 1,
     issueTracker: DEFAULT_ISSUE_TRACKER,
     // The Status options of GitHub's Kanban and Team planning board templates.
     github: { project: null, projectUrl: null, progress: "In progress", review: "In review" },
@@ -217,6 +218,7 @@ export function readBkitConfig(root) {
     const generated = testing.ciGenerated;
     const copy = worktree.copy;
     const minFreeGb = workflows.minFreeGb;
+    const maxLoadPerCore = workflows.maxLoadPerCore;
     const lanes = testing.ciRequired;
     const book = testing.minPushPaths;
     const provider = opencode.default;
@@ -239,6 +241,9 @@ export function readBkitConfig(root) {
         diskMinFreeGb: typeof minFreeGb === "number" && Number.isFinite(minFreeGb) && minFreeGb >= 0
             ? minFreeGb
             : CONFIG_DEFAULTS.diskMinFreeGb,
+        maxLoadPerCore: typeof maxLoadPerCore === "number" && Number.isFinite(maxLoadPerCore) && maxLoadPerCore >= 0
+            ? maxLoadPerCore
+            : CONFIG_DEFAULTS.maxLoadPerCore,
         issueTracker: parseIssueTracker(tracker.default) ?? CONFIG_DEFAULTS.issueTracker,
         github: {
             project: github.project === false ? false : projectUrl ? parseGithubBoardUrl(projectUrl) : null,

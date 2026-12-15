@@ -92,6 +92,18 @@ function expectWaitRoute(route: string, site: string): void {
   ).toBe(true);
 }
 
+function expectExit81Route(route: string, site: string): void {
+  const wait = route.split("\n").find((line) => /exit\s+`?81\b/i.test(line));
+  expect(wait, site).toBeDefined();
+  expect(wait, site).toMatch(/end (?:the )?turn/i);
+  expect(wait, site).toMatch(/re-run (?:this |the )?block/i);
+  const waitIdx = route.indexOf(wait ?? "");
+  const otherwise = route.indexOf("**Else**");
+  expect(otherwise < 0 || waitIdx < otherwise, `${site}: wait precedes Else`).toBe(true);
+  const failure = route.indexOf("**Failure Path**");
+  expect(failure < 0 || waitIdx < failure, `${site}: wait precedes Failure Path`).toBe(true);
+}
+
 /** Canonical files that contain a banned pattern without an exemption for it. */
 function unexemptedHits(pattern: string): string[] {
   return canonicalFiles()
@@ -395,6 +407,21 @@ describe("bkit-local-gate-audit (#437)", () => {
     expect(all.flatMap(({ body }) => commandRoutes(body, /\btests run\b/))).toHaveLength(
       PROBES.reduce((total, probe) => total + probe.sites, 0),
     );
+  });
+
+  it("bkit-local-gate-audit (#437) every tests red and tests green call site routes exit 81 to a re-run of its block", () => {
+    const all = canonicalFiles().filter(({ rel }) => rel.startsWith(".bkit/core/workflows/"));
+    const sites = all.flatMap(({ rel, body }) =>
+      commandRoutes(body, /\btests (?:red|green)\b/).map((r) => ({ rel, ...r })),
+    );
+    expect(sites).toHaveLength(4);
+    for (const { rel, block, route } of sites) {
+      const cmd = block
+        .trim()
+        .split("\n")
+        .find((line) => /\btests (?:red|green)\b/.test(line));
+      expectExit81Route(route, `${rel}: ${cmd}`);
+    }
   });
 
   it("every branches push call site routes exit 81 to a re-run of its block", () => {

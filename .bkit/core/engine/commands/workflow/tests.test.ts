@@ -6544,6 +6544,59 @@ describe("bkit tests red / green", () => {
     expect(fs.existsSync(path.join(cwd, "logs/build-tests-red-same-second-failed.md"))).toBe(false);
     expect(fs.readFileSync(path.join(cwd, STATUS), "utf-8")).toBe(failedSnapshot);
   });
+
+  it("bkit tests red / green red exits 81 on a load give-up, runs no lint or test file and writes no red row", async () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner", [BKIT_LINT_FILE_SCRIPT]: "linter" },
+        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    const argsLog = path.join(tmp("bkit-red-load-args-"), "args.log");
+    vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const r = await red();
+    expect(r.code).toBe(81);
+    expect(fs.existsSync(argsLog)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, STATUS))).toBe(false);
+    expect(r.err).toContain("waiting for room");
+  });
+
+  it("bkit tests red / green green exits 81 on a load give-up and writes no audit row", async () => {
+    vi.stubEnv("FAKE_EXIT", "1");
+    vi.stubEnv("FAKE_JUNIT", junit(failed(NAME)));
+    const first = await red();
+    expect(first.code).toBe(0);
+    const beforeRows = rows();
+
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_TEST_FILE_SCRIPT]: "runner" },
+        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    const argsLog = path.join(tmp("bkit-green-load-args-"), "args.log");
+    vi.stubEnv("FAKE_ARGS_LOG", argsLog);
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const r = await green();
+    expect(r.code).toBe(81);
+    expect(fs.existsSync(argsLog)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, "logs/green.md"))).toBe(false);
+    expect(rows()).toEqual(beforeRows);
+    expect(r.err).toContain("waiting for room");
+  });
 });
 
 describe("bkit tests run — status lock and compatibility publication", () => {

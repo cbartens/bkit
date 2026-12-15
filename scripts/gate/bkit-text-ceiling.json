@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 84005,
-    "reason": "885 landing: 885 own growth already raised on its branch (prompts +443, workflows +49) plus the owner's 11 Dec Decision order and Smallest change wording (prompts +127), on top of dev's 1180 limits"
+    "ceiling": 84055,
+    "reason": "1225: Q8 A exit-81 routes in bkit-build.md and load-wait wording in prompts"
   },
   "workflows": {
-    "ceiling": 56158,
-    "reason": "885 landing: 885 own growth already raised on its branch (prompts +443, workflows +49) plus the owner's 11 Dec Decision order and Smallest change wording (prompts +127), on top of dev's 1180 limits"
+    "ceiling": 56196,
+    "reason": "1225: Q8 A exit-81 routes in bkit-build.md and load-wait wording in prompts"
   }
 }

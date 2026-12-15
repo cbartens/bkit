@@ -717,4 +717,31 @@ describe("pushToDev", { timeout: tierTimeouts(true).testTimeout }, () => {
     expect(git(remote, "rev-parse", "dev")).toBe(before);
     expect(fs.existsSync(dir)).toBe(false);
   });
+
+  it("pushToDev runs the landing gate and pushes while the load is above the limit, because landing skips the load check", async () => {
+    const { root, remote, dir } = fixture();
+    const pkgPath = path.join(root, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+    pkg.bkit = { workflows: { maxLoadPerCore: 0.000001 } };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg));
+    git(root, "add", "package.json");
+    git(root, "commit", "-qm", "set low load limit");
+    git(root, "push", "-q", "origin", "dev");
+    const before = git(remote, "rev-parse", "dev");
+
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    vi.stubEnv("BKIT_LOCK_WAIT_S", "0");
+
+    const res = await pushToDev({
+      root,
+      dir,
+      build: (d) => commitIn(d, "code.ts", "changed\n"),
+      log: () => {},
+    });
+    expect(res.kind).toBe("landed");
+    expect(fs.readFileSync(path.join(root, ".git", "gate-runs"), "utf8")).toBe("unit\n");
+    expect(git(remote, "rev-parse", "dev")).not.toBe(before);
+  });
 });

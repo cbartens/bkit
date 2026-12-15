@@ -641,6 +641,7 @@ export const SEEDED_BKIT_DEFAULTS: Readonly<Record<string, unknown>> = {
   },
   workflows: {
     minFreeGb: CONFIG_DEFAULTS.diskMinFreeGb,
+    maxLoadPerCore: CONFIG_DEFAULTS.maxLoadPerCore,
     worktree: { copy: [...CONFIG_DEFAULTS.worktreeCopy], install: CONFIG_DEFAULTS.worktreeInstall },
     tasks: { ...CONFIG_DEFAULTS.tasks },
     ...withBuildPublish(askBlocks()),

@@ -200,4 +200,33 @@ describe("branches push through a real pre-push lock", () => {
       git("rev-parse", "HEAD").stdout.trim(),
     );
   });
+
+  it("branches push through a real pre-push lock branches push exits 81 with the load reading when the hook's push gate gives up on load", () => {
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        private: true,
+        scripts: { "bkit:gate:static-unit": "node hook-gate.mjs" },
+        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    checkedGit("add", "package.json");
+    checkedGit("commit", "-q", "-m", "add package.json with low load limit");
+    hookBody(
+      `exec ${JSON.stringify(requireTsx())} ${JSON.stringify(CLI)} ci push-gate --gate=bkit:gate:static-unit\n`,
+    );
+    delete env.CI;
+    delete env.BKIT_LOAD_CHECKED;
+    const result = push({ BKIT_RUNTIME: "LOCAL", BKIT_LOCK_WAIT_S: "0" });
+    expect(result.status, result.stderr).toBe(81);
+    expect(result.json).toMatchObject({
+      pushed: false,
+      ref: null,
+      lockHolder: expect.stringContaining("1-minute load"),
+    });
+    expect(
+      git("--git-dir", origin, "show-ref", "--verify", "--quiet", `refs/heads/${BRANCH}`).status,
+    ).toBe(1);
+    expect(fs.existsSync(path.join(tmp, "hook-env.json"))).toBe(false);
+  });
 });

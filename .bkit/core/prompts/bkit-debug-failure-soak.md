@@ -97,7 +97,7 @@ maxTurns: 200
 6. **If** this iteration applied a fix:
    - Verify that `git grep --untracked -F '[DEBUG-OBSERVE]'` over the source returns nothing.
    - Run `bkit tests changed --fallback=bkit:gate:static-unit`, and record pass or fail in the log entry.
-   - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock: run the command again. A wait is not a failure or a reason to edit code.
+   - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
 7. Log the step: append the entry at EOF with Bash `echo {log entry} >> {output}`.
    - **If** the entry spans several lines → append it with a heredoc instead.
    - On success → `DONE — {instrument|fix}: {what} — {evidence / expected effect}`.

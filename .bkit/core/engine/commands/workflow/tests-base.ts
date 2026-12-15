@@ -41,6 +41,7 @@ import {
   publishTargetProblem,
   readFailureReports,
   reportFailures,
+  resolveLoadBudgetS,
   resolvePreservingLeaf,
   runTestFile,
   type CapturedReportEntry,
@@ -546,6 +547,7 @@ function isSafeRegularCheckoutFile(top: string, fullPath: string): boolean {
 interface DiagnoseResult {
   diagnostic: Diagnostic;
   evidenceId: string | null;
+  remainingWaitS: number;
 }
 
 /** One comparison per resolved failed file, against the snapshot and capture bound by the formal gate. */
@@ -557,6 +559,7 @@ function diagnoseFailures(
   statusPath: string,
   outbox: string | null,
   warn: (message: string) => void,
+  initialRemainingWaitS: number,
 ): DiagnoseResult {
   const inspectState = () => {
     const currentRows = readRows(statusPath);
@@ -682,6 +685,7 @@ function diagnoseFailures(
     return {
       diagnostic,
       evidenceId: before.capture.manifest?.id ?? null,
+      remainingWaitS: initialRemainingWaitS,
     };
   }
 
@@ -695,7 +699,8 @@ function diagnoseFailures(
     const relative = path.relative(fs.realpathSync(top), fs.realpathSync(target));
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
   });
-  if (files.length === 0) return { diagnostic, evidenceId: initialEvidenceId };
+  if (files.length === 0)
+    return { diagnostic, evidenceId: initialEvidenceId, remainingWaitS: initialRemainingWaitS };
 
   const diagParent =
     outbox !== null
@@ -706,6 +711,7 @@ function diagnoseFailures(
     path.join(diagParent, outbox !== null ? "diag-" : `${path.basename(gateLog)}.diagnostic-`),
   );
 
+  let remainingWaitS = initialRemainingWaitS;
   for (const [index, file] of files.entries()) {
     const sameCase = (original: JunitCase, candidate: JunitCase) =>
       candidate.name === original.name &&
@@ -713,7 +719,8 @@ function diagnoseFailures(
       (original.file === null || safeRelative(original.file) === file) &&
       (candidate.file === null ? original.file === null : safeRelative(candidate.file) === file);
     const output = path.join(dir, `${index}.log`);
-    const ran = runTestFile(top, file, output);
+    const ran = runTestFile(top, file, output, { budgetS: remainingWaitS, note: warn });
+    remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
     const lock = classifyLockOutcome(ran.exitCode, ran.lockStatus);
     const cases = ran.cases;
     const claimed = new Set<JunitCase>();
@@ -781,6 +788,7 @@ function diagnoseFailures(
       diagnostic.evidenceStatus === "complete" && diagnostic.sourceStatus === "verified"
         ? initialEvidenceId
         : null,
+    remainingWaitS,
   };
 }
 
@@ -881,10 +889,21 @@ export const testsBaseVerb: VerbSpec = {
     const adopt = runtime?.runtimeWorktrees === false;
     const gateLog = path.resolve(ctx.cwd, log!);
     const outbox = outboxRoot(top);
+    let remainingWaitS = resolveLoadBudgetS(process.env);
     const diagResult =
       ctx.flags.diagnose === true
-        ? diagnoseFailures(top, ctx.cwd, workflow!, gateLog, statusPath, outbox, ctx.log)
+        ? diagnoseFailures(
+            top,
+            ctx.cwd,
+            workflow!,
+            gateLog,
+            statusPath,
+            outbox,
+            ctx.log,
+            remainingWaitS,
+          )
         : undefined;
+    if (diagResult !== undefined) remainingWaitS = diagResult.remainingWaitS;
     const diagnostic = diagResult?.diagnostic;
 
     // Keep base-run logs out of the checkout when the formal log sits inside `top`.
@@ -998,15 +1017,27 @@ export const testsBaseVerb: VerbSpec = {
         return { ...result, reason: `${BKIT_TEST_FILE_SCRIPT} not declared at the base commit` };
       const status = install(tmp, ctx.log, { preferOffline: true });
       if (status !== 0) return { ...result, reason: `base install failed (exit ${status})` };
-      files.forEach((f, n) => {
-        if (!fs.existsSync(path.join(tmp, f))) return;
+      for (const [n, f] of files.entries()) {
+        if (!fs.existsSync(path.join(tmp, f))) continue;
         const targetLog = path.join(logDir, `${n}.log`);
         refuseUnsafeTarget(top, logDir, "dir", logDir);
         refuseUnsafeTarget(top, targetLog, "file", targetLog);
-        const ran = runTestFile(tmp, f, targetLog);
+        const ran = runTestFile(tmp, f, targetLog, {
+          budgetS: remainingWaitS,
+          configRoot: top,
+          note: ctx.log,
+        });
+        remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+        if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
+          const holder =
+            ran.lockStatus?.outcome === "load-high" && ran.lockStatus.holder
+              ? ran.lockStatus.holder
+              : "tests lock held";
+          return { ...result, reason: `not run: ${holder}` };
+        }
         result.files.set(f, ran.cases);
         result.exits.set(f, ran.exitCode);
-      });
+      }
       return result;
     };
     const run = await withCleanup(baseRun, () => dropLandTree(top, tmp));

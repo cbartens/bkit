@@ -518,6 +518,54 @@ describe("tests lock through a consumer's wrapped gate", () => {
       "waiting for tests",
     );
   });
+
+  it("tests lock through a consumer's wrapped gate tests run under a limit below the real load exits 81 with the reading and runs no gate, and under a limit far above it runs the gate", () => {
+    const setMaxLoad = (maxLoadPerCore: number) => {
+      const pkgPath = path.join(cwd, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+      pkg.bkit = { workflows: { maxLoadPerCore } };
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg));
+    };
+    delete env.BKIT_LOAD_CHECKED;
+    delete env.CI;
+
+    setMaxLoad(0.000001);
+    const blocked = execute(
+      [
+        ...runArgs("logs/load-blocked.md"),
+        "--file=status.jsonl",
+        "--workflow=build",
+        "--step=gate",
+        "--lock-wait-s=0",
+      ],
+      { BKIT_RUNTIME: "LOCAL" },
+    );
+    expect(blocked.status, blocked.stderr).toBe(81);
+    expect(blocked.stderr).toContain("1-minute load");
+    expect(output(blocked)).toMatchObject({
+      row: null,
+      verdict: null,
+      exitCode: 75,
+      lockHolder: expect.stringContaining("1-minute load"),
+    });
+    expect(fs.readFileSync(path.join(cwd, "status.jsonl"), "utf-8").trim()).toBe("");
+    expect(events()).toEqual([]);
+
+    setMaxLoad(100000);
+    const allowed = execute(
+      [
+        ...runArgs("logs/load-allowed.md"),
+        "--file=status.jsonl",
+        "--workflow=build",
+        "--step=gate",
+        "--lock-wait-s=0",
+      ],
+      { BKIT_RUNTIME: "LOCAL" },
+    );
+    expect(allowed.status, allowed.stderr).toBe(0);
+    expect(output(allowed)).toMatchObject({ verdict: "PASS", exitCode: 0 });
+    expect(events().map((event) => event.event)).toEqual(["start", "end"]);
+  });
 });
 
 const jumpMarkers = () =>

@@ -450,6 +450,23 @@ describe("readBkitConfig", () => {
     expect(invalidBuildPublish({ publish: [1] })).toEqual(["build.publish"]);
   });
 
+  it("readBkitConfig reads workflows.maxLoadPerCore as a finite number 0 or more, else 1", () => {
+    const read = (v: unknown) =>
+      readBkitConfig(root(JSON.stringify({ bkit: { workflows: { maxLoadPerCore: v } } })))
+        .maxLoadPerCore;
+    expect(CONFIG_DEFAULTS.maxLoadPerCore).toBe(1);
+    expect(readBkitConfig(root()).maxLoadPerCore).toBe(1);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).maxLoadPerCore).toBe(1);
+    expect(read(2.5)).toBe(2.5);
+    expect(read(0)).toBe(0);
+    expect(read(-1)).toBe(1);
+    expect(read(-0.1)).toBe(1);
+    expect(read("2")).toBe(1);
+    expect(read(null)).toBe(1);
+    expect(read(true)).toBe(1);
+    expect(read([2])).toBe(1);
+  });
+
   it("defaults autoCompactWindow to 300000 and reads valid integers", () => {
     expect(AUTO_COMPACT_WINDOW_MIN).toBe(100_000);
     expect(AUTO_COMPACT_WINDOW_MAX).toBe(1_000_000);

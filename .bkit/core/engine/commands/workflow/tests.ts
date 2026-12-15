@@ -41,6 +41,7 @@ import {
 import {
   CommandError,
   EXIT,
+  classifyLockOutcome,
   git,
   outboxRel,
   outboxRoot,
@@ -79,6 +80,7 @@ import { PLAN_TESTS_STEP, writeStepRow } from "./steps.js";
 import { activeRunStart } from "./counters.js";
 import { resolveGroupStartSha } from "./open-decision.js";
 import {
+  BKIT_LOAD_CHECKED,
   FAILED_TESTS_CAP,
   REPORT_ENV,
   caseLabel,
@@ -88,10 +90,12 @@ import {
   inventoryJunitReports,
   reportFailures,
   publishTargetProblem,
+  resolveLoadBudgetS,
   resolvePreservingLeaf,
   runGateUnderLock,
   runTestFile,
   runToLog,
+  waitForRoom,
   type InventoryReport,
   type JunitCase,
   type LocalGateManifest,
@@ -2905,7 +2909,7 @@ export const testsCommand: CommandSpec = {
     },
     run: {
       summary:
-        "Run the first declared --gate, or with --changed-since only the files changed since that commit, writing exclusive execution output before admission and with --file binding localEvidence onto the test-run row before publishing compatibility views; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).",
+        "Run the first declared --gate, or with --changed-since only the files changed since that commit, writing exclusive execution output before admission and with --file binding localEvidence onto the test-run row before publishing compatibility views; exit 0 PASS (also when nothing changed), 1 FAIL, 4 could not run, 81 tests lock held or machine load stayed at or above its limit (read from the lock status file, never from the exit code alone).",
       use: "by-hand",
       flags: [
         HELPER_WHO_FLAG,
@@ -2988,7 +2992,7 @@ export const testsCommand: CommandSpec = {
         artifact: "--artifact as given, else null",
         clamp: "the artifact's clamp record (raw = the log, source = scope), else null",
         row: `the ${TEST_RUN_ROW} row appended to --file ({type, workflow, at, step, attempt?, run, verdict, exitCode, failures, scope, log, artifact?, source, tested?, failedTests?, failedTestsTruncated?, localEvidence?}; run = this step's test-run rows in the workflow's active run, this one included; tested = on a local row, the commit (no ref) holding the tree the gate ran on, left off when git cannot build it; failedTests = on a FAIL, each failing case as \`{file or classname} > {name}\` (a CI evidence round: \`job:{name}\` per failed job), unique, sorted, at most ${FAILED_TESTS_CAP}, failedTestsTruncated true when cut; localEvidence = optional {version, id, manifest, sha256} binding the private sealed capture for an executed local gate), else null; a tests-lock wait writes no row`,
-        lockHolder: "tests-lock holder when the wait gave up, else null",
+        lockHolder: "tests-lock holder or machine-load reading when the wait gave up, else null",
       },
       textOmit: ["clamp", "row"],
       exitCodes: {
@@ -3305,6 +3309,7 @@ export const testsCommand: CommandSpec = {
                 LOCAL_STACK_LOCK_WAIT_S: String(waitS),
                 LOCAL_STACK_LOCK_WHO: who,
               },
+              { note: ctx.log },
             );
             return lock.run.exitCode;
           };
@@ -3333,7 +3338,9 @@ export const testsCommand: CommandSpec = {
               ? Number(tailRaw) > 0
                 ? tailLines(execLog, Number(tailRaw))
                 : []
-              : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
+              : lock.run?.status?.outcome === "load-high"
+                ? logText.split(/\r?\n/).filter((line) => line !== "")
+                : logText.split(/\r?\n/).filter((line) => line.startsWith("[machine-lock]"));
           for (const line of lines) ctx.log(line);
           if (lockWait) {
             ctx.emit({
@@ -3692,7 +3699,7 @@ export const testsCommand: CommandSpec = {
     },
     red: {
       summary:
-        "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run.",
+        "Run every TEST FIRST test of one group's open tasks before any task code exists, and write one build-tests-red row holding a state and blob per planned test; a test an earlier row of the group proved red, its file unchanged since, is not run again. A test a later task takes over from an earlier one (same file and name) carries `from`, and one that passes after the rewrite is recorded taken-over. Exit 0 every test red, 1 a gap (a test passing, absent from its report, failing lint, or its file missing), 2 no unconsumed build-plan-tests row for the group in an active run, 3 bkit:test:file undeclared (blobs recorded, nothing ran), 4 a script could not run, 81 tests lock held or machine load stayed at or above its limit (nothing written).",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -3866,6 +3873,8 @@ export const testsCommand: CommandSpec = {
         const couldNotRun = (script: string, exitCode: number) =>
           `${gateScope(script)} could not run (exit ${exitCode}: ${exitCode === 126 ? "not executable" : "command not found"}) — no test executed`;
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-tests-red-"));
+        const initialWaitS = resolveLoadBudgetS(process.env);
+        let remainingWaitS = initialWaitS;
         try {
           for (const file of [...new Set(tests.map((t) => t.test))]) {
             const mine = tests.filter((t) => t.test === file);
@@ -3886,7 +3895,27 @@ export const testsCommand: CommandSpec = {
             if (!enforced) continue;
             const runLog = path.join(dir, "run.log");
             if (lint) {
-              const linted = runToLog([...scriptCommand(BKIT_LINT_FILE_SCRIPT), file], top, runLog);
+              const room = waitForRoom({
+                cwd: top,
+                env: process.env,
+                budgetS: remainingWaitS,
+                note: ctx.log,
+              });
+              remainingWaitS = Math.max(0, remainingWaitS - room.waitedS);
+              if (!room.ok) {
+                ctx.log(`${room.message} — not started`);
+                return EXIT.AGENT_WAIT;
+              }
+              const lintEnv: Record<string, string> = { [BKIT_LOAD_CHECKED]: "1" };
+              if (remainingWaitS !== initialWaitS) {
+                lintEnv.LOCAL_STACK_LOCK_WAIT_S = String(remainingWaitS);
+              }
+              const linted = runToLog(
+                [...scriptCommand(BKIT_LINT_FILE_SCRIPT), file],
+                top,
+                runLog,
+                lintEnv,
+              );
               outputs.push({
                 title: `Lint output — \`${file}\``,
                 text: fs.readFileSync(runLog, "utf-8"),
@@ -3906,11 +3935,17 @@ export const testsCommand: CommandSpec = {
                 continue;
               }
             }
-            const { exitCode, cases } = runTestFile(top, file, runLog);
+            const ran = runTestFile(top, file, runLog, { budgetS: remainingWaitS, note: ctx.log });
+            remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+            const { exitCode, cases } = ran;
             outputs.push({
               title: `Runner output — \`${file}\``,
               text: fs.readFileSync(runLog, "utf-8"),
             });
+            if (classifyLockOutcome(exitCode, ran.lockStatus) === "lock-wait") {
+              if (ran.lockStatus?.holder) ctx.log(`${ran.lockStatus.holder} — not started`);
+              return EXIT.AGENT_WAIT;
+            }
             if (COULD_NOT_RUN_EXIT_CODES.has(exitCode)) {
               ctx.log(couldNotRun(BKIT_TEST_FILE_SCRIPT, exitCode));
               return EXIT_COULD_NOT_RUN;
@@ -4021,7 +4056,7 @@ export const testsCommand: CommandSpec = {
     },
     green: {
       summary:
-        "Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers.",
+        "Audit a plan's test-first evidence (each TEST FIRST test red at its group's tests step, by the build-tests-red row, or accepted there as passing before any task code; the named test passing now); a taken-over test is listed under takenOver with its diff since the earlier task's red, never as a gap or unproven; exit 0 no gaps, 1 gaps or a plan with no task markers, 4 a script could not run, 81 tests lock held or machine load stayed at or above its limit (nothing written).",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -4133,20 +4168,28 @@ export const testsCommand: CommandSpec = {
         const rows: AuditRow[] = [];
         const outputs: Array<{ test: string; tail: string }> = [];
         const greens = new Map<string, { cases: JunitCase[] | null; tail: string }>();
-        /** One run per test file; null when the script could not run. */
-        const greenRun = (test: string) => {
+        let remainingWaitS = resolveLoadBudgetS(process.env);
+        /** One run per test file; "could-not-run" or "lock-wait" when the script did not run. */
+        const greenRun = (
+          test: string,
+        ): { cases: JunitCase[] | null; tail: string } | "could-not-run" | "lock-wait" => {
           const cached = greens.get(test);
           if (cached !== undefined) return cached;
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-green-"));
           const runLog = path.join(dir, "output.log");
-          const { exitCode, cases } = runTestFile(top, test, runLog);
+          const ran = runTestFile(top, test, runLog, { budgetS: remainingWaitS, note: ctx.log });
+          remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
           const tail = tailLines(runLog, DEFAULT_TAIL).join("\n");
           fs.rmSync(dir, { recursive: true, force: true });
-          if (COULD_NOT_RUN_EXIT_CODES.has(exitCode)) {
-            ctx.log(couldNotRunMessage(exitCode));
-            return null;
+          if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
+            if (ran.lockStatus?.holder) ctx.log(`${ran.lockStatus.holder} — not started`);
+            return "lock-wait";
           }
-          const run = { cases, tail };
+          if (COULD_NOT_RUN_EXIT_CODES.has(ran.exitCode)) {
+            ctx.log(couldNotRunMessage(ran.exitCode));
+            return "could-not-run";
+          }
+          const run = { cases: ran.cases, tail };
           greens.set(test, run);
           return run;
         };
@@ -4256,7 +4299,8 @@ export const testsCommand: CommandSpec = {
               continue;
             }
             const green = greenRun(t.test);
-            if (green === null) return EXIT_COULD_NOT_RUN;
+            if (green === "lock-wait") return EXIT.AGENT_WAIT;
+            if (green === "could-not-run") return EXIT_COULD_NOT_RUN;
             const why = judgeGreen(green.cases, t.name);
             row.green = why === null ? "passed" : "not passed";
             if (why !== null) {

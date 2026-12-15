@@ -8,7 +8,7 @@ import { readPackageJson } from "../../shared/package-json.js";
 import { scriptCommand } from "../../shared/package-manager.js";
 import { EXIT, git, LOCK_STATUS_FILE_ENV, outboxRoot, runGit } from "../lib.js";
 import { pidAlive } from "../workflow/disk.js";
-import { type LockedRun, runGateUnderLock } from "../workflow/junit.js";
+import { BKIT_LOAD_CHECKED, type LockedRun, runGateUnderLock } from "../workflow/junit.js";
 
 const UNIT = "bkit:gate:static-unit";
 const INTEGRATION = "bkit:gate:static-unit-integration";
@@ -158,14 +158,19 @@ export function runWithReceipt(
  * proof. A tests-lock wait (the lock wrapper gave up, exit 75) leaves the receipt and its
  * markers as they were, and its status file is handed on to a caller that asked for one.
  */
-export function runPushGate(cwd: string, gate: string, log: (message: string) => void): number {
+export function runPushGate(
+  cwd: string,
+  gate: string,
+  log: (message: string) => void,
+  opts: { skipLoadCheck?: boolean } = {},
+): number {
   const pkg = readPackageJson(cwd);
   const script = pkg.ok ? scriptsOf(pkg.pkg)?.[gate] : null;
   if (typeof script !== "string" || script.trim() === "") {
     log(`package.json must declare a non-empty ${gate} script`);
     return EXIT.USAGE;
   }
-  const env = gitEnv();
+  const env = opts.skipLoadCheck ? { ...gitEnv(), [BKIT_LOAD_CHECKED]: "1" } : gitEnv();
   const lock: { run?: LockedRun } = {};
   return runWithReceipt(
     cwd,
@@ -178,7 +183,7 @@ export function runPushGate(cwd: string, gate: string, log: (message: string) =>
         cwd,
         2,
         { LOCAL_STACK_LOCK_WHO: env.LOCAL_STACK_LOCK_WHO || `bkit ci push-gate ${gate}` },
-        { base: env, forwardStatusTo: env[LOCK_STATUS_FILE_ENV] },
+        { base: env, forwardStatusTo: env[LOCK_STATUS_FILE_ENV], note: log },
       );
       return lock.run.exitCode;
     },

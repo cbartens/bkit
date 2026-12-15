@@ -152,6 +152,14 @@ export function readLockStatus(file) {
         return null;
     return { lock, outcome, holder: fields.get("holder") ?? "" };
 }
+/** Write a tests-lock status file atomically (temp file beside it plus rename, three LF-ended lines). */
+export function writeLockStatus(file, status) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
+    const body = `lock=${status.lock}\noutcome=${status.outcome}\nholder=${status.holder}\n`;
+    fs.writeFileSync(tmp, body, "utf-8");
+    fs.renameSync(tmp, file);
+}
 /**
  * Classify a wrapped gate's result from its exit code and the status file only. `exitCode`
  * is null when a caller in between (git running a pre-push hook) collapsed the status, so
@@ -162,7 +170,7 @@ export function classifyLockOutcome(exitCode, status) {
     if (status === null || status.lock !== "tests")
         return "gate";
     const matches = (code) => exitCode === null || exitCode === code;
-    if (status.outcome === "gave-up" && matches(75))
+    if ((status.outcome === "gave-up" || status.outcome === "load-high") && matches(75))
         return "lock-wait";
     if (status.outcome === "refused" && matches(73))
         return "could-not-run";

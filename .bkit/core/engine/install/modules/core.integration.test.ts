@@ -1228,6 +1228,21 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     });
   });
 
+  it("seedBkitDefaults (via seedCorePackageJsonScripts) writes defaults where a key has one and an empty value only for a choice not made", () => {
+    expect(SEEDED_BKIT_DEFAULTS).toMatchObject({
+      workflows: {
+        minFreeGb: 40,
+        maxLoadPerCore: 1,
+      },
+    });
+    seed({});
+    run();
+    expect(JSON.parse(read()).bkit.workflows.maxLoadPerCore).toBe(1);
+    seed({ bkit: { workflows: { maxLoadPerCore: 3 } } });
+    run();
+    expect(JSON.parse(read()).bkit.workflows.maxLoadPerCore).toBe(3);
+  });
+
   it("reads back as the same config as an empty bkit block", () => {
     seed({});
     const empty = readBkitConfig(".");

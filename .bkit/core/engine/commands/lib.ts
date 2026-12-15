@@ -174,7 +174,7 @@ export const LOCK_STATUS_FILE_ENV = "LOCAL_STACK_LOCK_STATUS_FILE";
 export interface LockStatus {
   /** The lock the wrapper was asked for (`tests` for the tests lock). */
   lock: string;
-  /** `gave-up` (exit 75), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
+  /** `gave-up` (exit 75), `load-high` (exit 75, written by the engine only), `refused` (exit 73) or `held-too-long` (exit 124, stopped at the hold limit). */
   outcome: string;
   /** Each holder's `who — checkout (pid N, since HH:MM:SS)` note, joined by `; `. */
   holder: string;
@@ -213,6 +213,15 @@ export function readLockStatus(file: string): LockStatus | null {
   return { lock, outcome, holder: fields.get("holder") ?? "" };
 }
 
+/** Write a tests-lock status file atomically (temp file beside it plus rename, three LF-ended lines). */
+export function writeLockStatus(file: string, status: LockStatus): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
+  const body = `lock=${status.lock}\noutcome=${status.outcome}\nholder=${status.holder}\n`;
+  fs.writeFileSync(tmp, body, "utf-8");
+  fs.renameSync(tmp, file);
+}
+
 /** `gate` the gate's own result, `lock-wait` the wait gave up, `could-not-run` the lock refused or stopped the run. */
 export type LockOutcome = "gate" | "lock-wait" | "could-not-run";
 
@@ -228,7 +237,8 @@ export function classifyLockOutcome(
 ): LockOutcome {
   if (status === null || status.lock !== "tests") return "gate";
   const matches = (code: number) => exitCode === null || exitCode === code;
-  if (status.outcome === "gave-up" && matches(75)) return "lock-wait";
+  if ((status.outcome === "gave-up" || status.outcome === "load-high") && matches(75))
+    return "lock-wait";
   if (status.outcome === "refused" && matches(73)) return "could-not-run";
   if (status.outcome === "held-too-long" && matches(124)) return "could-not-run";
   return "gate";

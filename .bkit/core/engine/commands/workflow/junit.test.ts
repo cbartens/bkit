@@ -7,12 +7,16 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCK_STATUS_FILE_ENV } from "../lib";
 import {
+  BKIT_LOAD_CHECKED,
   caseLabel,
   logEnv,
   parseJunit,
   reportFailures,
+  resolveLoadBudgetS,
   runGateUnderLock,
+  runTestFile,
   underTestsLock,
+  waitForRoom,
 } from "./junit";
 
 const dirs: string[] = [];
@@ -145,6 +149,66 @@ describe("runGateUnderLock", () => {
     );
     expect(run.lock).toBe("lock-wait");
     expect(fs.readFileSync(outer, "utf-8")).toBe(body);
+  });
+
+  const localBase = (): NodeJS.ProcessEnv => {
+    const base: NodeJS.ProcessEnv = { ...process.env, BKIT_RUNTIME: "LOCAL" };
+    delete base.BKIT_LOAD_CHECKED;
+    delete base.CI;
+    return base;
+  };
+
+  it("runGateUnderLock never starts the command when the load wait gives up, writes the give-up line into its log and writes the load-high status file", () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 0.000001 } } }),
+    );
+    const marker = path.join(dir, "ran");
+    const log = path.join(dir, "logs", "gate.log");
+    const outer = path.join(dir, "outer-status");
+    const run = runGateUnderLock(
+      ["sh", "-c", 'touch "$MARKER"'],
+      dir,
+      log,
+      { MARKER: marker, LOCAL_STACK_LOCK_WAIT_S: "0" },
+      { base: localBase(), forwardStatusTo: outer },
+    );
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(run.exitCode).toBe(75);
+    expect(run.lock).toBe("lock-wait");
+    expect(run.status).toMatchObject({
+      lock: "tests",
+      outcome: "load-high",
+      holder: expect.stringContaining("1-minute load"),
+    });
+    const logText = fs.readFileSync(log, "utf-8");
+    expect(logText).toContain("1-minute load");
+    expect(logText).not.toContain("[machine-lock]");
+    expect(fs.readFileSync(outer, "utf-8")).toContain("lock=tests\noutcome=load-high\n");
+  });
+
+  it("runGateUnderLock hands the command BKIT_LOAD_CHECKED=1 and the remaining budget as LOCAL_STACK_LOCK_WAIT_S", () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 100000 } } }),
+    );
+    const log = path.join(dir, "gate.log");
+    const run = runGateUnderLock(
+      [
+        "sh",
+        "-c",
+        'printf "checked=%s wait=%s\\n" "$BKIT_LOAD_CHECKED" "$LOCAL_STACK_LOCK_WAIT_S"',
+      ],
+      dir,
+      log,
+      { LOCAL_STACK_LOCK_WAIT_S: "45" },
+      { base: localBase() },
+    );
+    expect(run.exitCode).toBe(0);
+    expect(run.lock).toBe("gate");
+    expect(fs.readFileSync(log, "utf-8")).toContain("checked=1 wait=45");
   });
 });
 
@@ -434,5 +498,237 @@ describe("bkit-gate-changed static lint JUnit integration", () => {
     });
     mod.writeStaticJunit(cleanDir, "lint", cleanXml);
     expect(reportFailures(cleanDir)).toEqual([]);
+  });
+});
+
+describe("waitForRoom", () => {
+  const pkgDir = (maxLoadPerCore: number) => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore } } }),
+    );
+    return dir;
+  };
+  const perCoreForLimit10 = () => 10 / os.availableParallelism();
+
+  it("waitForRoom starts at once while the 1-minute load is below the limit", () => {
+    const dir = pkgDir(perCoreForLimit10());
+    const sleeps: number[] = [];
+    const notes: string[] = [];
+    const res = waitForRoom({
+      cwd: dir,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: () => 4.2,
+      now: () => 1_000,
+      sleep: (ms: number) => sleeps.push(ms),
+      note: (line: string) => notes.push(line),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.waitedS).toBe(0);
+    expect(res.load).toBe(4.2);
+    expect(res.limit).toBeCloseTo(10, 5);
+    expect(sleeps).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  it("waitForRoom polls until the load falls below the limit and reports the seconds waited", () => {
+    const dir = pkgDir(perCoreForLimit10());
+    const readings = [12.5, 11.0, 10.0, 9.5];
+    let idx = 0;
+    let clock = 0;
+    const sleeps: number[] = [];
+    const res = waitForRoom({
+      cwd: dir,
+      budgetS: 60,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: () => readings[Math.min(idx++, readings.length - 1)]!,
+      now: () => clock,
+      sleep: (ms: number) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.waitedS).toBe(15);
+    expect(res.load).toBe(9.5);
+    expect(res.limit).toBeCloseTo(10, 5);
+    expect(sleeps).toEqual([5_000, 5_000, 5_000]);
+  });
+
+  const loadUntil = (cutoffMs: number, high: number, low: number, getClock: () => number) => () =>
+    getClock() < cutoffMs ? high : low;
+
+  it("waitForRoom gives up at the deadline naming the reading, the limit and the seconds waited", () => {
+    const dir = pkgDir(perCoreForLimit10());
+    let clock = 0;
+    const res = waitForRoom({
+      cwd: dir,
+      budgetS: 60,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: () => 12.27,
+      now: () => clock,
+      sleep: (ms: number) => {
+        clock += ms;
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.waitedS).toBe(60);
+    expect(res.load).toBe(12.27);
+    expect(res.limit).toBeCloseTo(10, 5);
+    expect(res.message).toContain("1-minute load 12.27, limit 10.00, waited 60 s");
+  });
+
+  it("waitForRoom writes the waiting note at the first high reading and then once per minute, not on every poll", () => {
+    const dir = pkgDir(perCoreForLimit10());
+    let clock = 0;
+    const notes: Array<{ atMs: number; line: string }> = [];
+    const res = waitForRoom({
+      cwd: dir,
+      budgetS: 120,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: loadUntil(75_000, 12.5, 8.0, () => clock),
+      now: () => clock,
+      sleep: (ms: number) => {
+        clock += ms;
+      },
+      note: (line: string) => notes.push({ atMs: clock, line }),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.waitedS).toBe(75);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]!.atMs).toBe(0);
+    expect(notes[0]!.line).toContain("waiting for room");
+    expect(notes[1]!.atMs).toBe(60_000);
+    expect(notes[1]!.line).toContain("waiting for room");
+  });
+
+  it("waitForRoom is skipped under CI=true through the real classify, at maxLoadPerCore 0 and under BKIT_LOAD_CHECKED", () => {
+    const activeDir = pkgDir(perCoreForLimit10());
+    const disabledDir = pkgDir(0);
+    let reads = 0;
+    const readLoad = () => {
+      reads += 1;
+      return 99;
+    };
+
+    const ciRes = waitForRoom({
+      cwd: activeDir,
+      env: { CI: "true" },
+      readLoad,
+    });
+    expect(ciRes.ok).toBe(true);
+    expect(ciRes.waitedS).toBe(0);
+
+    const zeroRes = waitForRoom({
+      cwd: disabledDir,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad,
+    });
+    expect(zeroRes.ok).toBe(true);
+    expect(zeroRes.waitedS).toBe(0);
+
+    const checkedRes = waitForRoom({
+      cwd: activeDir,
+      env: { BKIT_RUNTIME: "LOCAL", [BKIT_LOAD_CHECKED]: "1" },
+      readLoad,
+    });
+    expect(checkedRes.ok).toBe(true);
+    expect(checkedRes.waitedS).toBe(0);
+
+    expect(reads).toBe(0);
+  });
+
+  const finiteStep = (ms: number, add: (delta: number) => void): void => {
+    if (Number.isFinite(ms) && ms > 0) add(ms);
+  };
+
+  const highForPolls = (count: number, high: number, low: number) => {
+    let seen = 0;
+    return () => (seen++ < count ? high : low);
+  };
+
+  it("resolveLoadBudgetS falls back to 60 on NaN, Infinity or overflowing env digit strings", () => {
+    const overflowing = "9".repeat(306);
+    expect(resolveLoadBudgetS({}, Number.NaN)).toBe(60);
+    expect(resolveLoadBudgetS({}, Number.POSITIVE_INFINITY)).toBe(60);
+    expect(resolveLoadBudgetS({}, Number.NEGATIVE_INFINITY)).toBe(60);
+    expect(resolveLoadBudgetS({ BKIT_LOCK_WAIT_S: overflowing })).toBe(60);
+    expect(resolveLoadBudgetS({ LOCAL_STACK_LOCK_WAIT_S: overflowing })).toBe(60);
+    expect(
+      resolveLoadBudgetS({ LOCAL_STACK_LOCK_WAIT_S: overflowing, BKIT_LOCK_WAIT_S: "15" }),
+    ).toBe(15);
+    expect(resolveLoadBudgetS({ BKIT_LOCK_WAIT_S: "25" }, Number.NaN)).toBe(25);
+  });
+
+  it("waitForRoom never passes NaN or Infinity to sleep on a non-finite budget", () => {
+    const dir = pkgDir(perCoreForLimit10());
+
+    const nanSleeps: number[] = [];
+    let nanClock = 0;
+    const nanRes = waitForRoom({
+      cwd: dir,
+      budgetS: Number.NaN,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: highForPolls(2, 12.5, 5.0),
+      now: () => nanClock,
+      sleep: (ms: number) => {
+        nanSleeps.push(ms);
+        finiteStep(ms, (delta) => {
+          nanClock += delta;
+        });
+      },
+    });
+    expect(nanRes.ok).toBe(true);
+    expect(nanSleeps).toEqual([5_000, 5_000]);
+    expect(nanSleeps.every(Number.isFinite)).toBe(true);
+
+    const infSleeps: number[] = [];
+    let infClock = 0;
+    const infRes = waitForRoom({
+      cwd: dir,
+      budgetS: Number.POSITIVE_INFINITY,
+      env: { BKIT_RUNTIME: "LOCAL" },
+      readLoad: loadUntil(120_000, 12.5, 5.0, () => infClock),
+      now: () => infClock,
+      sleep: (ms: number) => {
+        infSleeps.push(ms);
+        finiteStep(ms, (delta) => {
+          infClock += delta;
+        });
+      },
+    });
+    expect(infRes.ok).toBe(false);
+    expect(infRes.waitedS).toBe(60);
+    expect(infSleeps.every(Number.isFinite)).toBe(true);
+  });
+});
+
+describe("runTestFile", () => {
+  it("runTestFile honours an explicit budgetS and returns waitedS", () => {
+    const dir = tmp();
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", bkit: { workflows: { maxLoadPerCore: 0.000001 } } }),
+    );
+    const log = path.join(dir, "logs", "file.log");
+    const base: NodeJS.ProcessEnv = {
+      ...process.env,
+      BKIT_RUNTIME: "LOCAL",
+      BKIT_LOCK_WAIT_S: "1",
+    };
+    delete base.CI;
+    delete base[BKIT_LOAD_CHECKED];
+    delete base.LOCAL_STACK_LOCK_WAIT_S;
+
+    const ran = runTestFile(dir, "tests/a.test.ts", log, { base, budgetS: 0 });
+    expect(ran.exitCode).toBe(75);
+    expect(ran.waitedS).toBe(0);
+    expect(ran.lockStatus).toMatchObject({
+      lock: "tests",
+      outcome: "load-high",
+      holder: expect.stringContaining("waited 0 s"),
+    });
+    expect(fs.readFileSync(log, "utf-8")).toContain("waited 0 s");
   });
 });

@@ -1389,7 +1389,7 @@ function gateMerged(dir, branch) {
     const gate = diff.outside.length === 0 ? "bkit:gate:min" : requiredPushGate(dir);
     if (!gate)
         return `${branch} has no declared landing gate — nothing pushed`;
-    const status = runPushGate(dir, gate, () => { });
+    const status = runPushGate(dir, gate, () => { }, { skipLoadCheck: true });
     if (status !== 0)
         return `landing ${gate} failed (exit ${status}) on the merge of ${branch} — nothing pushed`;
     return null;

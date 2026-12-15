@@ -554,6 +554,50 @@ describe("tests changed", () => {
     expect(r.code).toBe(2);
     expect(ranWith()).toBeNull();
   });
+
+  it("tests changed changed-since exits 81 with the load reading as lockHolder and runs no gate", async () => {
+    checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x" });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
+        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    commit("set low load limit");
+    write("src/a.ts", "changed\n");
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const r = await changed(["--lock-wait-s=0"]);
+    expect(r.code).toBe(81);
+    expect(ranWith()).toBeNull();
+    expect(r.json).toMatchObject({
+      verdict: null,
+      exitCode: 75,
+      lockHolder: expect.stringContaining("1-minute load"),
+    });
+  });
+
+  it("tests changed prints the waiting-for-room note while it waits", async () => {
+    checkout({ [BKIT_GATE_CHANGED_SCRIPT]: "x" });
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        scripts: { [BKIT_GATE_CHANGED_SCRIPT]: "x" },
+        bkit: { workflows: { maxLoadPerCore: 0.000001 } },
+      }),
+    );
+    commit("set low load limit");
+    write("src/a.ts", "changed\n");
+    vi.stubEnv("BKIT_LOAD_CHECKED", undefined);
+    vi.stubEnv("CI", undefined);
+    vi.stubEnv("BKIT_RUNTIME", "LOCAL");
+    const r = await changed(["--lock-wait-s=0"]);
+    expect(r.code).toBe(81);
+    expect(r.err).toContain("waiting for room");
+    expect(ranWith()).toBeNull();
+  });
 });
 
 describe("tests changed default base", () => {

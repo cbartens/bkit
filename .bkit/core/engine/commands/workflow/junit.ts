@@ -10,17 +10,149 @@ import * as path from "node:path";
 
 import { BKIT_TEST_FILE_SCRIPT } from "../../install/manifest.js";
 import { scriptCommand, testCommand } from "../../shared/package-manager.js";
+import { readBkitConfig } from "../../shared/settings.js";
 import {
   classifyLockOutcome,
+  git,
   LOCK_STATUS_FILE_ENV,
   type LockOutcome,
   type LockStatus,
   lockStatusFile,
   readLockStatus,
+  writeLockStatus,
 } from "../lib.js";
+import { classify } from "./runtime.js";
 
 /** The env var naming the JUnit report path `bkit:test:file` must write. */
 export const REPORT_ENV = "BKIT_TEST_REPORT";
+
+/** Env marker on a command a test verb starts; a nested test verb skips the load check. */
+export const BKIT_LOAD_CHECKED = "BKIT_LOAD_CHECKED";
+
+const LOAD_POLL_MS = 5_000;
+const LOAD_NOTE_INTERVAL_MS = 60_000;
+const DEFAULT_LOAD_WAIT_S = 60;
+
+const sleepSync = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+interface LoadLimit {
+  limit: number;
+  cores: number;
+  maxLoadPerCore: number;
+}
+
+/**
+ * The machine 1-minute load limit for `cwd` under `env`, or null when the check is skipped:
+ * off the `LOCAL` runtime, at `maxLoadPerCore` 0, or under `BKIT_LOAD_CHECKED`. Never reads
+ * `process.env` directly; `env` is always an explicit input.
+ */
+function loadLimit(cwd: string, env: NodeJS.ProcessEnv): LoadLimit | null {
+  if ((env[BKIT_LOAD_CHECKED] ?? "") !== "") return null;
+  const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const root = common ? path.dirname(common) : cwd;
+  if (classify(env, root, () => undefined) !== "LOCAL") return null;
+  const maxLoadPerCore = readBkitConfig(cwd).maxLoadPerCore;
+  if (maxLoadPerCore <= 0) return null;
+  const cores = os.availableParallelism();
+  return { limit: maxLoadPerCore * cores, cores, maxLoadPerCore };
+}
+
+function validWaitSeconds(value: number | undefined): number | null {
+  if (value === undefined || !Number.isFinite(value)) return null;
+  const clamped = Math.max(0, value);
+  const ms = clamped * 1_000;
+  if (!Number.isFinite(ms) || ms > Number.MAX_SAFE_INTEGER) return null;
+  return clamped;
+}
+
+function parseWaitSeconds(raw: string | undefined): number | null {
+  if (raw === undefined || !/^[0-9]+$/.test(raw)) return null;
+  return validWaitSeconds(Number(raw));
+}
+
+/** Resolve the wait budget in seconds: explicit budget, else LOCAL_STACK_LOCK_WAIT_S, else BKIT_LOCK_WAIT_S, else 60. */
+export function resolveLoadBudgetS(env: NodeJS.ProcessEnv, budgetS?: number): number {
+  return (
+    validWaitSeconds(budgetS) ??
+    parseWaitSeconds(env.LOCAL_STACK_LOCK_WAIT_S) ??
+    parseWaitSeconds(env.BKIT_LOCK_WAIT_S) ??
+    DEFAULT_LOAD_WAIT_S
+  );
+}
+
+export interface WaitForRoomOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  budgetS?: number;
+  readLoad?: () => number;
+  now?: () => number;
+  sleep?: (ms: number) => void;
+  note?: (line: string) => void;
+}
+
+export interface WaitForRoomResult {
+  ok: boolean;
+  waitedS: number;
+  load: number | null;
+  limit: number | null;
+  message: string | null;
+}
+
+/**
+ * Wait until the machine's 1-minute load falls below `maxLoadPerCore * availableParallelism()`,
+ * polling every 5 seconds up to the budget. Writes a waiting note at the first high reading and
+ * then once per minute of clock time when `note` is provided; prints nothing when `note` is omitted.
+ */
+export function waitForRoom(opts: WaitForRoomOptions): WaitForRoomResult {
+  const cfg = loadLimit(opts.cwd, opts.env);
+  if (cfg === null) {
+    return { ok: true, waitedS: 0, load: null, limit: null, message: null };
+  }
+  const readLoad = opts.readLoad ?? (() => os.loadavg()[0]!);
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? sleepSync;
+  const budgetMs = resolveLoadBudgetS(opts.env, opts.budgetS) * 1_000;
+  const startMs = now();
+  let lastNoteAtMs: number | null = null;
+
+  for (;;) {
+    const load = readLoad();
+    const elapsedMs = Math.max(0, now() - startMs);
+    if (load < cfg.limit) {
+      return {
+        ok: true,
+        waitedS: Math.round(elapsedMs / 1_000),
+        load,
+        limit: cfg.limit,
+        message: null,
+      };
+    }
+    if (
+      opts.note &&
+      (lastNoteAtMs === null ||
+        (elapsedMs < budgetMs && elapsedMs - lastNoteAtMs >= LOAD_NOTE_INTERVAL_MS))
+    ) {
+      const leftS = Math.max(0, Math.ceil((budgetMs - elapsedMs) / 1_000));
+      opts.note(
+        `waiting for room: 1-minute load ${load.toFixed(2)}, limit ${cfg.limit.toFixed(2)} (${cfg.cores} cores × ${cfg.maxLoadPerCore}), ${leftS} s left`,
+      );
+      lastNoteAtMs = elapsedMs;
+    }
+    if (elapsedMs >= budgetMs) {
+      const waitedS = Math.round(elapsedMs / 1_000);
+      return {
+        ok: false,
+        waitedS,
+        load,
+        limit: cfg.limit,
+        message: `1-minute load ${load.toFixed(2)}, limit ${cfg.limit.toFixed(2)}, waited ${waitedS} s`,
+      };
+    }
+    sleep(Math.min(LOAD_POLL_MS, budgetMs - elapsedMs));
+  }
+}
 
 /**
  * The environment `runToLog` hands its command: the caller's, plus `env`, without
@@ -94,19 +226,45 @@ export function underTestsLock<Code extends number | null>(
 
 /**
  * Run a gate under the tests lock with its output in `log` (see `runToLog`): the gate's exit
- * code, the lock's status file, and the lock outcome the two give.
+ * code, the lock's status file, and the lock outcome the two give. Waits for the machine's
+ * 1-minute load to fall below the configured limit before starting the command.
  */
 export function runGateUnderLock(
   argv: string[],
   cwd: string,
   log: string | number,
   env: Record<string, string> = {},
-  opts: { base?: NodeJS.ProcessEnv; forwardStatusTo?: string } = {},
+  opts: { base?: NodeJS.ProcessEnv; forwardStatusTo?: string; note?: (line: string) => void } = {},
 ): LockedRun {
-  return underTestsLock(
-    (lockEnv) => runToLog(argv, cwd, log, { ...env, ...lockEnv }, opts.base),
-    opts.forwardStatusTo,
-  );
+  return underTestsLock((lockEnv) => {
+    const effective = { ...(opts.base ?? process.env), ...env };
+    const room = waitForRoom({ cwd, env: effective, note: opts.note });
+    if (!room.ok) {
+      const line = `${room.message} — not started\n`;
+      if (typeof log === "string") {
+        fs.mkdirSync(path.dirname(log), { recursive: true });
+        fs.writeFileSync(log, line, "utf-8");
+      } else {
+        fs.writeSync(log, line);
+      }
+      writeLockStatus(lockEnv[LOCK_STATUS_FILE_ENV]!, {
+        lock: "tests",
+        outcome: "load-high",
+        holder: room.message!,
+      });
+      return 75;
+    }
+    const nextEnv: Record<string, string> = {
+      ...env,
+      ...lockEnv,
+      [BKIT_LOAD_CHECKED]: "1",
+    };
+    if (room.waitedS > 0) {
+      const budgetS = resolveLoadBudgetS(effective);
+      nextEnv.LOCAL_STACK_LOCK_WAIT_S = String(Math.max(0, budgetS - room.waitedS));
+    }
+    return runToLog(argv, cwd, log, nextEnv, opts.base);
+  }, opts.forwardStatusTo);
 }
 
 /**
@@ -457,27 +615,63 @@ export function parseJunit(xml: string): JunitCase[] {
   return cases;
 }
 
-/** Run one test file through `bkit:test:file`; the report is read and removed. */
+/**
+ * Run one test file through `bkit:test:file`; the report is read and removed. Waits for the
+ * machine's 1-minute load to fall below the configured limit before starting the command.
+ */
 export function runTestFile(
   top: string,
   test: string,
   log: string,
+  opts: {
+    base?: NodeJS.ProcessEnv;
+    budgetS?: number;
+    configRoot?: string;
+    note?: (line: string) => void;
+  } = {},
 ): {
   command: string[];
   exitCode: number;
   cases: JunitCase[] | null;
   lockStatus: LockStatus | null;
+  waitedS: number;
 } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-test-report-"));
   const report = path.join(dir, "junit.xml");
   const statusFile = path.join(dir, "lock-status");
   const command = [...scriptCommand(BKIT_TEST_FILE_SCRIPT), test];
-  const exitCode = runToLog(command, top, log, {
-    [REPORT_ENV]: report,
-    [LOCK_STATUS_FILE_ENV]: statusFile,
+  const effective = { ...(opts.base ?? process.env) };
+  const budgetS = resolveLoadBudgetS(effective, opts.budgetS);
+  const room = waitForRoom({
+    cwd: opts.configRoot ?? top,
+    env: effective,
+    budgetS,
+    note: opts.note,
   });
+  let exitCode: number;
+  if (!room.ok) {
+    const line = `${room.message} — not started\n`;
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, line, "utf-8");
+    writeLockStatus(statusFile, {
+      lock: "tests",
+      outcome: "load-high",
+      holder: room.message!,
+    });
+    exitCode = 75;
+  } else {
+    const nextEnv: Record<string, string> = {
+      [REPORT_ENV]: report,
+      [LOCK_STATUS_FILE_ENV]: statusFile,
+      [BKIT_LOAD_CHECKED]: "1",
+    };
+    if (opts.budgetS !== undefined || room.waitedS > 0) {
+      nextEnv.LOCAL_STACK_LOCK_WAIT_S = String(Math.max(0, budgetS - room.waitedS));
+    }
+    exitCode = runToLog(command, top, log, nextEnv, opts.base);
+  }
   const lockStatus = readLockStatus(statusFile);
   const cases = fs.existsSync(report) ? parseJunit(fs.readFileSync(report, "utf-8")) : null;
   fs.rmSync(dir, { recursive: true, force: true });
-  return { command, exitCode, cases, lockStatus };
+  return { command, exitCode, cases, lockStatus, waitedS: room.waitedS };
 }

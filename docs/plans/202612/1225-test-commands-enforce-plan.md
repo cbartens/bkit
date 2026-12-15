@@ -48,11 +48,13 @@ Verdict: CONCERNS
 
 ### Narrative
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+bkit's test verbs and the push gate check the machine's 1-minute load against a configured limit before every test or static-check command. When the wait times out, the verb reports NOT RUN with the load reading and does not run. Briefs can then drop the rule, because the engine enforces it.
 
 ### Success Criteria
 
-⚠️ MISSING: no design doc, no issue Narrative and no audit report — human must provide before plan proceeds
+- Test verbs and the push gate check the load before every test or static-check command.
+- A wait that times out reports NOT RUN with the load reading and runs nothing.
+- The briefs no longer need the rule (met outside this repo; see `Out of Scope`).
 
 ### Process Sketch
 
@@ -120,6 +122,13 @@ Verdict: CONCERNS
 | `bkit tests base --diagnose` gives a file whose load wait gave up a null verdict and still exits 0 | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 6 |
 | The `bkit tests base` base-commit run gives a load give-up verdict `unknown` with a not-run reason naming the load reading | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 6 |
 | Every `tests red` and `tests green` call site in the workflows routes exit 81 to a re-run of its block | Static | `.bkit/core/engine/audits/workflows/local-gate-audit.test.ts` | 7 |
+| tests base --diagnose shares one wait budget across multiple failing test files | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 9 |
+| runTestFile honours an explicit budgetS and returns waitedS | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 9 |
+| resolveLoadBudgetS falls back to 60 on NaN, Infinity or overflowing env digit strings | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 10 |
+| waitForRoom never passes NaN or Infinity to sleep on a non-finite budget | Unit | `.bkit/core/engine/commands/workflow/junit.test.ts` | 10 |
+| tests base honours maxLoadPerCore 0 from the current checkout when the base commit enforces a low limit | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 11 |
+| tests base redacts a tests-lock gave-up holder path from the base-commit reason | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 12 |
+| tests base --diagnose shares one wait budget across the diagnostic pass and the base-commit run | Unit | `.bkit/core/engine/commands/workflow/tests-base.test.ts` | 13 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -526,7 +535,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add the `maxLoadPerCore` setting and seed it into every consumer
+- [x] **TASK 1:** Add the `maxLoadPerCore` setting and seed it into every consumer
   - **UPDATE:** `BkitConfig` in `.bkit/core/engine/shared/settings.ts`: the `maxLoadPerCore` number field
   - **UPDATE:** `CONFIG_DEFAULTS` in `.bkit/core/engine/shared/settings.ts`: `maxLoadPerCore: 1`
   - **UPDATE:** `readBkitConfig` in `.bkit/core/engine/shared/settings.ts`: reads `bkit.workflows.maxLoadPerCore` as a finite number >= 0, else 1
@@ -544,7 +553,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add `waitForRoom` and the `load-high` outcome
+- [x] **TASK 2:** Add `waitForRoom` and the `load-high` outcome
   - **UPDATE:** `.bkit/core/engine/commands/workflow/junit.ts`: `BKIT_LOAD_CHECKED`, the limit helper (`null` off the `LOCAL` runtime, at `maxLoadPerCore` 0 or under `BKIT_LOAD_CHECKED`, else `maxLoadPerCore × os.availableParallelism()`; the environment is an input, never read from `process.env` inside the helper) and `waitForRoom` (injected environment, reader, clock, sleep and note writer; 5-second polls; the waiting note at the first reading at or above the limit and then once per minute; no default note output, so a caller that passes no writer prints nothing; returns the reading, the limit and the seconds waited, or a give-up)
   - **READ:** `classify` in `.bkit/core/engine/commands/workflow/runtime.ts`: the `LOCAL` runtime check, called with the injected environment
   - **READ:** `classifyAt` in `.bkit/core/engine/commands/workflow/runtime.ts`: how it finds the main checkout, which the limit helper passes to `classify` as its root
@@ -569,7 +578,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Check the load before every gate that `runGateUnderLock` starts
+- [x] **TASK 3:** Check the load before every gate that `runGateUnderLock` starts
   - **UPDATE:** `runGateUnderLock` in `.bkit/core/engine/commands/workflow/junit.ts`: an optional `note` writer handed to `waitForRoom`; wait for room before `runToLog`; on a give-up write the give-up line (no `[machine-lock]` prefix) into `log`, creating the file or writing to the descriptor when `log` is one, write the `load-high` status file (to `forwardStatusTo` too) and return exit 75 without starting the command; otherwise hand the command `BKIT_LOAD_CHECKED=1` and the remaining budget as `LOCAL_STACK_LOCK_WAIT_S`, passing the budget unchanged when there was no wait
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-changed.ts`: hand `ctx.log` to `runGateUnderLock` as its note writer; the `lockHolder` output description and the verb's `summary` name the load reading
   - **UPDATE:** `runPushGate` in `.bkit/core/engine/commands/ci/push-gate.ts`: hand its `log` writer to `runGateUnderLock` as the note writer
@@ -593,14 +602,14 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Keep landing gates out of the load check (Q7 B)
+- [x] **TASK 4:** Keep landing gates out of the load check (Q7 B)
   - **UPDATE:** `runPushGate` in `.bkit/core/engine/commands/ci/push-gate.ts`: an option that puts `BKIT_LOAD_CHECKED=1` in the base env it hands `runGateUnderLock`
   - **UPDATE:** `checkLanding` in `.bkit/core/engine/commands/land.ts`: pass the option to `runPushGate`
   - **UPDATE:** `gateMerged` in `.bkit/core/engine/commands/workflow/workflows.ts`: pass the option to `runPushGate`
   - **UPDATE:** `.bkit/core/engine/commands/land.test.ts`: one test in `describe("pushToDev")`; it deletes `BKIT_LOAD_CHECKED` and `CI`, sets `BKIT_RUNTIME=LOCAL` and `BKIT_LOCK_WAIT_S=0`, and writes a fixture `maxLoadPerCore` of `0.000001`
   - **READ:** `pushToDev` in `.bkit/core/engine/commands/land.ts`: the landing path the test drives
   - **DEPENDS ON:** 3
-  - **DONE WHEN:** a `pushToDev` landing under a limit far below the real load runs its gate and moves the remote `dev` ref; `checkLanding` and `gateMerged` both pass the option; the test passes. If the owner answers Q7 with A, this task is replaced before Gate 1 by one that maps a landing's load give-up to exit 81, with its own test and the workflow routes.
+  - **DONE WHEN:** a `pushToDev` landing under a limit far below the real load runs its gate and moves the remote `dev` ref; `checkLanding` and `gateMerged` both pass the option; the test passes.
   - **TEST FIRST:**
     - `.bkit/core/engine/commands/land.test.ts` `pushToDev runs the landing gate and pushes while the load is above the limit, because landing skips the load check` fails on the landing throwing "failed (exit 75) — nothing pushed" instead of pushing
 
@@ -608,7 +617,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Show the load wait in `bkit tests run`
+- [x] **TASK 5:** Show the load wait in `bkit tests run`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: in the `run` verb, hand `ctx.log` to `runGateUnderLock` for the `[bkit-tests]` waiting notes, print the give-up line on a `load-high` lock wait next to the `[machine-lock]` lines, describe `lockHolder` as the tests-lock holder or the load reading, and name the load wait in the verb's `summary`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests-lock.integration.test.ts`: one test in `describe("tests lock through a consumer's wrapped gate")` that drives both limits in turn; it deletes `BKIT_LOAD_CHECKED` and `CI` from the spawned env and sets `BKIT_RUNTIME=LOCAL`
   - **READ:** `docs/observability.md`: § Log Format
@@ -627,7 +636,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Check the load before `tests red`, `tests green` and `tests base` files
+- [x] **TASK 6:** Check the load before `tests red`, `tests green` and `tests base` files
   - **UPDATE:** `runTestFile` in `.bkit/core/engine/commands/workflow/junit.ts`: the same optional `note` writer, wait, give-up (the give-up line written into `log`, the `load-high` status file written into its own status path) and env hand-over as `runGateUnderLock`
   - **UPDATE:** `.bkit/core/engine/commands/workflow/tests.ts`: in the `red` verb, wait for room before the `bkit:lint:file` call with `ctx.log` as the note writer; hand `ctx.log` to `runTestFile`; a `lock-wait` result (`classifyLockOutcome` on the run's exit code and status) stops the verb with exit 81 and no `build-tests-red` row; `exitCodes` gains 81 with its description, and the verb's `summary` names it
   - **UPDATE:** `greenRun` in `.bkit/core/engine/commands/workflow/tests.ts`: hand `ctx.log` to `runTestFile`; a `lock-wait` result stops the `green` verb with exit 81 and no audit row; the verb's `exitCodes` gains 81, and its `summary` names it
@@ -646,7 +655,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Route exit 81 from `tests red` and `tests green` in the build workflow
+- [x] **TASK 7:** Route exit 81 from `tests red` and `tests green` in the build workflow
   - **UPDATE:** `.bkit/core/workflows/bkit-build.md`: the two `tests red` blocks and the two `tests green` blocks gain `**If** exit 81 → end turn, re-run this block.` before their Failure Path route (run `pnpm instructions:show --file bkit-build.md` first)
   - **UPDATE:** `.bkit/instructions.md`: the `bkit-build` entries under `## Local Instructions` gain the four new route lines by hand, because `pnpm instructions:sync` never writes a local entry
   - **UPDATE:** `.bkit/core/engine/render/__snapshots__/bkit-build.none.txt`: regenerated with `pnpm exec vitest run .bkit/core/engine/render -u`, so the render snapshot matches the new lines
@@ -662,7 +671,7 @@ Integration shape (advice only): one PR for all eight tasks.
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Document the machine-load rule and regenerate
+- [x] **TASK 8:** Document the machine-load rule and regenerate
   - **UPDATE:** `.bkit/core/.bkit/workflows.md`: § Test and release mechanics § Tests lock gains the machine-load bullet (setting, limit, shared wait budget, exit 81 with the reading, skipped runtimes, `BKIT_LOAD_CHECKED`)
   - **UPDATE:** `docs/testing.md`: § Tests lock gains the same bullet and the `vitest.setup.ts` marker
   - **UPDATE:** `.bkit/core/.bkit/templates.md`: the § Machine lock mapping bullet (line 1089) says light runs take no tests lock but wait for load, and that the engine's `load-high` outcome maps to 81 like `gave-up`
@@ -680,6 +689,65 @@ Integration shape (advice only): one PR for all eight tasks.
 <!-- bkit:task 8 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Multi-file `tests base --diagnose`, `tests red`, `tests green` and `tests base` runs reset the load wait budget on every command, multiplying wait time past host timeouts under load
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:716` · **Round:** 1
+  - **DONE WHEN:** One CLI invocation of `bkit tests base --diagnose` (`tests-base.ts:716`), `bkit tests base` (`tests-base.ts:1006`), `bkit tests red` (`tests.ts:3906,3941`) and `bkit tests green` (`tests.ts:4181`) shares a single remaining wait budget (`runTestFile` in `junit.ts:614` accepts an optional `budgetS` and returns `waitedS`, and each loop deducts waited seconds instead of starting a fresh `BKIT_LOCK_WAIT_S` budget per file or lint/test pair), matching `.bkit/workflows.md` § Tests lock and `docs/testing.md` § Tests lock so a multi-file run waits at most its budget in total and subsequent `--diagnose` files give up immediately once the budget is spent.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `tests base --diagnose shares one wait budget across multiple failing test files` fails on the second failing file waiting a second full budget and recording waited 1 s instead of waited 0 s under a 1 s budget
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `runTestFile honours an explicit budgetS and returns waitedS` fails on `runTestFile` ignoring a 0 s `budgetS` when the base env sets a longer wait and omitting `waitedS` from its result
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Non-finite `budgetS` or an overflowing `BKIT_LOCK_WAIT_S` / `LOCAL_STACK_LOCK_WAIT_S` digit string causes `waitForRoom` to hang indefinitely in `Atomics.wait` or an infinite poll loop
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/junit.ts:62` · **Round:** 1
+  - **DONE WHEN:** `parseWaitSeconds` and `resolveLoadBudgetS` (`junit.ts:62-75`) reject `NaN`, `Infinity` and values whose millisecond conversion `n * 1_000` is non-finite or unsafe, falling back to the next env source or the 60 s default per `docs/security.md` § Input validation and `.bkit/workflows.md` § Tests lock, so `waitForRoom` never passes `NaN` or `Infinity` to `sleep` / `Atomics.wait`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `resolveLoadBudgetS falls back to 60 on NaN, Infinity or overflowing env digit strings` fails on `resolveLoadBudgetS` returning NaN for NaN, Infinity for Infinity, and an overflowing value for a 306-digit `BKIT_LOCK_WAIT_S`
+    - `.bkit/core/engine/commands/workflow/junit.test.ts` `waitForRoom never passes NaN or Infinity to sleep on a non-finite budget` fails on `waitForRoom` invoking `sleep` with NaN when `budgetS` is NaN
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** `bkit tests base` reads `bkit.workflows.maxLoadPerCore` from the detached base-commit checkout instead of the current checkout, ignoring a local `maxLoadPerCore: 0` opt-out
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1006` · **Round:** 1
+  - **DONE WHEN:** `runTestFile` (`junit.ts:614`) accepts an optional `configRoot` (defaulting to `top`) forwarded to `waitForRoom` for reading `readBkitConfig`, and `tests-base.ts:1006` passes `configRoot: top` (matching `readBkitConfig(top)` at `tests-base.ts:966,990`), so setting `maxLoadPerCore: 0` in the active checkout disables the load check in `bkit tests base` even when the base commit still enforces a positive limit (`.bkit/workflows.md` § Tests lock, `docs/testing.md` § Tests lock).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `tests base honours maxLoadPerCore 0 from the current checkout when the base commit enforces a low limit` fails on `bkit tests base` skipping the base file and returning verdict unknown with a load give-up reason instead of running the file
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Unredacted lock holder in `tests base` leaks local OS paths and sibling repository names into committed `status.jsonl` and tracker text
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1008` · **Round:** 1
+  - **DONE WHEN:** `tests-base.ts` (`baseRun`) places `ran.lockStatus.holder` into `reason` only when `ran.lockStatus?.outcome === "load-high"` and non-empty (where the engine formats strictly the numeric `1-minute load …` sentence); for any other `lock-wait` outcome (`gave-up`, whose `holder` from `bkit-machine-lock.sh` carries an absolute local checkout path, OS username, PID, and potentially another repo's name on the same machine) it records `reason: "not run: tests lock held"` so `bkit decisions counts --base-check` never writes local paths or cross-repo names into git-tracked `status.jsonl` or tracker comments (`docs/security.md` § PII, § Public repo content; `.agents/rules.md` § Consumer names).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `tests base redacts a tests-lock gave-up holder path from the base-commit reason` fails on `reason` containing the raw `/Users/...` lock-holder checkout path instead of `not run: tests lock held` when `bkit:test:file` writes `outcome=gave-up` with a local path holder and exits 75
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `bkit tests base --diagnose` resets the load wait budget between `diagnoseFailures` and `baseRun`, waiting up to 2x `BKIT_LOCK_WAIT_S` in one CLI invocation and hitting host command timeouts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/tests-base.ts:1004` · **Round:** 2
+  - **DONE WHEN:** One invocation of `bkit tests base --diagnose` shares a single `remainingWaitS` budget initialized once in `testsBaseVerb.run` (`tests-base.ts:887`) across both `diagnoseFailures` (`tests-base.ts:710`, which accepts and returns the remaining budget instead of calling `resolveLoadBudgetS(process.env)` independently) and `baseRun` (`tests-base.ts:1004`), and `dist/` is rebuilt, so when `diagnoseFailures` exhausts `BKIT_LOCK_WAIT_S` under sustained load, `baseRun` inherits `0 s` remaining rather than waiting a second full budget (up to 2400 s on Claude Code, exceeding the host budget and risking a non-zero timeout kill that sends `bkit-build.md` to Failure Path), matching `.bkit/workflows.md` § Tests lock and `docs/testing.md` § Tests lock.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/tests-base.test.ts` `tests base --diagnose shares one wait budget across the diagnostic pass and the base-commit run` fails on the base-commit run waiting a second full budget instead of recording "waited 0 s" after the diagnostic pass already spent the 1 s budget
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 4 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

@@ -177,7 +177,7 @@ function checkLanding(root, dir, base, log) {
     prepareLandInputs(root, dir, log);
     if (!unchanged())
         throw new CommandError(EXIT.NO, "landing preparation changed the checkout — nothing pushed");
-    const status = runPushGate(dir, gate, log);
+    const status = runPushGate(dir, gate, log, { skipLoadCheck: true });
     if (status !== 0)
         throw new CommandError(EXIT.NO, `landing ${gate} failed (exit ${status}) — nothing pushed`);
     if (!unchanged())

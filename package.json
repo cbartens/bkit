@@ -236,7 +236,8 @@
           "ask": false,
           "maxAttempts": 2
         }
-      }
+      },
+      "maxLoadPerCore": 1
     },
     "prompts": {
       "roadmapNext": 25

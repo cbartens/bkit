@@ -324,7 +324,7 @@ export function declares(dir, name) {
     return typeof body === "string" && body.trim() !== "";
 }
 export const testsChangedVerb = {
-    summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held (read from the lock status file, never from the exit code alone).`,
+    summary: `Check only the files changed since --base: run \`${BKIT_GATE_CHANGED_SCRIPT}\` with them as arguments, else the --fallback gate; exit 0 PASS or nothing changed, 1 FAIL, 4 could not run, 81 tests lock held or machine load stayed at or above its limit (read from the lock status file, never from the exit code alone).`,
     use: "by-hand",
     flags: [
         HELPER_WHO_FLAG,
@@ -350,7 +350,7 @@ export const testsChangedVerb = {
         scope: "the command that ran, without the file arguments, or null",
         exitCode: "the gate's exit code, or null when nothing ran",
         verdict: "PASS / FAIL, or null when nothing ran or the gate could not run",
-        lockHolder: "tests-lock holder when the wait gave up, else null",
+        lockHolder: "tests-lock holder or machine-load reading when the wait gave up, else null",
     },
     exitCodes: {
         [EXIT_NO_GATE]: `neither \`${BKIT_GATE_CHANGED_SCRIPT}\` nor the --fallback gate is declared in package.json`,
@@ -423,7 +423,7 @@ export const testsChangedVerb = {
                 ...slopEnv,
                 LOCAL_STACK_LOCK_WAIT_S: String(waitS),
                 LOCAL_STACK_LOCK_WHO: who,
-            });
+            }, { note: ctx.log });
             for (const line of fs.readFileSync(log, "utf-8").split(/\r?\n/))
                 if (line !== "")
                     ctx.log(line);

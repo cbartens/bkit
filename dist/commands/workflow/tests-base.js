@@ -20,7 +20,7 @@ import { readBkitConfig } from "../../shared/settings.js";
 import { withCleanup } from "../ci/ci.js";
 import { dropLandTree } from "../land.js";
 import { classifyLockOutcome, CommandError, EXIT, git, mainCheckoutRoot, outboxRoot, runGh, runGit, } from "../lib.js";
-import { caseLabel, checkoutRelPath, failedTestsField, fileHash, parseJunit, publishTargetProblem, readFailureReports, reportFailures, resolvePreservingLeaf, runTestFile, } from "./junit.js";
+import { caseLabel, checkoutRelPath, failedTestsField, fileHash, parseJunit, publishTargetProblem, readFailureReports, reportFailures, resolveLoadBudgetS, resolvePreservingLeaf, runTestFile, } from "./junit.js";
 import { resolveOwnerRepo } from "./repo.js";
 import { latestRuntimeRow } from "./runtime.js";
 import { changedBetween } from "./tests-changed.js";
@@ -419,7 +419,7 @@ function isSafeRegularCheckoutFile(top, fullPath) {
     return stat !== undefined && stat.isFile();
 }
 /** One comparison per resolved failed file, against the snapshot and capture bound by the formal gate. */
-function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn) {
+function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn, initialRemainingWaitS) {
     const inspectState = () => {
         const currentRows = readRows(statusPath);
         const selection = selectGateReceipt(currentRows, workflow, cwd, gateLog);
@@ -537,6 +537,7 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn)
         return {
             diagnostic,
             evidenceId: before.capture.manifest?.id ?? null,
+            remainingWaitS: initialRemainingWaitS,
         };
     }
     const initialEvidenceId = before.capture.manifest.id;
@@ -551,19 +552,21 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn)
         return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
     });
     if (files.length === 0)
-        return { diagnostic, evidenceId: initialEvidenceId };
+        return { diagnostic, evidenceId: initialEvidenceId, remainingWaitS: initialRemainingWaitS };
     const diagParent = outbox !== null
         ? path.join(diagEvidenceRoot(outbox, initialEvidenceId), "runs")
         : path.dirname(gateLog);
     fs.mkdirSync(diagParent, { recursive: true, mode: 0o700 });
     const dir = fs.mkdtempSync(path.join(diagParent, outbox !== null ? "diag-" : `${path.basename(gateLog)}.diagnostic-`));
+    let remainingWaitS = initialRemainingWaitS;
     for (const [index, file] of files.entries()) {
         const sameCase = (original, candidate) => candidate.name === original.name &&
             candidate.classname === original.classname &&
             (original.file === null || safeRelative(original.file) === file) &&
             (candidate.file === null ? original.file === null : safeRelative(candidate.file) === file);
         const output = path.join(dir, `${index}.log`);
-        const ran = runTestFile(top, file, output);
+        const ran = runTestFile(top, file, output, { budgetS: remainingWaitS, note: warn });
+        remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
         const lock = classifyLockOutcome(ran.exitCode, ran.lockStatus);
         const cases = ran.cases;
         const claimed = new Set();
@@ -628,6 +631,7 @@ function diagnoseFailures(top, cwd, workflow, gateLog, statusPath, outbox, warn)
         evidenceId: diagnostic.evidenceStatus === "complete" && diagnostic.sourceStatus === "verified"
             ? initialEvidenceId
             : null,
+        remainingWaitS,
     };
 }
 const str = (v) => (typeof v === "string" && v !== "" ? v : undefined);
@@ -720,9 +724,12 @@ export const testsBaseVerb = {
         const adopt = runtime?.runtimeWorktrees === false;
         const gateLog = path.resolve(ctx.cwd, log);
         const outbox = outboxRoot(top);
+        let remainingWaitS = resolveLoadBudgetS(process.env);
         const diagResult = ctx.flags.diagnose === true
-            ? diagnoseFailures(top, ctx.cwd, workflow, gateLog, statusPath, outbox, ctx.log)
+            ? diagnoseFailures(top, ctx.cwd, workflow, gateLog, statusPath, outbox, ctx.log, remainingWaitS)
             : undefined;
+        if (diagResult !== undefined)
+            remainingWaitS = diagResult.remainingWaitS;
         const diagnostic = diagResult?.diagnostic;
         // Keep base-run logs out of the checkout when the formal log sits inside `top`.
         let baseEvidenceLog = gateLog;
@@ -808,16 +815,27 @@ export const testsBaseVerb = {
             const status = install(tmp, ctx.log, { preferOffline: true });
             if (status !== 0)
                 return { ...result, reason: `base install failed (exit ${status})` };
-            files.forEach((f, n) => {
+            for (const [n, f] of files.entries()) {
                 if (!fs.existsSync(path.join(tmp, f)))
-                    return;
+                    continue;
                 const targetLog = path.join(logDir, `${n}.log`);
                 refuseUnsafeTarget(top, logDir, "dir", logDir);
                 refuseUnsafeTarget(top, targetLog, "file", targetLog);
-                const ran = runTestFile(tmp, f, targetLog);
+                const ran = runTestFile(tmp, f, targetLog, {
+                    budgetS: remainingWaitS,
+                    configRoot: top,
+                    note: ctx.log,
+                });
+                remainingWaitS = Math.max(0, remainingWaitS - ran.waitedS);
+                if (classifyLockOutcome(ran.exitCode, ran.lockStatus) === "lock-wait") {
+                    const holder = ran.lockStatus?.outcome === "load-high" && ran.lockStatus.holder
+                        ? ran.lockStatus.holder
+                        : "tests lock held";
+                    return { ...result, reason: `not run: ${holder}` };
+                }
                 result.files.set(f, ran.cases);
                 result.exits.set(f, ran.exitCode);
-            });
+            }
             return result;
         };
         const run = await withCleanup(baseRun, () => dropLandTree(top, tmp));
