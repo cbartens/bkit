@@ -6162,10 +6162,11 @@ A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that l
 - carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
-**Else** → answer the reply in plain text and ask Q1 again in the same message, then record the wait and end the turn:
+**Else** → answer the reply and ask Q1 again, then record the wait and end the turn:
 ```
 
 ```retired
+**Else** → answer the reply in plain text and ask Q1 again in the same message, then record the wait and end the turn:
 **Else** → discuss → record the wait{{step?}} → end turn.
 ```
 
@@ -6294,10 +6295,11 @@ Hold `issue` as `{ISSUE_ID}`, `ref` as `{REF}`.
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+**If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 ```
 
 ```retired
+**If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → **STOP**; tell the user the prompt names more than one issue (`ambiguous`) and to name the issue as `#N`, its key or its URL; never the **Failure Path**.
 ```
@@ -7380,7 +7382,7 @@ Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_P
 
 ### workflow-ask-human
 
-- workflow: where-used
+- workflow: repeatable
 - tags: recommend-do-not-decide, major-changes
 - carriers: workflow all except `bkit-auto`, `bkit-plan`
 
@@ -7417,14 +7419,24 @@ State what the owner must decide and what each option does, in plain English, be
 ### workflow-plain-text-questions
 
 - workflow: repeatable
-- carriers: workflow all except `bkit-auto`, `bkit-plan`
+- carriers: workflow `bkit-build`, `bkit-design`, `bkit-ship`
 
 ```text
-plain text, not through a host question tool.
+Use the available host question tool when permitted, splitting rounds across calls by whole questions, asking an oversized question intact in plain text, or falling back to plain text.
 ```
 
 ```retired
+plain text, not through a host question tool.
 plain text, no host question tool.
+```
+
+### workflow-single-question-surface
+
+- workflow: repeatable
+- carriers: workflow `bkit-debug`, `bkit-ship`
+
+```text
+Use the available host question tool when permitted, or ask intact in plain text.
 ```
 
 ### workflow-look-up-facts
@@ -7475,10 +7487,11 @@ Decide nothing on the human's behalf.
 - carriers: workflow `bkit-design`, `bkit-plan`
 
 ```text
-**If** user requests the open questions one by one → ask each item under `## Open Questions` in `docs/plans/{YYYYMM}/logs/{FID}/{{phase}}-summary.md` on its own, in the shared question shape, in plain text, not through a host question tool, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step.
+**If** user requests the open questions one by one → ask each item under `## Open Questions` in `docs/plans/{YYYYMM}/logs/{FID}/{{phase}}-summary.md` on its own, in the shared question shape, using the available host question tool when permitted, or intact in plain text, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step.
 ```
 
 ```retired
+**If** user requests the open questions one by one → ask each item under `## Open Questions` in `docs/plans/{YYYYMM}/logs/{FID}/{{phase}}-summary.md` on its own, in the shared question shape, in plain text, not through a host question tool, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step.
 **If** user requests the open questions one by one → ask each `Open Questions` item on its own, in the shared question shape, in plain text, not through a host question tool, keeping its options, `Recommended` and `Default if unanswered` as written; wait for the answer before asking the next; do not re-run any step.
 **If** user requests the open questions one by one → ask each `Open Questions` item on its own, verbatim, with its options lettered `A)`, `B)`, `C)`, `Recommended` and `Default if unanswered`; wait for the answer before asking the next; do not re-run any step.
 **If** user requests the open questions one by one → ask each `## Open Questions` item on its own, verbatim, with its options lettered `A)`, `B)`, `C)`, `Recommended` and `Default if unanswered`; wait for the answer before asking the next; do not re-run any step.
@@ -10813,7 +10826,7 @@ Step 3 verdict, source and round restored when resuming past it
 One option line per printed candidate (`Use branch {x} — debug adopts {x} and runs its tests there`), then `Name another branch — reply with its name` and `Stop — nothing changes; the run can be started again`, lettered in that order.
 `Recommended: none — only you know which branch you meant`.
 `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
-The line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.`
+`Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.`
 Write no status row; end turn → wait for the answer; no status file yet.
 On the reply, write `branch={x}` with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `branches parse` on it with `--prompt-file="{SESSION_DIR}/owner-answer.md"`.
 Resolve evidence before any downstream resume. `{CI_SELECTION_FILE}` = `{OUTBOX}/ci-selection.json`, outside the disposable session directory. Read the old generation before changing metadata:
@@ -10944,7 +10957,7 @@ PR created or adopted
 Compose the loop question (writes nothing):
 **If** exit non-zero **and** `LOOP_ASK` = false → `LOOP_TREND` = `LOOP_TREND_LINE` = `progress could not be read` → step 2.
 **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
-`LOOP_SHOW` word for word: the attempt line, the failure counts, Q1, its two answers, the recommendation and the default.
+`LOOP_SHOW` word for word (attempt line, failure counts, Q1, options, recommendation and default).
 `LOOP_ARTIFACT` in one line.
 Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
 **Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
@@ -10973,7 +10986,7 @@ Save the active decisions for the readers, who have no shell (also on resume):
 Its `Draft Acceptance Scenario` is the starting draft for step 4.
 Ask only what they leave open, or what the issue text has changed since.
 Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
-Ask the whole frontier as one turn, in one message. A question that depends on another in the same turn waits for a later turn.
+Ask the whole frontier as one turn. A question that depends on another in the same turn waits for a later turn.
 [smallest-change] **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, each option naming what it leaves out; never cut safeguard, test or observability; `Default if unanswered: the issue as written`, headless or at stop.
 For each question:
 Narrate `design grill: turn {k} of {GRILL_TURNS}` → record the wait → end turn → wait for answers:
@@ -11121,7 +11134,7 @@ List the build's assumed Accepts nobody has confirmed, and read the runtime:
 **If** `RUNTIME_HEADLESS` = true → step 4, since there is no one to ask.
 For each entry of `ASSUMED_ITEMS`, in order, numbered from 1: `**Q{n} — {title}:** accepted without you during build ({reason}). Confirm it?`, then the option lines, each on its own line:
 **Owner only:** `Recommended: none — only you can accept it`, then `Default if unanswered: written as a needs-decision deferral`.
-End the message with the line `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
+End with `Reply with a letter per question. Ship merges either way; anything you do not confirm is written as a needs-decision deferral.`
 Then record the wait → end turn → wait for answers:
 Record each reply before anything else, then write each answer. `{FILE}` and `{Q}` = the entry's `file` and `q`. "yes" answers no question here:
 **If** the answer is `Reject` → the same command and exit check with `--reject` in place of `--confirm`.
@@ -11187,7 +11200,6 @@ Merge gate asserted (`runs gate`)
 Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
 A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
 PR merge attempted (`prs merge`)
-Ask the human in this session, in plain text, in one message:
 The merge options:
 Wait and reply recorded (`status row`)
 Used-up limit given one more allowance only on `Try again` (`counters grant`)

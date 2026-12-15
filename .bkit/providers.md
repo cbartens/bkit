@@ -1001,6 +1001,25 @@ A full test gate runs for minutes, and a gate that waits for the machine-wide te
 
 ---
 
+## Owner question tools
+
+Every supported host offers a question tool in at least some interactive sessions, but a tool's existence on a host does not guarantee that it is exposed, permitted or backed by a human responder in the current run. Workflow question points check current-session availability and use the live tool schema rather than assuming every host or run exposes the same limits.
+
+<!-- prettier-ignore -->
+| Host | Question tool | Question and option limits | Interactive and unattended availability |
+| --- | --- | --- | --- |
+| Claude | `AskUserQuestion` | 1-4 questions per call, 2-4 options per question (documented in the Anthropic SDK guide) | Available in interactive sessions; the Agent SDK can surface questions through `canUseTool` when an embedding application collects the owner's answer. Unattended or headless runs without a responding handler have no answer channel. |
+| Codex | `item/tool/requestUserInput` (app-server), Plan-mode `request_user_input`, and the desktop UI's asynchronous question tool where enabled | App-server documents 1-3 short questions; observed Codex desktop Plan-mode `request_user_input` accepts 2-3 options; other desktop question-tool limits are unknown (not specified in vendor docs — follow the live tool schema visible in the run) | Availability depends on the running client and mode; the app-server protocol requires a responding interactive client. Unattended or headless runs without a responding client have no answer channel. |
+| Antigravity | `ask_question` (IDE) and `BuiltinTools.ASK_QUESTION` (SDK) | Documented numeric maximums for questions and options are unknown (not specified in cited sources; follow the live tool schema visible in the run) | Listed in interactive IDE sessions; the SDK exposes `BuiltinTools.ASK_QUESTION` only as an opt-in requiring an interaction handler and excludes it from its headless default. Unattended or headless runs have no answer channel unless a handler collects the owner's answer. |
+| Cursor | `AskQuestion` | Documented numeric maximums for questions and options are unknown (not specified in cited sources; follow the live tool schema visible in the run) | Surfaced by interactive clients, with documented client and model differences; local SDK runs and unattended or headless runs decline the interaction or lack the tool. |
+| OpenCode | `question` | Supports multiple questions, choices and a free-form answer; documented numeric maximums are unknown (not specified in cited sources; follow the live tool schema visible in the run) | Requires both tool permission and interactive client support for the form; dismissing the form cancels the question and supplies no answer. Unattended or headless runs without permission or an interactive client have no answer channel. |
+
+**Rule:** Only the orchestrator asks the owner. Use the host's question tool when the current session exposes and permits it, following the live tool schema visible in the run; treat undocumented vendor limits as unknown, never infer a maximum from example data, and never assume an unattended run has an answer channel. Split a multi-question round across sequential calls by whole questions when each question fits individually, without consuming extra workflow rounds. Ask a single question that cannot fit intact in plain text with all of its options, consequences, recommendation and `Default if unanswered`, while fit surrounding questions still use the tool. When no usable question tool is available or permitted, fall back to plain text in chat in the shared question shape (`.bkit/authoring.md` § Human questions). A dismissed or preselected picker supplies no owner answer.
+
+**Sources:** Anthropic Agent SDK user-input guide (<https://code.claude.com/docs/en/agent-sdk/user-input>); OpenAI Codex app-server guide (<https://developers.openai.com/codex/app-server>); Google Antigravity IDE hook catalog (<https://antigravity.google/docs/hooks/?tab=ide>) and SDK tools reference (<https://antigravity.google/docs/sdk/tools/>); Cursor Plan Mode docs (<https://cursor.com/docs/agent/plan-mode>) and Cursor Python SDK clarification (<https://forum.cursor.com/t/cursor-python-sdk-use/163238/6>); OpenCode tools reference (<https://opencode.ai/docs/tools/#question>).
+
+---
+
 ## Tool name parity
 
 Subagent `tools:` and command bodies use the Claude spelling (`Bash`, `Edit`, `Read`, etc.). Cursor uses different identifiers (`terminal`, `edit_file`, `read_file`, `apply_diff`). T3 (`applyT3`, `.bkit/core/engine/render/hosts.ts`) passes `tools:` through unchanged, with no name mapping. Cursor CLI 2026.10.01 does not enforce `tools:` (measured, § Architectural note — `readonly` reconciled), so the spelling has no effect there.

@@ -649,8 +649,11 @@ This section applies to `.bkit/core/workflows/*.md`. § Prompts and Workflows ap
     - [ ] Each unconfirmed item deferred (`decisions pending --defer`)
     ```
 
-- **Human questions:** Only the orchestrator asks the owner, in the session, in plain text, never through a subagent or a host question tool, at every question point.
-  - Why: The owner answers a whole round at once and may answer with one word, so "yes" must safely take the recommendations and a letter must map to exactly one option. Recording the wait and the reply lets a resumed run see where it stopped.
+- **Human questions:** Only the orchestrator asks the owner, in the session, never through a subagent, using the host's question tool when available and permitted in the current session, with plain text in chat as the fallback.
+  - Why: The owner answers on the host's native surface when available or in chat when not, and may answer with one word, so "yes" must safely take the recommendations and a letter must map to exactly one option. Recording the wait and the reply lets a resumed run see where it stopped.
+  - **Current-session tool and fallback:** Use the host's question tool only when the current session exposes and permits it, following the live tool schema (`.bkit/providers.md` § Owner question tools). When no usable tool is available or permitted, fall back to plain text in chat. An already unattended workflow keeps its existing no-owner route, and a required owner answer stays pending until the owner answers.
+  - **Overflow:** When a multi-question round exceeds the tool's per-call question limit and each question fits individually, split rounds across calls by whole questions without consuming extra workflow rounds. When a single question exceeds the tool's option or text limits, or short option labels cannot carry the full meaning even with descriptions and surrounding question text, ask that oversized question intact in plain text with all of its options, consequences, recommendation and `Default if unanswered`, while fit surrounding questions still use the tool.
+  - **Tool fidelity:** Preserve each question's wording, all alternatives and consequences, the stated recommendation (including `Recommended: none — {why}`), and `Default if unanswered` on either surface. Keep single-choice workflows single-choice, keep one-by-one flows sequential (waiting for each answer before asking the next), and treat a preselected or dismissed picker as no owner answer.
   - Each question takes this shape:
     ```markdown
     **Q{n} — {title}:** {what you are deciding, in plain English, worded so "yes" takes the recommendation}

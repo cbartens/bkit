@@ -908,17 +908,171 @@ describe("question option format: the design questions in the shared shape", () 
     expect(grill()).toMatch(/one by one[^\n]*GRILL_TURNS|GRILL_TURNS[^\n]*one by one/);
   });
 
-  it("the one-by-one open-questions pass forbids the host question tool in design and plan", () => {
+  it("one-by-one owner questions preserve the options recommendation default and wait on either surface", () => {
     for (const name of ["bkit-design", "bkit-plan"]) {
       const line = oneByOneLine(name);
       expect(line, `${name}: no one-by-one step found`).not.toBe("");
-      expect(line, `${name} does not forbid the host question tool`).toContain(
+      expect(line, `${name} still forbids the host question tool`).not.toContain(
         "not through a host question tool",
       );
       expect(line, `${name} still asks the item verbatim`).not.toContain("verbatim");
+      expect(line, `${name} does not use the available host question tool`).toMatch(
+        /host question tool[^\n]*available[^\n]*permitted|available[^\n]*host question tool[^\n]*permitted/i,
+      );
+      expect(line, `${name} does not preserve the intact plain-text fallback`).toMatch(
+        /intact in plain text/i,
+      );
       expect(line).toContain(
         "keeping its options, `Recommended` and `Default if unanswered` as written",
       );
+      expect(line, `${name} lost the one-by-one wait rule`).toContain(
+        "wait for the answer before asking the next",
+      );
+    }
+  });
+});
+
+describe("question option format: tool-first presentation, fallback and overflow rules", () => {
+  const BAN_PATTERNS = [
+    /not through a host question tool/i,
+    /no host question tool/i,
+    /never through a subagent or a host question tool/i,
+  ];
+  const TOOL_FIRST =
+    /(?:use|using) the (?:available )?host question tool when (?:available and )?permitted/i;
+  const PLAIN_FALLBACK = /plain text/i;
+  const ROUND_SPLIT =
+    /splitting rounds across calls by whole questions|split[^\n]*rounds?[^\n]*calls?[^\n]*whole questions/i;
+  const OVERSIZED_INTACT = /oversized[^\n]*intact in plain text/i;
+  const debugStep1Branch = () => {
+    const step1 = section(workflow("bkit-debug"), /Step 1/);
+    return bulletFrom(step1, /NAMED_BRANCH/, 0) || step1;
+  };
+  const clauseActiveText = (name: string) => {
+    const instructions = read(".bkit/instructions.md");
+    const start = instructions.indexOf(`### ${name}`);
+    if (start < 0) return "";
+    const end = instructions.indexOf("\n### ", start + 1);
+    const block = instructions.slice(start, end === -1 ? undefined : end);
+    return block.match(/```text\n([\s\S]*?)```/)?.[1] ?? "";
+  };
+
+  it("all owner question points use the available host tool and preserve the plain-text fallback", () => {
+    for (const file of [
+      ...PHASE_WORKFLOWS.map((name) => `${WORKFLOWS}/${name}.md`),
+      AUTHORING_DOC,
+      CANONICAL,
+    ]) {
+      const text = read(file);
+      for (const ban of BAN_PATTERNS) {
+        expect(text, `${file} still carries a host question-tool ban (${ban})`).not.toMatch(ban);
+      }
+    }
+
+    const questionPoints: Array<{ label: string; text: string }> = [
+      {
+        label: "bkit-build Decision Pause",
+        text: numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
+      },
+      {
+        label: "bkit-build Step 1 ambiguous issue",
+        text: section(workflow("bkit-build"), /Step 1/),
+      },
+      {
+        label: "bkit-debug Loop Question",
+        text: numberedStep(section(workflow("bkit-debug"), /Loop Question/), 3),
+      },
+      {
+        label: "bkit-debug Step 1 ambiguous issue",
+        text: section(workflow("bkit-debug"), /Step 1/),
+      },
+      { label: "bkit-debug Step 1 branch", text: debugStep1Branch() },
+      {
+        label: "bkit-debug Step 2 CI run",
+        text: bulletFrom(
+          section(workflow("bkit-debug"), /Step 2 — Worktree Setup/),
+          /\*\*If\*\* exit 8 or 82/,
+          3,
+        ),
+      },
+      {
+        label: "bkit-design Step 1 ambiguous issue",
+        text: section(workflow("bkit-design"), /Step 1/),
+      },
+      {
+        label: "bkit-design Step 3 Grill",
+        text: section(workflow("bkit-design"), /Step 3 — Grill/),
+      },
+      {
+        label: "bkit-design Step 12 one-by-one",
+        text: section(workflow("bkit-design"), /Step 12/),
+      },
+      { label: "bkit-plan Step 1 ambiguous issue", text: section(workflow("bkit-plan"), /Step 1/) },
+      { label: "bkit-plan Step 8 one-by-one", text: section(workflow("bkit-plan"), /Step 8/) },
+      { label: "bkit-ship Step 1 ambiguous issue", text: section(workflow("bkit-ship"), /Step 1/) },
+      {
+        label: "bkit-ship Confirm Assumed Items",
+        text: numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
+      },
+      {
+        label: "bkit-ship Merge Question",
+        text: numberedStep(section(workflow("bkit-ship"), /Merge Question/), 2),
+      },
+    ];
+
+    for (const point of questionPoints) {
+      expect(point.text, `${point.label}: section not found`).not.toBe("");
+      expect(point.text, `${point.label}: does not use the available host question tool`).toMatch(
+        TOOL_FIRST,
+      );
+      expect(point.text, `${point.label}: does not preserve the plain-text fallback`).toMatch(
+        PLAIN_FALLBACK,
+      );
+    }
+
+    const doc = humanQuestions();
+    expect(doc, "§ Human questions must keep orchestrator-only responsibility").toMatch(
+      /Only the orchestrator asks the owner[^\n]*never through a subagent/i,
+    );
+    expect(doc, "§ Human questions must require current-session tool availability").toMatch(
+      /host(?:'s)? question tool[^\n]*available[^\n]*permitted/i,
+    );
+    expect(doc, "§ Human questions must preserve plain-text fallback").toMatch(
+      /fall back to plain text|plain text/i,
+    );
+  });
+
+  it("question rounds split between whole questions and an oversized question keeps all options in text", () => {
+    const activeBlock = clauseActiveText("workflow-plain-text-questions");
+    expect(activeBlock, "workflow-plain-text-questions clause missing").not.toBe("");
+    expect(activeBlock, "shared question clause drops round splitting").toMatch(ROUND_SPLIT);
+    expect(activeBlock, "shared question clause drops oversized intact plain-text rule").toMatch(
+      OVERSIZED_INTACT,
+    );
+
+    const doc = humanQuestions();
+    expect(doc, "§ Human questions drops round splitting").toMatch(ROUND_SPLIT);
+    expect(doc, "§ Human questions drops oversized intact plain-text rule").toMatch(
+      OVERSIZED_INTACT,
+    );
+    expect(
+      doc,
+      "§ Human questions must preserve single-choice and picker-dismissal semantics",
+    ).toMatch(/dismissed|preselected/i);
+
+    for (const [label, text] of [
+      [
+        "bkit-build Decision Pause",
+        numberedStep(section(workflow("bkit-build"), /Decision Pause/), 4),
+      ],
+      ["bkit-design Step 3 Grill", section(workflow("bkit-design"), /Step 3 — Grill/)],
+      [
+        "bkit-ship Confirm Assumed Items",
+        numberedStep(section(workflow("bkit-ship"), /Confirm Assumed Items/), 2),
+      ],
+    ] as const) {
+      expect(text, `${label}: drops round splitting`).toMatch(ROUND_SPLIT);
+      expect(text, `${label}: drops oversized intact plain-text rule`).toMatch(OVERSIZED_INTACT);
     }
   });
 });
@@ -1143,5 +1297,96 @@ describe("question option format: recommendations name their deciding step", () 
     }
     // A settled owner answer that new evidence contradicts is asked again.
     expect(design).toMatch(/contradict[^\n]*(?:asked again|ask (?:it|the question) again|reopen)/i);
+  });
+});
+
+const PROVIDERS_DOC = ".bkit/core/.bkit/providers.md";
+const QUESTION_TOOL_HOSTS = ["Claude", "Codex", "Antigravity", "Cursor", "OpenCode"] as const;
+
+/**
+ * Check that a provider guide's `## Owner question tools` section documents all five hosts'
+ * tool surfaces, documented limits or explicit unknowns, interactive/unattended availability,
+ * and source links without hard-coding mutable vendor limits.
+ */
+function providerQuestionToolViolations(text: string): string[] {
+  const sec = section(text, /^## Owner question tools\b/);
+  if (!sec) return ["missing `## Owner question tools` section"];
+  const violations: string[] = [];
+  const rows = sec
+    .split("\n")
+    .filter((l) => l.startsWith("|"))
+    .slice(2)
+    .map((l) =>
+      l
+        .split("|")
+        .slice(1, -1)
+        .map((c) => c.trim()),
+    );
+  for (const host of QUESTION_TOOL_HOSTS) {
+    const row = rows.find((cells) => cells[0] === host);
+    if (!row || row.length < 4) {
+      violations.push(`${host}: missing row with host, tool, limits and availability columns`);
+      continue;
+    }
+    const [, tool, limits, availability] = row;
+    if (!tool || !/`[^`]+`/.test(tool)) {
+      violations.push(`${host}: tool cell does not name a backticked tool surface`);
+    }
+    if (!limits || !/(?:\d+-\d+|\bunknown\b|not specified|no documented)/i.test(limits)) {
+      violations.push(
+        `${host}: limits cell names neither a documented range nor an explicit unknown`,
+      );
+    }
+    if (
+      !availability ||
+      !/unattended|headless/i.test(availability) ||
+      !/interactive|client|handler|session|permission/i.test(availability)
+    ) {
+      violations.push(
+        `${host}: availability cell must cover both interactive and unattended/headless conditions`,
+      );
+    }
+  }
+  if (!/schema/i.test(sec) || !/infer/i.test(sec)) {
+    violations.push(
+      "section must tell agents to follow the live tool schema and never infer limits from examples",
+    );
+  }
+  if (!/\*\*Sources:\*\*/.test(sec) || (sec.match(/https?:\/\/\S+/g)?.length ?? 0) < 5) {
+    violations.push("section must cite primary source URLs for all five hosts");
+  }
+  return violations;
+}
+
+describe("question option format: host question-tool matrix in providers.md", () => {
+  it("the provider guide describes question-tool availability and limits on all five hosts", () => {
+    expect(providerQuestionToolViolations(read(PROVIDERS_DOC))).toEqual([]);
+  });
+
+  it("RED-PROOF: a host row missing its limits or unattended behavior fails the provider check", () => {
+    const missingUnattended = [
+      "## Owner question tools",
+      "",
+      "| Host | Question tool | Question and option limits | Interactive and unattended availability |",
+      "| --- | --- | --- | --- |",
+      "| Claude | `AskUserQuestion` | 1-4 questions | interactive sessions only |",
+      "| Codex | `request_user_input` | 1-3 questions | interactive client; unattended unavailable |",
+      "| Antigravity | `ask_question` | unknown | interactive IDE; headless opt-in |",
+      "| Cursor | `AskQuestion` | unknown | interactive clients; headless declines |",
+      "| OpenCode | `question` | unknown | interactive with permission; unattended lacks form |",
+      "",
+      "Follow the live tool schema and never infer limits from examples.",
+      "**Sources:** https://a.test https://b.test https://c.test https://d.test https://e.test",
+    ].join("\n");
+    expect(providerQuestionToolViolations(missingUnattended)).toEqual([
+      "Claude: availability cell must cover both interactive and unattended/headless conditions",
+    ]);
+
+    const missingLimits = missingUnattended
+      .replace("interactive sessions only", "interactive sessions; unattended requires handler")
+      .replace("| unknown | interactive IDE", "| varies | interactive IDE");
+    expect(providerQuestionToolViolations(missingLimits)).toEqual([
+      "Antigravity: limits cell names neither a documented range nor an explicit unknown",
+    ]);
   });
 });

@@ -142,8 +142,8 @@ $ARGUMENTS
    if [ -n "{LOOP_ARTIFACT}" ]; then set -- "$@" --artifact="{LOOP_ARTIFACT}"; fi
    "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --chose="{LOOP_CHOSE}" --step={LOOP_STEP} --reason="{LOOP_TREND_LINE}" "$@" >/dev/null || exit 1
    ```
-3. Ask the owner in this session; plain text, not through a host question tool. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. One message:
-   - `LOOP_SHOW` word for word: the attempt line, the failure counts, Q1, its two answers, the recommendation and the default.
+3. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
+   - `LOOP_SHOW` word for word (attempt line, failure counts, Q1, options, recommendation and default).
    - `LOOP_ARTIFACT` in one line.
    - The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
      Record the wait → end turn → wait for the answer:
@@ -161,7 +161,7 @@ $ARGUMENTS
      ```
    - **If** the answer is `Try again` → return to the calling step.
    - **If** the answer is `Stop` → step 5.
-   - **Else** → answer the reply in plain text and ask Q1 again in the same message, then record the wait and end the turn:
+   - **Else** → answer the reply and ask Q1 again, then record the wait and end the turn:
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=loop >/dev/null || exit 1
      ```
@@ -207,18 +207,18 @@ $ARGUMENTS
    ```bash
    "{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   **If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+   **If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
    Hold `fidNamed` as `FID_NAMED`. Hold `issue` as `ISSUE_ID`, `ref` as `REF`.
    Parse an explicitly named existing branch before adoption:
    ```bash
    "{BKIT}" branches parse --workflow=debug --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   Hold `branch` as `NAMED_BRANCH`; `{BRANCH_FLAG}` = `--branch="{NAMED_BRANCH}"` when non-null, else empty. **If** exit 3 or 8 → ask the owner in this session; plain text, not through a host question tool. One message, no tests or edits:
+   Hold `branch` as `NAMED_BRANCH`; `{BRANCH_FLAG}` = `--branch="{NAMED_BRANCH}"` when non-null, else empty. **If** exit 3 or 8 → ask the owner in this session, no tests or edits. Use the available host question tool when permitted, or ask intact in plain text.
    - `**Q1 — Branch:** {the missing or ambiguous branch the engine printed}. Which existing branch did you mean?`
    - One option line per printed candidate (`Use branch {x} — debug adopts {x} and runs its tests there`), then `Name another branch — reply with its name` and `Stop — nothing changes; the run can be started again`, lettered in that order.
    - `Recommended: none — only you know which branch you meant`.
    - `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
-   - The line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.`
+   - `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.`
    - Write no status row; end turn → wait for the answer; no status file yet.
    - On the reply, write `branch={x}` with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `branches parse` on it with `--prompt-file="{SESSION_DIR}/owner-answer.md"`.
    - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
@@ -344,12 +344,12 @@ $ARGUMENTS
    - **If** exit 0 → hold `runId` as `CI_RUN_ID`, `runUrl` as `CI_RUN_URL`, `runAttempt` as `CI_RUN_ATTEMPT`, `workflowId` as `CI_WORKFLOW_ID`, `workflowPath` as `CI_WORKFLOW_PATH`, `headSha` as `CI_HEAD_SHA`.
    - **If** exit 1 → the validated selection explicitly chooses local discovery or proves no red run; clear the held CI identity.
    - **If** exit 80 → use the existing mapped metadata/jobs read fallback, retaining the printed request identity, exact repository, attempt, workflow and commit. Write its normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`; rerun the same `runs locate` command with `--evidence-file="{OUTBOX}/ci-evidence.json"`. Record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
-   - **If** exit 8 or 82 → ask the owner in this session; plain text, not through a host question tool. One message, `**Q1 — CI run:**` with the engine's message carried word for word:
+   - **If** exit 8 or 82 → ask the owner in this session with `**Q1 — CI run:**` and the engine's message word for word. Use the available host question tool when permitted, or ask intact in plain text.
      - One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
      - Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
      - `Recommended: none — only you know which run you meant`.
      - `Default if unanswered: the run waits for you; the run stops when nobody can be asked`.
-     - The line `Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.`
+     - `Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.`
      - Record the wait with `status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision` → end turn → wait for the answer. The workflow lock stays held while the owner answers.
      - Record `status row --file="{STATUS}" --workflow=debug --type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
      - **If** the answer is `Stop` → release the workflow lock (`locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN}`) → **STOP**, no further downstream steps.
