@@ -201,7 +201,7 @@ Tier guidance:
 - **`claude-opus-5-thinking-high`** ($$$) — override only. Deep review, audit and synthesis while API credits remain. `/v0/models` has Opus 5, not Opus 5.5 (`claude-opus-5-5` is the Claude pin). A `-fast` variant exists. It is on the API pool and burns credits, so pin it via § Model Overrides, never as a shipped default.
 - **`claude-sonnet-5-thinking-high`/`-xhigh`** ($$$) — override only. Sonnet 5 on the API pool. Not a shipped default. No Sonnet 5.5 ID exists.
 - **`gpt-5.*`** ($$$) — override only. An API-pool diversity hedge (`gpt-5.6-sol-high`, …). Not pinned.
-- **`claude-fable-5-thinking-high`/`-xhigh`** ($$$$) — override only. Fable 5. Available, but not adopted as a default (see `prompts.md` § Effort → Claude model mapping). `/v0/models` has no Fable 5.1 ID.
+- **`claude-fable-5-thinking-high`/`-xhigh`** ($$$$) — override only. Cursor uses its own model IDs. For manual use in Claude Code, see `prompts.md` § Orchestrators.
 
 Cloud Agents API: `curl https://api.cursor.com/v0/models -u "$BKIT_CURSOR_API_KEY:"`, with an agent-specific API key, because general keys can return HTTP 500 on `POST /v0/agents`. Verify before install, because Cursor models churn. The latest probe is in § Per-provider live model lookup.
 
@@ -819,16 +819,17 @@ Cache-read prices on the current pins: `deepseek-v4.1-flash` $0.003, `glm-5.3-fl
 
 ### LiveBench 2.0 board — 2026-11-06
 
-Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Selecting pins § Sources) on 2026-11-29. **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
+Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Selecting pins § Sources) on 2026-11-29. The `claude-fable-5.2` and `gpt-6.3-astra` rows were checked on 2026-12-15. **Pin score** = Long Agentic: 2.0's headline category, weighted 2x in the overall, and the multi-turn long-horizon work every agent runs. **Coding** = a sanity check, never the criterion. 2.0 replaced v1's single Agentic Coding category with seven, each its own task set, so v1 and 2.0 scores do not convert. Never carry a v1 number forward or bridge across the gap.
 
 **Bars (Claude, 2.0):** opus `claude-opus-5.5` 72.8 · sonnet `claude-sonnet-5.5` 62.5 · haiku `claude-haiku-5.5` 47.9. All three are measured on this release: no bridging, no held-over 5.0 rows.
 
 <!-- prettier-ignore -->
 | Model | Long Agentic (pin) | Coding | Overall | LA $/task | OR endpoints | Pinnable on |
 | --- | --- | --- | --- | --- | --- | --- |
-| `claude-fable-5.2` | **82.9** | 79.2 | 84.9 | $2896.70 | — | — (Claude) |
+| `claude-fable-5.2` | **82.9** | 79.2 | 84.9 | $2896.70 | 4 | Claude · or · zen |
 | `gemini-4-neon` | **82.6** | 89.7 | 87.4 | $236.17 | 5 | google · or · zen |
 | `gpt-6-astra` | **74.7** | 87.5 | 84.3 | $911.16 | 7 | or · zen |
+| `gpt-6.3-astra` | **74.4** | 89.1 | 85.0 | $424.52 | 3 | or · zen |
 | `claude-fable-5.1` | **74.2** | 89.7 | 84.0 | $1445.29 | — | — (Claude) |
 | `claude-opus-5.5` | **72.8** | 87.1 | 83.4 | $1510.52 | — | **opus bar** |
 | `gemini-4-carbon` | **71.8** | 91.0 | 83.3 | $162.99 | 5 | google · or · zen |
@@ -858,7 +859,7 @@ Re-probed `https://livebench.ai/data/20261106/table.csv` + `cost.csv` (§ Select
 | `gemini-3.8-flash` | **16.5** | 73.3 | 57.3 | $102.75 | 7 | or · zen |
 | `qwen3.8-27b` | **15.9** | 69.3 | 54.1 | $139.86 | — | or |
 
-**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and remains opt-in via `google` overrides alongside `gemini-4-neon` (82.6), the default pin across all Google roles. `gpt-6-astra` (74.7) bills ~8x sol per task ($911.16) and stays on the `OpenAI`/Codex judges. The OpenAI orchestrators and the manager run `gpt-6.2-astra` (70.8, $306.42/task; `prompts.md` § Orchestrators), while the OpenAI judge subagents keep `gpt-6-astra`. The Claude rows bill more still.
+**`gpt-6.1-sol` stays pinned on the four OpenRouter and OpenCode Zen key gates** ($115.59/task, $0.10 cache read). `gemini-4-carbon` scores higher at the same list price ($2/$10/$0.10, 71.8 Long Agentic, 91.0 Coding) with a higher LiveBench cost per task ($162.99), and remains opt-in via `google` overrides alongside `gemini-4-neon` (82.6), the default pin across all Google roles. The Codex orchestrators and manager use `gpt-6.3-astra` (74.4, $424.52/task). The 12 Codex judges use `gpt-6-astra` (74.7, $911.16/task).
 
 **One release is a weak signal.** `kimi-k3` read 42.8 on `20261014` and 26.4 on `20261025` for the same category, so a re-pin takes a second release as corroboration unless the gap exceeds the bar's margin. `$` is LiveBench's own direct-vendor basis. A gateway pin is billed at the gateway's price (Zen `deepseek-v4.1-flash` $0.30/$1.20, Go $0.15/$0.60, `gemini-4-argon` $2/$10 on both gateways).
 

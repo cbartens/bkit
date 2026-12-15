@@ -110,7 +110,7 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/bkit-models-dark.svg">
-    <img alt="The Claude model and effort behind each bkit agent: Opus 5.5 for /bkit-design, /bkit-plan, /bkit-debug and 27 agents; Sonnet 5.5 for /bkit-build, /bkit-ship and 13 agents. Pick the model at launch and leave the effort alone." src=".github/assets/bkit-models-light.svg" width="100%">
+    <img alt="Opus 5.5 runs all five Claude workflows and 27 agents. Sonnet 5.5 runs 13 agents. Use Fable 5.2 manually to refine an idea or investigate a stuck bug." src=".github/assets/bkit-models-light.svg" width="100%">
   </picture>
 </p>
 
@@ -138,7 +138,9 @@ Every agent in each phase, in the order it runs and what it checks: [pipeline re
 - **Ollama needs a paid plan for every column.** The free models are not scored.
 - **Want a different model for one agent?** On Antigravity, Cursor and OpenCode, add a row to [Model Overrides](.bkit/prompts.md#model-overrides) and run `bkit install` again. Every agent with its model and thinking depth: [`.bkit/prompts.md` § Models](.bkit/prompts.md#models).
 
-**On Claude, each agent also sets its own effort**, so the effort you leave your session on never changes theirs. Start each `/bkit-*` command on the model the picture above shows and leave effort at the default. Session setup in full: [`.bkit/prompts.md` § Orchestrators](.bkit/prompts.md#orchestrators-slash-commands).
+**On Codex**, start each of the five workflows on `gpt-6.3-astra` at `medium` effort and the manager on the same model at `high`. The table above lists the models the agents use independently of the session.
+
+**On Claude**, start each workflow on Opus 5.5 at the default effort. Use `claude --model claude-fable-5-2` outside the workflow to refine an idea or investigate a stuck bug. Each agent sets its own effort. See [session setup](.bkit/prompts.md#orchestrators-slash-commands).
 
 <a id="why-its-different"></a>
 

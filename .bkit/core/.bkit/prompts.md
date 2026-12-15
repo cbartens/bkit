@@ -45,7 +45,7 @@ autoCompactWindow: <int> # rendered for Claude from package.json bkit.autoCompac
 | `xhigh` | `claude-opus-5-5` | Reviewers and the debug escalation step (`bkit-debug-failure-soak`): `bkit-design-review-1`, `bkit-design-review-2` (pins `claude-sonnet-5-5`), `bkit-plan-review-1`, `bkit-plan-review-2`, `bkit-build-plan-current`, `bkit-build-challenge-1`, `bkit-build-challenge-2`, `bkit-ship-deferred-sweep`, `bkit-debug-failure-soak`. Same model ID as `high`, and differs by the `effort: xhigh` thinking-budget allocation. |
 | `max` | `claude-opus-5-5` | Same model as `xhigh`, and differs by the `effort: max` thinking-budget allocation. Reserved tier: escalate from `xhigh` only after observed truncation. |
 
-**Fable — not pinned.** `claude-fable-5-1` is the tier above Opus 5.5 ($10/$50 against $4/$20). Cursor Cloud lists `claude-fable-5-thinking-high`/`-xhigh`. No bkit agent pins Fable, and `max` stays on `claude-opus-5-5`.
+**Fable — not pinned.** `claude-fable-5-2` is the tier above Opus 5.5 ($8/$40 per million input/output tokens against $4/$20). Cursor Cloud lists `claude-fable-5-thinking-high`/`-xhigh`. No bkit agent pins Fable, and `max` stays on `claude-opus-5-5`.
 
 Pinning `model:` locks an agent's model, whatever model the orchestrator session runs. Without a pin, subagents inherit the session default, so `/bkit-plan` started from Sonnet silently downgrades every Opus-tier agent.
 
@@ -263,12 +263,12 @@ The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they di
 <!-- prettier-ignore -->
 | Orchestrator | Anthropic | OpenAI | Google | Cursor | OpenRouter | Ollama | OpenCode Zen | OpenCode Go | Effort | Role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/design` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
-| `/plan` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
-| `/build` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Routes verify gaps, challenge findings and Failure Path branches. |
-| `/debug` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Picks remediation path under uncertainty; Standard / Pivot / Final escalation. |
-| `/ship` | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merge + archive + parallel docs / summary. Routes the conflict-resolve and deferred-sweep verdicts before the merge. |
-| Manager | `claude-opus-5-5` | `gpt-6.2-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | Starts the `/bkit-*` sessions, watches them and answers their routine pauses. |
+| `/design` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Synthesizes conflicting brainstorms; resolves design ambiguity. |
+| `/plan` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merges review (pair) + scope-check critiques in one pass; fixes what `tests plan-check` refuses after each plan write. |
+| `/build` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Fixed pipeline: dispatch → verify → challenge → tests → summary. Routes verify gaps, challenge findings and Failure Path branches. |
+| `/debug` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Picks remediation path under uncertainty; Standard / Pivot / Final escalation. |
+| `/ship` | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `medium` | Merge + archive + parallel docs / summary. Routes the conflict-resolve and deferred-sweep verdicts before the merge. |
+| Manager | `claude-opus-5-5` | `gpt-6.3-astra` | `gemini-4-neon` | `cursor-grok-4.5-high` | `deepseek/deepseek-v4.1-flash-1017` | `deepseek-v4.1-flash:1017` | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` | `high` | Starts the `/bkit-*` sessions, watches them and answers their routine pauses. |
 
 **Rule:** Every orchestrator runs on its host's top model, the one closest to `claude-opus-5-5` that the host offers: the five workflow orchestrators at `medium`, and the manager at `high`.
 
@@ -289,7 +289,7 @@ The files in `.bkit/core/workflows/*.md` are the workflow orchestrators: they di
 | Host | Normal | First raise | Second raise | Then | How the manager raises it |
 | --- | --- | --- | --- | --- | --- |
 | Claude | `claude-opus-5-5` at `medium` | `high` | `xhigh` | The owner decides | `set_session_effort` on the orchestrator's session, read back with `get_session`. An effort change keeps the session's cache. |
-| Codex | `gpt-6.2-astra` at `medium` | `high` | `xhigh` | The owner decides | The chat's own effort setting, where Codex offers one. **If** it offers none → skip the raise. |
+| Codex | `gpt-6.3-astra` at `medium` | `high` | `xhigh` | The owner decides | The chat's own effort setting, where Codex offers one. **If** it offers none → skip the raise. |
 | Antigravity | `gemini-4-neon-medium` | `gemini-4-neon-high` | `gemini-4-neon-xhigh` | The owner decides | `swarm(action="model")` on the orchestrator's chat. Effort is part of the model ID, so each raise re-reads the chat without the cache. **If** it is refused → skip the raise. |
 | Cursor, OpenCode |  |  |  |  | No raise: the manager unsticks orchestrators on Claude, Codex and Antigravity only. |
 
@@ -304,7 +304,7 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 | --- | --- |
 | Workflow model | Launch on the `Anthropic` cell above before the first prompt: `claude --model claude-opus-5-5` → `/bkit-design`, `/bkit-plan`, `/bkit-build`, `/bkit-debug`, `/bkit-ship`. Mid-session `/model` re-reads the whole conversation uncached (cache is per model). |
 | Manager | `claude --model claude-opus-5-5 --effort high`. |
-| Fable, by hand | `claude --model claude-fable-5-1` (2.5x `claude-opus-5-5`), outside any `/bkit-*` run: (1) refine a fuzzy idea into a brief before `/bkit-design` → start `/bkit-design` in a fresh `claude-opus-5-5` session; (2) `/bkit-debug` stuck on a bug → work it from `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`, `/effort xhigh`. No orchestrator or agent pins Fable. |
+| Fable, by hand | `claude --model claude-fable-5-2` (2x the token price of `claude-opus-5-5`), outside any `/bkit-*` run: (1) refine a fuzzy idea into a brief before `/bkit-design` → start `/bkit-design` in a fresh `claude-opus-5-5` session; (2) `/bkit-debug` stuck on a bug → work it from `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`, `/effort xhigh`. No orchestrator or agent pins Fable. |
 | Effort `medium` | Claude default for `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` — set nothing. Top-level `effortLevel` in `~/.claude/settings.json` does not apply to these models; a level `/effort` saves lands in `~/.claude/settings.json` `modelSettings.<model>.effortLevel` and does. bkit ships no `effortLevel`. |
 | One session | `claude --effort <level>` at launch, or `/effort <level>` in-session. |
 | One repo | `"effortLevel": "<level>"` in `.claude/settings.local.json` (you only) or `.claude/settings.json` (whole team) — applies to every model, outranks `~/.claude/settings.json`. |
@@ -317,8 +317,8 @@ Cursor Cloud automation uses `composer-2.5` for metadata / API plumbing, and the
 <!-- prettier-ignore -->
 | Goal | How |
 | --- | --- |
-| Workflow model | Launch on the `OpenAI` cell above before the first prompt: `codex -m gpt-6.2-astra -c model_reasoning_effort=medium` → `$bkit-design`, `$bkit-plan`, `$bkit-build`, `$bkit-debug`, `$bkit-ship`. The `-c` flag sets the effort, because `.codex/config.toml` sets none. |
-| Manager | `codex -m gpt-6.2-astra -c model_reasoning_effort=high`. |
+| Workflow model | Launch on the `OpenAI` cell above before the first prompt: `codex -m gpt-6.3-astra -c model_reasoning_effort=medium` → `$bkit-design`, `$bkit-plan`, `$bkit-build`, `$bkit-debug`, `$bkit-ship`. The `-c` flag sets the effort, because `.codex/config.toml` sets none. |
+| Manager | `codex -m gpt-6.3-astra -c model_reasoning_effort=high`. |
 
 **Antigravity session setup:** the orchestrator runs on the session model and effort, and workflow skills read each subagent's `.agents/plugins/bkit/agents/*.md` `model:` and `effort:` pins to route subagents.
 
