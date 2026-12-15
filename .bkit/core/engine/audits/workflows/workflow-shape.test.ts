@@ -1604,24 +1604,22 @@ describe("build", () => {
     );
   });
 
-  it("Decision Pause step 5 takes the lone --fix-task form when decisions answers already lists the item answered Fix now", () => {
+  it("Decision Pause step 5 omits --by=owner when decisions answers already lists the item answered Fix now", () => {
     const pause = section(build, /Decision Pause/);
     const step5 = pause.slice(
       pause.indexOf("5. Apply each decision"),
       pause.indexOf("6. Write the decisions"),
     );
-    const answering = step5.indexOf("--by=owner --file=");
-    const lone = step5.indexOf('decisions apply --file="');
-    expect(answering).toBeGreaterThanOrEqual(0);
-    expect(lone).toBeGreaterThan(answering);
-    // The text between the answering block and the lone block names the check that picks the form.
-    const between = step5.slice(step5.indexOf("```", answering + 1) + 3, lone);
-    expect(between).toContain("decisions answers");
-    expect(between).toContain("`Fix now`");
-    expect(between).toMatch(/already lists/);
-    expect(between).toMatch(/\*\*If\*\*/);
-    expect(between).toMatch(/\*\*Else\*\*/);
-    expect(between).not.toMatch(/^\s*Otherwise:\s*$/m);
+    const apply = step5.indexOf('decisions apply {ANSWER_FLAGS} --file="');
+    expect(apply).toBeGreaterThanOrEqual(0);
+    const pre = step5.slice(step5.lastIndexOf("- Before `tests plan-check`", apply), apply);
+    expect(pre).toContain("decisions answers");
+    expect(pre).toContain("`Fix now`");
+    expect(pre).toMatch(/already lists/);
+    expect(pre).toMatch(/\*\*If\*\*/);
+    expect(pre).toMatch(/\*\*Else\*\*/);
+    expect(pre).toContain("--by=owner --answer=Q{n}={letter}");
+    expect(pre).not.toMatch(/^\s*Otherwise:\s*$/m);
   });
 
   it("Decision Pause step 5 records each Fix now item's Fix task line before tests plan-check", () => {
@@ -3954,9 +3952,18 @@ describe("verify ceiling record exemption", () => {
   const step9Bullet = (): string => {
     const text = verifyPrompt();
     const step9 = text.slice(text.indexOf("\n9. For each task"));
-    const bullet = step9.split("\n").find((l) => l.includes("bkit-text-ceiling.json"));
-    expect(bullet, "no ceiling bullet under step 9").toBeDefined();
-    return bullet!;
+    const lines = step9.split("\n");
+    const idx = lines.findIndex((l) => l.includes("bkit-text-ceiling.json"));
+    expect(idx, "no ceiling bullet under step 9").toBeGreaterThanOrEqual(0);
+    const indent = /^(\s*)/.exec(lines[idx]!)![1]!.length;
+    const block = [lines[idx]!];
+    for (let i = idx + 1; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (line.trim() === "") break;
+      if (/^(\s*)/.exec(line)![1]!.length <= indent) break;
+      block.push(line);
+    }
+    return block.join("\n");
   };
 
   it("holistic integration step exempts a reason-carrying ceiling raise", () => {
@@ -4002,14 +4009,14 @@ describe("verify ceiling record exemption", () => {
     expect(bullet!).toMatch(/no gap/);
     expect(bullet!).not.toMatch(/not a gap/);
     const coversRules = [
-      /\bstep\s*9\b/i.test(bullet!),
+      /task-check `bkit-text-ceiling\.json` rule/i.test(bullet!),
       [/partial diff coverage|not shown whole|git diff/i, /\blowered\b/i].every((re) =>
         re.test(bullet!),
       ),
     ].some(Boolean);
     expect(
       coversRules,
-      "step 7 ceiling bullet must point to step 9 or state both the partial-diff and lowered-ceiling rules",
+      "step 7 ceiling bullet must point to the task-check ceiling rule or state both the partial-diff and lowered-ceiling rules",
     ).toBe(true);
   });
 
@@ -4047,7 +4054,7 @@ describe("verify and challenge Fixable rules", () => {
     expect(step8Start).toBeGreaterThan(step7Start);
     const step7 = text.slice(step7Start, step8Start);
     expect(step7).not.toContain("choice the plan does not make");
-    expect(step7).toMatch(/Step 4|choice nobody has made/i);
+    expect(step7).toMatch(/log-entry `Fixable: false` rule|choice nobody has made/i);
   });
 
   it.each(["bkit-build-challenge-1", "bkit-build-challenge-2"])(
@@ -4065,7 +4072,7 @@ describe("verify and challenge Fixable rules", () => {
         /planned test made wrong by a fix[^\n]*`fixable: true`[^\n]*takeover task/i,
       );
       expect(step7).toMatch(/recorded owner decision[^\n]*`fixable: true`[^\n]*decision key/i);
-      expect(step7).toMatch(/`class: architectural`[^\n]*choice nobody has made/i);
+      expect(step7).toMatch(/`class: architectural`[^\n]*`fixable: false`[^\n]*owner's decision/i);
     },
   );
 });

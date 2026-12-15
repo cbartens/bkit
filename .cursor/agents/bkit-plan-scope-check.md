@@ -73,7 +73,8 @@ tools:
    - **Else** → `OPTIONAL`.
 10. Check that each capability the plan introduces has a `Reuse Inventory` row, per **Reuse Inventory** above. A missing row, an empty `Search performed`, a rejected `NEW` reason, or an untraced `[NEW]` / `EXTEND` row → `CRITICAL`.
 11. Check that each `Out of Scope` entry is `Exempt`, or `pulled in` naming what needs it, per **Out of Scope** above. Other required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
-12. Check that no task edits inside a `bkit:start` / `bkit:end` block; one that does → `CRITICAL`, because `bkit upgrade` overwrites it (edits belong below `bkit:end`).
+12. Check that no task edits inside a `bkit:start` / `bkit:end` block:
+    - **If** one does → `CRITICAL`, because `bkit upgrade` overwrites it. Edits belong below `bkit:end`.
 13. Sort findings into the three categories `CRITICAL`, `OPTIONAL` and `OUT OF SCOPE`.
 14. Mark each `CRITICAL` finding `(plan edit)` when a plan edit resolves it, or `(design change)` when only a source design change resolves it.
 15. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each top-level item under `## CRITICAL`.

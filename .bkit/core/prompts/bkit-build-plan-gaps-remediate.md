@@ -109,13 +109,13 @@ maxTurns: 100
 9. Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass. **If** changed source exists and Context names a group gate or a holistic gate → run that command after each fix until it exits 0:
    - **If** Context supplies helper identity → select `bkit tests changed --fallback=bkit:gate:static-unit --who="{HELPER_WHO}"` instead.
    - With no source change, return to the workflow for repeat gates.
-   - **If** the group gate or the holistic gate exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the same command again. Count the wait as no gap and no reason to edit code.
    - **If** `bkit tests changed` exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the command again. A wait is not a failure or a reason to edit code.
+   - **If** the group gate or the holistic gate exits 81 → run the same command again under the same wait rule.
    - Treat each later stage failure as another gap.
    - Before fixing a failure, find every test and source sharing its assumption.
    - Fix them together.
-   - **If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` for a group gate, or `DONE — Holistic gate: exit 0 ({log path})` for a holistic gate.
-   - **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` for a group gate, or `BLOCKED — Holistic gate: {reason}` for a holistic gate.
+   - **If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` or `DONE — Holistic gate: exit 0 ({log path})`.
+   - **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` or `BLOCKED — Holistic gate: {reason}`.
    - Never end on `PASS` from targeted test runs alone.
 10. Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. The caller records the header's `Strategy` on the step's row, and refuses the row without one.
 11. **If** the remediations are verified (their tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.

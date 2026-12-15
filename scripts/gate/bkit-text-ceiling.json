@@ -1,10 +1,10 @@
 {
   "prompts": {
-    "ceiling": 84055,
+    "ceiling": 84040,
     "reason": "1225: Q8 A exit-81 routes in bkit-build.md and load-wait wording in prompts"
   },
   "workflows": {
-    "ceiling": 56196,
+    "ceiling": 56163,
     "reason": "1225: Q8 A exit-81 routes in bkit-build.md and load-wait wording in prompts"
   }
 }

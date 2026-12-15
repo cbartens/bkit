@@ -81,9 +81,9 @@ tools:
      - Shared state is consistent.
      - Cross-domain boundaries are respected.
    - Log each integration gap as one gap: append `INTEGRATION: {what does not work together, naming the groups or tasks} — Fixable: true|false` with Bash `echo >>`, and describe it under `Integration Gaps`.
-     - Decide `Fixable` by Step 4's rule.
+     - Decide `Fixable` by the log-entry `Fixable: false` rule above.
      - **If** a supplied decision record accepts the gap → no gap. Name the record in `Notes`.
-     - A `reason` change in `bkit-text-ceiling.json` is no gap (apply Step 9's ceiling rule).
+     - A `reason` change in `bkit-text-ceiling.json` is no gap. Apply the task-check `bkit-text-ceiling.json` rule below.
 8. **If** a test-first audit report is supplied (its header has `Enforced`, `Verdict` and `Gaps`) → decide each of its gaps. A gap's `fixable` stands unless it is `null`. Decide each `null` one from the diff it names:
    - `delete-still-referenced` → read each hit:
      - **If** the hit is a different thing with the same name → no gap.
@@ -102,11 +102,13 @@ tools:
    - `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
    - A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`.
    - **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
-   - A `reason` change in `bkit-text-ceiling.json` is the owner's raise: no gap. Name it in `Notes`. **If** the diff says `partial diff coverage` (`not shown whole` truncates) → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`. A lowered ceiling is no gap. A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
+   - Check `bkit-text-ceiling.json` changes:
+     - A `reason` change is the owner's raise: no gap. Name it in `Notes`.
+     - A lowered ceiling is no gap.
+     - A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
+     - **If** the diff says `partial diff coverage`, because `not shown whole` truncates files → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`.
    - **If** the task is satisfied → name its number on the header's `Tasks` line.
-   - **If** the task is not satisfied, or its work is missing:
-     - Leave it off that line, and append its log entry.
-     - **If** the gap is `Fixable: false` → set `Verdict` = `FAIL` with `Edit` immediately, without waiting for the step that sets `Verdict`.
+   - **If** the task is not satisfied, or its work is missing → leave it off that line, and append its log entry.
 10. Update **Create** via `Edit`:
     - Set `Failures` = the count of unresolved gaps.
     - Set `Fixable`:

@@ -1253,7 +1253,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:501`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:499`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -3764,10 +3764,11 @@ Record `partial diff coverage` in the verdict.
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
-`class: architectural` = a redesign needing a choice nobody has made, such as {{cases}} → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
+`class: architectural` = a redesign, such as {{cases}} → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
 ```
 
 ```retired
+`class: architectural` = a redesign needing a choice nobody has made, such as {{cases}} → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
 `class: architectural` = a redesign, such as {{cases}} → `fixable: false`. Its `done when` names why no agent can settle it and the decision the owner must make.
 `class: architectural` = redesign required ({{cases}}) → `fixable: false`; `done when` names why no agent can settle it and the decision the owner must make.
 ```
@@ -5836,6 +5837,7 @@ Body over 32,767 characters → post as consecutive comments split at line break
 
 ```text
 Write the run's diff to the file the agent reads
+**If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
 ```
 
 ### workflow-error-file
@@ -6041,6 +6043,10 @@ Stopped by {{who}}{{runtime?}}; run stays IN_PROGRESS.
 - carriers: workflow `bkit-build`, `bkit-debug`, `bkit-ship`
 
 ```text
+**If** the agent fails or leaves no file → note the error, and still run handover and step {{step}}.
+```
+
+```retired
 **If** the agent fails or leaves no file → note the error, still run handover and step {{step}}.
 ```
 
@@ -6299,10 +6305,11 @@ Hold `issue` as `{ISSUE_ID}`, `ref` as `{REF}`.
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+**If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 ```
 
 ```retired
+**If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → ask the owner in this session, plain text, not through a host question tool, in one message with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option line per issue `fids parse` printed under `ambiguous` (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then the line `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row (none exists yet); end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
 **If** exit 8 → **STOP**; tell the user the prompt names more than one issue (`ambiguous`) and to name the issue as `#N`, its key or its URL; never the **Failure Path**.
@@ -10517,8 +10524,8 @@ A fixable gap → options `Accept` and `Fix now`, with a recommendation per item
 Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 A group-gate failure is never an item: the loop question carries it.
 **If** `PAUSE_QUESTION` = `CHALLENGE`:
-**If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per location in `CHALLENGE_OVERFLOW_LOCATIONS`.
-**If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per task of `CHALLENGE_TASKS`, naming the in-goal counts in `CHALLENGE_IN_GOAL_COUNTS`. Write `Recommended: B) Fix now — step 1: {reason}` for each `CRITICAL` or `HIGH` task item. `Fix now` with no direction keeps the task as written.
+**If** `CHALLENGE_OVERFLOW_LOCATIONS` is set → write one item per listed location.
+**If** `CHALLENGE_TREND` is `stuck` or `worse` → write one item per `CHALLENGE_TASKS` task, naming `CHALLENGE_IN_GOAL_COUNTS`, with `Recommended: B) Fix now — step 1: {reason}` for each `CRITICAL` or `HIGH` task. `Fix now` with no direction keeps the task as written.
 **If** exit 0 **and** `loop` = `Stop` (`TESTS_LOOP` included) → step 7.
 **If** either exit 1 **or** `VERIFY_ROUNDS` = `PAUSE_MAX` → `PAUSE_LOOP` = `verify`, so the pause also asks whether to try another round.
 **If** exit 1 → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause** — `build.verify.maxAttempts` is used up.
@@ -10530,7 +10537,7 @@ Title each item with its task number, if any, then its `Location` in brackets.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
 **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write no items: the loop question carries a failing suite test.
-**If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
+**If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
 Check a red gate against the base commit, before the file exists. **If** `PAUSE_QUESTION` = `TESTS_LOOP` **or** `GATE_VERDICT` = FAIL → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
 Offer only the file's options for each question; NEVER add one.
@@ -10538,7 +10545,7 @@ Offer only the file's options for each question; NEVER add one.
 Run step 2's `decisions check`. Exit 6 of it or of `decisions counts` → fix per `problem`, retry once. Failure → **Failure Path**.
 **If** `PAUSE_ASK` = false **and** a resume into a live session finds an automatic `Stop` for Q1 → step 4 asks the stopped question; a headless resume stops again → step 7.
 **Else** → take each recommendation:
-Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`); write no `by`. Write a `summary` that names `{FID}`, step `{PAUSE_STEP}` and the gap or finding, and set `rationale` = `accepted by owner: {human's reason}`.
+Append one `docs/decisions.jsonl` row with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), passing `--invocation` from `status invocation --workflow=build --step={FROM_STEP} --file="{STATUS}"` (`FROM_STEP` per `From:`: `build-plan-verify[-holistic]`, `build-run-tests`, `build-challenge`) and no `by`. Name `{FID}`, step `{PAUSE_STEP}` and the gap or finding in `summary`, with `rationale` = `accepted by owner: {human's reason}`.
 **If** exit 4 **and** `RUNTIME_HEADLESS` = true → **Failure Path** naming each printed `hardBlockers` question.
 **If** exit 4 → step 4, asking only the printed `hardBlockers` questions.
 Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
@@ -10560,14 +10567,14 @@ Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tes
 Record the wait with the `owner-pause` block above.
 **Wait:** End the turn and wait for the answers.
 Apply each decision:
-[recommend-do-not-decide; major-changes] **Accept** by the owner → write the acceptance ONLY on that item's explicit approval from the owner. A "yes" to an `Accept` recommendation counts as approval.
+[recommend-do-not-decide; major-changes] **Accept** by the owner → write the acceptance ONLY with explicit owner approval (including "yes" to an `Accept` recommendation).
 **If** the item is an `exception-refused` gap **or** an `UNPROVEN` item → write a `- **TEST EXCEPTION:**` field as the last field of the task's block in `docs/plans/{YYYYMM}/{FID}-plan.md`:
 Give the field one sub-bullet per test, in `TEST FIRST` form, each ending `— {human's reason} (owner, {YYYY-MM-DD})`.
 **If** the task has no `TEST FIRST` → the field holds `{human's reason} (owner, {YYYY-MM-DD})` alone.
 The field replaces the task's existing `TEST EXCEPTION` field; NEVER add a second one.
 **Else**:
 **If** the item is a challenge task → also tick it `[x]` in the plan and end its title with ` — accepted by owner`.
-**Accept (assumed)**, written by `decisions apply` → write nothing else: no `docs/decisions.jsonl` row and no `TEST EXCEPTION`. Ship asks the owner to confirm the item later.
+**Accept (assumed)** (written by `decisions apply`) → write no `docs/decisions.jsonl` row or `TEST EXCEPTION`. Ship asks the owner to confirm it later.
 **If** the item is a challenge task → tick it `[x]` and end its title with ` — accepted (assumed)`.
 **Fix now**:
 Write no test or fix code at this pause: Step 7 writes the new task's `TEST FIRST` tests with `@bkit-build-plan-tests`, records them failing with `tests red`, then writes the fix with `@bkit-build-plan-tasks`. NEVER undo code to force a red.
@@ -10583,8 +10590,8 @@ Add one `Derived Test Matrix` row per test in that `TEST FIRST`: ``| {test name}
 Shape it by the owner's direction, if given.
 Place it:
 **If** `From: verify` **and** group `{GROUP}` stays within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests with it → put it inside group `{GROUP}`.
-**If** `From: verify` **and** it would take group `{GROUP}` over either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
-A fix that changes what an earlier task's planned test asserts names that test (same file, same name) on the rewritten or new task's `**TEST FIRST:**` too: the build takes it over and records it failing again, and `tests plan-check` lists it under `takeovers`.
+**If** `From: verify` **and** adding it exceeds either cap → put it in a new group right after `{GROUP}`, increment later group markers and headings by 1, and tick the gapped task `[x]` ending ` — gaps carried by TASK {N}`.
+A fix changing an earlier planned test's expectation names that test (same file and name) in its `**TEST FIRST:**` too: the build takes it over, records it failing again, and `tests plan-check` lists it under `takeovers`.
 Check the plan:
 **If** exit non-zero → **Failure Path** naming each problem in the report.
 [commits] **If** a `TEST EXCEPTION` was written → commit the plan alone first:
@@ -10662,7 +10669,8 @@ Record the reds, before any task code exists:
 **If** exit 1 **and** `WRITE_RETRIED` is not held for `GROUP` → a planned test passes, is absent from its report, fails lint or is missing: `WRITE_RETRIED` = `GROUP`, `RED_REPORT` = `docs/plans/{YYYYMM}/logs/{FID}/build-tests-red-{GROUP}-{RED_ATTEMPT}.md` → step 3.
 **If** exit 1 → the gaps stand and the run goes on; `tests green` lists each as `unproven`, and the owner answers them once, at Step 15 → step 7.
 **If** exit 11 → invoke `@bkit-build-plan-tests` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
-**If** exit >= 2 → **Failure Path**. Hold `unproven` as `UNPROVEN_TESTS`.
+**Else** → continue.
+**Else** → continue.
 **If** exit 11 → invoke `@bkit-build-plan-tasks` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
 **If** exit 11 → invoke `@bkit-build-plan-gaps-remediate` again with `"<problem>"` → wait for subagent and re-run the block → **If** still non-zero → **Failure Path**.
@@ -10777,10 +10785,11 @@ Re-read the issue's labels after the push, to report a removed `bkit:auto`:
 Labels re-read before the close commit
 Lock released
 PR created
-**If** the file is a reopened `DECIDED` / `ASSUMED` one → an item `"{BKIT}" decisions answers --file=…` lists as answered was applied in an earlier pass: write nothing already written — no second `docs/decisions.jsonl` row, no second title suffix, no second `TEST EXCEPTION`; a plan tick already made stays.
+**If** the file is a reopened `DECIDED` / `ASSUMED` pause → skip items `decisions answers` already lists as answered: write no second `docs/decisions.jsonl` row, no second title suffix or `TEST EXCEPTION`, and keep existing plan ticks.
 **If** `decisions answers` already lists the item with a `fixTask` → reuse that task and write no second block.
-Before `tests plan-check`, record the fix task `{N}`. Owner's step-4 answer:
-**If** `decisions answers` already lists `Fix now` → no `--by`; **Else** → the form above:
+Before `tests plan-check`, record the fix task `{N}`:
+**If** `decisions answers` already lists `Fix now` → `{ANSWER_FLAGS}` = empty.
+**Else** → `{ANSWER_FLAGS}` = `--by=owner --answer=Q{n}={letter}`.
 Write the decisions through the engine. **If** an owner answer is left that step 5 did not record → one call naming each such question (`Q1` = the loop question on a loop pause, answered `Try again`, `Decide` or `Stop`; else the first item). **Else** → skip the call:
 **If** it exits non-zero → **Failure Path**. **If** the owner answered → append `Owner ({YYYY-MM-DD}):` and the owner's reply, each line `> `-quoted, to the decision file with the file tool.
 Fix now tasks shaped to the owner's direction, each recorded with `--fix-task`, and checked (`tests plan-check`)
@@ -10834,8 +10843,8 @@ One option line per printed candidate (`Use branch {x} — debug adopts {x} and 
 Write no status row; end turn → wait for the answer; no status file yet.
 On the reply, write `branch={x}` with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `branches parse` on it with `--prompt-file="{SESSION_DIR}/owner-answer.md"`.
 Resolve evidence before any downstream resume. `{CI_SELECTION_FILE}` = `{OUTBOX}/ci-selection.json`, outside the disposable session directory. Read the old generation before changing metadata:
-**If** exit 1 → the validated selection explicitly chooses local discovery or proves no red run; clear the held CI identity.
-**If** exit 80 → use the existing mapped metadata/jobs read fallback, retaining the printed request identity, exact repository, attempt, workflow and commit. Write its normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`; rerun the same `runs locate` command with `--evidence-file="{OUTBOX}/ci-evidence.json"`. Record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
+**If** exit 1 → local discovery is selected or no red run exists; clear the held CI identity.
+**If** exit 80 → use the mapped metadata and jobs fallback, keeping the printed request identity, repository, attempt, workflow and commit. Write normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`, rerun `runs locate` with `--evidence-file="{OUTBOX}/ci-evidence.json"`, and record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
 One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
 Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
 `Recommended: none — only you know which run you meant`.
@@ -10844,10 +10853,13 @@ Record the wait with `status row --file="{STATUS}" --workflow=debug --type=owner
 **If** the answer is `Use local discovery` → treat the run as exit 1: local discovery, no CI identity.
 **Else** the answer names a reference → write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `runs locate` with `--prompt-file="{SESSION_DIR}/owner-answer.md"`, the other flags as above → route the new exit code again.
 **Else**, or fallback still unavailable → **Failure Path** with the unresolved evidence reference.
-With selected CI, adapt legacy blocks only in this script to honor all pins and emit the identity receipt plus complete nonempty logs; a mapped fallback writes normalized metadata/job/log evidence through `context fetch`. Require `outcome: checked` in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path**.
+Adapt legacy blocks in this script only, honoring all pins and emitting the identity receipt with complete nonempty logs.
+Route mapped fallback metadata, job and log evidence through `context fetch`.
+Require `outcome: checked` in this generation.
+**If** CI evidence is unchecked, skipped, missing, partial or mismatched → **Failure Path**.
 **If** CI is selected **and** `REPRO` = true **and** `CI_REPRODUCED` != true → Step 5 once for this generation, including a CI evidence FAIL.
-**If** exit 11 → the selected workflow is still running; poll the same exact-head gate once per turn, for at most six turns, retaining its workflow ID/path from the selection. Exhaustion → **Failure Path**.
-**Else**, including a red, skipped, cancelled, absent or unavailable verification → **Failure Path**, naming the original and verifying evidence. A green configured workflow alone does not resolve a different selected workflow.
+**If** exit 11 → the selected workflow is still running; poll this exact-head gate once per turn for at most six turns with the same workflow ID and path. Exhaustion → **Failure Path**.
+**Else** (red, skipped, cancelled, absent or unavailable) → **Failure Path**, naming original and verifying evidence. A green configured workflow does not resolve a different selected workflow.
 Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Original failure: {CI_RUN_URL} (run {CI_RUN_ID}). Verification: {VERIFY_RUN_URL} (run {VERIFY_RUN_ID}).` after the successful pushed-head checks. Do not auto-invoke.
 **Scope:** Fix the feature's failures, and push the fixes to its branch.
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
@@ -10951,7 +10963,7 @@ Set `TRIGGER_PR`:
 [fit `workflow-verdict-fail` 0.67; keep: fails on a missing CI run, not on a FAIL verdict] **If** `result` != `found` → **Failure Path**.
 **If** `conclusion` != `success` → **Failure Path** naming the run at `{DEV_SHA}`.
 [fit `workflow-else-failure` 0.67; keep: names what the failure report carries] **Else** → **Failure Path** naming the run (`runUrl`).
-With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. `VERIFY_HEAD` empty → **Failure Path**. Wait for the configured workflow at that head:
+With a saved CI selection, require fail-then-pass proof after the final push or dispatch before any success comment or return, keeping `CI_RUN_ID` and `CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed or dispatched head. **If** `VERIFY_HEAD` is empty or not held → **Failure Path**. Wait for the configured workflow at that head:
 **If** `PR_NUMBER` is set (PR-mode only) → re-read the issue's labels after the push, to report a removed `bkit:auto`:
 PR title `[verbose ci]` stripped
 Auto-label presence re-read
@@ -11179,7 +11191,7 @@ Branch pushed
 [existing-evidence-first] Resolve the head CI must pass at. The block re-validates when the code moved **or** `REVALIDATE_REASON` = `gate-refusal`: it probes for a run at it first, dispatches only when none, and waits for it to complete. Drop `--reason` when `REVALIDATE_REASON` is empty:
 Validated head resolved
 CI re-validated (`runs revalidate`)
-[merge-bodies] Assert the gate at the PR's current head, with CI checked at `VALIDATED_HEAD`. This gate is the ONLY merge precondition. The block writes the pre-merge snapshot to the outbox before the gate decides, refuses a title that carries a skip token (18), and records a refusal in `{STATUS}`:
+[merge-bodies] Assert the gate at the PR's current head with CI checked at `VALIDATED_HEAD`. This gate is the ONLY merge precondition. It writes the pre-merge snapshot first, refuses titles with a skip token (18), and records refusals in `{STATUS}`:
 [polls-loops] **If** exit 21 → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
 [polls-loops] **If** exit 17 (non-bookkeeping change past `VALIDATED_HEAD`) → set `RECONCILE_REQUIRED` = true → route the recorded failed arrival to reconciliation:
 [polls-loops] **If** exit 11 (in progress — poll), 14 (stale green) **or** 10 (no run) → route on the failed arrivals at Step 10, without asking:
@@ -11194,12 +11206,12 @@ Used-up merge step sent to the **Merge Question**
 **If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
 Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
 Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
-**If** exit 12 **and** `regenerable` = false → the CI run is red and regenerating cannot fix it. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
-**If** exit 12 **and** `regenerable` = true → every failed CI step is one `bkit:generate` fixes (`bkit.testing.ciGenerated`). Route on the failed arrivals at Step 10, without asking:
+**If** exit 12 **and** `regenerable` = false → red CI cannot be regenerated. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
+**If** exit 12 **and** `regenerable` = true → every failed step is regenerable (`bkit.testing.ciGenerated`). Route failed Step 10 arrivals without asking:
 **If** exit 0 **and** `REGEN_OUTCOME` = committed → push the fix, and NEVER force:
-Then set `REVALIDATE_REASON` empty → Step 9 (re-validate at the regenerated head, then re-run the merge gate).
-**Else** → **Failure Path** (`unchanged`: regenerating does not fix the failed steps; `undeclared`; or the block failed). **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
-[integration-merge] Merge with an empty body and `--match-head`, so GitHub refuses when the head moved. Re-read the labels from the tracker, so that ` bkit [auto route]` rides the squash subject on `bkit:auto`. The labels are never carried forward from Step 1's `{LABELS}`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
+Clear `REVALIDATE_REASON` → Step 9 (re-validate at the regenerated head, then re-run the gate).
+**Else** (`unchanged`, `undeclared`, or command error) → **Failure Path**. **If** `REGEN_OUTCOME` = `unchanged` **or** `undeclared` → hold `/bkit-debug {FID}` as `NEXT_STEP` first.
+[integration-merge] Merge with an empty body and `--match-head`, so GitHub refuses if the head moved. Re-read tracker labels (never reuse Step 1's `{LABELS}`) so ` bkit [auto route]` rides the squash subject on `bkit:auto`. `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per re-read `LABELS` entry, empty when no tracker is wired<!-- bkit:tracker true start --> or `ISSUE_ID` is empty<!-- bkit:tracker true end -->:
 Merge gate asserted (`runs gate`)
 Failed arrivals counted against `ship.merge.maxAttempts` (`counters route`)
 A red CI run regenerated only when every failed step is a generated file (`branches regenerate`)
@@ -11228,10 +11240,15 @@ Read the latest successful `ship-feature-coverage` row for `step=ship-deferred-s
 Reconciled feature-code state compared with recorded sweep coverage
 Read the latest successful `ship-feature-coverage` row for `step=ship-update-docs` from `{STATUS}`. **If** its recorded feature-code state matches `FEATURE_CODE_STATE` and the docs artifact exists → reuse it and skip sub-steps 1-3. **If** the state changed, differs or is missing → run the docs agent again. Always refresh the summary in sub-step 4.
 **If** `RECONCILE_REQUIRED` = true → clear it → Step 3 before validation. A previous `DONE` row alone never proves coverage of imported feature code.
-**If** exit 80 **or** `runtimeGithubCli` = false → read PR, Actions and `dev`-vs-`VALIDATED_HEAD` compare via MCP. The engine must establish `base.ref` = `dev`; a mismatch takes **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json` with full Actions payloads, every jobs page, fresh `base.sha`, run `id` / `path` (or `workflow_id`) / `head_sha` / `head_branch` matching `VALIDATED_HEAD` and `headRefName`, and job `run_id` / `head_sha`. Reread PR and base, record the fallback transition, and fail on missing or mismatched evidence before re-running:
+**If** exit 80 **or** `runtimeGithubCli` = false → read the PR, Actions and `dev`-vs-`VALIDATED_HEAD` comparison via MCP. The engine must establish `base.ref` = `dev`; a mismatch takes **Failure Path**. Write `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", pr, ci: { workflowRuns, jobs }, base: { ref: "dev", sha, comparedHead, status } }` to `{OUTBOX}/ship-gate-facts.json` with full Actions payloads, every jobs page, fresh `base.sha`, run `id` / `path` (or `workflow_id`) / `head_sha` / `head_branch` matching `VALIDATED_HEAD` and `headRefName`, and job `run_id` / `head_sha`. Reread the PR and base, record the fallback transition, and fail on missing or mismatched evidence before re-running:
 **If** exit 19 (stale base) → the gate already recorded one failed arrival; route to integration:
 **If** exit 0, 5, 7, 8, 9 **or** 10 → hold `route` as `MERGE_ROUTE`, `reason` as `MERGE_REASON`, `verdict` as `MERGE_VERDICT`, `failures` as `MERGE_FAILURES`, and hold `state` → sub-step 3. Missing output fields → **Failure Path**.
-**If** exit 80 **or** `runtimeGithubCli` = false → read fresh PR facts via `pull_request_read` (`get`), refresh gate facts with fresh CI/base evidence, and run that engine gate again before mutation (refusal takes sub-step 1's route). Only exit 0 authorizes `merge_pull_request` (`sha` = `GATE_HEAD`, skip-token-free subject, empty body). Reread post-attempt PR state via `pull_request_read` (never copy mutation response or `before` into `after`), write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` (`matchHead` = `GATE_HEAD`) to `{OUTBOX}/ship-merge-facts.json`, record the fallback transition, fail on missing or mismatched evidence, and classify without mutating again:
+**If** exit 80 **or** `runtimeGithubCli` = false:
+Read fresh PR facts via `pull_request_read` (`get`), refresh gate facts with fresh CI and base evidence, and run that engine gate again before mutation.
+**If** the gate refuses → take sub-step 1's route.
+Only exit 0 authorizes `merge_pull_request` (`sha` = `GATE_HEAD`, skip-token-free subject, empty body).
+Reread post-attempt PR state via `pull_request_read`, and never copy the mutation response or `before` into `after`.
+Write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev", matchHead, before, after }` (`matchHead` = `GATE_HEAD`) to `{OUTBOX}/ship-merge-facts.json`, record the fallback transition, fail on missing or mismatched evidence, and classify without mutating again:
 Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
 **If** `MERGE_ROUTE` = revalidate (exit 9) → Step 9 through the durable counter:
 **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
@@ -11240,8 +11257,8 @@ Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
 **If** the answer is `Confirm`:
 **If** `state` = MERGED → Step 11.
-**Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each attempted merge is counted by its one `ship-merge-pr` row; each refused gate is counted by its one `ship-gate-refusal` row. Do not add another refusal row for either event.
-**If** the answer is `Try again` → give the merge step one more full allowance, then clear `LIMIT_NEXT` and `NEXT_STEP` and go to the step `LIMIT_NEXT` named:
+**Else** → terminal stop → **Failure Path**, naming `MERGE_REASON`. Each merge attempt has one `ship-merge-pr` row and each refused gate has one `ship-gate-refusal` row; add no extra refusal row.
+**If** the answer is `Try again` → grant one more full merge allowance, clear `LIMIT_NEXT` and `NEXT_STEP`, and go to the step `LIMIT_NEXT` named:
 **If** `NEXT_STEP` is held → end the final message with `Next step: {NEXT_STEP}`.
 `ship merge: attempt {MERGE_ROUNDS} of {MERGE_MAX}`, then `**Q1 — Merge:** The merge attempts are used up ({the last refusal or failure in one line}). Stop here instead of trying one more set of attempts?`
 ```
@@ -11556,12 +11573,12 @@ Fix the gaps in `priority` order. For each gap:
 Apply a targeted fix by editing or creating source.
 Check that the gap's acceptance criteria hold.
 Append the gap's `DONE` or `BLOCKED` line before you take the next gap.
-**If** the group gate or the holistic gate exits 81 → another run holds the machine-wide tests lock, or the machine's load stays at or above its limit: run the same command again. Count the wait as no gap and no reason to edit code.
+**If** the group gate or the holistic gate exits 81 → run the same command again under the same wait rule.
 Treat each later stage failure as another gap.
 Before fixing a failure, find every test and source sharing its assumption.
 Fix them together.
-**If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` for a group gate, or `DONE — Holistic gate: exit 0 ({log path})` for a holistic gate.
-**If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` for a group gate, or `BLOCKED — Holistic gate: {reason}` for a holistic gate.
+**If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` or `DONE — Holistic gate: exit 0 ({log path})`.
+**If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` or `BLOCKED — Holistic gate: {reason}`.
 Never end on `PASS` from targeted test runs alone.
 `PASS` = every in-scope gap is `DONE`, local tests pass, each supplied gate required after source changes has its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, and no flake or warning needs follow-up.
 ```
@@ -11631,9 +11648,9 @@ The API contracts match.
 Shared state is consistent.
 Cross-domain boundaries are respected.
 Log each integration gap as one gap: append `INTEGRATION: {what does not work together, naming the groups or tasks} — Fixable: true|false` with Bash `echo >>`, and describe it under `Integration Gaps`.
-Decide `Fixable` by Step 4's rule.
+Decide `Fixable` by the log-entry `Fixable: false` rule above.
 **If** a supplied decision record accepts the gap → no gap. Name the record in `Notes`.
-A `reason` change in `bkit-text-ceiling.json` is no gap (apply Step 9's ceiling rule).
+A `reason` change in `bkit-text-ceiling.json` is no gap. Apply the task-check `bkit-text-ceiling.json` rule below.
 **If** a test-first audit report is supplied (its header has `Enforced`, `Verdict` and `Gaps`) → decide each of its gaps. A gap's `fixable` stands unless it is `null`. Decide each `null` one from the diff it names:
 `delete-still-referenced` → read each hit:
 **If** the hit is a different thing with the same name → no gap.
@@ -11651,10 +11668,13 @@ For each task, check that the codebase satisfies its `DONE WHEN` and that the ta
 `BLOCKED` log lines, `docs/deferrals.jsonl` rows and out-of-scope notes never satisfy it.
 A gap that a supplied decision record accepts (per `bkit decisions answers --file=<the record>`) is no gap. Name the record in `Notes`.
 **If** it shows `assumed: true` → add `assumed, not the owner's acceptance` to that note.
-A `reason` change in `bkit-text-ceiling.json` is the owner's raise: no gap. Name it in `Notes`. **If** the diff says `partial diff coverage` (`not shown whole` truncates) → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`. A lowered ceiling is no gap. A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
+Check `bkit-text-ceiling.json` changes:
+A `reason` change is the owner's raise: no gap. Name it in `Notes`.
+A lowered ceiling is no gap.
+A raise with no `reason` change, and a task needing a raise with the file unchanged, keep their gap status.
+**If** the diff says `partial diff coverage`, because `not shown whole` truncates files → run `git diff` over the header's `<range> -- ':(glob)**/bkit-text-ceiling.json'`.
 **If** the task is satisfied → name its number on the header's `Tasks` line.
-**If** the task is not satisfied, or its work is missing:
-Leave it off that line, and append its log entry.
+**If** the task is not satisfied, or its work is missing → leave it off that line, and append its log entry.
 Update **Create** via `Edit`:
 Set `Failures` = the count of unresolved gaps.
 Set `Fixable`:
@@ -11680,9 +11700,10 @@ Set `Verdict` from the `Fixable` values you decided, never from the report's `nu
 **If** the input gives an owner question and answer, or a decision file:
 Quote them verbatim under `## Owner Stop`.
 State in `## The Short Version` that the owner stopped the run, not a failure.
-Write `No input yet` in sections without prior input; keep every heading.
+Write `No input yet` in sections without prior input.
+Keep every heading.
 End **Create** with the caller's resume line and any `Next step:` line.
-[scope-discipline] Aggregate `Rot Signals` (deduped slugs, evidence) and `Out-of-Scope Recommendations` (deduped paths, rationales) from diagnose attempts.
+[scope-discipline] Aggregate `Rot Signals` with deduplicated slugs and evidence, and `Out-of-Scope Recommendations` with deduplicated paths and rationales, from diagnose attempts.
 ```
 
 #### bkit-debug-failure-diagnose
@@ -12044,7 +12065,7 @@ The plan covers only the findings the input names.
 Treat the rest of the report as context only, not backlog.
 [smallest-change] **Smallest alternative:** Cite the source design, else the owner choice that settles it, in the first `Alternative Approaches & Recommendations` entry; **If** no source design or such choice exists **and** the plan goes larger → ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`; no alternative may drop a safeguard, test or observability part.
 **Related Issues:** List each input tracker reference as `#N — title (state) — URL`, without its content. These help find duplicates and add no scope. **If** none → `None`.
-**Pre-Flight:** Every Core item applies; a Conditional item applies when triggered. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run `bkit:deps:outdated` and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI/backend mismatch often shows as an infra error). Confirm access to needed files, and record missing user details as an open question, per **Open questions** above. List the prerequisite plans that must finish first. New credentials → check the secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when present; new logs, audit tables or traces → `docs/observability.md` when present; alerts or toasts → the notifications doc via `.agents/docs.md`.
+**Pre-Flight:** Every Core item applies; a Conditional item applies when triggered. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run `bkit:deps:outdated` and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend mismatch often shows as an infra error). Confirm access to needed files, and record missing user details as an open question, per **Open questions** above. List the prerequisite plans that must finish first. New credentials → check the secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when present; new logs, audit tables or traces → `docs/observability.md` when present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each entry in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row in the project's cron doc when present (via `.agents/docs.md`).
 **Integration Shape:** Suggest PRs, commits or sequencing as advice, never as a gate. One PR for all tasks is fine, and name no merge method.
 Write each section group before reading for the next. Do not defer writing to a final pass.
@@ -12162,7 +12183,8 @@ Identify gaps, edge cases, untested assumptions and missing error handling. Give
 **Else** → `OPTIONAL`.
 [improve-over-duplicate] Check that each capability the plan introduces has a `Reuse Inventory` row, per **Reuse Inventory** above. A missing row, an empty `Search performed`, a rejected `NEW` reason, or an untraced `[NEW]` / `EXTEND` row → `CRITICAL`.
 [finish-over-deferrals] Check that each `Out of Scope` entry is `Exempt`, or `pulled in` naming what needs it, per **Out of Scope** above. Other required work parked out of scope is a `Blocking` deferral → `CRITICAL`.
-Check that no task edits inside a `bkit:start` / `bkit:end` block; one that does → `CRITICAL`, because `bkit upgrade` overwrites it (edits belong below `bkit:end`).
+Check that no task edits inside a `bkit:start` / `bkit:end` block:
+**If** one does → `CRITICAL`, because `bkit upgrade` overwrites it. Edits belong below `bkit:end`.
 `CONCERNS` = `CRITICAL` gaps for plan-update to apply, and no `FAIL` condition holds.
 `FAIL` = a `CRITICAL` finding names a `Blocking` out-of-scope deferral that no plan edit recovers.
 ```

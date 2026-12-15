@@ -86,7 +86,7 @@ maxTurns: 200
    - Write no task block for a finding that an existing plan task or test already covers.
    - Number the tasks from 1, worst `severity` first.
    - `class: mechanical` = a surgical edit without redesign (a missing predicate, join, null guard or fixture column, a no-op test, or a test client swap) → `fixable: true`.
-   - `class: architectural` = a redesign needing a choice nobody has made, such as a wrong layer or abstraction, scope expansion, a non-atomic multi-step write, a broken design principle, or plan or design rework → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
+   - `class: architectural` = a redesign, such as a wrong layer or abstraction, scope expansion, a non-atomic multi-step write, a broken design principle, or plan or design rework → `fixable: false`. Its `done when` names why no agent can settle it and the owner's decision.
    - `fixable: false` applies only when closing the finding needs a choice nobody has made. A planned test made wrong by a fix is `fixable: true` through a takeover task. A finding that a recorded owner decision settles is `fixable: true` under that decision, and its `done when` names the decision key.
 8. Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
 9. Set `Failures` in **Create** with `Edit` = the number of `CRITICAL` findings: each `CRITICAL` task block under `## Findings Log`.

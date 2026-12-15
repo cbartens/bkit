@@ -143,7 +143,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    if [ -n "{LOOP_ARTIFACT}" ]; then set -- "$@" --artifact="{LOOP_ARTIFACT}"; fi
    "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --chose="{LOOP_CHOSE}" --step={LOOP_STEP} --reason="{LOOP_TREND_LINE}" "$@" >/dev/null || exit 1
    ```
-3. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier.
+3. Ask the owner in this session. Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide, what each option does and the reason for the recommendation, in plain English, before naming any file, test or identifier. Show:
    - `LOOP_SHOW` word for word (attempt line, failure counts, Q1, options, recommendation and default).
    - `LOOP_ARTIFACT` in one line.
    - The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
@@ -166,7 +166,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
      ```bash
      "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=loop >/dev/null || exit 1
      ```
-5. Write the run's diff to the file the agent reads (skip when `{WORKTREE_PATH}` is unset, a failure leaves it out):
+5. **If** `{WORKTREE_PATH}` is set → write the run's diff to the file the agent reads. A failure leaves the diff out:
    ```bash
    cd "{WORKTREE_PATH}" && "{BKIT}" context diff --reset-log --artifact="tmp/bkit-diff-{FID}.md" {BASE_FLAG} --fid={FID} --step=abort-handover >/dev/null
    ```
@@ -174,7 +174,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    Context: Debug phase. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Owner Stop: quote `LOOP_SHOW` and the answer, ending with `Stopped by {the owner|the recommendation}; run stays IN_PROGRESS. /bkit-debug {FID} resumes at Step 3.`
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-*.md`, `tmp/bkit-diff-{FID}.md` (the run's diff, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-handover.md`.
-   **If** the agent fails or leaves no file → note the error, still run handover and step 6.
+   **If** the agent fails or leaves no file → note the error, and still run handover and step 6.
    Push the record, never to a branch with an open PR:
    ```bash
    "{BKIT}" workflows handover --post --workflow=debug --fid={FID} --month={YYYYMM} --push --worktree="{WORKTREE_PATH}"
@@ -208,13 +208,13 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    ```bash
    "{BKIT}" fids parse --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   **If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write it with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
+   **If** exit 8 → ask the owner in this session using the available host question tool when permitted, or intact in plain text, with no tests or edits: `**Q1 — Issue:** the prompt names more than one issue. Which one did you mean?`, then one option per `ambiguous` issue (`Use {issue} — the run works on {issue}`) and `Stop — nothing changes; the run can be started again`, lettered in that order, then `Recommended: none — only you know which issue you meant` and `Default if unanswered: the run waits for you; the run stops when nobody can be asked`, then `Reply with a letter per question. "stop" ends here; nothing has changed yet, so the run can be started again.` Write no status row; end turn → wait for the answer; no status file yet. On a pick, write the issue reference with the file-write tool to `{SESSION_DIR}/owner-answer.md` and re-run `fids parse --prompt-file="{SESSION_DIR}/owner-answer.md"`; on `Stop` → **STOP**; never the **Failure Path**.
    Hold `fidNamed` as `FID_NAMED`. Hold `issue` as `ISSUE_ID`, `ref` as `REF`.
    Parse an explicitly named existing branch before adoption:
    ```bash
    "{BKIT}" branches parse --workflow=debug --prompt-file="{SESSION_DIR}/prompt.md"
    ```
-   Hold `branch` as `NAMED_BRANCH`; `{BRANCH_FLAG}` = `--branch="{NAMED_BRANCH}"` when non-null, else empty. **If** exit 3 or 8 → ask the owner in this session, no tests or edits. Use the available host question tool when permitted, or ask intact in plain text.
+   Hold `branch` as `NAMED_BRANCH`; `{BRANCH_FLAG}` = `--branch="{NAMED_BRANCH}"` when non-null, else empty. **If** exit 3 or 8 → ask the owner in this session, with no tests or edits. Use the available host question tool when permitted, or ask intact in plain text. Show:
    - `**Q1 — Branch:** {the missing or ambiguous branch the engine printed}. Which existing branch did you mean?`
    - One option line per printed candidate (`Use branch {x} — debug adopts {x} and runs its tests there`), then `Name another branch — reply with its name` and `Stop — nothing changes; the run can be started again`, lettered in that order.
    - `Recommended: none — only you know which branch you meant`.
@@ -343,9 +343,9 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    ```
    Route:
    - **If** exit 0 → hold `runId` as `CI_RUN_ID`, `runUrl` as `CI_RUN_URL`, `runAttempt` as `CI_RUN_ATTEMPT`, `workflowId` as `CI_WORKFLOW_ID`, `workflowPath` as `CI_WORKFLOW_PATH`, `headSha` as `CI_HEAD_SHA`.
-   - **If** exit 1 → the validated selection explicitly chooses local discovery or proves no red run; clear the held CI identity.
-   - **If** exit 80 → use the existing mapped metadata/jobs read fallback, retaining the printed request identity, exact repository, attempt, workflow and commit. Write its normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`; rerun the same `runs locate` command with `--evidence-file="{OUTBOX}/ci-evidence.json"`. Record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
-   - **If** exit 8 or 82 → ask the owner in this session with `**Q1 — CI run:**` and the engine's message word for word. Use the available host question tool when permitted, or ask intact in plain text.
+   - **If** exit 1 → local discovery is selected or no red run exists; clear the held CI identity.
+   - **If** exit 80 → use the mapped metadata and jobs fallback, keeping the printed request identity, repository, attempt, workflow and commit. Write normalized `request`, `run`, complete `jobs` and `complete: true` to `{OUTBOX}/ci-evidence.json`, rerun `runs locate` with `--evidence-file="{OUTBOX}/ci-evidence.json"`, and record the transport with `prs transport-row`. Never substitute local discovery for unavailable reads.
+   - **If** exit 8 or 82 → ask the owner in this session with `**Q1 — CI run:**` and the engine's message word for word. Use the available host question tool when permitted, or ask intact in plain text. Show:
      - One option line per printed candidate reference: `A) Use {reference} — debug reads that run's failures instead of running the tests itself`. Exit 82 with no candidate lists none.
      - Then `Use local discovery — debug runs the tests itself instead of reading CI` and `Stop — the run ends here with a handover; the next run resumes here`, lettered after the candidates.
      - `Recommended: none — only you know which run you meant`.
@@ -471,7 +471,11 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
      "{BKIT}" context fetch --idx={IDX} --script="docs/plans/{YYYYMM}/logs/{FID}/context-fetch-{DEBUG_ATTEMPT}-{IDX}.sh" --fid={FID} --month={YYYYMM} --file="{STATUS}" --ci-selection-file="{CI_SELECTION_FILE}"
      ```
    Narrate each block's `outcome` separately, naming the blocks with fetch issues.
-   With selected CI, adapt legacy blocks only in this script to honor all pins and emit the identity receipt plus complete nonempty logs; a mapped fallback writes normalized metadata/job/log evidence through `context fetch`. Require `outcome: checked` in this generation; unchecked, skipped, missing, partial or mismatched CI evidence → **Failure Path**.
+   **If** CI is selected:
+   - Adapt legacy blocks in this script only, honoring all pins and emitting the identity receipt with complete nonempty logs.
+   - Route mapped fallback metadata, job and log evidence through `context fetch`.
+   - Require `outcome: checked` in this generation.
+   - **If** CI evidence is unchecked, skipped, missing, partial or mismatched → **Failure Path**.
 3. Confirm the current Step 3 artifact. When `TEST_SOURCE` = ci, narrate the selected identity and that no local gate executed; do not label it local output. Otherwise confirm the local-test artifact. Do not re-run the tests here:
    - **If** `docs/plans/{YYYYMM}/logs/{FID}/context-tests-local-{DEBUG_ATTEMPT}.md` is non-empty → narrate `[bkit-debug] local test output CHECKED — captured by Step 3`.
    - **Else** → narrate `[bkit-debug] local test output MISSING — Step 3 captured nothing; treat local-test evidence as unavailable, never as clean`.
@@ -845,7 +849,7 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    "{BKIT}" locks release --kind=workflow --workflow=debug --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} >/dev/null || exit 1
    ```
 
-   With a saved CI selection, require fail-then-pass proof after the final push/dispatch before any success comment or return, keeping `CI_RUN_ID`/`CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed/dispatched head. `VERIFY_HEAD` empty → **Failure Path**. Wait for the configured workflow at that head:
+   With a saved CI selection, require fail-then-pass proof after the final push or dispatch before any success comment or return, keeping `CI_RUN_ID` and `CI_RUN_URL` unchanged. On `dev`, set `VERIFY_HEAD` = `DEV_SHA`; other branches (including `main` without a PR) keep their final pushed or dispatched head. **If** `VERIFY_HEAD` is empty or not held → **Failure Path**. Wait for the configured workflow at that head:
 
    ```bash
    "{BKIT}" runs wait --head="{VERIFY_HEAD}" --branch="{BRANCH}" --until=completed
@@ -857,8 +861,8 @@ description: "Debug Feature — Autonomous diagnosis and remediation (Codex)"
    "{BKIT}" runs gate --head="{VERIFY_HEAD}" --branch="{BRANCH}" --repo="{OWNER_REPO}" --ci-selection-file="{CI_SELECTION_FILE}"
    ```
    - **If** exit 0 → hold `verifyingRunId` as `VERIFY_RUN_ID`, `verifyingRunUrl` as `VERIFY_RUN_URL`.
-   - **If** exit 11 → the selected workflow is still running; poll the same exact-head gate once per turn, for at most six turns, retaining its workflow ID/path from the selection. Exhaustion → **Failure Path**.
-   - **Else**, including a red, skipped, cancelled, absent or unavailable verification → **Failure Path**, naming the original and verifying evidence. A green configured workflow alone does not resolve a different selected workflow.
+   - **If** exit 11 → the selected workflow is still running; poll this exact-head gate once per turn for at most six turns with the same workflow ID and path. Exhaustion → **Failure Path**.
+   - **Else** (red, skipped, cancelled, absent or unavailable) → **Failure Path**, naming original and verifying evidence. A green configured workflow does not resolve a different selected workflow.
 
 8. **Skip if** `ISSUE_ID` empty. Move the board item to review:
    Hold `NEXT` = ship when `PR_NUMBER` is set, or none in direct `dev` mode. Re-read labels; `{LABEL_FLAGS}` = `--label='<name>'` (`'`→`'\''`) per `LABELS` entry:
