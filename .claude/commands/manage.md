@@ -57,8 +57,8 @@ Every host-only line is here; a step marked (§ Host tools) takes your host's li
 
 | Action | Claude desktop | Codex desktop | Antigravity desktop |
 | --- | --- | --- | --- |
-| Manager model | `claude-opus-5-5` at `high` | `gpt-6.2-astra` at `high` | `gemini-4-neon-high` |
-| Worker model | `claude-opus-5-5` at `medium` | `gpt-6.2-astra` at `medium` | `gemini-4-neon-medium` |
+| Manager model | `claude-opus-5-5` at `high` | `gpt-6.3-astra` at `high` | `gemini-4-neon-high` |
+| Worker model | `claude-opus-5-5` at `medium` | `gpt-6.3-astra` at `medium` | `gemini-4-neon-medium` |
 | Raise effort | `set_session_effort`, read back with `get_session` | Worker effort control, if available | Same Neon family via `swarm(action="model")` |
 | Landing reviewer | Fresh worker | Fresh worker | `gemini-4-neon-xhigh`, retired after its review |
 | Preflight items | The spare workers started; a slot freed with none idle refills as a card the owner clicks | None | Run-in-background, Internet Access and Non-Workspace File Access for package checks |
