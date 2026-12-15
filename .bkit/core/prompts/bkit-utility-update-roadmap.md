@@ -30,7 +30,6 @@ tools:
   # <!-- bkit:tracker false end -->
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior PM ranking next best items to work on from board and ledgers.

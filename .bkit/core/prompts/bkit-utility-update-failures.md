@@ -30,7 +30,6 @@ tools:
   # <!-- bkit:tracker false end -->
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior editor closing failures the codebase has already resolved.

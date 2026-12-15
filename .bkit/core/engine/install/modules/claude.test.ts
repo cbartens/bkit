@@ -4,7 +4,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as os from "node:os";
-import { enrichClaudeSettingsAllows } from "./claude";
+import {
+  applyClaudeAutoCompactWindow,
+  enrichClaudeSettingsAllows,
+  isAutoCompactWindowOnlyDiff,
+  renderClaudeAgentsCommands,
+} from "./claude";
+import type { ModuleContext } from "./index";
 import type { WriteSet } from "../write";
 import { resolveNetworkAllowlist } from "../cloud-env";
 import type { PreflightFinding } from "../../checks/before/index";
@@ -136,5 +142,152 @@ describe("enrichClaudeSettingsAllows — recording contract and prune (T8, T15)"
     writeSettings(derived());
     const { ws } = run(true);
     expect(ws.writes).toHaveLength(0);
+  });
+});
+
+describe("renderClaudeAgentsCommands & applyClaudeAutoCompactWindow", () => {
+  let dir: string;
+  let originalCwd: string;
+
+  const listBkitMd = (targetDir: string) =>
+    fs.readdirSync(targetDir).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
+
+  const makeSampleAgent = (windowLine: string, extraFm = "", body = "**Role:** Sample.\n") =>
+    [
+      "---",
+      "name: bkit-sample",
+      "effort: high",
+      ...(extraFm ? [extraFm] : []),
+      ...(windowLine ? [windowLine] : []),
+      "---",
+      "<!-- bkit:managed v6.3.0 — do not edit; run `bkit upgrade` to refresh -->",
+      "",
+      body,
+    ].join("\n");
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-claude-render-"));
+    process.chdir(dir);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("renderClaudeAgentsCommands inserts configured autoCompactWindow as last frontmatter key on agents only", () => {
+    const ctx: ModuleContext = {
+      dryRun: false,
+      tokens: { DEFAULT_BRANCH: "dev", PROJECT_NAME: "test", REPO_SLUG: "org/test" },
+      modelLookup: new Map(),
+      opencodeModelLookup: new Map(),
+      effortMap: new Map(),
+      advisories: [],
+      ws: { writes: [] },
+      logPrefix: "[bkit]",
+      postDispatch: [],
+      issueTracker: "none",
+      version: "6.3.0",
+      autoCompactWindow: 250000,
+    };
+
+    renderClaudeAgentsCommands(ctx);
+
+    const agentDir = path.join(dir, ".claude", "agents");
+    const agentFiles = listBkitMd(agentDir);
+    expect(agentFiles).toHaveLength(40);
+    for (const f of agentFiles) {
+      const content = fs.readFileSync(path.join(agentDir, f), "utf-8");
+      const fmMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
+      expect(fmMatch, f).not.toBeNull();
+      const fmLines = fmMatch![1]!.split("\n");
+      expect(fmLines[fmLines.length - 1], f).toBe("autoCompactWindow: 250000");
+    }
+
+    const commandDir = path.join(dir, ".claude", "commands");
+    const commandFiles = listBkitMd(commandDir);
+    expect(commandFiles.length).toBeGreaterThan(0);
+    for (const f of commandFiles) {
+      const content = fs.readFileSync(path.join(commandDir, f), "utf-8");
+      expect(content, f).not.toContain("autoCompactWindow");
+    }
+  });
+
+  it("applyClaudeAutoCompactWindow produces default 300000 frontmatter byte-identical to prior layout", () => {
+    const windowFree = [
+      "---",
+      "name: bkit-sample",
+      "description: Sample agent.",
+      "effort: high",
+      "model: claude-opus-5-5",
+      "tools:",
+      "  - Read",
+      "permissionMode: acceptEdits",
+      "maxTurns: 200",
+      "---",
+      "",
+      "**Role:** Sample.",
+      "",
+    ].join("\n");
+    const priorLayout = [
+      "---",
+      "name: bkit-sample",
+      "description: Sample agent.",
+      "effort: high",
+      "model: claude-opus-5-5",
+      "tools:",
+      "  - Read",
+      "permissionMode: acceptEdits",
+      "maxTurns: 200",
+      "autoCompactWindow: 300000",
+      "---",
+      "",
+      "**Role:** Sample.",
+      "",
+    ].join("\n");
+
+    expect(applyClaudeAutoCompactWindow(windowFree, 300000)).toBe(priorLayout);
+  });
+
+  it("isAutoCompactWindowOnlyDiff returns true only for single-line autoCompactWindow changes", () => {
+    expect(
+      isAutoCompactWindowOnlyDiff(
+        makeSampleAgent("autoCompactWindow: 300000"),
+        makeSampleAgent("autoCompactWindow: 250000"),
+      ),
+    ).toBe(true);
+    // Identical content is not a diff.
+    expect(
+      isAutoCompactWindowOnlyDiff(
+        makeSampleAgent("autoCompactWindow: 300000"),
+        makeSampleAgent("autoCompactWindow: 300000"),
+      ),
+    ).toBe(false);
+    // Body edit alongside window change is not window-only.
+    expect(
+      isAutoCompactWindowOnlyDiff(
+        makeSampleAgent("autoCompactWindow: 300000", "", "**Role:** Tampered.\n"),
+        makeSampleAgent("autoCompactWindow: 250000"),
+      ),
+    ).toBe(false);
+    // Missing existing file (empty string) is not window-only.
+    expect(isAutoCompactWindowOnlyDiff("", makeSampleAgent("autoCompactWindow: 250000"))).toBe(
+      false,
+    );
+    // Extra frontmatter diff is not window-only.
+    expect(
+      isAutoCompactWindowOnlyDiff(
+        makeSampleAgent("autoCompactWindow: 300000", "maxTurns: 100"),
+        makeSampleAgent("autoCompactWindow: 250000", "maxTurns: 200"),
+      ),
+    ).toBe(false);
+    // Missing autoCompactWindow line in existing is not a value change.
+    expect(
+      isAutoCompactWindowOnlyDiff(
+        makeSampleAgent(""),
+        makeSampleAgent("autoCompactWindow: 250000"),
+      ),
+    ).toBe(false);
   });
 });

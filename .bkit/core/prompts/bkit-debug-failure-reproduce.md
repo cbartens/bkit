@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior QE engineer turning bug reports into failing tests that reproduce them, before any fix.

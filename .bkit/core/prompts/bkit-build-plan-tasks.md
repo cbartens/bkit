@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer implementing plan tasks step-by-step against checklists and gates.

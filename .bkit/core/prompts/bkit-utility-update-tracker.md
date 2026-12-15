@@ -41,7 +41,6 @@ tools:
   # <!-- bkit:tracker false end -->
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior PM bringing open tracker issues in line with tracker rules.

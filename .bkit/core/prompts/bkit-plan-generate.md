@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior architect translating design docs into chronological implementation plans.

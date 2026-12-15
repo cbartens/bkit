@@ -547,6 +547,105 @@ describe("SETUP_TIPS — detection", () => {
     expect(tip("claude-connectors").fires(cwd)).toBe(false);
   });
 
+  it("compaction-window resolve uses configured bkit.autoCompactWindow in ask, steps and caution", () => {
+    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+
+    const t = tip("compaction-window");
+    expect(t.fires(cwd)).toBe(true);
+    expect(t.resolve).toBeDefined();
+    const resolved = t.resolve!(cwd);
+    expect(resolved.ask).toContain("250000");
+    expect(resolved.ask).not.toContain("300000");
+    expect(resolved.ask).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.steps).toContain("250000");
+    expect(resolved.steps).not.toContain("300000");
+    expect(resolved.steps).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.caution).toContain("250,000 tokens");
+    expect(resolved.caution).not.toContain("300,000");
+  });
+
+  it("compaction-window fires on Antigravity install unless AGY_CLI_AUTO_COMPACT_OVERRIDE is set", () => {
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+
+    // Unset → fires
+    delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const resolved = tip("compaction-window").resolve!(cwd);
+    expect(resolved.ask).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+    expect(resolved.steps).toContain("AGY_CLI_AUTO_COMPACT_OVERRIDE=250000");
+
+    // Whitespace-only → still fires
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "   ");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+
+    // Non-empty → stays quiet on Antigravity-only install
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "250000");
+    expect(tip("compaction-window").fires(cwd)).toBe(false);
+
+    // Matching Claude + Antigravity with unset override → fires
+    fs.mkdirSync(path.join(cwd, ".claude", "agents"), { recursive: true });
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+  });
+
+  it("compaction-window fires on Claude or Codex value mismatch and names both values", () => {
+    write("package.json", JSON.stringify({ bkit: { autoCompactWindow: 250000 } }));
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const claudeMismatch = tip("compaction-window").resolve!(cwd);
+    expect(claudeMismatch.ask).toContain("300000");
+    expect(claudeMismatch.ask).toContain("250000");
+    expect(claudeMismatch.steps).toContain("300000");
+    expect(claudeMismatch.steps).toContain("250000");
+
+    // Non-numeric Claude value with unsafe chars is sanitized via stripUnsafeTipChars
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 'auto`\x1b[31m"\n' }));
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const unsafeClaude = tip("compaction-window").resolve!(cwd);
+    expect(unsafeClaude.ask).toContain("auto");
+    expect(unsafeClaude.ask).not.toContain("\x1b");
+    expect(unsafeClaude.ask).not.toContain("\n");
+
+    // Matching Claude, mismatched Codex
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    fs.mkdirSync(path.join(cwd, ".codex", "agents"), { recursive: true });
+    write(".codex/config.toml", 'model_auto_compact_token_limit = "auto"\n');
+    expect(tip("compaction-window").fires(cwd)).toBe(true);
+    const codexMismatch = tip("compaction-window").resolve!(cwd);
+    expect(codexMismatch.ask).toContain("auto");
+    expect(codexMismatch.ask).toContain("250000");
+    expect(codexMismatch.steps).toContain("auto");
+    expect(codexMismatch.steps).toContain("250000");
+  });
+
+  it("compaction-window stays silenceable via bkit.advisories.ignore", () => {
+    // Mismatch trigger silenced
+    write(
+      "package.json",
+      JSON.stringify({
+        bkit: { autoCompactWindow: 250000, advisories: { ignore: ["compaction-window"] } },
+      }),
+    );
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    const mismatchResult = collectTips(cwd);
+    expect(mismatchResult.tips.some((t) => t.id === "compaction-window")).toBe(false);
+    expect(mismatchResult.suppressed).toContainEqual({ id: "compaction-window", scope: "." });
+
+    // Antigravity-only trigger silenced
+    fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
+    write(".agents/plugins/bkit/plugin.json", "{}");
+    vi.stubEnv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "");
+    const agyResult = collectTips(cwd);
+    expect(agyResult.tips.some((t) => t.id === "compaction-window")).toBe(false);
+    expect(agyResult.suppressed).toContainEqual({ id: "compaction-window", scope: "." });
+  });
+
   it("host-specific tips stay quiet without their host", () => {
     fs.rmSync(path.join(cwd, ".claude"), { recursive: true });
     expect(tip("compaction-window").fires(cwd)).toBe(false);

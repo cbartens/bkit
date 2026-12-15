@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior test engineer writing one task group's planned tests before any of its code exists.

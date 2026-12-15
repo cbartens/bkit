@@ -159,6 +159,16 @@ describe("runPreflight", () => {
     expect(ids).toContain("bkit-build-publish-invalid");
   });
 
+  it("runPreflight collects bkit-auto-compact-window-invalid into advisories", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({ bkit: { autoCompactWindow: 50_000 } }),
+      "utf-8",
+    );
+    const { advisories } = runPreflight(makeModules("core"), tmpDir);
+    expect(advisories.filter((f) => f.id === "bkit-auto-compact-window-invalid")).toHaveLength(1);
+  });
+
   it("not-git-repo does NOT fire when --core is not requested", () => {
     // No package.json, no .git, but no --core either — not-git-repo should not fire
     fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"test"}', "utf-8");

@@ -12,7 +12,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior architect merging design-review critiques into the design, no scope expansion.

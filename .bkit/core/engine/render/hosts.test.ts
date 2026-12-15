@@ -1255,12 +1255,12 @@ describe("autoCompactWindow — Claude-only per-agent compaction window", () => 
   const src = path.join(REPO_ROOT, ".bkit/core/prompts");
   const files = fs.readdirSync(src).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
 
-  it("every bkit source agent sets autoCompactWindow 300000", () => {
+  it("no shipped bkit prompt source contains autoCompactWindow", () => {
     expect(files).toHaveLength(40);
-    const frontmatter = (f: string) =>
-      fs.readFileSync(path.join(src, f), "utf-8").split("\n---\n")[0];
-    const wrong = files.filter((f) => !/^autoCompactWindow: 300000$/m.test(frontmatter(f)));
-    expect(wrong).toEqual([]);
+    const withKey = files.filter((f) =>
+      /\bautoCompactWindow\b/.test(fs.readFileSync(path.join(src, f), "utf-8")),
+    );
+    expect(withKey).toEqual([]);
   });
 });
 

@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer applying diagnosis fixes exactly as written, no reinterpretation.

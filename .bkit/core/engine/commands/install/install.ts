@@ -496,6 +496,7 @@ export async function runInstall(
       ...effectiveModules,
       ...detectInstalledModules(process.cwd()),
     ]),
+    autoCompactWindow: readBkitConfig(process.cwd()).autoCompactWindow,
   };
 
   // --- Phase 2: Install (current behaviour — dispatch modules) ---
@@ -582,7 +583,27 @@ export async function runInstall(
 
   // Check mode: exit 1 on drift (see reportCheckDrift).
   if (dryRun) {
-    if (!upgradeReport) reportCheckDrift(postFindings, totalWrites, missingHooks);
+    if (!upgradeReport) {
+      const cwd = process.cwd();
+      const versionRel = path.join(".bkit", "version");
+      const nonVersionWrites = ws.writes.filter((w) => {
+        const rel = path.isAbsolute(w.path) ? path.relative(cwd, w.path) : path.normalize(w.path);
+        return rel !== versionRel;
+      }).length;
+      const managedStale = postFindings.some(
+        (f) => f.id === "bkit-managed-stale" && f.severity === "blocker",
+      );
+      const autoCompactWindowOnlyDrift =
+        nonVersionWrites > 0 &&
+        (ctx.autoCompactWindowOnlyWrites ?? 0) === nonVersionWrites &&
+        !ctx.versionPinIndependentDrift &&
+        !managedStale &&
+        missingHooks.length === 0;
+      reportCheckDrift(postFindings, totalWrites, missingHooks, {
+        autoCompactWindowOnlyDrift,
+        autoCompactWindow: ctx.autoCompactWindow,
+      });
+    }
     return;
   }
 

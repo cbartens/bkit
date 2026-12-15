@@ -12,7 +12,6 @@ tools:
   - Edit
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior reviewer prioritising plan tightness, task dependency order, and design-coverage.

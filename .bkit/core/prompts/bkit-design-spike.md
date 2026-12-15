@@ -15,7 +15,6 @@ tools:
   - WebSearch
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer settling a design's load-bearing unknowns with throwaway probe code.

@@ -110,6 +110,12 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 One prefix per verb / subsystem, named for module, not phase: `[bkit-install]` · `[bkit-check]` · `[bkit-doctor]` · `[bkit-status]` · `[bkit-upgrade]` · `[bkit-uninstall]` · `[bkit-modules]` · `[bkit-placeholders]` · `[bkit-status-holes]` · `[bkit-instructions]` · `[bkit-grammar]` · `[bkit-comply]` · `[bkit-harvest]` · `[bkit-analysis]` · `[bkit-telemetry]` · `[bkit-roadmap]`. Workflow commands log as `[bkit-<noun>]` on stderr (`[bkit-locks]`, `[bkit-worktrees]`, `[bkit-runs]`, `[bkit-ledgers]`, …); their stdout is one output object (text by default, one JSON line under `--json`), never a log line. New prefix only alongside new module or command noun; else reuse owning module's prefix.
 
+### `[bkit-check]` prefix
+
+Drift-check stderr (`bkit check`). Canonical grep patterns:
+
+- `[bkit-check] bkit.autoCompactWindow changed to {value}: run bkit upgrade` — emitted when every non-version drifting file is an existing `.claude/agents/bkit-*.md` mirror differing solely on its `autoCompactWindow:` frontmatter line, with no independent `.bkit/version`, marker-staleness or missing-hook drift.
+
 ### `[bkit-comply]` prefix
 
 Compliance grader stderr. Canonical grep patterns:

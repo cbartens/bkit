@@ -421,6 +421,7 @@ export async function runInstall(args, upgradeReport = false) {
             ...effectiveModules,
             ...detectInstalledModules(process.cwd()),
         ]),
+        autoCompactWindow: readBkitConfig(process.cwd()).autoCompactWindow,
     };
     // --- Phase 2: Install (current behaviour — dispatch modules) ---
     // check dispatches the detected installed set; install dispatches the resolved set.
@@ -498,8 +499,24 @@ export async function runInstall(args, upgradeReport = false) {
     });
     // Check mode: exit 1 on drift (see reportCheckDrift).
     if (dryRun) {
-        if (!upgradeReport)
-            reportCheckDrift(postFindings, totalWrites, missingHooks);
+        if (!upgradeReport) {
+            const cwd = process.cwd();
+            const versionRel = path.join(".bkit", "version");
+            const nonVersionWrites = ws.writes.filter((w) => {
+                const rel = path.isAbsolute(w.path) ? path.relative(cwd, w.path) : path.normalize(w.path);
+                return rel !== versionRel;
+            }).length;
+            const managedStale = postFindings.some((f) => f.id === "bkit-managed-stale" && f.severity === "blocker");
+            const autoCompactWindowOnlyDrift = nonVersionWrites > 0 &&
+                (ctx.autoCompactWindowOnlyWrites ?? 0) === nonVersionWrites &&
+                !ctx.versionPinIndependentDrift &&
+                !managedStale &&
+                missingHooks.length === 0;
+            reportCheckDrift(postFindings, totalWrites, missingHooks, {
+                autoCompactWindowOnlyDrift,
+                autoCompactWindow: ctx.autoCompactWindow,
+            });
+        }
         return;
     }
     // P2.T9: exit-1 on Phase 3 blockers + recovery action text.

@@ -10,6 +10,7 @@ import {
   detectNotGitRepo,
   detectBkitNotOnPath,
   detectBuildPublish,
+  detectInvalidAutoCompactWindow,
   detectInvalidTaskCaps,
   detectTaskCapFormStale,
   detectUnmarkedPlans,
@@ -201,6 +202,53 @@ describe("detectInvalidTaskCaps", () => {
     expect(finding!.detect).not.toContain("maxTestsPerGroup");
     expect(finding!.action).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5)");
     expect(finding!.action).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 10)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// detectInvalidAutoCompactWindow
+// ---------------------------------------------------------------------------
+
+describe("detectInvalidAutoCompactWindow", () => {
+  const pkg = (bkit: unknown) =>
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ bkit }), "utf-8");
+
+  it("detectInvalidAutoCompactWindow returns null when absent or valid", () => {
+    expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
+    pkg({});
+    expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
+    pkg({ autoCompactWindow: 100_000 });
+    expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
+    pkg({ autoCompactWindow: 300_000 });
+    expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
+    pkg({ autoCompactWindow: 1_000_000 });
+    expect(detectInvalidAutoCompactWindow(tmpDir)).toBeNull();
+  });
+
+  it("detectInvalidAutoCompactWindow names the key path, bad value, range and default", () => {
+    pkg({ autoCompactWindow: 50_000 });
+    const finding = detectInvalidAutoCompactWindow(tmpDir);
+    expect(finding).toMatchObject({
+      id: "bkit-auto-compact-window-invalid",
+      severity: "advisory",
+    });
+    expect(finding!.detect).toContain("package.json");
+    expect(finding!.detect).toContain("`bkit.autoCompactWindow`");
+    expect(finding!.detect).toContain("50000");
+    expect(finding!.detect).toContain("300000");
+    expect(finding!.action).toContain("package.json");
+    expect(finding!.action).toContain("`bkit.autoCompactWindow`");
+    expect(finding!.action).toContain("100,000");
+    expect(finding!.action).toContain("1,000,000");
+    expect(finding!.action).toContain("300000");
+
+    pkg({ autoCompactWindow: "300k" });
+    const stringFinding = detectInvalidAutoCompactWindow(tmpDir);
+    expect(stringFinding).toMatchObject({
+      id: "bkit-auto-compact-window-invalid",
+      severity: "advisory",
+    });
+    expect(stringFinding!.detect).toContain('"300k"');
   });
 });
 

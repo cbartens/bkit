@@ -12,12 +12,60 @@ import { substituteWorkflow } from "../../render/trackers.js";
 import { writeClaudeCloudDoc, resolveClaudeDerivedAllows } from "../cloud-env.js";
 import { renderClaudeSettingsJson } from "../shell-permissions.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
+import { CONFIG_DEFAULTS } from "../../shared/settings.js";
 import { BKIT_PREFIX, installFile, listMdFiles, removeOrphans, trackMirrorWrite } from "./core.js";
+const FRONTMATTER_RE = /^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)/;
+/**
+ * Insert `autoCompactWindow: <window>` as the last YAML frontmatter key of a Claude agent
+ * file (or replace an existing `autoCompactWindow:` line in place). Content without YAML
+ * frontmatter is returned unchanged.
+ */
+export function applyClaudeAutoCompactWindow(content, window) {
+    const fmMatch = content.match(FRONTMATTER_RE);
+    if (!fmMatch)
+        return content;
+    const open = fmMatch[1];
+    const fmBlock = fmMatch[2];
+    const close = fmMatch[3];
+    const afterFm = content.slice(fmMatch[0].length);
+    const eol = open.includes("\r\n") ? "\r\n" : "\n";
+    const line = `autoCompactWindow: ${window}`;
+    const updatedFm = /^autoCompactWindow:\s*.*$/m.test(fmBlock)
+        ? fmBlock.replace(/^autoCompactWindow:\s*.*$/m, line)
+        : `${fmBlock}${eol}${line}`;
+    return `${open}${updatedFm}${close}${afterFm}`;
+}
+function normalizeFrontmatterAutoCompactWindow(content) {
+    const fmMatch = content.match(FRONTMATTER_RE);
+    if (!fmMatch)
+        return null;
+    const open = fmMatch[1];
+    const fmBlock = fmMatch[2];
+    const close = fmMatch[3];
+    const afterFm = content.slice(fmMatch[0].length);
+    const matches = fmBlock.match(/^autoCompactWindow:[ \t]*.*$/gm);
+    if (!matches || matches.length !== 1)
+        return null;
+    const normalizedFm = fmBlock.replace(/^autoCompactWindow:[ \t]*.*$/m, "autoCompactWindow: <window>");
+    return `${open}${normalizedFm}${close}${afterFm}`;
+}
+/**
+ * True only when `existing` and `rendered` are non-empty, differ, and become identical
+ * once their single `autoCompactWindow:` YAML frontmatter line is normalized.
+ */
+export function isAutoCompactWindowOnlyDiff(existing, rendered) {
+    if (!existing || !rendered || existing === rendered)
+        return false;
+    const normExisting = normalizeFrontmatterAutoCompactWindow(existing);
+    const normRendered = normalizeFrontmatterAutoCompactWindow(rendered);
+    return normExisting !== null && normRendered !== null && normExisting === normRendered;
+}
 export function renderClaudeAgentsCommands(ctx) {
     const { dryRun, logPrefix, effortMap } = ctx;
     const tag = dryRun ? "[dry-run] " : "";
     const issueTracker = ctx.issueTracker ?? DEFAULT_ISSUE_TRACKER;
     const version = ctx.version ?? readInstallingVersion();
+    const autoCompactWindow = ctx.autoCompactWindow ?? CONFIG_DEFAULTS.autoCompactWindow;
     const written = [];
     const pairs = [
         [getWorkflowsRoot(), ".claude/commands"],
@@ -28,15 +76,28 @@ export function renderClaudeAgentsCommands(ctx) {
         const files = listMdFiles(src, BKIT_PREFIX);
         const sourceSet = new Set(files);
         for (const f of files) {
+            const destPath = path.join(dest, f);
+            const existingContent = dest === ".claude/agents" && fs.existsSync(destPath)
+                ? fs.readFileSync(destPath, "utf-8")
+                : null;
+            let renderedContent = null;
             // Resolve tracker blocks for both; agents also remap effort via prompts.md
-            // Claude column. Managed-version marker stamped LAST.
+            // Claude column and insert autoCompactWindow. Managed-version marker stamped LAST.
             const transform = (c) => {
                 const resolved = substituteWorkflow(c, issueTracker).output;
-                const body = dest === ".claude/commands" ? resolved : applyEffortRemap(resolved, effortMap, "claude");
-                return stampManagedVersion(body, version);
+                const body = dest === ".claude/commands"
+                    ? resolved
+                    : applyClaudeAutoCompactWindow(applyEffortRemap(resolved, effortMap, "claude"), autoCompactWindow);
+                renderedContent = stampManagedVersion(body, version);
+                return renderedContent;
             };
-            if (installFile(path.join(src, f), path.join(dest, f), transform, dryRun)) {
+            if (installFile(path.join(src, f), destPath, transform, dryRun)) {
                 const rel = path.join(dest, f);
+                if (existingContent !== null &&
+                    renderedContent !== null &&
+                    isAutoCompactWindowOnlyDiff(existingContent, renderedContent)) {
+                    ctx.autoCompactWindowOnlyWrites = (ctx.autoCompactWindowOnlyWrites ?? 0) + 1;
+                }
                 console.log(`${logPrefix} ${tag}write: ${rel}`);
                 trackMirrorWrite(ctx, rel, written);
             }

@@ -214,7 +214,6 @@ export function applyOpencodeAgent(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `mode: subagent\n`;
   newFm += `name: ${name}\n`;
@@ -310,7 +309,6 @@ export function applyCodexAgent(
   const body = afterFm.trim();
 
   const effort = parsed.get("effort");
-  // autoCompactWindow dropped: a role file's model_auto_compact_token_limit is discarded (openai/codex core/src/agent/role.rs:37-48).
   let out = "";
   out += tomlString("name", name);
   out += tomlString("description", parsed.get("description") ?? "");
@@ -534,7 +532,6 @@ export function applyT3(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `name: ${name}\n`;
   if (description.includes("\n")) {
@@ -691,7 +688,6 @@ export function applyAntigravityPrompt(
   const effort = parsed.get("effort");
   const toolsBlock = extractFrontmatterField(fmBlock, "tools");
 
-  // autoCompactWindow dropped: no per-agent setting, see providers.md § Context compaction.
   let newFm = "---\n";
   newFm += `name: ${name}\n`;
   if (description.includes("\n")) {

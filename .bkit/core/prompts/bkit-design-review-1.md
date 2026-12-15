@@ -15,7 +15,6 @@ tools:
   - WebSearch
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer assessing whether designs are buildable with the approved stack.

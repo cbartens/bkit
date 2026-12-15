@@ -665,6 +665,7 @@ export async function runUpgradeCommand(upgradeFlags) {
         version: installingVersion,
         // The detected host set — read by the Antigravity module for the Codex-overlap advisory.
         installedModules: renderModules,
+        autoCompactWindow: readBkitConfig(process.cwd()).autoCompactWindow,
     };
     const rendered = renderManagedOutputs(renderModules, renderCtx);
     // MCP config: bkit's tracker entry only (reconcileMcpJson), for the hosts the consumer

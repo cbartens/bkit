@@ -11,7 +11,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior technical lead matching feature requirements to relevant installable skills.

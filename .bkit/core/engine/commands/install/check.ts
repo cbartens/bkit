@@ -38,10 +38,16 @@ export function detectInstalledModules(cwd: string): Set<ModuleFlag> {
 // branch-scoped (downgraded to `advisory` off main/dev), so on a feature branch the
 // finding still surfaces in the checklist but does not exit-1. On main/dev (or a PR
 // into them) it stays a blocker and hard-fails.
+export interface CheckDriftContext {
+  autoCompactWindowOnlyDrift?: boolean;
+  autoCompactWindow?: number;
+}
+
 export function reportCheckDrift(
   postFindings: PreflightFinding[],
   totalWrites: number,
   missingHooks: MissingOwnedHook[],
+  drift?: CheckDriftContext,
 ): void {
   const managedStale = postFindings.some(
     (f) => f.id === "bkit-managed-stale" && f.severity === "blocker",
@@ -49,6 +55,11 @@ export function reportCheckDrift(
   if (totalWrites > 0 || managedStale || missingHooks.length > 0) {
     if (totalWrites > 0) {
       console.error(`${LOG_PREFIX} check: ${totalWrites} write(s) would occur — DRIFT DETECTED`);
+    }
+    if (drift?.autoCompactWindowOnlyDrift && drift.autoCompactWindow !== undefined) {
+      console.error(
+        `${LOG_PREFIX} bkit.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`,
+      );
     }
     if (managedStale) {
       console.error(

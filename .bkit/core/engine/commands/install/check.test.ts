@@ -3,8 +3,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { detectInstalledModules } from "./check";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOG_PREFIX, setLogPrefix } from "../../shared/log-prefix";
+import { detectInstalledModules, reportCheckDrift } from "./check";
 
 describe("detectInstalledModules — sentinel-file module detection", () => {
   let cwd: string;
@@ -57,5 +58,45 @@ describe("detectInstalledModules — sentinel-file module detection", () => {
       touch(rel);
     }
     expect([...detectInstalledModules(cwd)]).toEqual(["core"]);
+  });
+});
+
+describe("reportCheckDrift — autoCompactWindow summary line", () => {
+  let prevPrefix: string;
+
+  beforeEach(() => {
+    prevPrefix = LOG_PREFIX;
+    setLogPrefix("[bkit-check]");
+  });
+
+  afterEach(() => {
+    setLogPrefix(prevPrefix);
+    vi.restoreAllMocks();
+  });
+
+  it("reportCheckDrift prints the autoCompactWindow summary line only when drift is window-only", () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+
+    expect(() =>
+      reportCheckDrift([], 41, [], { autoCompactWindowOnlyDrift: true, autoCompactWindow: 250000 }),
+    ).toThrow("process.exit(1)");
+    const windowLines = errSpy.mock.calls.map((c) => c.join(" "));
+    expect(windowLines).toContain(
+      "[bkit-check] bkit.autoCompactWindow changed to 250000: run bkit upgrade",
+    );
+
+    errSpy.mockClear();
+    expect(() =>
+      reportCheckDrift([], 41, [], {
+        autoCompactWindowOnlyDrift: false,
+        autoCompactWindow: 250000,
+      }),
+    ).toThrow("process.exit(1)");
+    const mixedLines = errSpy.mock.calls.map((c) => c.join(" "));
+    expect(mixedLines.join("\n")).not.toContain("bkit.autoCompactWindow changed to");
+    expect(exitSpy).toHaveBeenCalledTimes(2);
   });
 });

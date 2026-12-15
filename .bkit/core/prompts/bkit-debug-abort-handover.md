@@ -10,7 +10,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior incident commander writing failure and stop handovers.

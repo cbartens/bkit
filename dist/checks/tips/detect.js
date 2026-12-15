@@ -621,17 +621,49 @@ export function unlockedMcpServers(cwd) {
         return service !== undefined && !service.locked(url);
     });
 }
+/**
+ * Read `key` from `.claude/settings.local.json` first, falling through to `.claude/settings.json`
+ * when local is absent, malformed or omits `key` (matching Claude Code precedence).
+ */
+export function claudeSettingsValue(cwd, key) {
+    for (const rel of [".claude/settings.local.json", ".claude/settings.json"]) {
+        const settings = readJsonObject(cwd, rel);
+        if (settings !== null && Object.hasOwn(settings, key)) {
+            return { found: true, value: settings[key] };
+        }
+    }
+    return { found: false, value: undefined };
+}
 /** True when `.claude/settings.json` or `.claude/settings.local.json` sets `key`. */
 export function claudeSettingsHas(cwd, key) {
-    return [".claude/settings.json", ".claude/settings.local.json"].some((rel) => {
-        const settings = readJsonObject(cwd, rel);
-        return settings !== null && key in settings;
-    });
+    return claudeSettingsValue(cwd, key).found;
 }
-/** True when `.codex/config.toml` sets `key` at top level (above the first table header). */
-export function codexTopLevelHas(cwd, key) {
-    const topLevel = readText(cwd, ".codex/config.toml").split(/^\s*\[/m)[0] ?? "";
-    return new RegExp(`^\\s*${key}\\s*=`, "m").test(topLevel);
+const TOML_INT_RE = /^[+-]?(?:0|[1-9](?:_?[0-9])*)$/;
+/**
+ * Read a top-level key from `.codex/config.toml` (above the first `[table]` header), reusing
+ * `splitTomlStatements` / `scanTomlLine` so `# [table]` comments and multi-line strings do not
+ * terminate top-level scanning and inline `#` comments are stripped.
+ */
+export function codexTopLevelValue(cwd, key) {
+    const statements = splitTomlStatements(readText(cwd, ".codex/config.toml"));
+    for (const stmt of statements) {
+        if (stmt.startsWith("["))
+            break;
+        const eqIdx = stmt.indexOf("=");
+        if (eqIdx === -1)
+            continue;
+        if (stmt.slice(0, eqIdx).trim() !== key)
+            continue;
+        const raw = stmt.slice(eqIdx + 1).trim();
+        let numberValue = null;
+        if (TOML_INT_RE.test(raw)) {
+            const parsed = Number(raw.replaceAll("_", ""));
+            if (Number.isSafeInteger(parsed))
+                numberValue = parsed;
+        }
+        return { found: true, raw, numberValue };
+    }
+    return { found: false, raw: "", numberValue: null };
 }
 const LINT_STAGED_CONFIGS = [
     ".lintstagedrc",

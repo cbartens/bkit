@@ -1939,6 +1939,8 @@ export function runCoreModule(ctx) {
         const claudeAllowDerived = ctx.claudeAllowRecorded ?? existingVersion?.claudeAllowDerived ?? [];
         const derivedChanged = JSON.stringify(claudeAllowDerived) !==
             JSON.stringify(existingVersion?.claudeAllowDerived ?? []);
+        ctx.versionPinIndependentDrift =
+            versionChanged || staleRendered.length > 0 || pruned > 0 || derivedChanged;
         const needsWrite = versionChanged || hasNewEntries || pruned > 0 || derivedChanged;
         if (needsWrite) {
             console.log(`${logPrefix} ${tag}write version pin: ${path.relative(cwd, versionFile)} (${pkgVersion})`);

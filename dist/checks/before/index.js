@@ -14,7 +14,7 @@
 //   parsePlanBlocks       — from commands/workflow/plan-blocks.ts (a plan's group and task blocks)
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
+import { detectBkitNotOnPath, detectMalformedPackageJson, detectNoPackageJson, detectNotGitRepo, detectInvalidAskSettings, detectInvalidAutoCompactWindow, detectBuildPublish, detectInvalidTaskCaps, detectTaskCapFormStale, detectUnmarkedPlans, } from "./repo.js";
 import { MARKERED_TEXT_DRIFT_PATHS, detectGitignoreBlockDuplicates, detectPlaywrightReporterHostile, detectOpencodeSubstringFetchGrants, detectCloudBootstrapFingerprintMissing, detectTier2JsonDrift, detectTier2TextDrift, } from "./files.js";
 import { detectBkitVersionMajorDowngrade, detectBkitVersionPinStale } from "./version.js";
 import { detectContextFetchContextMissing, detectContextFetchMissing, detectContextFetchProvisionMissing, detectContextFetchSourceNotEnabled, detectContextFetchUnbounded, } from "./context-fetch.js";
@@ -89,6 +89,9 @@ export function runPreflight(modules, cwd = process.cwd(), installingVersion, is
     const versionPinStale = detectBkitVersionPinStale(cwd);
     if (versionPinStale)
         advisories.push(versionPinStale);
+    const invalidAutoCompactWindow = detectInvalidAutoCompactWindow(cwd);
+    if (invalidAutoCompactWindow)
+        advisories.push(invalidAutoCompactWindow);
     const invalidTaskCaps = detectInvalidTaskCaps(cwd);
     if (invalidTaskCaps)
         advisories.push(invalidTaskCaps);

@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior tech writer syncing project docs with system state after multiple plans.

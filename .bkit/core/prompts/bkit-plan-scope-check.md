@@ -12,7 +12,6 @@ tools:
   - Edit
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior auditor verifying every plan task has scope, criteria, and verification.

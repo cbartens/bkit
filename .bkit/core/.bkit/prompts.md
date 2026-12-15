@@ -30,7 +30,7 @@ model: <claude-model-id> # explicit Claude model pin (REQUIRED); locks model ind
 tools: [Read, Grep, Glob, Write, Edit, Bash, WebFetch, WebSearch]
 permissionMode: acceptEdits # standard for in-pipeline agents — disables mid-run prompts
 maxTurns: <int> # safety cap on agent turns (NOT runtime budget)
-autoCompactWindow: 300000 # Claude-only compaction window; plain integer (`300k` reads as 300, ignored)
+autoCompactWindow: <int> # rendered for Claude from package.json bkit.autoCompactWindow (default 300000); omitted in prompt sources
 ---
 ```
 
@@ -92,7 +92,7 @@ Subscription hosts keep the eager mapping, because on a plan you already paid fo
 | `tools` | Minimum capability sandbox. Enforced on Claude (native). Cursor: `bkit install` T3 transform passes the field through verbatim, but Cursor CLI 2026.10.01 does not enforce it (measured: a `tools: [Read]` subagent still has `Shell`, `Write`, `StrReplace`, and every MCP tool via `CallDynamicTool`). Removing `Edit`/`Bash` makes an agent provably non-mutating on Claude only. | Add `WebFetch`/`WebSearch` only for genuine ecosystem research (`bkit-design-review-1/2`) or to pin a probe against vendor docs before running it (`bkit-design-spike`). |
 | `permissionMode: acceptEdits` | End-to-end runs of `/design`/`/plan`/`/build`/`/debug`/`/ship` would break if a mid-workflow prompt blocked an agent. The Bash auto-approve surface lives in `.claude/settings.json` (`workflows.md` § Permissions). | Never deviate inside the pipeline. One-off ad-hoc invocations may use stricter modes. |
 | `maxTurns` | Pure runaway-loop safety cap, not a workload budget. 4 tiers (S=50 / M=100 / L=200 / XL=400). Hitting the cap means the agent is definitely stuck (tight retry loop, infinite re-read pattern, etc.), not "tight on a complex run." | Cap by tier (§ `maxTurns` calibration). The per-agent assignment is in § Models. |
-| `autoCompactWindow: 300000` | Safety net, not the cap: the agent summarises its context at 300k tokens at the latest. Claude only; precedence and other hosts: `providers.md` § Context compaction. | Never deviate; every `bkit-*` agent carries it (`hosts.test.ts`). |
+| `autoCompactWindow` | Safety net, not the cap: rendered for Claude subagents from `package.json` `bkit.autoCompactWindow` (integer `100,000`–`1,000,000`, default `300000`), not hard-coded in prompt sources. Claude only; precedence and other hosts: `providers.md` § Context compaction. | Configure once via `package.json` `bkit.autoCompactWindow` and run `bkit upgrade`; prompt sources carry no literal (`hosts.test.ts`, `claude.test.ts`). |
 
 ### Effort tiers
 

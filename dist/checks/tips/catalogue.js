@@ -33,8 +33,8 @@ import { detectGhMcpToken, hasGithubMcpServer } from "../after/auth.js";
 import { buildTrackerSetupAdvisory } from "../after/github.js";
 import { buildDepUpdaterSetupAdvisory, detectProjectDocs } from "../after/tools.js";
 import { detectInstalledHostModules } from "../../install/hosts.js";
-import { readBkitConfig } from "../../shared/settings.js";
-import { anyWorkflowMentions, claudeSettingsHas, codexTopLevelHas, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, unlockedMcpServers, } from "./detect.js";
+import { CONFIG_DEFAULTS, readBkitConfig } from "../../shared/settings.js";
+import { anyWorkflowMentions, claudeSettingsHas, claudeSettingsValue, codexTopLevelValue, codexUnapprovedMcpServers, exists, hasJsTestRunner, hasLintStagedConfig, hasNoProjectGoals, hasProjectGoalsHeading, hasNewerBkit, hasTestLinter, hasUnsharedFriction, missingMcpHosts, readsBkitText, unlockedMcpServers, } from "./detect.js";
 const hosts = (cwd) => detectInstalledHostModules(cwd);
 /** Every phase workflow. A value import of `COMPLY_PHASES` would cycle through cli.ts. */
 export const ALL_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
@@ -108,6 +108,82 @@ function formatCodexMcpTableRef(name) {
         return null;
     const key = /^[A-Za-z0-9_-]+$/.test(clean) ? clean : `'${clean}'`;
     return `\`[mcp_servers.${key}]\``;
+}
+const formatWindowTokens = (window) => `${window.toLocaleString("en-US")} tokens`;
+function formatUntrustedCompactionValue(value) {
+    if (typeof value === "number")
+        return String(value);
+    const raw = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+    return stripUnsafeTipChars(raw) || "invalid value";
+}
+function claudeCompactionStatus(cwd, window) {
+    const { found, value } = claudeSettingsValue(cwd, "autoCompactWindow");
+    if (!found)
+        return { state: "missing" };
+    if (typeof value === "number" && value === window)
+        return { state: "match" };
+    return { state: "mismatch", current: formatUntrustedCompactionValue(value) };
+}
+function codexCompactionStatus(cwd, window) {
+    const { found, raw, numberValue } = codexTopLevelValue(cwd, "model_auto_compact_token_limit");
+    if (!found)
+        return { state: "missing" };
+    if (numberValue === window)
+        return { state: "match" };
+    return {
+        state: "mismatch",
+        current: numberValue !== null ? String(numberValue) : stripUnsafeTipChars(raw) || "invalid value",
+    };
+}
+function antigravityCompactionMissing() {
+    return !process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim();
+}
+function defaultCompactionWindowText(window) {
+    return {
+        ask: `Add \`"autoCompactWindow": ${window}\` to .claude/settings.json. For Codex, add \`model_auto_compact_token_limit = ${window}\` at the top of .codex/config.toml, above the first \`[section]\`. For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`,
+        steps: `\`.bkit/providers.md\` § Context compaction. Claude Code: \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\`. Codex: \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header. Antigravity CLI: \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`,
+        caution: `Summaries lose some detail. A summarise point set too low can stop agents mid-run. ${formatWindowTokens(window)} is a starting value, not yet checked on a real build.`,
+    };
+}
+function compactionWindowTipText(cwd) {
+    const window = readBkitConfig(cwd).autoCompactWindow;
+    const h = hosts(cwd);
+    const askParts = [];
+    const stepParts = ["`.bkit/providers.md` § Context compaction."];
+    if (h.has("claude")) {
+        const st = claudeCompactionStatus(cwd, window);
+        if (st.state === "mismatch") {
+            askParts.push(`Update \`"autoCompactWindow"\` in .claude/settings.json (or .claude/settings.local.json) from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
+            stepParts.push(`Claude Code: set \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\` (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+        }
+        else if (st.state === "missing") {
+            askParts.push(`Add \`"autoCompactWindow": ${window}\` to .claude/settings.json.`);
+            stepParts.push(`Claude Code: \`"autoCompactWindow": ${window}\` in \`.claude/settings.json\`.`);
+        }
+    }
+    if (h.has("codex")) {
+        const st = codexCompactionStatus(cwd, window);
+        if (st.state === "mismatch") {
+            askParts.push(`Update \`model_auto_compact_token_limit\` at the top of .codex/config.toml (above the first \`[section]\`) from ${st.current} to ${window} to match \`bkit.autoCompactWindow\`.`);
+            stepParts.push(`Codex: set \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header (currently ${st.current}; differs from \`bkit.autoCompactWindow\`: ${window}).`);
+        }
+        else if (st.state === "missing") {
+            askParts.push(`For Codex, add \`model_auto_compact_token_limit = ${window}\` at the top of .codex/config.toml, above the first \`[section]\`.`);
+            stepParts.push(`Codex: \`model_auto_compact_token_limit = ${window}\` in \`.codex/config.toml\`, above the first \`[section]\` header.`);
+        }
+    }
+    if (h.has("antigravity") && antigravityCompactionMissing()) {
+        askParts.push(`For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\` in your shell profile.`);
+        stepParts.push(`Antigravity CLI: export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${window}\`.`);
+    }
+    const fallback = defaultCompactionWindowText(window);
+    if (askParts.length === 0)
+        return fallback;
+    return {
+        ask: askParts.join(" "),
+        steps: stepParts.join(" "),
+        caution: fallback.caution,
+    };
 }
 /** The `codex-mcp-approval` tip's `ask` / `steps` naming unapproved listed Codex MCP servers. */
 function codexApprovalTipText(cwd) {
@@ -381,13 +457,16 @@ export const SETUP_TIPS = [
         title: "Summarise long sessions earlier",
         line: "Long sessions only summarise themselves when they're nearly full, so every step re-reads a huge history, and that re-reading is most of what a run costs. Set an earlier summarise point.",
         why: "Each request re-reads the whole session so far. Left at the default, a session grows close to the model's full size before it summarises, and most subagents never summarise at all. An earlier summarise point keeps every request smaller.",
-        caution: "Summaries lose some detail. A summarise point set too low can stop agents mid-run. 300,000 tokens is a starting value, not yet checked on a real build.",
-        ask: 'Add `"autoCompactWindow": 300000` to .claude/settings.json. For Codex, add `model_auto_compact_token_limit = 300000` at the top of .codex/config.toml, above the first `[section]`.',
-        steps: '`.bkit/providers.md` § Context compaction. Claude Code: `"autoCompactWindow": 300000` in `.claude/settings.json`. Codex: `model_auto_compact_token_limit = 300000` in `.codex/config.toml`, above the first `[section]` header.',
+        caution: `Summaries lose some detail. A summarise point set too low can stop agents mid-run. ${CONFIG_DEFAULTS.autoCompactWindow} tokens is a starting value, not yet checked on a real build.`,
+        ask: `Add \`"autoCompactWindow": ${CONFIG_DEFAULTS.autoCompactWindow}\` to .claude/settings.json. For Codex, add \`model_auto_compact_token_limit = ${CONFIG_DEFAULTS.autoCompactWindow}\` at the top of .codex/config.toml, above the first \`[section]\`. For Antigravity CLI, export \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${CONFIG_DEFAULTS.autoCompactWindow}\`.`,
+        steps: `\`.bkit/providers.md\` § Context compaction. Claude Code: \`"autoCompactWindow": ${CONFIG_DEFAULTS.autoCompactWindow}\` in \`.claude/settings.json\`. Codex: \`model_auto_compact_token_limit = ${CONFIG_DEFAULTS.autoCompactWindow}\` in \`.codex/config.toml\`, above the first \`[section]\` header. Antigravity CLI: \`AGY_CLI_AUTO_COMPACT_OVERRIDE=${CONFIG_DEFAULTS.autoCompactWindow}\`.`,
+        resolve: compactionWindowTipText,
         fires: (cwd) => {
             const h = hosts(cwd);
-            return ((h.has("claude") && !claudeSettingsHas(cwd, "autoCompactWindow")) ||
-                (h.has("codex") && !codexTopLevelHas(cwd, "model_auto_compact_token_limit")));
+            const window = readBkitConfig(cwd).autoCompactWindow;
+            return ((h.has("claude") && claudeCompactionStatus(cwd, window).state !== "match") ||
+                (h.has("codex") && codexCompactionStatus(cwd, window).state !== "match") ||
+                (h.has("antigravity") && antigravityCompactionMissing()));
         },
     },
     {

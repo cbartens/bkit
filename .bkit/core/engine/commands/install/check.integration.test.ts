@@ -825,3 +825,106 @@ describe("cloud bootstrap fingerprint compare — adoption signal", () => {
     expect(out).toContain(".bkit/templates/.claude/hooks/bkit-cloud-bootstrap.sh");
   });
 });
+
+describe("bkit.autoCompactWindow — check drift summary and upgrade sync", () => {
+  const listBkitMd = (dir: string) =>
+    fs.readdirSync(dir).filter((f) => f.startsWith("bkit-") && f.endsWith(".md"));
+
+  const setAutoCompactWindow = (value: number) => {
+    const pkgPath = path.join(tmpDir, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as {
+      bkit?: Record<string, unknown>;
+    };
+    pkg.bkit = { ...(pkg.bkit ?? {}), autoCompactWindow: value };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf-8");
+  };
+
+  it(
+    "changing bkit.autoCompactWindow triggers drift and prints the summary line until upgrade",
+    () => {
+      expect(runBkit(["install", "--claude", "--antigravity"]).status).toBe(0);
+      expect(runBkit(["check"]).status).toBe(0);
+
+      setAutoCompactWindow(250000);
+      const driftCheck = runBkit(["check"]);
+      const driftOut = combinedOutput(driftCheck);
+      expect(driftCheck.status, driftOut).toBe(1);
+      expect(driftOut).toContain(
+        "[bkit-check] bkit.autoCompactWindow changed to 250000: run bkit upgrade",
+      );
+
+      const upgrade = runBkit(["upgrade", "--yes"]);
+      expect(upgrade.status, combinedOutput(upgrade)).toBe(0);
+
+      const afterCheck = runBkit(["check"]);
+      expect(afterCheck.status, combinedOutput(afterCheck)).toBe(0);
+
+      const claudeAgents = listBkitMd(path.join(tmpDir, ".claude", "agents"));
+      expect(claudeAgents).toHaveLength(40);
+      for (const f of claudeAgents) {
+        const text = fs.readFileSync(path.join(tmpDir, ".claude", "agents", f), "utf-8");
+        expect(text, f).toContain("autoCompactWindow: 250000\n---");
+      }
+
+      const agyAgents = listBkitMd(path.join(tmpDir, ".agents", "plugins", "bkit", "agents"));
+      expect(agyAgents).toHaveLength(40);
+      for (const f of agyAgents) {
+        const text = fs.readFileSync(
+          path.join(tmpDir, ".agents", "plugins", "bkit", "agents", f),
+          "utf-8",
+        );
+        expect(text, f).not.toContain("autoCompactWindow");
+      }
+    },
+    localLimit(180_000),
+  );
+
+  it(
+    "bkit check omits the autoCompactWindow summary line on mixed, missing or orphan drift",
+    () => {
+      expect(runBkit(["install", "--claude"]).status).toBe(0);
+      setAutoCompactWindow(250000);
+
+      // Pure window-only drift prints the summary line first.
+      const pure = runBkit(["check"]);
+      expect(pure.status).toBe(1);
+      expect(combinedOutput(pure)).toContain(
+        "[bkit-check] bkit.autoCompactWindow changed to 250000: run bkit upgrade",
+      );
+
+      // 1) Mixed agent body edit omits the summary line.
+      const sampleAgent = path.join(tmpDir, ".claude", "agents", "bkit-plan-generate.md");
+      const savedAgent = fs.readFileSync(sampleAgent, "utf-8");
+      fs.writeFileSync(sampleAgent, savedAgent + "\n<!-- body edit -->\n", "utf-8");
+      const bodyMixed = runBkit(["check"]);
+      expect(bodyMixed.status).toBe(1);
+      expect(combinedOutput(bodyMixed)).not.toContain("bkit.autoCompactWindow changed to");
+      fs.writeFileSync(sampleAgent, savedAgent, "utf-8");
+
+      // 2) Unrelated managed file edit omits the summary line.
+      const cmdFile = path.join(tmpDir, ".claude", "commands", "bkit-build.md");
+      const savedCmd = fs.readFileSync(cmdFile, "utf-8");
+      fs.writeFileSync(cmdFile, savedCmd + "\n<!-- unrelated edit -->\n", "utf-8");
+      const unrelatedMixed = runBkit(["check"]);
+      expect(unrelatedMixed.status).toBe(1);
+      expect(combinedOutput(unrelatedMixed)).not.toContain("bkit.autoCompactWindow changed to");
+      fs.writeFileSync(cmdFile, savedCmd, "utf-8");
+
+      // 3) Missing agent file omits the summary line.
+      fs.rmSync(sampleAgent);
+      const missingAgent = runBkit(["check"]);
+      expect(missingAgent.status).toBe(1);
+      expect(combinedOutput(missingAgent)).not.toContain("bkit.autoCompactWindow changed to");
+      fs.writeFileSync(sampleAgent, savedAgent, "utf-8");
+
+      // 4) Orphan agent file omits the summary line.
+      const orphanAgent = path.join(tmpDir, ".claude", "agents", "bkit-orphan-temp.md");
+      fs.writeFileSync(orphanAgent, "---\nname: bkit-orphan-temp\n---\n", "utf-8");
+      const orphanMixed = runBkit(["check"]);
+      expect(orphanMixed.status).toBe(1);
+      expect(combinedOutput(orphanMixed)).not.toContain("bkit.autoCompactWindow changed to");
+      fs.rmSync(orphanAgent);
+    },
+    localLimit(180_000),
+  );
+});

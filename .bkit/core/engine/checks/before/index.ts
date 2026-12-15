@@ -23,6 +23,7 @@ import {
   detectNoPackageJson,
   detectNotGitRepo,
   detectInvalidAskSettings,
+  detectInvalidAutoCompactWindow,
   detectBuildPublish,
   detectInvalidTaskCaps,
   detectTaskCapFormStale,
@@ -137,6 +138,9 @@ export function runPreflight(
 
   const versionPinStale = detectBkitVersionPinStale(cwd);
   if (versionPinStale) advisories.push(versionPinStale);
+
+  const invalidAutoCompactWindow = detectInvalidAutoCompactWindow(cwd);
+  if (invalidAutoCompactWindow) advisories.push(invalidAutoCompactWindow);
 
   const invalidTaskCaps = detectInvalidTaskCaps(cwd);
   if (invalidTaskCaps) advisories.push(invalidTaskCaps);

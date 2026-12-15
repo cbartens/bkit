@@ -12,7 +12,6 @@ tools:
   - Edit
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior reviewer surfacing regression risk and design-coverage for plan task surfaces.

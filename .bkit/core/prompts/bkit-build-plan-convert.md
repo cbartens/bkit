@@ -13,7 +13,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 50
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer turning an issue or a free-form plan into a plan in task-block form.

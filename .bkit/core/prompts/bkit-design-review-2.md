@@ -15,7 +15,6 @@ tools:
   - WebSearch
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior engineer assessing operability of designs — failure modes, observability, on-call ergonomics.

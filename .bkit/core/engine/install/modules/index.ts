@@ -116,6 +116,21 @@ export interface ModuleContext {
    * (commands/install/install.ts) and upgrade (commands/install/upgrade.ts) set it.
    */
   installedModules?: ReadonlySet<ModuleFlag>;
+  /**
+   * Configured compaction window (`bkit.autoCompactWindow`) for Claude subagent rendering.
+   * Optional: defaults to `CONFIG_DEFAULTS.autoCompactWindow` (300000) when absent in isolated tests.
+   */
+  autoCompactWindow?: number;
+  /**
+   * Count of existing `.claude/agents/bkit-*.md` writes that differed solely on their
+   * `autoCompactWindow:` frontmatter line. Incremented by `renderClaudeAgentsCommands`.
+   */
+  autoCompactWindowOnlyWrites?: number;
+  /**
+   * Set by core's `postDispatch` when `.bkit/version` has a drift cause independent of
+   * `wroteEntries > 0` (version change, stale rendered hash, pruned entry, or derived allows change).
+   */
+  versionPinIndependentDrift?: boolean;
 }
 
 export type ModuleFn = (ctx: ModuleContext) => void;

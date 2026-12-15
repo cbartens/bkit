@@ -22,22 +22,14 @@ import { LOG_PREFIX } from "../../shared/log-prefix.js";
 export function detectInstalledModules(cwd) {
     return new Set(["core", ...detectInstalledHostModules(cwd)]);
 }
-// Check mode: exit-1 on drift (totalWrites > 0). runInstall emits the banner first.
-// Host agent/command mirrors push would-writes into ws.writes (content drift OR
-// orphan delete). A stale managed-version marker on any stamped file ALSO surfaces as
-// the bkit-managed-stale Phase-3 blocker, which counts as drift here. A missing owned
-// hook file (owned-hook-missing) fails check too, by name. Other Phase-3 blockers
-// are install-only.
-//
-// Gate on `severity === "blocker"`, NOT mere id-presence: detectManagedStale is
-// branch-scoped (downgraded to `advisory` off main/dev), so on a feature branch the
-// finding still surfaces in the checklist but does not exit-1. On main/dev (or a PR
-// into them) it stays a blocker and hard-fails.
-export function reportCheckDrift(postFindings, totalWrites, missingHooks) {
+export function reportCheckDrift(postFindings, totalWrites, missingHooks, drift) {
     const managedStale = postFindings.some((f) => f.id === "bkit-managed-stale" && f.severity === "blocker");
     if (totalWrites > 0 || managedStale || missingHooks.length > 0) {
         if (totalWrites > 0) {
             console.error(`${LOG_PREFIX} check: ${totalWrites} write(s) would occur — DRIFT DETECTED`);
+        }
+        if (drift?.autoCompactWindowOnlyDrift && drift.autoCompactWindow !== undefined) {
+            console.error(`${LOG_PREFIX} bkit.autoCompactWindow changed to ${drift.autoCompactWindow}: run bkit upgrade`);
         }
         if (managedStale) {
             console.error(`${LOG_PREFIX} check: bkit-managed files are stale (managed-version marker drift) — ` +

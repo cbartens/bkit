@@ -27,6 +27,10 @@ export const ASK_POINTS = [
 ];
 /** The limit key a point's block holds. */
 export const limitKey = (point) => point === "design.grill" ? "maxTurns" : "maxAttempts";
+/** Minimum accepted `bkit.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MIN = 100_000;
+/** Maximum accepted `bkit.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 /**
  * The `{job}/{step}` CI steps of bkit's `bkit-ci.yml` template whose failure a
  * `bkit:generate` fixes: the capability register and the mirror drift check. Always
@@ -79,6 +83,7 @@ export const CONFIG_DEFAULTS = {
     issueTrackerExplicit: false,
     issueTrackerUnknown: null,
     cloudAgentsExplicit: false,
+    autoCompactWindow: 300000,
 };
 const nonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
@@ -93,6 +98,13 @@ function trackerStates(raw, defaults) {
 const parseDepUpdater = (v) => v === "none" || DEP_UPDATERS.includes(v) ? v : null;
 const TASK_CAP_KEYS = Object.keys(CONFIG_DEFAULTS.tasks);
 const validCap = (v) => Number.isInteger(v) && v >= 1;
+const validAutoCompactWindow = (v) => Number.isInteger(v) &&
+    v >= AUTO_COMPACT_WINDOW_MIN &&
+    v <= AUTO_COMPACT_WINDOW_MAX;
+/** True when `bkit.autoCompactWindow` is set to a value outside the integer range 100,000-1,000,000. */
+export function invalidAutoCompactWindow(raw) {
+    return raw !== undefined && !validAutoCompactWindow(raw);
+}
 /**
  * The keys of a `bkit.workflows.tasks` value that fall back to their default: each set key
  * that is not an integer >= 1, or `["tasks"]` when the value is set but not an object.
@@ -265,6 +277,9 @@ export function readBkitConfig(root) {
             ? String(tracker.default)
             : null,
         cloudAgentsExplicit: cloud.agent !== undefined && cloud.agent !== "",
+        autoCompactWindow: validAutoCompactWindow(bkit.autoCompactWindow)
+            ? bkit.autoCompactWindow
+            : CONFIG_DEFAULTS.autoCompactWindow,
     };
 }
 /** The CI workflow file `bkit.testing.ciWorkflow` names, as `.github/workflows/<file>` relative to `root`. */

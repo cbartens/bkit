@@ -12,7 +12,6 @@ tools:
   - Bash
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior editor merging review and scope critiques into the plan, no scope expansion.

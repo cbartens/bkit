@@ -168,7 +168,15 @@ export interface BkitConfig {
   issueTrackerUnknown: string | null;
   /** `bkit.cloud.agent` is set, so `none` is a choice; absent or `""` (what install seeds) = undecided. */
   cloudAgentsExplicit: boolean;
+  /** Compaction window in tokens (`bkit.autoCompactWindow`); integer 100,000-1,000,000, default 300000. */
+  autoCompactWindow: number;
 }
+
+/** Minimum accepted `bkit.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MIN = 100_000;
+
+/** Maximum accepted `bkit.autoCompactWindow` token count. */
+export const AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 
 /**
  * The `{job}/{step}` CI steps of bkit's `bkit-ci.yml` template whose failure a
@@ -224,6 +232,7 @@ export const CONFIG_DEFAULTS: Readonly<BkitConfig> = {
   issueTrackerExplicit: false,
   issueTrackerUnknown: null,
   cloudAgentsExplicit: false,
+  autoCompactWindow: 300000,
 };
 
 const nonEmptyString = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
@@ -247,6 +256,16 @@ const parseDepUpdater = (v: unknown): DepUpdater | "none" | null =>
 const TASK_CAP_KEYS = Object.keys(CONFIG_DEFAULTS.tasks) as (keyof TaskCaps)[];
 
 const validCap = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1;
+
+const validAutoCompactWindow = (v: unknown): v is number =>
+  Number.isInteger(v) &&
+  (v as number) >= AUTO_COMPACT_WINDOW_MIN &&
+  (v as number) <= AUTO_COMPACT_WINDOW_MAX;
+
+/** True when `bkit.autoCompactWindow` is set to a value outside the integer range 100,000-1,000,000. */
+export function invalidAutoCompactWindow(raw: unknown): boolean {
+  return raw !== undefined && !validAutoCompactWindow(raw);
+}
 
 /**
  * The keys of a `bkit.workflows.tasks` value that fall back to their default: each set key
@@ -425,6 +444,9 @@ export function readBkitConfig(root: string): BkitConfig {
         ? String(tracker.default)
         : null,
     cloudAgentsExplicit: cloud.agent !== undefined && cloud.agent !== "",
+    autoCompactWindow: validAutoCompactWindow(bkit.autoCompactWindow)
+      ? bkit.autoCompactWindow
+      : CONFIG_DEFAULTS.autoCompactWindow,
   };
 }
 

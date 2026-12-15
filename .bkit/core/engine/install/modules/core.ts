@@ -2157,6 +2157,8 @@ export function runCoreModule(ctx: ModuleContext): void {
     const derivedChanged =
       JSON.stringify(claudeAllowDerived) !==
       JSON.stringify(existingVersion?.claudeAllowDerived ?? []);
+    ctx.versionPinIndependentDrift =
+      versionChanged || staleRendered.length > 0 || pruned > 0 || derivedChanged;
     const needsWrite = versionChanged || hasNewEntries || pruned > 0 || derivedChanged;
 
     if (needsWrite) {

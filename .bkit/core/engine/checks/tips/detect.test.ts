@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claudeSettingsHas,
-  codexTopLevelHas,
+  claudeSettingsValue,
+  codexTopLevelValue,
   codexUnapprovedMcpServers,
   hasJsTestRunner,
   hasLintStagedConfig,
@@ -1093,19 +1094,100 @@ describe("claudeSettingsHas", () => {
   });
 });
 
-describe("codexTopLevelHas", () => {
-  it("accepts the key above the first table header", () => {
+describe("claudeSettingsValue", () => {
+  it("claudeSettingsValue reads shared and local settings with local precedence", () => {
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: false,
+      value: undefined,
+    });
+
+    // Shared settings only
+    write(".claude/settings.json", JSON.stringify({ autoCompactWindow: 300000 }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Local overrides shared
+    write(".claude/settings.local.json", JSON.stringify({ autoCompactWindow: 250000 }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 250000,
+    });
+
+    // Local omits key → falls through to shared
+    write(".claude/settings.local.json", JSON.stringify({ otherKey: true }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Malformed local → falls through to shared
+    write(".claude/settings.local.json", "{ not json");
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: 300000,
+    });
+
+    // Explicit null is distinct from absent
+    write(".claude/settings.local.json", JSON.stringify({ autoCompactWindow: null }));
+    expect(claudeSettingsValue(cwd, "autoCompactWindow")).toEqual({
+      found: true,
+      value: null,
+    });
+  });
+});
+
+describe("codexTopLevelValue", () => {
+  it("codexTopLevelValue reads top-level numeric value and ignores table keys", () => {
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: false,
+      raw: "",
+      numberValue: null,
+    });
+
+    // Plain integer above table
     write(".codex/config.toml", "model_auto_compact_token_limit = 300000\n[mcp_servers.x]\n");
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(true);
-  });
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: "300000",
+      numberValue: 300000,
+    });
 
-  it("rejects the key inside a table, where Codex ignores it", () => {
+    // Commented table header, multiline string with bracketed line, TOML underscore integer, inline comment
+    write(
+      ".codex/config.toml",
+      [
+        "# [profiles.commented]",
+        'note = """',
+        "[not_a_table]",
+        '"""',
+        "model_auto_compact_token_limit = 300_000 # inline comment",
+        "[profiles.x]",
+        "model_auto_compact_token_limit = 200_000",
+      ].join("\n") + "\n",
+    );
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: "300_000",
+      numberValue: 300000,
+    });
+
+    // Non-numeric top-level value
+    write(".codex/config.toml", 'model_auto_compact_token_limit = "auto"\n');
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: true,
+      raw: '"auto"',
+      numberValue: null,
+    });
+
+    // Key only inside a table is ignored
     write(".codex/config.toml", "[profiles.x]\nmodel_auto_compact_token_limit = 300000\n");
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(false);
-  });
-
-  it("is false with no config file", () => {
-    expect(codexTopLevelHas(cwd, "model_auto_compact_token_limit")).toBe(false);
+    expect(codexTopLevelValue(cwd, "model_auto_compact_token_limit")).toEqual({
+      found: false,
+      raw: "",
+      numberValue: null,
+    });
   });
 });
 

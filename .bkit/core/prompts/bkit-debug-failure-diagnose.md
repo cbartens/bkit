@@ -15,7 +15,6 @@ tools:
   - WebSearch
 permissionMode: acceptEdits
 maxTurns: 200
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior debug engineer specialising in CI / runtime failure root-cause analysis.

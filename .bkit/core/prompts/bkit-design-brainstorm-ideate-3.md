@@ -11,7 +11,6 @@ tools:
   - Write
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior architect proposing 2-3 risk-tested design approaches with explicit trade-offs.

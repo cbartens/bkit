@@ -32,7 +32,6 @@ tools:
   # <!-- bkit:tracker false end -->
 permissionMode: acceptEdits
 maxTurns: 400
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior auditor running one audit template into a report.

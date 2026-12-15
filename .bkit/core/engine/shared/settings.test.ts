@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   ASK_POINTS,
+  AUTO_COMPACT_WINDOW_MAX,
+  AUTO_COMPACT_WINDOW_MIN,
   CI_GENERATED_FLOOR,
   CONFIG_DEFAULTS,
   ciGeneratedSteps,
   invalidAskSettings,
+  invalidAutoCompactWindow,
   invalidBuildPublish,
   invalidTaskCaps,
   readBkitConfig,
@@ -445,6 +448,43 @@ describe("readBkitConfig", () => {
     expect(publish(false)).toEqual({ remote: true, local: true });
     expect(invalidBuildPublish({ publish: false })).toEqual(["build.publish"]);
     expect(invalidBuildPublish({ publish: [1] })).toEqual(["build.publish"]);
+  });
+
+  it("defaults autoCompactWindow to 300000 and reads valid integers", () => {
+    expect(AUTO_COMPACT_WINDOW_MIN).toBe(100_000);
+    expect(AUTO_COMPACT_WINDOW_MAX).toBe(1_000_000);
+    expect(CONFIG_DEFAULTS.autoCompactWindow).toBe(300000);
+    expect(readBkitConfig(root()).autoCompactWindow).toBe(300000);
+    expect(readBkitConfig(root(JSON.stringify({ bkit: {} }))).autoCompactWindow).toBe(300000);
+    expect(
+      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 250000 } })))
+        .autoCompactWindow,
+    ).toBe(250000);
+    expect(invalidAutoCompactWindow(undefined)).toBe(false);
+    expect(invalidAutoCompactWindow(250000)).toBe(false);
+  });
+
+  it("accepts autoCompactWindow range bounds 100000 and 1000000", () => {
+    expect(
+      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 100_000 } })))
+        .autoCompactWindow,
+    ).toBe(100_000);
+    expect(
+      readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: 1_000_000 } })))
+        .autoCompactWindow,
+    ).toBe(1_000_000);
+    expect(invalidAutoCompactWindow(100_000)).toBe(false);
+    expect(invalidAutoCompactWindow(1_000_000)).toBe(false);
+  });
+
+  it("falls back to 300000 on out-of-range or non-integer autoCompactWindow", () => {
+    for (const bad of [99_999, 1_000_001, 250_000.5, "300k", "300000", null, true, Number.NaN]) {
+      expect(invalidAutoCompactWindow(bad)).toBe(true);
+      expect(
+        readBkitConfig(root(JSON.stringify({ bkit: { autoCompactWindow: bad } })))
+          .autoCompactWindow,
+      ).toBe(300000);
+    }
   });
 });
 

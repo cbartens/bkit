@@ -11,7 +11,6 @@ tools:
   - Edit
 permissionMode: acceptEdits
 maxTurns: 100
-autoCompactWindow: 300000
 ---
 
 **Role:** Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.

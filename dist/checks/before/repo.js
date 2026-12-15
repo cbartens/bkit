@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parsePlanBlocks } from "../../commands/workflow/plan-blocks.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
-import { ASK_POINTS, CONFIG_DEFAULTS, invalidAskSettings, invalidBuildPublish, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
 import { isCloudOrCi } from "./env.js";
 // ---------------------------------------------------------------------------
 // Blocker detectors
@@ -43,6 +43,27 @@ export function detectNotGitRepo(cwd, modules) {
         severity: "blocker",
         detect: "core install requested but .git/ directory not found — this is not a git repository.",
         action: "Run `git init` to initialise a git repo, then re-run. bkit installs into a git repository — its managed .gitignore/.gitattributes blocks require one (core is implicit; there is no --core flag to omit).",
+    };
+}
+/**
+ * Advisory: `package.json` `bkit.autoCompactWindow` holds a value outside the integer range
+ * 100,000-1,000,000. `readBkitConfig` falls back to the default `300000`.
+ */
+export function detectInvalidAutoCompactWindow(cwd) {
+    const bkit = bkitBlock(cwd);
+    if (bkit === null)
+        return null;
+    const raw = bkit.autoCompactWindow;
+    if (!invalidAutoCompactWindow(raw))
+        return null;
+    const min = AUTO_COMPACT_WINDOW_MIN.toLocaleString("en-US");
+    const max = AUTO_COMPACT_WINDOW_MAX.toLocaleString("en-US");
+    const fallback = CONFIG_DEFAULTS.autoCompactWindow;
+    return {
+        id: "bkit-auto-compact-window-invalid",
+        severity: "advisory",
+        detect: `package.json \`bkit.autoCompactWindow\` is ${JSON.stringify(raw)}, which is not a whole number from ${min} to ${max}, so the default ${fallback} is used instead.`,
+        action: `Set \`bkit.autoCompactWindow\` in package.json to a whole number from ${min} to ${max}, or delete it to use the default ${fallback}.`,
     };
 }
 /**
@@ -161,13 +182,20 @@ export function detectTaskCapFormStale(cwd) {
         action: `${edits} Or set the key in package.json \`bkit.workflows.tasks\` to the number ${plural}.`,
     };
 }
-/** `package.json` `bkit.workflows` as an object; null when the file or block is unusable. */
-function bkitWorkflows(cwd) {
+/** `package.json` `bkit` as an object; null when the file or block is unusable. */
+function bkitBlock(cwd) {
     const read = readJsonFile(path.join(cwd, "package.json"));
     if (!read.ok)
         return null;
     const bkit = read.value?.bkit;
-    if (bkit === null || typeof bkit !== "object" || Array.isArray(bkit))
+    return bkit !== null && typeof bkit === "object" && !Array.isArray(bkit)
+        ? bkit
+        : null;
+}
+/** `package.json` `bkit.workflows` as an object; null when the file or block is unusable. */
+function bkitWorkflows(cwd) {
+    const bkit = bkitBlock(cwd);
+    if (bkit === null)
         return null;
     const workflows = bkit.workflows;
     return workflows !== null && typeof workflows === "object" && !Array.isArray(workflows)

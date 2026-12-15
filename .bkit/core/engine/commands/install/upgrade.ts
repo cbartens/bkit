@@ -914,6 +914,7 @@ export async function runUpgradeCommand(upgradeFlags: UpgradeFlags): Promise<voi
     version: installingVersion,
     // The detected host set — read by the Antigravity module for the Codex-overlap advisory.
     installedModules: renderModules,
+    autoCompactWindow: readBkitConfig(process.cwd()).autoCompactWindow,
   };
   const rendered = renderManagedOutputs(renderModules, renderCtx);
 
