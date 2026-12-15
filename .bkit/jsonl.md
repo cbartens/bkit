@@ -420,6 +420,62 @@ These are rows in a run's `status.jsonl`; the status fold ignores types it does 
 - **Phase and totals** are derived by the engine from these rows; a caller never supplies an attempt count.
 - **Other targets:** a `ci-handoff` row for another repo, PR, head or branch is counted as stale and never resumes the gate.
 
+## Directed status rows
+
+These are hand-written rows in a run's `status.jsonl` recording work the owner or a manager directed outside a workflow's own steps (`bkit status row`). The status fold skips types it does not model, so they never change a step's folded state.
+
+**Row types:**
+
+<!-- prettier-ignore -->
+| `type` | Required fields | Optional fields |
+| --- | --- | --- |
+| `directed-fix` | `by`, `words`, `episode`, `step`, `attempt`, `why`, `commit`, `files`, `fix`, `resume`; `via` when `by` is `owner`; `effortBefore`, `effortAfter`, `modelBefore`, `modelAfter` and `redTest` when `by` is `manager` | `group`, `limit` |
+| `directed-signoff` | `by`, `words`, `episode`, `boxes`; `via` when `by` is `owner` | none |
+| `directed-change` | `by`, `words`, `episode`, `supersedes`, `why`; `via` when `by` is `owner` | `task` |
+
+- A continuation past a used-up loop limit is a `directed-fix` with `limit` set (for example `build.holistic`).
+- A `directed-signoff` row records what was said and never ticks a box or satisfies a human sign-off gate.
+- `redTest` names the test that fails before a code fix, or `none` for a docs or help-text fix.
+- Write one row per commit. Every row of one episode carries the same `episode`, so counters group distinct `episode` values rather than rows.
+- `owner-pause` and `owner-answer` stay hand-written under their exact names because the engine reads them to measure owner wait time. `owner-answer` accepts an optional `by` (`owner|manager`), and a row without it means `owner`.
+- A manager records an act on the owner's behalf with `by: owner` and `via: manager`, and records its own act with `by: manager`.
+
+**Field names:**
+
+<!-- prettier-ignore -->
+| Field | Meaning | Values |
+| --- | --- | --- |
+| `by` | who decided | `owner\|manager` |
+| `via` | who carried the words into the run | `direct\|manager` (a label, never a session id) |
+| `words` | the decider's words | owner: verbatim; manager: its reason |
+| `why` | free-text cause | free text |
+| `reason` | cause from a fixed list | a fixed set |
+| `episode` | rows belonging to one episode | the `at` of the episode's first row |
+| `resume` | where the run re-enters | step and attempt |
+| `fix` | what was done and checked | free text |
+| `effortBefore`, `effortAfter`, `modelBefore`, `modelAfter` | effort and model around a raise | host ids and effort levels as written |
+| `trend` | fix-loop direction on a `step-done` row | `closing\|stuck\|worse\|unknown` |
+| `tier`, `model`, `effort` | tier a fix round ran on | `tier`: `normal\|raised` |
+
+**Known exceptions** (kept because the engine reads them by exact value):
+
+- `decision-answer.by` also takes `headless` and `rerun`, which record how the answer was taken rather than who gave it.
+- `decision-answer.why` holds a fixed set (`ask:false|headless`).
+- `ship-gate-override.assertedBy` names a source, not a person.
+
+**Checks in `bkit status row`:**
+
+- `DIRECTED_ROW_TYPES` and `directedRowProblems` in `.bkit/core/engine/ledgers/status.ts` hold the single list of types, required fields, allowed `by` and `via` values and reserved prefixes.
+- A `directed-*` row missing a required field, giving an empty required field or carrying a `by` or `via` outside its set is refused, naming the field.
+- `owner-answer` refuses any `by` outside `owner|manager`.
+- Reserved prefixes refused on write:
+  - any `directed-*` other than `directed-fix`, `directed-signoff` and `directed-change`;
+  - any `owner-*` other than `owner-pause` and `owner-answer`;
+  - any `manager-*`;
+  - any `manage-*`, which only `bkit manage` writes.
+  - Refused old names: `owner-directed-fix`, `owner-directed-fix-detail`, `owner-authorized-continuation`, `owner-signoff-verbal`, `owner-direction-change` and `manager-directed-fix`.
+- Every other kebab-case type outside the folded, engine-only and reserved sets stays free (for example `ship-merge-ci`).
+
 ## `engine-action` rows
 
 This is not a ledger but a row in a run's `status.jsonl` (`.bkit/workflows.md` § `status.jsonl`). An engine action unsafe to repeat — a tracker comment, a marker commit, a CI re-trigger, a PR open — appends one once it is done, and checks for it first, so a re-run of the same block does not act twice. Actions safe to repeat (a label already set) record nothing.

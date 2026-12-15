@@ -1792,6 +1792,142 @@ describe("bkit status row", () => {
     ).toBe(3);
     expect(fs.existsSync(file)).toBe(false);
   });
+
+  it("bkit status row refuses manager-directed-fix and lists the allowed names", async () => {
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=manager-directed-fix",
+    ]);
+    expect(r.code).toBe(2);
+    const output = `${JSON.stringify(r.json)}${r.err}`;
+    expect(output).toContain("directed-fix");
+    expect(output).toContain("directed-signoff");
+    expect(output).toContain("directed-change");
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
+  it("bkit status row refuses a directed-fix missing episode and names it", async () => {
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=directed-fix",
+      "--field=by=owner",
+      "--field=via=direct",
+      "--field=words=fix the typo",
+      "--field=step=build-plan-verify",
+      "--field=attempt=1",
+      "--field=why=typo broke test",
+      "--field=commit=abc1234",
+      '--field=files=["src/a.ts"]',
+      "--field=fix=fixed typo",
+      "--field=resume=build-plan-verify attempt 2",
+    ]);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toContain("episode");
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
+  it("bkit status row appends a complete directed-fix exactly as given", async () => {
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=directed-fix",
+      "--field=by=owner",
+      "--field=via=direct",
+      "--field=words=fix the typo",
+      "--field=episode=2026-12-08T10:05:00Z",
+      "--field=step=build-plan-verify",
+      "--field=attempt=1",
+      "--field=why=typo broke test",
+      "--field=commit=abc1234",
+      '--field=files=["src/a.ts"]',
+      "--field=fix=fixed typo and reran unit test",
+      "--field=resume=build-plan-verify attempt 2",
+      "--field=group=1",
+      "--field=limit=build.holistic",
+    ]);
+    expect(r.code).toBe(0);
+    const expected = {
+      type: "directed-fix",
+      workflow: "build",
+      by: "owner",
+      via: "direct",
+      words: "fix the typo",
+      episode: "2026-12-08T10:05:00Z",
+      step: "build-plan-verify",
+      attempt: 1,
+      why: "typo broke test",
+      commit: "abc1234",
+      files: ["src/a.ts"],
+      fix: "fixed typo and reran unit test",
+      resume: "build-plan-verify attempt 2",
+      group: 1,
+      limit: "build.holistic",
+    };
+    expect(r.json.row).toMatchObject(expected);
+    const last = JSON.parse(fs.readFileSync(file, "utf-8").trim().split("\n").at(-1)!);
+    expect(last).toEqual(r.json.row);
+  });
+
+  it("bkit status row accepts owner-answer with and without by", async () => {
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const plain = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=owner-answer",
+    ]);
+    expect(plain.code).toBe(0);
+    expect(plain.json.row).not.toHaveProperty("by");
+
+    const byOwner = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=owner-answer",
+      "--field=by=owner",
+    ]);
+    expect(byOwner.code).toBe(0);
+    expect(byOwner.json.row).toMatchObject({ type: "owner-answer", by: "owner" });
+
+    const byManager = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=owner-answer",
+      "--field=by=manager",
+    ]);
+    expect(byManager.code).toBe(0);
+    expect(byManager.json.row).toMatchObject({ type: "owner-answer", by: "manager" });
+
+    const beforeBad = fs.readFileSync(file, "utf-8");
+    const bad = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=owner-answer",
+      "--field=by=headless",
+    ]);
+    expect(bad.code).toBe(2);
+    expect(`${JSON.stringify(bad.json)}${bad.err}`).toContain("by");
+    expect(fs.readFileSync(file, "utf-8")).toBe(beforeBad);
+  });
 });
 
 describe("bkit status row owner-pause friction", () => {

@@ -183,13 +183,13 @@ How this fits model-independent orchestrators (#905, issue open question 3): #90
 <!-- prettier-ignore -->
 | Row `type` | Identity | Fields | Written by |
 | --- | --- | --- | --- |
-| `manage-run` | parent + `event` | `parent`, `event` (`started` \| `adopted` \| `closed` \| `abandoned`), `children[]` (FIDs), `landing` (`local` \| `pr`), `rulesVersion`, `appVersion`, `session` (fingerprint), `reason?`, `at` | `manage kickoff` (`started`), `manage kickoff --resume` (`adopted`), `manage close` (`closed`), `manage end` (`abandoned`) |
-| `manage-permission` | `what` | `what` (`file-sub-issues`), `ownerWords` (verbatim), `askedIn` (question id), `at` | `manage record --permission` |
+| `manage-run` | parent + `event` | `parent`, `event` (`started` \| `adopted` \| `closed` \| `abandoned`), `children[]` (FIDs), `landing` (`local` \| `pr`), `rulesVersion`, `appVersion`, `session` (fingerprint), `why?`, `at` | `manage kickoff` (`started`), `manage kickoff --resume` (`adopted`), `manage close` (`closed`), `manage end` (`abandoned`) |
+| `manage-permission` | `what` | `what` (`file-sub-issues`), `by` (`owner`), `words` (verbatim), `askedIn` (question id), `at` | `manage record --permission` |
 | `manage-child` | `fid` | `fid`, `issue`, `lane` (`build` \| `plan` \| `design` \| `debug`), `size`, `sizeSource` (`tracker` \| `manager`), `priority`, `blockedBy[]`, `at` | `manage kickoff`, `manage record --lane` |
 | `manage-question` | `id` | `id`, `kind` (`decision` \| `end-state`), `blocks[]` (FIDs), `title`, `options[]` (each with its cost), `recommended`, `status` (`open` \| `answered` \| `parked`), `at` | `manage record --question` |
 | `manage-settled` | `question` | `question`, `answer`, `source` (decision key, comment URL or Project Goals bullet), `at` | `manage record --settled` |
 | `manage-answer` | `question` | `question`, `by` (`owner` \| `manager`), `words` (owner: verbatim; manager: reason), `at` | `manage record --answer` |
-| `manage-worker` | `name` + `fid` | `name` (`worker-NN`, never reused), `fid`, `command` (a `/bkit-*` command or `free-form`), `model`, `event` (`bound` \| `released` \| `cleared` \| `kept` \| `archive-refused`), `rulesVersion`, `session?`, `reason?`, `comment?` (URL, or `null` while unposted) | `manage worker`; `bound` is written before the manager first messages the worker |
+| `manage-worker` | `name` + `fid` | `name` (`worker-NN`, never reused), `fid`, `command` (a `/bkit-*` command or `free-form`), `model`, `event` (`bound` \| `released` \| `cleared` \| `kept` \| `archive-refused`), `rulesVersion`, `session?`, `why?`, `comment?` (URL, or `null` while unposted) | `manage worker`; `bound` is written before the manager first messages the worker |
 | `manage-heard` | `at` | `worker`, `fid`, `kind` (`question` \| `stop` \| `failure` \| `refused` \| `group-done` \| `done`), `accepted`, `raw?` (only when rejected) | `manage hear` |
 | `manage-assumption` | `fid` + `item` | `fid`, `askPoint` (`build-decision` \| `grill` \| `plan` \| `debug` \| `action-needed`), `decisionFile?`, `item`, `answer`, `leadsTo` (step), `reason` | `decisions apply --by=manager`; `manage record --answer --by=manager` for the other ask points (D34) |
 | `manage-deviation` | `at` | `fid`, `what`, `why`, `comment` (URL, or `null` while unposted) | `manage record --deviation` |
@@ -197,20 +197,20 @@ How this fits model-independent orchestrators (#905, issue open question 3): #90
 | `manage-landed` | `fid` | `fid`, `sha`, `size`, `lane`, `startedAt`, `landedAt` | `manage record --landed`, which reads the sha from the child's own log, never from the manager's copy |
 | `manage-pushed` | range | `from`, `to`, `fids[]`, `result` | `manage push` |
 | `manage-issue-closed` | `fid` | `fid`, `issue`, `result` (`closed` \| `failed`) | `manage push`, after a green push |
-| `manage-parked` | `fid` | `fid`, `reason`, `ownerDecision`, `failedRuns` | `manage record --parked` |
+| `manage-parked` | `fid` | `fid`, `why`, `ownerDecision`, `failedRuns` | `manage record --parked` |
 | `manage-report` | `id` | `id`, `url` (or `null` while unposted), `reason` (`push` \| `questions` \| `parked` \| `stopped` \| `end`), `lastAlive`, `nextReportBy` | `manage report` (intent, `url: null`), then `manage report --posted` |
 | `manage-flaky-rerun` | `at` | `push` (range), `tests[]` (identities), `first`, `second` (results) | `manage push` |
 | `manage-stop-overridden` | `at` | `refusals` (count), `inFlight` (what was in flight) | the `Stop` hook, through `bkit manage record` |
-| `manage-void` | `line` | `line` (number), `hash` (of the voided line), `reason`, `by` (`manager` \| `owner`) | `manage record --void`; the fold skips the named line |
+| `manage-void` | `line` | `line` (number), `hash` (of the voided line), `why`, `by` (`manager` \| `owner`) | `manage record --void`; the fold skips the named line |
 | `manage-rules` | `version` | `version`, `change` | `manage record --rules` |
 | `manage-filed` | `issue` | `issue`, `parent`, `fromDesign` | `manage file` |
 | `manage-closing` | `task` | `task` (`deferrals` \| `mock-tests` \| `roadmap`), `status`, `result` | `manage close` |
-| `manage-held` | `fid` | `fid`, `worker`, `waitsOn` (the fixing child's FID), `reason`, `event` (`held` \| `proved` \| `woken`), `proof?` (path of the record of the run on the copy) | `manage record --held` |
-| `manage-away` | `at` | `ownerWords` (verbatim), `hours` | `manage record --away` |
-Validation fails closed on write: a `manage` verb refuses to append a row of unknown type or with missing fields, and exits non-zero naming the field. Reads are lenient (D29):
+| `manage-held` | `fid` | `fid`, `worker`, `waitsOn` (the fixing child's FID), `why`, `event` (`held` \| `proved` \| `woken`), `proof?` (path of the record of the run on the copy) | `manage record --held` |
+| `manage-away` | `at` | `by` (`owner`), `words` (verbatim), `hours` | `manage record --away` |
+Validation fails closed on write: a `manage` verb refuses to append a row of unknown type or with missing fields, and exits non-zero naming the field. The `manage` commands' write check reuses `directedRowProblems` and `DIRECTED_ROW_TYPES` in `.bkit/core/engine/ledgers/status.ts` rather than keeping a second list. Reads are lenient (D29):
 
 - `manage state` skips a malformed or unknown line and prints `DEGRADED row {n} skipped: {reason}` as the first line of the briefing.
-- The repair is a superseding row, never an edit: `manage record --void --line={n} --reason=…` appends a `manage-void` row carrying the line's hash, and a corrected row follows if one is needed.
+- The repair is a superseding row, never an edit: `manage record --void --line={n} --why=…` appends a `manage-void` row carrying the line's hash, and a corrected row follows if one is needed.
 - `manage record --void` refuses a line whose hash no longer matches, so a void cannot hit the wrong row after a merge.
 
 The shared `status.jsonl` fold keeps ignoring unknown types, so child logs and other readers are unaffected.
@@ -697,7 +697,7 @@ A chronological boundary: the hooks (WS-8) rest on behaviour only a Code-tab ses
 #### Scope
 
 - `bkit manage` registered in `.bkit/core/engine/commands/registry.ts`, new `.bkit/core/engine/commands/workflow/manage.ts`, stderr prefix `[bkit-manage]` carrying the parent FID on every line.
-- The `manage-*` row schema for every row type in Data Model, fail-closed write validation (unknown type or missing field exits non-zero naming the field), the lenient `manage-*` fold with the `DEGRADED row {n} skipped: {reason}` banner, supersede-by-identity, and `manage record --void --line= --reason=` with the hash check (D29). The shared `status.jsonl` fold keeps ignoring unknown types.
+- The `manage-*` row schema for every row type in Data Model, fail-closed write validation (unknown type or missing field exits non-zero naming the field), the lenient `manage-*` fold with the `DEGRADED row {n} skipped: {reason}` banner, supersede-by-identity, and `manage record --void --line= --why=` with the hash check (D29). The shared `status.jsonl` fold keeps ignoring unknown types.
 - The parent log `docs/plans/{YYYYMM}/logs/{PARENT_FID}/status.jsonl` as the run's one home (D1, open question "Where the run keeps its memory").
 - `manage state`: the fixed-size briefing and the due-list framework (facts only, never a decision, reconciliation items ranked above work items, D4, D31); later workstreams add their due items to it.
 - Derive-on-read helpers (D3): each child's phase and step through `bkit status resume`, open pauses through `openDecision`, each running build's changed files.

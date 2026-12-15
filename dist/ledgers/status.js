@@ -389,6 +389,107 @@ export const ENGINE_ROW_TYPES = new Set([
     "decision-answer",
     "decision-ledger-append",
 ]);
+/** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */
+export const DIRECTED_ROW_TYPES = {
+    types: {
+        "directed-fix": {
+            required: [
+                "by",
+                "words",
+                "episode",
+                "step",
+                "attempt",
+                "why",
+                "commit",
+                "files",
+                "fix",
+                "resume",
+            ],
+            requiredWhenOwner: ["via"],
+            requiredWhenManager: ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"],
+            optional: ["group", "limit"],
+        },
+        "directed-signoff": {
+            required: ["by", "words", "episode", "boxes"],
+            requiredWhenOwner: ["via"],
+            requiredWhenManager: [],
+            optional: [],
+        },
+        "directed-change": {
+            required: ["by", "words", "episode", "supersedes", "why"],
+            requiredWhenOwner: ["via"],
+            requiredWhenManager: [],
+            optional: ["task"],
+        },
+    },
+    by: ["owner", "manager"],
+    via: ["direct", "manager"],
+    reservedPrefixes: ["directed-", "owner-", "manager-", "manage-"],
+    allowedOwnerTypes: ["owner-pause", "owner-answer"],
+};
+const isMissingField = (v) => v === undefined ||
+    v === null ||
+    (typeof v === "string" && v.trim() === "") ||
+    (Array.isArray(v) && v.length === 0);
+const isAllowedValue = (v, allowed) => typeof v === "string" && allowed.includes(v);
+/** Validate a hand-written status row type and fields against `DIRECTED_ROW_TYPES`; returns every refusal reason. */
+export function directedRowProblems(type, fields) {
+    const allowedTypes = Object.keys(DIRECTED_ROW_TYPES.types);
+    if (Object.hasOwn(DIRECTED_ROW_TYPES.types, type)) {
+        const spec = DIRECTED_ROW_TYPES.types[type];
+        const problems = [];
+        for (const field of spec.required) {
+            if (isMissingField(fields[field])) {
+                problems.push(`missing required field "${field}" for ${type}`);
+            }
+        }
+        const by = fields["by"];
+        if (!isMissingField(by)) {
+            if (!isAllowedValue(by, DIRECTED_ROW_TYPES.by)) {
+                problems.push(`invalid "by" value ${JSON.stringify(by)} (expected ${DIRECTED_ROW_TYPES.by.join(" | ")})`);
+            }
+            else {
+                const extra = by === "owner" ? spec.requiredWhenOwner : spec.requiredWhenManager;
+                for (const field of extra) {
+                    if (isMissingField(fields[field])) {
+                        problems.push(`missing required field "${field}" for ${type} with by=${by}`);
+                    }
+                }
+            }
+        }
+        const via = fields["via"];
+        if (via !== undefined && !(by === "owner" && isMissingField(via))) {
+            if (!isAllowedValue(via, DIRECTED_ROW_TYPES.via)) {
+                problems.push(`invalid "via" value ${JSON.stringify(via)} (expected ${DIRECTED_ROW_TYPES.via.join(" | ")})`);
+            }
+        }
+        return problems;
+    }
+    if (type === "owner-pause")
+        return [];
+    if (type === "owner-answer") {
+        const by = fields["by"];
+        if (by !== undefined && !isAllowedValue(by, DIRECTED_ROW_TYPES.by)) {
+            return [
+                `invalid "by" value ${JSON.stringify(by)} for owner-answer (expected ${DIRECTED_ROW_TYPES.by.join(" | ")})`,
+            ];
+        }
+        return [];
+    }
+    const prefix = DIRECTED_ROW_TYPES.reservedPrefixes.find((p) => type.startsWith(p));
+    if (prefix !== undefined) {
+        if (prefix === "manage-") {
+            return [
+                `--type ${type} uses reserved prefix "manage-" (only \`bkit manage\` writes manage-* rows); allowed directed types: ${allowedTypes.join(", ")}`,
+            ];
+        }
+        const ownerNote = prefix === "owner-" ? ` (or ${DIRECTED_ROW_TYPES.allowedOwnerTypes.join(", ")})` : "";
+        return [
+            `--type ${type} uses reserved prefix "${prefix}"; allowed directed types: ${allowedTypes.join(", ")}${ownerNote}`,
+        ];
+    }
+    return [];
+}
 /** The row `ledgers append --ledger=decisions` writes into a run's `status.jsonl` for each decision revision it appended. */
 export const DECISION_LEDGER_APPEND_ROW = "decision-ledger-append";
 /**

@@ -14,6 +14,8 @@ import {
   validateCiSelection,
   ciSelectionIdentity,
   appendLine,
+  DIRECTED_ROW_TYPES,
+  directedRowProblems,
   ENGINE_ROW_TYPES,
   type InvocationEvent,
   fold,
@@ -1173,7 +1175,7 @@ export const statusCommand: CommandSpec = {
     },
     row: {
       summary:
-        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); an owner-pause row also logs a human-confirm friction row.",
+        "Append a typed audit row the fold does not model (ship's gate refusals, CI probes, merge CI); checks directed-* rows and refuses reserved prefixes (directed-, owner- except owner-pause / owner-answer, manager-, manage-); an owner-pause row also logs a human-confirm friction row.",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -1217,6 +1219,15 @@ export const statusCommand: CommandSpec = {
         const clash = ["type", "workflow", "at"].filter((k) => k in fields);
         if (clash.length > 0)
           throw new CommandError(EXIT.USAGE, `--field cannot set ${clash.join(", ")}`);
+        const problems = directedRowProblems(type, fields);
+        if (problems.length > 0) {
+          const allowed = Object.keys(DIRECTED_ROW_TYPES.types).join(", ");
+          const detail = problems.join("; ");
+          throw new CommandError(
+            EXIT.USAGE,
+            detail.includes(allowed) ? detail : `${detail}; allowed directed types: ${allowed}`,
+          );
+        }
         const file = statusFile(ctx);
         if (!fs.existsSync(file)) throw new CommandError(EXIT_NO_STATUS, `${file} does not exist`);
         const row = {

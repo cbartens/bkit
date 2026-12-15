@@ -13,6 +13,8 @@ import {
   activeDoneSteps,
   alreadyDone,
   appendLine,
+  DIRECTED_ROW_TYPES,
+  directedRowProblems,
   fold,
   ledgerEffect,
   ledgerOperation,
@@ -829,5 +831,208 @@ describe("CI handoff events", () => {
       ciSelectionIdentity(selection),
     );
     expect(ciHandoffIdentity(target)).not.toBe(ciSelectionIdentity(selection));
+  });
+});
+
+describe("directed status rows", () => {
+  const validOwnerFix = {
+    by: "owner",
+    via: "direct",
+    words: "fix the typo",
+    episode: "2026-12-08T10:00:00Z",
+    step: "build-plan-verify",
+    attempt: 1,
+    why: "typo broke test",
+    commit: "abc1234",
+    files: ["src/a.ts"],
+    fix: "fixed typo and reran unit test",
+    resume: "build-plan-verify attempt 2",
+  };
+
+  const validManagerFix = {
+    by: "manager",
+    words: "unstick repeated red verify",
+    episode: "2026-12-08T10:00:00Z",
+    step: "build-plan-verify",
+    attempt: 2,
+    why: "missing null check",
+    commit: "def5678",
+    files: ["src/b.ts"],
+    fix: "added null check",
+    resume: "build-plan-verify attempt 3",
+    effortBefore: "medium",
+    effortAfter: "high",
+    modelBefore: "claude-sonnet-5-5",
+    modelAfter: "claude-opus-5-5",
+    redTest: "src/b.test.ts",
+  };
+
+  it("DIRECTED_ROW_TYPES holds exactly directed-fix, directed-signoff and directed-change", () => {
+    expect(Object.keys(DIRECTED_ROW_TYPES.types)).toEqual([
+      "directed-fix",
+      "directed-signoff",
+      "directed-change",
+    ]);
+    expect(DIRECTED_ROW_TYPES.types["directed-fix"]).toEqual({
+      required: [
+        "by",
+        "words",
+        "episode",
+        "step",
+        "attempt",
+        "why",
+        "commit",
+        "files",
+        "fix",
+        "resume",
+      ],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"],
+      optional: ["group", "limit"],
+    });
+    expect(DIRECTED_ROW_TYPES.types["directed-signoff"]).toEqual({
+      required: ["by", "words", "episode", "boxes"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: [],
+    });
+    expect(DIRECTED_ROW_TYPES.types["directed-change"]).toEqual({
+      required: ["by", "words", "episode", "supersedes", "why"],
+      requiredWhenOwner: ["via"],
+      requiredWhenManager: [],
+      optional: ["task"],
+    });
+    expect(DIRECTED_ROW_TYPES.by).toEqual(["owner", "manager"]);
+    expect(DIRECTED_ROW_TYPES.via).toEqual(["direct", "manager"]);
+    expect(DIRECTED_ROW_TYPES.reservedPrefixes).toEqual([
+      "directed-",
+      "owner-",
+      "manager-",
+      "manage-",
+    ]);
+    expect(DIRECTED_ROW_TYPES.allowedOwnerTypes).toEqual(["owner-pause", "owner-answer"]);
+  });
+
+  it("directedRowProblems refuses each old owner and manager row name", () => {
+    const oldNames = [
+      "owner-directed-fix",
+      "owner-directed-fix-detail",
+      "owner-authorized-continuation",
+      "owner-signoff-verbal",
+      "owner-direction-change",
+      "manager-directed-fix",
+    ];
+    for (const name of oldNames) {
+      const problems = directedRowProblems(name, {});
+      expect(problems.length, name).toBeGreaterThan(0);
+      expect(problems.join(" "), name).toContain("directed-fix");
+    }
+    expect(directedRowProblems("manager-directed-fix", {}).join(" ")).toContain("manager-");
+    expect(directedRowProblems("manager-directed-fix", {}).join(" ")).not.toContain("manage-");
+  });
+
+  it("directedRowProblems refuses an unlisted directed- name", () => {
+    const problems = directedRowProblems("directed-fixx", {});
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join(" ")).toContain("directed-");
+  });
+
+  it("directedRowProblems refuses a manage- row", () => {
+    const problems = directedRowProblems("manage-run", {});
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join(" ")).toContain("manage-");
+    expect(problems.join(" ")).not.toContain("manager-");
+  });
+
+  it("directedRowProblems passes owner-pause, owner-answer and free types", () => {
+    expect(directedRowProblems("owner-pause", { reason: "decision" })).toEqual([]);
+    expect(directedRowProblems("owner-answer", {})).toEqual([]);
+    expect(directedRowProblems("owner-answer", { by: "owner" })).toEqual([]);
+    expect(directedRowProblems("owner-answer", { by: "manager" })).toEqual([]);
+    expect(directedRowProblems("ship-merge-ci", { head: "abc123" })).toEqual([]);
+  });
+
+  it("directedRowProblems names every missing directed-fix field", () => {
+    const problems = directedRowProblems("directed-fix", {});
+    const joined = problems.join("\n");
+    for (const field of [
+      "by",
+      "words",
+      "episode",
+      "step",
+      "attempt",
+      "why",
+      "commit",
+      "files",
+      "fix",
+      "resume",
+    ]) {
+      expect(joined).toContain(field);
+    }
+    const emptyStr = directedRowProblems("directed-fix", { ...validOwnerFix, episode: "" });
+    expect(emptyStr.length).toBeGreaterThan(0);
+    expect(emptyStr.join("\n")).toContain("episode");
+  });
+
+  it("directedRowProblems requires via when by is owner", () => {
+    const { via: _v, ...noVia } = validOwnerFix;
+    expect(directedRowProblems("directed-fix", noVia).join("\n")).toContain("via");
+    expect(directedRowProblems("directed-fix", { ...validOwnerFix, via: "" }).join("\n")).toContain(
+      "via",
+    );
+    expect(directedRowProblems("directed-fix", validOwnerFix)).toEqual([]);
+    expect(directedRowProblems("directed-fix", { ...validOwnerFix, via: "manager" })).toEqual([]);
+
+    expect(
+      directedRowProblems("directed-signoff", {
+        by: "owner",
+        words: "looks good",
+        episode: "2026-12-08T10:00:00Z",
+        boxes: ["box-1"],
+      }).join("\n"),
+    ).toContain("via");
+    expect(
+      directedRowProblems("directed-change", {
+        by: "owner",
+        words: "drop task 3",
+        episode: "2026-12-08T10:00:00Z",
+        supersedes: "task 3",
+        why: "out of scope",
+      }).join("\n"),
+    ).toContain("via");
+  });
+
+  it("directedRowProblems requires the raise fields when by is manager", () => {
+    const {
+      effortBefore: _eb,
+      effortAfter: _ea,
+      modelBefore: _mb,
+      modelAfter: _ma,
+      redTest: _rt,
+      ...baseManagerFix
+    } = validManagerFix;
+    const problems = directedRowProblems("directed-fix", baseManagerFix);
+    const joined = problems.join("\n");
+    for (const field of ["effortBefore", "effortAfter", "modelBefore", "modelAfter", "redTest"]) {
+      expect(joined).toContain(field);
+    }
+    expect(directedRowProblems("directed-fix", validManagerFix)).toEqual([]);
+    expect(directedRowProblems("directed-fix", { ...validManagerFix, via: "manager" })).toEqual([]);
+  });
+
+  it("directedRowProblems refuses by and via values outside their sets", () => {
+    const badBy = directedRowProblems("directed-fix", { ...validOwnerFix, by: "worker" });
+    expect(badBy.length).toBeGreaterThan(0);
+    expect(badBy.join("\n")).toContain("by");
+
+    const badVia = directedRowProblems("directed-fix", { ...validOwnerFix, via: "session-123" });
+    expect(badVia.length).toBeGreaterThan(0);
+    expect(badVia.join("\n")).toContain("via");
+  });
+
+  it("directedRowProblems refuses an owner-answer by outside owner and manager", () => {
+    const problems = directedRowProblems("owner-answer", { by: "headless" });
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join("\n")).toContain("by");
   });
 });
