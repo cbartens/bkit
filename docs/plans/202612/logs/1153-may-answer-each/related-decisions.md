@@ -15180,31 +15180,6 @@ rows:
     status: ACTIVE
   -
     schema: 3
-    ts: 1794836133860
-    firstTs: 1793237760995
-    updates: 5
-    kind: decision
-    key: 724-tests-lock-fixed-slots-not-live-load
-    repo: cbartens/bkit
-    bkit:
-      version: 6.1.1
-    by:
-      workflow: build
-      step: build-plan-tasks
-    references:
-      - "724"
-      - "921"
-      - "961"
-      - "966"
-      - docs/plans/202611/921-tests-lock-default-plan.md
-      - 724-test-workers-leave-one-core
-    status: ACTIVE
-    summary: The machine-wide tests lock admits a fixed number of heavy runs, defaulted from the core count on a local run only; live load never decides who runs
-    description: The default slot count comes from the core count only for the LOCAL runtime: 2 slots on 8 or more cores, else 1. Any other runtime defaults to 1 slot. A run is not local when BKIT_RUNTIME is set to anything but LOCAL; with BKIT_RUNTIME unset, when .bkit/.runtime-cursor exists in the main checkout or CLAUDE_CODE_REMOTE is truthy. BKIT_TEST_SLOTS overrides it, and an invalid value falls back to that default with one stderr note. The slot count stays per process, so an override must reach every process on the machine (the shell profile and each host's user-level settings) or be left out, because runs that read different values can hold tests slots at once. Each holder exports BKIT_TEST_WORKERS = max(1, floor(cores / slots) - 1) for the chosen slot count. A plain Vitest run takes its worker share from the lock script's slots subcommand when the config loads, so the rule lives in the script only, and its global setup then takes whichever slot is free. Slot 1 is tests.lock and later slots use tests.<k>.lock, so runs with different slot settings still meet on slot 1. Live load never decides who runs.
-    rationale: Load average lags, counts unrelated work and differs across hosts; a core-count default is fixed per machine, predictable and explainable. Two slots exist so two workflows can test at once, and a slower single run is accepted. Cloud sessions are shared VMs where one full-width slot beats two half-width ones.
-    alternatives: A live load-average or memory-pressure gate; a default of one slot on every machine; the slot rule written a second time in TypeScript for plain Vitest.
-  -
-    schema: 3
     ts: 1794836133861
     firstTs: 1794836133861
     updates: 1
@@ -22461,12 +22436,40 @@ rows:
     status: ACTIVE
     decided:
       by: owner
+  -
+    schema: 3
+    ts: 1797328283883
+    firstTs: 1793237760995
+    updates: 6
+    kind: decision
+    key: 724-tests-lock-fixed-slots-not-live-load
+    repo: cbartens/bkit
+    bkit:
+      version: 6.3.0
+    by:
+      workflow: utility
+      step: utility:decisions
+    references:
+      - "724"
+      - "921"
+      - "961"
+      - "966"
+      - #1225
+      - docs/plans/202612/1225-test-commands-enforce-plan.md
+      - 1225-engine-enforces-machine-load-limit-os-loadavg
+    summary: The machine-wide tests lock admits a fixed number of heavy runs, defaulted from the core count on a local run only; bkit test commands separately enforce the 1-minute load limit before taking a slot (#1225)
+    description: The default slot count comes from the core count only for the LOCAL runtime: 2 slots on 8 or more cores, else 1. Any other runtime defaults to 1 slot. BKIT_TEST_SLOTS overrides it, and each holder exports BKIT_TEST_WORKERS = max(1, floor(cores / slots) - 1) for the chosen slot count. Slot 1 is tests.lock and later slots use tests.<k>.lock. Revised on #1225 (owner Q1:A, 2026-12-14, recorded in 1225-engine-enforces-machine-load-limit-os-loadavg): the lock script itself still admits by fixed slots only, while bkit test verbs and pre-push check 1-minute os.loadavg() against bkit.workflows.maxLoadPerCore (default 1, LOCAL runtime only) before entering the lock.
+    rationale: Owner approved departing from 'live load never decides who runs' on 2026-12-14 (#1225 Q1:A) so heavy test commands enforce the machine load limit automatically instead of relying on agents to check uptime.
+    alternatives: Keep 'live load never decides who runs' with prompt-only load checks; check live load inside bkit-machine-lock.sh itself.
+    status: ACTIVE
+    decided:
+      by: owner
 nextCursor: null
-snapshot: 44612d62e9e6bf0f
+snapshot: 091af517dd2c4676
 total: 933
 diagnostics: []
 coverage:
   status: clean
   clean: true
   malformedLines: 0
-  lines: 1034
+  lines: 1035
