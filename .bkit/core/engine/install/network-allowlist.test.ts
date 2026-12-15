@@ -8,7 +8,7 @@ import {
   renderNetworkAllowlist,
   writeNetworkAllowlist,
 } from "./network-allowlist";
-import { egressFingerprint } from "./cloud-env";
+import { BKIT_SHIPPED_NETWORK_HOSTS, egressFingerprint } from "./cloud-env";
 import { writeBkitVersion } from "./version-file";
 import type { WriteSet } from "./write";
 
@@ -96,6 +96,45 @@ describe("writeNetworkAllowlist — .bkit/allowlist.json", () => {
     const stamp = (): string =>
       JSON.parse(fs.readFileSync(path.join(tmpDir, NETWORK_ALLOWLIST_RELPATH), "utf-8"))
         .fingerprint;
+    run(false);
+    const before = stamp();
+    expect(before).toMatch(/^[0-9a-f]{8}$/);
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
+    );
+    run(false);
+    const after = stamp();
+    expect(after).toMatch(/^[0-9a-f]{8}$/);
+    expect(after).not.toBe(before);
+  });
+
+  it("records widenedFingerprint of the Cursor and Codex list", () => {
+    run(false);
+    const shippedOnly = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, NETWORK_ALLOWLIST_RELPATH), "utf-8"),
+    );
+    expect(shippedOnly.widenedFingerprint).toMatch(/^[0-9a-f]{8}$/);
+    expect(shippedOnly.widenedFingerprint).toBe(egressFingerprint(BKIT_SHIPPED_NETWORK_HOSTS));
+
+    write(
+      ".agents/context.md",
+      `<!-- bkit:end -->\n<!-- allowed-domains:start -->\n${BKIT_SHIPPED_NETWORK_HOSTS[0]}\nexample.invalid\n<!-- allowed-domains:end -->\n`,
+    );
+    run(false);
+    const withConsumer = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, NETWORK_ALLOWLIST_RELPATH), "utf-8"),
+    );
+    expect(withConsumer.widenedFingerprint).toBe(
+      egressFingerprint([...BKIT_SHIPPED_NETWORK_HOSTS, "example.invalid", "*.example.invalid"]),
+    );
+    expect(withConsumer.widenedFingerprint).not.toBe(withConsumer.fingerprint);
+  });
+
+  it("moves widenedFingerprint when allowed-domains changes", () => {
+    const stamp = (): string =>
+      JSON.parse(fs.readFileSync(path.join(tmpDir, NETWORK_ALLOWLIST_RELPATH), "utf-8"))
+        .widenedFingerprint;
     run(false);
     const before = stamp();
     expect(before).toMatch(/^[0-9a-f]{8}$/);

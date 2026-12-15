@@ -163,5 +163,6 @@
     "yaml.org",
     "*.yaml.org"
   ],
-  "fingerprint": "5b7f786f"
+  "fingerprint": "5b7f786f",
+  "widenedFingerprint": "062dad0b"
 }

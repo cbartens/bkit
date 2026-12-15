@@ -802,6 +802,22 @@ describe("renderCursorNetworkAllowlist", () => {
     expect(out).toContain("`supabase.co`: shared by many tenants");
     expect(out).not.toContain("`example.com`: shared");
   });
+
+  it("renderCursorNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
+    );
+    const out = renderCursorNetworkAllowlist(tmpDir);
+    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
+    const stamp = egressFingerprint(listed);
+    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
+    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
+    expect(out).toContain("widenedFingerprint");
+    expect(out).toContain("operator");
+    expect(out).toContain("unverified");
+    expect(stamp).not.toBe(egressFingerprint());
+  });
 });
 
 describe("cursor template generation sentinels", () => {
@@ -894,6 +910,35 @@ describe("renderCodexNetworkAllowlist", () => {
     const out = renderCodexNetworkAllowlist(tmpDir);
     expect(out).toContain("untested on Codex");
     expect(out).toContain("**Enable all public internet access**");
+  });
+
+  it("renderCodexNetworkAllowlist prints the fingerprint of the listed entries and names BKIT_CLOUD_ALLOWLIST_FINGERPRINT", () => {
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
+    );
+    const out = renderCodexNetworkAllowlist(tmpDir);
+    const listed = /```text\n([\s\S]*?)\n```/.exec(out)![1].split("\n");
+    const stamp = egressFingerprint(listed);
+    expect(out).toContain("Allowlist fingerprint `" + stamp + "`");
+    expect(out).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
+    expect(out).toContain("widenedFingerprint");
+    expect(out).toContain("operator");
+    expect(out).toContain("unverified");
+    expect(stamp).not.toBe(egressFingerprint());
+  });
+
+  it("neither Cursor nor Codex render prints a derived set fingerprint", () => {
+    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
+      expect(out).not.toContain("Derived set fingerprint");
+    }
+    write(
+      ".agents/context.md",
+      "<!-- bkit:end -->\n<!-- allowed-domains:start -->\nexample.invalid\n<!-- allowed-domains:end -->\n",
+    );
+    for (const out of [renderCursorNetworkAllowlist(tmpDir), renderCodexNetworkAllowlist(tmpDir)]) {
+      expect(out).not.toContain("Derived set fingerprint");
+    }
   });
 });
 

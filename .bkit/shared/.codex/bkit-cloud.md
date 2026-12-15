@@ -49,6 +49,24 @@ if [ -n "${BKIT_GH_TOKEN:-}" ]; then
     || echo "[cloud-setup] gh auth login failed (non-blocking); gh will be unauthenticated" >&2
 fi
 
+if [ -f .bkit/allowlist.json ]; then
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "[cloud-setup] jq is not on PATH — skipping allowlist fingerprint check" >&2
+  else
+    EXPECTED_FP=$(jq -r '.widenedFingerprint // empty' .bkit/allowlist.json 2>/dev/null || printf '')
+    if [[ "$EXPECTED_FP" =~ ^[0-9a-f]{8}$ ]]; then
+      FP_REFRESH="Refresh: run 'bkit upgrade', re-paste the list from .codex/bkit-cloud.md § Network access into the Codex environment, then set BKIT_CLOUD_ALLOWLIST_FINGERPRINT to the fingerprint printed there."
+      if [ -z "${BKIT_CLOUD_ALLOWLIST_FINGERPRINT:-}" ]; then
+        echo "[cloud-setup] WARNING: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is not set — set it to $EXPECTED_FP from .codex/bkit-cloud.md § Network access so stale dashboard lists are caught. $FP_REFRESH" >&2
+      elif ! [[ "$BKIT_CLOUD_ALLOWLIST_FINGERPRINT" =~ ^[0-9a-f]{8}$ ]]; then
+        echo "[cloud-setup] WARNING: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is not an 8-hex fingerprint (value not shown); the dashboard list may be stale (repo expects $EXPECTED_FP). $FP_REFRESH" >&2
+      elif [ "$BKIT_CLOUD_ALLOWLIST_FINGERPRINT" != "$EXPECTED_FP" ]; then
+        echo "[cloud-setup] WARNING: the dashboard network allowlist is stale: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is $BKIT_CLOUD_ALLOWLIST_FINGERPRINT, repo expects $EXPECTED_FP. $FP_REFRESH" >&2
+      fi
+    fi
+  fi
+fi
+
 echo "cloud setup done: node $(node --version), $(vale --version), $(gh --version | head -1), jq $(jq --version), pnpm $(pnpm -v)${BKIT_UNAVAILABLE:+ — UNAVAILABLE: $BKIT_UNAVAILABLE (see .bkit/.unavailable)}"
 ```
 

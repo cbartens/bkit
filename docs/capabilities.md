@@ -127,7 +127,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>352 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>2498 symbols · 60 files"]
-    n_bkit_core_engine_install["install<br/>518 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>519 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>277 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>73 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>291 symbols · 14 files<br/>1 open finding"]
@@ -227,7 +227,7 @@ flowchart LR
     n_bkit_core_engine_commands_install_install[".bkit/core/engine/commands/install/install<br/>12 symbols · 1 files"]
     n_bkit_core_engine_commands_install_uninstall[".bkit/core/engine/commands/install/uninstall<br/>31 symbols · 1 files"]
     n_bkit_core_engine_commands_install_upgrade[".bkit/core/engine/commands/install/upgrade<br/>18 symbols · 1 files"]
-    n_bkit_core_engine_install_cloud_env[".bkit/core/engine/install/cloud-env<br/>53 symbols · 1 files"]
+    n_bkit_core_engine_install_cloud_env[".bkit/core/engine/install/cloud-env<br/>54 symbols · 1 files"]
     n_bkit_core_engine_install_manifest[".bkit/core/engine/install/manifest<br/>34 symbols · 1 files"]
     n_bkit_core_engine_install_modules_index[".bkit/core/engine/install/modules/index<br/>13 symbols · 1 files"]
     n_bkit_core_engine_install_version_file[".bkit/core/engine/install/version-file<br/>19 symbols · 1 files"]
@@ -325,6 +325,7 @@ flowchart LR
         n_bkit_core_engine_install_modules_cursor["cursor<br/>3 symbols · 1 files"]
         n_bkit_core_engine_install_modules_opencode["opencode<br/>12 symbols · 1 files"]
       end
+      n_bkit_core_engine_install_network_allowlist["network-allowlist<br/>6 symbols · 1 files"]
       n_bkit_core_engine_install_project_docs["project-docs<br/>68 symbols · 1 files"]
       n_bkit_core_engine_install_shell_permissions["shell-permissions<br/>75 symbols · 1 files"]
       n_bkit_core_engine_install_template_copies["template-copies<br/>18 symbols · 1 files"]
@@ -577,6 +578,7 @@ flowchart LR
   n_bkit_core_engine_install_modules_codex -->|7| n_bkit_core_engine_render_hosts
   n_bkit_core_engine_install_modules_cursor -->|7| n_bkit_core_engine_install_write
   n_bkit_core_engine_install_modules_cursor -->|7| n_bkit_core_engine_render_hosts
+  n_bkit_core_engine_install_network_allowlist -->|7| n_bkit_core_engine_install_cloud_env
   n_bkit_core_engine_commands_workflow_completeness -->|7| n_bkit_core_engine_checks_status_holes
   n_bkit_core_engine_commands_workflow_decisions -->|7| n_bkit_core_engine_commands_workflow_step_table
   n_bkit_core_engine_commands_workflow_runtime -->|7| n_bkit_core_engine_commands_workflow_status
@@ -719,6 +721,7 @@ flowchart LR
   style n_bkit_core_engine_install_modules_core stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
   style n_bkit_core_engine_install_modules_cursor stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
   style n_bkit_core_engine_install_modules_opencode stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
+  style n_bkit_core_engine_install_network_allowlist stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
   style n_bkit_core_engine_install_project_docs stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
   style n_bkit_core_engine_install_shell_permissions stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
   style n_bkit_core_engine_install_template_copies stroke:#1a7f37,stroke-width:2px,fill:#1a7f3714
@@ -1003,6 +1006,7 @@ flowchart LR
   linkStyle 264 stroke:#59636e80,stroke-width:2px
   linkStyle 265 stroke:#59636e80,stroke-width:2px
   linkStyle 266 stroke:#59636e80,stroke-width:2px
+  linkStyle 267 stroke:#59636e80,stroke-width:2px
 ```
 
 <!-- graphify:end -->

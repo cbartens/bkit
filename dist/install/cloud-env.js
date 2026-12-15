@@ -585,10 +585,10 @@ function writeGeneratedJson(cwd, rel, doc, dryRun) {
 }
 /**
  * 8-hex fingerprint of an entry list, sorted and de-duplicated. With no argument it
- * covers the DERIVED egress set only — bases and hosts, never the consumer union (the
- * Cursor and Codex paste notes use that); editing `allowed-domains` never moves it,
- * editing a registry row does. Pass the resolved allowlist to cover consumer
- * `allowed-domains` too (the Claude paste list and `.bkit/allowlist.json`).
+ * covers the DERIVED egress set only — bases and hosts, never the consumer union;
+ * editing `allowed-domains` never moves it, editing a registry row does. Pass an entry
+ * list to stamp that exact list (`.bkit/allowlist.json` and the Claude, Cursor and
+ * Codex paste notes).
  */
 export function egressFingerprint(entries) {
     const set = entries ?? [...BKIT_SHIPPED_NETWORK_DOMAINS, ...BKIT_SHIPPED_NETWORK_HOSTS];
@@ -825,6 +825,18 @@ export function renderCursorContextFetchProvision(cwd) {
         "for the agent; the install still succeeds.\n");
 }
 /**
+ * Cursor and Codex allowlist entries: bkit's shipped HOSTS listed exactly, and each
+ * declared `allowed-domains` entry bkit does not already ship listed as the domain and
+ * its `*.` wildcard, sorted by name.
+ */
+export function resolveWidenedNetworkAllowlist(cwd) {
+    const declared = extractAllowedDomains(cwd);
+    const names = [...new Set([...BKIT_SHIPPED_NETWORK_HOSTS, ...declared])].sort();
+    const shipped = new Set(BKIT_SHIPPED_NETWORK_HOSTS);
+    const widened = (n) => declared.includes(n) && !shipped.has(n);
+    return names.flatMap((n) => (widened(n) ? [n, `*.${n}`] : [n]));
+}
+/**
  * The Cursor and Codex allowlist: the fenced paste block and the notes under it. bkit's
  * shipped HOSTS are listed exactly; each declared `allowed-domains` entry bkit does not
  * already ship is listed as the domain and its `*.` wildcard, like the Claude side, since
@@ -833,12 +845,10 @@ export function renderCursorContextFetchProvision(cwd) {
  * with a note that its wildcard reaches every tenant on the platform, the exfiltration
  * path Cursor's docs warn about.
  */
-function renderWidenedNetworkList(cwd) {
+function renderWidenedNetworkList(cwd, envPlace, checker) {
     const declared = extractAllowedDomains(cwd);
     const names = [...new Set([...BKIT_SHIPPED_NETWORK_HOSTS, ...declared])].sort();
-    const shipped = new Set(BKIT_SHIPPED_NETWORK_HOSTS);
-    const widened = (n) => declared.includes(n) && !shipped.has(n);
-    const entries = names.flatMap((n) => (widened(n) ? [n, `*.${n}`] : [n]));
+    const entries = resolveWidenedNetworkAllowlist(cwd);
     const shared = [...new Set(declared)].filter((d) => MULTI_TENANT_APEXES.includes(d));
     const sharedNote = shared.length === 0
         ? ""
@@ -851,10 +861,17 @@ function renderWidenedNetworkList(cwd) {
         `_${entries.length} entries (${names.length} hosts and domains, each declared domain ` +
         "also as a `*.` wildcard): " +
         networkSourceCounts(declared, BKIT_SHIPPED_NETWORK_HOSTS) +
-        ". Derived set fingerprint `" +
-        egressFingerprint() +
+        ". Allowlist fingerprint `" +
+        egressFingerprint(entries) +
         "`._" +
-        sharedNote);
+        sharedNote +
+        "\n\nThe fingerprint is also recorded in `.bkit/allowlist.json` as `widenedFingerprint`. " +
+        "After you paste the list, set `BKIT_CLOUD_ALLOWLIST_FINGERPRINT` to it in the " +
+        `${envPlace}; ${checker} compares it with the repo's current ` +
+        "`widenedFingerprint` and warns on a mismatch, then continues. The stamp is an operator " +
+        "assertion that you pasted this list: the deployed dashboard allowlist stays " +
+        "unverified. After any `allowed-domains` change, run `bkit upgrade`, re-paste the list " +
+        "and update the variable.");
 }
 /**
  * Render the `@@CURSOR_NETWORK@@` region — Cursor Cloud Agents' egress allowlist
@@ -865,7 +882,7 @@ export function renderCursorNetworkAllowlist(cwd) {
     return ("If your org runs Cloud Agents in **Allowlist only** / **Default + allowlist** mode\n" +
         "(dashboard → **Security**), add these hosts so cloud `/bkit-debug` + e2e can reach\n" +
         "bkit's own tooling and your app and log backends:\n\n" +
-        renderWidenedNetworkList(cwd));
+        renderWidenedNetworkList(cwd, "Cursor environment's variables (Secrets tab)", "the sessionStart hook"));
 }
 /**
  * Generate `.cursor/bkit-cloud.md` — the Cursor Cloud Agents analogue of
@@ -914,7 +931,7 @@ export function renderCodexNetworkAllowlist(cwd) {
     return ("Under **Internet access**, keep **Enable package manager domains** on and paste these\n" +
         "into **Additional allowed domains** (one per line) so cloud `/bkit-debug` + e2e can\n" +
         "reach bkit's own tooling and your app and log backends:\n\n" +
-        renderWidenedNetworkList(cwd) +
+        renderWidenedNetworkList(cwd, "Codex environment's variables", "the Install script") +
         "\n\nThe `*.` entries are untested on Codex: its docs list exact hosts only. If a task\n" +
         "still cannot reach a subdomain, switch to **Enable all public internet access** (opens\n" +
         "all egress) or add that exact host.");

@@ -348,7 +348,7 @@ flowchart LR
     n_bkit_core_engine_checks["checks<br/>352 symbols · 19 files"]
     n_bkit_core_engine_cli["cli<br/>33 symbols · 1 files"]
     n_bkit_core_engine_commands["commands<br/>2498 symbols · 60 files"]
-    n_bkit_core_engine_install["install<br/>518 symbols · 22 files"]
+    n_bkit_core_engine_install["install<br/>519 symbols · 22 files"]
     n_bkit_core_engine_ledgers["ledgers<br/>277 symbols · 6 files"]
     n_bkit_core_engine_render["render<br/>73 symbols · 4 files"]
     n_bkit_core_engine_shared["shared<br/>291 symbols · 14 files<br/>1 open finding"]

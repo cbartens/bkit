@@ -214,6 +214,118 @@ describe("cloud install script pieces, run by bash", () => {
     expect(res.stdout).toContain(`pnpm install --frozen-lockfile in ${fs.realpathSync(tmpDir)}`);
   });
 
+  const extractCodexAllowlistCheck = (): string => {
+    writeCodexCloudDoc(tmpDir, { DEFAULT_BRANCH: "main", PROJECT_NAME: "p", REPO_SLUG: "o/p" });
+    const doc = read(".codex/bkit-cloud.md");
+    const script = String(/```bash\n(#!\/bin\/bash\n[\s\S]*?)```/.exec(doc)?.[1]);
+    const lines = script.split("\n");
+    const from = lines.findIndex((l) => l.includes(".bkit/allowlist.json"));
+    const to = lines.findIndex((l) => l.startsWith('echo "cloud setup done:'));
+    expect(from, "Codex install script has no .bkit/allowlist.json compare block").toBeGreaterThan(
+      0,
+    );
+    expect(to).toBeGreaterThan(from);
+    return ["set -euo pipefail", ...lines.slice(from, to), "echo carried-on"].join("\n");
+  };
+
+  const buildNoJqBin = (): string => {
+    const noJqBin = path.join(tmpDir, "no-jq-bin");
+    fs.mkdirSync(noJqBin, { recursive: true });
+    for (const tool of ["bash", "sh"]) {
+      const found = spawnSync("which", [tool], { encoding: "utf-8" }).stdout.trim();
+      if (found) fs.symlinkSync(found, path.join(noJqBin, tool));
+    }
+    return noJqBin;
+  };
+
+  const withoutFingerprintEnv = (): NodeJS.ProcessEnv => {
+    const { BKIT_CLOUD_ALLOWLIST_FINGERPRINT: _fp, ...env } = process.env;
+    return env;
+  };
+
+  it("Codex Install script allowlist check warns once naming .codex/bkit-cloud.md for a differing variable", () => {
+    const snippet = extractCodexAllowlistCheck();
+    writeFile(
+      ".bkit/allowlist.json",
+      JSON.stringify({
+        domains: ["github.com"],
+        fingerprint: "11111111",
+        widenedFingerprint: "abcd1234",
+      }),
+    );
+    const baseEnv = withoutFingerprintEnv();
+
+    const differing = bash(snippet, { ...baseEnv, BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "deadbeef" });
+    expect(differing.status).toBe(0);
+    expect(differing.stdout).toBe("carried-on\n");
+    expect(differing.stderr.trim().split("\n")).toHaveLength(1);
+    expect(differing.stderr).toContain(".codex/bkit-cloud.md § Network access");
+    expect(differing.stderr).toContain("deadbeef");
+    expect(differing.stderr).toContain("abcd1234");
+
+    const unset = bash(snippet, baseEnv);
+    expect(unset.status).toBe(0);
+    expect(unset.stdout).toBe("carried-on\n");
+    expect(unset.stderr.trim().split("\n")).toHaveLength(1);
+    expect(unset.stderr).toContain(".codex/bkit-cloud.md § Network access");
+    expect(unset.stderr).toContain("BKIT_CLOUD_ALLOWLIST_FINGERPRINT");
+    expect(unset.stderr).toContain("abcd1234");
+
+    const malformed = bash(snippet, {
+      ...baseEnv,
+      BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "not-hex-SECRET-value",
+    });
+    expect(malformed.status).toBe(0);
+    expect(malformed.stdout).toBe("carried-on\n");
+    expect(malformed.stderr.trim().split("\n")).toHaveLength(1);
+    expect(malformed.stderr).toContain(".codex/bkit-cloud.md § Network access");
+    expect(malformed.stderr).toContain("abcd1234");
+    expect(malformed.stderr).not.toContain("not-hex-SECRET-value");
+  });
+
+  it("Codex Install script allowlist check is silent for a matching variable", () => {
+    const snippet = extractCodexAllowlistCheck();
+    const baseEnv = withoutFingerprintEnv();
+
+    // Missing allowlist.json skips silently.
+    const missing = bash(snippet, baseEnv);
+    expect(missing.status).toBe(0);
+    expect(missing.stdout).toBe("carried-on\n");
+    expect(missing.stderr).toBe("");
+
+    // Older install without widenedFingerprint skips silently.
+    writeFile(
+      ".bkit/allowlist.json",
+      JSON.stringify({ domains: ["github.com"], fingerprint: "11111111" }),
+    );
+    const noField = bash(snippet, baseEnv);
+    expect(noField.status).toBe(0);
+    expect(noField.stdout).toBe("carried-on\n");
+    expect(noField.stderr).toBe("");
+
+    // Matching widenedFingerprint is silent.
+    writeFile(
+      ".bkit/allowlist.json",
+      JSON.stringify({
+        domains: ["github.com"],
+        fingerprint: "11111111",
+        widenedFingerprint: "abcd1234",
+      }),
+    );
+    const matching = bash(snippet, { ...baseEnv, BKIT_CLOUD_ALLOWLIST_FINGERPRINT: "abcd1234" });
+    expect(matching.status).toBe(0);
+    expect(matching.stdout).toBe("carried-on\n");
+    expect(matching.stderr).toBe("");
+
+    // Missing jq skips with one line and carries on.
+    const withoutJq = bash(snippet, { ...baseEnv, PATH: buildNoJqBin() });
+    expect(withoutJq.status).toBe(0);
+    expect(withoutJq.stdout).toBe("carried-on\n");
+    expect(withoutJq.stderr.trim().split("\n")).toHaveLength(1);
+    expect(withoutJq.stderr).toMatch(/jq/i);
+    expect(withoutJq.stderr).toMatch(/skip/i);
+  });
+
   it("names each failing provision block with its last error line, keeps going, and never fails the install", () => {
     writeFile(
       ".agents/context.md",

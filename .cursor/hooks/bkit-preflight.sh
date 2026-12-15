@@ -137,6 +137,28 @@ if BKIT_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) && [[ -d "$BKIT_R
     || echo "[bkit-runtime] could not write .bkit/.runtime-cursor — runtime will resolve as LOCAL" >&2
 fi
 
+# Allowlist fingerprint compare — compares BKIT_CLOUD_ALLOWLIST_FINGERPRINT with
+# `widenedFingerprint` in .bkit/allowlist.json. Warns on stderr and carries on;
+# never exits non-zero because .cursor/hooks.json runs this hook failClosed: true.
+BKIT_ALLOWLIST_FILE="${BKIT_REPO_ROOT:+$BKIT_REPO_ROOT/.bkit/allowlist.json}"
+if [[ -n "$BKIT_ALLOWLIST_FILE" && -f "$BKIT_ALLOWLIST_FILE" ]]; then
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "[bkit-allowlist] jq is not on PATH — skipping allowlist fingerprint check" >&2
+  else
+    BKIT_EXPECTED_FP=$(jq -r '.widenedFingerprint // empty' "$BKIT_ALLOWLIST_FILE" 2>/dev/null || printf '')
+    if [[ "$BKIT_EXPECTED_FP" =~ ^[0-9a-f]{8}$ ]]; then
+      BKIT_FP_REFRESH="Refresh: run 'bkit upgrade', re-paste the list from .cursor/bkit-cloud.md § Network access into the Cursor dashboard, then set BKIT_CLOUD_ALLOWLIST_FINGERPRINT to the fingerprint printed there."
+      if [[ -z "${BKIT_CLOUD_ALLOWLIST_FINGERPRINT:-}" ]]; then
+        echo "[bkit-allowlist] WARNING: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is not set — set it to $BKIT_EXPECTED_FP from .cursor/bkit-cloud.md § Network access so stale dashboard lists are caught. $BKIT_FP_REFRESH" >&2
+      elif ! [[ "$BKIT_CLOUD_ALLOWLIST_FINGERPRINT" =~ ^[0-9a-f]{8}$ ]]; then
+        echo "[bkit-allowlist] WARNING: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is not an 8-hex fingerprint (value not shown); the dashboard list may be stale (repo expects $BKIT_EXPECTED_FP). $BKIT_FP_REFRESH" >&2
+      elif [[ "$BKIT_CLOUD_ALLOWLIST_FINGERPRINT" != "$BKIT_EXPECTED_FP" ]]; then
+        echo "[bkit-allowlist] WARNING: the dashboard network allowlist is stale: BKIT_CLOUD_ALLOWLIST_FINGERPRINT is $BKIT_CLOUD_ALLOWLIST_FINGERPRINT, repo expects $BKIT_EXPECTED_FP. $BKIT_FP_REFRESH" >&2
+      fi
+    fi
+  fi
+fi
+
 # Brew dep preflight — N/A on Cursor Cloud.
 # Cursor Cloud runs in a containerised env where required CLIs (gh, jq, vale, pnpm, bun) are
 # pre-installed via .cursor/Dockerfile, so the laptop-side brew check makes no sense here.
