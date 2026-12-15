@@ -986,8 +986,16 @@ export const statusCommand = {
                     throw new CommandError(EXIT.USAGE, `--type ${type} is not kebab-case`);
                 if (FOLDED_TYPES.has(type))
                     throw new CommandError(EXIT.USAGE, `--type ${type} is folded; write it with its own verb`);
-                if (ENGINE_ROW_TYPES.has(type))
-                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : type === "decision-ledger-append" ? "`ledgers append --ledger=decisions`" : type === "finding-check" ? "`review check`" : "`decisions apply` or `decisions record`"}`);
+                if (ENGINE_ROW_TYPES.has(type)) {
+                    const owners = {
+                        "decision-counts": "`decisions counts`",
+                        "decision-ledger-append": "`ledgers append --ledger=decisions`",
+                        "decision-answer": "`decisions apply` or `decisions record`",
+                        "compaction-advice": "`steps finish`",
+                        "finding-check": "`review check`",
+                    };
+                    throw new CommandError(EXIT.USAGE, `--type ${type} is written by the engine; use ${owners[type] ?? "its owning verb"}`);
+                }
                 const fields = Object.fromEntries((ctx.flags.field ?? []).map(extraField));
                 const clash = ["type", "workflow", "at"].filter((k) => k in fields);
                 if (clash.length > 0)

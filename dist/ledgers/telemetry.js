@@ -312,6 +312,12 @@ export function mintTs(after) {
  * tokens" per build group). Rows store peaks only; readers judge them against this.
  */
 export const AGENT_CONTEXT_CAP = 160_000;
+/** Allowed `outcome.context.host` values. */
+export const CONTEXT_HOSTS = new Set([
+    "claude-code",
+    "antigravity",
+    "opencode",
+]);
 export const MODEL_ENTRY_ROLES = new Set(["main", "subagent"]);
 export const MODEL_ENTRY_SOURCES = new Set(["read", "matched", "configured"]);
 /** A `ModelEntry` agent: letters, digits and `._:-`, 1-128 characters. */
@@ -1222,8 +1228,14 @@ export function validate(event) {
         const context = e["context"];
         if (context !== undefined) {
             const byAgent = field(context, "byAgent");
-            if (!isObj(context) || typeof context["host"] !== "string" || !isObj(byAgent)) {
-                return { ok: false, reason: "outcome context needs host and a byAgent object" };
+            if (!isObj(context) ||
+                typeof context["host"] !== "string" ||
+                !CONTEXT_HOSTS.has(context["host"]) ||
+                !isObj(byAgent)) {
+                return {
+                    ok: false,
+                    reason: "outcome context needs host claude-code|antigravity|opencode and a byAgent object",
+                };
             }
             for (const [agent, a] of Object.entries(byAgent)) {
                 if (typeof field(a, "peak") !== "number" || typeof field(a, "runs") !== "number") {
@@ -1236,6 +1248,19 @@ export function validate(event) {
             const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
             if (ctxCompProblem !== undefined)
                 return { ok: false, reason: ctxCompProblem };
+            for (const countField of [
+                "windowCrossedAdvised",
+                "windowCrossedUnadvised",
+                "sizeUnreadable",
+            ]) {
+                const v = context[countField];
+                if (v !== undefined && !isNonNegInt(v)) {
+                    return {
+                        ok: false,
+                        reason: `outcome.context.${countField} must be a non-negative integer`,
+                    };
+                }
+            }
         }
         const models = e["models"];
         if (models !== undefined) {

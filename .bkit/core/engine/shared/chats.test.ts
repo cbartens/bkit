@@ -21,7 +21,16 @@ import { zstdCompressSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { chatIssues, listChats, listChatsSync, openDb, readChat } from "./chats";
+import {
+  TAIL_READ_BUDGET,
+  chatIssues,
+  listChats,
+  listChatsSync,
+  openDb,
+  readAntigravityContextSize,
+  readChat,
+  readOpencodeContextSize,
+} from "./chats";
 
 type Entry = Awaited<ReturnType<typeof listChats>>[number];
 
@@ -1427,6 +1436,442 @@ describe("shared/chats: Antigravity", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+// Live context-size readers and shared token validation ----------------------------------------
+
+describe("shared/chats: live context-size readers", () => {
+  const writeAgyTranscript = (rootDir: string, id: string, content: string): string => {
+    const file = path.join(rootDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, "utf8");
+    return file;
+  };
+
+  const makeOpencodeDb = (dbPath: string): DatabaseSync => {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const db = new DatabaseSync(dbPath);
+    db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+      create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+      time_updated integer, data text)`);
+    return db;
+  };
+
+  it("readAntigravityContextSize reads last PLANNER_RESPONSE tokens via 256 KiB tail read", () => {
+    expect(TAIL_READ_BUDGET).toBe(256 * 1024);
+    const appDataDir = path.join(tmp, "agy-data");
+    const padPayload = "x".repeat(4000);
+    const lines: string[] = [
+      line({
+        type: "PLANNER_RESPONSE",
+        created_at: at(0),
+        model: "gemini-3.5-pro",
+        input_tokens: 100,
+        cache_read_tokens: 200,
+      }),
+    ];
+    for (let i = 0; i < 70; i++) {
+      lines.push(line({ type: "TOOL_RESULT", created_at: at(1), text: padPayload }));
+    }
+    lines.push(
+      line({
+        type: "PLANNER_RESPONSE",
+        created_at: at(2),
+        model: "gemini-3.5-pro",
+        input_tokens: 12480,
+        cache_read_tokens: 300000,
+      }),
+      line({ type: "SYSTEM_MESSAGE", created_at: at(3), text: "trailing event" }),
+    );
+    const file = writeAgyTranscript(appDataDir, "conv-tail", lines.join(""));
+    expect(fs.statSync(file).size).toBeGreaterThan(TAIL_READ_BUDGET);
+
+    expect(readAntigravityContextSize("conv-tail", { appDataDir })).toEqual({
+      ok: true,
+      size: 312480,
+    });
+
+    // Also resolves via home/.gemini/antigravity when appDataDir is omitted.
+    const defaultRoot = path.join(home, ".gemini", "antigravity");
+    writeAgyTranscript(
+      defaultRoot,
+      "conv-home",
+      line({
+        type: "PLANNER_RESPONSE",
+        created_at: at(1),
+        model: "gemini-3.5-pro",
+        input_tokens: 5000,
+        cache_read_tokens: 25000,
+      }),
+    );
+    expect(readAntigravityContextSize("conv-home", { home })).toEqual({
+      ok: true,
+      size: 30000,
+    });
+  });
+
+  it("readAntigravityContextSize reports missing, unparseable, no-tokens, oversize-record, and invalid id", () => {
+    const appDataDir = path.join(tmp, "agy-unreadable");
+
+    expect(readAntigravityContextSize("does-not-exist", { appDataDir })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readAntigravityContextSize("../etc/passwd", { appDataDir })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readAntigravityContextSize("", { appDataDir })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readAntigravityContextSize("bad id", { appDataDir })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+
+    writeAgyTranscript(appDataDir, "conv-bad-json", "{not valid json\n");
+    expect(readAntigravityContextSize("conv-bad-json", { appDataDir })).toEqual({
+      ok: false,
+      reason: "unparseable",
+    });
+
+    // < 256 KiB valid JSONL with no PLANNER_RESPONSE -> no-tokens (not oversize-record).
+    writeAgyTranscript(
+      appDataDir,
+      "conv-no-planner",
+      line({ type: "SYSTEM_MESSAGE", created_at: at(0), text: "hello" }) +
+        line({ type: "USER_MESSAGE", created_at: at(1), text: "hi" }),
+    );
+    expect(readAntigravityContextSize("conv-no-planner", { appDataDir })).toEqual({
+      ok: false,
+      reason: "no-tokens",
+    });
+
+    // PLANNER_RESPONSE missing input_tokens or with negative tokens -> no-tokens (never 0).
+    writeAgyTranscript(
+      appDataDir,
+      "conv-missing-tokens",
+      line({ type: "PLANNER_RESPONSE", created_at: at(0), model: "gemini-3.5-pro" }) +
+        line({
+          type: "PLANNER_RESPONSE",
+          created_at: at(1),
+          model: "gemini-3.5-pro",
+          input_tokens: -10,
+          cache_read_tokens: 100,
+        }),
+    );
+    expect(readAntigravityContextSize("conv-missing-tokens", { appDataDir })).toEqual({
+      ok: false,
+      reason: "no-tokens",
+    });
+
+    // Single record larger than 256 KiB at EOF -> oversize-record.
+    writeAgyTranscript(
+      appDataDir,
+      "conv-oversize",
+      line({
+        type: "PLANNER_RESPONSE",
+        created_at: at(0),
+        input_tokens: 1000,
+        text: "z".repeat(TAIL_READ_BUDGET + 2048),
+      }),
+    );
+    expect(readAntigravityContextSize("conv-oversize", { appDataDir })).toEqual({
+      ok: false,
+      reason: "oversize-record",
+    });
+  });
+
+  it("agyTranscriptRecords and opencodeRecords share token validation and reject negative or missing token fields", async () => {
+    const agyRoot = path.join(home, ".gemini", "antigravity");
+    writeAgyTranscript(
+      agyRoot,
+      "ag-validate",
+      [
+        line({
+          type: "PLANNER_RESPONSE",
+          created_at: at(0),
+          model: "gemini-3.5-pro-high",
+          input_tokens: 1000,
+          output_tokens: 40,
+        }),
+        line({
+          type: "PLANNER_RESPONSE",
+          created_at: at(1),
+          model: "gemini-3.5-flash-medium",
+          input_tokens: -5,
+          cache_read_tokens: 100,
+        }),
+        line({
+          type: "PLANNER_RESPONSE",
+          created_at: at(2),
+          model: "gemini-3.5-flash",
+          output_tokens: 20,
+        }),
+        line({
+          type: "PLANNER_RESPONSE",
+          created_at: at(3),
+          model: "gemini-3.5-pro-low",
+          input_tokens: 100,
+          cache_read_tokens: -1,
+        }),
+      ].join(""),
+    );
+    const agyEntries = await listChats(home, {
+      platforms: ["antigravity"],
+      run: {
+        repo: "owner/repo",
+        issue: null,
+        start: ms(0) - 60_000,
+        end: ms(10),
+        sessions: [fp("antigravity", "ag-validate")],
+      },
+    });
+    const agyEntry = agyEntries.find((e) => e.id === "ag-validate");
+    expect(agyEntry).toBeDefined();
+    const agyCalls = calls((await read(agyEntry!)).main);
+    expect(agyCalls).toHaveLength(4);
+    expect(agyCalls[0]).toMatchObject({
+      model: "gemini-3.5-pro",
+      effort: "high",
+      tokens: { input: 1000, cacheWrite: null, cacheRead: null, output: 40, thinking: null },
+    });
+    expect(agyCalls[1]).toMatchObject({
+      model: "gemini-3.5-flash",
+      effort: "medium",
+      tokens: null,
+    });
+    expect(agyCalls[2]).toMatchObject({
+      model: "gemini-3.5-flash",
+      tokens: null,
+    });
+    expect(agyCalls[3]).toMatchObject({
+      model: "gemini-3.5-pro",
+      effort: "low",
+      tokens: null,
+    });
+
+    const ocDbPath = path.join(home, ".local", "share", "opencode", "opencode.db");
+    const db = makeOpencodeDb(ocDbPath);
+    db.prepare(
+      "insert into session_v2 values ('ses_val', 'p', null, '/tmp/w', 't', '2.1.4', 'build', ?, ?, ?, 'succeeded')",
+    ).run(ms(0), ms(5), ms(5));
+    const msg = db.prepare(
+      "insert into session_message values (?, 'ses_val', 'assistant', ?, ?, ?, ?)",
+    );
+    msg.run(
+      "m1",
+      1,
+      ms(1),
+      ms(1),
+      JSON.stringify({
+        id: "a1",
+        agent: "build",
+        model: { id: "anthropic/claude-sonnet-5.5", variant: "high" },
+        tokens: { input: 500, output: 10 },
+        content: [],
+      }),
+    );
+    msg.run(
+      "m2",
+      2,
+      ms(2),
+      ms(2),
+      JSON.stringify({
+        id: "a2",
+        agent: "build",
+        model: { id: "anthropic/claude-sonnet-5.5", variant: "medium" },
+        tokens: { input: -10, output: 5 },
+        content: [],
+      }),
+    );
+    msg.run(
+      "m3",
+      3,
+      ms(3),
+      ms(3),
+      JSON.stringify({
+        id: "a3",
+        agent: "build",
+        model: { id: "anthropic/claude-opus-5.5", variant: "low" },
+        content: [],
+      }),
+    );
+    msg.run(
+      "m4",
+      4,
+      ms(4),
+      ms(4),
+      JSON.stringify({
+        id: "a4",
+        agent: "build",
+        model: { id: "anthropic/claude-opus-5.5", variant: "low" },
+        tokens: { input: 100, cache: { read: -5 } },
+        content: [],
+      }),
+    );
+    db.close();
+
+    const ocEntries = await listChats(home, { platforms: ["opencode"] });
+    const ocEntry = ocEntries.find((e) => e.id === "ses_val");
+    expect(ocEntry).toBeDefined();
+    const ocCalls = calls((await read(ocEntry!)).main);
+    expect(ocCalls).toHaveLength(4);
+    expect(ocCalls[0]).toMatchObject({
+      model: "anthropic/claude-sonnet-5.5",
+      effort: "high",
+      tokens: { input: 500, cacheRead: null, output: 10 },
+    });
+    expect(ocCalls[1]).toMatchObject({
+      model: "anthropic/claude-sonnet-5.5",
+      effort: "medium",
+      tokens: null,
+    });
+    expect(ocCalls[2]).toMatchObject({
+      model: "anthropic/claude-opus-5.5",
+      effort: "low",
+      tokens: null,
+    });
+    expect(ocCalls[3]).toMatchObject({
+      model: "anthropic/claude-opus-5.5",
+      effort: "low",
+      tokens: null,
+    });
+  });
+
+  it("readOpencodeContextSize reads last completed assistant message tokens from opencode.db", () => {
+    const ocDbPath = path.join(tmp, "oc-live", "opencode.db");
+    const db = makeOpencodeDb(ocDbPath);
+    db.prepare(
+      "insert into session_v2 values ('ses_live', 'p', null, '/tmp/w', 't', '2.1.4', 'build', ?, ?, ?, 'succeeded')",
+    ).run(ms(0), ms(10), ms(10));
+    const msg = db.prepare("insert into session_message values (?, 'ses_live', ?, ?, ?, ?, ?)");
+    msg.run("m0", "user", 0, ms(0), ms(0), JSON.stringify({ text: "start" }));
+    msg.run(
+      "m1",
+      "assistant",
+      1,
+      ms(1),
+      ms(1),
+      JSON.stringify({
+        id: "a1",
+        tokens: { input: 1000, output: 50, cache: { read: 2000, write: 500 } },
+      }),
+    );
+    msg.run(
+      "m2",
+      "assistant",
+      2,
+      ms(2),
+      ms(2),
+      JSON.stringify({
+        id: "a2",
+        tokens: { input: 5000, output: 80, cache: { read: 310000, write: 12000 } },
+      }),
+    );
+    // Newer aborted / tool-only assistant row without tokens must not mask seq 2.
+    msg.run("m3", "assistant", 3, ms(3), ms(3), JSON.stringify({ id: "a3", content: [] }));
+    db.close();
+
+    expect(readOpencodeContextSize("ses_live", { opencodeDb: ocDbPath })).toEqual({
+      ok: true,
+      size: 315000,
+    });
+  });
+
+  it("readOpencodeContextSize reports missing, unparseable, no-tokens, and invalid id", () => {
+    const ocDbPath = path.join(tmp, "oc-err", "opencode.db");
+
+    expect(readOpencodeContextSize("../escape", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readOpencodeContextSize("", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readOpencodeContextSize("ses_missing_db", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+
+    // Corrupt non-SQLite file -> unparseable.
+    const corruptDb = path.join(tmp, "oc-corrupt", "opencode.db");
+    fs.mkdirSync(path.dirname(corruptDb), { recursive: true });
+    fs.writeFileSync(corruptDb, "not a sqlite file", "utf8");
+    expect(readOpencodeContextSize("ses_any", { opencodeDb: corruptDb })).toEqual({
+      ok: false,
+      reason: "unparseable",
+    });
+
+    const db = makeOpencodeDb(ocDbPath);
+    db.prepare(
+      "insert into session_v2 values ('ses_empty', 'p', null, '/tmp/w', 't', '2.1.4', 'build', ?, ?, ?, 'succeeded')",
+    ).run(ms(0), ms(1), ms(1));
+    db.prepare(
+      "insert into session_v2 values ('ses_badjson', 'p', null, '/tmp/w', 't', '2.1.4', 'build', ?, ?, ?, 'succeeded')",
+    ).run(ms(0), ms(1), ms(1));
+    db.prepare(
+      "insert into session_message values ('m_bad', 'ses_badjson', 'assistant', 1, ?, ?, ?)",
+    ).run(ms(1), ms(1), "{corrupt json");
+    db.close();
+
+    expect(readOpencodeContextSize("ses_unknown", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(readOpencodeContextSize("ses_empty", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "no-tokens",
+    });
+    expect(readOpencodeContextSize("ses_badjson", { opencodeDb: ocDbPath })).toEqual({
+      ok: false,
+      reason: "unparseable",
+    });
+  });
+
+  it("readOpencodeContextSize returns unparseable instead of throwing when session_message schema lacks expected columns", () => {
+    const driftedDb = path.join(tmp, "oc-schema-drift", "opencode.db");
+    fs.mkdirSync(path.dirname(driftedDb), { recursive: true });
+    const db = new DatabaseSync(driftedDb);
+    db.exec("create table session_message (id text primary key, payload text)");
+    db.close();
+
+    expect(readOpencodeContextSize("ses_drift", { opencodeDb: driftedDb })).toEqual({
+      ok: false,
+      reason: "unparseable",
+    });
+  });
+
+  it("listOpencode honors ListOptions.opencodeDb override for isolated testing", async () => {
+    const customDb = path.join(tmp, "isolated-oc", "custom-opencode.db");
+    const db = makeOpencodeDb(customDb);
+    db.prepare(
+      "insert into session_v2 values ('ses_custom', 'p', null, '/tmp/w', 't', '2.1.4', 'plan', ?, ?, ?, 'succeeded')",
+    ).run(ms(0), ms(5), ms(5));
+    db.prepare(
+      "insert into session_message values ('m1', 'ses_custom', 'assistant', 1, ?, ?, ?)",
+    ).run(
+      ms(1),
+      ms(1),
+      JSON.stringify({
+        id: "a1",
+        agent: "plan",
+        model: { id: "anthropic/claude-opus-5.5", variant: "high" },
+        tokens: { input: 200, output: 10, cache: { read: 800, write: 0 } },
+        content: [],
+      }),
+    );
+    db.close();
+
+    const entries = listChatsSync(home, { platforms: ["opencode"], opencodeDb: customDb });
+    expect(entries.map((e) => e.id)).toEqual(["ses_custom"]);
+    const got = calls((await read(entries[0])).main);
+    expect(got).toHaveLength(1);
+    expect(got[0].tokens).toMatchObject({ input: 200, cacheRead: 800 });
   });
 });
 

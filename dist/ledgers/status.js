@@ -383,11 +383,14 @@ export function fold(events) {
     }
     return runs;
 }
-/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, and `review check`; `status row` refuses them. */
+/** Engine-only status row type recording once-per-chat compaction recommendations. */
+export const COMPACTION_ADVICE_ROW = "compaction-advice";
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES = new Set([
     "decision-counts",
     "decision-answer",
     "decision-ledger-append",
+    COMPACTION_ADVICE_ROW,
     "finding-check",
 ]);
 /** Directed status row types, their required and optional fields, `by` and `via` sets, and reserved prefixes. */

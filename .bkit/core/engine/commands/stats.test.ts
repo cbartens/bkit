@@ -323,4 +323,69 @@ describe("bkit stats", () => {
     expect(md.startsWith("# bkit stats\n\n> [!CAUTION]\n> **Purpose:** ")).toBe(true);
     expect(md).toContain("> - Generated — do not edit. `bkit stats` rewrites this file.");
   });
+
+  it("renderStatsMarkdown prints advised, unadvised, and unreadable compaction counts together and omits section when runs is zero", () => {
+    const emptyFile = path.join(root, ".bkit", "stats-empty.jsonl");
+    fs.writeFileSync(
+      emptyFile,
+      row(1_700_000_000_001, "outcome", {
+        run: { parentSha: "a".repeat(40) },
+        context: { host: "claude-code", byAgent: { planner: { peak: 50_000, runs: 1 } } },
+      }) + "\n",
+    );
+    const mdEmpty = renderStatsMarkdown(runAnalysis([emptyFile]), "bkit stats", "header");
+    expect(mdEmpty).not.toContain("### Compaction recommendations");
+
+    const adviceFile = path.join(root, ".bkit", "stats-advice.jsonl");
+    fs.writeFileSync(
+      adviceFile,
+      [
+        row(1_700_000_000_002, "outcome", {
+          run: { parentSha: "b".repeat(40) },
+          context: {
+            host: "antigravity",
+            byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+            windowCrossedAdvised: 2,
+            windowCrossedUnadvised: 0,
+            sizeUnreadable: 1,
+          },
+        }),
+        row(1_700_000_000_003, "outcome", {
+          run: { parentSha: "c".repeat(40) },
+          context: {
+            host: "opencode",
+            byAgent: {},
+            windowCrossedAdvised: 1,
+            windowCrossedUnadvised: 0,
+            sizeUnreadable: 2,
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+    const mdAdvice = renderStatsMarkdown(runAnalysis([adviceFile]), "bkit stats", "header");
+    expect(mdAdvice).toContain("### Compaction recommendations");
+    expect(mdAdvice).toContain("| Runs | Advised | Unadvised | Unreadable |");
+    expect(mdAdvice).toContain("| 2 | 3 | 0 | 3 |");
+  });
+
+  it("renderStatsMarkdown prints the mid-step decision flag when more than 1 in 5 crossing chats went unadvised", () => {
+    const flagFile = path.join(root, ".bkit", "stats-flag.jsonl");
+    fs.writeFileSync(
+      flagFile,
+      row(1_700_000_000_004, "outcome", {
+        run: { parentSha: "d".repeat(40) },
+        context: {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 360_000, runs: 3 } },
+          windowCrossedAdvised: 1,
+          windowCrossedUnadvised: 2,
+          sizeUnreadable: 0,
+        },
+      }) + "\n",
+    );
+    const md = renderStatsMarkdown(runAnalysis([flagFile]), "bkit stats", "header");
+    expect(md).toContain("### Compaction recommendations");
+    expect(md).toContain("| 1 | 1 | 2 | 0 |");
+    expect(md).toMatch(/mid-step/i);
+  });
 });

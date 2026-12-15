@@ -1789,6 +1789,22 @@ describe("bkit status row", () => {
     expect(fs.readFileSync(file, "utf-8")).toBe(before);
   });
 
+  it("status row refuses compaction-advice and points to steps finish", async () => {
+    const file = log([started("build", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=compaction-advice",
+      "--field=step=build-x",
+    ]);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toContain("steps finish");
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
   it.each([
     [["--type=step-done"], 2],
     [["--type=Ship_Gate"], 2],

@@ -629,18 +629,29 @@ export interface BuildBlock {
  */
 export const AGENT_CONTEXT_CAP = 160_000;
 
+/** Allowed `outcome.context.host` values. */
+export const CONTEXT_HOSTS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "antigravity",
+  "opencode",
+]);
+
 /**
  * The run's subagents, per agent type: `runs` = subagents of that type with a model call in
  * the run, `peak` = the largest context (input + cache write + cache read tokens of one model
- * call) any of them reached in it. On Antigravity 2.0, `byAgent.orchestrator` records the
- * orchestrator conversation's peak `PLANNER_RESPONSE` context (`input_tokens + cache_read_tokens`).
- * `host` = where the counts came from.
+ * call) any of them reached in it. On Antigravity 2.0 and OpenCode, `byAgent.orchestrator`
+ * records the orchestrator conversation's peak context (`input + cacheRead`).
+ * `host` = where the counts came from. On `recommend-once` hosts, the three optional
+ * compaction-advice counts record distinct chats in the run.
  */
 export interface ContextBlock {
-  host: "claude-code" | "antigravity";
+  host: "claude-code" | "antigravity" | "opencode";
   byAgent: Record<string, { peak: number; runs: number }>;
   compactions?: number;
   compactionRulesRereads?: number;
+  windowCrossedAdvised?: number;
+  windowCrossedUnadvised?: number;
+  sizeUnreadable?: number;
 }
 
 /**
@@ -1946,8 +1957,17 @@ export function validate(event: unknown): ValidationResult {
     const context = e["context"];
     if (context !== undefined) {
       const byAgent = field(context, "byAgent");
-      if (!isObj(context) || typeof context["host"] !== "string" || !isObj(byAgent)) {
-        return { ok: false, reason: "outcome context needs host and a byAgent object" };
+      if (
+        !isObj(context) ||
+        typeof context["host"] !== "string" ||
+        !CONTEXT_HOSTS.has(context["host"]) ||
+        !isObj(byAgent)
+      ) {
+        return {
+          ok: false,
+          reason:
+            "outcome context needs host claude-code|antigravity|opencode and a byAgent object",
+        };
       }
       for (const [agent, a] of Object.entries(byAgent)) {
         if (typeof field(a, "peak") !== "number" || typeof field(a, "runs") !== "number") {
@@ -1959,6 +1979,19 @@ export function validate(event: unknown): ValidationResult {
       }
       const ctxCompProblem = compactionBoundsProblem("outcome.context", context);
       if (ctxCompProblem !== undefined) return { ok: false, reason: ctxCompProblem };
+      for (const countField of [
+        "windowCrossedAdvised",
+        "windowCrossedUnadvised",
+        "sizeUnreadable",
+      ] as const) {
+        const v = context[countField];
+        if (v !== undefined && !isNonNegInt(v)) {
+          return {
+            ok: false,
+            reason: `outcome.context.${countField} must be a non-negative integer`,
+          };
+        }
+      }
     }
     const models = e["models"];
     if (models !== undefined) {

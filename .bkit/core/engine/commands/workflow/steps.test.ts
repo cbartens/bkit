@@ -29,6 +29,20 @@ import { blockHash, runPlanPath } from "./tests";
 
 /** A scratch root the engine's package-root lookup answers with, or null for the real one. */
 const pkgRootOverride = vi.hoisted(() => ({ dir: null as string | null }));
+/** When set, forces `readAntigravityContextSize` to throw for fail-open step tests. */
+const agySizeThrow = vi.hoisted(() => ({ message: null as string | null }));
+vi.mock("../../shared/chats", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../shared/chats") & {
+      readAntigravityContextSize?: (...args: unknown[]) => unknown;
+    }
+  >();
+  const readAntigravityContextSize = (...args: unknown[]) => {
+    if (agySizeThrow.message !== null) throw new Error(agySizeThrow.message);
+    return actual.readAntigravityContextSize?.(...args);
+  };
+  return { ...actual, readAntigravityContextSize };
+});
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const readFileSync = vi.fn(actual.readFileSync);
@@ -50,6 +64,7 @@ const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const dirs: string[] = [];
 afterEach(() => {
   pkgRootOverride.dir = null;
+  agySizeThrow.message = null;
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -6497,6 +6512,398 @@ describe("bkit steps finish — plan tick rollback and Tasks validation", () => 
     ]);
     expect(badPlan.code).toBe(2);
     expect(badPlan.json).toBeUndefined();
+  });
+});
+
+describe("bkit steps finish — compaction advice", () => {
+  const LOG = "docs/plans/202610/logs/eng-9-x";
+  const HOST_ID_VARS = [
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "OPENCODE_SESSION_ID",
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_APP_DATA_DIR",
+    "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+    "BKIT_COMPACTION_ADVICE",
+  ];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  function launchedBy(ancestry: string[]): void {
+    const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-ps-")));
+    const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-hooks-")));
+    dirs.push(bin, tmpRoot);
+    const start = "Sat Dec 12 10:00:00 2026";
+    const pids = [process.ppid, ...ancestry.slice(1).map((_, i) => 700_001 + i)];
+    const lines = ancestry.map((name, i) => `${pids[i]} ${pids[i + 1] ?? 1} ${start} ${name}`);
+    fs.writeFileSync(path.join(bin, "ps"), `#!/bin/sh\ncat <<'PS'\n${lines.join("\n")}\nPS\n`, {
+      mode: 0o755,
+    });
+    spawnSync(path.join(bin, "ps"), { encoding: "utf-8" });
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH ?? ""}`);
+    vi.stubEnv("TMPDIR", tmpRoot);
+    for (const name of HOST_ID_VARS) vi.stubEnv(name, "");
+  }
+
+  function writeAgyTranscript(rootDir: string, id: string, input: number, cacheRead: number): void {
+    const file = path.join(rootDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-10-19T01:00:00Z",
+        model: "gemini-3.5-pro",
+        input_tokens: input,
+        cache_read_tokens: cacheRead,
+      }) + "\n",
+      "utf8",
+    );
+  }
+
+  function setupAgyEnv(
+    convId: string,
+    tokens: { input: number; cacheRead: number } | null,
+  ): string {
+    const appDataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-agy-")));
+    dirs.push(appDataDir);
+    launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
+    vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", convId);
+    vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+    if (tokens !== null) writeAgyTranscript(appDataDir, convId, tokens.input, tokens.cacheRead);
+    return appDataDir;
+  }
+
+  function compactionRepo(): string {
+    const cwd = repo();
+    fs.writeFileSync(
+      path.join(cwd, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        bkit: { autoCompactWindow: 300000, tracker: { default: "linear" } },
+      }),
+    );
+    fs.mkdirSync(path.join(cwd, LOG), { recursive: true });
+    write(
+      cwd,
+      `${LOG}/status.jsonl`,
+      JSON.stringify({
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-10-19T00:00:00Z",
+      }) + "\n",
+    );
+    write(
+      cwd,
+      `${LOG}/verify-1.md`,
+      [
+        "Verdict: PASS\nFailures: 0\nFixable: false\nTasks: none\nLoosened: none\n<!-- verdict:end -->\n",
+        "## Scope\n\nGroup 1\n\n## Groups Verified\n\nNone\n\n## Integration Gaps\n\nNone\n",
+        "## Previously Attempted\n\nNone\n\n## Notes\n\nEvery task landed.\n\n## Identified Gaps Log\n\nNone\n",
+      ].join("\n"),
+    );
+    git(cwd, "add", "package.json", `${LOG}/status.jsonl`, `${LOG}/verify-1.md`);
+    git(cwd, "commit", "-q", "-m", "seed");
+    return cwd;
+  }
+
+  function stubLinear(succeed = true): string[] {
+    const sent: string[] = [];
+    vi.stubEnv("BKIT_LINEAR_API_KEY", "k");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: RequestInit) => {
+        const q = JSON.parse(String(init.body)) as { variables: { input: { body: string } } };
+        sent.push(q.variables.input.body);
+        if (!succeed) return new Response("error", { status: 500 });
+        return new Response(
+          JSON.stringify({
+            data: { commentCreate: { success: true, comment: { url: "https://l/c/1" } } },
+          }),
+        );
+      }),
+    );
+    return sent;
+  }
+
+  const finishArgs = (...extra: string[]) => [
+    "steps",
+    "finish",
+    `--file=${LOG}/status.jsonl`,
+    "--workflow=build",
+    "--step=build-plan-verify",
+    "--group=1",
+    "--attempt=1",
+    "--agent=bkit-build-plan-verify",
+    `--artifact=${LOG}/verify-1.md`,
+    "--message=chore(eng-9-x): plan-verify",
+    ...extra,
+  ];
+
+  const readStatus = (cwd: string) =>
+    fs
+      .readFileSync(path.join(cwd, LOG, "status.jsonl"), "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  it("steps finish appends compaction advice sentence to comment and progressLine and commits advice row", async () => {
+    setupAgyEnv("conv-advise-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+    const sent = stubLinear(true);
+
+    const r = await run(cwd, finishArgs("--number=7", "--title=Plan Verify", "--post"));
+    expect(r.code, r.err).toBe(0);
+    const expectedSentence =
+      "Step 7: context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.";
+    expect(r.json.comment).toContain(expectedSentence);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(expectedSentence);
+    expect(r.json.progressLine).toContain(` · ${expectedSentence}`);
+
+    const adviceRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows).toHaveLength(1);
+    expect(adviceRows[0]).toMatchObject({
+      type: "compaction-advice",
+      result: "advised",
+      stepLabel: "7",
+      size: 312480,
+      window: 300000,
+      posted: true,
+    });
+    const committedStatus = git(cwd, "show", `HEAD:${LOG}/status.jsonl`);
+    expect(committedStatus).toContain('"type":"compaction-advice"');
+
+    // Omitted --number fallback must still produce a valid step label (never "Step undefined").
+    const cwd2 = compactionRepo();
+    const r2 = await run(cwd2, finishArgs());
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.json.progressLine).toContain(
+      "context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.",
+    );
+    expect(r2.json.progressLine).not.toContain("Step undefined");
+    const rows2 = readStatus(cwd2).filter((row) => row.type === "compaction-advice");
+    expect(rows2).toHaveLength(1);
+    expect(rows2[0]).toMatchObject({ result: "advised", posted: false });
+    expect(typeof rows2[0].stepLabel).toBe("string");
+    expect(String(rows2[0].stepLabel).length).toBeGreaterThan(0);
+  });
+
+  it("steps finish carries an unposted advice sentence to the next posted step comment and writes delivered", async () => {
+    setupAgyEnv("conv-carry-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+
+    // First step does not pass --post -> advised row records posted: false with stepLabel "7".
+    const r1 = await run(cwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(r1.code, r1.err).toBe(0);
+    const expectedSentence =
+      "Step 7: context was 312,480 tokens, over the 300,000-token window. If you are present, run /compact in this chat; the workflow carries on.";
+    expect(r1.json.progressLine).toContain(` · ${expectedSentence}`);
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toMatchObject([
+      { result: "advised", posted: false, stepLabel: "7" },
+    ]);
+
+    // Second step posts a comment -> carries Step 7's sentence without repeating progressLine, writes delivered.
+    const sent = stubLinear(true);
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): plan-verify-2",
+      "--number=8",
+      "--title=Plan Verify 2",
+      "--post",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(expectedSentence);
+    expect(r2.json.comment).toContain(expectedSentence);
+    expect(r2.json.progressLine).not.toContain("/compact");
+    const adviceRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows.map((row) => row.result)).toEqual(["advised", "delivered"]);
+  });
+
+  it("steps finish advises when active and skips compaction advice while rebase is paused or kill switch is off", async () => {
+    setupAgyEnv("conv-guards-1", { input: 12480, cacheRead: 300000 });
+
+    // Control: active over-window chat advises.
+    const activeCwd = compactionRepo();
+    const active = await run(activeCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(active.code, active.err).toBe(0);
+    expect(active.json.progressLine).toContain("/compact");
+    expect(readStatus(activeCwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+
+    // Kill switch off -> skips.
+    vi.stubEnv("BKIT_COMPACTION_ADVICE", "off");
+    const offCwd = compactionRepo();
+    const off = await run(offCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(off.code, off.err).toBe(0);
+    expect(off.json.progressLine).not.toContain("/compact");
+    expect(readStatus(offCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+
+    // Paused rebase -> skips.
+    vi.stubEnv("BKIT_COMPACTION_ADVICE", "");
+    const rebaseCwd = compactionRepo();
+    fs.mkdirSync(path.join(rebaseCwd, ".git", "rebase-merge"), { recursive: true });
+    const paused = await run(
+      rebaseCwd,
+      finishArgs("--number=7", "--title=Plan Verify", "--commit=none"),
+    );
+    expect(paused.code, paused.err).toBe(0);
+    expect(paused.json.progressLine).not.toContain("/compact");
+    expect(readStatus(rebaseCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+  });
+
+  it("steps finish records unreadable advice row and stderr line once per chat without failing the step", async () => {
+    setupAgyEnv("conv-unreadable-1", null);
+    const cwd = compactionRepo();
+
+    const r1 = await run(cwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(r1.code, r1.err).toBe(0);
+    expect(r1.err).toContain(
+      "[bkit-steps] compaction advice: size unreadable for antigravity chat",
+    );
+    expect(r1.err).toContain("(missing)");
+    expect(r1.json.progressLine).not.toContain("/compact");
+    const firstRows = readStatus(cwd).filter((row) => row.type === "compaction-advice");
+    expect(firstRows).toHaveLength(1);
+    expect(firstRows[0]).toMatchObject({ result: "unreadable", reason: "missing" });
+
+    // Second step in same chat & run -> no duplicate stderr or row.
+    const r2 = await run(cwd, [
+      "steps",
+      "finish",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=2",
+      "--agent=bkit-build-plan-verify",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): plan-verify-2",
+      "--number=8",
+      "--title=Plan Verify 2",
+    ]);
+    expect(r2.code, r2.err).toBe(0);
+    expect(r2.err).not.toContain("size unreadable");
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+  });
+
+  it("steps finish fails open when compaction advice throws, logging fail-open stderr and keeping step commit intact", async () => {
+    setupAgyEnv("conv-throw-1", { input: 12480, cacheRead: 300000 });
+    const cwd = compactionRepo();
+    const sent = stubLinear(true);
+    agySizeThrow.message = "simulated reader crash";
+
+    const r = await run(cwd, finishArgs("--number=7", "--title=Plan Verify", "--post"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("[bkit-steps] compaction advice error (fail-open):");
+    expect(r.err).toContain("simulated reader crash");
+    expect(r.json.commit).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain("/compact");
+    expect(readStatus(cwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+    expect(readStatus(cwd).some((row) => row.type === "step-done")).toBe(true);
+  });
+
+  it("steps finish advises on an over-window fixture while steps done and steps gate stay silent", async () => {
+    setupAgyEnv("conv-scope-1", { input: 12480, cacheRead: 300000 });
+
+    // Control: steps finish advises on this fixture.
+    const finishCwd = compactionRepo();
+    const fin = await run(finishCwd, finishArgs("--number=7", "--title=Plan Verify"));
+    expect(fin.code, fin.err).toBe(0);
+    expect(fin.json.progressLine).toContain("/compact");
+    expect(readStatus(finishCwd).filter((row) => row.type === "compaction-advice")).toHaveLength(1);
+
+    // steps done stays silent and writes no compaction-advice row.
+    const doneCwd = compactionRepo();
+    const doneRes = await run(doneCwd, [
+      "steps",
+      "done",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-current",
+      "--verdict=PASS",
+      "--failures=0",
+      "--group=1",
+      "--attempt=1",
+      `--artifact=${LOG}/verify-1.md`,
+      "--message=chore(eng-9-x): done",
+    ]);
+    expect(doneRes.code, doneRes.err).toBe(0);
+    expect(doneRes.json.progressLine).not.toContain("/compact");
+    expect(readStatus(doneCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+
+    // steps gate stays silent and writes no compaction-advice row.
+    const gateRes = await run(doneCwd, [
+      "steps",
+      "gate",
+      `--file=${LOG}/status.jsonl`,
+      "--workflow=build",
+      "--step=build-plan-current",
+      "--group=1",
+      "--allowed=PASS",
+      `--artifact=${LOG}/verify-1.md`,
+    ]);
+    expect(gateRes.code, gateRes.err).toBe(0);
+    expect(JSON.stringify(gateRes.json)).not.toContain("/compact");
+    expect(gateRes.err).not.toContain("/compact");
+    expect(readStatus(doneCwd).filter((row) => row.type === "compaction-advice")).toEqual([]);
+  });
+
+  it("steps finish reads bkit.autoCompactWindow from repo root when invoked from a subdirectory", async () => {
+    setupAgyEnv("conv-subdir-1", { input: 50_000, cacheRead: 150_000 });
+    const repoRoot = compactionRepo();
+    fs.writeFileSync(
+      path.join(repoRoot, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        bkit: { autoCompactWindow: 150_000, tracker: { default: "linear" } },
+      }),
+    );
+    const subDir = path.join(repoRoot, "docs");
+    git(repoRoot, "add", "package.json");
+    git(repoRoot, "commit", "-q", "-m", "lower compaction window");
+
+    const r = await run(subDir, [
+      "steps",
+      "finish",
+      "--file=plans/202610/logs/eng-9-x/status.jsonl",
+      "--workflow=build",
+      "--step=build-plan-verify",
+      "--group=1",
+      "--attempt=1",
+      "--agent=bkit-build-plan-verify",
+      "--artifact=plans/202610/logs/eng-9-x/verify-1.md",
+      "--message=chore(eng-9-x): plan-verify",
+      "--number=7",
+      "--title=Plan Verify",
+    ]);
+
+    expect(r.code, r.err).toBe(0);
+    expect(r.json.progressLine).toContain(
+      "Step 7: context was 200,000 tokens, over the 150,000-token window. If you are present, run /compact in this chat; the workflow carries on.",
+    );
+    const adviceRows = readStatus(repoRoot).filter((row) => row.type === "compaction-advice");
+    expect(adviceRows).toHaveLength(1);
+    expect(adviceRows[0]).toMatchObject({
+      type: "compaction-advice",
+      result: "advised",
+      stepLabel: "7",
+      size: 200_000,
+      window: 150_000,
+    });
   });
 });
 

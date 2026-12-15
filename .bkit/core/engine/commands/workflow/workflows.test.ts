@@ -2202,6 +2202,9 @@ describe("bkit workflows close", () => {
       expect(outcome?.context).toEqual({
         host: "antigravity",
         byAgent: { orchestrator: { peak: 250, runs: 1 } },
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 0,
       });
       expect(validate(outcome)).toEqual({ ok: true });
       expect(rows(statusOf(cwd)).filter((x) => x.type === "session")).toEqual([
@@ -2236,9 +2239,164 @@ describe("bkit workflows close", () => {
       const outcome = writtenOutcome(cwd);
       expect(outcome).toBeDefined();
       expect(validate(outcome)).toEqual({ ok: true });
-      expect(outcome).not.toHaveProperty("context");
+      expect(outcome?.context).toEqual({
+        host: "antigravity",
+        byAgent: {},
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 1,
+      });
       // One close, one `workflow-done` row.
       expect(rows(statusOf(cwd)).filter((x) => x.type === "workflow-done")).toHaveLength(1);
+    });
+
+    it("closeWorkflow writes compaction counts to outcome context and logs undelivered advice rows on stderr", async () => {
+      const appDataDir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
+      );
+      dirs.push(appDataDir);
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
+      const cwd = repo();
+      const started = await run(cwd, wf("start", "build"));
+      expect(started.code).toBe(0);
+      const logDir = path.join(appDataDir, "brain", SID, ".system_generated", "logs");
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(logDir, "transcript.jsonl"),
+        jsonl([
+          {
+            type: "PLANNER_RESPONSE",
+            created_at: started.json.row.at,
+            input_tokens: 300_000,
+            cache_read_tokens: 50_000,
+            output_tokens: 100,
+          },
+        ]),
+      );
+      const fp = chatFingerprint("antigravity", SID);
+      fs.appendFileSync(
+        statusOf(cwd),
+        `${JSON.stringify({
+          type: "compaction-advice",
+          workflow: "build",
+          at: started.json.row.at,
+          step: "build-plan-tasks",
+          platform: "antigravity",
+          session: fp,
+          result: "advised",
+          size: 350_000,
+          window: 300_000,
+          posted: false,
+        })}\n`,
+      );
+
+      const r = await run(cwd, wf("close", "build"));
+      expect(r.code, r.err).toBe(0);
+      const outcome = writtenOutcome(cwd);
+      expect(outcome?.context).toEqual({
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+        windowCrossedAdvised: 1,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 0,
+      });
+      expect(validate(outcome)).toEqual({ ok: true });
+      const undeliveredLines = r.err
+        .split("\n")
+        .filter((l) => /\[bkit-workflows\].*undelivered/i.test(l));
+      expect(undeliveredLines).toHaveLength(1);
+      expect(undeliveredLines[0]).toContain(fp);
+    });
+
+    it("closeWorkflow logs undelivered advice only for unclosed rows and stays silent for rows closed by a delivered row", async () => {
+      const OTHER = "0a0b0c0d-1111-2222-3333-444455556666";
+      const appDataDir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "bkit-antigravity-")),
+      );
+      dirs.push(appDataDir);
+      launchedBy(["/bin/zsh", "/Applications/Antigravity.app/Contents/MacOS/Antigravity"]);
+      vi.stubEnv("ANTIGRAVITY_APP_DATA_DIR", appDataDir);
+      vi.stubEnv("ANTIGRAVITY_CONVERSATION_ID", SID);
+      const cwd = repo();
+      const started = await run(cwd, wf("start", "build"));
+      expect(started.code).toBe(0);
+      for (const [id, input] of [
+        [SID, 350_000],
+        [OTHER, 320_000],
+      ] as const) {
+        const logDir = path.join(appDataDir, "brain", id, ".system_generated", "logs");
+        fs.mkdirSync(logDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(logDir, "transcript.jsonl"),
+          jsonl([
+            {
+              type: "PLANNER_RESPONSE",
+              created_at: started.json.row.at,
+              input_tokens: input,
+              cache_read_tokens: 0,
+              output_tokens: 50,
+            },
+          ]),
+        );
+      }
+      const fpDelivered = chatFingerprint("antigravity", SID);
+      const fpUnclosed = chatFingerprint("antigravity", OTHER);
+      fs.appendFileSync(
+        statusOf(cwd),
+        jsonl([
+          {
+            type: "session",
+            workflow: "build",
+            at: started.json.row.at,
+            platform: "antigravity",
+            session: fpUnclosed,
+          },
+          {
+            type: "compaction-advice",
+            workflow: "build",
+            at: started.json.row.at,
+            step: "build-plan-tests",
+            platform: "antigravity",
+            session: fpDelivered,
+            result: "advised",
+            size: 350_000,
+            window: 300_000,
+            posted: false,
+          },
+          {
+            type: "compaction-advice",
+            workflow: "build",
+            at: started.json.row.at,
+            step: "build-plan-tasks",
+            platform: "antigravity",
+            session: fpDelivered,
+            result: "delivered",
+          },
+          {
+            type: "compaction-advice",
+            workflow: "build",
+            at: started.json.row.at,
+            step: "build-plan-tasks",
+            platform: "antigravity",
+            session: fpUnclosed,
+            result: "advised",
+            size: 320_000,
+            window: 300_000,
+            posted: false,
+          },
+        ]),
+      );
+
+      const r = await run(cwd, wf("close", "build"));
+      expect(r.code, r.err).toBe(0);
+      const undeliveredLines = r.err
+        .split("\n")
+        .filter((l) => /\[bkit-workflows\].*undelivered/i.test(l));
+      expect(undeliveredLines).toHaveLength(1);
+      expect(undeliveredLines[0]).toContain(fpUnclosed);
+      expect(undeliveredLines[0]).not.toContain(fpDelivered);
     });
   });
 

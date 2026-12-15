@@ -39,7 +39,7 @@ import { anchorBkitStatus, pushBranch, readAnchor, restoreBranchRows, stampAncho
 import { AUTO_LABEL, AUTO_ROUTE_SUFFIX, buildComment, issueParts, parseComments, sortOldestFirst, trackerState, transitionLabels, } from "./issues.js";
 import { EXIT_EMPTY, activeRecord, changedOutside, appendRunCommits, commitBookkeeping, gitRaw, nulList, ownPathCommit, ownSet, removeRecord, appendLedgerRows, runRows, unionLedgers, writeParkedCommits, } from "./ledgers.js";
 import { issueIdOf, readIssueTracker } from "./fids.js";
-import { agentContextBlock, buildBlock, chatFingerprint, ciList, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, timeBlock, } from "./run-facts.js";
+import { agentContextBlock, buildBlock, chatFingerprint, ciList, contextSource, hostChat, modelsBlock, planBlock, planFiles, runChats, runHosts, runLines, runStatusRows, stepsBlock, timeBlock, undeliveredCompactionAdvice, } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
 import { EXIT_LOCK_BUSY, EXIT_REMOVE_FAILED, EXIT_SPLIT_BUCKET, acquireWorkflowLock, owns, readHolder, readRunsLenient, releaseLock, resolveMonth, workflowLockPath, } from "./locks.js";
@@ -1265,9 +1265,17 @@ export function closeWorkflow(cwd, o, log) {
             .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
     const home = os.homedir();
     const closingChat = hostChat(process.env, undefined, log);
+    const ctxSource = contextSource(process.env, closingChat);
     const context = startKnown === undefined
         ? undefined
-        : agentContextBlock(startKnown, endMs, contextSource(process.env, closingChat), runChats(runRowsOf), log, runHosts(runRowsOf));
+        : agentContextBlock(startKnown, endMs, ctxSource, runChats(runRowsOf), log, runHosts(runRowsOf), {
+            rows: runRowsOf,
+            window: readBkitConfig(where.tree).autoCompactWindow,
+            overrideSet: ctxSource.overrideSet ?? false,
+        });
+    for (const u of undeliveredCompactionAdvice(runRowsOf)) {
+        log(`compaction advice: undelivered recommendation from step ${u.step} for chat ${u.session}`);
+    }
     const issue = issueIdOf(o.fid, "github");
     const models = startKnown === undefined
         ? undefined

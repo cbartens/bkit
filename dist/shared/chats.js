@@ -21,6 +21,8 @@ export const PLATFORMS = [
     "cursor",
     "antigravity",
 ];
+/** Byte budget for bounded tail reads of live chat transcripts (256 KiB). */
+export const TAIL_READ_BUDGET = 256 * 1024;
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v) => (typeof v === "string" ? v : null);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -914,6 +916,27 @@ function listCodex(home) {
 }
 // OpenCode: ~/.local/share/opencode/opencode.db, tables session_v2 + session_message ------------
 const OPENCODE_SHELL = new Set(["bash", "shell"]);
+const nonNegSafeInt = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+function parseOpencodeMessageTokens(record) {
+    const tk = isObj(record.tokens) ? record.tokens : null;
+    if (!tk)
+        return null;
+    const input = nonNegSafeInt(tk.input);
+    if (input === null)
+        return null;
+    let cacheRead = null;
+    if (tk.cache !== undefined && tk.cache !== null) {
+        if (!isObj(tk.cache))
+            return null;
+        if (tk.cache.read !== undefined && tk.cache.read !== null) {
+            cacheRead = nonNegSafeInt(tk.cache.read);
+            if (cacheRead === null)
+                return null;
+        }
+    }
+    const total = input + (cacheRead ?? 0);
+    return Number.isSafeInteger(total) ? { input, cacheRead, total } : null;
+}
 function opencodeRecords(session, messages) {
     const o = new Out();
     o.meta({ cwd: session.cwd, hostVersion: session.version, entrypoint: "opencode" });
@@ -928,19 +951,22 @@ function opencodeRecords(session, messages) {
             const tk = isObj(d.tokens) ? d.tokens : {};
             const cache = isObj(tk.cache) ? tk.cache : {};
             const model = isObj(d.model) ? d.model : {};
+            const parsed = parseOpencodeMessageTokens(d);
             o.call({
                 id,
                 time: finite(at),
                 model: str(model.id),
                 effort: str(model.variant),
                 agent: str(d.agent),
-                tokens: {
-                    input: num(tk.input),
-                    cacheWrite: num(cache.write),
-                    cacheRead: num(cache.read),
-                    output: num(tk.output),
-                    thinking: num(tk.reasoning),
-                },
+                tokens: parsed
+                    ? {
+                        input: parsed.input,
+                        cacheWrite: num(cache.write),
+                        cacheRead: parsed.cacheRead,
+                        output: num(tk.output),
+                        thinking: num(tk.reasoning),
+                    }
+                    : null,
             });
             for (const c of arr(d.content)) {
                 if (!isObj(c))
@@ -977,8 +1003,8 @@ function opencodeRecords(session, messages) {
     }
     return o.records;
 }
-function listOpencode(home) {
-    const dbFile = path.join(home, ".local", "share", "opencode", "opencode.db");
+function listOpencode(home, opts) {
+    const dbFile = opts.opencodeDb ?? path.join(home, ".local", "share", "opencode", "opencode.db");
     const raws = withDbSync(dbFile, (db) => {
         if (!db)
             return [];
@@ -1318,6 +1344,19 @@ function briefAgent(text) {
     return names.size === 1 ? [...names][0] : null;
 }
 const transcriptFile = (rootDir, id) => path.join(rootDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+function parseAntigravityPlannerTokens(record) {
+    const input = nonNegSafeInt(record.input_tokens);
+    if (input === null)
+        return null;
+    let cacheRead = null;
+    if (record.cache_read_tokens !== undefined && record.cache_read_tokens !== null) {
+        cacheRead = nonNegSafeInt(record.cache_read_tokens);
+        if (cacheRead === null)
+            return null;
+    }
+    const total = input + (cacheRead ?? 0);
+    return Number.isSafeInteger(total) ? { input, cacheRead, total } : null;
+}
 /** The conversation's records from its transcript, for when its `.db` cannot be read. */
 function agyTranscriptRecords(rootDir, id) {
     const o = new Out();
@@ -1330,19 +1369,22 @@ function agyTranscriptRecords(rootDir, id) {
         if (d.type !== "PLANNER_RESPONSE")
             return;
         const { model, effort } = splitModel(str(d.model), null);
+        const parsed = parseAntigravityPlannerTokens(d);
         o.call({
             id: `t${i}`,
             time: finite(at),
             model,
             effort: effort ?? EFFORT_NAME.exec(str(d.model) ?? "")?.[1]?.toLowerCase() ?? null,
             agent,
-            tokens: {
-                input: num(d.input_tokens),
-                cacheWrite: null,
-                cacheRead: num(d.cache_read_tokens),
-                output: num(d.output_tokens),
-                thinking: null,
-            },
+            tokens: parsed
+                ? {
+                    input: parsed.input,
+                    cacheWrite: null,
+                    cacheRead: parsed.cacheRead,
+                    output: num(d.output_tokens),
+                    thinking: null,
+                }
+                : null,
         });
     });
     return o.records;
@@ -1390,19 +1432,25 @@ function agyRecords(file, rootDir, id, agent) {
                 .filter((v) => typeof v === "number")
                 .map((idx) => stepTime.get(idx))
                 .find((t) => t !== undefined && Number.isFinite(t));
+            const input = nonNegSafeInt(pbNum(b, "1.4.2"));
+            const rawCacheRead = pbNum(b, "1.4.5");
+            const cacheRead = rawCacheRead === null ? null : nonNegSafeInt(rawCacheRead);
+            const tokens = input !== null && (rawCacheRead === null || cacheRead !== null)
+                ? {
+                    input,
+                    cacheWrite: null,
+                    cacheRead,
+                    output: pbNum(b, "1.4.3"),
+                    thinking: pbNum(b, "1.4.9"),
+                }
+                : null;
             o.call({
                 id: `g${String(g.idx)}`,
                 time: time ?? null,
                 model,
                 effort,
                 agent,
-                tokens: {
-                    input: pbNum(b, "1.4.2"),
-                    cacheWrite: null,
-                    cacheRead: pbNum(b, "1.4.5"),
-                    output: pbNum(b, "1.4.3"),
-                    thinking: pbNum(b, "1.4.9"),
-                },
+                tokens,
             });
         }
         for (const s of steps) {
@@ -1614,3 +1662,151 @@ export function readChatSync(entry) {
 }
 export const listChats = (home, opts = {}) => Promise.resolve(listChatsSync(home, opts));
 export const readChat = (entry) => Promise.resolve(readChatSync(entry));
+// Live context-size readers -----------------------------------------------------------------------
+function resolveAntigravityTranscript(conversationId, opts) {
+    if (opts?.appDataDir) {
+        const candidate = transcriptFile(opts.appDataDir, conversationId);
+        const st = statPath(candidate, true);
+        return st.ok && st.stats.isFile() ? candidate : null;
+    }
+    const home = opts?.home ?? os.homedir();
+    for (const root of AGY_ROOTS) {
+        const candidate = transcriptFile(path.join(home, ".gemini", root), conversationId);
+        const st = statPath(candidate, true);
+        if (st.ok && st.stats.isFile())
+            return candidate;
+    }
+    return null;
+}
+/**
+ * Reads the latest `PLANNER_RESPONSE` context size (`input_tokens + cache_read_tokens`) from an
+ * Antigravity transcript using a bounded 256 KiB tail read.
+ */
+export function readAntigravityContextSize(conversationId, opts) {
+    if (!SESSION_ID.test(conversationId))
+        return { ok: false, reason: "missing" };
+    const file = resolveAntigravityTranscript(conversationId, opts);
+    if (file === null)
+        return { ok: false, reason: "missing" };
+    let text;
+    let truncated;
+    let fd;
+    try {
+        fd = fs.openSync(file, "r");
+    }
+    catch (err) {
+        return { ok: false, reason: isMissing(err) ? "missing" : "unparseable" };
+    }
+    try {
+        const st = fs.fstatSync(fd);
+        if (!st.isFile())
+            return { ok: false, reason: "missing" };
+        if (st.size === 0)
+            return { ok: false, reason: "no-tokens" };
+        truncated = st.size > TAIL_READ_BUDGET;
+        const readLen = truncated ? TAIL_READ_BUDGET : st.size;
+        const startPos = st.size - readLen;
+        const buf = Buffer.alloc(readLen);
+        let offset = 0;
+        while (offset < readLen) {
+            const n = fs.readSync(fd, buf, offset, readLen - offset, startPos + offset);
+            if (n <= 0)
+                break;
+            offset += n;
+        }
+        text = buf.subarray(0, offset).toString("utf8");
+    }
+    catch (err) {
+        return { ok: false, reason: isMissing(err) ? "missing" : "unparseable" };
+    }
+    finally {
+        fs.closeSync(fd);
+    }
+    let body = text;
+    if (truncated) {
+        const nl = text.indexOf("\n");
+        if (nl === -1)
+            return { ok: false, reason: "oversize-record" };
+        body = text.slice(nl + 1);
+        if (body.trim() === "")
+            return { ok: false, reason: "oversize-record" };
+    }
+    const rawLines = body.split("\n");
+    let parsedCount = 0;
+    let badJsonCount = 0;
+    let sawPlanner = false;
+    for (let i = rawLines.length - 1; i >= 0; i--) {
+        const trimmed = rawLines[i].trim();
+        if (trimmed === "")
+            continue;
+        const r = parseJson(trimmed);
+        if (!r.ok || !isObj(r.value)) {
+            badJsonCount += 1;
+            continue;
+        }
+        parsedCount += 1;
+        if (r.value.type === "PLANNER_RESPONSE") {
+            sawPlanner = true;
+            const parsed = parseAntigravityPlannerTokens(r.value);
+            if (parsed !== null)
+                return { ok: true, size: parsed.total };
+        }
+    }
+    if (sawPlanner)
+        return { ok: false, reason: "no-tokens" };
+    if (parsedCount === 0 && badJsonCount > 0)
+        return { ok: false, reason: "unparseable" };
+    if (truncated)
+        return { ok: false, reason: "oversize-record" };
+    return { ok: false, reason: "no-tokens" };
+}
+/**
+ * Reads the latest completed assistant message's context size (`tokens.input + tokens.cache.read`)
+ * from OpenCode's SQLite database via a temporary read-only copy.
+ */
+export function readOpencodeContextSize(sessionId, opts) {
+    if (!SESSION_ID.test(sessionId))
+        return { ok: false, reason: "missing" };
+    const home = opts?.home ?? os.homedir();
+    const dbFile = opts?.opencodeDb ?? path.join(home, ".local", "share", "opencode", "opencode.db");
+    const st = statPath(dbFile, true);
+    if (!st.ok || !st.stats.isFile())
+        return { ok: false, reason: "missing" };
+    return withDbSync(dbFile, (db) => {
+        if (!db)
+            return { ok: false, reason: "unparseable" };
+        try {
+            const tables = tableNames(db);
+            if (!tables.has("session_message"))
+                return { ok: false, reason: "unparseable" };
+            const rows = db
+                .prepare("select data from session_message where session_id = ? and type = 'assistant' order by seq desc")
+                .all(sessionId);
+            let badJson = false;
+            for (const row of rows) {
+                const raw = typeof row.data === "string" ? row.data : "";
+                const r = parseJson(raw);
+                if (!r.ok || !isObj(r.value)) {
+                    badJson = true;
+                    continue;
+                }
+                const parsed = parseOpencodeMessageTokens(r.value);
+                if (parsed !== null)
+                    return { ok: true, size: parsed.total };
+            }
+            if (badJson)
+                return { ok: false, reason: "unparseable" };
+            if (rows.length > 0)
+                return { ok: false, reason: "no-tokens" };
+            const exists = (tables.has("session_v2") &&
+                db.prepare("select 1 from session_v2 where id = ? limit 1").get(sessionId) !==
+                    undefined) ||
+                db.prepare("select 1 from session_message where session_id = ? limit 1").get(sessionId) !==
+                    undefined;
+            return { ok: false, reason: exists ? "no-tokens" : "missing" };
+        }
+        catch {
+            return { ok: false, reason: "unparseable" };
+        }
+    });
+}

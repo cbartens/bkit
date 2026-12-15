@@ -1463,6 +1463,7 @@ export const MARK_ROWS = new Set([
   "correction-candidate",
   "correction-succeeded",
   "decision-answer",
+  "compaction-advice",
   "finding-check",
 ]);
 

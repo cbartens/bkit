@@ -1216,11 +1216,19 @@ export const statusCommand: CommandSpec = {
             EXIT.USAGE,
             `--type ${type} is folded; write it with its own verb`,
           );
-        if (ENGINE_ROW_TYPES.has(type))
+        if (ENGINE_ROW_TYPES.has(type)) {
+          const owners: Readonly<Record<string, string>> = {
+            "decision-counts": "`decisions counts`",
+            "decision-ledger-append": "`ledgers append --ledger=decisions`",
+            "decision-answer": "`decisions apply` or `decisions record`",
+            "compaction-advice": "`steps finish`",
+            "finding-check": "`review check`",
+          };
           throw new CommandError(
             EXIT.USAGE,
-            `--type ${type} is written by the engine; use ${type === "decision-counts" ? "`decisions counts`" : type === "decision-ledger-append" ? "`ledgers append --ledger=decisions`" : type === "finding-check" ? "`review check`" : "`decisions apply` or `decisions record`"}`,
+            `--type ${type} is written by the engine; use ${owners[type] ?? "its owning verb"}`,
           );
+        }
         const fields = Object.fromEntries(
           ((ctx.flags.field as string[] | undefined) ?? []).map(extraField),
         );

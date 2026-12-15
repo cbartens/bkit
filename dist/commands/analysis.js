@@ -89,8 +89,11 @@ export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
     for (const r of rows) {
         if (r.context === undefined)
             continue;
+        const entries = Object.entries(r.context.byAgent);
+        if (entries.length === 0)
+            continue;
         recorded++;
-        for (const [agent, a] of Object.entries(r.context.byAgent)) {
+        for (const [agent, a] of entries) {
             const e = (by[agent] ??= { agent, subagents: 0, runs: 0, peak: 0, overCap: 0 });
             e.subagents += a.runs;
             e.runs++;
@@ -104,6 +107,43 @@ export function computeAgentContext(rows, cap = AGENT_CONTEXT_CAP) {
         outcomes: rows.length,
         recorded,
         byAgent: Object.values(by).sort((a, b) => b.peak - a.peak || a.agent.localeCompare(b.agent)),
+    };
+}
+const COMPACTION_RECENT_WINDOW = 20;
+/**
+ * Sums advised, unadvised, and unreadable compaction counts across outcome rows and flags
+ * `midStepDecisionNeeded` when strictly more than 1 in 5 window-crossing chats went unadvised
+ * across the newest 20 `recommend-once` runs (ordered by `ts`).
+ */
+export function computeCompactionAdvice(rows) {
+    const counted = rows.filter((r) => r.context !== undefined &&
+        (typeof r.context.windowCrossedAdvised === "number" ||
+            typeof r.context.windowCrossedUnadvised === "number" ||
+            typeof r.context.sizeUnreadable === "number"));
+    let advised = 0;
+    let unadvised = 0;
+    let unreadable = 0;
+    for (const r of counted) {
+        advised += r.context?.windowCrossedAdvised ?? 0;
+        unadvised += r.context?.windowCrossedUnadvised ?? 0;
+        unreadable += r.context?.sizeUnreadable ?? 0;
+    }
+    const recent = [...counted].sort((a, b) => a.ts - b.ts).slice(-COMPACTION_RECENT_WINDOW);
+    let recentAdvised = 0;
+    let recentUnadvised = 0;
+    for (const r of recent) {
+        recentAdvised += r.context?.windowCrossedAdvised ?? 0;
+        recentUnadvised += r.context?.windowCrossedUnadvised ?? 0;
+    }
+    return {
+        runs: counted.length,
+        advised,
+        unadvised,
+        unreadable,
+        recentRuns: recent.length,
+        recentAdvised,
+        recentUnadvised,
+        midStepDecisionNeeded: recentUnadvised * 5 > recentAdvised + recentUnadvised,
     };
 }
 const SIZE_BUCKETS = [
@@ -447,6 +487,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows, chat
         versionCompliance: computeVersionCompliance(complianceRows),
         challengeGate: computeChallengeGate(outcomeRows),
         agentContext: computeAgentContext(outcomeRows),
+        compactionAdvice: computeCompactionAdvice(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
         hosts: computeRunHosts(outcomeRows),
     };
@@ -482,6 +523,10 @@ function runFigureLines(label, f) {
     }
     const { compactions, rereads, rate } = f.compactionRereads;
     lines.push(`[bkit-analysis] (${label}) Post-compaction rules re-reads: ${rereads}/${compactions} (${rate !== null ? `${(rate * 100).toFixed(1)}%` : "n/a"})`);
+    const { compactionAdvice } = f;
+    if (compactionAdvice.runs > 0) {
+        lines.push(`${p} Compaction recommendations: runs=${compactionAdvice.runs} | advised=${compactionAdvice.advised} | unadvised=${compactionAdvice.unadvised} | unreadable=${compactionAdvice.unreadable}${compactionAdvice.midStepDecisionNeeded ? " | mid-step hook decision needed" : ""}`);
+    }
     return lines;
 }
 /**

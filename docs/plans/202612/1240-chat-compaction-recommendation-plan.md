@@ -131,6 +131,7 @@ Parent design Criterion 1 (setting, rendered frontmatter, tip, drift) was delive
 | `steps finish` fails open when compaction advice throws, emitting the `[bkit-steps] compaction advice error (fail-open):` stderr line while keeping step exit code, comment, and commit intact | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 3 |
 | On the same over-window fixture where `steps finish` emits compaction advice, `steps done` and `steps gate` emit no recommendation and write no `compaction-advice` rows | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 3 |
 | `vitest.setup.ts` strips inherited `BKIT_COMPACTION_ADVICE` alongside host session env vars | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 3 |
+| `steps finish advises on an over-window fixture while steps done and steps gate stay silent` | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 7 |
 | `telemetry.ts` `validate` accepts `outcome.context` with `host: "opencode"` and `windowCrossedAdvised`, `windowCrossedUnadvised`, `sizeUnreadable`, keeps older rows valid, and rejects unknown `context.host` values | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 4 |
 | `telemetry.ts` `validate` rejects negative or non-integer values for `windowCrossedAdvised`, `windowCrossedUnadvised`, or `sizeUnreadable` | Unit | `.bkit/core/engine/ledgers/telemetry.test.ts` | 4 |
 | `contextSource` populates `opencodeSessionId` only when `hostChat` names `opencode` (dropping inherited `OPENCODE_SESSION_ID` under other hosts) and sets `overrideSet: true` only when `AGY_CLI_AUTO_COMPACT_OVERRIDE` is non-empty | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
@@ -149,6 +150,13 @@ Parent design Criterion 1 (setting, rendered frontmatter, tip, drift) was delive
 | `.bkit/core/.bkit/providers.md` and `.bkit/providers.md` § Context compaction per-surface tables match and parse cleanly via `parseMarkdownTable` | Unit | `.bkit/core/engine/audits/templates/compaction-parity.test.ts` | 6 |
 | Every host surface row in `providers.md` § Context compaction agrees with `compactionStateFor(platform, overrideSet)` | Unit | `.bkit/core/engine/audits/templates/compaction-parity.test.ts` | 6 |
 | Every key in `COMPACTION_HOST_TABLE` is covered by a row in `providers.md` § Context compaction | Unit | `.bkit/core/engine/audits/templates/compaction-parity.test.ts` | 6 |
+| finalizeCompactionAdvice stamps statusTimestamp so runStatusRows keeps same-second advice rows | Unit | `.bkit/core/engine/commands/workflow/compaction-advice.test.ts` | 8 |
+| agentContextBlock measures a forked opencode session peak by member fingerprint without counting its parent | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 9 |
+| agentContextBlock classifies an Antigravity db chat with tokenless gen_metadata as sizeUnreadable instead of peak 0 | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 10 |
+| readOpencodeContextSize returns unparseable instead of throwing when session_message schema lacks expected columns | Unit | `.bkit/core/engine/shared/chats.test.ts` | 11 |
+| steps finish reads bkit.autoCompactWindow from repo root when invoked from a subdirectory | Unit | `.bkit/core/engine/commands/workflow/steps.test.ts` | 12 |
+| agentContextBlock preserves unreadable recommend-once fallback block when closing Claude Code chat has no subagents | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 13 |
+| agentContextBlock lists compaction-advice sessions omitted from chats and counts recovered mid-step crossings | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 14 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -542,7 +550,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add shared token parsers and bounded live context-size readers for Antigravity and OpenCode
+- [x] **TASK 1:** Add shared token parsers and bounded live context-size readers for Antigravity and OpenCode
   - **READ:** `docs/architecture.md`: package boundaries and file placement
   - **READ:** `docs/security.md`: § Input validation and § Untrusted Content & Prompt Injection
   - **READ:** `docs/testing.md`: unit tier and fixture isolation
@@ -562,7 +570,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Register the `compaction-advice` moment row, CLI refusal, `MARK_ROWS` / `HELPER_SOURCES` parity, and build the leaf host lookup and fail-open advice module
+- [x] **TASK 2:** Register the `compaction-advice` moment row, CLI refusal, `MARK_ROWS` / `HELPER_SOURCES` parity, and build the leaf host lookup and fail-open advice module
   - **READ:** `docs/security.md`: § PII (fingerprints only, never raw transcript text)
   - **READ:** `docs/observability.md`: § Log Format (`[bkit-steps]` prefix, fail-open rule, `BKIT_ENGINE_JOURNAL=off` pattern)
   - **READ:** `rebasePaused` in `.bkit/core/engine/ledgers/journal.ts`: paused-rebase guard
@@ -590,7 +598,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Wire compaction advice into `bkit steps finish`, isolate test env, rebuild `dist/` for Group 1, and document status/observability contracts
+- [x] **TASK 3:** Wire compaction advice into `bkit steps finish`, isolate test env, rebuild `dist/` for Group 1, and document status/observability contracts
   - **READ:** `TrackerOutcome` in `.bkit/core/engine/commands/workflow/tracker.ts`: posted outcome shape (`"done" in tracker && tracker.done === true`)
   - **READ:** `postForVerb` in `.bkit/core/engine/commands/workflow/tracker.ts`: comment posting helper called by `steps finish`
   - **READ:** `buildComment` in `.bkit/core/engine/commands/workflow/issues.ts`: step comment body layout
@@ -615,6 +623,17 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 3 end -->
 
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Rewrite the Task 3 `steps done` / `steps gate` silence test fixture to call a `steps done`-allowed step
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/steps.test.ts`: in `steps finish advises on an over-window fixture while steps done and steps gate stay silent`, replace `--step=build-plan-verify` (which `steps.ts:2503-2509` intentionally refuses via `steps done`) with a `steps done`-allowed step (such as `build-plan-tasks`), keeping the assertions that `steps finish` advises on the over-window fixture while `steps done` and `steps gate` succeed without emitting compaction advice or writing `compaction-advice` rows
+  - **DEPENDS ON:** 3
+  - **DONE WHEN:** `steps finish advises on an over-window fixture while steps done and steps gate stay silent` in `.bkit/core/engine/commands/workflow/steps.test.ts` passes and discriminates `steps finish` advising vs `steps done` and `steps gate` staying silent
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish advises on an over-window fixture while steps done and steps gate stay silent` fails on `steps finish` not advising on the fixture or `steps done` / `steps gate` emitting compaction advice or writing `compaction-advice` rows
+
+<!-- bkit:task 7 end -->
+
 <!-- bkit:group 1 end -->
 
 <!-- bkit:group 2 start -->
@@ -623,7 +642,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Extend telemetry schema, close-time per-fingerprint peaks, OpenCode context support, and undelivered warning
+- [x] **TASK 4:** Extend telemetry schema, close-time per-fingerprint peaks, OpenCode context support, and undelivered warning
   - **READ:** `docs/data-schema.md`: § Checkout records
   - **READ:** `docs/observability.md`: § `[bkit-telemetry]` prefix and `[bkit-workflows]` diagnostics
   - **READ:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: `agentContextBlock` and `contextSource` test fixture conventions
@@ -631,7 +650,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
   - **UPDATE:** `validate` in `.bkit/core/engine/ledgers/telemetry.ts`: enforce allowed `context.host` values (`claude-code`, `antigravity`, `opencode`) and validate optional `windowCrossedAdvised`, `windowCrossedUnadvised`, and `sizeUnreadable` as finite non-negative integers while keeping legacy rows valid
   - **UPDATE:** `contextSource` in `.bkit/core/engine/commands/workflow/run-facts.ts`: populate optional `opencodeSessionId` (omitted unless `hostChat` names `opencode`, dropping inherited `OPENCODE_SESSION_ID`), optional `opencodeDb`, and optional `overrideSet: true` (omitted when `AGY_CLI_AUTO_COMPACT_OVERRIDE` is empty/unset to keep existing exact `.toEqual` tests passing)
   - **UPDATE:** `callsInRun` in `.bkit/core/engine/commands/workflow/run-facts.ts`: skip `model-call` records with `tokens: null` (tracking tokenless in-run records separately so `no-tokens` chats classify as `sizeUnreadable` rather than `peak: 0`), and compute `input + cacheRead` for `antigravity` and `opencode` (keeping `input + cacheWrite + cacheRead` for `claude-code`)
-  - **UPDATE:** `agentContextBlock` in `.bkit/core/engine/commands/workflow/run-facts.ts`: gate compaction-count emission on an optional compaction-options parameter (keeping 3–6 arg callers backwards-compatible), preserve cross-host fallback when another recorded host has readable in-run calls, support OpenCode context reading, track per-chat-fingerprint peaks for `recommend-once` chats against `autoCompactWindow` (including Q1 dual-counting on recovered unreadable chats and close-only unreadable chats), emit `context` with `byAgent: {}` when all `recommend-once` chats are unreadable, and export `undeliveredCompactionAdvice`
+  - **UPDATE:** `agentContextBlock` in `.bkit/core/engine/commands/workflow/run-facts.ts`: gate compaction-count emission on an optional compaction-options parameter (keeping 3–6 arg callers backwards-compatible), preserve cross-host fallback when another recorded host has readable in-run calls, support OpenCode context reading, track per-chat-fingerprint peaks for `recommend-once` chats against `autoCompactWindow` (including owner-confirmed Q1:A dual-counting on recovered unreadable chats and close-only unreadable chats per `1240-owner-confirmed-compaction-counts-and-690-comment`), emit `context` with `byAgent: {}` when all `recommend-once` chats are unreadable, and export `undeliveredCompactionAdvice`
   - **UPDATE:** `closeWorkflow` in `.bkit/core/engine/commands/workflow/workflows.ts`: pass `{ rows: runRowsOf, window: readBkitConfig(where.tree).autoCompactWindow, overrideSet }` into `agentContextBlock`, and emit one `[bkit-workflows]` stderr line per undelivered `advised` row
   - **UPDATE:** `.bkit/core/engine/commands/workflow/workflows.test.ts`: update the two existing Antigravity close tests (lines 2168–2242) for the new `recommend-once` counts (`windowCrossedAdvised`, `windowCrossedUnadvised`, `sizeUnreadable`) and use pre-warmed `launchedBy` + isolated `TMPDIR` for new close tests
   - **DEPENDS ON:** 3
@@ -651,7 +670,7 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Print compaction counts and the `> 1/5` mid-step hook flag in `bkit stats`, guard empty-`byAgent` agent peaks, and update telemetry/observability docs
+- [x] **TASK 5:** Print compaction counts and the `> 1/5` mid-step hook flag in `bkit stats`, guard empty-`byAgent` agent peaks, and update telemetry/observability docs
   - **UPDATE:** `computeAgentContext` in `.bkit/core/engine/commands/analysis.ts`: increment `recorded` only when `Object.keys(r.context.byAgent).length > 0` so unreadable-only `byAgent: {}` runs do not skew agent peak counts
   - **UPDATE:** `computeRunFigures` in `.bkit/core/engine/commands/analysis.ts`: add `CompactionAdviceReport` and `computeCompactionAdvice(outcomeRows)` summing advised, unadvised, and unreadable counts across runs and setting `midStepDecisionNeeded = recentUnadvised * 5 > recentAdvised + recentUnadvised` across the last 20 `recommend-once` runs, wired into `RunFigures` and `runFigureLines`
   - **UPDATE:** `runFigureSections` in `.bkit/core/engine/commands/stats.ts`: render `### Compaction recommendations` (through `renderStatsMarkdown`) printing `Runs`, `Advised`, `Unadvised`, and `Unreadable` together (omitted when `runs === 0` to keep `.bkit/stats.md` and `harvest/stats.md` unchanged when no `recommend-once` counts exist), plus the mid-step hook decision flag when `midStepDecisionNeeded` is true
@@ -672,13 +691,13 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Document the per-host compaction table in `providers.md`, add the core+mirror parity test, draft `#690` comment, rebuild `dist/`, upgrade mirrors, refresh graph, and verify hosts on a scratch consumer
+- [x] **TASK 6:** Document the per-host compaction table in `providers.md`, add the core+mirror parity test, draft `#690` comment, rebuild `dist/`, upgrade mirrors, refresh graph, and verify hosts on a scratch consumer
   - **READ:** `.bkit/core/engine/audits/templates/mcp-toolsets.test.ts`: heading-located core-plus-mirror `providers.md` section test pattern
   - **READ:** `parseMarkdownTable` in `.bkit/core/engine/shared/text.ts`: Markdown table parser and cell-escaping rules
   - **READ:** `docs/capabilities.md`: module graph refresh rules
   - **UPDATE:** `.bkit/core/.bkit/providers.md`: add `### Per-surface compaction behaviour` with `<!-- prettier-ignore -->` above the 6-column table (`Host surface | bkit action | Engine key | Size source | Compact command | Notes`) in `## Context compaction` covering Claude Code, Codex, Antigravity App, Antigravity CLI (without override), Antigravity CLI (with `AGY_CLI_AUTO_COMPACT_OVERRIDE`), Antigravity IDE (pre-2.0, unverified note), Antigravity subagents and swarm workers, OpenCode (one call behind, `/compact` / `/summarize`), and Cursor (CLI and IDE limitation, `/summarize`), plus the nested Claude Code shell inheritance note and per-host verification notes (avoiding raw backslashes or bare `—` cells per `parseMarkdownTable`, and omitting internal issue numbers and ledger keys per the Rules header and `shipped-docs-refs.test.ts`)
   - **CREATE:** `.bkit/core/engine/audits/templates/compaction-parity.test.ts`: parse `### Per-surface compaction behaviour` (`| Host surface |`) under `## Context compaction` from both `.bkit/core/.bkit/providers.md` and `.bkit/providers.md` via `parseMarkdownTable`, assert both copies match, assert every row's `bkit action` matches `compactionStateFor(platform, overrideSet)`, and assert every `COMPACTION_HOST_TABLE` entry is documented
-  - **CREATE:** `docs/plans/202612/logs/1240-chat-compaction-recommendation/690-recheck-comment.md`: draft the plain-markdown `#690` recheck comment (per-host lookup table, spike results, and open Cursor IDE / Antigravity IDE pre-2.0 probes) for the workflow orchestrator to post via GitHub MCP before close under Q2 default A
+  - **CREATE:** `docs/plans/202612/logs/1240-chat-compaction-recommendation/690-recheck-comment.md`: draft the plain-markdown `#690` recheck comment (per-host lookup table, spike results, and open Cursor IDE / Antigravity IDE pre-2.0 probes) for the workflow orchestrator to post via GitHub MCP before close per owner-confirmed Q2:A (`1240-owner-confirmed-compaction-counts-and-690-comment`)
   - **UPDATE:** `.bkit/providers.md`: re-render via `pnpm tsx .bkit/core/engine/cli.ts upgrade`
   - **UPDATE:** `.bkit/jsonl.md`: re-render via `pnpm tsx .bkit/core/engine/cli.ts upgrade`
   - **UPDATE:** `.bkit/workflows.md`: re-render via `pnpm tsx .bkit/core/engine/cli.ts upgrade`
@@ -696,6 +715,87 @@ Integration shape (advice): one PR carrying both task groups is fine. Keep Group
 <!-- bkit:task 6 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Running `steps finish` in the same UTC second as `workflow-started` drops `compaction-advice` rows because `buildAdviceRow` writes millisecond ISO timestamps instead of `statusTimestamp()`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/compaction-advice.ts:217` · **Round:** 1
+  - **DONE WHEN:** `buildAdviceRow` defaults `at` to `statusTimestamp()` (whole-second UTC `Z`, matching `workflow-started` and every other `status.jsonl` writer in `.bkit/core/engine/ledgers/status.ts`) so `runStatusRows` (`e.at >= startAt`, where ASCII `.` < `Z` previously filtered out `.sssZ` rows) retains same-second `compaction-advice` rows in subsequent `steps finish` and `workflows close` reads without firing duplicate recommendations, dropping carried comments, miscounting advised chats as unadvised, or inverting same-second `advised`/`delivered` sort order
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/compaction-advice.test.ts` `finalizeCompactionAdvice stamps statusTimestamp so runStatusRows keeps same-second advice rows` fails on `finalizeCompactionAdvice` writing millisecond `.sssZ` timestamps that `runStatusRows` filters out against a same-second whole-second `workflow-started` row
+
+<!-- bkit:task 8 end -->
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Running a workflow in a forked OpenCode session or spawned Antigravity conversation causes `hostContextBlock` to read the parent chat instead of the linked member, miscounting the real chat as unreadable and injecting the parent into close counts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:700` · **Round:** 1
+  - **DONE WHEN:** For `antigravity` and `opencode` entries grouped under a parent by `groupByRoot`, `hostContextBlock` evaluates only the `entry.members` matching the run's linked session fingerprints (`wanted`, `chatId`, or `compaction.rows` sessions, falling back to `entry.members[0]` only when matched by root), records `peakBySession` and `byAgent.orchestrator` from those matched members rather than unconditionally reading `chat.main` (`entry.id`), and never injects an unlinked parent/spawner fingerprint into `knownSessions`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock measures a forked opencode session peak by member fingerprint without counting its parent` fails on `hostContextBlock` reading `chat.main` of `ses_parent` instead of linked member `ses_fork`, returning `byAgent: {}`, `windowCrossedUnadvised: 0`, and `sizeUnreadable: 2`
+
+<!-- bkit:task 9 end -->
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Tokenless `gen_metadata` rows in Antigravity's primary `.db` store coerce `input: null` to `peak: 0` in `callsInRun`, hiding `.db` token-schema breakage as below-window instead of `sizeUnreadable`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:619` · **Round:** 1
+  - **DONE WHEN:** `agyRecords` in `.bkit/core/engine/shared/chats.ts` emits `tokens: null` when protobuf `input` tokens (`1.4.2`) are absent or invalid (matching `parseAntigravityPlannerTokens`) and `callsInRun` skips `antigravity`/`opencode` `model-call` records whose `tokens.input` is `null` instead of coercing to `0`, so an Antigravity `.db` chat with only tokenless in-run `gen_metadata` rows classifies as `sizeUnreadable: 1` with `byAgent: {}` rather than `byAgent.orchestrator.peak: 0`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock classifies an Antigravity db chat with tokenless gen_metadata as sizeUnreadable instead of peak 0` fails on `agyRecords` emitting a non-null `tokens` object with `input: null` and `callsInRun` coercing it to `peak: 0` and `sizeUnreadable: 0`
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** OpenCode SQLite schema drift or mid-DB corruption throws an unhandled `SqliteError` out of `readOpencodeContextSize`, breaking its `ContextSizeResult` contract and dropping the once-per-chat `unreadable` status row
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/shared/chats.ts:2012` · **Round:** 1
+  - **DONE WHEN:** `readOpencodeContextSize` wraps its SQLite inspection and query calls inside `withDbSync` in a `try/catch` returning `{ ok: false, reason: "unparseable" }` (matching `readAntigravityContextSize`), so missing/renamed columns on `session_message` or `session_v2` or corrupt table pages never throw to callers and record one `compaction-advice` (`result: "unreadable"`, `reason: "unparseable"`) row in `steps finish`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/shared/chats.test.ts` `readOpencodeContextSize returns unparseable instead of throwing when session_message schema lacks expected columns` fails on `readOpencodeContextSize` throwing `SqliteError: no such column` instead of returning `{ ok: false, reason: "unparseable" }`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Running `bkit steps finish` from a repository subdirectory reads `package.json` from `ctx.cwd` instead of the git checkout root, silently drifting to the default 300,000-token compaction window
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/steps.ts:2188` · **Round:** 1
+  - **DONE WHEN:** `steps finish` resolves `const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd` and passes `cwd: top` to `prepareCompactionAdvice`, matching `workflows close` (`where.tree`) and other config reads in `steps.ts` so `bkit.autoCompactWindow` in the repository root's `package.json` applies consistently from any subdirectory
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/steps.test.ts` `steps finish reads bkit.autoCompactWindow from repo root when invoked from a subdirectory` fails on running `steps finish` from a subdirectory of a repo whose root `package.json` sets `bkit.autoCompactWindow: 150000` with a 200,000-token chat and emitting no advice because `readBkitConfig(ctx.cwd)` falls back to 300,000
+
+<!-- bkit:task 12 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Closing a cross-host run from a Claude Code chat with no subagents discards an unreadable or advised-only `recommend-once` fallback block in `pickWithFallback`, losing `sizeUnreadable` and `windowCrossedAdvised`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:810` · **Round:** 1
+  - **DONE WHEN:** `pickWithFallback` retains the first defined non-empty-of-counts fallback block (`fallbackUnreadable`, matching the no-closing-chat loop at `run-facts.ts:839-848`) and returns `primary ?? fallbackUnreadable` when neither `primary` nor any fallback has `byAgent` entries, preserving `sizeUnreadable` and `windowCrossedAdvised` on cross-host closes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock preserves unreadable recommend-once fallback block when closing Claude Code chat has no subagents` fails on `pickWithFallback` returning `undefined` instead of the Antigravity `sizeUnreadable: 1` block when closing from a Claude Code chat with no subagents
+
+<!-- bkit:task 13 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 2 findings
+
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** Running `steps finish` in a second chat or without a prior `session` row causes `hostContextBlock` and `agentContextBlock` to omit that chat from `listChatsSync` and fallback host lookups, dropping its peak and miscounting recovered mid-step crossings
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/run-facts.ts:688` · **Round:** 2
+  - **DONE WHEN:** `hostContextBlock` builds `linkedSessions` (including `session` and `compaction-advice` fingerprints for `host` from `compaction.rows`) before calling `listChatsSync` and passes `sessions: [...linkedSessions]` instead of `[...wanted]`, and `agentContextBlock` includes `compaction.rows` session/compaction-advice presence and platforms in its `named(host)` and fallback/no-closing-chat guards, so a chat recorded only via `compaction-advice` (e.g. a chat that ran `steps finish` without `workflows start`, or a run started without a chat ID) is still listed, measured in `byAgent.orchestrator`, and classified accurately into `windowCrossedAdvised`, `windowCrossedUnadvised`, and `sizeUnreadable`
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `agentContextBlock lists compaction-advice sessions omitted from chats and counts recovered mid-step crossings` fails on `hostContextBlock` calling `listChatsSync` with only `wanted` before building `linkedSessions` (dropping the second chat's 350,000-token peak and returning `windowCrossedUnadvised: 0` instead of `1`) and on `agentContextBlock` returning `undefined` when `chats` is empty while `compaction.rows` names an advised Antigravity chat
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 5 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

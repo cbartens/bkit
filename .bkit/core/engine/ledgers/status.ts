@@ -523,11 +523,51 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
 
-/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, and `review check`; `status row` refuses them. */
+/** Engine-only status row type recording once-per-chat compaction recommendations. */
+export const COMPACTION_ADVICE_ROW = "compaction-advice" as const;
+
+export type CompactionAdviceResult = "advised" | "delivered" | "unreadable";
+
+export type CompactionAdviceRow =
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      stepLabel?: string;
+      platform: string;
+      session: string;
+      result: "advised";
+      size: number;
+      window: number;
+      posted: boolean;
+    }
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      platform: string;
+      session: string;
+      result: "delivered";
+    }
+  | {
+      type: typeof COMPACTION_ADVICE_ROW;
+      workflow: string;
+      at: string;
+      step: string;
+      platform: string;
+      session: string;
+      result: "unreadable";
+      reason: "missing" | "unparseable" | "no-tokens" | "oversize-record";
+    };
+
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
   "decision-counts",
   "decision-answer",
   "decision-ledger-append",
+  COMPACTION_ADVICE_ROW,
   "finding-check",
 ]);
 

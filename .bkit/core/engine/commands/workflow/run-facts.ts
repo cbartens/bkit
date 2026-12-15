@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
 
-import type { StatusEvent } from "../../ledgers/status.js";
+import { COMPACTION_ADVICE_ROW, type StatusEvent } from "../../ledgers/status.js";
 import {
   foldFrom,
   type BuildBlock,
@@ -41,6 +41,7 @@ import {
 } from "../../shared/chats.js";
 import { git, readAncestry } from "../lib.js";
 import { appendLedgerRows } from "./ledgers.js";
+import { compactionStateFor } from "./compaction-advice.js";
 import { resolveAcceptedFindings } from "./open-decision.js";
 import { readStatusEvents } from "./status.js";
 import { parsePlanBlocks, type PlanTaskBlock } from "./plan-blocks.js";
@@ -451,20 +452,40 @@ export function antigravityTranscripts(env: NodeJS.ProcessEnv): AntigravityTrans
     : { conversationId: env.ANTIGRAVITY_CONVERSATION_ID };
 }
 
+/** Where OpenCode keeps the SQLite store of the sessions that ran a workflow. */
+export interface OpencodeTranscripts {
+  /** The running OpenCode session's id; omitted outside OpenCode. */
+  opencodeSessionId?: string;
+  /** Optional path override for OpenCode's SQLite database (tests). */
+  opencodeDb?: string;
+}
+
+export type ContextSource = Partial<ClaudeTranscripts> &
+  Partial<AntigravityTranscripts> &
+  OpencodeTranscripts & {
+    /** Present and true only when `AGY_CLI_AUTO_COMPACT_OVERRIDE` is non-empty. */
+    overrideSet?: boolean;
+  };
+
 /**
  * The transcripts the close reads for context peaks: the closing chat's id goes to
- * `agentContextBlock` only when `chat` (`hostChat`) names Claude Code or Antigravity 2.0, so a
- * chat-id variable inherited from an outer host's shell names no closing chat.
+ * `agentContextBlock` only when `chat` (`hostChat`) names Claude Code, Antigravity 2.0, or
+ * OpenCode, so a chat-id variable inherited from an outer host's shell names no closing chat.
  */
 export function contextSource(
   env: NodeJS.ProcessEnv,
   chat: { platform: string; id?: string },
-): Partial<ClaudeTranscripts> & Partial<AntigravityTranscripts> {
+): ContextSource {
   const { appDataDir } = antigravityTranscripts(env);
+  const overrideSet = Boolean(env.AGY_CLI_AUTO_COMPACT_OVERRIDE?.trim());
   return {
     sessionId: chat.platform === "claude-code" ? chat.id : undefined,
     conversationId: chat.platform === "antigravity" ? chat.id : undefined,
+    ...(chat.platform === "opencode" && chat.id !== undefined
+      ? { opencodeSessionId: chat.id }
+      : {}),
     ...(appDataDir === undefined ? {} : { appDataDir }),
+    ...(overrideSet ? { overrideSet: true } : {}),
   };
 }
 
@@ -659,6 +680,7 @@ export const MARK_ROWS: ReadonlySet<string> = new Set([
   "correction-candidate",
   "correction-succeeded",
   "decision-answer",
+  "compaction-advice",
   "finding-check",
 ]);
 
@@ -679,44 +701,109 @@ export function runHosts(rows: Row[]): Platform[] {
   return PLATFORMS.filter((p) => named.includes(p));
 }
 
-/** The run's model calls of one chat's records: `[ms, context]` each, context = input + cache tokens. */
+interface RunCalls {
+  calls: Array<[number, number]>;
+  tokenless: number;
+}
+
+/**
+ * The run's model calls of one chat's records: `[ms, context]` each.
+ * Skips `model-call` records with `tokens: null` (or `tokens.input === null` on `antigravity`/
+ * `opencode`), counting them in `tokenless` so `no-tokens` chats classify as `sizeUnreadable`
+ * instead of `peak: 0`. Computes `input + cacheRead` for `antigravity` and `opencode` (matching
+ * live readers) and `input + cacheWrite + cacheRead` for `claude-code`.
+ */
 function callsInRun(
   records: readonly ChatRecord[],
   startMs: number,
   endMs: number,
-): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
+  host: ContextHost,
+): RunCalls {
+  const calls: Array<[number, number]> = [];
+  let tokenless = 0;
   for (const r of records) {
     if (r.kind !== "model-call" || r.time === null || r.time < startMs || r.time > endMs) continue;
     const t = r.tokens;
-    out.push([r.time, (t?.input ?? 0) + (t?.cacheWrite ?? 0) + (t?.cacheRead ?? 0)]);
+    if (t === null || (host !== "claude-code" && t.input === null)) {
+      tokenless++;
+      continue;
+    }
+    const size =
+      host === "claude-code"
+        ? (t.input ?? 0) + (t.cacheWrite ?? 0) + (t.cacheRead ?? 0)
+        : (t.input ?? 0) + (t.cacheRead ?? 0);
+    calls.push([r.time, size]);
   }
-  return out;
+  return { calls, tokenless };
 }
 
-type ContextHost = "claude-code" | "antigravity";
+type ContextHost = "claude-code" | "antigravity" | "opencode";
+
+export interface CompactionContextOptions {
+  rows: readonly Record<string, unknown>[];
+  window: number;
+  overrideSet?: boolean;
+}
+
+/**
+ * Returns every `compaction-advice` `advised` row with `posted === false` that has no later
+ * `delivered` (or `posted === true`) row for the same chat fingerprint.
+ */
+export function undeliveredCompactionAdvice(
+  rows: readonly Record<string, unknown>[],
+): Array<{ step: string; session: string }> {
+  const unclosed = new Map<string, string>();
+  for (const r of rows) {
+    if (r.type !== COMPACTION_ADVICE_ROW || typeof r.session !== "string") continue;
+    if (r.result === "advised") {
+      if (r.posted === false) {
+        unclosed.set(r.session, typeof r.step === "string" ? r.step : "unknown");
+      } else if (r.posted === true) {
+        unclosed.delete(r.session);
+      }
+    } else if (r.result === "delivered") {
+      unclosed.delete(r.session);
+    }
+  }
+  return [...unclosed.entries()].map(([session, step]) => ({ step, session }));
+}
 
 /** The context block of one host's chats linked to the run, from `listChatsSync` and `readChatSync`. */
 function hostContextBlock(
   host: ContextHost,
   startMs: number,
   endMs: number,
-  dir: string | undefined,
+  src: ContextSource,
   chatId: string | null,
   wanted: ReadonlySet<string>,
   log: ((m: string) => void) | undefined,
+  compaction: CompactionContextOptions | undefined,
 ): ContextBlock | undefined {
+  const linkedSessions = new Set<string>(wanted);
+  if (chatId !== null) linkedSessions.add(chatFingerprint(host, chatId));
+  if (compaction !== undefined) {
+    for (const r of compaction.rows) {
+      if (typeof r.session !== "string" || r.session === "" || r.platform !== host) continue;
+      if (r.type === "session" || r.type === COMPACTION_ADVICE_ROW) {
+        linkedSessions.add(r.session);
+      }
+    }
+  }
   let entries: ChatEntry[] = [];
   try {
     entries = listChatsSync(os.homedir(), {
       platforms: [host],
-      ...(dir === undefined
-        ? {}
-        : host === "claude-code"
-          ? { claudeDir: dir }
-          : { antigravityDir: dir }),
+      ...(host === "claude-code" && src.claudeDir !== undefined
+        ? { claudeDir: src.claudeDir }
+        : {}),
+      ...(host === "antigravity" && src.appDataDir !== undefined
+        ? { antigravityDir: src.appDataDir }
+        : {}),
+      ...(host === "opencode" && src.opencodeDb !== undefined
+        ? { opencodeDb: src.opencodeDb }
+        : {}),
       run: {
-        sessions: [...wanted],
+        sessions: [...linkedSessions],
         start: startMs,
         ...(chatId === null ? {} : { chat: { platform: host, id: chatId } }),
       },
@@ -725,43 +812,115 @@ function hostContextBlock(
     log?.(`[bkit-telemetry] ${host} chats not listed: ${(err as Error).message}`);
   }
   const byAgent: ContextBlock["byAgent"] = {};
+  const peakBySession = new Map<string, number>();
+  const entrySessions = new Set<string>();
   for (const entry of entries) {
-    let chat: ChatContents;
-    try {
-      chat = readChatSync(entry);
-    } catch (err) {
-      log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+    if (host === "claude-code") {
+      let chat: ChatContents;
+      try {
+        chat = readChatSync(entry);
+      } catch (err) {
+        log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+        continue;
+      }
+      for (const sub of chat.subs) {
+        const inRun = callsInRun(sub.records, startMs, endMs, host);
+        if (inRun.calls.length === 0) continue;
+        const peak = Math.max(...inRun.calls.map(([, c]) => c));
+        const a = (byAgent[sub.agent || "unknown"] ??= { peak: 0, runs: 0 });
+        a.runs++;
+        a.peak = Math.max(a.peak, peak);
+      }
       continue;
     }
-    const parts =
-      host === "claude-code"
-        ? chat.subs.map((sub) => ({ agent: sub.agent || "unknown", records: sub.records }))
-        : [{ agent: "orchestrator", records: chat.main }];
-    for (const part of parts) {
-      const inRun = callsInRun(part.records, startMs, endMs);
-      if (inRun.length === 0) continue;
-      const a = (byAgent[part.agent] ??= { peak: 0, runs: 0 });
+
+    const matched = entry.members.filter((m) => linkedSessions.has(chatFingerprint(host, m.id)));
+    const membersToRead =
+      matched.length > 0 ? matched : entry.members.length > 0 ? [entry.members[0]] : [];
+    for (const member of membersToRead) {
+      const fp = chatFingerprint(host, member.id);
+      entrySessions.add(fp);
+      let records: ChatRecord[];
+      try {
+        records = member.read();
+      } catch (err) {
+        log?.(`[bkit-telemetry] ${host} chat not read: ${(err as Error).message}`);
+        continue;
+      }
+      const inRun = callsInRun(records, startMs, endMs, host);
+      if (inRun.calls.length === 0) continue;
+      const peak = Math.max(...inRun.calls.map(([, c]) => c));
+      const a = (byAgent.orchestrator ??= { peak: 0, runs: 0 });
       a.runs++;
-      a.peak = Math.max(a.peak, ...inRun.map(([, c]) => c));
+      a.peak = Math.max(a.peak, peak);
+      peakBySession.set(fp, Math.max(peakBySession.get(fp) ?? 0, peak));
     }
   }
-  return Object.keys(byAgent).length === 0 ? undefined : { host, byAgent };
+
+  const overrideSet = compaction?.overrideSet ?? src.overrideSet ?? false;
+  const recommendOnce =
+    compaction !== undefined && compactionStateFor(host, overrideSet) === "recommend-once";
+  if (!recommendOnce) {
+    return Object.keys(byAgent).length === 0 ? undefined : { host, byAgent };
+  }
+
+  const advisedSessions = new Set<string>();
+  const unreadableRowSessions = new Set<string>();
+  const knownSessions = new Set<string>(entrySessions);
+  if (chatId !== null) knownSessions.add(chatFingerprint(host, chatId));
+  for (const r of compaction.rows) {
+    if (typeof r.session !== "string" || r.platform !== host) continue;
+    if (r.type === "session") {
+      knownSessions.add(r.session);
+    } else if (r.type === COMPACTION_ADVICE_ROW) {
+      knownSessions.add(r.session);
+      if (r.result === "advised") advisedSessions.add(r.session);
+      else if (r.result === "unreadable") unreadableRowSessions.add(r.session);
+    }
+  }
+
+  if (knownSessions.size === 0 && Object.keys(byAgent).length === 0) return undefined;
+
+  let windowCrossedAdvised = 0;
+  let windowCrossedUnadvised = 0;
+  let sizeUnreadable = 0;
+  for (const fp of knownSessions) {
+    const advised = advisedSessions.has(fp);
+    const hadUnreadableRow = unreadableRowSessions.has(fp);
+    const peak = peakBySession.get(fp);
+    if (advised) {
+      windowCrossedAdvised++;
+      if (hadUnreadableRow) sizeUnreadable++;
+    } else if (peak !== undefined) {
+      if (hadUnreadableRow) sizeUnreadable++;
+      if (peak >= compaction.window) windowCrossedUnadvised++;
+    } else {
+      sizeUnreadable++;
+    }
+  }
+
+  return {
+    host,
+    byAgent,
+    windowCrossedAdvised,
+    windowCrossedUnadvised,
+    sizeUnreadable,
+  };
 }
 
 /**
  * The run's context peaks per agent type, from the chats `shared/chats.ts` reads:
  * - Claude Code: each subagent chat of a linked chat, under its agent type (`unknown` without
  *   one); context = input + cache-write + cache-read tokens.
- * - Antigravity 2.0: each linked conversation's model calls under `byAgent.orchestrator`;
- *   context = input + cache-read tokens.
+ * - Antigravity 2.0 and OpenCode: each linked conversation's model calls under
+ *   `byAgent.orchestrator`; context = input + cache-read tokens.
  * Each model call goes by its own timestamp in [startMs, endMs], across the chat running the
  * close and each chat whose fingerprint `chats` holds (the run's `session` rows). Undefined when
- * no chat is known, no transcript is found or no model call fell in the run. Never throws: a
- * folder or transcript that cannot be read counts as absent, and `log` reports a listing or
- * reading error.
- *
- * The block covers Claude Code and Antigravity only, because those are the hosts whose chats
- * it reads for context peaks.
+ * no chat is known, no transcript is found or no model call fell in the run (except on
+ * `recommend-once` hosts when `compaction` is supplied and chats were unreadable, where an
+ * empty-`byAgent` block with `sizeUnreadable` is emitted if no fallback host has readable calls).
+ * Never throws: a folder or transcript that cannot be read counts as absent, and `log` reports a
+ * listing or reading error.
  *
  * A host other than the closing chat's is opened only when `hosts` (the hosts the run's `session`
  * rows name, `runHosts`) names it, or when `hosts` is absent or empty; so a Claude Code-only run
@@ -770,42 +929,73 @@ function hostContextBlock(
 export function agentContextBlock(
   startMs: number,
   endMs: number,
-  src: Partial<ClaudeTranscripts> & Partial<AntigravityTranscripts>,
+  src: ContextSource,
   chats: readonly string[] = [],
   log?: (m: string) => void,
   hosts: readonly string[] = [],
+  compaction?: CompactionContextOptions,
 ): ContextBlock | undefined {
   const wanted = new Set(chats);
-  const named = (host: ContextHost) => hosts.length === 0 || hosts.includes(host);
+  const compactionHosts = new Set<string>();
+  let hasCompactionSessions = false;
+  if (compaction !== undefined) {
+    for (const r of compaction.rows) {
+      if (r.type !== "session" && r.type !== COMPACTION_ADVICE_ROW) continue;
+      if (typeof r.session !== "string" || r.session === "") continue;
+      hasCompactionSessions = true;
+      if (typeof r.platform === "string" && r.platform !== "") compactionHosts.add(r.platform);
+    }
+  }
+  const hasLinkedChats = wanted.size > 0 || hasCompactionSessions;
+  const named = (host: ContextHost) =>
+    hosts.length === 0 || hosts.includes(host) || compactionHosts.has(host);
   const block = (host: ContextHost, chatId: string | null) =>
-    hostContextBlock(
-      host,
-      startMs,
-      endMs,
-      host === "claude-code" ? src.claudeDir : src.appDataDir,
-      chatId,
-      wanted,
-      log,
-    );
+    hostContextBlock(host, startMs, endMs, src, chatId, wanted, log, compaction);
+  const hasAgents = (b: ContextBlock | undefined): b is ContextBlock =>
+    b !== undefined && Object.keys(b.byAgent).length > 0;
+  const pickWithFallback = (
+    primaryHost: ContextHost,
+    primaryId: string,
+    fallbacks: readonly ContextHost[],
+  ): ContextBlock | undefined => {
+    const primary = block(primaryHost, primaryId);
+    if (hasAgents(primary)) return primary;
+    let fallbackUnreadable: ContextBlock | undefined;
+    if (hasLinkedChats) {
+      for (const fb of fallbacks) {
+        if (!named(fb)) continue;
+        const candidate = block(fb, null);
+        if (hasAgents(candidate)) return candidate;
+        if (candidate !== undefined && fallbackUnreadable === undefined) {
+          fallbackUnreadable = candidate;
+        }
+      }
+    }
+    return primary ?? fallbackUnreadable;
+  };
   if (src.sessionId !== undefined && src.sessionId !== "") {
     if (!SESSION_ID.test(src.sessionId)) return undefined;
-    return (
-      block("claude-code", src.sessionId) ??
-      (wanted.size > 0 && named("antigravity") ? block("antigravity", null) : undefined)
-    );
+    return pickWithFallback("claude-code", src.sessionId, ["antigravity", "opencode"]);
   }
   if (src.conversationId !== undefined && src.conversationId !== "") {
     if (!SESSION_ID.test(src.conversationId)) return undefined;
-    return (
-      block("antigravity", src.conversationId) ??
-      (wanted.size > 0 && named("claude-code") ? block("claude-code", null) : undefined)
-    );
+    return pickWithFallback("antigravity", src.conversationId, ["claude-code", "opencode"]);
   }
-  if (wanted.size === 0) return undefined;
-  return (
-    (named("claude-code") ? block("claude-code", null) : undefined) ??
-    (named("antigravity") ? block("antigravity", null) : undefined)
-  );
+  if (src.opencodeSessionId !== undefined && src.opencodeSessionId !== "") {
+    if (!SESSION_ID.test(src.opencodeSessionId)) return undefined;
+    return pickWithFallback("opencode", src.opencodeSessionId, ["claude-code", "antigravity"]);
+  }
+  if (!hasLinkedChats) return undefined;
+  let fallbackUnreadable: ContextBlock | undefined;
+  for (const host of ["claude-code", "antigravity", "opencode"] as const) {
+    if (!named(host)) continue;
+    const candidate = block(host, null);
+    if (hasAgents(candidate)) return candidate;
+    if (candidate !== undefined && fallbackUnreadable === undefined) {
+      fallbackUnreadable = candidate;
+    }
+  }
+  return fallbackUnreadable;
 }
 
 /** What `modelsBlock` reads the run's hosts, models and efforts from. */

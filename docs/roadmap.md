@@ -23,6 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
+_(refreshed 2026-12-15T17:55:57Z)_
 _(refreshed 2026-12-15T18:36:37Z)_
 _(refreshed 2026-12-15T09:11:58Z)_
 _(refreshed 2026-12-15T09:40:05Z)_
@@ -113,6 +114,7 @@ _(refreshed 2026-12-15T09:40:05Z)_
 | 1214-build-recording-fix | Feature 1214-build-recording-fix reached BUILT after build close. | 1797235941507 |
 | 1215-verifiers-flag-owner | Feature 1215-verifiers-flag-owner reached BUILT after build close. | 1797247950633 |
 | 1216-holistic-fix-edits | Feature 1216-holistic-fix-edits reached BUILT after build close. | 1797258372098 |
+| 1240-chat-compaction-recommendation | Feature 1240-chat-compaction-recommendation reached BUILT after build close. | 1797357357013 |
 | 1237-shared-findings-engine | Feature 1237-shared-findings-engine reached BUILT after build close. | 1797359797142 |
 | 1225-test-commands-enforce | Feature 1225-test-commands-enforce reached BUILT after build close. | 1797327605565 |
 | 650-workflows-prompt-alone | 650-workflows-prompt-alone | 1792720143991 |

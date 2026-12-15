@@ -47,7 +47,12 @@ import {
 import { activeRunStart, nextDecisionNumber, savedPointLimit } from "./counters.js";
 import type { AskPoint } from "../../shared/settings.js";
 import { isResumable, runProgress, WORKFLOW_STEPS } from "./step-table.js";
-import { planFiles } from "./run-facts.js";
+import { hostChat, planFiles, runStatusRows } from "./run-facts.js";
+import {
+  finalizeCompactionAdvice,
+  prepareCompactionAdvice,
+  type PendingCompactionAdvice,
+} from "./compaction-advice.js";
 import { decisionHeader, skipProblem, sourceChangedSinceVerify } from "./open-decision.js";
 import {
   activeRunRows,
@@ -84,6 +89,7 @@ import {
   nonNegativeInt,
   positiveInt,
   readRuns,
+  readStatusEvents,
   readStatusRows,
   readRunsAt,
   statusFile,
@@ -2171,6 +2177,32 @@ async function finish(ctx: RunContext): Promise<number> {
   // The step's tracker comment: header fields in one fixed order.
   let comment: string | null = null;
   const number = str(f.number);
+  const stepLabel =
+    number !== undefined && number.length > 0
+      ? number
+      : isResumable(workflow)
+        ? String(WORKFLOW_STEPS[workflow].find((s) => s.step === step)?.number ?? step)
+        : step;
+  let advice: PendingCompactionAdvice | null = null;
+  try {
+    const startAt = fs.existsSync(file) ? activeRunStart(file, workflow)?.at : undefined;
+    const activeRows =
+      typeof startAt === "string" ? runStatusRows(readStatusEvents(file), workflow, startAt) : [];
+    const chat = hostChat(process.env, undefined, ctx.log);
+    const top = git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? ctx.cwd;
+    advice = prepareCompactionAdvice({
+      chat,
+      runRows: activeRows,
+      step,
+      stepLabel,
+      cwd: top,
+      env: process.env,
+      log: ctx.log,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    ctx.log(`compaction advice error (fail-open): ${detail}`);
+  }
   if (number !== undefined) {
     const title = str(f.title);
     if (title === undefined) throw new CommandError(EXIT.USAGE, "--number needs --title");
@@ -2214,6 +2246,9 @@ async function finish(ctx: RunContext): Promise<number> {
       ref: linkRef,
       bodyFile: f.commentBody === true ? artifacts.find((a) => !isUrl(a)) : undefined,
     });
+    if (advice !== null && (advice.kind === "advised" || advice.kind === "carry")) {
+      comment = `${comment}\n\n${advice.sentence}`;
+    }
   }
 
   // --post: post, then record the engine-action row, then the step row and commit
@@ -2240,6 +2275,32 @@ async function finish(ctx: RunContext): Promise<number> {
     });
   }
 
+  const commentPosted = tracker !== undefined && "done" in tracker && tracker.done === true;
+  const preAdviceSize = fs.existsSync(file) ? fs.statSync(file).size : null;
+  const appendedAdviceLine = finalizeCompactionAdvice(advice, {
+    statusPath: file,
+    workflow,
+    step,
+    commentPosted,
+    log: ctx.log,
+  });
+  const rollbackAdviceRow = (): void => {
+    if (appendedAdviceLine === null || preAdviceSize === null || !fs.existsSync(file)) return;
+    try {
+      const expected = Buffer.from(appendedAdviceLine, "utf-8");
+      const current = fs.readFileSync(file);
+      if (
+        current.length === preAdviceSize + expected.length &&
+        current.subarray(preAdviceSize).equals(expected)
+      ) {
+        fs.truncateSync(file, preAdviceSize);
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      ctx.log(`compaction advice error (fail-open): ${detail}`);
+    }
+  };
+
   if (planTick !== undefined && planTick.ticked.length > 0)
     fs.writeFileSync(planTick.planFile, planTick.nextText);
   let written: ReturnType<typeof writeStepRow>;
@@ -2264,15 +2325,23 @@ async function finish(ctx: RunContext): Promise<number> {
       ctx.log,
     );
   } catch (err) {
+    rollbackAdviceRow();
     if (planTick !== undefined && planTick.ticked.length > 0)
       fs.writeFileSync(planTick.planFile, planTick.originalText);
     throw err;
   }
+  if (written.code !== EXIT.OK && written.code !== EXIT.NEEDS_HUMAN) rollbackAdviceRow();
   if (written.code !== EXIT.OK && planTick !== undefined && planTick.ticked.length > 0)
     fs.writeFileSync(planTick.planFile, planTick.originalText);
   if (written.code === EXIT.OK && planTick !== undefined) {
     for (const n of planTick.ticked) ctx.log(`ticked TASK ${n}`);
   }
+  const progressLine =
+    written.progressLine === undefined
+      ? undefined
+      : written.code === EXIT.OK && advice?.kind === "advised"
+        ? `${written.progressLine} · ${advice.sentence}`
+        : written.progressLine;
   const checks = gateChecks(ctx.cwd, {
     file,
     workflow,
@@ -2296,7 +2365,7 @@ async function finish(ctx: RunContext): Promise<number> {
     row: written.row,
     parentSha: written.row.parentSha,
     commit: written.commit,
-    ...(written.progressLine === undefined ? {} : { progressLine: written.progressLine }),
+    ...(progressLine === undefined ? {} : { progressLine }),
     ...(planTick === undefined ? {} : { ticked: written.code === EXIT.OK ? planTick.ticked : [] }),
     pass,
     generate,

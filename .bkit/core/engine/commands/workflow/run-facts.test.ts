@@ -312,6 +312,28 @@ describe("runStatusRows / stepsBlock / ciList", () => {
     ];
     expect(stepsBlock(rows as never).byStep["design-x"]).toEqual({ n: 1, totalMinutes: 10 });
   });
+
+  it("stepsBlock skips compaction-advice moment rows", () => {
+    const at = (m: number) => new Date(T0 + m * 60_000).toISOString();
+    const rows = [
+      { type: "workflow-started", workflow: "build", at: at(0) },
+      {
+        type: "compaction-advice",
+        workflow: "build",
+        at: at(4),
+        step: "build-x",
+        stepLabel: "3",
+        platform: "antigravity",
+        session: "fp:0123456789ab",
+        result: "advised",
+        size: 312480,
+        window: 300000,
+        posted: true,
+      },
+      { type: "step-done", workflow: "build", step: "build-x", at: at(10) },
+    ];
+    expect(stepsBlock(rows as never).byStep["build-x"]).toEqual({ n: 1, totalMinutes: 10 });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1357,6 +1379,622 @@ describe("agentContextBlock", () => {
     );
     expect(block).toBeUndefined();
   });
+
+  const opencodeDbFile = (
+    sessions: Array<{
+      id: string;
+      parentId?: string | null;
+      messages: Array<{
+        id: string;
+        seq: number;
+        time: number;
+        input: number;
+        cacheRead: number;
+        cacheWrite?: number;
+      }>;
+    }>,
+  ) => {
+    const dir = tmp();
+    const dbPath = path.join(dir, "opencode.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`create table session_v2 (id text primary key, project_id text, parent_id text, directory text, title text,
+      version text, agent text, time_created integer, time_updated integer, time_idle integer, idle_outcome text);
+      create table session_message (id text primary key, session_id text, type text, seq integer, time_created integer,
+      time_updated integer, data text)`);
+    const insSession = db.prepare(
+      "insert into session_v2 values (?, 'p', ?, '/tmp/repo', 't', '2.1.2', 'build', ?, ?, ?, 'succeeded')",
+    );
+    const insMsg = db.prepare("insert into session_message values (?, ?, 'assistant', ?, ?, ?, ?)");
+    for (const s of sessions) {
+      insSession.run(s.id, s.parentId ?? null, T0, T0 + 10_000, T0 + 10_000);
+      for (const m of s.messages) {
+        insMsg.run(
+          m.id,
+          s.id,
+          m.seq,
+          m.time,
+          m.time,
+          JSON.stringify({
+            id: m.id,
+            agent: "build",
+            model: { id: "anthropic/claude-opus-5.5", providerID: "openrouter", variant: "high" },
+            tokens: {
+              input: m.input,
+              output: 50,
+              reasoning: 0,
+              cache: { read: m.cacheRead, write: m.cacheWrite ?? 0 },
+            },
+            content: [],
+          }),
+        );
+      }
+    }
+    db.close();
+    return dbPath;
+  };
+
+  it("agentContextBlock reads opencode session peaks using input plus cacheRead only and counts advised, unadvised, and unreadable per chat fingerprint", () => {
+    const advisedId = "ses_advised_1";
+    const unadvisedId = "ses_unadvised_2";
+    const unreadableId = "ses_unreadable_3";
+    const dbPath = opencodeDbFile([
+      {
+        id: advisedId,
+        messages: [
+          {
+            id: "m1",
+            seq: 1,
+            time: T0 + 1000,
+            input: 200_000,
+            cacheRead: 120_000,
+            cacheWrite: 90_000,
+          },
+        ],
+      },
+      {
+        id: unadvisedId,
+        messages: [
+          {
+            id: "m2",
+            seq: 1,
+            time: T0 + 2000,
+            input: 250_000,
+            cacheRead: 60_000,
+            cacheWrite: 50_000,
+          },
+        ],
+      },
+    ]);
+    const rows = [
+      {
+        at: iso(T0 + 1500),
+        workflow: "build",
+        type: "compaction-advice",
+        step: "build-plan-tasks",
+        platform: "opencode",
+        session: chatFingerprint("opencode", advisedId),
+        result: "advised",
+        size: 320_000,
+        window: 300_000,
+        posted: true,
+      },
+      {
+        at: iso(T0 + 2500),
+        workflow: "build",
+        type: "compaction-advice",
+        step: "build-plan-tasks",
+        platform: "opencode",
+        session: chatFingerprint("opencode", unreadableId),
+        result: "unreadable",
+        reason: "missing",
+      },
+    ];
+
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: advisedId, opencodeDb: dbPath },
+      [
+        chatFingerprint("opencode", advisedId),
+        chatFingerprint("opencode", unadvisedId),
+        chatFingerprint("opencode", unreadableId),
+      ],
+      undefined,
+      ["opencode"],
+      { rows, window: 300_000, overrideSet: false },
+    );
+
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: { orchestrator: { peak: 320_000, runs: 2 } },
+      windowCrossedAdvised: 1,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 1,
+    });
+  });
+
+  it("agentContextBlock evaluates per-fingerprint peaks across multiple antigravity chats and dual-counts a recovered unreadable chat", () => {
+    const CHAT_A = "aaaa1111-1111-2222-3333-444455556666";
+    const CHAT_B = "bbbb2222-1111-2222-3333-444455556666";
+    const dir = antigravityDir([
+      { id: CHAT_A, lines: [plannerTurn(T0 + 1000, 300_000, 50_000)] },
+      { id: CHAT_B, lines: [plannerTurn(T0 + 2000, 260_000, 50_000)] },
+    ]);
+    const rows = [
+      {
+        at: iso(T0 + 500),
+        workflow: "build",
+        type: "compaction-advice",
+        step: "build-plan-tests",
+        platform: "antigravity",
+        session: chatFingerprint("antigravity", CHAT_A),
+        result: "unreadable",
+        reason: "no-tokens",
+      },
+      {
+        at: iso(T0 + 1500),
+        workflow: "build",
+        type: "compaction-advice",
+        step: "build-plan-tasks",
+        platform: "antigravity",
+        session: chatFingerprint("antigravity", CHAT_A),
+        result: "advised",
+        size: 350_000,
+        window: 300_000,
+        posted: true,
+      },
+    ];
+
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(CHAT_A, dir),
+      [chatFingerprint("antigravity", CHAT_A), chatFingerprint("antigravity", CHAT_B)],
+      undefined,
+      ["antigravity"],
+      { rows, window: 300_000, overrideSet: false },
+    );
+
+    expect(block).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 350_000, runs: 2 } },
+      windowCrossedAdvised: 1,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 1,
+    });
+  });
+
+  it("agentContextBlock emits context with sizeUnreadable on unreadable or tokenless recommend-once chats while preserving cross-host fallback", () => {
+    const TOKENLESS = "cccc3333-1111-2222-3333-444455556666";
+    const MISSING_AGY = "dddd4444-1111-2222-3333-444455556666";
+    const CLAUDE_CHAT = "eeee5555-1111-2222-3333-444455556666";
+
+    const tokenlessDir = antigravityDir([
+      {
+        id: TOKENLESS,
+        lines: [JSON.stringify({ type: "PLANNER_RESPONSE", created_at: iso(T0 + 1000) })],
+      },
+    ]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        antigravitySrc(TOKENLESS, tokenlessDir),
+        [chatFingerprint("antigravity", TOKENLESS)],
+        undefined,
+        ["antigravity"],
+        { rows: [], window: 300_000, overrideSet: false },
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: {},
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 1,
+    });
+
+    const emptyAgy = antigravityDir([]);
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        antigravitySrc(MISSING_AGY, emptyAgy),
+        [chatFingerprint("antigravity", MISSING_AGY)],
+        undefined,
+        ["antigravity"],
+        { rows: [], window: 300_000, overrideSet: false },
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: {},
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 1,
+    });
+
+    const populatedClaude = claudeDir([]);
+    const claudeSub = path.join(populatedClaude, "projects", "-tmp-repo", CLAUDE_CHAT, "subagents");
+    fs.mkdirSync(claudeSub, { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeSub, "agent-fallback.jsonl"),
+      turn(T0 + 1500, "m1", 100, 200, 4000) + "\n",
+    );
+    fs.writeFileSync(
+      path.join(claudeSub, "agent-fallback.meta.json"),
+      JSON.stringify({ agentType: "bkit-build-plan-tasks" }),
+    );
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        {
+          sessionId: undefined,
+          claudeDir: populatedClaude,
+          conversationId: MISSING_AGY,
+          appDataDir: emptyAgy,
+        },
+        [chatFingerprint("claude-code", CLAUDE_CHAT)],
+        undefined,
+        ["antigravity", "claude-code"],
+        { rows: [], window: 300_000, overrideSet: false },
+      ),
+    ).toEqual({
+      host: "claude-code",
+      byAgent: { "bkit-build-plan-tasks": { peak: 4300, runs: 1 } },
+    });
+  });
+
+  it("agentContextBlock emits recommend-once counts when AGY_CLI_AUTO_COMPACT_OVERRIDE is unset and omits them when set", () => {
+    const dir = antigravityDir([{ id: SID, lines: [plannerTurn(T0 + 1000, 300_000, 50_000)] }]);
+
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        antigravitySrc(SID, dir),
+        [chatFingerprint("antigravity", SID)],
+        undefined,
+        ["antigravity"],
+        { rows: [], window: 300_000, overrideSet: false },
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 0,
+    });
+
+    expect(
+      agentContextBlock(
+        T0,
+        T0 + 60_000,
+        { ...antigravitySrc(SID, dir), overrideSet: true },
+        [chatFingerprint("antigravity", SID)],
+        undefined,
+        ["antigravity"],
+        { rows: [], window: 300_000, overrideSet: true },
+      ),
+    ).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+    });
+  });
+
+  it("agentContextBlock measures a forked opencode session peak by member fingerprint without counting its parent", () => {
+    const parentId = "ses_parent";
+    const forkId = "ses_fork";
+    const dbPath = opencodeDbFile([
+      {
+        id: parentId,
+        messages: [
+          {
+            id: "m_parent",
+            seq: 1,
+            time: T0 - 30_000,
+            input: 100_000,
+            cacheRead: 20_000,
+          },
+        ],
+      },
+      {
+        id: forkId,
+        parentId,
+        messages: [
+          {
+            id: "m_fork",
+            seq: 1,
+            time: T0 + 5_000,
+            input: 260_000,
+            cacheRead: 60_000,
+            cacheWrite: 40_000,
+          },
+        ],
+      },
+    ]);
+
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { opencodeSessionId: forkId, opencodeDb: dbPath },
+      [chatFingerprint("opencode", forkId)],
+      undefined,
+      ["opencode"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+
+    expect(block).toEqual({
+      host: "opencode",
+      byAgent: { orchestrator: { peak: 320_000, runs: 1 } },
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 0,
+    });
+  });
+
+  const pbVarint = (n: number) => {
+    const out: number[] = [];
+    let rem = n;
+    do {
+      let b = rem % 128;
+      rem = Math.floor(rem / 128);
+      if (rem) b |= 128;
+      out.push(b);
+    } while (rem);
+    return Buffer.from(out);
+  };
+  const pbEncode = (...fields: Array<[number, number | string | Buffer]>): Buffer =>
+    Buffer.concat(
+      fields.map(([f, v]) => {
+        if (typeof v === "number") return Buffer.concat([pbVarint(f * 8), pbVarint(v)]);
+        const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v));
+        return Buffer.concat([pbVarint(f * 8 + 2), pbVarint(b.length), b]);
+      }),
+    );
+  const pbTimestamp = (t: number): Buffer =>
+    pbEncode([1, Math.floor(t / 1000)], [2, (t % 1000) * 1e6]);
+
+  it("agentContextBlock classifies an Antigravity db chat with tokenless gen_metadata as sizeUnreadable instead of peak 0", () => {
+    const CHAT_ID = "f0f0f0f0-1111-2222-3333-444455556666";
+    const appDataDir = tmp();
+    const dbFile = path.join(appDataDir, "conversations", `${CHAT_ID}.db`);
+    fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+    const db = new DatabaseSync(dbFile);
+    db.exec(`create table steps (idx integer primary key, step_type integer, status integer, metadata blob, step_payload blob);
+      create table gen_metadata (idx integer primary key, data blob, size integer);
+      create table trajectory_metadata_blob (id text primary key, data blob)`);
+    db.prepare("insert into trajectory_metadata_blob values ('main', ?)").run(
+      pbEncode([2, pbTimestamp(T0 + 1_000)], [6, CHAT_ID]),
+    );
+    db.prepare("insert into steps values (0, 15, 3, ?, ?)").run(
+      pbEncode([1, pbTimestamp(T0 + 5_000)]),
+      pbEncode([20, pbEncode([3, "done"])]),
+    );
+    // gen_metadata with model (1.19) and step idx (2), but no token block (1.4.*).
+    db.prepare("insert into gen_metadata values (0, ?, 0)").run(
+      pbEncode([1, pbEncode([19, "gemini-3.5-pro"])], [2, 0]),
+    );
+    db.close();
+
+    const block = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      { conversationId: CHAT_ID, appDataDir },
+      [chatFingerprint("antigravity", CHAT_ID)],
+      undefined,
+      ["antigravity"],
+      { rows: [], window: 300_000, overrideSet: false },
+    );
+
+    expect(block).toEqual({
+      host: "antigravity",
+      byAgent: {},
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 1,
+    });
+  });
+
+  it("agentContextBlock preserves unreadable recommend-once fallback block when closing Claude Code chat has no subagents", () => {
+    const CLAUDE_CHAT = "aaaa1313-1111-2222-3333-444455556666";
+    const MISSING_AGY = "bbbb1313-1111-2222-3333-444455556666";
+    const agyFp = chatFingerprint("antigravity", MISSING_AGY);
+    const emptyClaude = claudeDir([]);
+    const emptyAgy = antigravityDir([]);
+
+    const unreadableBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      {
+        sessionId: CLAUDE_CHAT,
+        claudeDir: emptyClaude,
+        conversationId: undefined,
+        appDataDir: emptyAgy,
+      },
+      [agyFp],
+      undefined,
+      ["claude-code", "antigravity"],
+      {
+        rows: [
+          {
+            at: iso(T0 + 1000),
+            workflow: "build",
+            type: "session",
+            platform: "antigravity",
+            session: agyFp,
+          },
+        ],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+
+    expect(unreadableBlock).toEqual({
+      host: "antigravity",
+      byAgent: {},
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 1,
+    });
+
+    const advisedBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      {
+        sessionId: CLAUDE_CHAT,
+        claudeDir: emptyClaude,
+        conversationId: undefined,
+        appDataDir: emptyAgy,
+      },
+      [agyFp],
+      undefined,
+      ["claude-code", "antigravity"],
+      {
+        rows: [
+          {
+            at: iso(T0 + 1500),
+            workflow: "build",
+            type: "compaction-advice",
+            step: "build-plan-tasks",
+            platform: "antigravity",
+            session: agyFp,
+            result: "advised",
+            size: 320_000,
+            window: 300_000,
+            posted: true,
+          },
+        ],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+
+    expect(advisedBlock).toEqual({
+      host: "antigravity",
+      byAgent: {},
+      windowCrossedAdvised: 1,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 0,
+    });
+  });
+
+  it("agentContextBlock lists compaction-advice sessions omitted from chats and counts recovered mid-step crossings", () => {
+    const CHAT_A = "aaaa1414-1111-2222-3333-444455556666";
+    const CHAT_B = "bbbb1414-1111-2222-3333-444455556666";
+    const CHAT_C = "cccc1414-1111-2222-3333-444455556666";
+    const CLAUDE_CHAT = "dddd1414-1111-2222-3333-444455556666";
+    const dir = antigravityDir([
+      { id: CHAT_A, lines: [plannerTurn(T0 + 1000, 100_000, 20_000)] },
+      { id: CHAT_B, lines: [plannerTurn(T0 + 2000, 300_000, 50_000)] },
+      { id: CHAT_C, lines: [plannerTurn(T0 + 3000, 270_000, 50_000)] },
+    ]);
+    const chatAFp = chatFingerprint("antigravity", CHAT_A);
+    const chatBFp = chatFingerprint("antigravity", CHAT_B);
+    const chatCFp = chatFingerprint("antigravity", CHAT_C);
+
+    // CHAT_B ran steps finish without a prior session row (omitted from chats), had an earlier
+    // unreadable row, and then recovered and crossed 350,000 tokens mid-step without advice.
+    const recoveredBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(CHAT_A, dir),
+      [chatAFp],
+      undefined,
+      ["antigravity"],
+      {
+        rows: [
+          {
+            at: iso(T0 + 500),
+            workflow: "build",
+            type: "compaction-advice",
+            step: "build-plan-tests",
+            platform: "antigravity",
+            session: chatBFp,
+            result: "unreadable",
+            reason: "no-tokens",
+          },
+        ],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+
+    expect(recoveredBlock).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 350_000, runs: 2 } },
+      windowCrossedAdvised: 0,
+      windowCrossedUnadvised: 1,
+      sizeUnreadable: 1,
+    });
+
+    const advisedRow = {
+      at: iso(T0 + 2500),
+      workflow: "build",
+      type: "compaction-advice",
+      step: "build-plan-tasks",
+      stepLabel: "Plan tasks",
+      platform: "antigravity",
+      session: chatCFp,
+      result: "advised",
+      size: 320_000,
+      window: 300_000,
+      posted: true,
+    };
+
+    // Run started without a chat ID and closed with no closing chat ID: chats is empty, but
+    // compaction.rows names an advised Antigravity chat.
+    const noClosingChatBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      antigravitySrc(undefined, dir),
+      [],
+      undefined,
+      [],
+      {
+        rows: [advisedRow],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+
+    expect(noClosingChatBlock).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 320_000, runs: 1 } },
+      windowCrossedAdvised: 1,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 0,
+    });
+
+    // Cross-host fallback when closing Claude Code chat has no subagents, chats is empty, and
+    // hosts names only claude-code while compaction.rows names an advised Antigravity chat.
+    const emptyClaude = claudeDir([]);
+    const crossHostBlock = agentContextBlock(
+      T0,
+      T0 + 60_000,
+      {
+        sessionId: CLAUDE_CHAT,
+        claudeDir: emptyClaude,
+        conversationId: undefined,
+        appDataDir: dir,
+      },
+      [],
+      undefined,
+      ["claude-code"],
+      {
+        rows: [advisedRow],
+        window: 300_000,
+        overrideSet: false,
+      },
+    );
+
+    expect(crossHostBlock).toEqual({
+      host: "antigravity",
+      byAgent: { orchestrator: { peak: 320_000, runs: 1 } },
+      windowCrossedAdvised: 1,
+      windowCrossedUnadvised: 0,
+      sizeUnreadable: 0,
+    });
+  });
 });
 
 describe("claudeTranscripts", () => {
@@ -1396,6 +2034,48 @@ describe("contextSource", () => {
     expect(contextSource({ CLAUDE_CODE_SESSION_ID: "cl" }, { platform: "unknown" })).toEqual({
       sessionId: undefined,
       conversationId: undefined,
+    });
+  });
+
+  it("contextSource populates opencodeSessionId only for opencode hostChat and sets overrideSet only when override env is non-empty", () => {
+    expect(
+      contextSource({ OPENCODE_SESSION_ID: "ses_1" }, { platform: "opencode", id: "ses_1" }),
+    ).toEqual({
+      sessionId: undefined,
+      conversationId: undefined,
+      opencodeSessionId: "ses_1",
+    });
+
+    // Inherited OPENCODE_SESSION_ID under another host must not leak into opencodeSessionId.
+    expect(
+      contextSource(
+        { CLAUDE_CODE_SESSION_ID: "cl", OPENCODE_SESSION_ID: "ses_inherited" },
+        { platform: "claude-code", id: "cl" },
+      ),
+    ).toEqual({
+      sessionId: "cl",
+      conversationId: undefined,
+    });
+
+    expect(
+      contextSource(
+        { ANTIGRAVITY_CONVERSATION_ID: "ag", AGY_CLI_AUTO_COMPACT_OVERRIDE: "350000" },
+        { platform: "antigravity", id: "ag" },
+      ),
+    ).toEqual({
+      sessionId: undefined,
+      conversationId: "ag",
+      overrideSet: true,
+    });
+
+    expect(
+      contextSource(
+        { ANTIGRAVITY_CONVERSATION_ID: "ag", AGY_CLI_AUTO_COMPACT_OVERRIDE: "   " },
+        { platform: "antigravity", id: "ag" },
+      ),
+    ).toEqual({
+      sessionId: undefined,
+      conversationId: "ag",
     });
   });
 });
@@ -1503,6 +2183,61 @@ describe("vitest.setup.ts host session isolation", TIMEOUT, () => {
       ANTIGRAVITY_CONVERSATION_ID: null,
       ANTIGRAVITY_APP_DATA_DIR: null,
       hostChat: { platform: "unknown" },
+    };
+    expect(JSON.parse(fs.readFileSync(observedFile, "utf-8"))).toEqual({
+      moduleEnv: stripped,
+      testEnv: stripped,
+    });
+  });
+
+  it("vitest.setup.ts strips BKIT_COMPACTION_ADVICE alongside host session vars", () => {
+    const root = process.cwd();
+    const dir = tmp();
+    const observedFile = path.join(dir, "observed-advice.json");
+    fs.writeFileSync(
+      path.join(dir, "vitest.config.mjs"),
+      `export default { test: { globals: true, maxWorkers: 1, include: ["probe.test.mjs"], setupFiles: [${JSON.stringify(path.join(root, "vitest.setup.ts"))}] } };\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "probe.test.mjs"),
+      [
+        'import fs from "node:fs";',
+        "const moduleEnv = {",
+        "  BKIT_COMPACTION_ADVICE: process.env.BKIT_COMPACTION_ADVICE ?? null,",
+        "  ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
+        "};",
+        'it("runs isolated from BKIT_COMPACTION_ADVICE", () => {',
+        `  fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({`,
+        "    moduleEnv,",
+        "    testEnv: {",
+        "      BKIT_COMPACTION_ADVICE: process.env.BKIT_COMPACTION_ADVICE ?? null,",
+        "      ANTIGRAVITY_CONVERSATION_ID: process.env.ANTIGRAVITY_CONVERSATION_ID ?? null,",
+        "    },",
+        "  }));",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      CI: "1",
+      BKIT_COMPACTION_ADVICE: "off",
+      ANTIGRAVITY_CONVERSATION_ID: "agy-live-conversation-789",
+    };
+    delete childEnv.NODE_V8_COVERAGE;
+    delete childEnv.BKIT_TEST_REPORT;
+    delete childEnv.BKIT_TEST_REPORT_DIR;
+    const run = spawnSync(
+      path.join(root, "node_modules", ".bin", "vitest"),
+      ["run", "--root", dir, "--config", path.join(dir, "vitest.config.mjs")],
+      { cwd: root, encoding: "utf-8", timeout: localLimit(25_000), env: childEnv },
+    );
+    const output = `${run.stdout}${run.stderr}`;
+    expect(run.error, output).toBeUndefined();
+    expect(run.status, output).toBe(0);
+    const stripped = {
+      BKIT_COMPACTION_ADVICE: null,
+      ANTIGRAVITY_CONVERSATION_ID: null,
     };
     expect(JSON.parse(fs.readFileSync(observedFile, "utf-8"))).toEqual({
       moduleEnv: stripped,

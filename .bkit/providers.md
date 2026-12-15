@@ -652,6 +652,26 @@ Configure one compaction threshold in `package.json` under `bkit.autoCompactWind
 
 **Floor:** keep the window well above the largest single tool result plus the recent turns kept after a summary. Claude ends an agent whose context refills to the limit within 3 turns of a summary, 3 times in a row (`Autocompact is thrashing`).
 
+### Per-surface compaction behaviour
+
+At `bkit steps finish`, bkit resolves the calling host surface (`hostChat` platform plus whether `AGY_CLI_AUTO_COMPACT_OVERRIDE` is non-empty) against its canonical host table. `bkit steps done` and `bkit steps gate` never check chat size. Export `BKIT_COMPACTION_ADVICE=off` to disable live advice without changing `bkit.autoCompactWindow`.
+
+<!-- prettier-ignore -->
+| Host surface | bkit action | Engine key | Size source | Compact command | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | `native` | `claude-code:false` | Native setting | `/compact` | Claude manages automatic compaction natively. |
+| Codex | `native` | `codex:false` | Native setting | `/compact` | Codex manages automatic compaction natively. |
+| Antigravity App (2.0) | `recommend-once` | `antigravity:false` | `transcript.jsonl` tail (`PLANNER_RESPONSE` `input_tokens + cache_read_tokens`) | `/compact` | bkit recommends compaction once per chat per run at `bkit steps finish`. |
+| Antigravity CLI (no override) | `recommend-once` | `antigravity:false` | `transcript.jsonl` tail (`PLANNER_RESPONSE` `input_tokens + cache_read_tokens`) | `/compact` | Set `AGY_CLI_AUTO_COMPACT_OVERRIDE` to switch to automatic threshold compaction. |
+| Antigravity CLI (`AGY_CLI_AUTO_COMPACT_OVERRIDE` set) | `native` | `antigravity:true` | Native override | `/compact` | The explicit override variable wins over live recommendations. |
+| Antigravity IDE (pre-2.0) | `recommend-once` | `antigravity:false` | `transcript.jsonl` tail (`PLANNER_RESPONSE` `input_tokens + cache_read_tokens`) | `/compact` | Pre-2.0 builds are unverified. bkit records `sizeUnreadable` when no readable transcript exists. |
+| Antigravity subagents and swarm workers | `limitation` | `unknown:false` | Excluded | none | Workers never run step verbs, and only a human can run `/compact`. |
+| OpenCode | `recommend-once` | `opencode:false` | `opencode.db` `session_message` (`tokens.input + tokens.cache.read`) | `/compact` or `/summarize` | Live reads reflect the latest completed assistant turn, which is one call behind during a tool call. |
+| Cursor (CLI and IDE) | `limitation` | `cursor:false` | No local token count | `/summarize` | Local Cursor files hold no token counts, and `stop` hook follow-ups reach the model as plain text. Cursor IDE is unverified. |
+| Unknown or undetected host | `limitation` | `unknown:false` | None | none | Unidentified host surfaces emit no recommendation and fail open. |
+
+**Nested shell inheritance:** When another host runs inside a shell started by Claude Code, `CLAUDE_CODE_SESSION_ID` can be inherited. `hostChat` drops the inherited ID only when a recognized inner host process appears above `claude` in process ancestry. When the inner host process is unrecognized or `claude` is absent from ancestry, `hostChat` classifies the run as `claude-code` (`native`) and skips advice.
+
 **Compression proxies:** bkit ships none (caveman, Headroom). On 456 real Claude transcripts they saved ~1-3% of token cost. Both keep the prompt cache intact, so each tool result is compressed once on arrival and reused, and tool results >= 2 KB are 27% of cost. Headroom's Kompress text model rewrote code (`=> void` → `void`). The method, the results and scripts to measure your own sessions are in the [comparison](https://github.com/cbartens/bkit/blob/main/tests/experiments/compression/reports/bkit-caveman-headroom-compression-proxy-comparison.md). bkit cuts reading instead, losslessly: § ReadGuard, plus `Code reads` / `Narrow text search first` in `.agents/rules.md`.
 
 ## MCP project scope

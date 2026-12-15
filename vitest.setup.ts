@@ -80,6 +80,7 @@ delete process.env.CURSOR_CONVERSATION_ID;
 delete process.env.ANTIGRAVITY_CONVERSATION_ID;
 delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
+delete process.env.BKIT_COMPACTION_ADVICE;
 
 // No test journals into a real run: `runCommand` appends `engine-call` rows to the active
 // run's `status.jsonl` found from the cwd, and a test run from this repo's own worktree would

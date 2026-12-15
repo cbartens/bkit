@@ -3659,3 +3659,86 @@ describe("decision rows: decided provenance", () => {
     expect(validate(decisionEvent("legacy", { by: subagent })).ok).toBe(true);
   });
 });
+
+describe("validate — outcome context host and compaction advice counts", () => {
+  it("validate accepts outcome context with opencode host and compaction advice counts, keeps legacy rows valid, and rejects unknown host", () => {
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_301,
+          run: { parentSha: "sha-opencode-ok" },
+          context: {
+            host: "opencode",
+            byAgent: { orchestrator: { peak: 320_000, runs: 1 } },
+            windowCrossedAdvised: 1,
+            windowCrossedUnadvised: 0,
+            sizeUnreadable: 0,
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_302,
+          run: { parentSha: "sha-antigravity-counts" },
+          context: {
+            host: "antigravity",
+            byAgent: {},
+            windowCrossedAdvised: 0,
+            windowCrossedUnadvised: 2,
+            sizeUnreadable: 1,
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    // Legacy rows without compaction advice counts remain valid.
+    expect(
+      validate(
+        outcomeEvent({
+          ts: 6_303,
+          run: { parentSha: "sha-legacy-ctx" },
+          context: {
+            host: "claude-code",
+            byAgent: { planner: { peak: 50_000, runs: 1 } },
+          },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    for (const host of ["cursor", "codex", "unknown-host", ""]) {
+      const res = validate(
+        outcomeEvent({
+          ts: 6_304,
+          run: { parentSha: `sha-bad-host-${host}` },
+          context: { host, byAgent: {} },
+        }),
+      );
+      expect(res.ok, `host=${JSON.stringify(host)}`).toBe(false);
+    }
+  });
+
+  it("validate rejects negative or non-integer compaction advice counts on outcome context", () => {
+    const fields = ["windowCrossedAdvised", "windowCrossedUnadvised", "sizeUnreadable"] as const;
+    const badValues: unknown[] = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1", null];
+
+    for (const field of fields) {
+      for (const value of badValues) {
+        const res = validate(
+          outcomeEvent({
+            ts: 6_305,
+            run: { parentSha: `sha-bad-${field}` },
+            context: {
+              host: "antigravity",
+              byAgent: {},
+              [field]: value,
+            },
+          }),
+        );
+        expect(res.ok, `${field}=${String(value)}`).toBe(false);
+      }
+    }
+  });
+});

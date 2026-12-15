@@ -114,7 +114,22 @@ function runFigureSections(f, source) {
             h.source,
         ])));
     }
-    const { compactionRereads } = f;
+    const { compactionRereads, compactionAdvice } = f;
+    if (compactionAdvice.runs > 0) {
+        out.push("### Compaction recommendations", "");
+        out.push(...table(["Runs", "Advised", "Unadvised", "Unreadable"], [
+            [
+                compactionAdvice.runs,
+                compactionAdvice.advised,
+                compactionAdvice.unadvised,
+                compactionAdvice.unreadable,
+            ],
+        ]));
+        if (compactionAdvice.midStepDecisionNeeded) {
+            const crossing = compactionAdvice.recentAdvised + compactionAdvice.recentUnadvised;
+            out.push(`Mid-step hook decision flag: ${compactionAdvice.recentUnadvised} of ${crossing} window-crossing chats went unadvised across the last ${compactionAdvice.recentRuns} recommend-once runs (more than 1 in 5). Revisit the deferred mid-step hook decision.`, "");
+        }
+    }
     out.push("### Post-compaction rules re-reads", "");
     if (compactionRereads.rate === null) {
         out.push("No compactions recorded (0/0, n/a).", "");

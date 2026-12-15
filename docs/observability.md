@@ -40,6 +40,8 @@ flowchart LR
 | --- | --- | --- |
 | Command result and exit code | CLI dispatcher | Standard output carries the result. Standard error carries diagnostics. |
 | Workflow steps, engine calls, corrections and CI handoff | Workflow commands | The feature's `status.jsonl` and close summary. |
+| Compaction recommendation (`compaction-advice`) | `bkit steps finish` | The feature's `status.jsonl`, step progress line and tracker comment; unreadable and fail-open diagnostics on stderr (`[bkit-steps]`). |
+| Compaction close counts & mid-step flag | `bkit workflows close` and `bkit stats` | `outcome.context` (`windowCrossedAdvised`, `windowCrossedUnadvised`, `sizeUnreadable`) in `.bkit/stats.jsonl`, `### Compaction recommendations` and the `> 1/5` mid-step hook decision flag in `bkit stats`, and undelivered-advice warnings on stderr (`[bkit-workflows]`). |
 | Compliance, counters, outcomes and completeness | Grader and workflow close | `.bkit/stats.jsonl` and the project stats report. |
 | Tool failures and tracker reporting failures | Command journal and tracker adapter | `.bkit/friction.jsonl` and the bounded diagnostics described below. |
 | Guard retries | `bkit guard retries` over the guard hooks' retry log | `.bkit/friction.jsonl` rows keyed `guard-retry-{rule}`, `recurrenceCount` = retries counted. The commands stay in the private outbox. |
@@ -156,6 +158,19 @@ Compliance grader stderr. Canonical grep patterns:
 - `[bkit-telemetry] journal write failed: {message}` — the engine-call / friction journal at command dispatch could not write a row; logged once per command run, the command's exit code is unchanged. An invocation-bound call (`--invocation`) writes its `engine-call` row to the issuing run's own `status.jsonl`, never another worktree's, so `bkit completeness check` counts it; `bkit status invocation` records itself as the run's `invocation` event instead, and a runless audit or utility invocation writes no row.
 
 The journal seam writes `engine-call` and `friction` rows to the active run's `status.jsonl` / `.bkit/friction.jsonl`. `BKIT_ENGINE_JOURNAL=off` is its kill switch: any other value (or unset) leaves it on. A command git launched (a hook, seen by `GIT_EXEC_PATH` in its environment) writes no `engine-call` row; its friction row is still written. A command run while the run's repo has a rebase paused (its git dir holds `rebase-merge` or `rebase-apply`) writes no `engine-call` row either, so `git rebase --continue` finds no unstaged change in the tracked `status.jsonl`. Rows are evidence for `bkit completeness check`; the seam never changes an exit code.
+
+### `[bkit-steps]` prefix
+
+Step-command stderr from `bkit steps finish`. Compaction advice is fail-open and never changes the step's exit code or commit. Setting `BKIT_COMPACTION_ADVICE=off` disables the once-per-chat compaction recommendation. Any other value or an unset variable leaves it on. Canonical grep patterns:
+
+- `[bkit-steps] compaction advice: size unreadable for {platform} chat {fingerprint} ({reason})` — the live context-size reader returned `missing`, `unparseable`, `no-tokens` or `oversize-record`. The command logs this line once per chat per run alongside one `compaction-advice` row with `result: "unreadable"`.
+- `[bkit-steps] compaction advice error (fail-open): {message}` — an unexpected error occurred during compaction advice preparation, finalization or rollback. The step exit code, comment and commit stay intact.
+
+### `[bkit-workflows]` prefix
+
+Workflow lifecycle stderr (`bkit workflows close`). Canonical grep patterns:
+
+- `[bkit-workflows] compaction advice: undelivered recommendation from step {step} for chat {fingerprint}` — emitted once per unclosed `compaction-advice` `advised` (`posted: false`) row that had no later `delivered` row before close.
 
 ### `[bkit-status-holes]` prefix
 

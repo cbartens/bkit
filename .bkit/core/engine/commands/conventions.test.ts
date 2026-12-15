@@ -190,6 +190,8 @@ const HELPER_SOURCES = new Set([
   path.join("commands", "workflow", "tests-base.ts"),
   // The JUnit reader and one-file test runner, read by `tests` and the base-commit check.
   path.join("commands", "workflow", "junit.ts"),
+  // Per-host compaction state lookup and once-per-chat advice helper, read by `steps` and `run-facts`.
+  path.join("commands", "workflow", "compaction-advice.ts"),
   // The pinned-checksum check behind `ci pins`.
   path.join("commands", "ci", "pins.ts"),
   // Committed-tree gate receipts used by `ci push-gate`.

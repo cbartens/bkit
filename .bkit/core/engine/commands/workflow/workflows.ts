@@ -130,6 +130,7 @@ import {
   runStatusRows,
   stepsBlock,
   timeBlock,
+  undeliveredCompactionAdvice,
 } from "./run-facts.js";
 import { buildSummary, refOf, SUMMARY_WORKFLOWS, type SummaryWorkflow } from "./summary.js";
 import { parsePlans, parseWorkstreams } from "./plans.js";
@@ -1610,17 +1611,26 @@ export function closeWorkflow(
           .filter((r) => byWorkflow(r) === workflow && Number(r.ts) >= startKnown);
   const home = os.homedir();
   const closingChat = hostChat(process.env, undefined, log);
+  const ctxSource = contextSource(process.env, closingChat);
   const context =
     startKnown === undefined
       ? undefined
       : agentContextBlock(
           startKnown,
           endMs,
-          contextSource(process.env, closingChat),
+          ctxSource,
           runChats(runRowsOf),
           log,
           runHosts(runRowsOf),
+          {
+            rows: runRowsOf,
+            window: readBkitConfig(where.tree).autoCompactWindow,
+            overrideSet: ctxSource.overrideSet ?? false,
+          },
         );
+  for (const u of undeliveredCompactionAdvice(runRowsOf)) {
+    log(`compaction advice: undelivered recommendation from step ${u.step} for chat ${u.session}`);
+  }
   const issue = issueIdOf(o.fid, "github");
   const models =
     startKnown === undefined

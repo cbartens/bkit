@@ -9,7 +9,9 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  computeAgentContext,
   computeChallengeGate,
+  computeCompactionAdvice,
   computeComplianceRates,
   computeCounts,
   computeDeferralDiscipline,
@@ -1175,5 +1177,162 @@ describe("runAnalysis — full report (WS4-T3)", () => {
     expect(byRunReport.reportLines.join("\n")).toContain(
       "[bkit-analysis] (workflow) Post-compaction rules re-reads: 4/6 (66.7%)",
     );
+  });
+});
+
+describe("computeCompactionAdvice and computeAgentContext empty-byAgent guard", () => {
+  const compactionOutcome = (ts: number, context: OutcomeRow["context"]): OutcomeRow => ({
+    ...outcomeRow(ts, 10, 1),
+    by: { workflow: "build", step: "build-close-workflow" },
+    context,
+  });
+
+  it("computeCompactionAdvice sums advised, unadvised, and unreadable counts across outcome rows and surfaces runFigureLines", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-compaction-advice-"));
+    try {
+      const rows: OutcomeRow[] = [
+        compactionOutcome(1_700_000_001_000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 340_000, runs: 2 } },
+          windowCrossedAdvised: 2,
+          windowCrossedUnadvised: 1,
+          sizeUnreadable: 0,
+        }),
+        compactionOutcome(1_700_000_002_000, {
+          host: "opencode",
+          byAgent: { orchestrator: { peak: 310_000, runs: 1 } },
+          windowCrossedAdvised: 1,
+          windowCrossedUnadvised: 0,
+          sizeUnreadable: 2,
+        }),
+        compactionOutcome(1_700_000_003_000, {
+          host: "claude-code",
+          byAgent: { planner: { peak: 80_000, runs: 1 } },
+        }),
+      ];
+
+      const summary = computeCompactionAdvice(rows);
+      expect(summary).toMatchObject({
+        runs: 2,
+        advised: 3,
+        unadvised: 1,
+        unreadable: 2,
+      });
+
+      const ledgerPath = path.join(tmpDir, "stats.jsonl");
+      fs.writeFileSync(ledgerPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
+      const report = runAnalysis([ledgerPath]);
+      expect(report.runs.workflow.compactionAdvice).toMatchObject({
+        runs: 2,
+        advised: 3,
+        unadvised: 1,
+        unreadable: 2,
+      });
+      const adviceLine = report.reportLines.find((l) =>
+        /compaction.*advised.*unadvised.*unreadable/i.test(l),
+      );
+      expect(adviceLine).toBeDefined();
+      expect(adviceLine).toContain("3");
+      expect(adviceLine).toContain("1");
+      expect(adviceLine).toContain("2");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("computeCompactionAdvice flags midStepDecisionNeeded only when more than 1 in 5 crossing chats went unadvised over the last 20 runs", () => {
+    const exactBoundary = computeCompactionAdvice([
+      compactionOutcome(1_700_000_010_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 350_000, runs: 5 } },
+        windowCrossedAdvised: 4,
+        windowCrossedUnadvised: 1,
+        sizeUnreadable: 0,
+      }),
+    ]);
+    expect(exactBoundary.midStepDecisionNeeded).toBe(false);
+
+    const noCrossings = computeCompactionAdvice([
+      compactionOutcome(1_700_000_011_000, {
+        host: "antigravity",
+        byAgent: {},
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 2,
+      }),
+    ]);
+    expect(noCrossings.midStepDecisionNeeded).toBe(false);
+
+    const aboveBoundary = computeCompactionAdvice([
+      compactionOutcome(1_700_000_012_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 350_000, runs: 9 } },
+        windowCrossedAdvised: 7,
+        windowCrossedUnadvised: 2,
+        sizeUnreadable: 0,
+      }),
+    ]);
+    expect(aboveBoundary.midStepDecisionNeeded).toBe(true);
+  });
+
+  it("computeCompactionAdvice ignores runs older than the last 20 recommend-once runs for the mid-step flag", () => {
+    const rows: OutcomeRow[] = [];
+    for (let i = 0; i < 5; i++) {
+      rows.push(
+        compactionOutcome(1_700_000_100_000 + i * 1000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+          windowCrossedAdvised: 0,
+          windowCrossedUnadvised: 10,
+          sizeUnreadable: 0,
+        }),
+      );
+    }
+    for (let i = 0; i < 20; i++) {
+      rows.push(
+        compactionOutcome(1_700_000_200_000 + i * 1000, {
+          host: "antigravity",
+          byAgent: { orchestrator: { peak: 350_000, runs: 1 } },
+          windowCrossedAdvised: 1,
+          windowCrossedUnadvised: 0,
+          sizeUnreadable: 0,
+        }),
+      );
+    }
+
+    const summary = computeCompactionAdvice(rows);
+    expect(summary).toMatchObject({
+      runs: 25,
+      advised: 20,
+      unadvised: 50,
+      unreadable: 0,
+      midStepDecisionNeeded: false,
+    });
+  });
+
+  it("computeAgentContext skips unreadable-only empty byAgent runs when counting recorded agent context runs", () => {
+    const rows: OutcomeRow[] = [
+      compactionOutcome(1_700_000_300_000, {
+        host: "antigravity",
+        byAgent: {},
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 1,
+      }),
+      compactionOutcome(1_700_000_301_000, {
+        host: "antigravity",
+        byAgent: { orchestrator: { peak: 120_000, runs: 1 } },
+        windowCrossedAdvised: 0,
+        windowCrossedUnadvised: 0,
+        sizeUnreadable: 0,
+      }),
+    ];
+
+    const report = computeAgentContext(rows);
+    expect(report.outcomes).toBe(2);
+    expect(report.recorded).toBe(1);
+    expect(report.byAgent).toEqual([
+      { agent: "orchestrator", subagents: 1, runs: 1, peak: 120_000, overCap: 0 },
+    ]);
   });
 });
