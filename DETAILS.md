@@ -358,7 +358,7 @@ flowchart LR
   end
   nscripts_harvest["scripts/harvest<br/>183 symbols · 4 files"]
   n_bkit_core_engine_commands -->|592| n_bkit_core_engine_ledgers
-  n_bkit_core_engine_commands -->|500| n_bkit_core_engine_shared
+  n_bkit_core_engine_commands -->|502| n_bkit_core_engine_shared
   n_bkit_core_engine_commands -->|246| n_bkit_core_engine_install
   n_bkit_core_engine_install -->|200| n_bkit_core_engine_shared
   n_bkit_core_engine_checks -->|166| n_bkit_core_engine_shared

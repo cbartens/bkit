@@ -17,7 +17,8 @@ import { LOOPS } from "./loops.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
-import { EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
+import { ALLOWANCE_ROW, EXIT_NO_STATUS, FILE_FLAG, GROUP_FLAG, STEP_FLAG, WORKFLOW_FLAG, activeRunStart, frozenAskSetting, grantCount, positiveInt, readRuns, readStatusRows, statusFile, str, } from "./status.js";
+export { ALLOWANCE_ROW, activeRunStart, frozenAskSetting, grantCount };
 /** A round's free-text scope for the owner's loop question: one line, so it cannot add lines to it. */
 const scopeText = (scope) => typeof scope === "string" && oneLine(scope) !== "" ? oneLine(scope, 120) : "unscoped";
 /** An ask point by name (`build.verify`); an unknown name is a usage error. */
@@ -81,28 +82,6 @@ const ALL_RUNS_FLAG = {
     type: "boolean",
     help: "count every run of the workflow in --file, not only the active one",
 };
-/** The `workflow-started` row that opened `workflow`'s active run; undefined with no file or no run. */
-export function activeRunStart(file, workflow) {
-    if (!fs.existsSync(file))
-        return undefined;
-    return readStatusRows(file)
-        .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
-        .sort((a, b) => String(a.at).localeCompare(String(b.at)))
-        .at(-1);
-}
-/** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
-export function frozenAskSetting(file, workflow, point) {
-    const limits = activeRunStart(file, workflow)?.limits;
-    const frozen = limits !== null && typeof limits === "object"
-        ? limits[point]
-        : undefined;
-    if (frozen === null || typeof frozen !== "object")
-        return undefined;
-    const { ask, max } = frozen;
-    return typeof ask === "boolean" && Number.isInteger(max) && max >= 0
-        ? { ask, max: max }
-        : undefined;
-}
 /** Rows of `type` in `workflow`'s active run (since its last workflow-started row). */
 function typedRowCount(file, workflow, type) {
     const rows = readStatusRows(file);
@@ -163,29 +142,6 @@ export function spendCorrection(file, workflow, scope, operation, limit, extra =
     }));
     spent.add(operation);
     return verdict(true, false);
-}
-/** The row `counters grant` writes: the owner gave one loop one more full allowance. */
-export const ALLOWANCE_ROW = "allowance-granted";
-/**
- * Allowances granted to `point` (and `group`, when given) in `workflow`'s active run, or
- * across every run of the file with `allRuns`.
- */
-export function grantCount(file, workflow, point, group, allRuns) {
-    if (!fs.existsSync(file))
-        return 0;
-    const rows = readStatusRows(file);
-    let start = -1;
-    if (!allRuns)
-        rows.forEach((r, i) => {
-            if (r.type === "workflow-started" && r.workflow === workflow)
-                start = i;
-        });
-    return rows
-        .slice(start + 1)
-        .filter((r) => r.type === ALLOWANCE_ROW &&
-        r.workflow === workflow &&
-        r.point === point &&
-        (group === undefined || r.group === group)).length;
 }
 /** The index of the last element `test` accepts, or -1. */
 function lastIndex(items, test) {

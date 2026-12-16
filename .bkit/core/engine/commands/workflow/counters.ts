@@ -50,17 +50,23 @@ import {
   wholeNumber,
 } from "../lib.js";
 import {
+  ALLOWANCE_ROW,
   EXIT_NO_STATUS,
   FILE_FLAG,
   GROUP_FLAG,
   STEP_FLAG,
   WORKFLOW_FLAG,
+  activeRunStart,
+  frozenAskSetting,
+  grantCount,
   positiveInt,
   readRuns,
   readStatusRows,
   statusFile,
   str,
 } from "./status.js";
+
+export { ALLOWANCE_ROW, activeRunStart, frozenAskSetting, grantCount };
 
 /** A round's free-text scope for the owner's loop question: one line, so it cannot add lines to it. */
 const scopeText = (scope: unknown): string =>
@@ -153,36 +159,6 @@ const ALL_RUNS_FLAG = {
   help: "count every run of the workflow in --file, not only the active one",
 } as const;
 
-/** The `workflow-started` row that opened `workflow`'s active run; undefined with no file or no run. */
-export function activeRunStart(
-  file: string,
-  workflow: string,
-): Record<string, unknown> | undefined {
-  if (!fs.existsSync(file)) return undefined;
-  return readStatusRows(file)
-    .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
-    .at(-1);
-}
-
-/** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
-export function frozenAskSetting(
-  file: string,
-  workflow: string,
-  point: AskPoint,
-): AskSetting | undefined {
-  const limits = activeRunStart(file, workflow)?.limits;
-  const frozen =
-    limits !== null && typeof limits === "object"
-      ? (limits as Record<string, unknown>)[point]
-      : undefined;
-  if (frozen === null || typeof frozen !== "object") return undefined;
-  const { ask, max } = frozen as Record<string, unknown>;
-  return typeof ask === "boolean" && Number.isInteger(max) && (max as number) >= 0
-    ? { ask, max: max as number }
-    : undefined;
-}
-
 /** Rows of `type` in `workflow`'s active run (since its last workflow-started row). */
 function typedRowCount(file: string, workflow: string, type: string): number {
   const rows = readStatusRows(file);
@@ -265,38 +241,6 @@ export function spendCorrection(
   );
   spent.add(operation);
   return verdict(true, false);
-}
-
-/** The row `counters grant` writes: the owner gave one loop one more full allowance. */
-export const ALLOWANCE_ROW = "allowance-granted";
-
-/**
- * Allowances granted to `point` (and `group`, when given) in `workflow`'s active run, or
- * across every run of the file with `allRuns`.
- */
-export function grantCount(
-  file: string,
-  workflow: string,
-  point: AskPoint,
-  group: number | undefined,
-  allRuns: boolean,
-): number {
-  if (!fs.existsSync(file)) return 0;
-  const rows = readStatusRows(file);
-  let start = -1;
-  if (!allRuns)
-    rows.forEach((r, i) => {
-      if (r.type === "workflow-started" && r.workflow === workflow) start = i;
-    });
-  return rows
-    .slice(start + 1)
-    .filter(
-      (r) =>
-        r.type === ALLOWANCE_ROW &&
-        r.workflow === workflow &&
-        r.point === point &&
-        (group === undefined || r.group === group),
-    ).length;
 }
 
 /** The index of the last element `test` accepts, or -1. */

@@ -9,7 +9,6 @@ import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
 import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
-import { frozenAskSetting, grantCount } from "./counters.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
 import { gateRerun, groupHandoverClosed, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
 import { WORKFLOW_STEPS, isResumable, recoveryTarget, resumePoint, } from "./step-table.js";
@@ -131,6 +130,51 @@ export function positiveInt(value, flag) {
     return Number(s);
 }
 export const str = (v) => (v === undefined ? undefined : String(v));
+/** The `workflow-started` row that opened `workflow`'s active run; undefined with no file or no run. */
+export function activeRunStart(file, workflow) {
+    if (!fs.existsSync(file))
+        return undefined;
+    return readStatusRows(file)
+        .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
+        .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+        .at(-1);
+}
+/** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
+export function frozenAskSetting(file, workflow, point) {
+    const limits = activeRunStart(file, workflow)?.limits;
+    const frozen = limits !== null && typeof limits === "object"
+        ? limits[point]
+        : undefined;
+    if (frozen === null || typeof frozen !== "object")
+        return undefined;
+    const { ask, max } = frozen;
+    return typeof ask === "boolean" && Number.isInteger(max) && max >= 0
+        ? { ask, max: max }
+        : undefined;
+}
+/** The row `counters grant` writes: the owner gave one loop one more full allowance. */
+export const ALLOWANCE_ROW = "allowance-granted";
+/**
+ * Allowances granted to `point` (and `group`, when given) in `workflow`'s active run, or
+ * across every run of the file with `allRuns`.
+ */
+export function grantCount(file, workflow, point, group, allRuns) {
+    if (!fs.existsSync(file))
+        return 0;
+    const rows = readStatusRows(file);
+    let start = -1;
+    if (!allRuns)
+        rows.forEach((r, i) => {
+            if (r.type === "workflow-started" && r.workflow === workflow)
+                start = i;
+        });
+    return rows
+        .slice(start + 1)
+        .filter((r) => r.type === ALLOWANCE_ROW &&
+        r.workflow === workflow &&
+        r.point === point &&
+        (group === undefined || r.group === group)).length;
+}
 // ---------------------------------------------------------------------------
 // route
 // ---------------------------------------------------------------------------
