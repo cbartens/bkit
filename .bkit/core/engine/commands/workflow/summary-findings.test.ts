@@ -600,7 +600,7 @@ describe("challenge resolution evidence", () => {
     const resolved = challengeResolution(
       input({
         rows: [started, round1Row, r1Rejected, round2Row, r2Confirmed, verifyDone],
-        read: (p) => (p === "verify.md" ? "Verdict: PASS\nTasks: 3\n<!-- verdict:end -->\n" : null),
+        read: readFiles({ "verify.md": "Verdict: PASS\nTasks: 3\n<!-- verdict:end -->\n" }),
       }),
       round1Row,
       1,
