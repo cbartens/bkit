@@ -65,7 +65,7 @@ $ARGUMENTS
     2. Set `PAUSE_POINT`: `UNSETTLED` → `build.challenge`, `UNPROVEN` → `build.verify`, else `build.{from}`.
     3. **If** `from` = `challenge` → restore the tasks:
        - Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5.
-       - Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`, `fixTaskIds` and `overflowIds`.
+       - Hold `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` and `overflowIds` as `CHALLENGE_OVERFLOW_IDS`.
        - NEVER go on to Step 11 sub-step 6: the pause routes.
     4. Route on `status resume`:
        - **If** `questions` = 0 → rewrite using **Decision Pause** step 2's question form:
@@ -89,7 +89,7 @@ $ARGUMENTS
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
 - **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
-- **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+- **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
 - **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
@@ -121,7 +121,7 @@ An unconfigured host keeps its wait mechanism.
 
 ## 🤖 Failure Path
 
-Steps 7–14 code, test, gate, challenge, verify or CI failures hold `/bkit-debug {FID}` as `NEXT_STEP`.
+Steps 7-14 code, test, gate, challenge, verify or CI failures hold `/bkit-debug {FID}` as `NEXT_STEP`.
 
 Blocker, missing-plan, lock, auth and argument failures omit `NEXT_STEP`.
 Drop `--next-step` when `NEXT_STEP` is not held.
@@ -170,7 +170,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-decision --position=next
    ```
    Hold `value` as `DECISION`.
-2. Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
+2. Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → set `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`, `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10, or `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log` otherwise:
 
    ```bash
    "{BKIT}" tests base --log="{GATE_LOG}" --file="{STATUS}" --workflow=build --out="{OUTBOX}/base-check.json" --diagnose
@@ -199,7 +199,7 @@ A resume reads `verificationRecovery` before this section applies or asks for an
      - Title each item `Task {N}` from its `TASK {N}` gap line, so a decision tick finds the task. A gap with no task number gets its description as the title.
      - A fixable gap → options `Accept` and `Fix now`, with a recommendation per item.
      - `forbids it` gap: hard blocker; title it with its one file and rule; `Fix now` adds opt-out.
-     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → hard blocker titled `Task {N} — {file} — Sensitive files` (or `{file} — Sensitive files` when untasked); state `{change}` on `{file}` in plain English, options `Accept` and `Fix now` (approves that change), `Recommended: none — only you can approve a sensitive-file change`.
+     - A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`.
      - Any unfixable gap (`no-test-first`, `test-first-malformed`, `test-first-unread`, `exception-refused`, `test-loosened`, or a holistic gap, logged `Fixable: false`) → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - A group-gate failure is never an item: the loop question carries it.
    - **If** `PAUSE_QUESTION` = `CHALLENGE`:
@@ -209,10 +209,10 @@ A resume reads `verificationRecovery` before this section applies or asks for an
      - Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}]`.
      - **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
      - **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
-   - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → per unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, write one untasked `Sensitive files` item above plus option `Stop` (`Fix now` approves for Step 14); else write no items.
+   - **If** `PAUSE_QUESTION` = `TESTS_LOOP` → write one untasked `Sensitive files` item plus option `Stop` for each unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, where `Fix now` approves the change for Step 14. **If** none exist → write no items.
    - **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
-   - **If** `PAUSE_QUESTION` = `CHECK_HARM` → one hard-blocker item naming id, location and command, options `Run check`, `Skip check` and `Stop`.
-   - **If** `PAUSE_QUESTION` = `UNSETTLED` → one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]` with checks, results and unknowns, options `Try again` and `Stop`, no `Accept`.
+   - **If** `PAUSE_QUESTION` = `CHECK_HARM` → write one hard-blocker item naming the finding's id, location and command, with options `Run check`, `Skip check` and `Stop`.
+   - **If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
 
    `{COUNT_FLAGS}` = `--base-check="{OUTBOX}/base-check.json"` (base check ran), and for a pause with a loop `--file="{STATUS}" --max={PAUSE_MAX}` with `--loop=tests --attempt={TEST_ATTEMPT}` (`TESTS_LOOP`), `--loop=verify --group={GROUP} --attempt={VERIFY_ATTEMPT}` (`PAUSE_LOOP` = `verify`) or `--loop=holistic --attempt={HOLISTIC_ROUNDS}` (`PAUSE_LOOP` = `holistic`); empty when none applies:
 
@@ -259,7 +259,8 @@ A resume reads `verificationRecovery` before this section applies or asks for an
    - A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
    - Route — first match wins:
      - **If** the owner says stop, **or** answers `Stop` → step 7.
-     - **If** the loop question or every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` or `Skip check` → step 6. On a loop pause, items need no decision.
+     - **If** the loop question **or** every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` **or** `Skip check` → step 6.
+       - On a loop pause, items need no decision.
      - **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
        - Discuss the follow-ups with the owner; ask a `Fix now` with no direction what it should do.
        - Record the wait with the `owner-pause` block above.
@@ -703,7 +704,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 7. **Subagent:** Invoke `/bkit-build-plan-tasks` using `subagent` tool:
    Context: Build phase. Execute group `{GROUP}`, tasks `{GROUP_TASKS}`, from `{BRIEF}`, appending to its log. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows. Plan caps (`bkit.workflows.tasks`): {MAX_TASKS_PER_GROUP} tasks and {MAX_TESTS_PER_GROUP} `TEST FIRST` tests per group; {MAX_TESTS_PER_TASK} tests across {MAX_TEST_FILES_PER_TASK} test files per task. Pass the recorded red tests without editing them.
    With configured fallback, add Helper identity: `{HELPER_WHO}`.
-   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present), prior `build-decision-{RUN}-*.md` holding owner sensitive-file `Fix now`.
+   Read: `{BRIEF}`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-current.md` (if present, consider findings when executing plan; do not revise plan), `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tasks-{GROUP}-log.md`.
 8. Finish:
@@ -883,7 +884,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    Hold `parentSha` as `GROUP_BASE`. **If** `GROUP_BASE` = null → **Failure Path**.
    **Subagent:** Invoke `/bkit-build-plan-gaps-remediate` using `subagent` tool:
    Context: Build phase. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Group gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP}-fix --attempt={VERIFY_ATTEMPT}`. **If** `VERIFY_VERDICT` = FAIL → add `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
-   Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present), prior `build-decision-{RUN}-*.md` holding owner sensitive-file `Fix now`.
+   Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
    With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-log.md`.
@@ -993,7 +994,7 @@ This step checks the whole feature against the plan after the last group, and ag
 9. **Subagent:** Invoke `/bkit-build-plan-gaps-remediate` using `subagent` tool:
    Context: Build phase. `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Holistic gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-holistic-gate-fix --attempt={HOLISTIC_ATTEMPT}`. `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
    With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
-   Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present), prior `build-decision-{RUN}-*.md` holding owner sensitive-file `Fix now`.
+   Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (latest plus any holding an owner sensitive-file `Fix now`, if present).
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-log.md`.
 10. Finish:
@@ -1094,14 +1095,19 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    Route:
    - **If** `MERGE_ROUTE` = `validate`:
      - **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
-     - **If** `CHALLENGE_ATTEMPT` is not held → run `counters derive --step=build-challenge --position=current`.
-     - **If** a check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**. `Skip check` records `unsettled`.
-     - Check each `CHALLENGE_VALIDATE` item via `bkit:test:file` or a timed read-only command. Write no files.
-     - **If** locked, timed out or refused → record `unsettled`.
-     - Record each check with `--evidence-file` per file and omit `--run` for `read`:
+     - **If** `CHALLENGE_ATTEMPT` is not held → derive it and hold `value` as `CHALLENGE_ATTEMPT`:
        ```bash
-       "{BKIT}" review check --file="{STATUS}" --step=build-challenge --round={CHALLENGE_ROUND} --attempt={CHALLENGE_ATTEMPT} --id="{FINDING_ID}" --key="{FINDING_KEY}" --result={CHECK_RESULT} --basis={CHECK_BASIS} --why="{CHECK_WHY}" --evidence-file="{EVIDENCE_FILE}" --run="{CHECK_RUN}"
+       "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-challenge --position=current
        ```
+     - For each `CHALLENGE_VALIDATE` item, writing no files:
+       - **If** the check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
+       - **If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
+       - **Else** → run `bkit:test:file` or a timed read-only command.
+       - **If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
+       - Record the check with `--evidence-file` per file and omit `--run` when `--basis=read`:
+         ```bash
+         "{BKIT}" review check --file="{STATUS}" --step=build-challenge --round={CHALLENGE_ROUND} --attempt={CHALLENGE_ATTEMPT} --id="{FINDING_ID}" --key="{FINDING_KEY}" --result={CHECK_RESULT} --basis={CHECK_BASIS} --why="{CHECK_WHY}" --evidence-file="{EVIDENCE_FILE}" --run="{CHECK_RUN}"
+         ```
      - Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
    - **If** `MERGE_ROUTE` = `none` → Step 12.
    - **If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
@@ -1255,7 +1261,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
      "{BKIT}" review open --step=build-challenge --file="{STATUS}" --plan="docs/plans/{YYYYMM}/{FID}-plan.md"
      ```
      **If** exit non-zero → **Failure Path**. Hold `unsettledHigh` as `UNSETTLED_HIGH`.
-     - **If** `UNSETTLED_HIGH` is non-empty **and** no open or post-latest-`build-challenge` `Question: UNSETTLED` pause exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
+     - **If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
      - **Else** → sub-step 2.
 2. Write `build-summary.md` from this run's status rows and the plan's tasks:
    ```bash

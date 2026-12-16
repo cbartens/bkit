@@ -672,10 +672,11 @@ Clause section lines:
   - verbatim: `bkit-plan-generate`, `bkit-plan-update`, `bkit-build-plan-convert`, `bkit-build-plan-tests`, `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`, `bkit-debug-failure-reproduce`
 
 ```text
-**Sensitive files:** A sensitive file changes how the project is checked, built, released or deployed, or who may act on it: CI workflows (always, including `.github/workflows/*`), release, deploy and infrastructure configuration, repository access and branch protection, secrets and environment configuration, and the hooks and guards that limit agents. Change one only with the owner's approval of that change, such as an owner-confirmed `Sensitive-file changes` list in the plan. Without it, do not make the change: record a block naming the file and the change. If unsure, treat the file as sensitive.
+**Sensitive files:** Files controlling checks, builds, releases, deployment, infrastructure, repository access, branch protection, secrets, environment, or agent hooks and guards (always including CI workflows, `.github/workflows/*`) are sensitive. Change one only with the owner's approval of that exact change, such as an owner-confirmed `Sensitive-file changes` entry in the plan. Without approval, make no change and record a block naming the file and change. When unsure, treat the file as sensitive.
 ```
 
 ```retired
+**Sensitive files:** A sensitive file changes how the project is checked, built, released or deployed, or who may act on it: CI workflows (always, including `.github/workflows/*`), release, deploy and infrastructure configuration, repository access and branch protection, secrets and environment configuration, and the hooks and guards that limit agents. Change one only with the owner's approval of that change, such as an owner-confirmed `Sensitive-file changes` list in the plan. Without it, do not make the change: record a block naming the file and the change. If unsure, treat the file as sensitive.
 **Sensitive files:** A sensitive file changes how the project is checked, built, released or deployed, or controls who or what may act on it: CI workflow files (always, including `.github/workflows/*`), release and deploy configuration, infrastructure definitions, repository access and branch-protection settings, secrets and environment configuration, and the hook and guard settings that limit agents. Change one only with the owner's approval of that change; a plan's `Sensitive-file changes` list confirmed by the owner is that approval. With no approval covering a change, do not make it: record a block naming the file and the change. If unsure, treat the file as sensitive.
 **CI edits:** Any change to `.github/workflows/*` MUST have human confirmation first; do not edit those files unprompted.
 **CI edits:** Any change to `.github/workflows/*` ALWAYS requires human confirmation; NEVER edit them unprompted.
@@ -1258,7 +1259,7 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:504`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:505`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
   - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
@@ -1794,7 +1795,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:91`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:90`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -1902,12 +1903,15 @@ Clause section lines:
 ### test-only-files
 
 - rule: Universal Rules › Testing & Debugging
-- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`, `bkit-debug-failure-soak`
+- carry: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 - prompt:
-  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`
-  - specialised: `bkit-build-plan-tests`, `bkit-debug-failure-reproduce`
+  - verbatim: `bkit-build-plan-tasks`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 
 ```text
+**Test-only files:** Keep mocks and test configs out of the production build.
+```
+
+```retired
 **Test-only files:** Keep mocks and test configs out of the production build (e.g. a `tsconfig.json` `exclude`).
 ```
 
@@ -2125,6 +2129,10 @@ Clause section lines:
 - rule: Orchestrator Rules › Agent Management
 
 ```text
+**Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Else** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
+```
+
+```retired
 **Decide or ask:** At a workflow's decision point, rank the options by `Decision order` and name the deciding step in the recommendation. **If** the point asks the human (`ask: true`) and the human can be asked → ask, with that recommendation. **If** a rule reserves the choice to the human (confirming an assumed accept, a test exception) or step 7 leaves it open → ask, or leave it open when the human cannot be asked. **Otherwise** → take the option `Decision order` picks and record it as a `decision-answer` row (`bkit decisions apply --by=headless` or `bkit decisions record`), never as a `docs/decisions.jsonl` row; an `Accept` taken this way stays assumed until the human confirms it. A manager that runs workflows is an orchestrator.
 ```
 
@@ -3648,6 +3656,10 @@ The title: the failure in one line, as an exploit scenario.
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
+`confidence` (`proven|likely|possible`): `proven` = backed by an observed failure or check, `likely` = backed by reading the code, `possible` = suspected without direct proof.
+```
+
+```retired
 `confidence` (`proven|likely|possible`): `proven` with proof, `likely` from read, `possible` if suspected.
 ```
 
@@ -3657,6 +3669,10 @@ The title: the failure in one line, as an exploit scenario.
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
+`prior`: the open finding's id on round 2+ when this finding returns, or omit on round 1. Write no status field.
+```
+
+```retired
 `prior`: returning id on round 2 only. Write no status.
 ```
 
@@ -3675,6 +3691,10 @@ A crash or data loss that can happen by accident is always `in`.
 - carriers: prompt `bkit-build-challenge-*`
 
 ```text
+Rate a finding `LOW` when no real path produces its input in the code the diff leaves. An accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`. A shipped public export is an entry point, callers outside the repo included. No input (committed secret or personal data, install script, gate, permission or policy configuration change) keeps `severity` whether or not code reaches it.
+```
+
+```retired
 Rate a finding `LOW` when no real path produces its input in the code the diff leaves; an accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`; a shipped public export is an entry point, callers outside the repo included. No input (committed secret or personal data, install script, gate, permission or policy configuration change) keeps `severity` whether or not code reaches it.
 ```
 
@@ -4323,10 +4343,11 @@ Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. T
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`
 
 ```text
-**If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this {{scope}}.
+**If** a decision record is supplied → run `bkit decisions answers --file=<it>`. Its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this {{scope}}.
 ```
 
 ```retired
+**If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this {{scope}}.
 **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this {{scope}}.
 **If** a decision record is supplied → follow the owner's words on its `Decision:` lines in this {{scope}}; they override the strategy's default angle.
 ```
@@ -5133,10 +5154,11 @@ Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key
 - carriers: prompt `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`
 
 ```text
-`bkit steps finish` derives the attempt number, and records the summed `Failures` on the step's row when the header holds it. Write no attempt number, timestamp, invocation id or model name {{where}}.
+Write no attempt number, timestamp, invocation id or model name {{where}}. The workflow records them.
 ```
 
 ```retired
+`bkit steps finish` derives the attempt number, and records the summed `Failures` on the step's row when the header holds it. Write no attempt number, timestamp, invocation id or model name {{where}}.
 `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name {{where}}.
 `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name {{where}}.
 ```
@@ -5356,7 +5378,7 @@ Re-diagnose: Right problem? Plan flawed? Upstream root cause? Explicit compariso
 ```text
 Separate first attempts from retries:
 For each {{item}} in `Repeat tests` or attempted in {{priorLog}}:
-Name why each earlier attempt failed{{where?}}, try a different approach, and do not repeat one.
+Identify why each earlier attempt failed{{where?}} and try a different approach.
 **If** the plan or problem is wrong, **or** the root cause is upstream → {{action}}
 For every other {{item}} → {{targeted}}
 ```
@@ -5772,10 +5794,11 @@ Fallback (`tracker.done` = false): `mcp__jira__editJiraIssue({ cloudId: "{TRACKE
 - carriers: workflow all
 
 ```text
-**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+**Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 ```
 
 ```retired
+**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; NEVER drop `--session-dir`, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. Omit `--session-dir` when `SESSION_DIR` is not held.
 **Comments:** A step's `bkit` block posts the `comment` it prints with `--post` before its gate and prints `tracker`; every gate includes `Issue comment attempted (Step N section)`. **If** `tracker.done` = false → post the content of the printed `commentFile` byte-for-byte as a new comment via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER shorten, reword, or rebuild it. NEVER edit, paraphrase, summarise, truncate, deduplicate, or reorder prior tracker content.
@@ -5794,10 +5817,11 @@ Fallback (`tracker.done` = false): `mcp__jira__editJiraIssue({ cloudId: "{TRACKE
 - distinct-from: `workflow-comments-github`
 
 ```text
-**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+**Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`). NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 ```
 
 ```retired
+**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; NEVER drop `--session-dir`, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. Omit `--session-dir` when `SESSION_DIR` is not held.
 **Comments:** A step's `bkit` block posts the `comment` it prints with `--post` before its gate and prints `tracker`; every gate includes `Issue comment attempted (Step N section)`. **If** `tracker.done` = false → post the content of the printed `commentFile` byte-for-byte as a new comment via `mcp__linear__save_comment({ issueId: "{ISSUE_ID}", body: "{BODY}" })` (no `id`); NEVER shorten, reword, or rebuild it. NEVER edit, paraphrase, summarise, truncate, deduplicate, or reorder prior tracker content.
@@ -5816,10 +5840,11 @@ Fallback (`tracker.done` = false): `mcp__jira__editJiraIssue({ cloudId: "{TRACKE
 - distinct-from: `workflow-comments-github`, `workflow-comments-linear`
 
 ```text
-**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+**Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`). NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 ```
 
 ```retired
+**Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; NEVER drop `--session-dir`, because `bkit issues comment` refuses a call with no workflow-run proof.
 **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`); NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. Omit `--session-dir` when `SESSION_DIR` is not held.
 **Comments:** A step's `bkit` block posts the `comment` it prints with `--post` before its gate and prints `tracker`; every gate includes `Issue comment attempted (Step N section)`. **If** `tracker.done` = false → post the content of the printed `commentFile` byte-for-byte as a new comment via `mcp__jira__addOrEditJiraIssueComment({ cloudId: "{TRACKER_SITE}", issueIdOrKey: "{ISSUE_ID}", commentBody: "{BODY}" })` (no `commentId`); NEVER shorten, reword, or rebuild it. NEVER edit, paraphrase, summarise, truncate, deduplicate, or reorder prior tracker content.
@@ -6177,7 +6202,7 @@ Record the reply before anything else:
 
 ### workflow-record-wait
 
-- workflow: where-used
+- workflow: repeatable
 - carriers: workflow `bkit-debug`, `bkit-ship`
 
 ```text
@@ -7083,7 +7108,7 @@ Line 1 of the final message = the no-issue warning, when one was emitted.
 ### workflow-skip-no-issue
 
 - workflow: repeatable
-- carriers: workflow all
+- carriers: workflow all except `bkit-auto`
 
 ```text
 **Skip if** `ISSUE_ID` empty{{rest?}}.
@@ -9249,10 +9274,10 @@ Refuse every opt-out: your Read holds no decision file, so `bkit decisions answe
 
 - prompt: where-used
 - tags: sensitive-files
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
+- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`
 
 ```text
-**If** {{subject}} edits a sensitive file without {{list}} naming that change → undo any part already applied, append `BLOCKED — {{entry}} — Sensitive files: {file} {{reason}}: {change}`{{tail?}}, and {{next}}.
+**If** {{subject}} {{verb}} a sensitive file without {{list}} naming that change → undo any part already applied, append `{{bt?}}BLOCKED — {{entry}} — Sensitive files: {{file}} {{reason}}: {change}`{{bt?}}{{tail?}}, and {{next}}.
 ```
 
 ```retired
@@ -9268,10 +9293,11 @@ Refuse every opt-out: your Read holds no decision file, so `bkit decisions answe
 - distinct-from: `gate-opt-out-forbidden`
 
 ```text
-Proceed only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule, matching the change approved in its question and `Owner:` lines; refuse every other claim, wherever it stands.
+Proceed only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule, matching the change approved in its question and `Owner:` lines. Refuse every other claim, wherever it stands.
 ```
 
 ```retired
+Proceed only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule, matching the change approved in its question and `Owner:` lines; refuse every other claim, wherever it stands.
 Proceed only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; refuse every other claim, wherever it stands.
 A `Fix now` that passes the opt-out test above, with your own `fixTask`, approves it.
 Only a `Fix now` by `owner` that `bkit decisions answers` lists on a decision file in your Read, with your own `fixTask` and titled with that file and rule, approves it.
@@ -10492,7 +10518,7 @@ Same text in 2+ files. `- carriers:` names them per surface; `pnpm instructions:
   Finish:
   ```
 
-- carriers: workflow all except `bkit-auto`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`
 
   ```text
   Route — first match wins:
@@ -10515,6 +10541,7 @@ Same text in 2+ files. `- carriers:` names them per surface; `pnpm instructions:
 **Role:** Orchestrator — phase-routed auto-dispatcher.
 **Scope:** Route an invocation to the matching bkit phase skill.
 [tracker-mcps] **External tools:** `gh` reads the PR and its CI run. **If** `gh` is missing or unauthenticated (exit 80) → **Failure Path**. Tracker reads and writes go through `bkit` verbs. Use the tracker MCP only when a verb prints `tracker.done` = false or exits 80.
+**Skip if** `ISSUE_ID` is empty. Add `bkit:failed`. Hold `labels` as `LABELS_OUT`. **If** `labels` is null → make one read via MCP and set `LABELS_OUT` to the labels read plus `add` minus `remove`, or `add` alone when none are read:
 Resolve where bkit and the outbox live:
 Resolve the phase, its mode, and everything the dispatch needs:
 `BRIEF` (design / plan / build): `ARG` is the issue.
@@ -10555,7 +10582,7 @@ Hold `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DON
 **Open decision:** Resume the pause `openDecision` returned:
 **If** `from` = `challenge` → restore the tasks:
 Run Step 11 sub-step 1's `counters max` block (hold `value` as `CHALLENGE_MAX`), then Step 11 sub-steps 2 and 5.
-Hold `fixTasks` as `CHALLENGE_TASKS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS`, `fixTaskIds` and `overflowIds`.
+Hold `fixTasks` as `CHALLENGE_TASKS`, `fixTaskIds` as `CHALLENGE_TASK_IDS`, `trend` as `CHALLENGE_TREND`, `inGoalCounts` as `CHALLENGE_IN_GOAL_COUNTS`, `overflowLocations` as `CHALLENGE_OVERFLOW_LOCATIONS` and `overflowIds` as `CHALLENGE_OVERFLOW_IDS`.
 NEVER go on to Step 11 sub-step 6: the pause routes.
 **If** `gateRerun` = true → the **Gate rerun** steps below.
 **If** `counted` = true → **Decision Pause** step 2's `decisions check`. Exit 0 → final hold, then step 3. Otherwise → **Failure Path**.
@@ -10600,13 +10627,13 @@ A group-gate failure is never an item: the loop question carries it.
 Title each task item `Task {N} {id} [{loc}]` and each overflow item `{id} [{loc}]`.
 **If** the item is `**Fixable:** false` → a hard blocker with options `Accept`, `Fix now` and `Stop`.
 **Else** → options `Accept` and `Fix now`, with a recommendation per finding.
-**If** `PAUSE_QUESTION` = `TESTS_LOOP` → per unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, write one untasked `Sensitive files` item above plus option `Stop` (`Fix now` approves for Step 14); else write no items.
+**If** `PAUSE_QUESTION` = `TESTS_LOOP` → write one untasked `Sensitive files` item plus option `Stop` for each unresolved `BLOCKED` line naming `Sensitive files: {file} not approved` in the latest `build-failure-remediate-*-log.md`, where `Fix now` approves the change for Step 14. **If** none exist → write no items.
 **If** the item is a `TESTS_LOOP` `Sensitive files` item → record `--answer=Q{n}={letter}` without `--fix-task` and write no plan task, because Step 14 reads the owner answer directly.
 **If** the item is a `Sensitive files` gap on an unticked `TASK {N}` with no `DONE — TASK {N}` in `build-plan-tasks-{GROUP}-log.md` → keep `TASK {N}` in place, apply any owner direction to it, and record `--fix-task=Q{n}={N}` instead of minting a new task.
 **If** `PAUSE_QUESTION` = `UNPROVEN` → write one item per `UNPROVEN_TESTS` entry, titled with task number and test name, for planned tests that never failed before their code existed. Options `Accept` and `Stop`, recommended `Accept`. Its question ends `Accept it? You write the reason, and it is recorded as your TEST EXCEPTION.`
-**If** `PAUSE_QUESTION` = `CHECK_HARM` → one hard-blocker item naming id, location and command, options `Run check`, `Skip check` and `Stop`.
-**If** `PAUSE_QUESTION` = `UNSETTLED` → one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]` with checks, results and unknowns, options `Try again` and `Stop`, no `Accept`.
-Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`; `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10; else `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log`:
+**If** `PAUSE_QUESTION` = `CHECK_HARM` → write one hard-blocker item naming the finding's id, location and command, with options `Run check`, `Skip check` and `Stop`.
+**If** `PAUSE_QUESTION` = `UNSETTLED` → write one hard-blocker item per unsettled `HIGH` / `CRITICAL` finding titled `Task {N} {id} [{location}]`, listing its checks, results and unknowns, with options `Try again` and `Stop` and no `Accept`.
+Check a red gate against the base commit, before the file exists. **If** `GATE_VERDICT` = FAIL **or** `PAUSE_QUESTION` = `TESTS_LOOP` → set `GATE_LOG` = `{OUTBOX}/run-tests-{TEST_ATTEMPT}.log` for `TESTS_LOOP`, `{OUTBOX}/build-holistic-gate-{HOLISTIC_ATTEMPT}.log` when `PAUSE_STEP` = 10, or `{OUTBOX}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.log` otherwise:
 One question per item, in item order, from `Q2` when the pause has a loop (`PAUSE_LOOP` set, or `TESTS_LOOP`), else from `Q1`:
 Offer only the file's options for each question; NEVER add one.
 `decisions counts` or `decisions check` exit 6 → fix `problem`, retry both once. Other failures or failed retries → **Failure Path**.
@@ -10630,7 +10657,8 @@ Route on `status resume`:
 On success → **Decision Pause** step 2's final hold, then step 3.
 **Owner decisions:** A subagent learns the owner's answers by running `bkit decisions answers --file=<decision file>` on each decision file in its `Read`, plus that file's `Owner:` lines, and a `Fix now` direction from its task block. NEVER restate, summarise or paraphrase an owner's answer in a subagent's `Context`.
 Header lines `Question: {PAUSE_QUESTION}`, `From: {verify|holistic|challenge|tests|summary}`, `Pause step: {PAUSE_STEP}`, `Plan: docs/plans/{YYYYMM}/{FID}-plan.md`, plus `Group: {GROUP}` and `Verify attempt: {VERIFY_ATTEMPT}` (verify), `Holistic attempt: {HOLISTIC_ATTEMPT}` (holistic) or `Test attempt: {TEST_ATTEMPT}` (tests), then a blank line. NEVER write a `Source changed`, `Gate`, `Status`, `Decision:`, `Fix task:`, `Rejected:` or `Deferred:` line.
-**If** the loop question or every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` or `Skip check` → step 6. On a loop pause, items need no decision.
+**If** the loop question **or** every `UNSETTLED` item is answered `Try again`, **or** `CHECK_HARM` is `Run check` **or** `Skip check` → step 6.
+On a loop pause, items need no decision.
 **If** any asked item still lacks a decision, a hard blocker answered `Fix now` with no direction included:
 Record the wait with the `owner-pause` block above.
 **Wait:** End the turn and wait for the answers.
@@ -10802,11 +10830,13 @@ Merge the findings into the plan. `CRITICAL` / `HIGH` / `MEDIUM` findings become
 Clear `CHALLENGE_REFORMAT`.
 **If** `MERGE_ROUTE` = `validate`:
 **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
-**If** `CHALLENGE_ATTEMPT` is not held → run `counters derive --step=build-challenge --position=current`.
-**If** a check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**. `Skip check` records `unsettled`.
-Check each `CHALLENGE_VALIDATE` item via `bkit:test:file` or a timed read-only command. Write no files.
-**If** locked, timed out or refused → record `unsettled`.
-Record each check with `--evidence-file` per file and omit `--run` for `read`:
+**If** `CHALLENGE_ATTEMPT` is not held → derive it and hold `value` as `CHALLENGE_ATTEMPT`:
+For each `CHALLENGE_VALIDATE` item, writing no files:
+**If** the check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**.
+**If** `CHECK_HARM` was answered `Skip check` → record `unsettled` with `--basis=read`.
+**Else** → run `bkit:test:file` or a timed read-only command.
+**If** the check is locked, times out or is refused → record `unsettled` with `--basis=read`.
+Record the check with `--evidence-file` per file and omit `--run` when `--basis=read`:
 Set `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` and loop to sub-step 5.
 **If** `MERGE_ROUTE` = `none` → Step 12.
 **If** `MERGE_ROUTE` = `pause` → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHALLENGE` → **Decision Pause**.
@@ -10828,7 +10858,7 @@ Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `B
 Finish, then re-run Step 12:
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → check unsettled `HIGH` / `CRITICAL` challenge findings:
-**If** `UNSETTLED_HIGH` is non-empty **and** no open or post-latest-`build-challenge` `Question: UNSETTLED` pause exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
+**If** `UNSETTLED_HIGH` is not empty **and** no open `Question: UNSETTLED` pause or one after the latest `build-challenge` row exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
 **Else** → sub-step 2.
 **If** `PUBLISH` = false → sub-step 5.
 **If** one is found → **Failure Path**.
@@ -10889,7 +10919,7 @@ Exit 6 → fix `problem`, retry once. Other failures or a failed retry → **Fai
 Hold `record` as `DECISION_ROUTE`, `number` as `ROUTE_NUMBER`, `subStep` as `ROUTE_SUB_STEP`, `challengeRound` as `CHALLENGE_ROUND` and `challengeDone` as `CHALLENGE_DONE`.
 **Else** → the printed step and sub-step; a printed Step 7 runs a takeover group's code first.
 Answers routed by the engine once (`decisions route`): accepted tasks checked off and a used-up verify, holistic or tests loop given its allowance by that call alone, and a missing verification commit sent to full verification at sub-step 1
-A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → hard blocker titled `Task {N} — {file} — Sensitive files` (or `{file} — Sensitive files` when untasked); state `{change}` on `{file}` in plain English, options `Accept` and `Fix now` (approves that change), `Recommended: none — only you can approve a sensitive-file change`.
+A `Sensitive files` gap (`BLOCKED` names `Sensitive files: {file} not named in the plan`) → write a hard blocker titled `Task {N} — {file} — Sensitive files`, or `{file} — Sensitive files` when untasked. State `{change}` on `{file}` in plain English, with options `Accept` and `Fix now` (where `Fix now` approves that change) and `Recommended: none — only you can approve a sensitive-file change`.
 ```
 
 #### bkit-debug
@@ -10902,7 +10932,7 @@ Explicit references and `[local]` override saved evidence.
 Hold `testVerdict` as `TEST_VERDICT`, `testSource` as `TEST_SOURCE` and `normalAttempt` as `NORMAL_ATTEMPT`, because Steps 4-11 route on Step 3's verdict and source and name their artifacts by its round.
 **If** exit 4 → **Failure Path**: the run continues after Step 3, but Step 3's test round cannot be read back.
 **If** `CI_GENERATION` changed → Step 3, then collect current-generation context before diagnosis.
-**If** `number` = 7 → Step 6 sub-step 5 in either mode (re-ask sensitive-file approval).
+**If** `number` = 7 → Step 6 sub-step 5 in either mode, to re-ask sensitive-file approval.
 **STOP**: end the turn.
 **If** `REPRODUCED` = YES **and** CI is selected:
 Set `CI_REPRODUCED` = true.
@@ -10943,7 +10973,9 @@ Final return: display `{FINAL_RETURN}` verbatim. With selected CI, append `Origi
 **Scope:** Fix the feature's failures, and push the fixes to its branch.
 **Modes:** Step 1 decides `PUSH_MODE` (`PR|LOCAL`) and `DEBUG_MODE` (`NORMAL|SOAK`). `DEBUG_MODE` selects the fix step: `NORMAL` → Diagnose (6) and Remediate (7); `SOAK` → Failure Remediate Soak (8). `REPRO` (`[repro]`) adds Failure Reproduce (5) after a first-attempt PASS, in either mode. A run starts in `SOAK` on `[soak]`, on an open run already soaking, or on an open run that spent its fix limit. `NORMAL` switches to `SOAK` mid-run when the diagnose agent sets `Mode: SOAK`, or when the fix attempts are used up. `SOAK` is terminal.
 **If** exit non-zero **and** `LOOP_ASK` = true → **Failure Path**.
-**If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step. **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question; a resume with nobody to ask (headless) stops again. Else **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5; record it → step 5:
+**If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
+**If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A resume with nobody to ask (headless) stops again.
+**If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
 The line `Reply with a letter per question, or "yes" to take every recommendation. "stop" ends here with a handover; the next run resumes here.`
 Record the wait → end turn → wait for the answer:
 **If** the answer is `Try again` **and** `LOOP_LIMIT` = true → give soak one more full allowance, clear `LOOP_LIMIT` → return to the calling step:
@@ -11054,15 +11086,16 @@ Compose the loop question (writes nothing):
 `LOOP_ARTIFACT` in one line.
 Asked only with `ask` = true and not headless, when `askNow` is true (`decisions counts --loop`): trend stuck or worse, or the soak limit used up
 **Else** → `debug.soak.maxAttempts` is used up: `LOOP_POINT` = `soak`, `LOOP_LIMIT` = true → **Loop Question** → Step 4.
-Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 overrides it):
+Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit, set the handover ending to `resumes at Step 6 sub-step 5.` unless Step 8 overrides it. Route — first match wins:
 **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else**:
-Ask in plain English before naming files or identifiers:
+Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide and what each option does in plain English before naming files or identifiers:
 **If** the answer is `Approve` → hold each approved file and change as `SENSITIVE_APPROVED`.
 **If** the answer is `Stop` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
 **Else** → answer in plain text, ask again and record the wait.
-**If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check and `**Q1 — Sensitive file:**` for that file and change with handover ending `resumes at Step 8.` (never the **Failure Path**):
-**If** `Approve` → set `SENSITIVE_APPROVED` to that file and change only → rerun sub-step 1.
+**If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check and `**Q1 — Sensitive file:**` for that file and change with handover ending `resumes at Step 8.`, never the **Failure Path**:
+**If** `Approve` → set `SENSITIVE_APPROVED` to that file and change only → re-run sub-step 1.
+Return to Step 3.
 Sensitive-file block asked about
 ```
 
@@ -11090,7 +11123,7 @@ Its `Draft Acceptance Scenario` is the starting draft for step 4.
 Ask only what they leave open, or what the issue text has changed since.
 Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
 Ask the whole frontier as one turn. A question that depends on another in the same turn waits for a later turn.
-[smallest-change] **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, each option naming what it leaves out; never cut safeguard, test or observability; `Default if unanswered: the issue as written`, headless or at stop.
+[smallest-change] **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, with each option naming what it leaves out and `Default if unanswered: the issue as written` (headless or at stop). Never cut a safeguard, test or observability.
 For each question:
 Narrate `design grill: turn {k} of {GRILL_TURNS}` → record the wait → end turn → wait for answers:
 **If** the human says stop → write the draft scenario per step 4 without asking → step 5.
@@ -11290,7 +11323,7 @@ CI re-validated (`runs revalidate`)
 **If** exit 1 → `LIMIT_NEXT` = Step 9 → **Merge Question**.
 **If** exit 1 → `LIMIT_NEXT` = Step 3 → **Merge Question**.
 Used-up merge step sent to the **Merge Question**
-**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question; a headless resume stops again. Else **If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
+**If** `MERGE_ASK` = false **and** it resumes in a live session over an automatic `Stop` → step 2 asks the stopped question. A headless resume stops again.
 Then `Recommended: A) Stop — step {n}: {reason}`, then `Default if unanswered: the run waits for you`.
 Asked only in a session with `ship.merge.ask` = true; with false, the recommended Stop recorded (`decisions record`)
 **If** exit 12 **and** `regenerable` = false → red CI cannot be regenerated. Hold `/bkit-debug {FID}` as `NEXT_STEP` → **Failure Path**.
@@ -11339,7 +11372,8 @@ Write complete `PrInfo` `{ ownerRepo, prNumber, headRefName, baseRefName: "dev",
 Hold the same route, reason, verdict, failures and state as the gh-backed result → sub-step 3.
 **If** `MERGE_ROUTE` = revalidate (exit 9) → Step 9 through the durable counter:
 **If** `MERGE_ROUTE` = integrate (exit 10) → Step 3 through the same durable counter:
-Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths/refs without blocking close or lock release:
+**If** `MERGE_ASK` = false → take the recommended Stop and record it → step 3:
+Close the run. The block keeps the summary in the outbox, lands `docs({FID}): ship DONE bkit [skip ci]` on `dev` (or opens a `ship-close/{FID}` PR), releases the lock, and returns to `REPO_ROOT`. Guarded cleanup removes only clean, landed worktrees and local or remote branches at their inspected tip, preserves dirty or unlanded work, and reports retained paths and refs without blocking close or lock release:
 Guarded cleanup and retained paths/refs reported, back in the repo root
 **If** `state` = MERGED → record the resume marker → Step 11:
 **If** the answer is `Confirm`:
@@ -11500,7 +11534,7 @@ Limit the findings to the content the diff shows.
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
-`evidence`: proof location.
+`evidence`: the file and line or log location that backs the finding.
 `class: mechanical` = a surgical edit without redesign (a missing predicate, join, null guard or fixture column, a no-op test, or a test client swap) → `fixable: true`.
 [review-docs-first] Cross-reference each finding against the relevant docs that `.agents/docs.md` lists.
 ```
@@ -11524,7 +11558,7 @@ Supply chain: each new dependency's CVEs, maintainers' trustworthiness and insta
 `class` (`mechanical|architectural`).
 `fixable` (`true|false`).
 `location` (`file:line`).
-`evidence`: location only, no exploit payload.
+`evidence`: the file and line that backs the finding, with no exploit payload.
 Mark `goal: unnamed-attacker` when the plan does not name the finding's attacker: built from `HIGH`, deferred at `MEDIUM`.
 `class: mechanical` = a surgical edit without redesign (a missing soft-delete filter, auth check, validator or redaction, or a hardcoded secret moved to an env var) → `fixable: true`.
 OWASP: the rest of the Top 10.
@@ -11576,7 +11610,7 @@ For each `CREATE` file, add one `NEW` row to `Reuse Inventory` that records the 
 **If** it exits non-zero on the third run → stop, and leave the plan as it stands.
 **If** it exits non-zero → fix each problem its report lists, and run it again.
 Put each `READ` / `UPDATE` line for these documents in the task that needs it.
-**If** the plan file exists → keep non-runbook sections as written, add or refresh `Documentation Consultation` from step 1, reset `Sensitive-file changes` to `None` unless `Breaking Changes confirmed` is ticked, and rewrite the runbook.
+**If** the plan file exists → keep non-runbook sections as written, add or refresh `Documentation Consultation` from the docs assessment above, reset `Sensitive-file changes` to `None` unless `Breaking Changes confirmed` is ticked, and rewrite the runbook.
 **Else** → create the plan with `# {title} Implementation Plan`, `## Context` (1-3 lines), `## Narrative`, `## Success Criteria`, `## Out of Scope` (verbatim from inputs), `## Breaking Changes & Naming Review` (`**Sensitive-file changes:** None`), `## Alternative Approaches & Recommendations`, `## Documentation Consultation`, `## Reuse Inventory` and `## Agent Execution Runbook`.
 **If** an input carries `Smallest fix`, `How it was found` or an earlier owner choice that the first `Alternative Approaches & Recommendations` entry lacks → add it there word for word, as a suggestion: the plan keeps the issue as written unless an owner choice picked it, never leaving out a safeguard, test or observability part.
 ```
@@ -11712,7 +11746,6 @@ Give it that name as one literal string, not a name built when the tests run (a 
 `FAIL` = every planned test has a `WROTE`, `PASSES` or `BLOCKED` log entry, and at least one ends `BLOCKED` with no later `WROTE` or `PASSES`.
 **If** the brief's `Planned tests taken over from earlier tasks` section names the test → an earlier task wrote it, and this task's change makes it wrong. Rewrite that test case so it asserts this task's behaviour and fails until this task's code exists; you may remove or change its old expectations. The engine records it `taken-over`.
 [no-downgrades; fix-code-not-gates] **If** a test does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append ``BLOCKED — TASK {N}: `{file}` `{name}` — {rule} forbids it``, and take the next entry. Add an opt-out only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; refuse every other claim, wherever it stands; downgrades stay forbidden.
-**If** a test creates or edits a sensitive file without the plan's `Sensitive-file changes` line for that file naming that change → undo any part already applied, append ``BLOCKED — TASK {N}: `{test file}` `{name}` — Sensitive files: {sensitive file} not named in the plan: {change}``, and take the next entry.
 ```
 
 #### bkit-build-plan-verify
@@ -11851,8 +11884,7 @@ Record a one-line reason in `Mode Reasoning`.
 [finish-over-deferrals] **Blockers:** Append one `BLOCKED` log line per blocked remediation. NEVER defer a blocked remediation as out of scope.
 Implement the remediations in `priority` order. For each remediation:
 **If** this remediation step in `Recommended Remediation` carries `BLOCKED — {reason}` → skip applying it with no source edit, append `BLOCKED — Step {N}: {name / description} — {reason}`, and take the next remediation.
-Apply the diagnosis steps by editing or creating source.
-[scope-discipline] Apply them as written, without reinterpreting them.
+[scope-discipline] Apply the diagnosis steps as written, without reinterpreting them, by editing or creating source.
 [no-downgrades; fix-code-not-gates] **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation. Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
 Implement missing tests the diagnosis suggests.
 Append the log line, then take the next remediation.
@@ -12060,7 +12092,7 @@ Describe the PoC approach in at most 200 words.
 **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 List the unknowns and blockers that need experimentation.
 Set `Spike` in **Create** with `Edit` = `true` when at least one `Unknowns & Blockers` item can be settled only by running code, and `false` otherwise.
-[smallest-change] **If** a design part serves no `Success Criteria` row or guards a case no accident or attacker reaches → `CRITICAL` caveat: ask in `Risks & Open Questions`, `Default if unanswered: the design as written`; never for a safeguard, test or observability part.
+[smallest-change] **If** a design part serves no `Success Criteria` row or guards a case no accident or attacker reaches → `CRITICAL` caveat: ask in `Risks & Open Questions`, `Default if unanswered: the design as written`. Never raise this for a safeguard, test or observability part.
 `CONCERNS` = `CRITICAL` lists at least one addressable caveat (a reuse, size or necessity caveat counts), and no `FAIL` condition holds.
 `FAIL` = not feasible in the current stack or scope.
 ```
@@ -12152,7 +12184,7 @@ List the needed workstream dependencies at the top.
 [scope-discipline] **Audits:** **If** the input includes audit findings:
 The plan covers only the findings the input names.
 Treat the rest of the report as context only, not backlog.
-[smallest-change] **Smallest alternative:** Cite the source design, else the owner choice that settles it, in the first `Alternative Approaches & Recommendations` entry; **If** no source design or such choice exists **and** the plan goes larger → ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`; no alternative may drop a safeguard, test or observability part.
+[smallest-change] **Smallest alternative:** Cite the source design, else the owner choice that settles it, in the first `Alternative Approaches & Recommendations` entry. **If** no source design or such choice exists **and** the plan goes larger → ask in `Open Questions & Assumptions`, `Default if unanswered: the plan as written`. No alternative may drop a safeguard, test or observability part.
 **Related Issues:** List each input tracker reference as `#N — title (state) — URL`, without its content. These help find duplicates and add no scope. **If** none → `None`.
 **Pre-Flight:** Every Core item applies; a Conditional item applies when triggered. Record any missing required item in `Prerequisite Plans` or as an open question (default: stops at Gate 1 until you answer). Run `bkit:deps:outdated` and check toolchain and stack CLI versions, flagging outdated ones that may block the build (a CLI and backend mismatch often shows as an infra error). Confirm access to needed files, and record missing user details as an open question, per **Open questions** above. List the prerequisite plans that must finish first. New credentials → check the secret store and service-account roles; database reads or writes → confirm the schema against `docs/data-schema.md` when present; new logs, audit tables or traces → `docs/observability.md` when present; alerts or toasts → the notifications doc via `.agents/docs.md`.
 **Cron Jobs:** Each entry in `Cron Jobs & Scheduled Tasks` has a `Documentation Updates` row in the project's cron doc when present (via `.agents/docs.md`).
@@ -12189,7 +12221,7 @@ Keep each group and task within the plan caps your Context names (`bkit.workflow
 Put the groups in build order: `DEPENDS ON` names only tasks in earlier or the same group.
 `READ` / `UPDATE` / `DELETE` name only symbols and files you opened this session. Open an unopened one first, or leave it out.
 `Verification Plan` from Test Matrix and Execution Runbook.
-`Documentation Consultation`, from step 3.
+`Documentation Consultation`, from the docs assessment above.
 Give each task touching an assessed topic a `READ` line for its recommended document (or indexed equivalent) and an `UPDATE` line for each changed document.
 Find an existing entry before reusing its `key` with `bkit ledgers query --ledger=decisions --key=<key>`; never fold the ledger by hand.
 ```
@@ -12299,7 +12331,7 @@ Add each decision or deferral `key` you wrote to the plan's `**Ledger rows:**` l
 Remove the answered question from `Open Questions & Assumptions`.
 **If** the answer carries `Decision: {key}` → add that `key` to the plan's `**Ledger rows:**` line.
 **If** a finding changes a topic the plan covers (architecture, technology, security, testing, data schema, UI, logging, release or setup) → re-consult its recommended document or indexed equivalent, update that topic's source, coverage, gap and action, and carry any new `READ` / `UPDATE` line into the task it touches.
-**If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step` (`--goal` at step 6) and `--invocation` from your Context.
+**If** applied findings add or change an architecture or technology decision → append its row to `docs/decisions.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item. Pass `--step`, `--goal` at `Decision order` step 6, and `--invocation` from your Context.
 ```
 
 #### bkit-ship-conflict-resolve
@@ -12617,17 +12649,22 @@ For each issue, build target values from the sources in the order listed. The fi
 [tracker-next-labels] **If** the record is standing (`area|audit|manage|guide`) or `bkit:merged` without `bkit:failed` → remove every `next:*`.
 Preserve `bkit:*` and reviewed queues.
 **Else if** active (`PROGRESS_STATE`) without `bkit:failed` → remove every `next:*`.
-**Else if** `bkit:failed` is present → keep `next:*`; add `next:debug` only for a recorded `/bkit-debug` target, replacing the rest.
+**Else if** `bkit:failed` is present → keep `next:*`, and add `next:debug` (replacing other `next:*` labels) only for a recorded `/bkit-debug` target.
 **Else if** `In review` (`REVIEW_STATE`) or complete → follow `.bkit/workflows.md` § Tracker Integration:
-`bkit:design` → `next:plan` (0–1 plans; split 2+: none), `bkit:plan` → `next:build`, `bkit:build` → `next:ship`, `bkit:debug` → `next:ship` (PR only; direct `dev`: none).
-Unknown design count/debug mode → `Unapplied`; preserve intent.
+`bkit:design` → `next:plan` for 0-1 plans, or none when split into 2+ plans.
+`bkit:plan` → `next:build`.
+`bkit:build` → `next:ship`.
+`bkit:debug` → `next:ship` for a PR run, or none for a direct `dev` run.
+**If** the design plan count or debug mode is unknown → record `Unapplied` and preserve intent.
 **Else if** no workflow label → use `REPORT`, then roadmap command, then `.bkit/trackers.md` § Issue shapes. Preserve one `next:*` unless `REPORT` corrects it.
-Settled single-PR change with no `/bkit-plan` trigger → `next:build`; otherwise follow its shape.
+**If** the issue is a settled single-PR change with no `/bkit-plan` trigger → add `next:build`. **Else** → follow its shape.
 The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
 **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
 **If** a label is not in the repo or team labels → `Unapplied`.
 **Status:**
-Finished (including review), failed or merged → `REVIEW_STATE`; verified running → `PROGRESS_STATE`. Labels never establish activity. Otherwise preserve status.
+**If** finished (including in review), failed or merged → set `REVIEW_STATE`.
+**If** verified running → set `PROGRESS_STATE` (labels never establish activity).
+**Else** → preserve the current status, including in review.
 **If** no workflow label is present and the status is empty → `Backlog` or `Todo`.
 **If** `BOARD` is empty → `Unapplied` once.
 **If** the target option is not on the board → `Unapplied`.
@@ -15656,7 +15693,7 @@ User [does X] → System [responds with Y]
 **Outcome:** [The end state the user sees that proves success]
 **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
 [Each proposed name (page, file, database table, route, API contract) and each breaking change (database structure, global layout). **If** none → `None`. Initially set to `PENDING`.]
-**Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`.]
+**Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`. Initially set to `PENDING`.]
 **Breaking Changes confirmed:** I have reviewed every breaking change, naming decision and sensitive-file change above.
 These are the unknowns and assumptions this plan relies on. An unresolved question is a risk, and a wrong assumption breaks what follows. **If** there are none → write `None`.
 **Assumption:** [what the plan takes as given] → [what breaks if it is wrong]

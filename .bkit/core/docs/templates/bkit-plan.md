@@ -90,7 +90,7 @@ _e.g.,_ **WHEN** a user submits the form with a valid file **→ THEN** it is qu
 
 [Each proposed name (page, file, database table, route, API contract) and each breaking change (database structure, global layout). **If** none → `None`. Initially set to `PENDING`.]
 
-**Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`.]
+**Sensitive-file changes:** [One line per sensitive file the plan changes (`.agents/rules.md` § Sensitive files) and what changes in it. **If** none → `None`. Initially set to `PENDING`.]
 
 ### 👤 ✅ Human Confirmation
 

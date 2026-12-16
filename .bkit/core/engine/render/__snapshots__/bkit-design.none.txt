@@ -196,7 +196,7 @@ _No tracker connected, skip step._
      - Ask only what they leave open, or what the issue text has changed since.
    - Map the open decisions as a tree: each decision branches into the decisions that depend on it. The frontier is every unsettled decision whose prerequisites are settled.
    - Ask the whole frontier as one turn. A question that depends on another in the same turn waits for a later turn.
-   - **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, each option naming what it leaves out; never cut safeguard, test or observability; `Default if unanswered: the issue as written`, headless or at stop.
+   - **If** a smaller change than the issue as written would give the Outcome → ask as `Q1` of turn 1, with each option naming what it leaves out and `Default if unanswered: the issue as written` (headless or at stop). Never cut a safeguard, test or observability.
    - For each question:
      - Write `**Q{n} — {title}:** {question}`, then one option per line, lettered `A)`, `B)`, `C)` (`A) {option} — {what happens if you pick it}`), then `Recommended: A) {answer} — step {n}: {why}` (`step 6 (goal: {goal}): {why}` at step 6) and `Default if unanswered: the design assumes A`, each on its own line.
      - Number the questions from `Q1` across turns, and word each so "yes" accepts the recommendation.

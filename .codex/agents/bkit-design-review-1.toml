@@ -62,7 +62,7 @@ developer_instructions = """
 6. Assess stack feasibility: whether the design is buildable with the approved stack, and under which constraints.
 7. Evaluate each library and API: maturity, footprint (e.g. bundle, binary or image size where relevant), types where the language has them, and license.
 8. Assess the integration risk: the systems touched and the blast radius, plus monorepo fit where the repo is one.
-   - **If** a design part serves no `Success Criteria` row or guards a case no accident or attacker reaches → `CRITICAL` caveat: ask in `Risks & Open Questions`, `Default if unanswered: the design as written`; never for a safeguard, test or observability part.
+   - **If** a design part serves no `Success Criteria` row or guards a case no accident or attacker reaches → `CRITICAL` caveat: ask in `Risks & Open Questions`, `Default if unanswered: the design as written`. Never raise this for a safeguard, test or observability part.
 9. Describe the PoC approach in at most 200 words.
    - **If** it cannot be described that briefly → record a size caveat under `CRITICAL`.
 10. List the unknowns and blockers that need experimentation.

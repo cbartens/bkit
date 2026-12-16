@@ -57,7 +57,7 @@ $ARGUMENTS
   - Route — first match wins:
     - **If** exit 4 → **Failure Path**: the run continues after Step 3, but Step 3's test round cannot be read back.
     - **If** `CI_GENERATION` changed → Step 3, then collect current-generation context before diagnosis.
-    - **If** `number` = 7 → Step 6 sub-step 5 in either mode (re-ask sensitive-file approval).
+    - **If** `number` = 7 → Step 6 sub-step 5 in either mode, to re-ask sensitive-file approval.
     - **Else** → Step `number`.
 - **Status:** `status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`; `debugAttempt` is carried by a `workflow-meta` event. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 - **Locks:** Step 1 takes `$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock` with `bkit locks acquire --kind=workflow` (hold `token`); Close Workflow and Failure Path release it and exit non-zero while it is still present. **If** existing lock — its owning workflow's folded status.jsonl decides: `IN_PROGRESS` and last step <30min idle → `locks acquire` exits 8 and the run stops without the **Failure Path**; any other holder (`DONE`, `FAILED`, `IN_PROGRESS` idle >=30min, no run) → reclaimed.
@@ -74,7 +74,7 @@ $ARGUMENTS
 
 - **Tracker:** GitHub Issues — `bkit` verbs read and write it; MCP server `github` (`.mcp.json` `mcpServers.github`) ONLY when a verb exits 80 or prints `done` = false. Tools: `mcp__github__issue_read` (method `get` / `get_comments` / `get_labels`), `mcp__github__issue_write` (method `update`), `mcp__github__add_issue_comment`, `mcp__github__list_issues`, `mcp__github__projects_write` (method `add_project_item` / `update_project_item`); board status sync needs `projects` toolset in `.mcp.json` (`X-MCP-Toolsets`) and `package.json` `bkit.tracker.github.project`, absent either → silently skipped. Assert `{ISSUE_ID}` / `{STATE}` / `{LABELS}` non-empty before tool calls; writes best-effort, NEVER gate; **If** failure → retry once after 5s → continue.
 - **Labels:** Exclusive: `bkit:design|bkit:plan|bkit:build|bkit:debug|bkit:ship|bkit:merged`. Start clears phases, `next:*`, `bkit:failed`. Close: `next:plan|next:build|next:ship`. Failure adds `bkit:failed`, `next:debug` for `/bkit-debug`, else clears `next:*` once locked. Fallback (`tracker.done` = false): `mcp__github__issue_write({ method: "update", owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, labels: [{LABELS}] })`; `boardWrite.done` = false → `mcp__github__projects_write({BOARD}.addItem)` → `mcp__github__projects_write({BOARD}.updateItem)`.
-- **Comments:** The engine may append routine reports to its own eligible progress comment; explicit session/run ownership keeps invocations separate. Attention and terminal reports use new comments. Comment preparation, delivery, MCP fallback and friction failures are nonfatal: attempt best-effort friction and continue substantive work. **If** `tracker.done` = false and `commentFile` is available → attempt one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`; NEVER edit prior tracker content or rebuild the fallback body. A missing file or exhausted fallback is an attempted report, not a workflow blocker. Every comment gate requires an attempt or an applicable skip. **If** `SESSION_DIR` is not held → re-run the workflow's Step 1 `repo info` call and hold `sessionDir` as `SESSION_DIR` before the call; keep `--session-dir` on the call, because `bkit issues comment` refuses a call with no workflow-run proof.
+- **Comments:** The engine appends routine reports to its own progress comment per session, and posts attention and terminal reports as new comments. Comment, fallback and friction failures are nonfatal: log best-effort friction and continue. **If** `tracker.done` = false and `commentFile` exists → post one new comment from that file byte-for-byte via `mcp__github__add_issue_comment({ owner: "{OWNER}", repo: "{REPO}", issue_number: {ISSUE_ID}, body: "{BODY}" })`. NEVER edit prior tracker content or rebuild the body. A missing file or failed fallback counts as attempted, never blocking. Every comment gate needs an attempt or skip. **If** `SESSION_DIR` is not held → re-run Step 1's `repo info`, hold `sessionDir` as `SESSION_DIR`, and keep `--session-dir` on the call because `bkit issues comment` requires workflow-run proof.
 
 
 - **Labels fallback:** `labels: null`: via MCP one read, write labels read plus `add` minus `remove`, else Step 1 `--label` snapshot plus `add` minus `remove`, else `add` alone (e.g. `bkit:failed`). No retry.
@@ -136,7 +136,10 @@ $ARGUMENTS
    Hold `askNow` as `LOOP_ASK_NOW`, `trend` as `LOOP_TREND`, `trendLine` as `LOOP_TREND_LINE` and `show` as `LOOP_SHOW`.
    **If** `LOOP_ASK_NOW` = false → `LOOP_ROUTINE` = true → step 2.
 
-2. **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step. **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question; a resume with nobody to ask (headless) stops again. Else **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5; record it → step 5:
+2. Route — first match wins:
+   - **If** `LOOP_ROUTINE` is held → narrate `debug {LOOP_POINT}: attempt {LOOP_ATTEMPT} of {LOOP_MAX}, taken without asking ({LOOP_TREND})` → return to the calling step.
+   - **If** `LOOP_ASK` = false **and** a resume in a live session finds an automatic `Stop` → step 3 asks the stopped question. A resume with nobody to ask (headless) stops again.
+   - **If** `LOOP_ASK` = false → take step 3's recommendation, `LOOP_CHOSE` = `A) Stop`, `LOOP_STEP` = 3 when `LOOP_LIMIT` = true, else 5, and record it → step 5:
    ```bash
    set -- --point=debug.soak --question="Q1 — Soak"
    if [ "{LOOP_POINT}" = "fix" ]; then set -- --point=debug.fix --question="Q1 — Fix"; fi
@@ -568,10 +571,10 @@ $ARGUMENTS
    "{BKIT}" decisions record --file="{STATUS}" --workflow=debug --point=debug.fix --question="Q1 — Fix" --chose="A) Switch to soak" --step=3 --reason="the diagnosis chose soak" >/dev/null || exit 1
    "{BKIT}" status meta --file="{STATUS}" --workflow=debug --debug-mode=SOAK >/dev/null || exit 1
    ```
-5. Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit → route, first match wins (handover ends `resumes at Step 6 sub-step 5.` unless Step 8 overrides it):
+5. Clear `SENSITIVE_APPROVED`. **If** `DEBUG_MODE` = NORMAL **and** the diagnosis proposes a sensitive-file edit, set the handover ending to `resumes at Step 6 sub-step 5.` unless Step 8 overrides it. Route — first match wins:
    - **If** `RUNTIME_HEADLESS` = true → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
    - **Else**:
-     - Ask in plain English before naming files or identifiers:
+     - Use the available host question tool when permitted, or ask intact in plain text. State what the owner must decide and what each option does in plain English before naming files or identifiers:
        ```
        **Q1 — Sensitive file:** {what changes and why in plain English} ({file}). Allow it?
        A) Approve — allow this change and continue
@@ -579,12 +582,18 @@ $ARGUMENTS
        Recommended: none — only you can approve a sensitive-file change
        Default if unanswered: the run waits for you; the run stops when nobody can be asked
        ```
-       End with `Reply with a letter, or "stop" to hand over; "yes" never answers.`
-     - Record the wait (`"{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision`) → end turn → wait for the answer. On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
+       Show the line `Reply with a letter per question. "stop" ends here with a handover; the next run resumes here.` and add `"yes" never answers it.`
+     - Record the wait → end turn → wait for the answer:
+       ```bash
+       "{BKIT}" status row --file="{STATUS}" --workflow=debug --type=owner-pause --field=reason=decision
+       ```
+     - On reply, record `--type=owner-answer` first. A reply that names a letter (`B`, `B)` or `B) {option}`) means the option that letter labels.
      - **If** the answer is `Approve` → hold each approved file and change as `SENSITIVE_APPROVED`.
      - **If** the answer is `Stop` → **Loop Question** steps 5-6 → **STOP**, never the **Failure Path**.
      - **Else** → answer in plain text, ask again and record the wait.
-6. **If** `DEBUG_MODE` = SOAK → Step 8. **Else** → Step 7.
+6. Route:
+   - **If** `DEBUG_MODE` = SOAK → Step 8.
+   - **Else** → Step 7.
 
 ### 🔒 Gate 6 — Failure Diagnose
 
@@ -628,13 +637,13 @@ Clear `SENSITIVE_APPROVED` on entry.
    Read: `{CI_SELECTION_FILE}`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-input-*.md`, the current-generation `context-*` artifacts recorded in Step 4, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-diagnose-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-*-log.md`.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-{NORMAL_ATTEMPT}-log.md`.
-2. **If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check and `**Q1 — Sensitive file:**` for that file and change with handover ending `resumes at Step 8.` (never the **Failure Path**):
-   - **If** `Approve` → set `SENSITIVE_APPROVED` to that file and change only → rerun sub-step 1.
+2. **If** the soak log has an unresolved `Sensitive files: {file} not approved` block (no later `DONE`) → run Step 6 sub-step 5's headless check and `**Q1 — Sensitive file:**` for that file and change with handover ending `resumes at Step 8.`, never the **Failure Path**:
+   - **If** `Approve` → set `SENSITIVE_APPROVED` to that file and change only → re-run sub-step 1.
 3. Finish. The row carries the active run's soak attempt:
    ```bash
    "{BKIT}" steps finish --file="{STATUS}" --workflow=debug --step=debug-failure-soak --field=ciGeneration={CI_GENERATION} --attempt-of=debug-run-tests:current --count-field=soakAttempt=debug-failure-soak:next --agent=bkit-debug-failure-soak --artifact="docs/plans/{YYYYMM}/logs/{FID}/debug-failure-soak-<attempt>-log.md" --message="fix({FID}): soak <done>" --done-fallback="soak attempt <attempt>" --verbose-ci-local --number=8 --post --title="Failure Remediate Soak"
    ```
-4. → Step 3.
+4. Return to Step 3.
 
 ### 🔒 Gate 8 — Failure Remediate Soak
 

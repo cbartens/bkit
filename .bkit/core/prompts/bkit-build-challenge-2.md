@@ -81,13 +81,13 @@ maxTurns: 200
      - `fixable` (`true|false`).
      - `location` (`file:line`).
      - `goal`: `in` or `out`, judged against the plan's `Context`, `Narrative`, `Success Criteria` and `Out of Scope`.
-     - `confidence` (`proven|likely|possible`): `proven` with proof, `likely` from read, `possible` if suspected.
-     - `evidence`: location only, no exploit payload.
-     - `prior`: returning id on round 2 only. Write no status.
+     - `confidence` (`proven|likely|possible`): `proven` = backed by an observed failure or check, `likely` = backed by reading the code, `possible` = suspected without direct proof.
+     - `evidence`: the file and line that backs the finding, with no exploit payload.
+     - `prior`: the open finding's id on round 2+ when this finding returns, or omit on round 1. Write no status field.
      - `done when`: the end state the fix leaves.
      - `test first`: a test file and a test name that fails on the finding.
    - A crash or data loss that can happen by accident is always `in`.
-   - Rate a finding `LOW` when no real path produces its input in the code the diff leaves; an accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`; a shipped public export is an entry point, callers outside the repo included. No input (committed secret or personal data, install script, gate, permission or policy configuration change) keeps `severity` whether or not code reaches it.
+   - Rate a finding `LOW` when no real path produces its input in the code the diff leaves. An accidental, attacker-triggered or untrusted-input path, even unobserved, keeps its `severity`. A shipped public export is an entry point, callers outside the repo included. No input (committed secret or personal data, install script, gate, permission or policy configuration change) keeps `severity` whether or not code reaches it.
    - Mark `goal: unnamed-attacker` when the plan does not name the finding's attacker: built from `HIGH`, deferred at `MEDIUM`.
    - Write a task block for every finding, `LOW` included.
    - Read the test's logic against the code the diff leaves. The test must fail there, and never pass already.
@@ -122,7 +122,7 @@ Lens: Security — auth, secrets, input validation, data exposure, OWASP, data-a
 <!-- bkit:task {N} start -->
 
 - [ ] **TASK {N}:** {title}
-      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}` · **Goal:** {in|out|unnamed-attacker} · **Confidence:** {proven|likely|possible} · **Evidence:** {evidence} · **Prior:** {id, round 2 only}
+      **Severity:** {CRITICAL|HIGH|MEDIUM|LOW} · **Class:** {mechanical|architectural} · **Fixable:** {true|false} · **Location:** `{file}:{line}` · **Goal:** {in|out|unnamed-attacker} · **Confidence:** {proven|likely|possible} · **Evidence:** {evidence} · **Prior:** {id, round 2+ only}
   - **DONE WHEN:** {end state}
   - **TEST FIRST:**
     - `{test file}` `{test name}` fails on {what goes wrong}

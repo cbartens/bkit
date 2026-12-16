@@ -89,17 +89,22 @@ autoCompactWindow: 300000
      - Preserve `bkit:*` and reviewed queues.
      - **If** the record is standing (`area|audit|manage|guide`) or `bkit:merged` without `bkit:failed` → remove every `next:*`.
      - **Else if** active (`PROGRESS_STATE`) without `bkit:failed` → remove every `next:*`.
-     - **Else if** `bkit:failed` is present → keep `next:*`; add `next:debug` only for a recorded `/bkit-debug` target, replacing the rest.
+     - **Else if** `bkit:failed` is present → keep `next:*`, and add `next:debug` (replacing other `next:*` labels) only for a recorded `/bkit-debug` target.
      - **Else if** no workflow label → use `REPORT`, then roadmap command, then `.bkit/trackers.md` § Issue shapes. Preserve one `next:*` unless `REPORT` corrects it.
-       - Settled single-PR change with no `/bkit-plan` trigger → `next:build`; otherwise follow its shape.
+       - **If** the issue is a settled single-PR change with no `/bkit-plan` trigger → add `next:build`. **Else** → follow its shape.
      - **Else if** `In review` (`REVIEW_STATE`) or complete → follow `.bkit/workflows.md` § Tracker Integration:
-       - `bkit:design` → `next:plan` (0–1 plans; split 2+: none), `bkit:plan` → `next:build`, `bkit:build` → `next:ship`, `bkit:debug` → `next:ship` (PR only; direct `dev`: none).
-       - Unknown design count/debug mode → `Unapplied`; preserve intent.
+       - `bkit:design` → `next:plan` for 0-1 plans, or none when split into 2+ plans.
+       - `bkit:plan` → `next:build`.
+       - `bkit:build` → `next:ship`.
+       - `bkit:debug` → `next:ship` for a PR run, or none for a direct `dev` run.
+       - **If** the design plan count or debug mode is unknown → record `Unapplied` and preserve intent.
      - The local guide `How to organise work in the tracker` never authorises creating, closing or parent removal.
      - **If** the type label (`enhancement|bug`) is missing → add it per shape. `REPORT` label corrections apply.
      - **If** a label is not in the repo or team labels → `Unapplied`.
    - **Status:**
-     - Finished (including review), failed or merged → `REVIEW_STATE`; verified running → `PROGRESS_STATE`. Labels never establish activity. Otherwise preserve status.
+     - **If** finished (including in review), failed or merged → set `REVIEW_STATE`.
+     - **If** verified running → set `PROGRESS_STATE` (labels never establish activity).
+     - **Else** → preserve the current status, including in review.
      - **If** no workflow label is present and the status is empty → `Backlog` or `Todo`.
      - **If** `BOARD` is empty → `Unapplied` once.
      - **If** the target option is not on the board → `Unapplied`.
