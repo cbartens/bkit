@@ -209,7 +209,6 @@ function recordGenerateFriction(top: string, step: string, status: string): void
 
 const VERDICT_END = "<!-- verdict:end -->";
 const DEFAULT_VERDICTS = ["PASS", "CONCERNS", "FAIL"];
-const STRATEGIES = ["STANDARD", "PIVOT", "FINAL"];
 
 /** Exit codes shared by verdict, done and finish. */
 export const EXIT_EMPTY = 4;
@@ -587,13 +586,13 @@ export function failuresProblem(
 }
 
 /** Fields a gate requires on a step's row, wherever that step writes them. */
-type RowField = "attempt" | "strategy" | "scope";
+type RowField = "attempt" | "scope";
 
 /**
- * The steps whose row carries `attempt`, `strategy` or `scope`, keyed
+ * The steps whose row carries `attempt` or `scope`, keyed
  * `workflow/step`. `steps gate` and `steps finish` fail a row missing one;
  * `steps.test.ts` holds this table to the workflows' `steps done` / `steps finish`
- * calls (a finish call's `--agent` writes `strategy` when its prompt declares one).
+ * calls.
  */
 export const ROW_FIELDS: Record<string, readonly RowField[]> = {
   "design/design-grill": ["attempt"],
@@ -616,21 +615,21 @@ export const ROW_FIELDS: Record<string, readonly RowField[]> = {
   "build/build-plan-tasks": ["attempt"],
   "build/build-plan-verify": ["attempt"],
   "build/build-group-gate": ["attempt", "scope"],
-  "build/build-plan-gaps-remediate": ["attempt", "strategy"],
+  "build/build-plan-gaps-remediate": ["attempt"],
   "build/build-plan-verify-holistic": ["attempt"],
   "build/build-holistic-gate": ["attempt", "scope"],
-  "build/build-plan-gaps-remediate-holistic": ["attempt", "strategy"],
+  "build/build-plan-gaps-remediate-holistic": ["attempt"],
   "build/build-challenge": ["attempt"],
   "build/build-decision": ["attempt"],
   "build/build-run-tests": ["attempt", "scope"],
-  "build/build-failure-diagnose": ["attempt", "strategy"],
-  "build/build-failure-remediate": ["attempt", "strategy"],
+  "build/build-failure-diagnose": ["attempt"],
+  "build/build-failure-remediate": ["attempt"],
   "build/build-summary": ["attempt"],
   "debug/debug-run-tests": ["attempt", "scope"],
   "debug/context-fetch": ["attempt"],
   "debug/debug-failure-reproduce": ["attempt"],
-  "debug/debug-failure-diagnose": ["attempt", "strategy"],
-  "debug/debug-failure-remediate": ["attempt", "strategy"],
+  "debug/debug-failure-diagnose": ["attempt"],
+  "debug/debug-failure-remediate": ["attempt"],
   "debug/debug-failure-soak": ["attempt"],
   "debug/debug-push-remediation": ["attempt"],
   "debug/debug-summary": ["attempt"],
@@ -661,7 +660,6 @@ const CORE_ROW_KEYS = new Set([
   "attempt",
   "group",
   "failures",
-  "strategy",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -766,7 +764,6 @@ export interface StepRow {
   failures?: number;
   attempt?: number;
   group?: number;
-  strategy?: string;
   artifacts: string[];
   extras?: Record<string, unknown>;
   /** Default: HEAD now, before this step's commit. */
@@ -880,7 +877,6 @@ export function writeStepRow(
     ...(r.attempt === undefined ? {} : { attempt: r.attempt }),
     ...(r.group === undefined ? {} : { group: r.group }),
     ...(r.failures === undefined ? {} : { failures: r.failures }),
-    ...(r.strategy === undefined ? {} : { strategy: r.strategy as Step["strategy"] }),
     ...(r.extras ?? {}),
     ...(r.commit === "none" ? { uncommitted: true } : {}),
   };
@@ -1655,10 +1651,6 @@ async function finish(ctx: RunContext): Promise<number> {
     });
     return agents.length ? EXIT_INVALID : EXIT.USAGE;
   }
-  const strategy = str(f.strategy) ?? fields.Strategy;
-  if (strategy !== undefined && !STRATEGIES.includes(strategy))
-    throw new CommandError(EXIT.USAGE, "--strategy must be STANDARD|PIVOT|FINAL");
-  delete fields.Strategy;
   if (workflow === "build" && step === "build-challenge") {
     try {
       const reportPaths = orderReportPaths(artifacts.filter((a) => !isUrl(a)));
@@ -1818,7 +1810,6 @@ async function finish(ctx: RunContext): Promise<number> {
   });
   const missing = missingRowFields(workflow, step, {
     attempt,
-    strategy,
     ...extras,
   });
   if (missing.length)
@@ -2217,7 +2208,6 @@ async function finish(ctx: RunContext): Promise<number> {
       ...(derived && attempt !== undefined
         ? [["Attempt", String(attempt)] as [string, string]]
         : []),
-      ...(strategy === undefined ? [] : [["Strategy", strategy] as [string, string]]),
       ...list(f.countField).map((c): [string, string] => {
         const key = c.slice(0, c.indexOf("="));
         return [titleCase(key), String(extras[key])];
@@ -2315,7 +2305,6 @@ async function finish(ctx: RunContext): Promise<number> {
         failures,
         attempt,
         group,
-        strategy,
         artifacts: allArtifacts,
         extras,
         parentSha: str(f.parentSha),
@@ -2443,7 +2432,6 @@ export const stepsCommand: CommandSpec = {
           help: "non-negative integer (0 included), or `next` to derive it from the log",
         },
         GROUP_FLAG,
-        { name: "strategy", type: "string", help: "STANDARD|PIVOT|FINAL" },
         {
           name: "artifact",
           type: "string",
@@ -2496,10 +2484,6 @@ export const stepsCommand: CommandSpec = {
         const failures = nonNegativeInt(f.failures, "failures");
         const mismatch = failuresProblem(verdict, failures);
         if (mismatch) throw new CommandError(EXIT.USAGE, mismatch);
-        const strategy = str(f.strategy);
-        if (strategy !== undefined && !STRATEGIES.includes(strategy)) {
-          throw new CommandError(EXIT.USAGE, "--strategy must be STANDARD|PIVOT|FINAL");
-        }
         const group = positiveInt(f.group, "group");
         const commit = str(f.commit) ?? "auto";
         if (!["auto", "none"].includes(commit))
@@ -2535,7 +2519,6 @@ export const stepsCommand: CommandSpec = {
             failures,
             attempt,
             group,
-            strategy,
             artifacts,
             extras,
             parentSha: str(f.parentSha),
@@ -2614,11 +2597,6 @@ export const stepsCommand: CommandSpec = {
           help: "key=<step>:<next|current|count>[:all] — a row field holding another counter; :all counts every run",
         },
         GROUP_FLAG,
-        {
-          name: "strategy",
-          type: "string",
-          help: "STANDARD|PIVOT|FINAL (default: the agent header's Strategy)",
-        },
         { name: "scope", type: "string", help: "test scope: row field scope, comment Scope" },
         {
           name: "field",
@@ -2790,7 +2768,7 @@ export const stepsCommand: CommandSpec = {
     },
     gate: {
       summary:
-        "Mechanical gate checks for one step: placeholders, FID, lock, artifacts, verdict, status row (with its attempt / strategy / scope where the step writes them).",
+        "Mechanical gate checks for one step: placeholders, FID, lock, artifacts, verdict, status row (with its attempt / scope where the step writes them).",
       use: "workflow",
       flags: [
         {

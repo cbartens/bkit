@@ -1794,7 +1794,7 @@ Clause section lines:
   - specialised: `bkit-debug-failure-soak`
   - applies: `bkit-debug-failure-remediate`
 - drift:
-  - `bkit-debug-failure-remediate:94`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
+  - `bkit-debug-failure-remediate:91`: "Run `bkit tests changed --fallback=bkit:gate:static-unit`. Every local test must pass." Runs only `pnpm bkit:gate:changed` on the changed files, or `pnpm bkit:gate:static-unit` when that is undeclared, not the integration tier the pre-push hook adds when `bkit:gate:static-unit-integration` is declared
     - kept: subagents never push; they run their own lighter gate (`local-tests`: a `/bkit-*` step's named command is the only wider run) and the pre-push hook runs the push gate
 
 ```text
@@ -2843,10 +2843,11 @@ Apply **Interrupted review** recovery, then finish
 - carriers: workflow all except `bkit-auto`
 
 ```text
-**Status:** {{log}} = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, {{fields}}. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
+**Status:** {{log}} = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`{{extra?}}. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 ```
 
 ```retired
+**Status:** {{log}} = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, {{fields?}}`strategy` (`STANDARD|PIVOT|FINAL`). **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 **Status:** {{log}} = append-only NDJSON event log; fold to derive the run array. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`), `failures`, `attempt`, {{fields}}. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 **Status:** {{log}} = append-only NDJSON event log; fold to derive the run array. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, {{fields}}. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 **Status:** {{log}} = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`), `failures`, `attempt`, {{fields}}. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
@@ -4291,14 +4292,10 @@ never touch a `TEST EXCEPTION` field.
 
 ### strategy-from-context
 
-- prompt: where-used
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`, `bkit-debug-failure-remediate`
-
-```text
-Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
-```
+- retired: yes
 
 ```retired
+Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
 Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and go straight to the final return. Apply the matching strategy:
 Read `Strategy` from the input Context. **If** it is missing → `Verdict` = `FAIL`. Apply the matching strategy:
 Determine `Strategy` from input Context; **If** missing → `Verdict` = `FAIL`. Apply:
@@ -4306,10 +4303,9 @@ Determine `Strategy` from input Context; **If** missing → `Verdict` = `FAIL`. 
 
 ### strategy-header-set
 
-- prompt: where-used
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
+- retired: yes
 
-```text
+```retired
 Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. The caller records the header's `Strategy` on the step's row, and refuses the row without one.
 ```
 
@@ -4327,10 +4323,11 @@ Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. T
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`
 
 ```text
-**If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this {{scope}}.
+**If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this {{scope}}.
 ```
 
 ```retired
+**If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this {{scope}}.
 **If** a decision record is supplied → follow the owner's words on its `Decision:` lines in this {{scope}}; they override the strategy's default angle.
 ```
 
@@ -4378,10 +4375,11 @@ Run `pnpm bkit:gate:static-unit`. Every local test must pass.
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-remediate`
 
 ```text
-`FAIL` = `Strategy` is missing, **or** you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, {{generate?}}**or** the last local test run fails. A flake that still fails on its last run counts here.
+`FAIL` = you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, {{generate?}}**or** the last local test run fails. A flake that still fails on its last run counts here.
 ```
 
 ```retired
+`FAIL` = `Strategy` is missing, **or** you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, {{generate?}}**or** the last local test run fails. A flake that still fails on its last run counts here.
 `FAIL` = `Strategy` is missing, **or** you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, **or** the last step 8 run fails. A flake that still fails on its last run counts here.
 `FAIL` = you cannot {{action}}, **or** any {{item}} ends `BLOCKED` with no later `DONE`, **or** some local tests still fail.
 `FAIL` = unable to {{action}}; any {{item}} ends `BLOCKED` with no later `DONE` or some local tests still fail.
@@ -5135,10 +5133,11 @@ Query each ledger with `bkit ledgers query --ledger=<name>`, which folds by `key
 - carriers: prompt `bkit-build-plan-current`, `bkit-build-plan-gaps-remediate`, `bkit-build-plan-tasks`, `bkit-build-plan-tests`, `bkit-debug-failure-remediate`, `bkit-debug-failure-reproduce`, `bkit-debug-failure-soak`, `bkit-ship-conflict-resolve`, `bkit-ship-deferred-sweep`
 
 ```text
-`bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name {{where}}.
+`bkit steps finish` derives the attempt number, and records the summed `Failures` on the step's row when the header holds it. Write no attempt number, timestamp, invocation id or model name {{where}}.
 ```
 
 ```retired
+`bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name {{where}}.
 `bkit steps finish` derives the attempt number and records `Strategy` and the summed `Failures` on the step's row. Write no attempt number, timestamp, invocation id or model name {{where}}.
 ```
 
@@ -5324,38 +5323,42 @@ Do not build, install, fix, {{also?}}or write code.
 
 ### fix-pivot
 
-- prompt: where-used
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`
-
-```text
-`PIVOT` → identify why each earlier attempt failed.
-```
+- retired: yes
 
 ```retired
+`PIVOT` → identify why each earlier attempt failed.
 `PIVOT` → Identify prior attempt failures and why.
 `PIVOT` → Identify prior attempt failure and why.
 ```
 
 ### fix-final-rediagnose
 
-- prompt: where-used
-- carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`
-
-```text
-Diagnose again: check that this is the right problem, whether the plan is flawed and whether the root cause lies upstream, and compare the result with each earlier attempt.
-```
+- retired: yes
 
 ```retired
+Diagnose again: check that this is the right problem, whether the plan is flawed and whether the root cause lies upstream, and compare the result with each earlier attempt.
 Re-diagnose: Right problem? Plan flawed? Upstream root cause? Explicit comparison to prior attempts required.
 ```
 
 ### fix-repeat-tests-scope
 
-- prompt: where-used
+- retired: yes
+
+```retired
+**If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the {{items}} of the tests it names, and give every other {{item}} the `STANDARD` treatment.
+```
+
+### fix-retry-blocked
+
+- prompt: repeatable
 - carriers: prompt `bkit-build-plan-gaps-remediate`, `bkit-debug-failure-diagnose`
 
 ```text
-**If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the {{items}} of the tests it names, and give every other {{item}} the `STANDARD` treatment.
+Separate first attempts from retries:
+For each {{item}} in `Repeat tests` or attempted in {{priorLog}}:
+Name why each earlier attempt failed{{where?}}, try a different approach, and do not repeat one.
+**If** the plan or problem is wrong, **or** the root cause is upstream → {{action}}
+For every other {{item}} → {{targeted}}
 ```
 
 ### remediate-verdict-concerns
@@ -7310,25 +7313,30 @@ Read the runtime:
 
 ### workflow-strategy-read
 
-- workflow: where-used
-- carriers: workflow `bkit-build`, `bkit-debug`
+- retired: yes
 
-```text
+```retired
 Read the strategy the diagnosis was written for:
 ```
 
 ### workflow-strategy-held
 
+- retired: yes
+
+```retired
+`nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`.
+`nextStrategy` as `STRATEGY`.
+`nextStrategy` as `{STRATEGY}`.
+```
+
+### workflow-repeat-tests-held
+
 - workflow: repeatable
 - carriers: workflow `bkit-build`, `bkit-debug`
 
 ```text
-`nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`.
-```
-
-```retired
-`nextStrategy` as `STRATEGY`.
-`nextStrategy` as `{STRATEGY}`.
+Read status.jsonl for repeated failing tests:
+Hold `repeatTests` as `REPEAT_TESTS`.
 ```
 
 ### workflow-repeat-tests-context
@@ -7342,14 +7350,10 @@ Read the strategy the diagnosis was written for:
 
 ### workflow-strategy-row-held
 
-- workflow: where-used
-- carriers: workflow `bkit-build`, `bkit-debug`
-
-```text
-Hold `strategy` as `STRATEGY`.
-```
+- retired: yes
 
 ```retired
+Hold `strategy` as `STRATEGY`.
 Hold `strategy` as `{STRATEGY}`.
 ```
 
@@ -7702,6 +7706,10 @@ Test results extracted
 - carriers: workflow `bkit-build`, `bkit-debug`
 
 ```text
+Source modified, or BLOCKED logged on FAIL
+```
+
+```retired
 Source files modified
 ```
 
@@ -10086,7 +10094,7 @@ Each agent's prompt explicitly forbids reading any sibling output. The triplet c
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-Per-attempt log files (`*-{N}-*.md`): the agent globs its own prior logs and adjusts its strategy (Standard / Pivot / Final). Each loop stops at its ask point's limit (`bkit.workflows.<workflow>.<point>`) → Failure Path. With `ask` on, the orchestrator asks before each further round (`.bkit/workflows.md` § Ask points). `bkit-debug-failure-remediate` is strategy-blind: it applies whatever the strategy-aware diagnosis generates. See `.bkit/workflows.md` § Loop context accumulation.
+Per-attempt log files (`*-{N}-*.md`): the agent globs its own prior logs, avoids repeating earlier attempts on retries (`Repeat tests`), and returns `BLOCKED —` when the plan or problem is wrong. Each loop stops at its ask point's limit (`bkit.workflows.<workflow>.<point>`) → Failure Path. With `ask` on, the orchestrator asks before each further round (`.bkit/workflows.md` § Ask points). `bkit-debug-failure-remediate` applies whatever the diagnosis generates (and logs `BLOCKED —` without source edits when `Recommended Remediation` carries `BLOCKED —`). See `.bkit/workflows.md` § Loop context accumulation.
 ```
 
 ### tracker-bound-output-output-cap-500-token-prose
@@ -10166,7 +10174,7 @@ Task checkboxes are verify's derived view of the codebase. The executor's durabl
 - source: `.bkit/core/.bkit/prompts.md` § Special Behaviors (frontmatter-adjacent contracts)
 
 ```text
-Output format collapses to a single H1 + flat log body (no separate `Brief` / `Strategy` body sections: `Strategy` lives in the machine-parseable header alongside `Verdict`, and the reasoning is implicit in the `DONE —` / `BLOCKED —` lines). Stub state: `Verdict: PENDING` header + H1 + empty body. After every discrete unit of work (task / gap / finding / fix step): `Bash echo "DONE — {Unit} {N}: {name} — {outcome} ({path or commit ref})" >> {artifact}`. On failure: `BLOCKED — {Unit} {N}: {name} — {reason}`. Step 4 standing directive: `Update **Create** output — append DONE/BLOCKED log entries at EOF as content becomes available.` (vs canonical `replace each PENDING via Edit` for multi-section verdict-bearing agents). `Verdict` flips PENDING → PASS / CONCERNS / FAIL at the end via `Edit` on the header line. **Two wins:** (1) timeout resilience: partial progress is on disk after every appended line, so a budget-exhausted agent leaves a usable record, where ~30 ticks clustered at the end would all be lost on a timeout; (2) `Bash echo >>` is cheaper than `Edit`, because it needs no file read for an `old_string` match. **Skip-done logic** (read prior attempts via Read glob, skip units already in `DONE —`) is added only where the workflow already attempt-numbers and globs the artifact: `bkit-build-plan-gaps-remediate` (via `VERIFY_ATTEMPT`, glob already in its Read) and `bkit-build-plan-tasks` (one `build-plan-tasks-{GROUP}-log.md` per group; every attempt — a turn-cap re-run or a Decision Pause `Fix now` re-run — appends to it, and `bkit context brief --next` leaves out tasks it logs `DONE — TASK {N}:`). On PENDING (subagent timeout) the verify→remediate loop bounded by `build.verify.maxAttempts` absorbs recovery via `bkit-build-plan-gaps-remediate`. `bkit-debug-failure-remediate` is diagnosis-driven (each attempt takes a fresh strategy via `bkit-debug-failure-diagnose`), so skip-done would be the wrong shape. It gets stub+log only, but the flat log still feeds `bkit-debug-failure-diagnose`'s loop-context glob with finer evidence.
+Output format collapses to a single H1 + flat log body (no separate `Brief` body section; the reasoning is implicit in the `DONE —` / `BLOCKED —` lines). Stub state: `Verdict: PENDING` header + H1 + empty body. After every discrete unit of work (task / gap / finding / fix step): `Bash echo "DONE — {Unit} {N}: {name} — {outcome} ({path or commit ref})" >> {artifact}`. On failure: `BLOCKED — {Unit} {N}: {name} — {reason}`. Step 4 standing directive: `Update **Create** output — append DONE/BLOCKED log entries at EOF as content becomes available.` (vs canonical `replace each PENDING via Edit` for multi-section verdict-bearing agents). `Verdict` flips PENDING → PASS / CONCERNS / FAIL at the end via `Edit` on the header line. **Two wins:** (1) timeout resilience: partial progress is on disk after every appended line, so a budget-exhausted agent leaves a usable record, where ~30 ticks clustered at the end would all be lost on a timeout; (2) `Bash echo >>` is cheaper than `Edit`, because it needs no file read for an `old_string` match. **Skip-done logic** (read prior attempts via Read glob, skip units already in `DONE —`) is added only where the workflow already attempt-numbers and globs the artifact: `bkit-build-plan-gaps-remediate` (via `VERIFY_ATTEMPT`, glob already in its Read) and `bkit-build-plan-tasks` (one `build-plan-tasks-{GROUP}-log.md` per group; every attempt — a turn-cap re-run or a Decision Pause `Fix now` re-run — appends to it, and `bkit context brief --next` leaves out tasks it logs `DONE — TASK {N}:`). On PENDING (subagent timeout) the verify→remediate loop bounded by `build.verify.maxAttempts` absorbs recovery via `bkit-build-plan-gaps-remediate`. `bkit-debug-failure-remediate` is diagnosis-driven (each attempt follows a fresh diagnosis from `bkit-debug-failure-diagnose`), so skip-done would be the wrong shape. It gets stub+log only, but the flat log still feeds `bkit-debug-failure-diagnose`'s loop-context glob with finer evidence.
 ```
 
 ### engine-owned-model-evidence
@@ -10229,7 +10237,7 @@ The table lists the header bullets of the 6 workflow files, block by block, in f
 | **Interrupted review** | Contract | design, plan, build | Share one continuation per reviewer across turn-limit interruption and report repair. Require successful current-dispatch host completion before finishing, preserving reports, findings, completed siblings and round. A different `reask.agent` gets its own allowance; further recovery for a reviewer after its continuation takes **Failure Path** before invocation. Retry finish; success continues. |
 | **Resume** | Contract | design, plan, build, debug, ship | After Step 2, `bkit status resume` folds status.jsonl and names the step after the last `DONE` step of the active `IN_PROGRESS` run; for build, `workflows start` also prints the run's `OPEN` decision, or a `DECIDED` / `ASSUMED` one no `build-decision` row names, as `openDecision`; for debug, `status resume` also prints Step 3's test round (`testVerdict`, `testSource`, `normalAttempt`). |
 | **Plan** | Contract | build | The plan path, in task-block form, with the `bkit.workflows.tasks` group caps held at Step 1; one group per pass of the execute-verify loop; tasks tick `[x]` only in verify. |
-| **Status** | Contract | design, plan, build, debug, ship | `status.jsonl` = append-only NDJSON event log, folded to the run array; `step-done` carries `parentSha` captured at step start plus optional `verdict`, `failures`, `attempt`, `strategy`; build adds `group`, debug a `workflow-meta` `debugAttempt`. |
+| **Status** | Contract | design, plan, build, debug, ship | `status.jsonl` = append-only NDJSON event log, folded to the run array; `step-done` carries `parentSha` captured at step start plus optional `verdict`, `failures`, `attempt`; build adds `group`, debug a `workflow-meta` `debugAttempt`. |
 | **Locks** | Contract | design, plan, build, debug, ship | Step 1 takes the per-feature `.lock` (`bkit locks acquire`); released at close and in Failure Path. Existing lock: holder `IN_PROGRESS` with a step <30min ago → `locks acquire` exits 8 and the run stops with no Failure Path (no label, comment or status row; tells the owner who holds the feature and since when); any other holder's lock reclaimed. |
 | **Status branch** | Contract | design, plan, build, debug, ship | status.jsonl committed per step on the feature branch (debug: adopted `{BRANCH}`; ship: `$BOOK_ROOT`, one commit per flush block), no mid-lifecycle pushes. |
 | **Worktrees** | Contract | design, plan, build, debug, ship | Mint mode → `.worktrees/{FID}`, else adopt the current branch in place (debug never creates a branch); cwd persists; `pwd` != `{WORKTREE_PATH}` → **Failure Path**. |
@@ -10661,7 +10669,7 @@ Derive the attempt the holistic report is named for:
 **If** `HOLISTIC_VERDICT` = PASS **and** `GATE_VERDICT` != FAIL → Step 11.
 Route on the holistic fix rounds of this run:
 **If** exit 0 **and** `GATE_VERDICT` != FAIL **and** `HOLISTIC_FIXABLE` = false → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
-**Run only if** sub-step 7 **or** the **Decision Pause** routed here. Read status.jsonl and derive the next `STRATEGY`:
+**If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
 **If** `HOLISTIC_ATTEMPT` is not held (resumed into this sub-step) → read the last holistic round's attempt back with sub-step 4's `counters derive` block.
 **If** `GATE_VERDICT` is not held (resumed into this sub-step) → read the holistic gate's verdict back:
 **If** `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` does not exist → `GATE_VERDICT` = SKIPPED.
@@ -10764,16 +10772,12 @@ Group diff cut from its start commit (`context diff`)
 Group gate verdict decided
 Unfixable gaps routed
 Exhausted fix loop sent to the Decision Pause
-Read status.jsonl and derive the next `STRATEGY`:
-Read status.jsonl and derive the next `STRATEGY`:
 **If** `VERIFY_VERDICT` is not held (resumed into this step) → read group `{GROUP}`'s last verify round back, one block at a time:
 **If** `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` does not exist → `GATE_VERDICT` = SKIPPED.
 **Else** → read the group gate's verdict:
 **If** exit 0, 1 or 3 → re-run Step 8: the next verify round judges the restored diff, and a test the restore left unproven waits for Step 15 like any other.
-Finish. The command records the header's `Strategy`:
 Check that the attempt changed source files or the plan:
 Check that the attempt changed source files or the plan:
-Strategy computed before invocation
 Verify round read back on resume
 No-progress attempt routed
 Finish and tick satisfied tasks:
@@ -10819,8 +10823,9 @@ Run this block exactly as written:
 **If** `TEST_TREND` = `stuck` **or** `worse` → `PAUSE_STEP` = 12, `PAUSE_POINT` = `build.tests`, `PAUSE_QUESTION` = `TESTS_LOOP` → **Decision Pause**.
 Tests executed
 Exhausted test loop sent to the Decision Pause
+Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
+Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` `Sensitive files` entries in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
 Finish, then re-run Step 12:
-Strategy read before invocation
 **If** `UNPROVEN_TESTS` is not empty **and** no decision file holds the line `Question: UNPROVEN` → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.verify`, `PAUSE_QUESTION` = `UNPROVEN` → **Decision Pause**. Headless, it takes `Accept (assumed)` for each test, and ship asks the owner to confirm them.
 **Else** → check unsettled `HIGH` / `CRITICAL` challenge findings:
 **If** `UNSETTLED_HIGH` is non-empty **and** no open or post-latest-`build-challenge` `Question: UNSETTLED` pause exists → `PAUSE_STEP` = 15, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `UNSETTLED` → **Decision Pause**.
@@ -10991,11 +10996,9 @@ Context-fetch blocks run and outcomes narrated
 [commits] Finish — commits the test:
 → Step 3.
 → Step 3.
-Read the strategy ladder from status.jsonl:
 **If** `DEBUG_MODE` = NORMAL **and** `DIAGNOSE_MODE` = SOAK → record the switch → `DEBUG_MODE` = SOAK:
-Strategy computed
+Run `"{BKIT}" status invocation --workflow=debug --step=debug-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate`, hold `invocation` as `INVOCATION`.
 [commit-format] Finish. The fix commit subject is the log's first `DONE` line, with ` bkit [verbose ci]` added in `PUSH_MODE` = LOCAL:
-Strategy read
 Finish. The row carries the active run's soak attempt:
 Finish, with no commit:
 **Run only if** `PUSH_MODE` = PR. Add `bkit [verbose ci]` to the PR title (a no-op when it is already there):
@@ -11654,7 +11657,6 @@ Read the inputs, and find where to resume:
 Resume at the first gap that is not `DONE`.
 **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
 Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
-`STANDARD` → fix the current gaps, each with a targeted change.
 Fix the gaps in `priority` order. For each gap:
 **If** the gap suggests missing tests → implement them before the fix.
 Apply a targeted fix by editing or creating source.
@@ -11802,10 +11804,8 @@ End **Create** with the caller's resume line and any `Next step:` line.
 ```text
 **Role:** Senior debug engineer specialising in CI / runtime failure root-cause analysis.
 When relevant, also check `docs/observability.md` and `docs/architecture.md`.
-`STANDARD` → run a targeted diagnosis.
-Answer explicitly: does this re-apply a prior commit SHA or debug log?
-**If** yes → state what new evidence makes it work this time.
-Take a different angle, and do not repeat an earlier attempt word for word.
+Answer in `Hypotheses` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
+**If** no failure is repeated → set `Prior Attempts Reviewed` to `None`.
 Read the historical gotchas:
 Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
 **If** any opened rows match → add them to `Prior Knowledge`.
@@ -11834,7 +11834,7 @@ Blast-radius check:
 Enumerate the affected surfaces under `Blast Radius`, each with its compatibility verdict.
 `PASS` = the root cause is identified, the fix is concrete, the blast radius is handled, and `Rot Signals` is `None`.
 `CONCERNS` = no `FAIL` condition holds, and at least one of these holds: the root cause is ambiguous but the fix is plausible, **or** the fix is not concrete, **or** `Rot Signals` lists at least one slug.
-`FAIL` = `Strategy` is missing, **or** you cannot diagnose, **or** the blast radius shows an unhandled break in any affected surface.
+`FAIL` = you cannot diagnose, **or** the blast radius shows an unhandled break, **or** `Recommended Remediation` carries `BLOCKED —`.
 Escalation check: `Mode` defaults to `NORMAL`.
 **If** `Verdict` != `PASS` **and** the root cause cannot be localised from the evidence (no stack-trace or failing-assertion pinpoint) **and** only iterative instrument-fix-reverify against the real boundary will crack it:
 Set `Mode` = `SOAK` via `Edit`.
@@ -11849,19 +11849,17 @@ Record a one-line reason in `Mode Reasoning`.
 ```text
 **Role:** Senior engineer applying diagnosis fixes exactly as written, no reinterpretation.
 [finish-over-deferrals] **Blockers:** Append one `BLOCKED` log line per blocked remediation. NEVER defer a blocked remediation as out of scope.
-`STANDARD` → apply the diagnosis as written.
-`PIVOT` → apply the alternative-angle diagnosis as written.
-`FINAL` → apply the re-diagnosed fix as written.
 Implement the remediations in `priority` order. For each remediation:
-Apply the remediation steps from the diagnosis by editing or creating source.
-[scope-discipline] Apply them as written, without reinterpreting them, because the diagnosis already encodes the strategy's framing.
+**If** this remediation step in `Recommended Remediation` carries `BLOCKED — {reason}` → skip applying it with no source edit, append `BLOCKED — Step {N}: {name / description} — {reason}`, and take the next remediation.
+Apply the diagnosis steps by editing or creating source.
+[scope-discipline] Apply them as written, without reinterpreting them.
 [no-downgrades; fix-code-not-gates] **If** a remediation step does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — Step {N}: {name} — {rule} forbids it: {what the step asks}`, and take the next remediation. Refuse every opt-out: your Read holds no decision file, so `bkit decisions answers` lists no `Fix now` naming that exact file and rule; downgrades stay forbidden.
-Implement any missing tests that the diagnosis suggests.
+Implement missing tests the diagnosis suggests.
 Append the log line, then take the next remediation.
 [destructive-git-prohibited] **If** there are merge conflicts → resolve each one by its type, then run `git add <conflicted> && git rebase --continue`:
 Dependency lockfile → take the rebase target's copy, and regenerate it from the manifest with the repo's package manager.
 Task-runner / build config → merge both sides' task definitions.
-Ordered database migrations → resequence them so each new file sorts after every migration already applied upstream.
+Ordered database migrations → resequence each new file to sort after every migration applied upstream.
 **If** any declared live tests were failing → the remediation is done only when those same live tests pass.
 **If** the last local test run has failures → document the errors in the output, and set `Verdict` = `FAIL`.
 `PASS` = every remediation step has a `DONE` line across the logs, the last local test run passes, no test passed only on a rerun, and no warning needs a follow-up.
@@ -12437,7 +12435,7 @@ Populate a relevant absent or starter-only document only within the ship's scope
 **Role:** Senior technical editor compressing markdown without changing meaning, cadence, or load-bearing tokens.
 [read-files-first] Read the target file in full, and inventory the load-bearing tokens that MUST appear verbatim in the rewrite:
 All `#` / `##` / `###` headers — exact string.
-All bold field labels (e.g., `**Verdict:**`, `**Strategy:**`, `**Files modified:**`).
+All bold field labels (e.g., `**Verdict:**`, `**Files modified:**`).
 All paths (`docs/...`, `apps/...`, file globs) and URLs.
 All agent / tool / command names (`@build-execute-plan`, `pnpm bkit:gate:static-unit`, `gh pr …`).
 All code / SQL / JSON / YAML fences and inline `` `code` `` spans.

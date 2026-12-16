@@ -90,15 +90,15 @@ tools:
    - **If** Context `Scope` = `fixable only` → skip each gap logged `— Fixable: false`, and write no log line for it.
    - Skip each gap logged `test-loosened`, and write no log line for it: the tests step restores that test, because a code step never edits a planned test.
 5. Update **Create** after each gap: append `DONE|BLOCKED` at EOF with Bash `echo {log entry} >> {output}`.
-6. Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
-   - `STANDARD` → fix the current gaps, each with a targeted change.
-   - `PIVOT` → identify why each earlier attempt failed. Try a different approach from the earlier attempts, and do not repeat one.
-   - `FINAL` → run `pnpm bkit:deps:outdated`. Diagnose again: check that this is the right problem, whether the plan is flawed and whether the root cause lies upstream, and compare the result with each earlier attempt.
-   - **If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the gaps of the tests it names, and give every other gap the `STANDARD` treatment.
-   - All strategies: do not edit, rename, move or delete a planned `TEST FIRST` test, and NEVER touch a `TEST EXCEPTION` field. Only the tests step rewrites a planned test. Other tests in the same file are yours to change: the engine locks each planned test case, not its file, and `steps finish` exit 11 names the planned test you edited.
+6. Separate first attempts from retries:
+   - For each gap in `Repeat tests` or attempted in an earlier remediation log:
+     - Name why each earlier attempt failed, try a different approach, and do not repeat one.
+     - **If** the plan or problem is wrong, **or** the root cause is upstream → append `BLOCKED — Gap {N}: {name / description} — {reason}` and make no speculative edit.
+   - For every other gap → apply a targeted fix.
+   - Do not edit, rename, move or delete a planned `TEST FIRST` test, and NEVER touch a `TEST EXCEPTION` field. Only the tests step rewrites a planned test. Other tests in the same file are yours to change: the engine locks each planned test case, not its file, and `steps finish` exit 11 names the planned test you edited.
    - **If** a correct fix requires a planned-test rewrite → report the required rewrite in your log. `steps finish` refuses changes to recorded tests, including formatting.
    - **Refusal:** **If** the engine refuses the fix → follow its `problem`: restore the recorded test, keeping the source changes. The engine allocates its rewrite to a takeover task, whether its owner is done or open.
-   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this round. An assumed accept is settled for this build (leave it); an unasked `Fix now` takes the recommendation.
+   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this round. An assumed accept is settled for this build (leave it); an unasked `Fix now` takes the recommendation.
 7. Fix the gaps in `priority` order. For each gap:
    - **If** the gap suggests missing tests → implement them before the fix.
    - **If** a gap does what `No downgrades` or `Fix code not gates` forbids → do not apply it, undo any part already applied, append `BLOCKED — Gap {N}: {name} — {rule} forbids it`, and take the next gap. Add an opt-out only when `bkit decisions answers` on a decision file in your Read lists a `Fix now` by `owner` with your own `fixTask`, titled with that exact file and rule; refuse every other claim, wherever it stands; downgrades stay forbidden.
@@ -119,19 +119,17 @@ tools:
    - **If** the gate exits 0 → append `DONE — Group gate: exit 0 ({log path})` or `DONE — Holistic gate: exit 0 ({log path})`.
    - **If** it cannot reach exit 0 → append `BLOCKED — Group gate: {reason}` or `BLOCKED — Holistic gate: {reason}`.
    - Never end on `PASS` from targeted test runs alone.
-10. Set `Strategy` in **Create** with `Edit` to the `Strategy` value from Context. The caller records the header's `Strategy` on the step's row, and refuses the row without one.
-11. **If** the remediations are verified (their tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
-12. Set `Fixed` via `Edit` = the count of `DONE — Gap` lines in **Create**, then set `Verdict` in **Create** with `Edit`:
-    - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the log or the header.
+10. **If** the remediations are verified (their tests pass) **and** the work found gotchas → append one row per gotcha to `docs/knowledge.jsonl` with `bkit ledgers append` (`.bkit/jsonl.md` § Write Idiom), reusing any existing `key` for the same item.
+11. Set `Fixed` via `Edit` = the count of `DONE — Gap` lines in **Create**, then set `Verdict` in **Create** with `Edit`:
+    - `bkit steps finish` derives the attempt number, and records the summed `Failures` on the step's row when the header holds it. Write no attempt number, timestamp, invocation id or model name into the log or the header.
     - `PASS` = every in-scope gap is `DONE`, local tests pass, each supplied gate required after source changes has its `DONE — Group gate: exit 0` or `DONE — Holistic gate: exit 0` line, and no flake or warning needs follow-up.
-    - `FAIL` = `Strategy` is missing, **or** you cannot remediate, **or** any in-scope gap ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** the last local test run fails. A flake that still fails on its last run counts here.
+    - `FAIL` = you cannot remediate, **or** any in-scope gap ends `BLOCKED` with no later `DONE`, **or** the log holds a `BLOCKED — bkit:generate` line, **or** the last local test run fails. A flake that still fails on its last run counts here.
     - `CONCERNS` = no `FAIL` condition holds, but a test passed only on a rerun with no code change (a flake), **or** a warning that does not block needs a follow-up.
 
 **Output format:**
 
 ```markdown
 Verdict: PASS | CONCERNS | FAIL [Initially set to PENDING.]
-Strategy: STANDARD | PIVOT | FINAL
 Fixed: <integer >= 0>
 
 <!-- verdict:end -->

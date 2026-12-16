@@ -196,7 +196,7 @@ function pauseDisplay(file) {
         const changed = p.codeChanged === null ? "unknown" : p.codeChanged ? "yes" : "no";
         show.push("## Progress", "", `Problems after each round: ${p.problems || "none recorded"}`, ...(p.gateFailures === undefined
             ? []
-            : [`${config?.gateTitle ?? "Gate"} failures after each round: ${p.gateFailures}`]), `Code changed: ${changed}`, `Strategy: ${p.lastStrategy ?? "none"} → next ${p.nextStrategy}${p.finalSpent ? " (FINAL already used)" : ""}`, `Minutes per round: ${p.minutesPerRound ?? "unknown"}`, `Trend: ${p.trend}`);
+            : [`${config?.gateTitle ?? "Gate"} failures after each round: ${p.gateFailures}`]), `Code changed: ${changed}`, `Minutes per round: ${p.minutesPerRound ?? "unknown"}`, `Trend: ${p.trend}`);
     }
     const base = counts?.baseCheck;
     if (base !== undefined) {
@@ -637,9 +637,6 @@ export const decisionsCommand = {
                             problems: p.counts,
                             ...(p.gateCounts === undefined ? {} : { gateFailures: p.gateCounts }),
                             codeChanged: p.codeChanged,
-                            lastStrategy: p.lastStrategy,
-                            nextStrategy: p.nextStrategy,
-                            finalSpent: p.finalSpent,
                             minutesPerRound: p.minutesPerRound,
                             trend: p.trend,
                         },

@@ -80,7 +80,7 @@ $ARGUMENTS
     2. Run step 6's `steps finish --step=build-decision` block, then its jump.
 - **Owner decisions:** A subagent learns the owner's answers by running `bkit decisions answers --file=<decision file>` on each decision file in its `Read`, plus that file's `Owner:` lines, and a `Fix now` direction from its task block. NEVER restate, summarise or paraphrase an owner's answer in a subagent's `Context`.
 - **Plan:** `docs/plans/{YYYYMM}/{FID}-plan.md`, in task-block form (`docs/templates/bkit-plan.md` § Agent Execution Runbook), within `MAX_TASKS_PER_GROUP` tasks and `MAX_TESTS_PER_GROUP` `TEST FIRST` tests per group (`bkit.workflows.tasks`). One group runs per Steps 7-9 pass. Only verify steps and **Decision Pause** tick tasks `[x]` (including accepted challenge tasks, owner or assumed).
-- **Status:** `status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, `group`, `strategy` (`STANDARD|PIVOT|FINAL`). **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
+- **Status:** `status.jsonl` = append-only NDJSON event log, one event per line. `step-done` carries `parentSha` captured at step START, optional `verdict` (`PASS|CONCERNS|FAIL`, or a word the step's agent adds, e.g. execute's `HANDOVER`), `failures`, `attempt`, `group`. **If** `failures` present → `PASS => failures=0`, `FAIL => failures>0`, `CONCERNS => failures>=0`.
 - **Locks:** Step 1 takes `$REPO_ROOT/docs/plans/{YYYYMM}/logs/{FID}/.lock` with `bkit locks acquire --kind=workflow` (hold `token`); release in last step and Failure Path with that token; assert lock released before exiting. **If** still held → **Failure Path** with `Lock removal failed`. **If** existing lock — its owning workflow's folded status.jsonl decides: `IN_PROGRESS` and last step <30min idle → `locks acquire` exits 8 and the run stops without the **Failure Path**; any other holder (`DONE`, `FAILED`, `IN_PROGRESS` idle >=30min, no run) → reclaimed.
 - **Status branch:** status.jsonl committed on `feat/{FID}` (`$(git rev-parse --show-toplevel)/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`); per-step commits, no pushes.
 - **Worktrees:** **If** `runtimeWorktrees` = true (mint mode) → `bkit worktrees setup` creates / resumes `.worktrees/{FID}`. **Else** → adopts current branch in place. `cd` into its `worktreePath` = `{WORKTREE_PATH}`. cwd persists across subsequent Bash calls. **If** steps ever find `pwd` != `{WORKTREE_PATH}` → **Failure Path**.
@@ -834,11 +834,11 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Run only if** Step 8 sub-step 10 **or** the **Decision Pause** routed here.
 
-1. Read status.jsonl and derive the next `STRATEGY`:
+1. Read status.jsonl for repeated failing tests:
    ```bash
-   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-plan-gaps-remediate --group={GROUP} --require=strategy
+   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-plan-gaps-remediate --group={GROUP}
    ```
-   Hold `nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`.
+   Hold `repeatTests` as `REPEAT_TESTS`.
    - **If** `VERIFY_VERDICT` is not held (resumed into this step) → read group `{GROUP}`'s last verify round back, one block at a time:
      ```bash
      "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-plan-verify --group={GROUP} --position=current
@@ -882,12 +882,12 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    ```
    Hold `parentSha` as `GROUP_BASE`. **If** `GROUP_BASE` = null → **Failure Path**.
    **Subagent:** Invoke `/bkit-build-plan-gaps-remediate` using `subagent` tool:
-   Context: Build phase. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Group gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP}-fix --attempt={VERIFY_ATTEMPT}`. **If** `VERIFY_VERDICT` = FAIL → add `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: Build phase. Group `{GROUP}`, attempt `{VERIFY_ATTEMPT}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Group gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since={GROUP_BASE} --since-pass-of=build-group-gate-{GROUP},build-group-gate-{GROUP}-fix --log="{OUTBOX}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-group-gate-{GROUP}-fix --attempt={VERIFY_ATTEMPT}`. **If** `VERIFY_VERDICT` = FAIL → add `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
    Read: glob `docs/plans/{YYYYMM}/logs/{FID}/build-brief-{GROUP}-*.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-group-gate-{GROUP}-{VERIFY_ATTEMPT}.md` (if present), `docs/plans/{YYYYMM}/logs/{FID}/build-tests-green-{GROUP}-{VERIFY_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-tests-{GROUP}-log.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present), prior `build-decision-{RUN}-*.md` holding owner sensitive-file `Fix now`.
    With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-{VERIFY_ATTEMPT}-log.md`.
-4. Finish. The command records the header's `Strategy`:
+4. Finish:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-plan-gaps-remediate --file="{STATUS}" --attempt-of=build-plan-verify:current --group={GROUP} --agent=bkit-build-plan-gaps-remediate --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-{GROUP}-<attempt>-log.md" --number=9 --post --title="Plan Gaps Remediate" --message="chore({FID}): plan-gaps-remediate group {GROUP} attempt <attempt>"
    ```
@@ -910,7 +910,6 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 ### 🔒 Gate 9 — Plan Gaps Remediate
 
-- [ ] Strategy computed before invocation
 - [ ] Verify round read back on resume
 - [ ] Subagent invoked (`@bkit-build-plan-gaps-remediate`, no inline work)
 - [ ] Mechanical checks passed (`steps finish`)
@@ -978,11 +977,11 @@ This step checks the whole feature against the plan after the last group, and ag
    - **If** exit 0 **and** `GATE_VERDICT` != FAIL **and** `HOLISTIC_FIXABLE` = false → `PAUSE_QUESTION` = `VERIFY_GAPS` → **Decision Pause**.
    - **If** exit 0 → sub-step 8, for a round that fixes the fixable gaps and the gate. Gate failures are always fixed, never asked.
    - **Else** → **Failure Path**.
-8. **Run only if** sub-step 7 **or** the **Decision Pause** routed here. Read status.jsonl and derive the next `STRATEGY`:
+8. **Run only if** sub-step 7 **or** the **Decision Pause** routed here. Read status.jsonl for repeated failing tests:
    ```bash
-   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-plan-gaps-remediate-holistic --require=strategy
+   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-plan-gaps-remediate-holistic
    ```
-   Hold `nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`.
+   Hold `repeatTests` as `REPEAT_TESTS`.
    - **If** `HOLISTIC_ATTEMPT` is not held (resumed into this sub-step) → read the last holistic round's attempt back with sub-step 4's `counters derive` block.
    - **If** `GATE_VERDICT` is not held (resumed into this sub-step) → read the holistic gate's verdict back:
      - **If** `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` does not exist → `GATE_VERDICT` = SKIPPED.
@@ -992,12 +991,12 @@ This step checks the whole feature against the plan after the last group, and ag
        ```
        Hold `verdict` as `GATE_VERDICT`.
 9. **Subagent:** Invoke `/bkit-build-plan-gaps-remediate` using `subagent` tool:
-   Context: Build phase. `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Holistic gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-holistic-gate-fix --attempt={HOLISTIC_ATTEMPT}`. `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Context: Build phase. `Mode`: `Holistic`, attempt `{HOLISTIC_ATTEMPT}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. **If** `GATE_VERDICT` = FAIL → add `Holistic gate`: `"{BKIT}" tests run --gate=bkit:gate:static-unit --changed-since=feature-base --since-pass-of=build-holistic-gate,build-holistic-gate-fix --log="{OUTBOX}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-gate.log" --file="{STATUS}" --workflow=build --step=build-holistic-gate-fix --attempt={HOLISTIC_ATTEMPT}`. `Scope`: `fixable only`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
    With configured fallback, add Helper identity: `{HELPER_WHO}` and append `--who="{HELPER_WHO}"` to its supplied gate.
    Read: `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, `docs/plans/{YYYYMM}/logs/{FID}/build-plan-verify-holistic-{RUN}-{HOLISTIC_ATTEMPT}.md`, `docs/plans/{YYYYMM}/logs/{FID}/build-holistic-gate-{RUN}-{HOLISTIC_ATTEMPT}.md` (if present), glob `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present), prior `build-decision-{RUN}-*.md` holding owner sensitive-file `Fix now`.
    Update: Source files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-{HOLISTIC_ATTEMPT}-log.md`.
-10. Finish. The command records the header's `Strategy`:
+10. Finish:
     ```bash
     "{BKIT}" steps finish --workflow=build --step=build-plan-gaps-remediate-holistic --file="{STATUS}" --attempt-of=build-plan-verify-holistic:current --agent=bkit-build-plan-gaps-remediate --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-plan-gaps-remediate-holistic-{RUN}-<attempt>-log.md" --number=10 --post --title="Holistic Gaps Remediate" --message="chore({FID}): plan-gaps-remediate holistic attempt <attempt>"
     ```
@@ -1180,27 +1179,26 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Run only if** Step 12 tests FAIL.
 
-1. Read status.jsonl and derive the next `STRATEGY`:
+1. Read status.jsonl for repeated failing tests:
    ```bash
-   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-failure-diagnose --require=strategy
+   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-failure-diagnose
    ```
-   Hold `nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`. **If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
+   Hold `repeatTests` as `REPEAT_TESTS`. **If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
    ```bash
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-run-tests --position=current
    ```
    Hold `value` as `TEST_ATTEMPT`.
 2. **Subagent:** Invoke `/bkit-debug-failure-diagnose` using `subagent` tool:
-   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. `Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
-   Read: `docs/plans/{YYYYMM}/logs/{FID}/run-tests-{TEST_ATTEMPT}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
+   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+   Read: `docs/plans/{YYYYMM}/logs/{FID}/run-tests-{TEST_ATTEMPT}.md`, `docs/plans/{YYYYMM}/{FID}-plan.md`, `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-failure-remediate-*-log.md`, glob `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md` (highest number, if present).
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-{TEST_ATTEMPT}.md`.
 3. Finish:
    ```bash
-   "{BKIT}" steps finish --workflow=build --step=build-failure-diagnose --file="{STATUS}" --attempt-of=build-run-tests:current --strategy={STRATEGY} --agent=bkit-debug-failure-diagnose --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-<attempt>.md" --number=13 --post --title="Failure Diagnose" --message="chore({FID}): failure-diagnose attempt <attempt>"
+   "{BKIT}" steps finish --workflow=build --step=build-failure-diagnose --file="{STATUS}" --attempt-of=build-run-tests:current --agent=bkit-debug-failure-diagnose --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-<attempt>.md" --number=13 --post --title="Failure Diagnose" --message="chore({FID}): failure-diagnose attempt <attempt>"
    ```
 
 ### 🔒 Gate 13 — Failure Diagnose
 
-- [ ] Strategy computed before invocation
 - [ ] Subagent invoked (`@bkit-debug-failure-diagnose`, no inline work)
 - [ ] Mechanical checks passed (`steps finish`)
 
@@ -1212,33 +1210,28 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
 
 **Run only if** Step 12 tests FAIL.
 
-1. Read the strategy the diagnosis was written for:
-   ```bash
-   "{BKIT}" status route --file="{STATUS}" --workflow=build --step=build-failure-diagnose
-   ```
-   Hold `strategy` as `STRATEGY`. **If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
+1. **If** `TEST_ATTEMPT` is not held (resumed into this step) → read the test round back:
    ```bash
    "{BKIT}" counters derive --file="{STATUS}" --workflow=build --step=build-run-tests --position=current
    ```
    Hold `value` as `TEST_ATTEMPT`.
-   Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
-   Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` entries for `Sensitive files` items in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
-2. **Subagent:** Invoke `/bkit-debug-failure-remediate` using `subagent` tool:
-   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. `Strategy`: `{STRATEGY}`. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
+2. Hold `invocation` of `"{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate` as `INVOCATION`.
+3. Hold as `APPROVED_SENSITIVE` the plan's `Sensitive-file changes` entries when `Breaking Changes confirmed` is ticked and any owner-answered `Fix now` `Sensitive files` entries in `docs/plans/{YYYYMM}/logs/{FID}/build-decision-{RUN}-*.md`, or empty when none.
+4. **Subagent:** Invoke `/bkit-debug-failure-remediate` using `subagent` tool:
+   Context: You are a subagent in the Build Debug phase. Test failure during Build workflow. Invocation: `{INVOCATION}`. **If** `APPROVED_SENSITIVE` is set → add `Approved sensitive files`: `{APPROVED_SENSITIVE}`. Switch into the working directory with `cd "{WORKTREE_PATH}"`, check it with `pwd`, and use it for every file operation that follows.
    Read: `docs/plans/{YYYYMM}/logs/{FID}/status.jsonl`, latest `docs/plans/{YYYYMM}/logs/{FID}/build-failure-diagnose-*.md`.
    Update: Source and test files.
    Create: `docs/plans/{YYYYMM}/logs/{FID}/build-failure-remediate-{TEST_ATTEMPT}-log.md`.
-3. Finish, then re-run Step 12:
+5. Finish, then re-run Step 12:
    ```bash
    "{BKIT}" steps finish --workflow=build --step=build-failure-remediate --file="{STATUS}" --attempt-of=build-run-tests:current --agent=bkit-debug-failure-remediate --artifact="docs/plans/{YYYYMM}/logs/{FID}/build-failure-remediate-<attempt>-log.md" --number=14 --post --title="Failure Remediate" --message="chore({FID}): failure-remediate attempt <attempt>"
    ```
 
 ### 🔒 Gate 14 — Failure Remediate
 
-- [ ] Strategy read before invocation
 - [ ] Subagent invoked (`@bkit-debug-failure-remediate`, no inline work)
 - [ ] Mechanical checks passed (`steps finish`)
-- [ ] Source files modified
+- [ ] Source modified, or BLOCKED logged on FAIL
 
 ---
 

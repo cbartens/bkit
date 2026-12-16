@@ -1857,7 +1857,6 @@ describe("bkit decisions counts", () => {
       progress: {
         problems: "4 → 4",
         codeChanged: null,
-        nextStrategy: expect.any(String),
       },
     });
   });
@@ -5515,6 +5514,199 @@ describe("bkit decisions counts --loop for the debug fix and soak loops", () => 
     expect(said(over.json)).toContain(
       "Recommended: A) Stop — step 3: the attempts set aside for this are used up",
     );
+  });
+
+  it("decisions counts and pauseDisplay omit strategy fields and render legacy rows cleanly", async () => {
+    const { root, logs } = checkout();
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-verify",
+          status: "DONE",
+          at: "2026-10-01T00:10:00Z",
+          parentSha: "a".repeat(40),
+          artifacts: [],
+          group: 1,
+          attempt: 1,
+          verdict: "FAIL",
+          failures: 4,
+        },
+        {
+          type: "step-done",
+          workflow: "build",
+          step: "build-plan-verify",
+          status: "DONE",
+          at: "2026-10-01T00:20:00Z",
+          parentSha: "a".repeat(40),
+          artifacts: [],
+          group: 1,
+          attempt: 2,
+          verdict: "FAIL",
+          failures: 4,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    const out = path.join(logs, "build-decision-verify-1-2.md");
+    fs.writeFileSync(
+      out,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 8",
+        "Plan: docs/plans/202610/7-x-plan.md",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        "**Q2 — Verify gap:** Keep it?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — one more fix round runs before the build moves on",
+        "Recommended: A) Accept — step 1: already handled",
+        "Default if unanswered: A) Accept",
+        "",
+      ].join("\n"),
+    );
+
+    const counted = await run(
+      [
+        "decisions",
+        "counts",
+        `--decision=${out}`,
+        "--loop=verify",
+        `--file=${status}`,
+        "--group=1",
+        "--attempt=2",
+        "--max=2",
+      ],
+      root,
+    );
+    expect(counted.code).toBe(0);
+    const rows = fs
+      .readFileSync(status, "utf-8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const countsEntry = rows.find((r) => r.type === "decision-counts") as {
+      loop?: { progress?: Record<string, unknown> };
+    };
+    expect(countsEntry?.loop?.progress).toBeDefined();
+    expect("lastStrategy" in countsEntry.loop!.progress!).toBe(false);
+    expect("nextStrategy" in countsEntry.loop!.progress!).toBe(false);
+    expect("finalSpent" in countsEntry.loop!.progress!).toBe(false);
+    const shown = (counted.json.show as string[]).join("\n");
+    expect(shown).toContain("## Progress");
+    expect(shown).not.toContain("Strategy:");
+
+    // Legacy decision-counts rows carrying strategy fields still render cleanly without a Strategy: line.
+    const legacy = checkout();
+    const legacyDecision = path.join(legacy.logs, "build-decision-verify-1-3.md");
+    fs.writeFileSync(
+      legacyDecision,
+      [
+        "Question: VERIFY_GAPS",
+        "From: verify",
+        "Pause step: 8",
+        "Plan: docs/plans/202610/7-x-plan.md",
+        "Group: 1",
+        "Verify attempt: 2",
+        "",
+        "**Q2 — Legacy check:** Accept legacy row?",
+        "A) Accept — the item is recorded as accepted and the build moves on",
+        "B) Fix now — one more fix round runs before the build moves on",
+        "Recommended: A) Accept — step 1: already handled",
+        "Default if unanswered: A) Accept",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(legacy.logs, "status.jsonl"),
+      [
+        { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+        {
+          type: "decision-counts",
+          at: "2026-10-01T00:25:00Z",
+          file: path.relative(legacy.root, legacyDecision),
+          loop: {
+            title: "Verify",
+            question: "decide the items below instead of another round? No progress.",
+            options: ["Try again", "Decide"],
+            recommended: "Decide",
+            reason: "no progress",
+            step: 3,
+            attempt: 2,
+            max: 2,
+            progress: {
+              problems: "4 → 4",
+              codeChanged: false,
+              lastStrategy: "PIVOT",
+              nextStrategy: "FINAL",
+              finalSpent: true,
+              minutesPerRound: 10,
+              trend: "stuck",
+            },
+          },
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+    const checked = await run(["decisions", "check", `--file=${legacyDecision}`], legacy.root);
+    expect(checked.code).toBe(0);
+    const legacyShown = (checked.json.show as string[]).join("\n");
+    expect(legacyShown).toContain("## Progress");
+    expect(legacyShown).not.toContain("Strategy:");
+  });
+
+  it("decisions counts --loop=soak returns askNow true when the second fix round made no source change after an earlier closing round", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-decisions-soak-stuck-"));
+    dirs.push(repo);
+    const sh = (...a: string[]) =>
+      spawnSync("git", a, {
+        cwd: repo,
+        encoding: "utf-8",
+      }).stdout.trim();
+    sh("init", "-q");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "r1");
+    const sha1 = sh("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repo, "src.ts"), "export const v = 1;\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r2-src");
+    const sha2 = sh("rev-parse", "HEAD");
+    const logs = path.join(repo, "docs", "plans", "202610", "logs", "1-x");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(path.join(logs, "note.md"), "blocked retry log only\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r3-log-only");
+    const sha3 = sh("rev-parse", "HEAD");
+    const status = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      status,
+      [
+        { type: "workflow-started", workflow: "debug", at: "2026-10-01T00:00:00Z" },
+        debugRow("debug-run-tests", 0, { failures: 5, verdict: "FAIL", parentSha: sha1 }),
+        debugRow(FIX_STEP.fix, 1, { parentSha: sha1 }),
+        debugRow("debug-run-tests", 2, { failures: 2, verdict: "FAIL", parentSha: sha2 }),
+        debugRow(FIX_STEP.fix, 3, { parentSha: sha2 }),
+        debugRow("debug-run-tests", 4, { failures: 2, verdict: "FAIL", parentSha: sha3 }),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await countsFor({ root: repo, status }, "soak", "1", "2");
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      askNow: true,
+      trend: "stuck",
+    });
+    expect(String(r.json.trendLine)).toMatch(/no source code changed/i);
+    expect(said(r.json)).toContain("**Q1 — Soak:**");
   });
 });
 

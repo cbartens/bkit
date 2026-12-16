@@ -176,7 +176,7 @@ describe("source derivation", () => {
       "```bash",
       '"{BKIT}" steps finish --workflow=build --step=build-start-workflow --file="{STATUS}" --number=1 | tee x',
       '"{BKIT}" status route --step=a \\',
-      "  --require=strategy",
+      "  --require=verdict",
       "```",
       "### 🔒 Gate 1",
       '"{BKIT}" prs probe',

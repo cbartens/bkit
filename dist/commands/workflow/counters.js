@@ -10,10 +10,10 @@
 //            0 is a legal answer (that step simply has not run).
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, lastDoneStepAllRuns, repeatStrategy, runNumber, statusTimestamp, } from "../../ledgers/status.js";
+import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, runNumber, statusTimestamp, } from "../../ledgers/status.js";
 import { ASK_POINTS, readBkitConfig, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { fixTestStep, gatedCheckStep, LOOPS } from "./loops.js";
+import { LOOPS } from "./loops.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
 import { headlessRun } from "./runtime.js";
 import { CommandError, EXIT, git, runGit, wholeNumber, } from "../lib.js";
@@ -356,7 +356,7 @@ function gateFailuresOf(file, workflow, step, attempt) {
  * a `sinceClean` loop never closes on a gate that did not run. Only rounds with the same scope and the same gate state
  * (ran or not) are compared.
  */
-export function loopProgress(file, cwd, workflow, check, fix, group, sinceClean = false, gate) {
+export function loopProgress(file, cwd, workflow, check, _fix, group, sinceClean = false, gate) {
     const runs = readRuns(file);
     const gateStep = gate === undefined || group === undefined ? gate : `${gate}-${group}`;
     const gateOf = (r) => gateStep === undefined ? undefined : gateFailuresOf(file, workflow, gateStep, r.attempt);
@@ -386,41 +386,41 @@ export function loopProgress(file, cwd, workflow, check, fix, group, sinceClean 
         const failures = g.failures === null || r.failures === undefined ? undefined : r.failures + g.failures;
         return { ...r, failures };
     });
-    const fixes = done(fix);
     const last = rounds.at(-1);
-    // Only rounds measured the same way are compared: the earliest round with the last round's
+    // Only rounds measured the same way are compared: rounds with the last round's
     // scope and the same gate state (ran or not).
     const lastIndex = rounds.length - 1;
-    const firstIndex = last === undefined
-        ? -1
-        : rounds.findIndex((r, i) => r.scope === last.scope && gateRan[i] === gateRan[lastIndex]);
-    const first = firstIndex < 0 ? undefined : rounds[firstIndex];
-    let codeChanged = null;
-    if (first && last && first !== last && first.parentSha && last.parentSha) {
+    const comparable = last === undefined
+        ? []
+        : rounds.filter((r, i) => r.scope === last.scope && gateRan[i] === gateRan[lastIndex]);
+    const first = comparable[0];
+    const prev = comparable.length >= 3 ? comparable.at(-2) : undefined;
+    const isHexSha = (sha) => typeof sha === "string" && /^[0-9a-f]{7,64}$/i.test(sha);
+    const sourceChanged = (fromSha, toSha) => {
+        if (!isHexSha(fromSha) || !isHexSha(toSha))
+            return null;
         const diff = runGit(checkoutOf(file, cwd), [
             "diff",
             "--quiet",
-            first.parentSha,
-            last.parentSha,
+            fromSha,
+            toSha,
             "--",
             ...SOURCE_PATHS,
         ]);
         // --quiet: exit 0 = no change, 1 = changed; anything else (unknown sha) leaves null.
         if (diff.ok)
+            return false;
+        return diff.stderr === "" ? true : null;
+    };
+    let codeChanged = null;
+    let latestUnchanged = false;
+    if (first && last && first !== last) {
+        codeChanged = sourceChanged(first.parentSha, last.parentSha);
+        if (codeChanged !== false && prev && sourceChanged(prev.parentSha, last.parentSha) === false) {
             codeChanged = false;
-        else if (diff.stderr === "")
-            codeChanged = true;
+            latestUnchanged = true;
+        }
     }
-    const prior = lastDoneStepAllRuns(runs, workflow, { step: fix, group })?.strategy;
-    // The same label `status route` gives the fix step: from the tests failing now.
-    const testStep = fixTestStep(fix, group);
-    const gated = gatedCheckStep(fix);
-    const current = gated === undefined
-        ? undefined
-        : activeDoneSteps(runs, workflow, { step: gated, group }).length;
-    const next = testStep === undefined
-        ? "STANDARD"
-        : repeatStrategy(readStatusRows(file), workflow, testStep, current).strategy;
     const sameScope = first !== undefined && last !== undefined && first !== last;
     const incomparable = rounds.length >= 2 && !sameScope;
     const gateMixed = incomparable && rounds.slice(0, -1).some((r) => r.scope === last?.scope);
@@ -450,7 +450,9 @@ export function loopProgress(file, cwd, workflow, check, fix, group, sinceClean 
     else if (firstFailures !== undefined &&
         lastFailures !== undefined &&
         lastFailures < firstFailures)
-        trendLine = `The count fell (${pairCounts}), but no source code changed between the rounds.`;
+        trendLine = latestUnchanged
+            ? `The count fell (${pairCounts}), but no source code changed on the latest round.`
+            : `The count fell (${pairCounts}), but no source code changed between the rounds.`;
     else
         trendLine = `The count did not fall between the first and the last round (${pairCounts}).`;
     const span = rounds[0] && last && rounds.length > 1
@@ -473,9 +475,6 @@ export function loopProgress(file, cwd, workflow, check, fix, group, sinceClean 
                     .join(" → "),
             }),
         codeChanged,
-        lastStrategy: fixes.at(-1)?.strategy ?? null,
-        nextStrategy: next,
-        finalSpent: fixes.some((r) => r.strategy === "FINAL") || prior === "FINAL",
         minutesPerRound: span === null || Number.isNaN(span) ? null : Math.round(span),
         trend,
         trendLine,
@@ -836,7 +835,7 @@ export const countersCommand = {
             },
         },
         progress: {
-            summary: "Progress report for a fix loop in the active run: counts per round, code change, strategy, trend.",
+            summary: "Progress report for a fix loop in the active run: counts per round, code change, trend.",
             use: "workflow",
             flags: [
                 FILE_FLAG,
@@ -865,9 +864,6 @@ export const countersCommand = {
                 counts: "problem count after each round, e.g. 5 → 2 (with a gate, the gate's failing tests are added)",
                 gateCounts: "the group gate's failing tests after each round, e.g. 3 → 3; a round whose gate did not run reads ? (absent without a gate)",
                 codeChanged: "source changed between the compared rounds, the earliest and the last that ran the same tests (same scope) (null when git cannot tell)",
-                lastStrategy: "strategy of the last fix round (null when none ran)",
-                nextStrategy: "strategy the next fix round would use",
-                finalSpent: "true when a fix round already ran FINAL",
                 minutesPerRound: "average minutes between check rounds (null under two rounds)",
                 trend: "first-round | closing | stuck | worse | unknown (a missing count, rounds of different scopes, or the gate ran in only some of the rounds)",
                 trendLine: "one plain sentence on what the counts show, with the counts and the reason",

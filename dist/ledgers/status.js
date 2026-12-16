@@ -541,8 +541,8 @@ export function appendLine(event) {
 // Queries — the reads routing and counters make. Two opposite scopings: attempt
 // counts and verdict/failures/mode reads look at the ACTIVE
 // run only, so a resumed run never inherits a finished run's spent budget;
-// strategy reads ALL runs, so a test that also failed in an earlier run's
-// attempt still counts toward the fix round's STANDARD / PIVOT / FINAL label.
+// repeatTests reads ALL runs, so a test that also failed in an earlier run's
+// attempt still counts as a repeated failing test.
 // ---------------------------------------------------------------------------
 /** `status.jsonl` timestamp: UTC, whole seconds (`date -u +%FT%TZ`). */
 export const statusTimestamp = (now = new Date()) => now.toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -584,14 +584,6 @@ export function allRunsDoneSteps(runs, workflow, f) {
     return runs
         .filter((r) => r.workflow === workflow)
         .flatMap((r) => r.steps.filter((s) => matches(s, f)));
-}
-/** The last DONE row for the step across ALL runs of `workflow`. */
-export function lastDoneStepAllRuns(runs, workflow, f) {
-    return runs
-        .filter((r) => r.workflow === workflow)
-        .flatMap((r) => r.steps)
-        .filter((s) => matches(s, f))
-        .at(-1);
 }
 /**
  * Which run of `workflow` this invocation is (1-based): the count of its runs,
@@ -916,19 +908,17 @@ export function appendHeld(target, prepare, hooks = {}) {
     }
 }
 /**
- * The next fix round's label, from the tests failing now. Reads the `test-run` rows of one
- * test step across every run of the workflow; the latest row's `failedTests` are the tests
- * failing now. For each, it counts the distinct earlier attempts (run and attempt) whose rows
- * list it; re-runs under one attempt count once, and a row without `failedTests` lists none.
- * Rows with no `attempt` share one key per run, so they count as one attempt.
- * The highest count gives the label: 0 `STANDARD`, 1 `PIVOT`, 2 or more `FINAL`.
- * `repeatTests` holds the tests with a count of 1 or more, in the latest row's order.
+ * Tests failing now that also failed in at least one earlier attempt, in the latest row's order.
+ * Reads the `test-run` rows of one test step across every run of the workflow; the latest row's
+ * `failedTests` are the tests failing now. Re-runs under one attempt count once, and a row without
+ * `failedTests` lists none. Rows with no `attempt` share one key per run, so they count as one
+ * attempt.
  *
  * `current` is the attempt the fix round follows, for a test step that does not run on every
  * round (a group gate runs only after a passing verify). A latest row from an older run or
- * another attempt says nothing about the tests failing now: `STANDARD`, no `repeatTests`.
+ * another attempt says nothing about the tests failing now: returns `[]`.
  */
-export function repeatStrategy(rows, workflow, step, current) {
+export function repeatTests(rows, workflow, step, current) {
     let run = 0;
     const attempts = [];
     for (const r of rows) {
@@ -944,19 +934,16 @@ export function repeatStrategy(rows, workflow, step, current) {
         attempts.push({ key: `${run}:${String(r.attempt)}`, run, attempt: r.attempt, tests });
     }
     const latest = attempts.at(-1);
-    if (latest === undefined)
-        return { strategy: "STANDARD", repeatTests: [] };
-    if (current !== undefined && (latest.run !== run || Number(latest.attempt) !== current))
-        return { strategy: "STANDARD", repeatTests: [] };
+    if (latest === undefined || latest.run !== run)
+        return [];
+    if (current !== undefined && (typeof latest.attempt !== "number" || latest.attempt !== current))
+        return [];
     const earlier = attempts.filter((a) => a.key !== latest.key);
-    let highest = 0;
-    const repeatTests = [];
+    const repeated = [];
     for (const name of new Set(latest.tests)) {
         const count = new Set(earlier.filter((a) => a.tests.includes(name)).map((a) => a.key)).size;
         if (count > 0)
-            repeatTests.push(name);
-        highest = Math.max(highest, count);
+            repeated.push(name);
     }
-    const strategy = highest === 0 ? "STANDARD" : highest === 1 ? "PIVOT" : "FINAL";
-    return { strategy, repeatTests };
+    return repeated;
 }

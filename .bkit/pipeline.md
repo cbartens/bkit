@@ -114,7 +114,7 @@ Each phase below lists its subagents in the order they run. "Parallel" means the
            unresolved CI reproduction blocks resolution
   Normal mode (localisable failure):
   3. diagnose           (reads docs/knowledge.jsonl for prior failures;
-                        Standard → Pivot → Final strategy escalation)
+                        repeat-test retry routing)
   4. remediate          (apply diagnosis fix)
   5. re-run tests
   6. summary            (engine-written from status rows)
@@ -212,7 +212,7 @@ Output: a PR to `dev`. This is the heaviest phase: most of its steps verify rath
 | `bkit-build-plan-verify` | Holistic critic | Whole-of-plan verification pass across everything built, with its own fix loop through `bkit-build-plan-gaps-remediate` (holistic mode). |
 | `bkit-build-challenge-1` | Bug-hunting | Adversarial review of the full diff. Writes each finding as a plan task with a test first. Forbidden from reading its sibling. Parallel. Runs only on a large change (300+ lines or 10+ files, `docs/plans/**` excluded, measured by `bkit challenge gate`). A small change runs `-2` alone. `bkit challenge merge` then appends the findings to the plan, and execute and verify fix them. |
 | `bkit-build-challenge-2` | Security | Same diff, security lens. Runs on every change, alone on a small one. |
-| `bkit-debug-failure-diagnose` | Diagnostician | When tests fail, diagnoses with Standard / Pivot / Final strategy escalation. Shared with debug. |
+| `bkit-debug-failure-diagnose` | Diagnostician | When tests fail, diagnoses with repeat-test retry routing and a `BLOCKED —` escape hatch. Shared with debug. |
 | `bkit-debug-failure-remediate` | Fixer | When tests fail, applies the diagnosed fix. |
 
 <a id="bkit-debug"></a>
@@ -234,8 +234,8 @@ Normal mode escalates to soak when diagnose cannot localise the failure, or when
 | Subagent | Lens / focus | What it does |
 | --- | --- | --- |
 | `bkit-debug-failure-reproduce` | Reproducer (`[repro]` only) | Writes tests that fail on the reported symptoms, never a fix. On selected CI evidence, a successful reproduction is required for the current generation; failure to reproduce blocks resolution. On the local path, a successful reproduction returns to Run Tests, while failure to reproduce proceeds to Summary. |
-| `bkit-debug-failure-diagnose` | Diagnostician | Reproduces and diagnoses. Accumulates per-attempt context; escalates Standard → Pivot → Final. |
-| `bkit-debug-failure-remediate` | Fixer | Applies whatever the strategy-aware diagnosis produced, with a test loop. |
+| `bkit-debug-failure-diagnose` | Diagnostician | Reproduces and diagnoses. Accumulates per-attempt context and routes retries from `Repeat tests`. |
+| `bkit-debug-failure-remediate` | Fixer | Applies whatever the diagnosis produced, with a test loop. |
 
 **Soak mode**
 

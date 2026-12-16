@@ -797,20 +797,16 @@ describe("bkit issues comment", () => {
       "--group=1",
       "--group-count=1",
       "--attempt=1",
-      "--strategy=PIVOT",
     );
-    expect(gaps.body).toContain("- Group: 1/1 - Attempt: 1 - Strategy: PIVOT");
+    expect(gaps.body).toContain("- Group: 1/1 - Attempt: 1");
     const diag = await comment(
       dir(),
       "--step-number=15",
       "--step-title=Failure Diagnose",
       "--verdict=PASS",
-      "--strategy=STANDARD",
       "--attempt=1",
     );
-    expect(diag.body).toContain(
-      "Failure Diagnose - Verdict: PASS - Strategy: STANDARD - Attempt: 1",
-    );
+    expect(diag.body).toContain("Failure Diagnose - Verdict: PASS - Attempt: 1");
     const soak = await comment(
       dir(),
       "--step-number=7",
@@ -2326,5 +2322,34 @@ describe("bkit issues audit ledger keys", () => {
     // A derived key never equals a report-local finding ID such as `security-1`.
     const ids = new Set(entries.map((e) => e.id));
     for (const e of entries) expect(ids.has(e.key)).toBe(false);
+  });
+});
+
+describe("bkit issues comment without --strategy", () => {
+  it("issues comment rejects the removed --strategy flag", async () => {
+    const cwd = dir({ tracker: { default: "none" } });
+    const rejected = await run(cwd, [
+      "issues",
+      "comment",
+      proofFlag(cwd),
+      "--step-number=6",
+      "--step-title=Failure Diagnose",
+      "--attempt=1",
+      "--strategy=STANDARD",
+    ]);
+    expect(rejected.code).toBe(2);
+    expect(rejected.err).toContain("--strategy");
+
+    const ok = await run(cwd, [
+      "issues",
+      "comment",
+      proofFlag(cwd),
+      "--step-number=6",
+      "--step-title=Failure Diagnose",
+      "--attempt=1",
+      "--verdict=PASS",
+    ]);
+    expect(ok.code, ok.err).toBe(0);
+    expect(String(ok.json.body)).not.toContain("Strategy:");
   });
 });

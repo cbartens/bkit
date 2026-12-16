@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   type StatusEvent,
+  type StatusRow,
   actionHash,
   actionHistory,
   actionKey,
@@ -22,6 +23,7 @@ import {
   recordLedgerIntent,
   recordAction,
   recordLedgerOperation,
+  repeatTests,
   testRunProblem,
   validateCiSelection,
   ciSelectionIdentity,
@@ -1034,5 +1036,93 @@ describe("directed status rows", () => {
     const problems = directedRowProblems("owner-answer", { by: "headless" });
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join("\n")).toContain("by");
+  });
+});
+
+describe("repeatTests run and attempt boundaries", () => {
+  it("repeatTests ignores null or empty attempt when current is 0 and returns empty when latest test-run belongs to an earlier run", () => {
+    const nullAttemptRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:02:00Z",
+        attempt: null,
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(nullAttemptRows, "build", "build-group-gate-1", 0)).toEqual([]);
+
+    const emptyAttemptRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-group-gate-1",
+        at: "2026-10-01T00:02:00Z",
+        attempt: "",
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(emptyAttemptRows, "build", "build-group-gate-1", 0)).toEqual([]);
+
+    const priorRunRows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:02:00Z",
+        attempt: 2,
+        failedTests: ["a"],
+      },
+      { type: "workflow-started", workflow: "build", at: "2026-10-02T00:00:00Z" },
+    ];
+    expect(repeatTests(priorRunRows, "build", "build-run-tests")).toEqual([]);
+
+    const syntheticRows: StatusRow[] = [
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:01:00Z",
+        attempt: 1,
+        failedTests: ["a"],
+      },
+      {
+        type: "test-run",
+        workflow: "build",
+        step: "build-run-tests",
+        at: "2026-10-01T00:02:00Z",
+        attempt: 2,
+        failedTests: ["a"],
+      },
+    ];
+    expect(repeatTests(syntheticRows, "build", "build-run-tests")).toEqual(["a"]);
   });
 });

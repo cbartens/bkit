@@ -1158,7 +1158,7 @@ describe("bkit steps done", () => {
     [["--verdict=PASS", "--failures=1"], "PASS needs failures=0"],
     [["--verdict=FAIL", "--failures=0"], "FAIL needs failures>0"],
     [["--verdict=MAYBE"], "--verdict must be"],
-    [["--strategy=YOLO"], "--strategy must be"],
+    [["--strategy=STANDARD"], "unknown flag"],
     [["--failures=-1"], "non-negative integer"],
     [["--field=verdict=PASS"], "cannot set verdict"],
     [["--status=SKIPPED"], "--status must be"],
@@ -1533,12 +1533,6 @@ describe("status row field names", () => {
   });
 });
 
-/** A finish call's `--agent` writes `strategy` when its prompt's header declares one. */
-const agentWritesStrategy = (line: string) =>
-  [...line.matchAll(/--agent=([a-z0-9-]+)/g)].some((m) =>
-    promptHeader(m[1]!).fields.some((f) => f.name === "Strategy"),
-  );
-
 /** The row fields each workflow's `steps done|finish` call writes, read from the workflow files. */
 function workflowRowFields(): Record<string, string[]> {
   const dir = path.join(REPO_ROOT, ".bkit", "core", "workflows");
@@ -1557,7 +1551,6 @@ function workflowRowFields(): Record<string, string[]> {
       if (!workflow || !step) continue;
       const fields = [
         /--attempt(-of)?[= ]/.test(line) ? "attempt" : "",
-        /--strategy=/.test(line) || agentWritesStrategy(line) ? "strategy" : "",
         /--field="?scope=|--scope=/.test(line) ? "scope" : "",
       ].filter(Boolean);
       if (fields.length) written[`${workflow}/${step}`] = fields;
@@ -1566,7 +1559,7 @@ function workflowRowFields(): Record<string, string[]> {
   return written;
 }
 
-describe("bkit steps gate checks attempt / strategy / scope where the step writes them", () => {
+describe("bkit steps gate checks attempt / scope where the step writes them", () => {
   /** Write a row with `steps done --commit=none`, then gate it. */
   async function rowThenGate(workflow: string, step: string, done: string[], gate: string[] = []) {
     const cwd = repo();
@@ -1586,15 +1579,9 @@ describe("bkit steps gate checks attempt / strategy / scope where the step write
     expect(r.code).toBe(0);
   });
 
-  it("fails a diagnose row missing its strategy, passes with it", async () => {
-    const without = await rowThenGate("build", "build-failure-diagnose", ["--attempt=1"]);
-    expect(without.code).toBe(1);
-    expect(without.err).toContain("row is missing strategy");
-    const withIt = await rowThenGate("build", "build-failure-diagnose", [
-      "--attempt=1",
-      "--strategy=PIVOT",
-    ]);
-    expect(withIt.code).toBe(0);
+  it("passes a diagnose row with only attempt (no strategy)", async () => {
+    const withAttempt = await rowThenGate("build", "build-failure-diagnose", ["--attempt=1"]);
+    expect(withAttempt.code).toBe(0);
   });
 
   it("fails a run-tests row missing its scope, and an empty scope", async () => {
@@ -1635,8 +1622,8 @@ describe("bkit steps gate checks attempt / strategy / scope where the step write
   });
 
   it("names every missing field at once", async () => {
-    const r = await rowThenGate("build", "build-failure-remediate", []);
-    expect(r.err).toContain("row is missing attempt, strategy");
+    const r = await rowThenGate("build", "build-run-tests", []);
+    expect(r.err).toContain("row is missing attempt, scope");
   });
 
   it("asks nothing of a step that writes none of them", async () => {
@@ -2558,12 +2545,12 @@ describe("bkit steps finish", () => {
     expect(text).not.toHaveProperty("checks");
   });
 
-  it("records the header's Strategy on the row", async () => {
+  it("finishes debug-failure-remediate without a Strategy header", async () => {
     const cwd = repo();
     write(
       cwd,
       "logs/rem.md",
-      "Verdict: PASS\nStrategy: PIVOT\n<!-- verdict:end -->\n\n## Remediation Log\n\nDONE — Step 1: retry — fixed (src/a.ts)\n",
+      "Verdict: PASS\n<!-- verdict:end -->\n\n## Remediation Log\n\nDONE — Step 1: retry — fixed (src/a.ts)\n",
     );
     const r = await run(cwd, [
       "steps",
@@ -2579,9 +2566,10 @@ describe("bkit steps finish", () => {
       "--title=Failure Remediate",
     ]);
     expect(r.code).toBe(0);
-    expect(r.json.row).toMatchObject({ strategy: "PIVOT", attempt: 2 });
+    expect(r.json.row).toMatchObject({ attempt: 2 });
+    expect("strategy" in (r.json.row as Record<string, unknown>)).toBe(false);
     expect(r.json.fields).toEqual({});
-    expect(r.json.comment).toContain("Strategy: PIVOT");
+    expect(r.json.comment).not.toContain("Strategy:");
     // A given --attempt is not derived, so the comment names no Attempt.
     expect(r.json.comment).not.toContain("Attempt:");
   });
@@ -3211,7 +3199,7 @@ describe("bkit steps finish — the tests step touches only tests, the code step
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(
       cwd,
@@ -5282,11 +5270,7 @@ describe("required sections in every agent's report", () => {
 
   it.each([
     ["bkit-build-plan-verify", { "## Scope": "Group 1" }, []],
-    [
-      "bkit-debug-failure-diagnose",
-      { "## Verification Commands": "```bash\npnpm test\n```" },
-      ["--strategy=STANDARD"],
-    ],
+    ["bkit-debug-failure-diagnose", { "## Verification Commands": "```bash\npnpm test\n```" }, []],
     ["bkit-ship-deferred-sweep", {}, []],
     ["bkit-build-plan-current", {}, []],
   ])("finishes a filled %s report", async (agent, filled, extra) => {
@@ -5384,7 +5368,7 @@ describe("bkit steps finish — a build code step makes the generated output cur
     write(
       cwd,
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: a row — fixed (src/a.ts)\n",
     );
     write(cwd, "source.txt", "v2\n");
     fs.mkdirSync(path.join(cwd, ".git/hooks"), { recursive: true });
@@ -6121,7 +6105,6 @@ describe("bkit steps finish — a build code step makes the generated output cur
       fixLogRel,
       [
         "Verdict: PASS",
-        "Strategy: STANDARD",
         "Fixed: 1",
         "",
         "<!-- verdict:end -->",
@@ -6166,7 +6149,6 @@ describe("bkit steps finish — a build code step makes the generated output cur
       fixLog2Rel,
       [
         "Verdict: PASS",
-        "Strategy: PIVOT",
         "Fixed: 1",
         "",
         "<!-- verdict:end -->",
@@ -6512,6 +6494,54 @@ describe("bkit steps finish — plan tick rollback and Tasks validation", () => 
     ]);
     expect(badPlan.code).toBe(2);
     expect(badPlan.json).toBeUndefined();
+  });
+});
+
+describe("steps without strategy flags or row fields", () => {
+  it("steps gate requires no strategy on fix or diagnose rows and steps done/finish reject --strategy", async () => {
+    for (const key of [
+      "build/build-plan-gaps-remediate",
+      "build/build-plan-gaps-remediate-holistic",
+      "build/build-failure-diagnose",
+      "build/build-failure-remediate",
+      "debug/debug-failure-diagnose",
+      "debug/debug-failure-remediate",
+    ]) {
+      expect(ROW_FIELDS[key], key).toEqual(["attempt"]);
+    }
+
+    const cwd = repo();
+    const base = ["--file=logs/status.jsonl", "--workflow=build", "--step=build-failure-diagnose"];
+
+    const doneWithFlag = await run(cwd, [
+      "steps",
+      "done",
+      ...base,
+      "--attempt=1",
+      "--strategy=STANDARD",
+      "--commit=none",
+    ]);
+    expect(doneWithFlag.code).toBe(2);
+    expect(doneWithFlag.err).toContain("--strategy");
+
+    const finishWithFlag = await run(cwd, [
+      "steps",
+      "finish",
+      ...base,
+      "--attempt-of=build-run-tests:next",
+      "--strategy=STANDARD",
+      "--agent=bkit-debug-failure-diagnose",
+      "--artifact=logs/verify-1.md",
+      "--message=chore(1-x): diagnose",
+    ]);
+    expect(finishWithFlag.code).toBe(2);
+    expect(finishWithFlag.err).toContain("--strategy");
+
+    // A diagnose row with only attempt (no strategy) passes steps gate.
+    const doneClean = await run(cwd, ["steps", "done", ...base, "--attempt=1", "--commit=none"]);
+    expect(doneClean.code, doneClean.err).toBe(0);
+    const gated = await run(cwd, ["steps", "gate", ...base, "--attempt=1"]);
+    expect(gated.code, gated.err).toBe(0);
   });
 });
 

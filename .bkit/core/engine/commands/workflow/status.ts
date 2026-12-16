@@ -19,10 +19,9 @@ import {
   ENGINE_ROW_TYPES,
   type InvocationEvent,
   fold,
-  lastDoneStepAllRuns,
   lastRun,
   parseStatusLines,
-  repeatStrategy,
+  repeatTests,
   runNumber,
   runOrStepField,
   statusTimestamp,
@@ -201,16 +200,8 @@ export const str = (v: FlagValue) => (v === undefined ? undefined : String(v));
 const VERDICTS = ["PASS", "CONCERNS", "FAIL"];
 const DEBUG_MODES = ["NORMAL", "SOAK"];
 const PUSH_MODES = ["PR", "LOCAL"];
-const STRATEGIES = ["STANDARD", "PIVOT", "FINAL"];
 
-const ROUTE_FIELDS = [
-  "verdict",
-  "failures",
-  "strategy",
-  "debugMode",
-  "pushMode",
-  "publish",
-] as const;
+const ROUTE_FIELDS = ["verdict", "failures", "debugMode", "pushMode", "publish"] as const;
 type RouteField = (typeof ROUTE_FIELDS)[number];
 
 /** Exit code: a `--require`d field is missing or holds a value outside its set. */
@@ -239,8 +230,6 @@ function route(
   const out: Record<string, unknown> = {
     verdict: null,
     failures: null,
-    strategy: null,
-    nextStrategy: null,
     repeatTests: [],
     debugMode: null,
     pushMode: null,
@@ -291,25 +280,13 @@ function route(
         problems.failures = `${step} failures "${String(failures)}" is not a non-negative integer`;
     }
 
-    const prior = lastDoneStepAllRuns(runs, workflow, { step, group })?.strategy;
-    if (prior === undefined || STRATEGIES.includes(prior)) {
-      out.strategy = prior ?? null;
-      // The next label comes from the tests failing now, not from the previous label.
-      const testStep = fixTestStep(step, group);
-      const check = gatedCheckStep(step);
-      const current =
-        check === undefined
-          ? undefined
-          : activeDoneSteps(runs, workflow, { step: check, group }).length;
-      const next =
-        testStep === undefined
-          ? { strategy: "STANDARD", repeatTests: [] }
-          : repeatStrategy(rows, workflow, testStep, current);
-      out.nextStrategy = next.strategy;
-      out.repeatTests = next.repeatTests;
-    } else {
-      problems.strategy = `${step} strategy "${String(prior)}" is not STANDARD|PIVOT|FINAL`;
-    }
+    const testStep = fixTestStep(step, group);
+    const check = gatedCheckStep(step);
+    const current =
+      check === undefined
+        ? undefined
+        : activeDoneSteps(runs, workflow, { step: check, group }).length;
+    out.repeatTests = testStep === undefined ? [] : repeatTests(rows, workflow, testStep, current);
   }
 
   for (const [field, allowed] of [
@@ -594,7 +571,7 @@ export const statusCommand: CommandSpec = {
     },
     route: {
       summary:
-        "Routing state: last verdict / failures / strategy of a step, debug and push mode; with --step, nextStrategy and repeatTests (the next fix round's label, from the tests failing again); with --prompt-file, debug's start decisions.",
+        "Routing state: last verdict / failures of a step, debug and push mode; with --step, repeatTests (the tests failing again across attempts); with --prompt-file, debug's start decisions.",
       use: "workflow",
       flags: [
         { ...FILE_FLAG, required: false, help: `${FILE_FLAG.help}; or --fid and --month` },
@@ -602,7 +579,7 @@ export const statusCommand: CommandSpec = {
         {
           ...STEP_FLAG,
           required: false,
-          help: "step whose last DONE row gives verdict, failures, strategy",
+          help: "step whose last DONE row gives verdict and failures",
         },
         GROUP_FLAG,
         {
@@ -635,9 +612,6 @@ export const statusCommand: CommandSpec = {
         ciReproduced: "whether the active generation has DONE reproduction with YES",
         failures:
           "its failures (absent on PASS|CONCERNS = 0, absent on FAIL = null: count unknown), or null",
-        strategy: "the step's last strategy across ALL runs, or null",
-        nextStrategy:
-          "the next fix round's label, from the tests failing now on the fix step's test step: STANDARD when none failed in an earlier attempt, PIVOT when one did in 1, FINAL in 2 or more (null without --step)",
         repeatTests:
           "the tests failing now that also failed in an earlier attempt, across every run (empty without --step)",
         debugMode:
@@ -688,7 +662,7 @@ export const statusCommand: CommandSpec = {
               `--require ${r}: not one of ${ROUTE_FIELDS.join(", ")}`,
             );
           }
-          if (step === undefined && ["verdict", "failures", "strategy"].includes(r)) {
+          if (step === undefined && ["verdict", "failures"].includes(r)) {
             throw new CommandError(EXIT.USAGE, `--require ${r} needs --step`);
           }
         }

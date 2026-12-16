@@ -225,7 +225,7 @@ describe("the planned-test lock across groups", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const holistic = bkit(
       ...finishArgs(
@@ -545,7 +545,7 @@ const openOwnerFix = () => {
   write("src/c.ts", "export const other = () => 2;\n");
   write(
     "logs/fix-log.md",
-    "Verdict: PASS\nStrategy: STANDARD\nFailures: 0\nFixed: 1\n\n<!-- verdict:end -->\n\n# Fix\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup\n",
+    "Verdict: PASS\nFailures: 0\nFixed: 1\n\n<!-- verdict:end -->\n\n# Fix\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup\n",
   );
 };
 
@@ -1035,7 +1035,7 @@ describe("a takeover of an earlier task's planned test", () => {
     write("src/b.ts", "export const b = 2;\n");
     write(
       "logs/remediate-1-log.md",
-      "Verdict: PASS\nStrategy: STANDARD\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
+      "Verdict: PASS\nFixed: 1\n\n<!-- verdict:end -->\n\n# Plan Gaps\n\n## Remediation Log\n\nDONE — Gap 1: corrected row setup (src/c.ts)\n",
     );
     const unapprovedFinish = bkit(
       ...finishArgs(

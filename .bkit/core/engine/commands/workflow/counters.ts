@@ -19,8 +19,6 @@ import {
   appendLine,
   cleanRound,
   CORRECTION_CANDIDATE_ROW,
-  lastDoneStepAllRuns,
-  repeatStrategy,
   runNumber,
   statusTimestamp,
   type Step,
@@ -32,7 +30,7 @@ import {
   type AskSetting,
 } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
-import { fixTestStep, gatedCheckStep, LOOPS } from "./loops.js";
+import { LOOPS } from "./loops.js";
 import {
   checkoutOf,
   decisionHeader,
@@ -500,9 +498,6 @@ export interface LoopProgress {
   /** The gate's failing tests after each round, e.g. `3 → 3`; absent with no gate. */
   gateCounts?: string;
   codeChanged: boolean | null;
-  lastStrategy: string | null;
-  nextStrategy: string;
-  finalSpent: boolean;
   minutesPerRound: number | null;
   trend: LoopTrend;
   /** One plain sentence on what the counts show; names no unit. */
@@ -526,7 +521,7 @@ export function loopProgress(
   cwd: string,
   workflow: string,
   check: string,
-  fix: string,
+  _fix: string,
   group: number | undefined,
   sinceClean = false,
   gate?: string,
@@ -561,42 +556,41 @@ export function loopProgress(
       g.failures === null || r.failures === undefined ? undefined : r.failures + g.failures;
     return { ...r, failures };
   });
-  const fixes = done(fix);
   const last = rounds.at(-1);
-  // Only rounds measured the same way are compared: the earliest round with the last round's
+  // Only rounds measured the same way are compared: rounds with the last round's
   // scope and the same gate state (ran or not).
   const lastIndex = rounds.length - 1;
-  const firstIndex =
+  const comparable =
     last === undefined
-      ? -1
-      : rounds.findIndex((r, i) => r.scope === last.scope && gateRan[i] === gateRan[lastIndex]);
-  const first = firstIndex < 0 ? undefined : rounds[firstIndex];
-  let codeChanged: boolean | null = null;
-  if (first && last && first !== last && first.parentSha && last.parentSha) {
+      ? []
+      : rounds.filter((r, i) => r.scope === last.scope && gateRan[i] === gateRan[lastIndex]);
+  const first = comparable[0];
+  const prev = comparable.length >= 3 ? comparable.at(-2) : undefined;
+  const isHexSha = (sha: unknown): sha is string =>
+    typeof sha === "string" && /^[0-9a-f]{7,64}$/i.test(sha);
+  const sourceChanged = (fromSha: unknown, toSha: unknown): boolean | null => {
+    if (!isHexSha(fromSha) || !isHexSha(toSha)) return null;
     const diff = runGit(checkoutOf(file, cwd), [
       "diff",
       "--quiet",
-      first.parentSha,
-      last.parentSha,
+      fromSha,
+      toSha,
       "--",
       ...SOURCE_PATHS,
     ]);
     // --quiet: exit 0 = no change, 1 = changed; anything else (unknown sha) leaves null.
-    if (diff.ok) codeChanged = false;
-    else if (diff.stderr === "") codeChanged = true;
+    if (diff.ok) return false;
+    return diff.stderr === "" ? true : null;
+  };
+  let codeChanged: boolean | null = null;
+  let latestUnchanged = false;
+  if (first && last && first !== last) {
+    codeChanged = sourceChanged(first.parentSha, last.parentSha);
+    if (codeChanged !== false && prev && sourceChanged(prev.parentSha, last.parentSha) === false) {
+      codeChanged = false;
+      latestUnchanged = true;
+    }
   }
-  const prior = lastDoneStepAllRuns(runs, workflow, { step: fix, group })?.strategy;
-  // The same label `status route` gives the fix step: from the tests failing now.
-  const testStep = fixTestStep(fix, group);
-  const gated = gatedCheckStep(fix);
-  const current =
-    gated === undefined
-      ? undefined
-      : activeDoneSteps(runs, workflow, { step: gated, group }).length;
-  const next =
-    testStep === undefined
-      ? "STANDARD"
-      : repeatStrategy(readStatusRows(file), workflow, testStep, current).strategy;
   const sameScope = first !== undefined && last !== undefined && first !== last;
   const incomparable = rounds.length >= 2 && !sameScope;
   const gateMixed = incomparable && rounds.slice(0, -1).some((r) => r.scope === last?.scope);
@@ -628,7 +622,9 @@ export function loopProgress(
     lastFailures !== undefined &&
     lastFailures < firstFailures
   )
-    trendLine = `The count fell (${pairCounts}), but no source code changed between the rounds.`;
+    trendLine = latestUnchanged
+      ? `The count fell (${pairCounts}), but no source code changed on the latest round.`
+      : `The count fell (${pairCounts}), but no source code changed between the rounds.`;
   else trendLine = `The count did not fall between the first and the last round (${pairCounts}).`;
   const span =
     rounds[0] && last && rounds.length > 1
@@ -651,9 +647,6 @@ export function loopProgress(
             .join(" → "),
         }),
     codeChanged,
-    lastStrategy: fixes.at(-1)?.strategy ?? null,
-    nextStrategy: next,
-    finalSpent: fixes.some((r) => r.strategy === "FINAL") || prior === "FINAL",
     minutesPerRound: span === null || Number.isNaN(span) ? null : Math.round(span),
     trend,
     trendLine,
@@ -1062,7 +1055,7 @@ export const countersCommand: CommandSpec = {
     },
     progress: {
       summary:
-        "Progress report for a fix loop in the active run: counts per round, code change, strategy, trend.",
+        "Progress report for a fix loop in the active run: counts per round, code change, trend.",
       use: "workflow",
       flags: [
         FILE_FLAG,
@@ -1095,9 +1088,6 @@ export const countersCommand: CommandSpec = {
           "the group gate's failing tests after each round, e.g. 3 → 3; a round whose gate did not run reads ? (absent without a gate)",
         codeChanged:
           "source changed between the compared rounds, the earliest and the last that ran the same tests (same scope) (null when git cannot tell)",
-        lastStrategy: "strategy of the last fix round (null when none ran)",
-        nextStrategy: "strategy the next fix round would use",
-        finalSpent: "true when a fix round already ran FINAL",
         minutesPerRound: "average minutes between check rounds (null under two rounds)",
         trend:
           "first-round | closing | stuck | worse | unknown (a missing count, rounds of different scopes, or the gate ran in only some of the rounds)",

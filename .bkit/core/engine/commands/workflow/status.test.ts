@@ -567,7 +567,7 @@ describe("bkit status route", () => {
     expect(r.err).toContain("no DONE s row in the active build run");
   });
 
-  it("reads strategy across ALL runs; the previous label does not move the next one", async () => {
+  it("ignores legacy strategy fields on prior-run rows and omits strategy keys", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       done("build", "s", "2026-10-01T00:01:00Z", { strategy: "STANDARD" }),
@@ -575,14 +575,17 @@ describe("bkit status route", () => {
       started("build", "2026-10-01T00:03:00Z"),
     ]);
     const r = await run([...base, `--file=${file}`, "--workflow=build", "--step=s"]);
-    expect(r.json).toMatchObject({ strategy: "STANDARD", nextStrategy: "STANDARD" });
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ repeatTests: [] });
+    expect("strategy" in r.json).toBe(false);
+    expect("nextStrategy" in r.json).toBe(false);
   });
 
-  it("gives STANDARD when no strategy is recorded", async () => {
+  it("returns empty repeatTests when no test runs are recorded", async () => {
     const file = log([done("build", "s", "2026-10-01T00:01:00Z")]);
     expect(
-      (await run([...base, `--file=${file}`, "--workflow=build", "--step=s"])).json.nextStrategy,
-    ).toBe("STANDARD");
+      (await run([...base, `--file=${file}`, "--workflow=build", "--step=s"])).json.repeatTests,
+    ).toEqual([]);
   });
 
   it("prefers the run-level debugMode over an older step value, and reads pushMode and debugAttempt", async () => {
@@ -667,30 +670,6 @@ describe("bkit status route", () => {
     expect((await run([...base, `--file=${file}`, "--workflow=debug"])).json.debugMode).toBeNull();
   });
 
-  it.each(["PIVOT", "FINAL"])(
-    "a previous %s label alone gives STANDARD: no failing test repeats",
-    async (prior) => {
-      const file = log([done("build", "s", "2026-10-01T00:01:00Z", { strategy: prior })]);
-      expect(
-        (await run([...base, `--file=${file}`, "--workflow=build", "--step=s"])).json,
-      ).toMatchObject({ strategy: prior, nextStrategy: "STANDARD", repeatTests: [] });
-    },
-  );
-
-  it("fails a --require'd strategy outside the ladder", async () => {
-    const file = log([done("build", "s", "2026-10-01T00:01:00Z", { strategy: "YOLO" })]);
-    const r = await run([
-      ...base,
-      `--file=${file}`,
-      "--workflow=build",
-      "--step=s",
-      "--require=strategy",
-    ]);
-    expect(r.code).toBe(4);
-    expect(r.json.strategy).toBeNull();
-    expect(r.err).toContain('s strategy "YOLO" is not STANDARD|PIVOT|FINAL');
-  });
-
   it("fails a --require'd verdict when the last DONE row carries none", async () => {
     const file = log([
       done("build", "s", "2026-10-01T00:01:00Z", { verdict: "PASS", failures: 0 }),
@@ -706,19 +685,6 @@ describe("bkit status route", () => {
     ]);
     expect(r.code).toBe(4);
     expect(r.json).toMatchObject({ verdict: null, failures: null });
-  });
-
-  it("reads strategy per group, from the step's last DONE row, within its own workflow", async () => {
-    const file = log([
-      done("build", "s", "2026-10-01T00:01:00Z", { group: 1, strategy: "PIVOT" }),
-      done("build", "s", "2026-10-01T00:02:00Z", { group: 2 }),
-      done("debug", "s", "2026-10-01T00:03:00Z", { strategy: "FINAL" }),
-    ]);
-    const q = async (...f: string[]) =>
-      (await run([...base, `--file=${file}`, "--workflow=build", "--step=s", ...f])).json;
-    expect(await q("--group=1")).toMatchObject({ strategy: "PIVOT", nextStrategy: "STANDARD" });
-    expect(await q("--group=2")).toMatchObject({ strategy: null, nextStrategy: "STANDARD" });
-    expect(await q()).toMatchObject({ strategy: null, nextStrategy: "STANDARD" });
   });
 
   it("a non-numeric debugAttempt reads as 0", async () => {
@@ -771,7 +737,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
       }),
     );
 
-  it("nextStrategy is STANDARD when no failing test failed in an earlier attempt", async () => {
+  it("repeatTests is empty when no failing test failed in an earlier attempt", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       ...checks(2),
@@ -781,13 +747,11 @@ describe("bkit status route fix label from repeated failing tests", () => {
     ]);
     const r = await holistic(file);
     expect(r.json).toMatchObject({
-      strategy: "STANDARD",
-      nextStrategy: "STANDARD",
       repeatTests: [],
     });
   });
 
-  it("nextStrategy is STANDARD for a round with no failing tests after an earlier PIVOT round", async () => {
+  it("repeatTests is empty for a round with no failing tests after an earlier repeat round", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       ...checks(3),
@@ -797,10 +761,10 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:04:00Z", 3, []),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ strategy: "PIVOT", nextStrategy: "STANDARD", repeatTests: [] });
+    expect(r.json).toMatchObject({ repeatTests: [] });
   });
 
-  it("nextStrategy is PIVOT when a failing test failed in one earlier attempt", async () => {
+  it("repeatTests lists a failing test that failed in one earlier attempt", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       ...checks(2),
@@ -808,10 +772,10 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:02:00Z", 2, ["a"]),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "PIVOT", repeatTests: ["a"] });
+    expect(r.json).toMatchObject({ repeatTests: ["a"] });
   });
 
-  it("nextStrategy is FINAL when a failing test failed in two earlier attempts", async () => {
+  it("repeatTests lists a failing test that failed in two earlier attempts", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       ...checks(3),
@@ -821,7 +785,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:04:00Z", 3, ["a"]),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "FINAL", repeatTests: ["a"] });
+    expect(r.json).toMatchObject({ repeatTests: ["a"] });
   });
 
   it("repeats count distinct earlier attempts, not re-runs under one attempt", async () => {
@@ -835,7 +799,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:05:00Z", 2, ["a"]),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "PIVOT", repeatTests: ["a"] });
+    expect(r.json).toMatchObject({ repeatTests: ["a"] });
   });
 
   it("repeats read the rows of earlier runs of the workflow", async () => {
@@ -849,7 +813,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:04:00Z", 1, ["a"]),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "PIVOT", repeatTests: ["a"] });
+    expect(r.json).toMatchObject({ repeatTests: ["a"] });
   });
 
   it("a row without failedTests counts as no repeat", async () => {
@@ -870,7 +834,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
     for (const file of [earlier, latest]) {
       const r = await holistic(file);
       expect(r.code).toBe(0);
-      expect(r.json).toMatchObject({ nextStrategy: "STANDARD", repeatTests: [] });
+      expect(r.json).toMatchObject({ repeatTests: [] });
     }
   });
 
@@ -898,8 +862,8 @@ describe("bkit status route fix label from repeated failing tests", () => {
           group,
         ])
       ).json;
-    expect(await at("--group=2")).toMatchObject({ nextStrategy: "STANDARD", repeatTests: [] });
-    expect(await at("--group=1")).toMatchObject({ nextStrategy: "PIVOT", repeatTests: ["a"] });
+    expect(await at("--group=2")).toMatchObject({ repeatTests: [] });
+    expect(await at("--group=1")).toMatchObject({ repeatTests: ["a"] });
   });
 
   it("route prints repeatTests with the repeated tests only", async () => {
@@ -910,10 +874,10 @@ describe("bkit status route fix label from repeated failing tests", () => {
       testRun("build", "build-holistic-gate", "2026-10-01T00:02:00Z", 2, ["a", "b", "c", "x"]),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "PIVOT", repeatTests: ["b", "x"] });
+    expect(r.json).toMatchObject({ repeatTests: ["b", "x"] });
   });
 
-  it("a group gate row from an older attempt gives STANDARD and no repeat tests", async () => {
+  it("a group gate row from an older attempt gives no repeat tests", async () => {
     // Attempt 3's verify found gaps, so no gate ran: attempt 2's failing tests are not failing now.
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
@@ -929,10 +893,10 @@ describe("bkit status route fix label from repeated failing tests", () => {
       "--step=build-plan-gaps-remediate",
       "--group=1",
     ]);
-    expect(r.json).toMatchObject({ nextStrategy: "STANDARD", repeatTests: [] });
+    expect(r.json).toMatchObject({ repeatTests: [] });
   });
 
-  it("a gate row from an earlier run gives STANDARD when the active run has no gate row", async () => {
+  it("a gate row from an earlier run gives no repeat tests when the active run has no gate row", async () => {
     const file = log([
       started("build", "2026-10-01T00:00:00Z"),
       ...checks(1),
@@ -942,7 +906,7 @@ describe("bkit status route fix label from repeated failing tests", () => {
       done("build", "build-plan-verify-holistic", "2026-10-01T00:04:00Z", { verdict: "FAIL" }),
     ]);
     const r = await holistic(file);
-    expect(r.json).toMatchObject({ nextStrategy: "STANDARD", repeatTests: [] });
+    expect(r.json).toMatchObject({ repeatTests: [] });
   });
 });
 
@@ -3000,5 +2964,196 @@ describe("bkit status resume after build-plan-tasks HANDOVER", () => {
       after: "build-plan-tasks",
       group: 2,
     });
+  });
+});
+
+describe("bkit status route without strategy labels", () => {
+  const testRun = (
+    workflow: string,
+    step: string,
+    at: string,
+    attempt: number,
+    failedTests: string[],
+  ) => ({
+    type: "test-run",
+    workflow,
+    step,
+    at,
+    attempt,
+    verdict: failedTests.length > 0 ? "FAIL" : "PASS",
+    failures: failedTests.length,
+    failedTests,
+  });
+
+  it("status route returns repeatTests without strategy or nextStrategy fields", async () => {
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+        group: 1,
+        attempt: 1,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-1", "2026-10-01T00:01:30Z", 1, ["a"]),
+      started("build", "2026-10-01T00:02:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:03:00Z", {
+        group: 1,
+        attempt: 1,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-1", "2026-10-01T00:03:30Z", 1, ["a"]),
+      done("build", "build-plan-verify", "2026-10-01T00:04:00Z", {
+        group: 2,
+        attempt: 1,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-2", "2026-10-01T00:04:30Z", 1, ["b"]),
+    ]);
+
+    const g1 = await run([
+      "status",
+      "route",
+      `--file=${file}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+    ]);
+    expect(g1.code).toBe(0);
+    expect(g1.json.repeatTests).toEqual(["a"]);
+    expect("strategy" in g1.json).toBe(false);
+    expect("nextStrategy" in g1.json).toBe(false);
+
+    const g2 = await run([
+      "status",
+      "route",
+      `--file=${file}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=2",
+    ]);
+    expect(g2.code).toBe(0);
+    expect(g2.json.repeatTests).toEqual([]);
+    expect("strategy" in g2.json).toBe(false);
+    expect("nextStrategy" in g2.json).toBe(false);
+  });
+
+  it("status route rejects --require=strategy as an unknown field", async () => {
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:01:00Z", {
+        group: 1,
+        attempt: 1,
+        verdict: "PASS",
+      }),
+    ]);
+    const r = await run([
+      "status",
+      "route",
+      `--file=${file}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+      "--require=strategy",
+    ]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--require strategy");
+  });
+
+  it("status route and status resume read legacy status rows carrying strategy cleanly", async () => {
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:01:00Z", {
+        group: 1,
+        attempt: 1,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-1", "2026-10-01T00:01:30Z", 1, ["a"]),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:02:00Z", {
+        group: 1,
+        attempt: 1,
+        verdict: "PASS",
+        strategy: "STANDARD",
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:03:00Z", {
+        group: 1,
+        attempt: 2,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-1", "2026-10-01T00:03:30Z", 2, ["a"]),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:04:00Z", {
+        group: 1,
+        attempt: 2,
+        verdict: "PASS",
+        strategy: "PIVOT",
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:05:00Z", {
+        group: 1,
+        attempt: 3,
+        verdict: "FAIL",
+        failures: 1,
+      }),
+      testRun("build", "build-group-gate-1", "2026-10-01T00:05:30Z", 3, ["a"]),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:06:00Z", {
+        group: 1,
+        attempt: 3,
+        verdict: "PASS",
+        strategy: "FINAL",
+      }),
+    ]);
+
+    const routed = await run([
+      "status",
+      "route",
+      `--file=${file}`,
+      "--workflow=build",
+      "--step=build-plan-gaps-remediate",
+      "--group=1",
+    ]);
+    expect(routed.code).toBe(0);
+    expect(routed.json.repeatTests).toEqual(["a"]);
+    expect("strategy" in routed.json).toBe(false);
+    expect("nextStrategy" in routed.json).toBe(false);
+
+    const resumed = await run(["status", "resume", `--file=${file}`, "--workflow=build"]);
+    expect(resumed.code).toBe(0);
+    expect(resumed.json.after).toBe("build-plan-gaps-remediate");
+  });
+
+  it("status route returns empty repeatTests for build-failure-diagnose and debug-failure-diagnose when the active run has no test-run row", async () => {
+    const buildFile = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      testRun("build", "build-run-tests", "2026-10-01T00:01:00Z", 1, ["a"]),
+      testRun("build", "build-run-tests", "2026-10-01T00:02:00Z", 2, ["a"]),
+      started("build", "2026-10-02T00:00:00Z"),
+    ]);
+    const buildRoute = await run([
+      "status",
+      "route",
+      `--file=${buildFile}`,
+      "--workflow=build",
+      "--step=build-failure-diagnose",
+    ]);
+    expect(buildRoute.code).toBe(0);
+    expect(buildRoute.json.repeatTests).toEqual([]);
+
+    const debugFile = log([
+      started("debug", "2026-10-01T00:00:00Z"),
+      testRun("debug", "debug-run-tests", "2026-10-01T00:01:00Z", 1, ["b"]),
+      testRun("debug", "debug-run-tests", "2026-10-01T00:02:00Z", 2, ["b"]),
+      started("debug", "2026-10-02T00:00:00Z"),
+    ]);
+    const debugRoute = await run([
+      "status",
+      "route",
+      `--file=${debugFile}`,
+      "--workflow=debug",
+      "--step=debug-failure-diagnose",
+    ]);
+    expect(debugRoute.code).toBe(0);
+    expect(debugRoute.json.repeatTests).toEqual([]);
   });
 });

@@ -1491,9 +1491,11 @@ describe("build", () => {
     const step10 = stepBody(build, /Step 10 — Plan Verify Holistic/);
     expect(step10).not.toContain("cleanBase");
     expect(build).not.toContain("HOLISTIC_BASE");
-    expect(commandLines(step10, "status route").filter((l) => !l.includes("--require="))).toEqual(
-      [],
-    );
+    expect(
+      commandLines(step10, "status route").filter(
+        (l) => !/--require=|--step=build-plan-gaps-remediate-holistic/.test(l),
+      ),
+    ).toEqual([]);
   });
 
   it("a no-progress round after a red gate pauses with the loop question", () => {
@@ -1823,29 +1825,42 @@ describe("verdict headers re-ask on PENDING (exit 5) as well as invalid (exit 6)
 });
 
 /**
- * Each `status route --require=strategy` site of a workflow: the hold line under its
- * code fence, and the first agent Context line after it that names `Strategy`.
+ * Each fix-loop `status route` site of a workflow: the hold line under its
+ * code fence, and the first agent Context line after it that names `Repeat tests`.
  */
-const strategySites = (name: string): Array<{ name: string; hold: string; context: string }> => {
+const repeatRouteSites = (name: string): Array<{ name: string; hold: string; context: string }> => {
   const lines = workflow(name).split("\n");
-  const isStrategyContext = (l: string) =>
-    l.trimStart().startsWith("Context:") && l.includes("`Strategy`:");
+  const isRepeatContext = (l: string) =>
+    l.trimStart().startsWith("Context:") && l.includes("`Repeat tests`");
   return lines
     .map((l, i) => ({ l, i }))
-    .filter(({ l }) => l.includes("status route") && l.includes("--require=strategy"))
+    .filter(
+      ({ l }) =>
+        l.includes("status route") &&
+        /--step=(build-plan-gaps-remediate(?:-holistic)?|build-failure-diagnose|debug-failure-diagnose)\b/.test(
+          l,
+        ),
+    )
     .map(({ i }) => ({
       name,
       hold: lines[i + 2] ?? "",
-      context: lines.slice(i + 1).find(isStrategyContext) ?? "",
+      context: lines.slice(i + 1).find(isRepeatContext) ?? "",
     }));
 };
 
-describe("status route --require=strategy", () => {
-  it("status route --require=strategy is used at exactly the four strategy-routing sites", () => {
+describe("status route repeatTests", () => {
+  it("status route is used at all four fix-loop repeatTests sites without --require=strategy", () => {
     const sites = ["build", "debug", "ship"].flatMap((name) =>
       commandLines(workflow(name), "status route")
-        .filter((l) => l.includes("--require=strategy"))
-        .map((l) => /--step=([a-z0-9-]+)/.exec(l)?.[1]),
+        .filter((l) =>
+          /--step=(build-plan-gaps-remediate(?:-holistic)?|build-failure-diagnose|debug-failure-diagnose)\b/.test(
+            l,
+          ),
+        )
+        .map((l) => {
+          expect(l).not.toContain("--require=strategy");
+          return /--step=([a-z0-9-]+)/.exec(l)?.[1];
+        }),
     );
     expect(sites.sort()).toEqual([
       "build-failure-diagnose",
@@ -1855,32 +1870,27 @@ describe("status route --require=strategy", () => {
     ]);
   });
 
-  it("every strategy route site holds repeatTests and passes Repeat tests in the agent Context", () => {
-    const sites = ["build", "debug"].flatMap(strategySites);
+  it("every fix-loop route site holds repeatTests and passes Repeat tests in the agent Context", () => {
+    const sites = ["build", "debug"].flatMap(repeatRouteSites);
     expect(sites).toHaveLength(4);
     for (const { name, hold, context } of sites) {
-      expect(hold, name).toContain(
-        "Hold `nextStrategy` as `STRATEGY` and `repeatTests` as `REPEAT_TESTS`.",
-      );
+      expect(hold, name).toContain("Hold `repeatTests` as `REPEAT_TESTS`.");
       expect(context, name).toContain(
-        "`Strategy`: `{STRATEGY}`. **If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`.",
+        "**If** `REPEAT_TESTS` is not empty → add `Repeat tests`: `{REPEAT_TESTS}`.",
       );
     }
   });
 
-  it("gaps remediate and failure diagnose apply PIVOT and FINAL to Repeat tests only", () => {
+  it("gaps remediate and failure diagnose apply retry and BLOCKED rules for Repeat tests", () => {
     const prompt = (name: string) =>
       fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
-    expect(prompt("bkit-build-plan-gaps-remediate")).toContain(
-      "**If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the gaps of the tests it names, and give every other gap the `STANDARD` treatment.",
-    );
+    const gaps = prompt("bkit-build-plan-gaps-remediate");
+    expect(gaps).toContain("`Repeat tests`");
+    expect(gaps).toContain("BLOCKED —");
     const diagnose = prompt("bkit-debug-failure-diagnose");
-    expect(diagnose).toContain(
-      "**If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the failures of the tests it names, and give every other failure the `STANDARD` treatment.",
-    );
-    expect(diagnose).toContain(
-      "[Under `PIVOT` or `FINAL`: the tests `Repeat tests` names, then what was tried for them and why it failed.",
-    );
+    expect(diagnose).toContain("`Repeat tests`");
+    expect(diagnose).toContain("BLOCKED —");
+    expect(diagnose).toContain("[On a retry: the tests `Repeat tests` names");
   });
 });
 
@@ -4372,5 +4382,186 @@ describe("owner Stop writes full handover", () => {
     );
     expect(afterHandover).not.toContain("**Failure Path**");
     expect(merge).toContain("NEVER run `workflows fail`");
+  });
+});
+
+describe("fix loops drop strategy labels", () => {
+  const prompt = (name: string) =>
+    fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
+
+  it("workflows pass Repeat tests without Strategy, --strategy, or --require=strategy", () => {
+    for (const phase of PHASES) {
+      const text = workflow(phase);
+      expect(text, phase).not.toContain("--require=strategy");
+      expect(text, phase).not.toContain("--strategy");
+      expect(text, phase).not.toContain("nextStrategy");
+      expect(text, phase).not.toContain("`Strategy`");
+      expect(text, phase).not.toContain("{STRATEGY}");
+      expect(text, phase).not.toMatch(/`strategy`\s*\(`?STANDARD\|PIVOT\|FINAL`?\)/);
+    }
+
+    const build = workflow("build");
+    const debug = workflow("debug");
+    const routeSites: Array<[string, string]> = [
+      ["build-plan-gaps-remediate", build],
+      ["build-plan-gaps-remediate-holistic", build],
+      ["build-failure-diagnose", build],
+      ["debug-failure-diagnose", debug],
+    ];
+    for (const [step, text] of routeSites) {
+      const idx = text.indexOf(`--step=${step}`);
+      expect(idx, step).toBeGreaterThan(-1);
+      const window = text.slice(idx, idx + 4500);
+      expect(window, step).toContain("repeatTests");
+      expect(window, step).toContain("REPEAT_TESTS");
+      expect(window, step).toContain("Repeat tests");
+    }
+
+    const step13 = section(build, /Step 13 — Failure Diagnose/);
+    expect(step13).toContain("build-failure-diagnose-*.md");
+    expect(step13).toContain("build-failure-remediate-*-log.md");
+  });
+
+  it("fix and handover prompts enforce retry rule, BLOCKED escape hatch, and drop Strategy", () => {
+    const gapsRemediate = prompt("bkit-build-plan-gaps-remediate");
+    expect(gapsRemediate).not.toMatch(/^Strategy:/m);
+    expect(gapsRemediate).not.toContain("`Strategy`");
+    expect(gapsRemediate).not.toMatch(/\b(STANDARD|PIVOT|FINAL)\b/);
+    expect(gapsRemediate).toMatch(/Repeat tests/i);
+    expect(gapsRemediate).toMatch(/why.*earlier.*attempt|earlier attempt.*failed/i);
+    expect(gapsRemediate).toMatch(/BLOCKED —/);
+
+    const diagnose = prompt("bkit-debug-failure-diagnose");
+    expect(diagnose).not.toMatch(/^Strategy:/m);
+    expect(diagnose).not.toContain("`Strategy`");
+    expect(diagnose).not.toMatch(/\b(STANDARD|PIVOT|FINAL)\b/);
+    expect(diagnose).toContain("Prior Attempts Reviewed");
+    expect(diagnose).toMatch(/BLOCKED —/);
+    expect(diagnose).toContain("Recommended Remediation");
+
+    const remediate = prompt("bkit-debug-failure-remediate");
+    expect(remediate).not.toMatch(/^Strategy:/m);
+    expect(remediate).not.toContain("`Strategy`");
+    expect(remediate).not.toMatch(/\b(STANDARD|PIVOT|FINAL)\b/);
+    expect(remediate).not.toContain("strategy's framing");
+    expect(remediate).toMatch(/Recommended Remediation[\s\S]{0,160}BLOCKED —/i);
+
+    const handover = prompt("bkit-debug-abort-handover");
+    const historyIdx = handover.indexOf("## Attempt History");
+    expect(historyIdx).toBeGreaterThan(-1);
+    const historySection = handover.slice(historyIdx, historyIdx + 400);
+    expect(historySection).not.toMatch(/Strategy|STANDARD|PIVOT|FINAL/);
+
+    const compress = prompt("bkit-utility-compress-markdown");
+    expect(compress).not.toContain("`**Strategy:**`");
+  });
+
+  it("context.md triggers web block on retry rounds or SOAK without strategy labels", () => {
+    const text = fs.readFileSync(
+      path.join(REPO_ROOT, ".bkit", "core", ".agents", "context.md"),
+      "utf-8",
+    );
+    const webLine = text.split("\n").find((line) => line.startsWith("**`web`:**"));
+    expect(webLine).toBeDefined();
+    expect(webLine).not.toMatch(/Strategy|PIVOT|FINAL/);
+    expect(webLine).toMatch(/attempt`?\s*>\s*1|retry/i);
+    expect(webLine).toContain("DEBUG_MODE");
+    expect(webLine).toContain("SOAK");
+  });
+});
+
+/** Read a core prompt markdown file by basename without extension. */
+function readCorePrompt(name: string): string {
+  return fs.readFileSync(path.join(REPO_ROOT, ".bkit", "core", "prompts", `${name}.md`), "utf-8");
+}
+
+/** Lines of numbered step `n` inside a prompt's `**Process:**` section. */
+function numberedProcessStep(content: string, stepNumber: number): string {
+  const processStart = content.indexOf("**Process:**");
+  if (processStart < 0) return "";
+  const afterProcess = content.slice(processStart);
+  const outputStart = afterProcess.indexOf("**Output format:**");
+  const processBody = outputStart < 0 ? afterProcess : afterProcess.slice(0, outputStart);
+  const lines = processBody.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`${stepNumber}. `));
+  if (start < 0) return "";
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^\d+\.\s/.test(l));
+  return [lines[start]!, ...(end < 0 ? rest : rest.slice(0, end))].join("\n");
+}
+
+describe("challenge round 1 prompt invariants (group 3)", () => {
+  it("bkit-debug-failure-diagnose Step 16 FAIL rule includes BLOCKED Recommended Remediation", () => {
+    const diagnose = readCorePrompt("bkit-debug-failure-diagnose");
+    const step16 = numberedProcessStep(diagnose, 16);
+    expect(step16, "Step 16 in bkit-debug-failure-diagnose.md").not.toBe("");
+    const failLine = step16.split("\n").find((l) => /^\s*-\s+`FAIL`\s*=/.test(l));
+    expect(failLine, "Step 16 FAIL verdict line").toBeDefined();
+    expect(failLine).toContain("Recommended Remediation");
+    expect(failLine).toContain("BLOCKED —");
+  });
+
+  it("gaps remediate and failure diagnose scope retry rules to repeated items and keep targeted first-attempt handling for new items in mixed rounds", () => {
+    const gapsStep6 = numberedProcessStep(readCorePrompt("bkit-build-plan-gaps-remediate"), 6);
+    const diagnoseStep5 = numberedProcessStep(readCorePrompt("bkit-debug-failure-diagnose"), 5);
+
+    const cases: Array<[string, string]> = [
+      ["bkit-build-plan-gaps-remediate Step 6", gapsStep6],
+      ["bkit-debug-failure-diagnose Step 5", diagnoseStep5],
+    ];
+    for (const [label, step] of cases) {
+      expect(step, label).not.toBe("");
+      expect(
+        step,
+        `${label}: must not use a round-level If Context names Repeat tests branch`,
+      ).not.toMatch(/^\s*-\s+\*\*If\*\*\s+Context names `Repeat tests`/m);
+      expect(step, `${label}: scopes retry rule per item`).toMatch(
+        /(?:for each|per[- ](?:item|gap|failure|test)|only (?:to|for)|each (?:gap|item|failure|test) (?:named|in))/i,
+      );
+      expect(
+        step,
+        `${label}: preserves targeted handling for new/other items in mixed rounds`,
+      ).toMatch(
+        /(?:every other|other|new|brand-new|first-attempt|unattempted|non-repeated)[^\n]*targeted|targeted[^\n]*(?:every other|other|new|brand-new|first-attempt|unattempted|non-repeated)/i,
+      );
+      expect(step, `${label}: names Repeat tests`).toContain("Repeat tests");
+      expect(step, `${label}: requires a different approach`).toMatch(/different approach/i);
+      expect(step, `${label}: keeps BLOCKED — escape hatch`).toContain("BLOCKED —");
+    }
+  });
+});
+
+describe("challenge round 2 prompt invariants (group 4)", () => {
+  it("bkit-debug-failure-remediate Step 5 scopes BLOCKED handling per remediation step and advances to the next remediation", () => {
+    const remediate = readCorePrompt("bkit-debug-failure-remediate");
+    const step5 = numberedProcessStep(remediate, 5);
+    expect(step5, "Step 5 in bkit-debug-failure-remediate.md").not.toBe("");
+
+    const blockedLine = step5
+      .split("\n")
+      .find((l) => /Recommended Remediation.*BLOCKED —|BLOCKED —.*Recommended Remediation/.test(l));
+    expect(blockedLine, "Step 5 BLOCKED remediation bullet").toBeDefined();
+    expect(
+      blockedLine,
+      "must not check the whole Recommended Remediation section at once",
+    ).not.toMatch(/^\s*-\s+\*\*If\*\*\s+`Recommended Remediation`\s+carries\s+`BLOCKED —/);
+    expect(blockedLine, "must not carry a global edit no source files directive").not.toMatch(
+      /\bedit no source files\b/i,
+    );
+    expect(blockedLine, "must scope BLOCKED handling to the current remediation step").toMatch(
+      /\b(?:this|the|a|current)\s+remediation(?:\s+step)?\b/i,
+    );
+    expect(blockedLine, "must skip applying / make no source edit for that step").toMatch(
+      /\b(?:skip|do not apply|without editing|no source edit)\b/i,
+    );
+    expect(blockedLine).toContain("BLOCKED — Step {N}: {name / description} — {reason}");
+    expect(blockedLine, "must advance to the next remediation step").toMatch(
+      /\btake the next remediation\b/i,
+    );
+
+    const step11 = numberedProcessStep(remediate, 11);
+    const failLine = step11.split("\n").find((l) => /^\s*-\s+`FAIL`\s*=/.test(l));
+    expect(failLine, "Step 11 FAIL verdict line").toBeDefined();
+    expect(failLine).toContain("BLOCKED");
   });
 });

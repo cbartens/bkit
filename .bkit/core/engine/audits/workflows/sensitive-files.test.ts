@@ -599,6 +599,29 @@ describe("the Sensitive files rule after challenge round 2, group 10", () => {
   });
 });
 
+/** Numbered sub-steps (`1. ...`, `2. ...`) inside `body`. */
+function numberedSubSteps(body: string): string[][] {
+  const subSteps: string[][] = [];
+  for (const line of body.split("\n")) {
+    if (/^\d+\.\s/.test(line)) subSteps.push([line]);
+    else if (subSteps.length > 0) subSteps.at(-1)!.push(line);
+  }
+  return subSteps;
+}
+
+/** Whether `targetPredicate` is nested inside a `**If** \`TEST_ATTEMPT\`` guard in `subStepLines`. */
+function isNestedUnderTestAttemptGuard(
+  subStepLines: string[],
+  targetPredicate: (l: string) => boolean,
+): boolean {
+  const header = subStepLines[0] ?? "";
+  if (/^\d+\.\s+\*\*If\*\*\s+`TEST_ATTEMPT`/i.test(header)) return true;
+  const guardLine = subStepLines.find((l) => /\*\*If\*\*\s+`TEST_ATTEMPT`/i.test(l));
+  const targetLine = subStepLines.find(targetPredicate);
+  if (guardLine === undefined || targetLine === undefined) return false;
+  return targetLine.search(/\S/) > guardLine.search(/\S/);
+}
+
 describe("the Sensitive files rule after holistic verification, group 12", () => {
   it("TESTS_LOOP and Step 14 read the latest remediation and diagnosis logs across attempt increments", () => {
     const build = read("workflows/bkit-build.md");
@@ -639,5 +662,24 @@ describe("the Sensitive files rule after holistic verification, group 12", () =>
     expect(docLine, ".bkit/workflows.md mirrors latest build-failure-remediate-*-log.md").toMatch(
       /latest[^.\n]*build-failure-remediate-\*-log\.md/i,
     );
+  });
+
+  it("build Step 14 computes APPROVED_SENSITIVE unconditionally outside the resume-only TEST_ATTEMPT guard", () => {
+    const build = read("workflows/bkit-build.md");
+    const step14 = section(build, /Step 14 — Failure Remediate/);
+    const subSteps = numberedSubSteps(step14);
+    const isApprovedLine = (l: string) => l.includes("Hold as `APPROVED_SENSITIVE`");
+    const approvedIdx = subSteps.findIndex((s) => s.some(isApprovedLine));
+    const dispatchIdx = subSteps.findIndex((s) =>
+      s.some((l) => l.includes("Invoke `@bkit-debug-failure-remediate`")),
+    );
+    expect(approvedIdx, "Step 14 computes APPROVED_SENSITIVE").toBeGreaterThanOrEqual(0);
+    expect(dispatchIdx, "Step 14 invokes @bkit-debug-failure-remediate").toBeGreaterThan(
+      approvedIdx,
+    );
+    expect(
+      isNestedUnderTestAttemptGuard(subSteps[approvedIdx]!, isApprovedLine),
+      "APPROVED_SENSITIVE calculation must run unconditionally outside the resume-only TEST_ATTEMPT guard",
+    ).toBe(false);
   });
 });

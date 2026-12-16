@@ -929,47 +929,11 @@ describe("bkit counters progress", () => {
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({
       counts: "5 → 2",
-      lastStrategy: "STANDARD",
-      nextStrategy: "STANDARD",
-      finalSpent: false,
       minutesPerRound: 20,
       trend: "closing",
       recommend: "try-again",
     });
     expect(r.json.rounds).toHaveLength(2);
-  });
-
-  it("loop progress prints the same nextStrategy as status route", async () => {
-    const gate = (at: string, attempt: number, failedTests: string[]) => ({
-      type: "test-run",
-      workflow: "build",
-      step: "build-group-gate-1",
-      at,
-      attempt,
-      verdict: "FAIL",
-      failures: failedTests.length,
-      failedTests,
-    });
-    const file = log([
-      started("build", "2026-10-01T00:00:00Z"),
-      verify("2026-10-01T00:10:00Z", 5, "a", { attempt: 1 }),
-      gate("2026-10-01T00:11:00Z", 1, ["t1"]),
-      fix("2026-10-01T00:20:00Z", "STANDARD"),
-      verify("2026-10-01T00:30:00Z", 2, "b", { attempt: 2 }),
-      gate("2026-10-01T00:31:00Z", 2, ["t2"]),
-    ]);
-    const route = await run([
-      "status",
-      "route",
-      `--file=${file}`,
-      "--workflow=build",
-      "--step=build-plan-gaps-remediate",
-      "--group=1",
-    ]);
-    const r = await progress(file);
-    expect(r.code).toBe(0);
-    expect(route.json.nextStrategy).toBe("STANDARD");
-    expect(r.json.nextStrategy).toBe(route.json.nextStrategy);
   });
 
   it("reports the same count as stuck and a rising count as worse", async () => {
@@ -989,8 +953,6 @@ describe("bkit counters progress", () => {
     expect((await progress(rose)).json).toMatchObject({
       trend: "worse",
       recommend: "stop",
-      nextStrategy: "STANDARD",
-      finalSpent: true,
     });
   });
 
@@ -1833,6 +1795,257 @@ describe("bkit counters --since-clean retired from route and grant", () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain("unknown flag --since-clean");
+  });
+});
+
+describe("bkit counters progress without strategy fields", () => {
+  it("loop progress omits lastStrategy, nextStrategy, and finalSpent", async () => {
+    const file = log([
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        parentSha: "a",
+        group: 1,
+      }),
+      done("build", "build-plan-gaps-remediate", "2026-10-01T00:20:00Z", {
+        strategy: "STANDARD",
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+        failures: 2,
+        parentSha: "b",
+        group: 1,
+      }),
+    ]);
+
+    const r = await run([
+      "counters",
+      "progress",
+      `--file=${file}`,
+      "--workflow=build",
+      "--check=build-plan-verify",
+      "--fix=build-plan-gaps-remediate",
+      "--group=1",
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      counts: "5 → 2",
+      codeChanged: null,
+      trend: "closing",
+      recommend: "try-again",
+    });
+    expect(typeof r.json.trendLine).toBe("string");
+    expect(r.json.trendLine.length).toBeGreaterThan(0);
+    expect("lastStrategy" in r.json).toBe(false);
+    expect("nextStrategy" in r.json).toBe(false);
+    expect("finalSpent" in r.json).toBe(false);
+  });
+
+  it("loopProgress reports stuck when the latest round makes no source change after an earlier closing round", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-stuck-latest-"));
+    dirs.push(repo);
+    const sh = (...a: string[]) =>
+      spawnSync("git", a, {
+        cwd: repo,
+        encoding: "utf-8",
+      }).stdout.trim();
+    sh("init", "-q");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "r1");
+    const sha1 = sh("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repo, "src.ts"), "export const v = 1;\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r2-src");
+    const sha2 = sh("rev-parse", "HEAD");
+    const logs = path.join(repo, "docs", "plans", "202610", "logs", "1-x");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.writeFileSync(path.join(logs, "note.md"), "blocked retry log only\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r3-log-only");
+    const sha3 = sh("rev-parse", "HEAD");
+    const file = path.join(logs, "status.jsonl");
+    fs.writeFileSync(
+      file,
+      [
+        started("build", "2026-10-01T00:00:00Z"),
+        done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+          failures: 5,
+          attempt: 1,
+          parentSha: sha1,
+          group: 1,
+        }),
+        done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+          failures: 2,
+          attempt: 2,
+          parentSha: sha2,
+          group: 1,
+        }),
+        done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+          failures: 2,
+          attempt: 3,
+          parentSha: sha3,
+          group: 1,
+        }),
+      ]
+        .map((x) => JSON.stringify(x))
+        .join("\n") + "\n",
+    );
+
+    const p = loopProgress(
+      file,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(p.counts).toBe("5 → 2 → 2");
+    expect(p.codeChanged).toBe(false);
+    expect(p.trend).toBe("stuck");
+    expect(p.recommend).toBe("stop");
+    expect(p.trendLine).toMatch(/no source code changed/i);
+  });
+
+  it("loopProgress rejects option-like and NUL-bearing parentSha values without invoking git", () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-sha-guard-"));
+    dirs.push(repo);
+    const sh = (...a: string[]) =>
+      spawnSync("git", a, {
+        cwd: repo,
+        encoding: "utf-8",
+      }).stdout.trim();
+    sh("init", "-q");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "r1");
+    const sha1 = sh("rev-parse", "HEAD");
+    fs.writeFileSync(path.join(repo, "src.ts"), "export const v = 1;\n");
+    sh("add", "-A");
+    sh("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "r2-src");
+    const sha2 = sh("rev-parse", "HEAD");
+
+    const logs = path.join(repo, "docs", "plans", "202610", "logs", "1-x");
+    fs.mkdirSync(logs, { recursive: true });
+
+    const writeLog = (name: string, rows: object[]) => {
+      const file = path.join(logs, name);
+      fs.writeFileSync(file, rows.map((x) => JSON.stringify(x)).join("\n") + "\n");
+      return file;
+    };
+
+    // 1. Option-like first.parentSha must not reach git diff (e.g. --output=... truncates files)
+    const sentinelFirst = path.join(repo, "sentinel-first.txt");
+    fs.writeFileSync(sentinelFirst, "keep-first\n");
+    const fileFirst = writeLog("status-first.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: `--output=${sentinelFirst}`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pFirst = loopProgress(
+      fileFirst,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pFirst.codeChanged).toBeNull();
+    expect(fs.readFileSync(sentinelFirst, "utf-8")).toBe("keep-first\n");
+
+    // 2. Option-like prev.parentSha (3-round prev..last path) must not reach git diff
+    const sentinelPrev = path.join(repo, "sentinel-prev.txt");
+    fs.writeFileSync(sentinelPrev, "keep-prev\n");
+    const filePrev = writeLog("status-prev.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: sha1,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 3,
+        attempt: 2,
+        parentSha: `--output=${sentinelPrev}`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:30:00Z", {
+        failures: 2,
+        attempt: 3,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pPrev = loopProgress(
+      filePrev,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pPrev.codeChanged).toBe(true);
+    expect(pPrev.trend).toBe("closing");
+    expect(fs.readFileSync(sentinelPrev, "utf-8")).toBe("keep-prev\n");
+
+    // 3. NUL-bearing parentSha must return codeChanged: null without throwing TypeError
+    const fileNul = writeLog("status-nul.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: `${sha1}\0bad`,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pNul = loopProgress(
+      fileNul,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pNul.codeChanged).toBeNull();
+
+    // 4. Non-string parentSha in status.jsonl must return codeChanged: null without throwing
+    const fileNonStr = writeLog("status-nonstr.jsonl", [
+      started("build", "2026-10-01T00:00:00Z"),
+      done("build", "build-plan-verify", "2026-10-01T00:10:00Z", {
+        failures: 5,
+        attempt: 1,
+        parentSha: 1234567,
+        group: 1,
+      }),
+      done("build", "build-plan-verify", "2026-10-01T00:20:00Z", {
+        failures: 2,
+        attempt: 2,
+        parentSha: sha2,
+        group: 1,
+      }),
+    ]);
+    const pNonStr = loopProgress(
+      fileNonStr,
+      repo,
+      "build",
+      "build-plan-verify",
+      "build-plan-gaps-remediate",
+      1,
+    );
+    expect(pNonStr.codeChanged).toBeNull();
   });
 });
 

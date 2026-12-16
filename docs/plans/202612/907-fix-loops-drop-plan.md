@@ -115,6 +115,20 @@ A fix agent is told one thing: whether this is the first attempt or a retry, and
 | Debug CI-evidence workflow simulation completes diagnosis and remediation rounds without `Strategy` in context, CLI flags, headers, or `status.jsonl` rows | Integration | `.bkit/core/engine/audits/workflows/debug-ci-evidence.integration.test.ts` | 3 |
 | `bkit issues comment` formats step comments without `--strategy` and rejects `--strategy` | Unit | `.bkit/core/engine/commands/workflow/issues.test.ts` | 4 |
 | `buildBlock` in `run-facts.ts` records `gapsRemediate` rounds as `{ group, attempt, verdict }` without a `strategy` key | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 4 |
+| `decisions counts and pauseDisplay omit strategy fields and render legacy rows cleanly` | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 6 |
+| `workflows pass Repeat tests without Strategy, --strategy, or --require=strategy` | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 7 |
+| `buildBlock omits strategy from gapsRemediate entries` | Unit | `.bkit/core/engine/commands/workflow/run-facts.test.ts` | 8 |
+| loopProgress reports stuck when the latest round makes no source change after an earlier closing round | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 10 |
+| decisions counts --loop=soak returns askNow true when the second fix round made no source change after an earlier closing round | Unit | `.bkit/core/engine/commands/workflow/decisions.test.ts` | 10 |
+| build Step 14 mints the subagent invocation unconditionally outside the resume-only TEST_ATTEMPT guard | Unit | `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` | 11 |
+| build Step 14 computes APPROVED_SENSITIVE unconditionally outside the resume-only TEST_ATTEMPT guard | Unit | `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` | 11 |
+| status route returns empty repeatTests for build-failure-diagnose and debug-failure-diagnose when the active run has no test-run row | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 12 |
+| repeatTests ignores null or empty attempt when current is 0 and returns empty when latest test-run belongs to an earlier run | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 12 |
+| bkit-debug-failure-diagnose Step 16 FAIL rule includes BLOCKED Recommended Remediation | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 13 |
+| gaps remediate and failure diagnose scope retry rules to repeated items and keep targeted first-attempt handling for new items in mixed rounds | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 14 |
+| loopProgress rejects option-like and NUL-bearing parentSha values without invoking git | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 15 |
+| bkit-debug-failure-remediate Step 5 scopes BLOCKED handling per remediation step and advances to the next remediation | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 16 |
+| retired strategy clauses stay recorded and synced carriers match instructions.md | Unit | `.bkit/core/engine/tools/instructions.test.ts` | 17 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -465,7 +479,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Replace `repeatStrategy` with `repeatTests` in `ledgers/status.ts` and drop strategy fields from `bkit status route`, `bkit counters progress`, and `bkit decisions counts` / `pauseDisplay`
+- [x] **TASK 1:** Replace `repeatStrategy` with `repeatTests` in `ledgers/status.ts` and drop strategy fields from `bkit status route`, `bkit counters progress`, and `bkit decisions counts` / `pauseDisplay` — gaps carried by TASK 6
   - **READ:** `docs/architecture.md`: engine command and ledger boundaries
   - **READ:** `docs/data-schema.md`: `status.jsonl` compatibility rules
   - **READ:** `docs/testing.md`: unit test conventions for `status.test.ts`, `counters.test.ts`, and `decisions.test.ts`
@@ -491,7 +505,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Remove fix-loop `Strategy` from workflows, specialist and utility prompts, `.bkit/core/.agents/context.md`, and `.bkit/instructions.md`, lower `scripts/gate/bkit-text-ceiling.json`, and update workflow, notation, and instruction tests
+- [x] **TASK 2:** Remove fix-loop `Strategy` from workflows, specialist and utility prompts, `.bkit/core/.agents/context.md`, and `.bkit/instructions.md`, lower `scripts/gate/bkit-text-ceiling.json`, and update workflow, notation, and instruction tests — gaps carried by TASK 7
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files, § Prompts and Workflows, § Output Formatting, § Prompts Only, § Workflows Only, § Docs
   - **READ:** `docs/security.md`: § Untrusted Content & Prompt Injection for `context=web`
   - **READ:** `docs/testing.md`: markdown-invariant test conventions
@@ -531,7 +545,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Remove `--strategy`, header `Strategy`, and `Step["strategy"]` from `steps.ts` and `ledgers/status.ts`, and update step and workflow integration tests
+- [x] **TASK 3:** Remove `--strategy`, header `Strategy`, and `Step["strategy"]` from `steps.ts` and `ledgers/status.ts`, and update step and workflow integration tests
   - **READ:** `docs/architecture.md`: CLI command boundaries
   - **READ:** `docs/security.md`: CLI flag validation rules
   - **READ:** `docs/testing.md`: unit and integration test rules
@@ -555,7 +569,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Remove `--strategy` from `bkit issues comment` and `strategy` from `run-facts.ts` `gapsRemediate`
+- [x] **TASK 4:** Remove `--strategy` from `bkit issues comment` and `strategy` from `run-facts.ts` `gapsRemediate` — gaps carried by TASK 8
   - **READ:** `docs/architecture.md`: tracker comment and telemetry boundaries
   - **READ:** `docs/testing.md`: unit test conventions for `issues.test.ts` and `run-facts.test.ts`
   - **READ:** `.bkit/jsonl.md`: `build.gapsRemediate` shared block contract
@@ -574,7 +588,7 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Update `.bkit` catalogs and `docs/testing.md`, sync CLI and instruction catalogs, rebuild `dist/`, refresh `docs/capabilities.md`, `DETAILS.md`, and render snapshots, and re-render all host mirrors
+- [x] **TASK 5:** Update `.bkit` catalogs and `docs/testing.md`, sync CLI and instruction catalogs, rebuild `dist/`, refresh `docs/capabilities.md`, `DETAILS.md`, and render snapshots, and re-render all host mirrors — gaps carried by TASK 9
   - **READ:** `docs/architecture.md`: `dist/` and host-mirror regeneration rules
   - **READ:** `docs/technology.md`: build, formatting, prose-lint, and table-check conventions
   - **READ:** `.bkit/authoring.md`: § All Agent-Read Files and § Docs
@@ -596,6 +610,150 @@ Code-only — `git revert` sufficient. No database or file-rewrite migration run
 <!-- bkit:task 5 end -->
 
 <!-- bkit:group 1 end -->
+
+<!-- bkit:group 2 start -->
+
+### TASK GROUP 2: Take over locked planned test defects and verify static gate
+
+<!-- bkit:task 6 start -->
+
+- [x] **TASK 6:** Rewrite locked planned test fixture in `decisions.test.ts` to use valid decision-file syntax
+  - **READ:** `docs/plans/202612/logs/907-fix-loops-drop/build-plan-verify-1-2.md`: Task 1 gap details
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/decisions.test.ts`: rewrite `decisions counts and pauseDisplay omit strategy fields and render legacy rows cleanly` to use valid decision-file syntax (`Question: VERIFY_GAPS`, `From: verify`, `Pause step: 8`, `Plan: ...`, `Group: 1`, `Verify attempt: 2`, `**Q2 — ...:**`, `A) ...`, `Recommended: ...`, `Default if unanswered: ...`) instead of invalid `Gate: verify` / `## Q2` / `- **A)` so `decisions counts` and `pauseDisplay` run and assert omission of `lastStrategy`, `nextStrategy`, `finalSpent`, and `Strategy:`
+  - **DONE WHEN:** `pnpm bkit:test:file .bkit/core/engine/commands/workflow/decisions.test.ts` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions counts and pauseDisplay omit strategy fields and render legacy rows cleanly` fails on invalid decision-file syntax or strategy fields appearing in `decision-counts` / `pauseDisplay`
+
+<!-- bkit:task 6 end -->
+
+<!-- bkit:task 7 start -->
+
+- [x] **TASK 7:** Widen workflow-shape test slice window in `workflow-shape.test.ts` to cover Step 9 sub-step 3 Context
+  - **READ:** `docs/plans/202612/logs/907-fix-loops-drop/build-plan-verify-1-2.md`: Task 2 gap details
+  - **UPDATE:** `.bkit/core/engine/audits/workflows/workflow-shape.test.ts`: widen the window in `workflows pass Repeat tests without Strategy, --strategy, or --require=strategy` from 1500 chars to the step section (or >= 4000 chars) so Step 9 sub-step 3 Context (`Repeat tests`) is included
+  - **DONE WHEN:** `pnpm bkit:test:file .bkit/core/engine/audits/workflows/workflow-shape.test.ts` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `workflows pass Repeat tests without Strategy, --strategy, or --require=strategy` fails on workflow lines still referencing fix-loop `Strategy`, `--strategy`, or `--require=strategy` or omitting `Repeat tests`
+
+<!-- bkit:task 7 end -->
+
+<!-- bkit:task 8 start -->
+
+- [x] **TASK 8:** Narrow `block.gapsRemediate` in `run-facts.test.ts` to clear `TS18048` under `tsconfig.test.json`
+  - **READ:** `docs/plans/202612/logs/907-fix-loops-drop/build-plan-verify-1-2.md`: Task 4 gap details
+  - **UPDATE:** `.bkit/core/engine/commands/workflow/run-facts.test.ts`: narrow `block.gapsRemediate` (`block.gapsRemediate![0]!` or `expect(block.gapsRemediate).toBeDefined()`) in `buildBlock omits strategy from gapsRemediate entries` so `pnpm bkit:typecheck:tests` (`tsc -p tsconfig.test.json`) exits 0
+  - **DONE WHEN:** `pnpm bkit:typecheck:tests` and `pnpm bkit:test:file .bkit/core/engine/commands/workflow/run-facts.test.ts` pass
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/run-facts.test.ts` `buildBlock omits strategy from gapsRemediate entries` fails on `TS18048` or `gapsRemediate` entries carrying `strategy`
+
+<!-- bkit:task 8 end -->
+
+<!-- bkit:task 9 start -->
+
+- [x] **TASK 9:** Verify `pnpm bkit:gate:static` passes once Task 8 clears `pnpm bkit:typecheck:tests`
+  - **READ:** `docs/plans/202612/logs/907-fix-loops-drop/build-plan-verify-1-2.md`: Task 5 gap details
+  - **DEPENDS ON:** 8
+  - **DONE WHEN:** `pnpm bkit:gate:static`, `pnpm bkit:graph:check`, `pnpm bkit:text:ceiling check`, and `node dist/cli.js check` exit 0
+  - **TEST FIRST:** n/a — static gate verification after Task 8 takeover
+
+<!-- bkit:task 9 end -->
+
+<!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** A `BLOCKED —` retry with zero source edits after an earlier partial fix (`5 → 2 → 2`) still reports `trend: "closing"`, bypassing Decision Pause and auto-entering Debug SOAK
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:507` · **Round:** 1
+  - **DONE WHEN:** `loopProgress()` in `.bkit/core/engine/commands/workflow/counters.ts` also checks whether source files changed between the immediately preceding same-scope / same-gate-state round (`prev`) and `last` when 3+ comparable rounds exist: if git confirms zero source edits on the latest round (`prev.parentSha..last.parentSha` clean over `SOURCE_PATHS`), `codeChanged` reports `false` and `trend` reports `"stuck"` (`recommend: "stop"`, with `trendLine` stating no source code changed) unless `last > first` (`"worse"`), so `bkit decisions counts --loop=fix|soak` sets `askNow: true` and `/bkit-build` Step 12 enters Decision Pause (aligning with `.bkit/core/.bkit/workflows.md` § Progress report and `#907` Success Criterion 2 / Process Sketch / Out of Scope row 1), and `pnpm build` / `node dist/cli.js upgrade` keep `dist/` and catalogs synced.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress reports stuck when the latest round makes no source change after an earlier closing round` fails on `loopProgress` comparing only `first.parentSha` to `last.parentSha` and returning `codeChanged: true`, `trend: "closing"`, `recommend: "try-again"` for a 3-round `[5, 2, 2]` sequence whose second fix round made zero source edits
+    - `.bkit/core/engine/commands/workflow/decisions.test.ts` `decisions counts --loop=soak returns askNow true when the second fix round made no source change after an earlier closing round` fails on `debugLoopQuestion` returning `askNow: false` and `trend: "closing"` instead of pausing at Loop Question after a zero-source-edit `BLOCKED —` retry
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** Build Step 14 traps subagent invocation minting and `APPROVED_SENSITIVE` loading under a resume-only `TEST_ATTEMPT` guard, skipping `--agent` decision attribution and sensitive-file approvals on normal and `TESTS_LOOP` runs
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-build.md:1235` · **Round:** 1
+  - **DONE WHEN:** In `.bkit/core/workflows/bkit-build.md` Step 14 (`Failure Remediate`), both `Hold invocation of "{BKIT}" status invocation --workflow=build --step=build-failure-remediate --file="{STATUS}" --agent=bkit-debug-failure-remediate as INVOCATION.` and `Hold as APPROVED_SENSITIVE ... or empty when none.` run unconditionally outside the `**If** TEST_ATTEMPT is not held (resumed into this step) →` guard — preserving `docs/security.md` § Input validation writer attribution (`decidedByWriter` in `.bkit/core/engine/ledgers/telemetry.ts` and the owner-decision protection in `.bkit/core/engine/commands/workflow/ledgers.ts`) and `.agents/rules.md` § Sensitive files on both normal Step 12→13→14 runs and `TESTS_LOOP` `Fix now` → Step 14 routes (preventing skipped/stale `INVOCATION` or reuse of an orchestrator invocation that attributes subagent decision rows as `decided.by = "owner"`, and preventing skipped/stale `APPROVED_SENSITIVE`) — rendered snapshots and all five host mirrors match, and both audit tests pass.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/telemetry-workflow-writers.test.ts` `build Step 14 mints the subagent invocation unconditionally outside the resume-only TEST_ATTEMPT guard` fails on Step 14 sub-step 1 starting with a resume-only TEST_ATTEMPT guard while enclosing status invocation for bkit-debug-failure-remediate
+    - `.bkit/core/engine/audits/workflows/sensitive-files.test.ts` `build Step 14 computes APPROVED_SENSITIVE unconditionally outside the resume-only TEST_ATTEMPT guard` fails on Step 14 sub-step 1 starting with a resume-only TEST_ATTEMPT guard while enclosing APPROVED_SENSITIVE calculation
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** `repeatTests()` leaks prior-run failures into a new active run when `current` is omitted (`build-failure-diagnose` / `debug-failure-diagnose`) and coerces `attempt: null` or `""` to `0`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/status.ts:1307` · **Round:** 1
+  - **DONE WHEN:** `repeatTests()` in `.bkit/core/engine/ledgers/status.ts` checks `latest.run !== run` unconditionally (returning `[]` whenever a newer `workflow-started` opened an active run with no `test-run` row yet, whether or not `current` is passed, while still supporting synthetic logs with no `workflow-started` row where `run === 0`), and validates `current` with strict numeric equality (`typeof latest.attempt !== "number" || latest.attempt !== current`) instead of `Number(latest.attempt) !== current` so `null`, `""`, or `false` never match `current === 0` (matching `.bkit/core/.bkit/workflows.md` § Routing state), with `dist/` rebuilt.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `status route returns empty repeatTests for build-failure-diagnose and debug-failure-diagnose when the active run has no test-run row` fails on `repeatTests` skipping `latest.run !== run` when `current` is `undefined` and returning prior-run failures as current repeats
+    - `.bkit/core/engine/ledgers/status.test.ts` `repeatTests ignores null or empty attempt when current is 0 and returns empty when latest test-run belongs to an earlier run` fails on `Number(null) === 0` matching `current === 0` and on `latest.run !== run` being bypassed when `current` is omitted
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** `bkit-debug-failure-diagnose` Step 16 omits `BLOCKED —` from its `FAIL` verdict rule, overwriting Step 5's `Verdict: FAIL` with `CONCERNS` on a flawed-plan or upstream retry
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-debug-failure-diagnose.md:118` · **Round:** 1
+  - **DONE WHEN:** `.bkit/instructions.md` and `.bkit/core/prompts/bkit-debug-failure-diagnose.md` Step 16 include `Recommended Remediation` carrying `BLOCKED —` in the `FAIL` verdict condition so sequential execution preserves Step 5's `Verdict: FAIL` (matching Plan Edge Cases row 3 and `.bkit/core/.bkit/prompts.md` § Debug Phase), with `pnpm instructions:sync`, `scripts/gate/bkit-text-ceiling.json` (if tightened), and `node dist/cli.js upgrade` synced cleanly.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-debug-failure-diagnose Step 16 FAIL rule includes BLOCKED Recommended Remediation` fails on Step 16's `FAIL` line omitting `BLOCKED —` in `Recommended Remediation`, contradicting Step 5
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** Round-level `If / Else` in `bkit-build-plan-gaps-remediate` Step 6 and `bkit-debug-failure-diagnose` Step 5 drops per-item retry scoping for brand-new items on mixed rounds
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md:94` · **Round:** 1
+  - **DONE WHEN:** Step 6 of `.bkit/core/prompts/bkit-build-plan-gaps-remediate.md`, Step 5 of `.bkit/core/prompts/bkit-debug-failure-diagnose.md`, and their synced clauses in `.bkit/instructions.md` explicitly apply the retry rule (why earlier attempts failed, different approach, `BLOCKED —` when the plan or problem is wrong) only to items named in `Repeat tests` or already attempted in an earlier log of the loop, while applying targeted first-attempt fixing or diagnosis to every other (brand-new) gap or failing test in a mixed round (restoring `#963` scoping and matching Plan Edge Cases rows 1–2, Plan Assumption 3, and `.bkit/core/.bkit/prompts.md` § Build Phase), with `pnpm instructions:sync` and `node dist/cli.js upgrade` synced cleanly.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `gaps remediate and failure diagnose scope retry rules to repeated items and keep targeted first-attempt handling for new items in mixed rounds` fails on Step 6 of `bkit-build-plan-gaps-remediate.md` and Step 5 of `bkit-debug-failure-diagnose.md` applying a round-level `If / Else` without per-item scoping for brand-new items in a mixed round
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 2 findings
+
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Crafted `parentSha` in `status.jsonl` injects `git diff` options in `loopProgress()` to silently create or truncate arbitrary writable files or crash on NUL bytes
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:512` · **Round:** 2
+  - **DONE WHEN:** `sourceChanged()` in `.bkit/core/engine/commands/workflow/counters.ts` enforces a runtime string type-guard and strict hex commit SHA allowlist (`typeof sha === "string" && /^[0-9a-f]{7,64}$/i.test(sha)`, matching `.bkit/core/engine/commands/workflow/open-decision.ts:775` and `docs/security.md` § Trust boundaries / § Shell Injection) on both `fromSha` and `toSha` before invoking `runGit` for both `first..last` and `prev..last`, returning `null` without spawning `git` when either value is non-string, option-like, or non-hex (preventing arbitrary file creation or truncation via `git diff` options and uncaught `TypeError` on NUL bytes while keeping existing non-hex fixture tests returning `codeChanged: null`), with `pnpm build` updating `dist/commands/workflow/counters.js`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `loopProgress rejects option-like and NUL-bearing parentSha values without invoking git` fails on `sourceChanged` passing unvalidated `first.parentSha` and `prev.parentSha` values to `git diff`, which truncates an existing file via a git output flag (returning `codeChanged: false` instead of `null`) and throws `TypeError` on a NUL byte in `parentSha`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** Section-wide `BLOCKED —` guard in `bkit-debug-failure-remediate` Step 5 suppresses concrete fixes in mixed rounds and lacks a skip-to-next-remediation clause
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/prompts/bkit-debug-failure-remediate.md:80` · **Round:** 2
+  - **DONE WHEN:** `.bkit/core/prompts/bkit-debug-failure-remediate.md` Step 5 scopes the `BLOCKED —` guard to the current remediation step inside `Recommended Remediation` (not the whole section), states to skip applying it with no source edit for that step, appends `BLOCKED — Step {N}: {name / description} — {reason}`, and advances via `and take the next remediation` (matching the sibling guards on lines 83–84; Step 11 still sets `Verdict = FAIL` whenever any step ends `BLOCKED`, and a pure-`BLOCKED` round still makes zero source edits so `loopProgress` halts as `stuck`), with `.bkit/instructions.md` and generated host mirrors refreshed via `pnpm bkit:generate`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `bkit-debug-failure-remediate Step 5 scopes BLOCKED handling per remediation step and advances to the next remediation` fails on line 80 checking the whole `Recommended Remediation` section with a global `edit no source files` directive and no `take the next remediation` clause
+
+<!-- bkit:task 16 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Take over instructions.test.ts timeout option under V8 coverage
+
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** Pass `CORPUS_CASE` timeout option to whole-corpus test `retired strategy clauses stay recorded and synced carriers match instructions.md` in `instructions.test.ts`
+  - **READ:** `docs/plans/202612/logs/907-fix-loops-drop/run-tests-2.md`: Step 12 V8 coverage timeout at `instructions.test.ts:2429`
+  - **UPDATE:** `.bkit/core/engine/tools/instructions.test.ts`: pass `CORPUS_CASE` (defined at line 59) as the second argument to `it("retired strategy clauses stay recorded and synced carriers match instructions.md", CORPUS_CASE, () => {` at line 2429 with zero assertion changes
+  - **DONE WHEN:** `.bkit/core/engine/tools/instructions.test.ts:2429` passes `CORPUS_CASE` with identical assertions and `pnpm bkit:test:file .bkit/core/engine/tools/instructions.test.ts` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/tools/instructions.test.ts` `retired strategy clauses stay recorded and synced carriers match instructions.md` fails on omitting `CORPUS_CASE` timeout under V8 coverage or out-of-sync retired strategy clauses
+
+<!-- bkit:task 17 end -->
+
+<!-- bkit:group 5 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

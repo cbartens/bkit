@@ -201,7 +201,6 @@ export function buildBlock(rows, plans, deferrals, decisionDir, cwd) {
         group: field(r, "group"),
         attempt: field(r, "attempt"),
         verdict: field(r, "verdict"),
-        strategy: field(r, "strategy"),
     }));
     const lastOf = (step) => steps.filter((r) => r.step === step).at(-1);
     const hol = lastOf("build-plan-verify-holistic");

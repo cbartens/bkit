@@ -205,7 +205,6 @@ reject("unsupported fixture endpoint "+endpoint);
     DEBUG_ATTEMPT: "1",
     ROUND: "1",
     SCRIPT: script,
-    STRATEGY: "STANDARD",
     CI_TEST_FLAGS: "",
     GATE_FLAGS: "",
     TEST_SOURCE: "ci",
@@ -312,7 +311,6 @@ reject("unsupported fixture endpoint "+endpoint);
     const suffix = { diagnose: "", remediate: "-log", reproduce: "" }[kind];
     let header = "Verdict: PASS\n";
     if (kind === "diagnose") header += "Mode: NORMAL\n";
-    if (kind === "remediate") header += "Strategy: STANDARD\n";
     if (kind === "reproduce") {
       let tests = "none";
       if (reproduced === "YES") {
@@ -684,5 +682,40 @@ describe("Debug PR conflict check switch", () => {
     );
     expect(pushLines.length).toBeGreaterThanOrEqual(4);
     for (const line of pushLines) expect(line).toContain("BKIT_PR_CONFLICT_CHECK=false");
+  });
+});
+
+describe("Debug workflow without Strategy flags or row fields", () => {
+  it("debug workflow completes diagnosis and remediation without Strategy flags or row fields", () => {
+    expect(command(6, "steps finish")).not.toContain("--strategy");
+    expect(command(7, "steps finish")).not.toContain("--strategy");
+    expect(stepText(6)).not.toMatch(/--require=strategy|--strategy|\{STRATEGY\}|`Strategy`/);
+    expect(stepText(7)).not.toMatch(/--require=strategy|--strategy|\{STRATEGY\}|`Strategy`/);
+
+    const f = consumer();
+    expect(f.select().state).toMatchObject({ ciRun: "123", ciGeneration: 1 });
+    expect(f.round()).toMatchObject({ code: 1, json: { source: "ci" } });
+    expect(f.finishRound().code).toBe(0);
+    expect(f.context().json.outcome).toBe("checked");
+    expect(f.agent("diagnose").code).toBe(0);
+    expect(f.agent("remediate").code).toBe(0);
+
+    const rows = fs
+      .readFileSync(path.join(f.cwd, `${LOG}/status.jsonl`), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const stepRows = rows.filter((r) => r.type === "step-done");
+    for (const step of ["debug-failure-diagnose", "debug-failure-remediate"]) {
+      const row = stepRows.find((r) => r.step === step);
+      expect(row, step).toBeDefined();
+      expect("strategy" in row!, `${step} omits strategy`).toBe(false);
+    }
+
+    const remediateArtifact = fs.readFileSync(
+      path.join(f.cwd, `${LOG}/debug-failure-remediate-1-log.md`),
+      "utf8",
+    );
+    expect(remediateArtifact).not.toMatch(/^Strategy:/m);
   });
 });

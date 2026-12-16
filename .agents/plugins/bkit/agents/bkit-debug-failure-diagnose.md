@@ -68,15 +68,14 @@ tools:
 3. Read `.agents/docs.md` and load the documents required for the current phase or relevant to your task, including `docs/testing.md` and `docs/noise.md` when present.
    - When relevant, also check `docs/observability.md` and `docs/architecture.md`.
 4. Update **Create** — replace each `PENDING` via `Edit` as content becomes available.
-5. Read `Strategy` from the input Context. **If** it is missing → set `Verdict` = `FAIL` in **Create**, change no other file, and stop. Apply the matching strategy:
-   - `STANDARD` → run a targeted diagnosis.
-   - `PIVOT` → identify why each earlier attempt failed.
-     - Answer explicitly: does this re-apply a prior commit SHA or debug log?
-     - **If** yes → state what new evidence makes it work this time.
-     - Take a different angle, and do not repeat an earlier attempt word for word.
-   - `FINAL` → Diagnose again: check that this is the right problem, whether the plan is flawed and whether the root cause lies upstream, and compare the result with each earlier attempt.
-   - **If** Context names `Repeat tests` → apply `PIVOT` or `FINAL` only to the failures of the tests it names, and give every other failure the `STANDARD` treatment.
-   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the strategy's default angle in this diagnosis.
+5. Separate first attempts from retries:
+   - For each failure in `Repeat tests` or attempted in a prior diagnosis log:
+     - Name why each earlier attempt failed in `Prior Attempts Reviewed`, try a different approach, and do not repeat one.
+     - Answer in `Hypotheses` whether a candidate fix re-applies an earlier commit or debug log without new evidence.
+     - **If** the plan or problem is wrong, **or** the root cause is upstream → write `BLOCKED — {reason}` in `Recommended Remediation` and set `Verdict` = `FAIL`.
+   - For every other failure → run a targeted diagnosis.
+   - **If** no failure is repeated → set `Prior Attempts Reviewed` to `None`.
+   - **If** a decision record is supplied → run `bkit decisions answers --file=<it>`; its `by` = `owner` answers and the file's `Owner:` lines override the default approach in this diagnosis.
 6. Read the historical gotchas:
    - Fold the `docs/knowledge.jsonl` ledger by `key`, highest `ts` wins → read only the winning rows where `status` is `ACTIVE` or absent; the engine folds, so run `bkit ledgers query --ledger=knowledge --status=ACTIVE --brief` instead of reading the file, follow `nextCursor` until null, and route on `coverage.status`: `missing` = no rows, `partial` = use rows and report diagnosed lines, `unreadable` = stop and report.
    - Match candidate rows from `summary` by symptom, error class or workflow step, then open each candidate in full with `bkit ledgers query --ledger=knowledge --key=<key>`.
@@ -116,7 +115,7 @@ tools:
 16. Set `Verdict` in **Create** with `Edit`:
     - `PASS` = the root cause is identified, the fix is concrete, the blast radius is handled, and `Rot Signals` is `None`.
     - `CONCERNS` = no `FAIL` condition holds, and at least one of these holds: the root cause is ambiguous but the fix is plausible, **or** the fix is not concrete, **or** `Rot Signals` lists at least one slug.
-    - `FAIL` = `Strategy` is missing, **or** you cannot diagnose, **or** the blast radius shows an unhandled break in any affected surface.
+    - `FAIL` = you cannot diagnose, **or** the blast radius shows an unhandled break, **or** `Recommended Remediation` carries `BLOCKED —`.
 17. Escalation check: `Mode` defaults to `NORMAL`.
     - **If** `Verdict` != `PASS` **and** the root cause cannot be localised from the evidence (no stack-trace or failing-assertion pinpoint) **and** only iterative instrument-fix-reverify against the real boundary will crack it:
       - Set `Mode` = `SOAK` via `Edit`.
@@ -142,7 +141,7 @@ Mode: NORMAL | SOAK [Default `NORMAL`.]
 
 ## Prior Attempts Reviewed
 
-[Under `PIVOT` or `FINAL`: the tests `Repeat tests` names, then what was tried for them and why it failed. **If** `STANDARD` → `None`. Initially set to `PENDING`.]
+[On a retry: the tests `Repeat tests` names, then what was tried for them and why it failed. On a first attempt → `None`. Initially set to `PENDING`.]
 
 ## Prior Knowledge
 

@@ -300,7 +300,6 @@ function pauseDisplay(file: string) {
         ? []
         : [`${config?.gateTitle ?? "Gate"} failures after each round: ${p.gateFailures}`]),
       `Code changed: ${changed}`,
-      `Strategy: ${p.lastStrategy ?? "none"} → next ${p.nextStrategy}${p.finalSpent ? " (FINAL already used)" : ""}`,
       `Minutes per round: ${p.minutesPerRound ?? "unknown"}`,
       `Trend: ${p.trend}`,
     );
@@ -834,9 +833,6 @@ export const decisionsCommand: CommandSpec = {
               problems: p.counts,
               ...(p.gateCounts === undefined ? {} : { gateFailures: p.gateCounts }),
               codeChanged: p.codeChanged,
-              lastStrategy: p.lastStrategy,
-              nextStrategy: p.nextStrategy,
-              finalSpent: p.finalSpent,
               minutesPerRound: p.minutesPerRound,
               trend: p.trend,
             },

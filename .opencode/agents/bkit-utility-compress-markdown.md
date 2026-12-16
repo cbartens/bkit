@@ -43,7 +43,7 @@ tools:
 1. Read every supplied input once at the start, and work from what it says, not from session memory.
 2. Read the target file in full, and inventory the load-bearing tokens that MUST appear verbatim in the rewrite:
    - All `#` / `##` / `###` headers — exact string.
-   - All bold field labels (e.g., `**Verdict:**`, `**Strategy:**`, `**Files modified:**`).
+   - All bold field labels (e.g., `**Verdict:**`, `**Files modified:**`).
    - All paths (`docs/...`, `apps/...`, file globs) and URLs.
    - All agent / tool / command names (`@build-execute-plan`, `pnpm bkit:gate:static-unit`, `gh pr …`).
    - All code / SQL / JSON / YAML fences and inline `` `code` `` spans.

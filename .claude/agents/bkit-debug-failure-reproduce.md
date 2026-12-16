@@ -81,7 +81,7 @@ autoCompactWindow: 300000
    - Delete the test files you created, and revert your test edits.
    - Append `BLOCKED — {paths tried} — {why each missed}`.
 9. Set the header and body of **Create** with `Edit`, using this mapping:
-   - `bkit steps finish` derives the attempt number, and records `Strategy` and the summed `Failures` on the step's row when the header holds them. Write no attempt number, timestamp, invocation id or model name into the artifact.
+   - `bkit steps finish` derives the attempt number, and records the summed `Failures` on the step's row when the header holds it. Write no attempt number, timestamp, invocation id or model name into the artifact.
    - `PASS` = `Reproduced: YES`, and the tests fail on the reported symptoms.
    - `CONCERNS` = `Reproduced: YES`, but only partly: the tests cover only part of the report, or they are intermittent and fail in some runs only.
    - `FAIL` = `Reproduced: NO`, and the test changes are removed.

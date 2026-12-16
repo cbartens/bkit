@@ -395,11 +395,10 @@ const FIELD_LABELS = {
     scope: "Scope",
     group: "Group",
     attempt: "Attempt",
-    strategy: "Strategy",
 };
 /**
  * ` - Name: value` fields in the order the flags were given — the templates order
- * them differently step to step (Strategy before or after Attempt), and each
+ * them differently step to step (Group before or after Attempt), and each
  * template's order is kept. Relies on parseFlags filling its result in argv order.
  */
 function headerFields(ctx) {
@@ -932,7 +931,6 @@ export const issuesCommand = {
                 { name: "group", type: "string", help: "header field Group (x of x/y)" },
                 { name: "group-count", type: "string", help: "y of Group x/y" },
                 { name: "attempt", type: "string", help: "header field Attempt" },
-                { name: "strategy", type: "string", help: "header field Strategy" },
                 {
                     name: "field",
                     type: "string",

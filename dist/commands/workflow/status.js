@@ -7,7 +7,7 @@ import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledge
 import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastDoneStepAllRuns, lastRun, parseStatusLines, repeatStrategy, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
+import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { frozenAskSetting, grantCount } from "./counters.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
@@ -137,15 +137,7 @@ export const str = (v) => (v === undefined ? undefined : String(v));
 const VERDICTS = ["PASS", "CONCERNS", "FAIL"];
 const DEBUG_MODES = ["NORMAL", "SOAK"];
 const PUSH_MODES = ["PR", "LOCAL"];
-const STRATEGIES = ["STANDARD", "PIVOT", "FINAL"];
-const ROUTE_FIELDS = [
-    "verdict",
-    "failures",
-    "strategy",
-    "debugMode",
-    "pushMode",
-    "publish",
-];
+const ROUTE_FIELDS = ["verdict", "failures", "debugMode", "pushMode", "publish"];
 /** Exit code: a `--require`d field is missing or holds a value outside its set. */
 export const EXIT_ROUTE_MISSING = 4;
 /** Debug's Step 3 test round, as `counters derive --position=current` and `status route --require=verdict` read it. */
@@ -162,8 +154,6 @@ function route(runs, rows, workflow, step, group, file) {
     const out = {
         verdict: null,
         failures: null,
-        strategy: null,
-        nextStrategy: null,
         repeatTests: [],
         debugMode: null,
         pushMode: null,
@@ -215,24 +205,12 @@ function route(runs, rows, workflow, step, group, file) {
             else
                 problems.failures = `${step} failures "${String(failures)}" is not a non-negative integer`;
         }
-        const prior = lastDoneStepAllRuns(runs, workflow, { step, group })?.strategy;
-        if (prior === undefined || STRATEGIES.includes(prior)) {
-            out.strategy = prior ?? null;
-            // The next label comes from the tests failing now, not from the previous label.
-            const testStep = fixTestStep(step, group);
-            const check = gatedCheckStep(step);
-            const current = check === undefined
-                ? undefined
-                : activeDoneSteps(runs, workflow, { step: check, group }).length;
-            const next = testStep === undefined
-                ? { strategy: "STANDARD", repeatTests: [] }
-                : repeatStrategy(rows, workflow, testStep, current);
-            out.nextStrategy = next.strategy;
-            out.repeatTests = next.repeatTests;
-        }
-        else {
-            problems.strategy = `${step} strategy "${String(prior)}" is not STANDARD|PIVOT|FINAL`;
-        }
+        const testStep = fixTestStep(step, group);
+        const check = gatedCheckStep(step);
+        const current = check === undefined
+            ? undefined
+            : activeDoneSteps(runs, workflow, { step: check, group }).length;
+        out.repeatTests = testStep === undefined ? [] : repeatTests(rows, workflow, testStep, current);
     }
     for (const [field, allowed] of [
         ["debugMode", DEBUG_MODES],
@@ -476,7 +454,7 @@ export const statusCommand = {
             },
         },
         route: {
-            summary: "Routing state: last verdict / failures / strategy of a step, debug and push mode; with --step, nextStrategy and repeatTests (the next fix round's label, from the tests failing again); with --prompt-file, debug's start decisions.",
+            summary: "Routing state: last verdict / failures of a step, debug and push mode; with --step, repeatTests (the tests failing again across attempts); with --prompt-file, debug's start decisions.",
             use: "workflow",
             flags: [
                 { ...FILE_FLAG, required: false, help: `${FILE_FLAG.help}; or --fid and --month` },
@@ -484,7 +462,7 @@ export const statusCommand = {
                 {
                     ...STEP_FLAG,
                     required: false,
-                    help: "step whose last DONE row gives verdict, failures, strategy",
+                    help: "step whose last DONE row gives verdict and failures",
                 },
                 GROUP_FLAG,
                 {
@@ -515,8 +493,6 @@ export const statusCommand = {
                 ciFixDone: "whether the active generation has a DONE remediation or soak",
                 ciReproduced: "whether the active generation has DONE reproduction with YES",
                 failures: "its failures (absent on PASS|CONCERNS = 0, absent on FAIL = null: count unknown), or null",
-                strategy: "the step's last strategy across ALL runs, or null",
-                nextStrategy: "the next fix round's label, from the tests failing now on the fix step's test step: STANDARD when none failed in an earlier attempt, PIVOT when one did in 1, FINAL in 2 or more (null without --step)",
                 repeatTests: "the tests failing now that also failed in an earlier attempt, across every run (empty without --step)",
                 debugMode: "NORMAL|SOAK of the active run, or null; with --prompt-file, the mode this invocation runs in (SOAK on [soak] in the prompt, an open run already in SOAK, or an open run that already spent its fix limit; else NORMAL)",
                 budget: "with --workflow=debug and --prompt-file: remaining/total active-run fix and soak attempts, e.g. `2/2 fix, 2/2 soak`",
@@ -551,7 +527,7 @@ export const statusCommand = {
                     if (!ROUTE_FIELDS.includes(r)) {
                         throw new CommandError(EXIT.USAGE, `--require ${r}: not one of ${ROUTE_FIELDS.join(", ")}`);
                     }
-                    if (step === undefined && ["verdict", "failures", "strategy"].includes(r)) {
+                    if (step === undefined && ["verdict", "failures"].includes(r)) {
                         throw new CommandError(EXIT.USAGE, `--require ${r} needs --step`);
                     }
                 }

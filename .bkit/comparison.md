@@ -126,7 +126,7 @@ Of the 22 patterns assessed, 13 are fully implemented, 7 are partial (scoped to 
 | Pattern (Gulli) | bkit status | Where / note |
 | --- | --- | --- |
 | Prompt Chaining | Already does | Every workflow is prompt chaining at slash-command granularity. |
-| Routing | Already does | `Verdict` routing (PASS/CONCERNS/FAIL), strategy escalation, CI-router dispatch to ship vs debug. |
+| Routing | Already does | `Verdict` routing (PASS/CONCERNS/FAIL), repeat-test retry routing and loop/soak escalation, CI-router dispatch to ship vs debug. |
 | Parallelization | Already does | Parallel pairs and triplets, with a tighter constraint than the book: no sibling reads, plus cross-model pairing on design brainstorm / design review. |
 | Reflection (producer-critic) | Already does | Build execute → verify → remediate loop; plan and design generate → review → update. |
 | Tool Use | Already does | Per-role minimum-capability tool allowlists — stricter than the book's additive model. |

@@ -527,7 +527,7 @@ describe("buildBlock", () => {
         { group: 1, attempt: 1, verdict: "FAIL", failures: 1 },
         { group: 1, attempt: 2, verdict: "PASS", failures: 0 },
       ],
-      gapsRemediate: [{ group: 1, attempt: 1, verdict: "FAIL", strategy: "STANDARD" }],
+      gapsRemediate: [{ group: 1, attempt: 1, verdict: "FAIL" }],
       holistic: { verdict: "PASS", failures: 0 },
       challenge: {
         verdict: "CONCERNS",
@@ -554,9 +554,7 @@ describe("buildBlock", () => {
       { group: 1, attempt: 1, verdict: "PASS", failures: 0 },
       { group: 2, attempt: 1, verdict: "FAIL", failures: 1 },
     ]);
-    expect(block.gapsRemediate).toEqual([
-      { group: 2, attempt: 1, verdict: "PASS", strategy: "STANDARD" },
-    ]);
+    expect(block.gapsRemediate).toEqual([{ group: 2, attempt: 1, verdict: "PASS" }]);
     for (const v of [...block.verify!, ...block.gapsRemediate!])
       expect(v).not.toHaveProperty("subPlan");
   });
@@ -3449,5 +3447,29 @@ describe("modelsBlock", TIMEOUT, () => {
     const rows = readStatusEvents(statusFile);
 
     expect(buildBlock(rows, [], [], decisionDir).challenge?.verdict).toBe("PASS");
+  });
+});
+
+describe("buildBlock without strategy on gapsRemediate", () => {
+  it("buildBlock omits strategy from gapsRemediate entries", () => {
+    const rows: Row[] = [
+      { type: "workflow-started", workflow: "build", at: "2026-10-01T00:00:00Z" },
+      {
+        type: "step-done",
+        workflow: "build",
+        step: "build-plan-gaps-remediate",
+        status: "DONE",
+        at: "2026-10-01T00:05:00Z",
+        parentSha: "a".repeat(40),
+        artifacts: [],
+        group: 1,
+        attempt: 1,
+        verdict: "PASS",
+        strategy: "STANDARD",
+      },
+    ];
+    const block = buildBlock(rows, [], []);
+    expect(block.gapsRemediate).toEqual([{ group: 1, attempt: 1, verdict: "PASS" }]);
+    expect("strategy" in block.gapsRemediate![0]!).toBe(false);
   });
 });

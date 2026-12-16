@@ -1435,12 +1435,20 @@ describe("fully retired clauses", () => {
       "challenge-incomplete",
       "plan-pre-flight",
       "plan-review-other-gap-critical",
+      "strategy-from-context",
+      "strategy-header-set",
       "strategy-header-missing",
       "docs-follow-rules-headers",
       "ledger-doc-rules-header",
+      "fix-pivot",
+      "fix-final-rediagnose",
+      "fix-repeat-tests-scope",
       "workflow-record-not-pushed",
       "workflow-record-reply",
       "workflow-handover-exit",
+      "workflow-strategy-read",
+      "workflow-strategy-held",
+      "workflow-strategy-row-held",
       "audit-fallback-not-checked",
       "audit-empty-result-inconclusive",
       "audit-empty-query-no-absence",
@@ -2417,3 +2425,39 @@ it("auto Linear failure fallback writes labels and state in separate calls", () 
   expect(calls[labelsCall]).not.toContain("state:");
   expect(calls[stateCall]).not.toContain("labels:");
 });
+
+it(
+  "retired strategy clauses stay recorded and synced carriers match instructions.md",
+  CORPUS_CASE,
+  () => {
+    const retiredNames = new Set(CLAUSES.filter((c) => c.fullyRetired).map((c) => c.name));
+    for (const name of [
+      "strategy-from-context",
+      "strategy-header-set",
+      "strategy-header-missing",
+      "workflow-strategy-read",
+      "workflow-strategy-held",
+      "workflow-strategy-row-held",
+    ]) {
+      expect(retiredNames.has(name), `${name} recorded as fullyRetired`).toBe(true);
+    }
+
+    for (const name of [
+      "workflow-status",
+      "workflow-gate-source-modified",
+      "decision-record-owner-words",
+      "remediate-verdict-fail",
+      "steps-finish-derives",
+    ]) {
+      const entry = CLAUSES.find((c) => c.name === name);
+      expect(entry, name).toBeDefined();
+      expect(entry!.retired.length, `${name} retains retired wording`).toBeGreaterThan(0);
+      expect(entry!.texts.join("\n"), `${name} drops Strategy wording`).not.toMatch(
+        /Strategy|strategy|STANDARD|PIVOT|FINAL/,
+      );
+    }
+
+    expect(checkClauses(CLAUSES, CORPUS)).toEqual([]);
+    expect(syncClauses(CLAUSES, CORPUS).size).toBe(0);
+  },
+);

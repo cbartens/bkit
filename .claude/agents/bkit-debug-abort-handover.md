@@ -86,7 +86,7 @@ autoCompactWindow: 300000
 
 ## Attempt History
 
-[Give a table of each attempt's Strategy (`STANDARD|PIVOT|FINAL`), what was tried and why it failed. Initially set to `PENDING`.]
+[Give a table of each attempt, what was tried and why it failed. Initially set to `PENDING`.]
 
 ## Verified Resolutions (do not roll back)
 
