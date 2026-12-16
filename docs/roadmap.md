@@ -23,14 +23,7 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 
 ## bkit
 
-_(refreshed 2026-12-16T14:41:32Z)_
-_(refreshed 2026-12-16T13:15:58Z)_
-_(refreshed 2026-12-16T09:17:59Z)_
-_(refreshed 2026-12-16T08:06:23Z)_
-_(refreshed 2026-12-15T17:55:57Z)_
-_(refreshed 2026-12-15T18:36:37Z)_
-_(refreshed 2026-12-15T09:11:58Z)_
-_(refreshed 2026-12-15T09:40:05Z)_
+_(refreshed 2026-12-16T23:10:31Z)_
 
 ### Design
 
@@ -48,6 +41,7 @@ _(refreshed 2026-12-15T09:40:05Z)_
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1156-update-step-engine | Feature 1156-update-step-engine reached PLANNED after plan close. | 1797462631040 |
 | 504-example-project | 504-example-project | 1791870640742 |
 | 546-knowledge-store-ledger | 546-knowledge-store-ledger | 1793687664562 |
 | 651-sops-env-backup | 651-sops-env-backup | 1792633642892 |
@@ -132,8 +126,8 @@ _(refreshed 2026-12-15T09:40:05Z)_
 | 891-build-gate-stuck | 891-build-gate-stuck | 1794381380980 |
 | 901-challenge-merge-breaks | 901-challenge-merge-breaks | 1794380576794 |
 | 902-show-every-choice | Feature 902-show-every-choice reached BUILT after build close. | 1796307424117 |
-| 909-build-ignores-plan | Feature 909-build-ignores-plan reached BUILT after build close. | 1797426958686 |
 | 907-fix-loops-drop | Feature 907-fix-loops-drop reached BUILT after build close. | 1797408383867 |
+| 909-build-ignores-plan | Feature 909-build-ignores-plan reached BUILT after build close. | 1797426958686 |
 | 914-build-planned-test | 914-build-planned-test | 1794815291907 |
 | 918-ad-hoc-agent | 918-ad-hoc-agent | 1794476513474 |
 | 919-worktree-setup-tries | 919-worktree-setup-tries | 1794997902102 |
