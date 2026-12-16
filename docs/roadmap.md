@@ -33,12 +33,14 @@ _(refreshed 2026-12-15T17:55:57Z)_
 _(refreshed 2026-12-15T18:36:37Z)_
 _(refreshed 2026-12-15T09:11:58Z)_
 _(refreshed 2026-12-15T09:40:05Z)_
+_(refreshed 2026-12-16T23:42:02Z)_
 
 ### Design
 
 <!-- prettier-ignore -->
 | FID | Title | Last-transition (ts) |
 | --- | --- | --- |
+| 1005-workflows-close-pull | Feature 1005-workflows-close-pull reached DESIGNED after design close. | 1797464522304 |
 | 254-add-pi-dev | 254-add-pi-dev | 1794046179322 |
 | 260-milestone-orchestrator-autonomous | 260-milestone-orchestrator-autonomous | 1795084825933 |
 | 764-map-each-five | 764-map-each-five | 1793669052601 |
