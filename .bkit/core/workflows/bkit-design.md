@@ -95,6 +95,15 @@ description: "Design Feature — Autonomous design phase"
    "{BKIT}" workflows fail --post --issue="{ISSUE_ID}" --workflow=design --fid={FID} --month={YYYYMM} --token={LOCK_TOKEN} {LABEL_FLAGS} --step-number={N} --step-title="{Step Name}" --sub-step={M} --error-file="{LOG_DIR}/design-error.md" --stderr-file="{LOG_DIR}/design-stderr.md" --session-dir="{SESSION_DIR}"
    ```
    Route:
+   - **If** exit 8 **and** `handoff` = manager → **STOP** and report `message` to the manager.
+     - **If** the manager declines → re-run with `--escalate-declined`.
+   - **If** exit 8 **and** `handoff` = owner:
+     - Ask `question` verbatim. Use the available host question tool when permitted, or ask intact in plain text.
+     - Record the wait (`"{BKIT}" status row --file="{STATUS}" --workflow=design --type=owner-pause --field=reason=escalate`) → end turn → wait for the answer.
+     - After the owner replies, record the answer (`"{BKIT}" status row --file="{STATUS}" --workflow=design --type=owner-answer --field=by=owner`).
+     - **If** the owner allows → run `grantCommand`, then **STOP** and hand control back to the manager.
+     - **If** the owner stops → re-run with `--escalate-declined`.
+   - **If** exit 17 → **STOP** and report the missing or invalid escalate setting.
    - **If** exit 0 **or** 5 → hold `labels` as `LABELS`, `trackerState` as `TRACKER_STATE` → step 2.
    - **Else** → step 4.
 2. <!-- bkit:tracker true start -->

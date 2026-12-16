@@ -4139,3 +4139,112 @@ describe("validate — outcome context host and compaction advice counts", () =>
     }
   });
 });
+
+describe("outcome.unsticks", () => {
+  const validList = [
+    {
+      episode: "ep-1",
+      commits: 2,
+      effortBefore: "medium",
+      effortAfter: "high",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+    },
+    {
+      episode: "ep-2",
+      commits: 1,
+      effortBefore: "high",
+      effortAfter: "xhigh",
+      modelBefore: "gpt-5.4",
+      modelAfter: "gpt-5.4",
+    },
+  ];
+
+  it("validates outcome.unsticks totals and rejects mismatched episode or commit row counts", () => {
+    expect(validate(outcomeEvent())).toEqual({ ok: true });
+    expect(
+      validate(
+        outcomeEvent({
+          unsticks: { episodes: 2, rows: 3, list: validList },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    const badEpisodes = validate(
+      outcomeEvent({
+        unsticks: { episodes: 1, rows: 3, list: validList },
+      }),
+    );
+    expect(badEpisodes.ok).toBe(false);
+    expect(badEpisodes.reason).toContain("unsticks");
+
+    const badRows = validate(
+      outcomeEvent({
+        unsticks: { episodes: 2, rows: 2, list: validList },
+      }),
+    );
+    expect(badRows.ok).toBe(false);
+    expect(badRows.reason).toContain("unsticks");
+
+    const badCommits = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 0,
+          list: [{ ...validList[0], commits: 0 }],
+        },
+      }),
+    );
+    expect(badCommits.ok).toBe(false);
+
+    const badNonAscii = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 1,
+          list: [{ ...validList[0], commits: 1, episode: "ep-🚀" }],
+        },
+      }),
+    );
+    expect(badNonAscii.ok).toBe(false);
+
+    const badLong = validate(
+      outcomeEvent({
+        unsticks: {
+          episodes: 1,
+          rows: 1,
+          list: [{ ...validList[0], commits: 1, modelAfter: "m".repeat(129) }],
+        },
+      }),
+    );
+    expect(badLong.ok).toBe(false);
+  });
+
+  it("workflowTelemetry includes manager unstick count when outcome carries unsticks", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-unsticks-wft-"));
+    try {
+      const withPath = path.join(dir, "with.jsonl");
+      const withRow = outcomeEvent({
+        ts: 5000,
+        run: { parentSha: "sha-u1" },
+        unsticks: { episodes: 2, rows: 3, list: validList },
+      });
+      fs.writeFileSync(withPath, `${JSON.stringify(withRow)}\n`);
+      const withSummary = workflowTelemetry(foldFrom([withPath]), "build");
+      const unsticksLine = withSummary.lines.find((l) => l.startsWith("| unsticks.episodes "));
+      expect(unsticksLine).toBeDefined();
+      expect(unsticksLine).toContain("| 2 |");
+
+      const withoutPath = path.join(dir, "without.jsonl");
+      const withoutRow = outcomeEvent({
+        ts: 5001,
+        run: { parentSha: "sha-u2" },
+      });
+      fs.writeFileSync(withoutPath, `${JSON.stringify(withoutRow)}\n`);
+      const withoutSummary = workflowTelemetry(foldFrom([withoutPath]), "build");
+      expect(withoutSummary.lines.some((l) => l.startsWith("| unsticks.episodes "))).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -10,12 +10,13 @@ import { gatePackage, useGateRunner } from "../../../../../vitest.gate-fixture";
 import { contractUnits, deriveContract } from "../../checks/status-holes";
 import { foldFrom, validate } from "../../ledgers/telemetry";
 import { substituteWorkflow } from "../../render/trackers";
-import { runCommand } from "../lib";
+import { isManagedRun, runCommand } from "../lib";
+import { countersCommand } from "./counters";
 import { tipsText } from "../tips";
 import { newRecord, writeRecord } from "./ledgers";
 import { branchesCommand } from "./branches";
 import { EXIT_LOCK_BUSY, locksCommand } from "./locks";
-import { chatFingerprint } from "./run-facts";
+import { chatFingerprint, restateOutcome } from "./run-facts";
 import { sessionPublication } from "./tracker";
 import { workflowsCommand } from "./workflows";
 
@@ -3647,6 +3648,472 @@ describe("bkit workflows close", () => {
     });
     expect(validate(outcome)).toEqual({ ok: true });
   });
+
+  it("workflows close persists sanitized outcome.unsticks from manager directed-fix rows, omits it when none occurred, and preserves it across restateOutcome", async () => {
+    const cwd = closable("build");
+    const statusPath = path.join(cwd, `${REL}/status.jsonl`);
+    const managerRows = [
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 90,
+        episode: "ep-1",
+        step: "build-group-gate",
+        attempt: 2,
+        why: "fix parser edge case",
+        commit: "aaa1111",
+        files: ["src/a.ts"],
+        fix: "handled empty input",
+        resume: "build-group-gate",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-opus-4-7",
+        modelAfter: "claude-opus-4-7",
+        redTest: "src/a.test.ts",
+      },
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 60,
+        episode: "ep-1",
+        step: "build-group-gate",
+        attempt: 2,
+        why: "fix parser edge case",
+        commit: "bbb2222",
+        files: ["src/b.ts"],
+        fix: "refined guard",
+        resume: "build-group-gate",
+        effortBefore: "high",
+        effortAfter: "xhigh",
+        modelBefore: "claude-opus-4-7",
+        modelAfter: "claude-opus-4-7",
+        redTest: "src/a.test.ts",
+      },
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 70,
+        episode: `ep-🚀-${"x".repeat(140)}`,
+        step: "build-plan-verify",
+        attempt: 3,
+        why: "sanitize long non-ascii",
+        commit: "ccc3333",
+        files: ["src/c.ts"],
+        fix: "adjusted check",
+        resume: "build-plan-verify",
+        effortBefore: "med—ium",
+        effortAfter: "hi—gh",
+        modelBefore: "gpt-5.4",
+        modelAfter: `m-${"z".repeat(140)}`,
+        redTest: "src/c.test.ts",
+      },
+      {
+        type: "directed-fix",
+        by: "owner",
+        via: "direct",
+        words: 30,
+        episode: "owner-ep-1",
+        step: "build-plan-tasks",
+        attempt: 1,
+        why: "owner tweak",
+        commit: "ddd4444",
+        files: ["src/owner.ts"],
+        fix: "owner fix",
+        resume: "build-plan-verify",
+      },
+    ];
+    fs.appendFileSync(statusPath, jsonl(managerRows));
+
+    const r = await run(cwd, wf("close", "build"));
+    expect(r.code).toBe(0);
+    const outcome = writtenOutcome(cwd);
+    expect(outcome).toBeDefined();
+    expect(validate(outcome)).toEqual({ ok: true });
+    const unsticks = outcome?.unsticks as
+      | {
+          episodes: number;
+          rows: number;
+          list: Array<{
+            episode: string;
+            commits: number;
+            effortBefore: string;
+            effortAfter: string;
+            modelBefore: string;
+            modelAfter: string;
+          }>;
+        }
+      | undefined;
+    expect(unsticks).toBeDefined();
+    expect(unsticks!.episodes).toBe(2);
+    expect(unsticks!.rows).toBe(3);
+    expect(unsticks!.list).toHaveLength(2);
+    expect(unsticks!.list[0]).toEqual({
+      episode: "ep-1",
+      commits: 2,
+      effortBefore: "medium",
+      effortAfter: "xhigh",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+    });
+    const sanitized = unsticks!.list[1]!;
+    expect(sanitized.commits).toBe(1);
+    for (const field of [
+      sanitized.episode,
+      sanitized.effortBefore,
+      sanitized.effortAfter,
+      sanitized.modelBefore,
+      sanitized.modelAfter,
+    ]) {
+      expect(field).toMatch(/^[\x20-\x7e]{1,128}$/);
+    }
+
+    const restatedOk = restateOutcome(
+      cwd,
+      statusPath,
+      "build",
+      { outcome: "dispatched", attempts: 1 },
+      () => {},
+    );
+    expect(restatedOk).toBe(true);
+    const outcomes = statsOf(cwd).filter((x) => x.kind === "outcome");
+    expect(outcomes.length).toBeGreaterThanOrEqual(2);
+    const restated = outcomes.at(-1);
+    expect(validate(restated)).toEqual({ ok: true });
+    expect(restated?.unsticks).toEqual(unsticks);
+
+    // Run with no manager unsticks omits outcome.unsticks entirely.
+    const cwdEmpty = closable("build");
+    fs.appendFileSync(path.join(cwdEmpty, `${REL}/status.jsonl`), jsonl([managerRows[3]!]));
+    const rEmpty = await run(cwdEmpty, wf("close", "build"));
+    expect(rEmpty.code).toBe(0);
+    const emptyOutcome = writtenOutcome(cwdEmpty);
+    expect(validate(emptyOutcome)).toEqual({ ok: true });
+    expect(emptyOutcome?.unsticks).toBeUndefined();
+  });
+
+  it("workflows close and summary use Date.parse active-run scoping, sort merge=union out-of-order commits chronologically, and deduplicate identical directed-fix rows", async () => {
+    const cwd = closable("build");
+    const statusPath = path.join(cwd, `${REL}/status.jsonl`);
+
+    const earlierOffsetRow = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2020-01-01T01:00:00+02:00",
+      by: "manager",
+      words: 40,
+      episode: "ep-before",
+      step: "build-group-gate",
+      attempt: 1,
+      why: "prior run offset row",
+      commit: "0000000",
+      files: ["src/old.ts"],
+      fix: "old fix",
+      resume: "build-group-gate",
+      effortBefore: "medium",
+      effortAfter: "high",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+      redTest: "src/old.test.ts",
+    };
+    const sameSecondSubsecRow = {
+      type: "directed-fix",
+      at: "2020-01-01T00:00:00.500Z",
+      by: "manager",
+      words: 50,
+      episode: "ep-subsec",
+      step: "build-group-gate",
+      attempt: 1,
+      why: "same-second fractional timestamp without workflow field",
+      commit: "sub1111",
+      files: ["src/sub.ts"],
+      fix: "subsecond fix",
+      resume: "build-group-gate",
+      effortBefore: "medium",
+      effortAfter: "high",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+      redTest: "src/sub.test.ts",
+    };
+    const laterCommitRow = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2020-01-01T00:02:00Z",
+      by: "manager",
+      words: 60,
+      episode: "ep-order",
+      step: "build-group-gate",
+      attempt: 2,
+      why: "multi-commit merge=union episode",
+      commit: "bbb2222",
+      files: ["src/b.ts"],
+      fix: "second commit",
+      resume: "build-group-gate",
+      effortBefore: "high",
+      effortAfter: "xhigh",
+      modelBefore: "claude-opus-4-7",
+      modelAfter: "claude-opus-4-7",
+      redTest: "src/a.test.ts",
+    };
+    const earlierCommitRow = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2020-01-01T00:01:00Z",
+      by: "manager",
+      words: 70,
+      episode: "ep-order",
+      step: "build-group-gate",
+      attempt: 2,
+      why: "multi-commit merge=union episode",
+      commit: "aaa1111",
+      files: ["src/a.ts"],
+      fix: "first commit",
+      resume: "build-group-gate",
+      effortBefore: "medium",
+      effortAfter: "high",
+      modelBefore: "claude-sonnet-4-6",
+      modelAfter: "claude-opus-4-7",
+      redTest: "src/a.test.ts",
+    };
+
+    // Out-of-order commits + exact duplicate merge=union line.
+    fs.appendFileSync(
+      statusPath,
+      jsonl([
+        earlierOffsetRow,
+        sameSecondSubsecRow,
+        laterCommitRow,
+        earlierCommitRow,
+        earlierCommitRow,
+      ]),
+    );
+
+    const sumRes = await run(cwd, [
+      "workflows",
+      "summary",
+      "--workflow=build",
+      `--file=${statusPath}`,
+    ]);
+    expect(sumRes.code, sumRes.err).toBe(0);
+    const md = fs.readFileSync(path.join(cwd, sumRes.json.file as string), "utf-8");
+    expect(md).toContain("## Manager Unsticks");
+    const section = md.split("## Manager Unsticks")[1]!.split("\n## ")[0]!;
+    expect(section).toContain("Episodes: 2 (3 commit rows).");
+    expect(section).toContain("`ep-subsec`");
+    expect(section).toContain("`ep-order`");
+    expect(section).not.toContain("`ep-before`");
+    expect(section).toContain("medium → xhigh");
+    expect(section).toContain("claude-sonnet-4-6 → claude-opus-4-7");
+
+    const closeRes = await run(cwd, wf("close", "build"));
+    expect(closeRes.code, closeRes.err).toBe(0);
+    const outcome = writtenOutcome(cwd);
+    expect(validate(outcome)).toEqual({ ok: true });
+    expect(outcome?.unsticks).toEqual({
+      episodes: 2,
+      rows: 3,
+      list: [
+        {
+          episode: "ep-subsec",
+          commits: 1,
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+        },
+        {
+          episode: "ep-order",
+          commits: 2,
+          effortBefore: "medium",
+          effortAfter: "xhigh",
+          modelBefore: "claude-sonnet-4-6",
+          modelAfter: "claude-opus-4-7",
+        },
+      ],
+    });
+  });
+
+  it("workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds", async () => {
+    // 1. Positive timezone offset in Run 1 (11:00+02:00 = 09:00Z) must not beat Run 2 (10:00Z).
+    const cwdOffset = closable("build");
+    const baseOffset = git(cwdOffset, "rev-parse", "HEAD~1");
+    const statusOffset = path.join(cwdOffset, `${REL}/status.jsonl`);
+    write(
+      cwdOffset,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-08T11:00:00+02:00",
+          parentSha: baseOffset,
+        },
+        {
+          type: "directed-fix",
+          workflow: "build",
+          at: "2026-12-08T09:30:00Z",
+          by: "manager",
+          words: 40,
+          episode: "ep-run1-offset",
+          step: "build-group-gate",
+          attempt: 1,
+          why: "run 1 unstick",
+          commit: "1111111",
+          files: ["src/run1.ts"],
+          fix: "run 1 fix",
+          resume: "build-group-gate",
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          redTest: "src/run1.test.ts",
+        },
+        { type: "workflow-failed", workflow: "build", at: "2026-12-08T09:45:00Z" },
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-08T10:00:00Z",
+          parentSha: baseOffset,
+        },
+        {
+          type: "directed-fix",
+          workflow: "build",
+          at: "2026-12-08T10:05:00Z",
+          by: "manager",
+          words: 45,
+          episode: "ep-run2-utc",
+          step: "build-group-gate",
+          attempt: 1,
+          why: "run 2 unstick",
+          commit: "2222222",
+          files: ["src/run2.ts"],
+          fix: "run 2 fix",
+          resume: "build-group-gate",
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          redTest: "src/run2.test.ts",
+        },
+      ]),
+    );
+
+    const sumOffset = await run(cwdOffset, [
+      "workflows",
+      "summary",
+      "--workflow=build",
+      `--file=${statusOffset}`,
+    ]);
+    expect(sumOffset.code, sumOffset.err).toBe(0);
+    const mdOffset = fs.readFileSync(path.join(cwdOffset, sumOffset.json.file as string), "utf-8");
+    expect(mdOffset).toContain("## Manager Unsticks");
+    const sectionOffset = mdOffset.split("## Manager Unsticks")[1]!.split("\n## ")[0]!;
+    expect(sectionOffset).toContain("Episodes: 1 (1 commit row).");
+    expect(sectionOffset).toContain("`ep-run2-utc`");
+    expect(sectionOffset).not.toContain("`ep-run1-offset`");
+
+    const closeOffset = await run(cwdOffset, wf("close", "build"));
+    expect(closeOffset.code, closeOffset.err).toBe(0);
+    const outcomeOffset = writtenOutcome(cwdOffset);
+    expect(validate(outcomeOffset)).toEqual({ ok: true });
+    expect(outcomeOffset?.unsticks).toEqual({
+      episodes: 1,
+      rows: 1,
+      list: [
+        {
+          episode: "ep-run2-utc",
+          commits: 1,
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+        },
+      ],
+    });
+
+    // 2. Whole-second Run 1 (10:00:00Z) must not beat later fractional-second Run 2 (10:00:00.500Z).
+    const cwdFrac = closable("build");
+    const baseFrac = git(cwdFrac, "rev-parse", "HEAD~1");
+    const statusFrac = path.join(cwdFrac, `${REL}/status.jsonl`);
+    write(
+      cwdFrac,
+      `${REL}/status.jsonl`,
+      jsonl([
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-08T10:00:00Z",
+          parentSha: baseFrac,
+        },
+        {
+          type: "directed-fix",
+          workflow: "build",
+          at: "2026-12-08T10:00:00.100Z",
+          by: "manager",
+          words: 40,
+          episode: "ep-run1-whole",
+          step: "build-group-gate",
+          attempt: 1,
+          why: "run 1 unstick",
+          commit: "3333333",
+          files: ["src/whole.ts"],
+          fix: "whole fix",
+          resume: "build-group-gate",
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          redTest: "src/whole.test.ts",
+        },
+        { type: "workflow-failed", workflow: "build", at: "2026-12-08T10:00:00.200Z" },
+        {
+          type: "workflow-started",
+          workflow: "build",
+          at: "2026-12-08T10:00:00.500Z",
+          parentSha: baseFrac,
+        },
+        {
+          type: "directed-fix",
+          workflow: "build",
+          at: "2026-12-08T10:00:01Z",
+          by: "manager",
+          words: 45,
+          episode: "ep-run2-frac",
+          step: "build-group-gate",
+          attempt: 1,
+          why: "run 2 unstick",
+          commit: "4444444",
+          files: ["src/frac.ts"],
+          fix: "frac fix",
+          resume: "build-group-gate",
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          redTest: "src/frac.test.ts",
+        },
+      ]),
+    );
+
+    const sumFrac = await run(cwdFrac, [
+      "workflows",
+      "summary",
+      "--workflow=build",
+      `--file=${statusFrac}`,
+    ]);
+    expect(sumFrac.code, sumFrac.err).toBe(0);
+    const mdFrac = fs.readFileSync(path.join(cwdFrac, sumFrac.json.file as string), "utf-8");
+    const sectionFrac = mdFrac.split("## Manager Unsticks")[1]!.split("\n## ")[0]!;
+    expect(sectionFrac).toContain("Episodes: 1 (1 commit row).");
+    expect(sectionFrac).toContain("`ep-run2-frac`");
+    expect(sectionFrac).not.toContain("`ep-run1-whole`");
+
+    const closeFrac = await run(cwdFrac, wf("close", "build"));
+    expect(closeFrac.code, closeFrac.err).toBe(0);
+    const outcomeFrac = writtenOutcome(cwdFrac);
+    expect(validate(outcomeFrac)).toEqual({ ok: true });
+    const unsticksFrac = outcomeFrac?.unsticks as { list: Array<{ episode: string }> } | undefined;
+    expect(unsticksFrac?.list.map((e) => e.episode)).toEqual(["ep-run2-frac"]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -7097,5 +7564,470 @@ describe("bkit workflows close — build.planReviewed", () => {
     expect((ownerOutcome?.build as { planReviewed?: unknown } | undefined)?.planReviewed).toBe(
       true,
     );
+  });
+});
+
+describe("bkit workflows start & fail — manager escalate limits and Failure Path hand-off", () => {
+  const setEscalate = (
+    cwd: string,
+    workflow: string,
+    escalate: { ask: boolean; maxEscalate: number } | undefined,
+  ) => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf-8")) as Record<
+      string,
+      unknown
+    >;
+    const bkit = (pkg.bkit ?? {}) as Record<string, unknown>;
+    const workflows = (bkit.workflows ?? {}) as Record<string, unknown>;
+    if (escalate === undefined) {
+      delete workflows[workflow];
+    } else {
+      workflows[workflow] = {
+        ...((workflows[workflow] as Record<string, unknown> | undefined) ?? {}),
+        escalate,
+      };
+    }
+    bkit.workflows = workflows;
+    pkg.bkit = bkit;
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify(pkg, null, 2));
+  };
+
+  const markManaged = (cwd: string, runId = "manage-1") => {
+    const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const marker = path.join(common, "bkit-outbox", "manage", runId, "active");
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, "active\n");
+    return marker;
+  };
+
+  const appendManagerFix = (cwd: string, workflow: string, episode: string) => {
+    fs.appendFileSync(
+      statusOf(cwd),
+      `${JSON.stringify({
+        type: "directed-fix",
+        workflow,
+        at: new Date().toISOString(),
+        by: "manager",
+        words: "unstick worker",
+        episode,
+        step: "build-plan-verify",
+        attempt: 2,
+        why: "fix",
+        commit: "abc1234",
+        files: ["src/a.ts"],
+        fix: "applied fix",
+        resume: "build-plan-verify attempt 3",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-sonnet-5-5",
+        redTest: "src/a.test.ts",
+      })}\n`,
+    );
+  };
+
+  const startedRow = (cwd: string, workflow: string) =>
+    rows(statusOf(cwd)).find((r) => r.type === "workflow-started" && r.workflow === workflow);
+
+  const frozenEscalateCap = (frozen: Record<string, unknown> | undefined) =>
+    frozen?.maxEscalate ?? frozen?.max;
+
+  it("workflows start freezes valid bkit.workflows.<workflow>.escalate into workflow-started.limits and omits it when absent", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 3 });
+    const withSetting = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(withSetting.code, withSetting.err).toBe(0);
+    const buildStarted = startedRow(cwd, "build");
+    const frozen = (buildStarted?.limits as Record<string, Record<string, unknown>> | undefined)?.[
+      "build.escalate"
+    ];
+    expect(frozen).toBeDefined();
+    expect(frozen?.ask).toBe(true);
+    expect(frozenEscalateCap(frozen)).toBe(3);
+
+    const cwdAbsent = repo();
+    setEscalate(cwdAbsent, "plan", undefined);
+    const withoutSetting = await run(cwdAbsent, wf("start", "plan", `--month=${M}`));
+    expect(withoutSetting.code, withoutSetting.err).toBe(0);
+    const planStarted = startedRow(cwdAbsent, "plan");
+    const planLimits = planStarted?.limits as Record<string, unknown> | undefined;
+    expect(planLimits?.["plan.escalate"]).toBeUndefined();
+  });
+
+  it("workflows fail stops before Failure Path with handoff manager in managed run while keeping unmanaged and pre-lock runs unchanged", async () => {
+    // 1. Managed active run with remaining episodes -> exit 8, handoff: "manager", lock + status intact.
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 2 });
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    const managed = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(managed.code, managed.err).toBe(8);
+    expect(managed.json).toMatchObject({
+      handoff: "manager",
+      used: 0,
+      max: 2,
+      remaining: 2,
+    });
+    expect(typeof managed.json.message).toBe("string");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+
+    // 2. Managed pre-lock failure (no --token) -> unchanged normal Failure Path (exit 0).
+    const preLock = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, "--next-step=/bkit-build 12"),
+    );
+    expect(preLock.code, preLock.err).toBe(0);
+
+    // 3. Unmanaged active run -> unchanged normal Failure Path (exit 0, lock removed, workflow-failed written).
+    const unmanagedCwd = repo();
+    setEscalate(unmanagedCwd, "build", { ask: true, maxEscalate: 2 });
+    const uStart = await run(unmanagedCwd, wf("start", "build", `--month=${M}`));
+    expect(uStart.code, uStart.err).toBe(0);
+    const uLock = uStart.json.lock as { token: string; path: string };
+    const uFail = await run(
+      unmanagedCwd,
+      wf("fail", "build", `--month=${M}`, `--token=${uLock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(uFail.code, uFail.err).toBe(0);
+    expect(fs.existsSync(uLock.path)).toBe(false);
+    expect(rows(statusOf(unmanagedCwd)).some((r) => r.type === "workflow-failed")).toBe(true);
+  });
+
+  it("workflows fail stops with handoff owner and question at cap when ask is true", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(cwd, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+      ask: true,
+    });
+    expect(typeof atCap.json.question).toBe("string");
+    expect(atCap.json.question.length).toBeGreaterThan(0);
+    expect(typeof atCap.json.grantCommand).toBe("string");
+    expect(atCap.json.grantCommand).toContain("counters grant");
+    expect(atCap.json.grantCommand).toContain("--point=build.escalate");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail enters Failure Path when manager declined or cap used up with ask false", async () => {
+    // 1. Manager declined (--escalate-declined) enters normal Failure Path even when episodes remain.
+    const cwdDeclined = repo();
+    setEscalate(cwdDeclined, "build", { ask: true, maxEscalate: 2 });
+    const start1 = await run(cwdDeclined, wf("start", "build", `--month=${M}`));
+    expect(start1.code, start1.err).toBe(0);
+    const lock1 = start1.json.lock as { token: string; path: string };
+    markManaged(cwdDeclined);
+
+    const declined = await run(
+      cwdDeclined,
+      wf(
+        "fail",
+        "build",
+        `--month=${M}`,
+        `--token=${lock1.token}`,
+        "--next-step=/bkit-debug 12",
+        "--escalate-declined",
+      ),
+    );
+    expect(declined.code, declined.err).toBe(0);
+    expect(fs.existsSync(lock1.path)).toBe(false);
+    expect(rows(statusOf(cwdDeclined)).some((r) => r.type === "workflow-failed")).toBe(true);
+
+    // 2. Cap used up with ask: false enters normal Failure Path.
+    const cwdAskFalse = repo();
+    setEscalate(cwdAskFalse, "build", { ask: false, maxEscalate: 1 });
+    const start2 = await run(cwdAskFalse, wf("start", "build", `--month=${M}`));
+    expect(start2.code, start2.err).toBe(0);
+    const lock2 = start2.json.lock as { token: string; path: string };
+    appendManagerFix(cwdAskFalse, "build", "ep-1");
+    markManaged(cwdAskFalse);
+
+    const exhausted = await run(
+      cwdAskFalse,
+      wf("fail", "build", `--month=${M}`, `--token=${lock2.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(exhausted.code, exhausted.err).toBe(0);
+    expect(fs.existsSync(lock2.path)).toBe(false);
+    expect(rows(statusOf(cwdAskFalse)).some((r) => r.type === "workflow-failed")).toBe(true);
+  });
+
+  it("workflows fail exits 17 loudly in managed run when escalate setting is missing", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", undefined);
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    const missing = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(missing.code, missing.err).toBe(17);
+    expect(missing.err).toContain("bkit.workflows.build.escalate");
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail rejects path-traversal --fid before resolving worktree or escalate settings", async () => {
+    const cwd = repo();
+    setEscalate(cwd, "build", undefined);
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    markManaged(cwd);
+
+    // Sibling directory outside the repo that `path.join(root, ".worktrees", "../../<name>")` reaches.
+    const outsideName = `outside-${path.basename(cwd)}`;
+    const outside = path.join(path.dirname(cwd), outsideName);
+    fs.mkdirSync(outside, { recursive: true });
+    dirs.push(outside);
+    fs.writeFileSync(
+      path.join(outside, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: 9 } } } },
+      }),
+    );
+
+    const traversal = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      `--fid=../../${outsideName}`,
+      `--file=${statusOf(cwd)}`,
+      `--month=${M}`,
+      `--token=${lock.token}`,
+      "--next-step=/bkit-debug 12",
+    ]);
+    expect(traversal.code, traversal.err).toBe(2);
+    expect(traversal.json).toBeUndefined();
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(cwd)).some((r) => r.type === "workflow-failed")).toBe(false);
+
+    const invalidSlug = await run(cwd, [
+      "workflows",
+      "fail",
+      "--workflow=build",
+      "--fid=../escape",
+      "--next-step=/bkit-debug 12",
+    ]);
+    expect(invalidSlug.code, invalidSlug.err).toBe(2);
+  });
+
+  it("isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked parent directories", () => {
+    const cwdEmpty = repo();
+    expect(isManagedRun(cwdEmpty)).toBe(false);
+
+    // Symlinked parent directory under bkit-outbox/manage/ containing an active marker.
+    const cwdSym = repo();
+    const commonSym = git(cwdSym, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const targetDir = path.join(commonSym, "bkit-outbox", "target-run");
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, "active"), "active\n");
+    const manageSym = path.join(commonSym, "bkit-outbox", "manage");
+    fs.mkdirSync(manageSym, { recursive: true });
+    fs.symlinkSync(targetDir, path.join(manageSym, "manage-sym"));
+    expect(isManagedRun(cwdSym)).toBe(true);
+
+    // Unreadable manage/<parent> directory (0o000) fails closed without throwing EACCES.
+    const cwdPerm = repo();
+    const commonPerm = git(cwdPerm, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    const managePerm = path.join(commonPerm, "bkit-outbox", "manage");
+    const lockedParent = path.join(managePerm, "manage-locked");
+    fs.mkdirSync(lockedParent, { recursive: true });
+    fs.writeFileSync(path.join(lockedParent, "active"), "active\n");
+    fs.chmodSync(lockedParent, 0o000);
+    try {
+      expect(isManagedRun(cwdPerm)).toBe(true);
+    } finally {
+      fs.chmodSync(lockedParent, 0o755);
+    }
+
+    // Unreadable manage/ directory itself (0o000) also fails closed without throwing EACCES.
+    fs.chmodSync(managePerm, 0o000);
+    try {
+      expect(isManagedRun(cwdPerm)).toBe(true);
+    } finally {
+      fs.chmodSync(managePerm, 0o755);
+    }
+  });
+
+  const runCounters = async (cwd: string, argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCommand([...argv, "--json"], [countersCommand], {
+      classicVerbs: new Set(),
+      cwd,
+      io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+    });
+    return { code, json: out.length ? JSON.parse(out.join("")) : undefined, err: err.join("") };
+  };
+
+  it("workflows fail enforces managed ship handoff when invoked from the main checkout while ship status lives in the feature worktree", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "ship", { ask: true, maxEscalate: 2 });
+    setEscalate(wt, "ship", { ask: true, maxEscalate: 2 });
+
+    const started = await run(wt, wf("start", "ship", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    expect(started.json.file).toBe(statusOf(wt));
+    expect(fs.existsSync(statusOf(cwd))).toBe(false);
+    const lock = started.json.lock as { token: string; path: string };
+
+    markManaged(cwd);
+
+    // Invoked from the main checkout without --file, matching bkit-ship.md Failure Path step 1.
+    const handoff = await run(
+      cwd,
+      wf("fail", "ship", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(handoff.code, handoff.err).toBe(8);
+    expect(handoff.json).toMatchObject({
+      handoff: "manager",
+      route: "manager-handoff",
+      used: 0,
+      max: 2,
+      remaining: 2,
+    });
+    expect(fs.existsSync(lock.path)).toBe(true);
+    expect(rows(statusOf(wt)).some((r) => r.type === "workflow-failed")).toBe(false);
+  });
+
+  it("workflows fail emits a grantCommand --file path that succeeds when executed from the caller checkout for a feature worktree", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
+
+    const started = await run(wt, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(wt, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf(
+        "fail",
+        "build",
+        `--file=${statusOf(wt)}`,
+        `--month=${M}`,
+        `--token=${lock.token}`,
+        "--next-step=/bkit-debug 12",
+      ),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      route: "ask-owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+    });
+
+    const grantCommand = String(atCap.json.grantCommand);
+    const expectedRel = `.worktrees/${FID}/${REL}/status.jsonl`;
+    expect(grantCommand).toContain(`--file='${expectedRel}'`);
+    expect(grantCommand).not.toContain(cwd);
+
+    // Record owner-pause (escalate) and owner-answer (by=owner) after workflow-started, then execute grantCommand from cwd.
+    const tPause = new Date(Date.now() + 2_000).toISOString();
+    const tAnswer = new Date(Date.now() + 3_000).toISOString();
+    fs.appendFileSync(
+      statusOf(wt),
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: tPause, reason: "escalate" })}\n${JSON.stringify({ type: "owner-answer", workflow: "build", at: tAnswer, by: "owner", answer: "Grant" })}\n`,
+    );
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await runCounters(cwd, argv.slice(1));
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+    expect(rows(statusOf(wt))).toContainEqual(
+      expect.objectContaining({ type: "allowance-granted", point: "build.escalate" }),
+    );
+  });
+
+  it("workflows fail keeps --file relative in grantCommand when a feature worktree exists while status lives in the main checkout", async () => {
+    const cwd = repo();
+    const wt = path.join(cwd, ".worktrees", FID);
+    git(cwd, "worktree", "add", "-q", wt, "-b", `feat/${FID}`);
+    setEscalate(cwd, "build", { ask: true, maxEscalate: 1 });
+    setEscalate(wt, "build", { ask: true, maxEscalate: 1 });
+
+    // Start the workflow in the main checkout so status.jsonl lives in cwd even though .worktrees/{FID} exists.
+    const started = await run(cwd, wf("start", "build", `--month=${M}`));
+    expect(started.code, started.err).toBe(0);
+    expect(started.json.file).toBe(statusOf(cwd));
+    const lock = started.json.lock as { token: string; path: string };
+    appendManagerFix(cwd, "build", "ep-1");
+    markManaged(cwd);
+
+    const atCap = await run(
+      cwd,
+      wf("fail", "build", `--month=${M}`, `--token=${lock.token}`, "--next-step=/bkit-debug 12"),
+    );
+    expect(atCap.code, atCap.err).toBe(8);
+    expect(atCap.json).toMatchObject({
+      handoff: "owner",
+      route: "ask-owner",
+      used: 1,
+      max: 1,
+      remaining: 0,
+    });
+
+    const grantCommand = String(atCap.json.grantCommand);
+    const question = String(atCap.json.question);
+    const expectedRel = `${REL}/status.jsonl`;
+    expect(grantCommand).toContain(`--file='${expectedRel}'`);
+    expect(grantCommand).not.toContain(cwd);
+    expect(grantCommand).not.toContain(path.basename(cwd));
+    expect(question).not.toContain(cwd);
+    expect(question).not.toContain(path.basename(cwd));
+
+    const tPause = new Date(Date.now() + 2_000).toISOString();
+    const tAnswer = new Date(Date.now() + 3_000).toISOString();
+    fs.appendFileSync(
+      statusOf(cwd),
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: tPause, reason: "escalate" })}\n${JSON.stringify({ type: "owner-answer", workflow: "build", at: tAnswer, by: "owner", answer: "Grant" })}\n`,
+    );
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await runCounters(cwd, argv.slice(1));
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
   });
 });

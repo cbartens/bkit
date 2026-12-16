@@ -1259,11 +1259,11 @@ Clause section lines:
 
 - rule: Universal Rules › Git, CI & Merges
 - drift:
-  - `bkit-build:506`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-build:515`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-design:210`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-design:219`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
-  - `bkit-plan:224`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
+  - `bkit-plan:233`: "--only-if-dirty-tracked --scope=core --mode=commit" Commits every dirty tracked file in scope core, not only files this run touched; `commit-only-your-files` says ONLY commit files you touched, named explicitly
     - kept: commits only the bookkeeping allow-list (this run's log dir and ledgers) on the originating branch, never pushed, so the new worktree branch carries the run's log and ledger rows
 
 ```text
@@ -1466,7 +1466,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-annotations`, `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:668`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:679`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -1708,7 +1708,7 @@ Clause section lines:
 - audit:
   - specialised: `bkit-audit-ci-performance`
 - drift:
-  - `bkit-ship:668`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
+  - `bkit-ship:679`: "probes for a run at it first, dispatches only when none" Dispatches CI by hand (gh workflow run via --dispatch-if-absent per `.bkit/workflows.md` § CI-Dispatch Gate (shared, single source)) when no run is found; `ci` says a push triggers CI, so do not trigger it manually
     - kept: Re-validate probes for an existing run first and dispatches only when the head has none, which happens when the head commit carries `[skip ci]` or GitHub started no run
 
 ```text
@@ -5972,6 +5972,88 @@ Record the failure, abort any rebase, release the lock
 **If** exit 0 **or** 5 → hold {{held}} → step 2.
 ```
 
+### workflow-failure-handoff-manager
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** exit 8 **and** `handoff` = manager → **STOP** and report `message` to the manager.
+```
+
+### workflow-failure-handoff-manager-decline
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** the manager declines → re-run with `--escalate-declined`.
+```
+
+### workflow-failure-handoff-owner
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** exit 8 **and** `handoff` = owner:
+```
+
+### workflow-failure-handoff-owner-ask
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+Ask `question` verbatim.
+```
+
+### workflow-failure-handoff-owner-wait
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+Record the wait (`"{BKIT}" status row --file="{STATUS}" --workflow={{workflow}} --type=owner-pause --field=reason=escalate`) → end turn → wait for the answer.
+```
+
+### workflow-failure-handoff-reply
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+After the owner replies, record the answer (`"{BKIT}" status row --file="{STATUS}" --workflow={{workflow}} --type=owner-answer --field=by=owner`).
+```
+
+### workflow-failure-handoff-reply-allow
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** the owner allows → run `grantCommand`, then **STOP** and hand control back to the manager.
+```
+
+### workflow-failure-handoff-reply-stop
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+- distinct-from: `workflow-failure-handoff-manager-decline`
+
+```text
+**If** the owner stops → re-run with `--escalate-declined`.
+```
+
+### workflow-failure-handoff-missing-setting
+
+- workflow: where-used
+- carriers: workflow all except `bkit-auto`
+
+```text
+**If** exit 17 → **STOP** and report the missing or invalid escalate setting.
+```
+
 ### workflow-handover-needed
 
 - workflow: where-used
@@ -7497,7 +7579,7 @@ plain text, no host question tool.
 ### workflow-single-question-surface
 
 - workflow: repeatable
-- carriers: workflow `bkit-debug`, `bkit-ship`
+- carriers: workflow all except `bkit-auto`
 
 ```text
 Use the available host question tool when permitted, or ask intact in plain text.
@@ -11241,7 +11323,8 @@ Save the active knowledge rows and decisions for the reviewers, who have no shel
 [commits; docs-commits; workflow-pushes] **Status branch:** From Step 2 all steps write `$BOOK_ROOT/docs/plans/{YYYYMM}/logs/{FID}/status.jsonl` (`{STATUS}`); `BOOK_ROOT` = `{WORKTREE_PATH}`. Stage path-scoped via `bkit ledgers commit`; NEVER stage all files (`-A`) or blanket `docs/`. One commit per flush block: Commit + Push Bookkeeping → `docs({FID}): ship bookkeeping bkit [skip ci]` → push `{SHIP_BRANCH}` (pre-merge: docs, logs, ledgers, skill removals); Close Workflow → `docs({FID}): ship DONE bkit [skip ci]`, **Failure Path** → `chore({FID}): ship FAILED bkit [skip ci]` → push `dev` from a throwaway `origin/dev` checkout; a refused close push → close PR.
 **Single-write contract:** Every step before the flush creates no git object. Never route back to the **Failure Path**: log the error and continue to the flush.
 **If** exit 6 (`--next-step` refused before any write) → clear `NEXT_STEP`, run the block again without `--next-step`, then route on that exit.
-**If** exit non-zero → log `Lock removal failed` with the printed `lock` to stderr, then continue.
+**If** exit 3 → **STOP** and report the missing episode.
+**Else** → log `Lock removal failed` with the printed `lock` to stderr, then continue.
 **If** `SUMMARY_VERDICT` = FAIL → read `{WORKTREE_PATH}/docs/plans/{YYYYMM}/logs/{FID}/ship-summary.md` now, because the flush removes the worktree.
 **If** the push failed → do not claim success on the tracker.
 Detect the runtime:

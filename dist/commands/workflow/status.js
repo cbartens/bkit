@@ -7,7 +7,7 @@ import { appendFrictionRow, journalEnabled, pauseFrictionRow } from "../../ledge
 import { resolveGitSha } from "../../ledgers/telemetry.js";
 import { getPromptsRoot } from "../../shared/package-roots.js";
 import { readBkitConfig } from "../../shared/settings.js";
-import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, } from "../../ledgers/status.js";
+import { activeDoneSteps, validateCiSelection, ciSelectionIdentity, appendLine, DIRECTED_ROW_TYPES, directedRowProblems, ENGINE_ROW_TYPES, fold, lastRun, parseStatusLines, repeatTests, runNumber, runOrStepField, statusTimestamp, tsCompare, } from "../../ledgers/status.js";
 import { CommandError, EXIT, git, parseJson, resolveActiveRun, statusLocation, worktreeFingerprint, writeInvocation, } from "../lib.js";
 import { fixTestStep, gatedCheckStep } from "./loops.js";
 import { gateRerun, groupHandoverClosed, hasOpenTakeover, openDecision, readRunPlan, resolveGroupStartSha, sourceChangedSinceVerify, } from "./open-decision.js";
@@ -95,6 +95,7 @@ export const readRuns = (file) => fold(readStatusEvents(file));
 export const readRunsAt = (file, ref) => fold(readStatusRowsAt(file, ref));
 /** `--file`, resolved against the command's working directory. */
 export const statusFile = (ctx) => path.resolve(ctx.cwd, String(ctx.flags.file));
+const STRING_EXTRA_FIELDS = new Set(["episode", "commit"]);
 /** `--field key=value`: value parsed as JSON when it parses, else kept as a string. */
 export function extraField(spec) {
     const eq = spec.indexOf("=");
@@ -104,6 +105,12 @@ export function extraField(spec) {
     const raw = spec.slice(eq + 1);
     if (!/^[a-z][a-zA-Z0-9_]*$/.test(key))
         throw new CommandError(EXIT.USAGE, `--field key ${key} is not camelCase or snake_case`);
+    if (STRING_EXTRA_FIELDS.has(key)) {
+        const parsed = parseJson(raw);
+        if (parsed.ok && typeof parsed.value === "number")
+            return [key, raw];
+        return [key, parsed.ok ? parsed.value : raw];
+    }
     return [key, parseJsonOrString(raw)];
 }
 /** Not JSON: a plain-text value, kept as written. */
@@ -136,7 +143,7 @@ export function activeRunStart(file, workflow) {
         return undefined;
     return readStatusRows(file)
         .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
-        .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+        .sort((a, b) => tsCompare(a.at, b.at))
         .at(-1);
 }
 /** The point's limit as the active run froze it in its `workflow-started` row's `limits`. */
@@ -1008,6 +1015,7 @@ export const statusCommand = {
                     throw new CommandError(EXIT.USAGE, `--type ${type} is folded; write it with its own verb`);
                 if (ENGINE_ROW_TYPES.has(type)) {
                     const owners = {
+                        "allowance-granted": "`counters grant` or `decisions route`",
                         "decision-counts": "`decisions counts`",
                         "decision-ledger-append": "`ledgers append --ledger=decisions`",
                         "decision-answer": "`decisions apply` or `decisions record`",

@@ -24,6 +24,7 @@ import {
   detectNotGitRepo,
   detectInvalidAskSettings,
   detectInvalidAutoCompactWindow,
+  detectInvalidEscalateSettings,
   detectBuildPublish,
   detectInvalidTaskCaps,
   detectTaskCapFormStale,
@@ -152,6 +153,9 @@ export function runPreflight(
 
   const invalidAsks = detectInvalidAskSettings(cwd);
   if (invalidAsks) advisories.push(invalidAsks);
+
+  const invalidEscalate = detectInvalidEscalateSettings(cwd);
+  if (invalidEscalate) advisories.push(invalidEscalate);
 
   const unmarkedPlans = detectUnmarkedPlans(cwd);
   if (unmarkedPlans) advisories.push(unmarkedPlans);

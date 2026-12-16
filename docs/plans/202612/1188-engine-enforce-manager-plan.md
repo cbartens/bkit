@@ -126,6 +126,37 @@ In a managed run, a manager checks a stuck worker's unstick budget through a `bk
 | `computeUnstickStats` ignores outcomes without `unsticks` and keeps `workflow` and `utility` sources separate | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 8 |
 | `renderStatsMarkdown` renders `### Manager unsticks` with effort and model before and after when episodes exist, and omits it when zero episodes are recorded | Unit | `.bkit/core/engine/commands/stats.test.ts` | 8 |
 | `pnpm bkit:gate:static` and `pnpm bkit check` pass after doc sync and working-tree generation (plus post-commit `pnpm bkit:graph:refresh`, `pnpm bkit:graph:check`, and `pnpm bkit:check:dist` at Gate 4) | Static | `package.json` (`bkit:gate:static`, `bkit:graph:check`, `bkit:check:dist`) | 9 |
+| committed workflows ceiling matches origin/dev 56717 without an owner-approved interactive update | Unit | `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` | 10 |
+| counters grant for escalate rejects non-escalate pause answers after a prior grant or intervening pause and honors timestamp order | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 11 |
+| managerUnstickEpisodes preserves numeric episode and all-digit commit values written via status row and tracks row counts | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 12 |
+| counters escalate counts manager directed-fix rows appended via bkit status row with numeric episode | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 12 |
+| counters grant for escalate refuses non-escalate owner-pause answers after a prior escalate pause or grant | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 13 |
+| counters escalate shell-quotes --file in grantCommand against spaces and shell metacharacters | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 14 |
+| workflows fail rejects path-traversal --fid before resolving worktree or escalate settings | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 15 |
+| workflows close and summary use Date.parse active-run scoping, sort merge=union out-of-order commits chronologically, and deduplicate identical directed-fix rows | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 16 |
+| isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked parent directories | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 17 |
+| computeUnstickStats skips null, non-array list, missing string fields, and non-finite unsticks payloads without throwing or poisoning totals | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 18 |
+| invalidEscalateSettings flags partial escalate blocks missing ask or maxEscalate | Unit | `.bkit/core/engine/shared/settings.test.ts` | 19 |
+| counters escalate quotes status file paths containing spaces and metacharacters in grantCommand | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 20 |
+| Failure Path owner escalate allow stops and hands back to manager and workflows fail declares exit 3 | Unit | `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` | 21 |
+| counters escalate emits checkout-relative --file path in grantCommand and question when status file is inside the checkout | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 22 |
+| isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked run dirs | Unit | `.bkit/core/engine/commands/lib.test.ts` | 23 |
+| computeUnstickStats skips malformed unsticks blocks without crashing runAnalysis | Unit | `.bkit/core/engine/commands/analysis.test.ts` | 24 |
+| workflows fail enforces managed ship handoff when invoked from the main checkout while ship status lives in the feature worktree | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 25 |
+| workflows fail emits a grantCommand --file path that succeeds when executed from the caller checkout for a feature worktree | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 26 |
+| counters escalate emits a cwd-relative --file path in grantCommand that succeeds when run from a checkout subdirectory | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 26 |
+| managed Failure Path handoff scrubs credentials and local paths from error and stderr files while preserving lock, session dir, and status log | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 27 |
+| refuses engine-only allowance-granted row type via status row | Unit | `.bkit/core/engine/commands/workflow/status.test.ts` | 28 |
+| activeRunStatusRows and managerUnstickEpisodes keep chronological order across rows lacking or carrying unparseable timestamps | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 29 |
+| counters grant for escalate rejects out-of-order owner-answer even when a row without at sits between pause and answer | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 29 |
+| activeRunStatusRows excludes prior-run rows that share the exact whole-second timestamp of a later workflow-started | Unit | `.bkit/core/engine/ledgers/status.test.ts` | 30 |
+| workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 30 |
+| counters grant for escalate refuses a stale escalate owner-answer once a later non-escalate owner-pause has occurred | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 31 |
+| counters escalate keeps --file relative without leaking checkout root across linked worktrees | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 32 |
+| workflows fail keeps --file relative in grantCommand when a feature worktree exists while status lives in the main checkout | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 32 |
+| counters grant for escalate rejects grants after workflow-failed or after a later non-escalate owner-pause | Unit | `.bkit/core/engine/commands/workflow/counters.test.ts` | 33 |
+| Take over managed Failure Path handoff preserves lock, session dir, status log, and error/stderr file bytes across CLI invocation from TASK 4 | Integration | `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` | 34 |
+| Take over workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds from TASK 30 | Unit | `.bkit/core/engine/commands/workflow/workflows.test.ts` | 35 |
 
 ### 👤 ✅ Human Confirmation
 
@@ -459,7 +490,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 1 start -->
 
-- [ ] **TASK 1:** Add strict `bkit.workflows.<workflow>.escalate` settings reader and install seeding
+- [x] **TASK 1:** Add strict `bkit.workflows.<workflow>.escalate` settings reader and install seeding
   - **READ:** `docs/architecture.md`: package boundaries and file placement
   - **READ:** `docs/technology.md`: TypeScript and ESM build conventions
   - **READ:** `docs/security.md`: input validation rules
@@ -479,7 +510,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 2 start -->
 
-- [ ] **TASK 2:** Add `detectInvalidEscalateSettings` preflight advisory and wire it into `runPreflight`
+- [x] **TASK 2:** Add `detectInvalidEscalateSettings` preflight advisory and wire it into `runPreflight`
   - **READ:** `docs/security.md`: input validation rules
   - **READ:** `docs/testing.md`: unit test conventions
   - **UPDATE:** `detectInvalidAskSettings` in `.bkit/core/engine/checks/before/repo.ts`: add `detectInvalidEscalateSettings(cwd)` emitting advisory `bkit-escalate-settings-invalid` with inline fix instructions
@@ -494,7 +525,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 3 start -->
 
-- [ ] **TASK 3:** Add manager unstick episode extractor, `bkit counters escalate`, owner-only `counters grant`, and start-time limit freezing
+- [x] **TASK 3:** Add manager unstick episode extractor, `bkit counters escalate`, owner-only `counters grant`, and start-time limit freezing
   - **READ:** `docs/data-schema.md`: checkout `status.jsonl` record shapes
   - **READ:** `docs/security.md`: role-gated mutation and input validation rules
   - **READ:** `docs/testing.md`: unit test conventions
@@ -519,7 +550,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 4 start -->
 
-- [ ] **TASK 4:** Enforce managed-run Failure Path hand-off inside `bkit workflows fail` and sync CLI docs
+- [x] **TASK 4:** Enforce managed-run Failure Path hand-off inside `bkit workflows fail` and sync CLI docs
   - **READ:** `docs/architecture.md`: outbox and command package boundaries
   - **READ:** `docs/security.md`: trust boundaries and input validation
   - **READ:** `docs/observability.md`: `[bkit-workflows]` stderr and stdout contracts
@@ -541,7 +572,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 5 start -->
 
-- [ ] **TASK 5:** Wire Failure Path exit 8 and exit 17 hand-off routes into all five workflow sources, update `.bkit/instructions.md`, render snapshots, and audit tests
+- [x] **TASK 5:** Wire Failure Path exit 8 and exit 17 hand-off routes into all five workflow sources, update `.bkit/instructions.md`, render snapshots, and audit tests
   - **READ:** `.bkit/authoring.md`: workflow authoring rules
   - **READ:** `.bkit/core/.bkit/workflows.md`: Failure Path and owner-pause contracts
   - **READ:** `docs/security.md`: § Word ceiling update
@@ -572,7 +603,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 6 start -->
 
-- [ ] **TASK 6:** Render `## Manager Unsticks` in `bkit workflows summary`
+- [x] **TASK 6:** Render `## Manager Unsticks` in `bkit workflows summary`
   - **READ:** `docs/observability.md`: run summary signals
   - **READ:** `docs/testing.md`: unit test conventions
   - **UPDATE:** `buildSummary` in `.bkit/core/engine/commands/workflow/summary.ts`: call `managerUnstickEpisodes(input.rows)` and emit `## Manager Unsticks` (episode count, commit row count, and per-episode table with step, effort before → after, model before → after, commits, files, and why) when episodes > 0, leaving verdict unaffected when checks passed
@@ -586,7 +617,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 7 start -->
 
-- [ ] **TASK 7:** Add `outcome.unsticks` schema/validation and persist it in `bkit workflows close`
+- [x] **TASK 7:** Add `outcome.unsticks` schema/validation and persist it in `bkit workflows close`
   - **READ:** `.bkit/core/.bkit/jsonl.md`: outcome row field and totals-match-parts rules
   - **READ:** `docs/data-schema.md`: checkout telemetry record shapes
   - **READ:** `docs/observability.md`: `[bkit-telemetry]` close report format
@@ -605,7 +636,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 8 start -->
 
-- [ ] **TASK 8:** Aggregate and render manager unstick episodes and before/after transitions in `bkit stats`
+- [x] **TASK 8:** Aggregate and render manager unstick episodes and before/after transitions in `bkit stats`
   - **READ:** `docs/observability.md`: `[bkit-stats]` report conventions
   - **READ:** `docs/testing.md`: unit test conventions
   - **UPDATE:** `computeRunFigures` in `.bkit/core/engine/commands/analysis.ts`: add `UnstickTransition`, `UnstickStats`, and `computeUnstickStats(outcomeRows)` to `RunFigures`, `computeRunFigures`, and `runFigureLines` aggregating runs, distinct episodes, commit rows, and before/after effort+model transitions per `RowSource` (`workflow` vs `utility`)
@@ -621,7 +652,7 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 
 <!-- bkit:task 9 start -->
 
-- [ ] **TASK 9:** Update canonical docs and regenerate `package.json`, `dist/`, mirrors, and capability register
+- [x] **TASK 9:** Update canonical docs and regenerate `package.json`, `dist/`, mirrors, and capability register
   - **READ:** `.bkit/authoring.md`: docs authoring rules
   - **READ:** `.bkit/core/.bkit/prompts.md`: verify § Orchestrators **Raising a stuck workflow orchestrator** table remains canonical and unchanged
   - **READ:** `docs/architecture.md`: mirror and dist rules
@@ -639,6 +670,289 @@ Code-only — `git revert` sufficient. Revert the feature squash commit on `dev`
 <!-- bkit:task 9 end -->
 
 <!-- bkit:group 2 end -->
+
+<!-- bkit:group 3 start -->
+
+### TASK GROUP 3: Challenge round 1 findings
+
+<!-- bkit:task 10 start -->
+
+- [x] **TASK 10:** Build directly raised committed `workflows.ceiling` gate config from `56717` to `57224` (+507 words) without owner approval or interactive `pnpm bkit:text:ceiling update` — accepted by owner
+      **Severity:** CRITICAL · **Class:** architectural · **Fixable:** false · **Location:** `scripts/gate/bkit-text-ceiling.json:7` · **Round:** 1
+  - **DONE WHEN:** No agent can settle this because `scripts/gate/bkit-text-ceiling.json` is an owner-only gate configuration (`.agents/rules.md` § Fix code not gates & § Sensitive files; `docs/security.md` § Word ceiling update; `1180-word-neutral-instruction-budget`; owner-confirmed Plan Q3 option A). Commit `b2844694d` raised `workflows.ceiling` from `origin/dev`'s `56717` to `57224` (+507 words across the 5 phase workflows) with no owner approval in `status.jsonl` or `Sensitive-file changes` in the plan, while the touched Failure Path sections cannot absorb a 507-word trim without cutting unrelated text forbidden by `1180-word-neutral-instruction-budget`. Owner decides either to (A) approve the measured +507-word delta (plus any delta from TASK 9) and run `pnpm bkit:text:ceiling update --reason "..."` interactively at a terminal, or (B) reject raising `workflows.ceiling`, revert `scripts/gate/bkit-text-ceiling.json` to `56717`, and authorize trimming workflow text back to `56717`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` `committed workflows ceiling matches origin/dev 56717 without an owner-approved interactive update` fails on `scripts/gate/bkit-text-ceiling.json` holding `workflows.ceiling: 57224` and `bkit-text-ceiling.mjs check` against `56717` reporting `+507 words` above ceiling
+  - **TEST EXCEPTION:**
+    - `.bkit/core/engine/audits/repo/agent-text-ceiling.test.ts` `committed workflows ceiling matches origin/dev 56717 without an owner-approved interactive update` — Task 10 was already owner-accepted in 1188-accept-workflows-ceiling-57224, so no test proving the old 56717 ceiling should exist (owner, 2026-12-17)
+
+<!-- bkit:task 10 end -->
+<!-- bkit:task 11 start -->
+
+- [x] **TASK 11:** `continuedByOwnerEscalate` authorizes escalate allowance grants from unrelated non-escalate `owner-pause`/`owner-answer` rows and ignores `merge=union` timestamp order
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:381` · **Round:** 1
+  - **DONE WHEN:** `activeEscalateRunRows` (`counters.ts:247-259`) sorts active-run rows chronologically by `at` (`tsCompare`, preserving file order on ties for `merge=union` logs per `docs/data-schema.md` § Checkout records), and `continuedByOwnerEscalate` returns `true` only when (a) the latest `owner-pause` (`reason === "escalate"`) for `workflow` occurs strictly after `lastGrant`, (b) no later non-escalate `owner-pause` for `workflow` intervenes between that escalate pause and the owner's `owner-answer`, and (c) an owner `owner-answer` (`by === undefined || by === "owner"`) occurs strictly after that escalate pause, matching Plan § Security & Privacy (`Role-Gated Mutation`), `docs/security.md` § Authorization, and `.bkit/core/.bkit/workflows.md` § Ask points.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant for escalate rejects non-escalate pause answers after a prior grant or intervening pause and honors timestamp order` fails on `counters grant --point=build.escalate` returning `granted: true` (exit 0) when a `decision` pause + owner answer follows an earlier escalate grant or an unanswered escalate pause, and when `merge=union` places an older `owner-answer` after a newer `owner-pause`
+
+<!-- bkit:task 11 end -->
+<!-- bkit:task 12 start -->
+
+- [x] **TASK 12:** Numeric `episode` or all-digit `commit` values written via `bkit status row` crash `counters escalate` / managed `workflows fail` with undeclared exit 3 and drop episodes or commit counts
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/status.ts:535` · **Round:** 1
+  - **DONE WHEN:** `bkit status row` (`commands/workflow/status.ts:160-174`), `directedRowProblems` (`ledgers/status.ts:647-691`), `managerUnstickEpisodes` (`ledgers/status.ts:535-596`), and `checkEscalateCap` (`counters.ts:307-319`) agree on `episode` and `commit` types (`docs/data-schema.md` § Checkout records & `docs/security.md` § Input validation): readers accept finite numeric `episode` and all-digit numeric `commit` SHAs (such as `1234567`, produced by `parseJsonOrString` on `--field=episode=1` or `--field=commit=1234567`) or `status row` preserves `episode`/`commit` as strings while readers still handle finite numeric rows in existing ledgers, and `UnstickEpisode` records the total `directed-fix` row count so `summary.ts:780` and `outcome.unsticks` (`workflows.ts:1757`, `docs/observability.md` § Signals) never drop numeric-`episode` rows or report `0 commit rows` / under-counted `commits`/`rows` when commits are numeric or omitted.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/ledgers/status.test.ts` `managerUnstickEpisodes preserves numeric episode and all-digit commit values written via status row and tracks row counts` fails on numeric `episode` being dropped (or throwing in strict mode) and numeric `commit` (`1234567`) being excluded from `ep.commits`
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate counts manager directed-fix rows appended via bkit status row with numeric episode` fails with exit 3 on a `directed-fix` row appended via `bkit status row --type=directed-fix --field=by=manager --field=episode=1`
+
+<!-- bkit:task 12 end -->
+<!-- bkit:task 13 start -->
+
+- [x] **TASK 13:** Subsequent non-escalate `owner-pause` + `owner-answer` rows authorize an unauthorized `bkit counters grant --point=<workflow>.escalate` allowance after any prior `reason: "escalate"` pause in the active run
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:381` · **Round:** 1
+  - **DONE WHEN:** `continuedByOwnerEscalate` requires an owner `owner-answer` (`by === undefined || by === "owner"`) strictly after any prior `allowance-granted` row for `point` whose immediately preceding `owner-pause` for `workflow` is also strictly after that prior grant and carries `reason === "escalate"`, refusing both post-grant non-escalate pauses (`decision`, `loop`, `grill`, `draft`, `assumed`, `merge`) and intervening non-escalate pauses before a first grant (per Plan § Security & Privacy Role-Gated Mutation and `docs/security.md` § Authorization).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant for escalate refuses non-escalate owner-pause answers after a prior escalate pause or grant` fails on `continuedByOwnerEscalate` returning true when a routine non-escalate `owner-pause` + `owner-answer` follows either an earlier `allowance-granted` or an earlier `reason: "escalate"` pause
+
+<!-- bkit:task 13 end -->
+<!-- bkit:task 14 start -->
+
+- [x] **TASK 14:** Unquoted `--file` path interpolated into `grantCommand` and `question` enables shell command injection and prompt breakout when workflows execute `grantCommand`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:349` · **Round:** 1
+  - **DONE WHEN:** `checkEscalateCap` POSIX single-quotes the `--file` argument in `grantCommand` (escaping embedded `'` as `'\''`) so spaces and shell metacharacters (`$(...)`, backticks, `;`, `&`, `|`, parentheses) never execute or word-split when a workflow runs `grantCommand`, and `formatEscalateOwnerQuestion` safely fences `grantCommand` (and strips/normalizes control characters/newlines) so backticks or newlines in `--file` cannot break out of the inline code span or inject prompt lines (per `docs/security.md` § Shell Injection and § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate shell-quotes --file in grantCommand against spaces and shell metacharacters` fails on `grantCommand` interpolating raw unquoted `--file=` paths containing spaces or `$(...)` shell metacharacters
+
+<!-- bkit:task 14 end -->
+<!-- bkit:group 3 end -->
+
+<!-- bkit:group 4 start -->
+
+### TASK GROUP 4: Challenge round 1 findings
+
+<!-- bkit:task 15 start -->
+
+- [x] **TASK 15:** Path traversal in unvalidated `--fid` escapes `.worktrees/` and the repository root to load `bkit.workflows.<workflow>.escalate` from an out-of-repo `package.json`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:602` · **Round:** 1
+  - **DONE WHEN:** `failVerb` validates non-empty `--fid` against the slug allowlist (`/^[a-z0-9][a-z0-9-]*$/`, exiting `EXIT.USAGE` on rejection) before calling `resolveMonth`, `statusLocation`, or `path.join(root, ".worktrees", fid)`, ensuring `--fid` cannot traverse outside `.worktrees/` or `docs/plans/{month}/logs/` to read an out-of-repo `package.json` or `status.jsonl` (per `docs/security.md` § FID slug allowlist and § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail rejects path-traversal --fid before resolving worktree or escalate settings` fails on `workflows fail` resolving `--fid=../../outside` to a sibling directory outside the repo and reading its `package.json` escalate policy instead of exiting `EXIT.USAGE`
+
+<!-- bkit:task 15 end -->
+<!-- bkit:task 16 start -->
+
+- [x] **TASK 16:** `closeWorkflow` and `summaryVerb` compare `at >= startAt` lexicographically (dropping same-second `.sssZ` rows and leaking positive-offset rows), omit chronological sorting/dedup under `merge=union`, and disagree on `workflow`-less rows
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:1673` · **Round:** 1
+  - **DONE WHEN:** `closeWorkflow` (`workflows.ts:1673-1681`), `summaryVerb` (`workflows.ts:2395` via `runStatusRows` in `run-facts.ts:128`), and `checkEscalateCap` (`counters.ts:247-259`) use one `Date.parse`-based active-run filter (`tsCompare(row.at, startAt) >= 0`), sort active-run rows chronologically by `at` so multi-commit `effortBefore`/`effortAfter` and `modelBefore`/`modelAfter` transitions are never inverted by `merge=union` interleaving, deduplicate identical `merge=union` duplicate lines when counting `commits`/`rows`/`grants`, and apply identical `workflow`-field inclusion across `close`, `summary`, and `counters escalate` (`docs/data-schema.md` § Checkout records, `docs/observability.md` § `[bkit-telemetry]`).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows close and summary use Date.parse active-run scoping, sort merge=union out-of-order commits chronologically, and deduplicate identical directed-fix rows` fails on same-second `.500Z` rows being dropped (`"." < "Z"`), earlier `+02:00` rows leaking into `outcome.unsticks`, reversed `merge=union` commit rows writing inverted `effortBefore`/`effortAfter`, and duplicate `merge=union` lines inflating `commits`/`rows`
+
+<!-- bkit:task 16 end -->
+<!-- bkit:task 17 start -->
+
+- [x] **TASK 17:** `isManagedRun` throws unhandled filesystem errors on unreadable entries or concurrent `manage/` removal and skips symlinked parent directories instead of matching `guardManaged`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:1207` · **Round:** 1
+  - **DONE WHEN:** `isManagedRun` wraps `fs.readdirSync` (returning `false` on `ENOENT`/`ENOTDIR` from absent or concurrently deleted `manage/`, and failing closed with `true` on `EACCES`/`EPERM`/other read errors) and wraps `fs.lstatSync` on each entry's `active` path (failing closed with `true` on inspect errors, without filtering out symlinked parent directories via `parent.isDirectory()`), matching `.bkit/core/hooks/guardrails-context.js:32-49` (`guardManaged`), `docs/security.md` § Trust boundaries, and `docs/data-schema.md` § Private outbox records without throwing uncaught exceptions out of `bkit workflows fail`.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked parent directories` fails with an uncaught `EACCES` exception on a `0o000` `manage/<parent>` directory and returns `false` when `manage/<parent>` is a symlink to a directory containing `active`
+
+<!-- bkit:task 17 end -->
+<!-- bkit:task 18 start -->
+
+- [x] **TASK 18:** `computeUnstickStats` crashes `bkit stats` and `runAnalysis` with unhandled `TypeError` or `NaN` poisoning on null or malformed `outcome.unsticks` rows
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/analysis.ts:698` · **Round:** 1
+  - **DONE WHEN:** `computeUnstickStats` guards `r.unsticks` as a non-null plain object with finite non-negative integer `episodes`/`rows` and an array `list` whose entries have string `effortBefore`/`effortAfter`/`modelBefore`/`modelAfter` fields before summing or sorting, skipping malformed rows/entries cleanly like `computeElapsedStats` and `computeCompactionRereads` so unvalidated `.bkit/stats.jsonl` rows read by `foldFrom()` (`ledgers/telemetry.ts:2220-2232`) never abort `bkit stats` or `pnpm harvest` (`docs/observability.md` § `[bkit-stats]` prefix, `docs/data-schema.md` § Checkout records).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/analysis.test.ts` `computeUnstickStats skips null, non-array list, missing string fields, and non-finite unsticks payloads without throwing or poisoning totals` fails with unhandled `TypeError` on `unsticks: null` and `unsticks: { episodes: 1, rows: 1 }` (missing `list`) and produces `NaN` totals on non-finite `episodes`/`rows`
+
+<!-- bkit:task 18 end -->
+<!-- bkit:task 19 start -->
+
+- [x] **TASK 19:** `invalidEscalateSettings` and `detectInvalidEscalateSettings` silently accept partial `escalate` objects (`{ maxEscalate: 2 }`, `{ ask: true }`, `{}`) that `readEscalateSetting` rejects loudly
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/shared/settings.ts:396` · **Round:** 1
+  - **DONE WHEN:** `invalidEscalateSettings` checks `typeof block.ask !== "boolean"` and `!validMaxEscalate(block.maxEscalate)` unconditionally on any present `escalate` object (without skipping `undefined` fields), so `detectInvalidEscalateSettings` (`bkit check`) surfaces `bkit-escalate-settings-invalid` for every partial config that `readEscalateSetting` (`settings.ts:427-432`) rejects with exit 5 / exit 17 (`docs/security.md` § Input validation, `docs/data-schema.md` § Checkout records, Plan § Success Criteria #3).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/shared/settings.test.ts` `invalidEscalateSettings flags partial escalate blocks missing ask or maxEscalate` fails on `{ build: { escalate: { maxEscalate: 2 } }, plan: { escalate: { ask: true } }, ship: { escalate: {} } }` returning `[]`
+
+<!-- bkit:task 19 end -->
+<!-- bkit:group 4 end -->
+
+<!-- bkit:group 5 start -->
+
+### TASK GROUP 5: Challenge round 1 findings
+
+<!-- bkit:task 20 start -->
+
+- [x] **TASK 20:** `checkEscalateCap` emits unquoted `--file=${o.file}` in `grantCommand`, breaking checkouts whose path contains spaces and exposing shell metacharacters
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:349` · **Round:** 1
+  - **DONE WHEN:** `checkEscalateCap` POSIX-single-quotes `o.file` inside `grantCommand` (escaping embedded `'` as `'\''`) so running the emitted command in a POSIX shell passes paths containing spaces or shell metacharacters (`$`, `;`, `'`, `(`, `)`) safely as a single `--file` argument (`docs/security.md` § Input validation & § Shell Injection).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate quotes status file paths containing spaces and metacharacters in grantCommand` fails on a checkout path containing spaces producing an unquoted `--file=.../my repo/status.jsonl` token in `grantCommand`
+
+<!-- bkit:task 20 end -->
+<!-- bkit:task 21 start -->
+
+- [x] **TASK 21:** Failure Path `handoff = owner` reply line omits `STOP`/manager hand-back after `grantCommand` on allow, and `workflows fail` leaves `EXIT_NO_STATUS` (3) undeclared so `bkit-ship.md` falls through to `Lock removal failed` and `dev` flush
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/workflows/bkit-ship.md:105` · **Round:** 1
+  - **DONE WHEN:** All five workflow Failure Path `handoff = owner` reply lines (`.bkit/core/workflows/bkit-{design,plan,build,debug,ship}.md`, `.bkit/instructions.md`, and generated mirrors) explicitly `**STOP**` and hand control back to the manager after running `grantCommand` on allow so `bkit-ship.md` cannot fall through into Steps 2–5 `workflows handover --flush`; `workflowsCommand.verbs.fail.exitCodes` (`workflows.ts:3048-3059`) declares `EXIT_NO_STATUS` (3) thrown when a manager `directed-fix` row lacks `episode` (`workflows.ts:608`, `docs/observability.md` § Signals); and `bkit-ship.md:107` stops on exit 3 instead of logging `Lock removal failed` and continuing to flush an `IN_PROGRESS` locked run to `dev` (Plan § Success Criteria #1 & #5).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/audits/workflows/workflow-shape.test.ts` `Failure Path owner escalate allow stops and hands back to manager and workflows fail declares exit 3` fails on the `After the owner replies` line omitting `STOP`/manager hand-back after `grantCommand` and `workflowsCommand.verbs.fail.exitCodes` missing `3`
+
+<!-- bkit:task 21 end -->
+<!-- bkit:task 22 start -->
+
+- [x] **TASK 22:** Absolute local filesystem paths (including OS username and checkout directory name) leak into emitted `grantCommand` and owner `question` text
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:349` · **Round:** 1
+  - **DONE WHEN:** `checkEscalateCap` formats `--file` in `grantCommand` (and therefore in `question`) as a checkout-relative POSIX path whenever `o.file` resolves inside the repository checkout, falling back to `o.file` only when the status file lies outside the checkout, preventing local account and consumer checkout paths from leaking into CLI output, owner prompts, and verbatim handover transcripts (per `docs/security.md` § PII).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate emits checkout-relative --file path in grantCommand and question when status file is inside the checkout` fails on `grantCommand` and `question` containing the full absolute local checkout directory path instead of the checkout-relative status path
+
+<!-- bkit:task 22 end -->
+<!-- bkit:task 23 start -->
+
+- [x] **TASK 23:** `isManagedRun` fails open on symlinked manage directories and throws unhandled filesystem errors on unreadable or concurrently removed manage entries instead of failing closed like `guardManaged`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/lib.ts:1207` · **Round:** 1
+  - **DONE WHEN:** `isManagedRun` inspects both directory and symlink entries under `<outboxRoot>/manage`, handles missing/non-directory `manage` paths (`ENOENT`/`ENOTDIR`) as `false`, ignores `ENOTDIR` on non-directory children, and catches `EACCES`/`EPERM`/`ELOOP` or other inspection failures as `true` (fail-closed) without throwing, matching `guardManaged` in `.bkit/core/hooks/guardrails-context.js` and preventing `bkit workflows fail` crashes or fail-open teardowns.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/lib.test.ts` `isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked run dirs` fails on `isManagedRun` returning `false` for a symlinked manage run directory containing `active` and throwing `EACCES` on an unreadable manage run directory
+
+<!-- bkit:task 23 end -->
+<!-- bkit:task 24 start -->
+
+- [x] **TASK 24:** Malformed `outcome.unsticks` row in `.bkit/stats.jsonl` or harvested consumer ledgers throws an unhandled `TypeError` and aborts `bkit stats` / `runAnalysis`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/analysis.ts:698` · **Round:** 1
+  - **DONE WHEN:** `computeUnstickStats` validates at runtime that `r.unsticks` is a non-null plain object with finite positive `episodes`, non-negative finite `rows`, and an array `list` of objects with string `effortBefore`, `effortAfter`, `modelBefore`, and `modelAfter` fields, skipping malformed blocks/entries instead of throwing on unvalidated `foldFrom()` ledger rows (per `docs/security.md` § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/analysis.test.ts` `computeUnstickStats skips malformed unsticks blocks without crashing runAnalysis` fails on `runAnalysis` throwing `TypeError` when an `outcome` row carries `unsticks: null` or a non-array `unsticks.list`
+
+<!-- bkit:task 24 end -->
+<!-- bkit:group 5 end -->
+
+<!-- bkit:group 6 start -->
+
+### TASK GROUP 6: Challenge round 2 findings
+
+<!-- bkit:task 25 start -->
+
+- [x] **TASK 25:** Managed `/bkit-ship` Failure Path invoked from the main checkout ignores `.worktrees/{FID}/.../status.jsonl`, silently bypassing the `maxEscalate` hand-off gate and tearing down the lock, session folder, and worktree
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:603` · **Round:** 2
+  - **DONE WHEN:** In `failVerb` (`.bkit/core/engine/commands/workflow/workflows.ts:601-607`), when `--file` is omitted and `workflow === "ship"`, status resolution checks the feature worktree's `.worktrees/{fid}/docs/plans/{month}/logs/{fid}/status.jsonl` when present (mirroring `tree` on lines 608–611 and `statusLocation` for the other four phase workflows) before falling back to `statusLocation`, so invoking `bkit-ship.md` Failure Path step 1 from the main checkout (default on non-persistent-`cd` hosts) detects the active `IN_PROGRESS` `ship` run and exits 8 (`handoff: "manager"` / `"owner"`) or 17 instead of silently bypassing the hand-off gate and tearing down the run (Plan § Success Criteria #1 & #5, `.agents/rules.md` § Provider parity, `docs/data-schema.md` § Checkout records).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail enforces managed ship handoff when invoked from the main checkout while ship status lives in the feature worktree` fails on `workflows fail --workflow=ship --fid=<fid> --month=<month> --token=<token>` invoked from the main checkout (without `--file`, matching `bkit-ship.md:98`) skipping the hand-off gate, exiting 0, and releasing the lock instead of exiting 8 with `handoff: "manager"` and preserving the lock
+
+<!-- bkit:task 25 end -->
+<!-- bkit:task 26 start -->
+
+- [x] **TASK 26:** `grantCommand` emitted by `workflows fail` in worktree runs (and `counters escalate` from subdirectories) formats `--file` relative to `checkoutRoot(tree)` instead of the caller's `ctx.cwd`, causing `bkit counters grant` to fail (`EXIT_NO_STATUS`) or target the wrong `status.jsonl`
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:261` · **Round:** 2
+  - **DONE WHEN:** `checkEscalateCap` accepts the caller's display working directory (passed as `ctx.cwd` by `workflows fail` at `.bkit/core/engine/commands/workflow/workflows.ts:614`, while keeping `cwd: tree` for reading `package.json` on the feature branch) and `grantCommandFilePath` (`.bkit/core/engine/commands/workflow/counters.ts:261-275`) verifies that the status file sits inside the repository's main checkout or active worktree (checking `rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\")`) and emits `--file` relative to the caller's working directory in POSIX format (e.g. `.worktrees/{fid}/docs/plans/.../status.jsonl` from the main checkout, `../docs/plans/.../status.jsonl` from a subdirectory, and `docs/plans/.../status.jsonl` when `.worktrees/{fid}` exists before `status.jsonl` moves there), so executing `grantCommand` from the caller's shell hits the exact `status.jsonl` without leaking absolute local paths (Plan § Success Criteria #2 & Concrete Example, `docs/security.md` § PII & § Input validation, `docs/data-schema.md` § Checkout records).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail emits a grantCommand --file path that succeeds when executed from the caller checkout for a feature worktree` fails on `workflows fail` invoked from the main checkout emitting `--file='docs/plans/.../status.jsonl'` (stripping `.worktrees/<fid>/`), causing `counters grant` run from the main checkout to exit 3 (`EXIT_NO_STATUS`) or read a stale main-checkout log instead of granting on `.worktrees/<fid>/docs/plans/.../status.jsonl`
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate emits a cwd-relative --file path in grantCommand that succeeds when run from a checkout subdirectory` fails on `counters escalate` invoked from a checkout subdirectory emitting `--file='docs/plans/...'` relative to `checkoutRoot` instead of `'../docs/plans/...'`, causing `counters grant` run from that subdirectory to exit 3 (`EXIT_NO_STATUS`)
+
+<!-- bkit:task 26 end -->
+<!-- bkit:task 27 start -->
+
+- [x] **TASK 27:** Managed-run `workflows fail` skips `scrubFailureFiles` on exit 8, 17, and 3, leaving unscrubbed credentials and local paths in tracked `{workflow}-error.md` and `{workflow}-stderr.md` files that are committed and pushed under `[skip ci]` after unstick and close
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/workflows.ts:591` · **Round:** 2
+  - **DONE WHEN:** `failVerb` runs `scrubFailureFiles` on `--error-file` and `--stderr-file` before returning `EXIT_ESCALATE_HANDOFF` (8) or throwing `EXIT_MISSING_ESCALATE_SETTING` (17) / `EXIT_NO_STATUS` (3) in the managed-run hand-off gate (still preserving the lock file, session directory, `status.jsonl`, rebase state, and tracker state untouched, and keeping `EXIT_NEXT_STEP_REFUSED` exit 6 before any write), so raw tokens, credential env values, URL passwords, private keys, and local home/checkout paths written by Failure Path step 1 can never stay unscrubbed in `docs/plans/{month}/logs/{fid}/` and be swept into Git by `commitBookkeeping` (`docs/plans/${month}/logs/${fid}/*`) or `carryLogs` (`[skip ci]` onto `dev`, bypassing CI secret scanning per `docs/security.md` § Public repo content, § Supply-Chain, § Secrets, and § PII). Take over Task 4's `workflows.integration.test.ts` test (`managed Failure Path handoff preserves lock, session dir, status log, and error/stderr file bytes across CLI invocation`) to assert that credentials and local paths in `--error-file`/`--stderr-file` are scrubbed in place on exit 8 and exit 17 while lock, session directory, and `status.jsonl` remain byte-for-byte unchanged, and replace its literal 40-char `ghp_` test string with a non-matching synthetic fixture value.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `managed Failure Path handoff scrubs credentials and local paths from error and stderr files while preserving lock, session dir, and status log` fails on managed `workflows fail` (exit 8 and exit 17) leaving a token-shaped credential and local checkout/home path unredacted in `build-error.md` and `build-stderr.md`
+
+<!-- bkit:task 27 end -->
+<!-- bkit:task 28 start -->
+
+- [x] **TASK 28:** `bkit status row` accepts `--type=allowance-granted`, allowing any caller (or a prompt-injected or mistaken agent, even in headless CI) to append `allowance-granted` rows directly and bypass `bkit counters grant`'s owner-only `maxEscalate` authorization
+      **Severity:** HIGH · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/status.ts:696` · **Round:** 2
+  - **DONE WHEN:** `ENGINE_ROW_TYPES` in `.bkit/core/engine/ledgers/status.ts` includes `"allowance-granted"`, `bkit status row` in `.bkit/core/engine/commands/workflow/status.ts` refuses `--type=allowance-granted` with `EXIT.USAGE` (2) before writing anything and directs callers to `bkit counters grant` (or `bkit decisions route`), and `.bkit/core/.bkit/workflows.md` (plus mirrors) notes that `bkit status row` refuses `allowance-granted`, closing the guardrails-allowed CLI bypass of Plan § Security & Privacy (`Role-Gated Mutation`), Plan § Success Criteria #2, and `docs/security.md` § Input validation & § Untrusted Content & Prompt Injection.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/status.test.ts` `refuses engine-only allowance-granted row type via status row` fails on `bkit status row --file=... --workflow=build --type=allowance-granted --field=point=build.escalate --field=value=2` exiting 0 and appending `allowance-granted` to `status.jsonl` instead of exiting 2 with no write
+
+<!-- bkit:task 28 end -->
+<!-- bkit:task 29 start -->
+
+- [x] **TASK 29:** Non-transitive sort comparators in `activeRunStatusRows`, `managerUnstickEpisodes`, and `tsCompare` leave out-of-order `merge=union` rows unsorted whenever any row lacks `at` or carries an unparseable timestamp, bypassing `continuedByOwnerEscalate` and inverting unstick transitions
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/status.ts:625` · **Round:** 2
+  - **DONE WHEN:** `tsCompare` (`.bkit/core/engine/ledgers/status.ts:553-560`) defines a strict weak ordering (partitioning finite `Date.parse` timestamps from unparseable values consistently instead of mixing `Date.parse` and `localeCompare` into comparison cycles), `activeRunStatusRows` (`status.ts:621-628`) uses `startedIdx` rather than lexical fallback for unparseable `at` strings, and both `activeRunStatusRows` (`status.ts:625-628`) and `managerUnstickEpisodes` (`status.ts:644-647`) compare timestamped rows with a transitive total preorder (instead of returning `0` against rows lacking a string `at`, which causes TimSort to skip swapping `[later_row, no_at_row, earlier_row]`) so out-of-order `owner-answer` rows cannot slip past newer `owner-pause` rows in `continuedByOwnerEscalate` and multi-commit `effortBefore`/`effortAfter` transitions stay chronological (Plan § Security & Privacy Role-Gated Mutation, `docs/data-schema.md` § Checkout records, `docs/security.md` § Input validation).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/ledgers/status.test.ts` `activeRunStatusRows and managerUnstickEpisodes keep chronological order across rows lacking or carrying unparseable timestamps` fails on `[later_directed_fix (10:02Z), row_without_at, earlier_directed_fix (10:01Z)]` remaining unsorted (inverting `effortBefore`/`effortAfter`) and on a prior-run row with an unparseable `at` string leaking past `startAt`
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant for escalate rejects out-of-order owner-answer even when a row without at sits between pause and answer` fails on `counters grant --point=build.escalate` returning `granted: true` (exit 0) when `[owner-pause (escalate, 10:05Z), row_without_at, owner-answer (owner, 10:02Z)]` is left unsorted by `activeRunStatusRows`
+
+<!-- bkit:task 29 end -->
+<!-- bkit:group 6 end -->
+
+<!-- bkit:group 7 start -->
+
+### TASK GROUP 7: Challenge round 2 findings
+
+<!-- bkit:task 30 start -->
+
+- [x] **TASK 30:** Same-second prior-run rows leak across `workflow-started` boundaries in `activeRunStatusRows`, and `closeWorkflow` / `summaryVerb` still choose `workflow-started` via lexicographic `lastOfType`, leaking prior-run unsticks into Run 2
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/ledgers/status.ts:621` · **Round:** 2
+  - **DONE WHEN:** `activeRunStatusRows` (`.bkit/core/engine/ledgers/status.ts:619-623`) excludes rows at `idx < startedIdx` when `tsCompare(r.at, startAt) === 0` (matching `workflows.ts:1430` `runRowsOf` so prior-run rows sharing the same whole-second `statusTimestamp()` as a new `workflow-started` stay with the prior run), and `lastOfType` (`.bkit/core/engine/commands/workflow/workflows.ts:1408-1413`, feeding `startAt` into `closeWorkflow:1663` and `summaryVerb:2383`) sorts by `tsCompare(a.at, b.at)` instead of lexicographic `a.at < b.at` so Run 1 `workflow-started` rows with positive timezone offsets or whole-second timestamps never beat a later Run 2 `workflow-started` row (Plan § Success Criteria #2 & #4 & Edge Cases, `docs/data-schema.md` § Checkout records, `docs/observability.md` § Signals & § `[bkit-telemetry]` prefix).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/ledgers/status.test.ts` `activeRunStatusRows excludes prior-run rows that share the exact whole-second timestamp of a later workflow-started` fails on a Run 1 `directed-fix` at `10:00:00Z` followed by Run 1 `workflow-failed` and Run 2 `workflow-started` at `10:00:00Z` leaking Run 1's `directed-fix` into Run 2
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds` fails on a Run 1 `workflow-started` at `2026-12-08T11:00:00+02:00` (`09:00Z`) with a Run 1 `directed-fix` at `09:30:00Z` beating Run 2 `workflow-started` at `2026-12-08T10:00:00Z` and leaking Run 1's episode into Run 2's `## Manager Unsticks` and `outcome.unsticks`
+
+<!-- bkit:task 30 end -->
+<!-- bkit:task 31 start -->
+
+- [x] **TASK 31:** `continuedByOwnerEscalate` slices `run` at `lastOwnerAnswer`, ignoring any subsequent non-escalate `owner-pause` (unanswered or answered by `by: "manager"`) so a stale ungranted escalate answer still authorizes `counters grant`
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:422` · **Round:** 2
+  - **DONE WHEN:** `continuedByOwnerEscalate` (`.bkit/core/engine/commands/workflow/counters.ts:402-427`) inspects the latest `owner-pause` for `workflow` across the entire active run (`lastIndex(run, ...)` rather than `run.slice(0, lastOwnerAnswer)`) and returns `true` only when that latest `owner-pause` occurs strictly after `lastGrant`, carries `reason === "escalate"`, and is strictly preceded by no later pause before `lastOwnerAnswer` (i.e. `lastOwnerAnswer > lastAnyPause`), refusing grants once any newer non-escalate `owner-pause` has occurred (Plan § Security & Privacy Role-Gated Mutation, `docs/security.md` § Authorization & § Input validation, `.bkit/core/.bkit/workflows.md` § Ask points).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant for escalate refuses a stale escalate owner-answer once a later non-escalate owner-pause has occurred` fails on `[owner-pause (escalate, 10:01Z), owner-answer (owner, 10:02Z), owner-pause (decision, 10:03Z), owner-answer (manager, 10:04Z)]` (and with the `decision` pause unanswered) returning `granted: true` (exit 0) instead of refusing with `owner-answer-required` (exit 1)
+
+<!-- bkit:task 31 end -->
+<!-- bkit:task 32 start -->
+
+- [x] **TASK 32:** `grantCommandFilePath` and `workflows fail` leak full absolute local checkout paths (OS username and checkout directory name) into `grantCommand` and owner `question` across linked worktrees or when `.worktrees/{fid}` exists while `status.jsonl` lives in the main checkout
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:261` · **Round:** 2
+  - **DONE WHEN:** `grantCommandFilePath` (`counters.ts`) checks containment against both `checkoutRoot(cwd)` and the repository's shared `mainCheckoutRoot(cwd)` (using path-segment boundary checks rather than `rel.startsWith("..")`), emitting a relative POSIX path from `cwd` whenever `file` lies inside the same repository (main checkout or any linked worktree) so neither the OS home directory nor the checkout directory name leaks into `grantCommand` or `question` while remaining directly runnable from `cwd`; and `failVerb` (`workflows.ts:601-614`) formats `grantCommand`'s `--file` relative to the caller's working directory (or `statusLocation`'s `bookRoot` when main-checkout `status.jsonl` is paired with an existing `.worktrees/{fid}`), satisfying `docs/security.md` § PII and `.agents/rules.md` § Consumer names.
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters escalate keeps --file relative without leaking checkout root across linked worktrees` fails on `counters escalate` run inside a linked worktree against a main-checkout `status.jsonl` emitting the full absolute checkout path in `grantCommand` and `question`
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows fail keeps --file relative in grantCommand when a feature worktree exists while status lives in the main checkout` fails on managed `workflows fail` at the escalate cap emitting the full absolute repo path in `grantCommand` and `question`
+
+<!-- bkit:task 32 end -->
+<!-- bkit:task 33 start -->
+
+- [x] **TASK 33:** `continuedByOwnerEscalate` authorizes escalate allowance grants from stale `owner-answer` rows after the owner chose Stop (`workflow-failed`) or after a later non-escalate `owner-pause` superseded the escalate wait
+      **Severity:** MEDIUM · **Class:** mechanical · **Fixable:** true · **Location:** `.bkit/core/engine/commands/workflow/counters.ts:402` · **Round:** 2
+  - **DONE WHEN:** `continuedByOwnerEscalate` refuses grants when the active run already has a terminal `workflow-failed` or `workflow-done` row for `workflow` (such as after the owner replies Stop and the workflow records `owner-answer --field=by=owner` then runs `workflows fail --escalate-declined`), and checks the latest `owner-pause` across the entire active `run` (`lastPause > lastGrant && run[lastPause]?.reason === "escalate" && lastOwnerAnswer > lastPause`) rather than slicing `run.slice(0, lastOwnerAnswer)` so any later non-escalate `owner-pause` (unanswered or manager-answered) invalidates an earlier ungranted escalate `owner-answer` (per Plan § Security & Privacy `Role-Gated Mutation`, Plan § Edge Cases, and `docs/security.md` § Authorization).
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/counters.test.ts` `counters grant for escalate rejects grants after workflow-failed or after a later non-escalate owner-pause` fails on `counters grant --point=build.escalate` returning `granted: true` (exit 0) when `workflow-failed` or a later non-escalate `owner-pause` (+ `by: "manager"` answer) follows an earlier `owner-pause` (`reason: "escalate"`) + `owner-answer` (`by: "owner"`)
+
+<!-- bkit:task 33 end -->
+<!-- bkit:group 7 end -->
+
+<!-- bkit:group 8 start -->
+
+### TASK GROUP 8: Planned tests the build took over
+
+<!-- bkit:task 34 start -->
+
+- [x] **TASK 34:** Take over `managed Failure Path handoff preserves lock, session dir, status log, and error/stderr file bytes across CLI invocation` from TASK 4
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `managed Failure Path handoff preserves lock, session dir, status log, and error/stderr file bytes across CLI invocation` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.integration.test.ts` `managed Failure Path handoff preserves lock, session dir, status log, and error/stderr file bytes across CLI invocation` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 6 changed the recorded planned test from TASK 4 at blob 9e1d83df7a135c82d433d76ed2cafcc0bdbc9870
+
+<!-- bkit:task 34 end -->
+
+<!-- bkit:group 8 end -->
+
+<!-- bkit:group 9 start -->
+
+### TASK GROUP 9: Planned tests the build took over
+
+<!-- bkit:task 35 start -->
+
+- [x] **TASK 35:** Take over `workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds` from TASK 30
+  - **DONE WHEN:** `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds` passes
+  - **TEST FIRST:**
+    - `.bkit/core/engine/commands/workflow/workflows.test.ts` `workflows summary and close select the latest workflow-started chronologically across timezone offsets and fractional seconds` fails until the change that contradicts it exists: build-plan-gaps-remediate in group 7 changed the recorded planned test from TASK 30 at blob 6547caf510642cec8ccbddf5b56dab5da483f794
+
+<!-- bkit:task 35 end -->
+
+<!-- bkit:group 9 end -->
 
 ### 🔒 Gate 2: Code Implementation Check
 

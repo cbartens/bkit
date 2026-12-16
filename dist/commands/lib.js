@@ -953,6 +953,37 @@ export function outboxRoot(cwd) {
     const common = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     return common ? path.join(common, "bkit-outbox") : null;
 }
+/** Whether any manage run left an `active` marker under `<outboxRoot>/manage/*\/active`. */
+export function isManagedRun(cwd) {
+    const outbox = outboxRoot(cwd);
+    if (outbox === null)
+        return false;
+    const dir = path.join(outbox, "manage");
+    let parents;
+    try {
+        parents = fs.readdirSync(dir);
+    }
+    catch (err) {
+        const code = err.code;
+        if (code === "ENOENT" || code === "ENOTDIR")
+            return false;
+        return true;
+    }
+    for (const parent of parents) {
+        try {
+            if (fs.lstatSync(path.join(dir, parent, "active"), { throwIfNoEntry: false })) {
+                return true;
+            }
+        }
+        catch (err) {
+            const code = err.code;
+            if (code === "ENOENT" || code === "ENOTDIR")
+                continue;
+            return true;
+        }
+    }
+    return false;
+}
 /** An outbox path as a committed record names it: relative to the main checkout, never a home path. */
 export function outboxRel(cwd, file) {
     const root = outboxRoot(cwd);

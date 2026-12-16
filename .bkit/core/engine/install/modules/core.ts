@@ -36,7 +36,14 @@ import { parseJson, readJsonFile } from "../../shared/json.js";
 import { compareSemver } from "../../shared/bkit-latest.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { detectDepUpdater, type DepUpdater } from "../../shared/dep-updater.js";
-import { ASK_POINTS, CONFIG_DEFAULTS, ciWorkflowPath, limitKey } from "../../shared/settings.js";
+import {
+  ASK_POINTS,
+  CONFIG_DEFAULTS,
+  ESCALATE_WORKFLOWS,
+  SEEDED_ESCALATE_DEFAULTS,
+  ciWorkflowPath,
+  limitKey,
+} from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
 import {
   getCoreRoot,
@@ -652,13 +659,17 @@ export const SEEDED_BKIT_DEFAULTS: Readonly<Record<string, unknown>> = {
   advisories: { ignore: [] },
 };
 
-/** `{design: {grill: {ask, maxTurns}}, build: {...}, ...}`, from `CONFIG_DEFAULTS.asks`. */
+/** `{design: {grill: ..., escalate: ...}, plan: {escalate: ...}, ...}`, from defaults. */
 function askBlocks(): Record<string, Record<string, Record<string, unknown>>> {
   const out: Record<string, Record<string, Record<string, unknown>>> = {};
   for (const point of ASK_POINTS) {
     const [workflow, name] = point.split(".") as [string, string];
     const d = CONFIG_DEFAULTS.asks[point];
     (out[workflow] ??= {})[name] = { ask: d.ask, [limitKey(point)]: d.max };
+  }
+  for (const workflow of ESCALATE_WORKFLOWS) {
+    const d = SEEDED_ESCALATE_DEFAULTS[workflow];
+    (out[workflow] ??= {}).escalate = { ask: d.ask, maxEscalate: d.maxEscalate };
   }
   return out;
 }

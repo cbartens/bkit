@@ -98,6 +98,32 @@ export const ASK_POINTS = [
 ] as const;
 export type AskPoint = (typeof ASK_POINTS)[number];
 
+/** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */
+export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"] as const;
+export type EscalateWorkflow = (typeof ESCALATE_WORKFLOWS)[number];
+export type EscalatePoint = `${EscalateWorkflow}.escalate`;
+
+/** One `bkit.workflows.<workflow>.escalate` block. */
+export interface EscalateSetting {
+  /** Stop and ask the owner at the cap; false = enter Failure Path. Headless never asks. */
+  ask: boolean;
+  /** Maximum distinct manager unstick episodes in one workflow run; 0 disables episodes. */
+  maxEscalate: number;
+}
+
+/** Strict result of reading `bkit.workflows.<workflow>.escalate` (no fallback default). */
+export type EscalateSettingResult =
+  ({ ok: true } & EscalateSetting) | { ok: false; reason: string };
+
+/** Seeded install/upgrade values for `bkit.workflows.<workflow>.escalate` (never a runtime fallback). */
+export const SEEDED_ESCALATE_DEFAULTS: Readonly<Record<EscalateWorkflow, EscalateSetting>> = {
+  design: { ask: true, maxEscalate: 2 },
+  plan: { ask: true, maxEscalate: 2 },
+  build: { ask: true, maxEscalate: 2 },
+  debug: { ask: true, maxEscalate: 2 },
+  ship: { ask: true, maxEscalate: 2 },
+};
+
 /** One `bkit.workflows.<workflow>.<point>` block. */
 export interface AskSetting {
   /** Stop and ask the owner; false = carry on with the recommendation. Headless never asks. */
@@ -262,6 +288,8 @@ const TASK_CAP_KEYS = Object.keys(CONFIG_DEFAULTS.tasks) as (keyof TaskCaps)[];
 
 const validCap = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1;
 
+const validMaxEscalate = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+
 const validAutoCompactWindow = (v: unknown): v is number =>
   Number.isInteger(v) &&
   (v as number) >= AUTO_COMPACT_WINDOW_MIN &&
@@ -347,6 +375,63 @@ export function invalidAskSettings(workflows: unknown): string[] {
     if (block[key] !== undefined && !validCap(block[key])) bad.push(`${point}.${key}`);
   }
   return bad;
+}
+
+/**
+ * The dotted keys under `bkit.workflows` where a set `<workflow>.escalate` block is invalid:
+ * non-object block, non-boolean `ask`, or `maxEscalate` not an integer >= 0.
+ */
+export function invalidEscalateSettings(workflows: unknown): string[] {
+  const set = record(workflows);
+  const bad: string[] = [];
+  for (const workflow of ESCALATE_WORKFLOWS) {
+    const wfBlock = set[workflow];
+    if (wfBlock === null || typeof wfBlock !== "object" || Array.isArray(wfBlock)) continue;
+    const raw = (wfBlock as Record<string, unknown>).escalate;
+    if (raw === undefined) continue;
+    const point = `${workflow}.escalate`;
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      bad.push(point);
+      continue;
+    }
+    const block = raw as Record<string, unknown>;
+    if (typeof block.ask !== "boolean") bad.push(`${point}.ask`);
+    if (!validMaxEscalate(block.maxEscalate)) bad.push(`${point}.maxEscalate`);
+  }
+  return bad;
+}
+
+/**
+ * Strict reader for `bkit.workflows.<workflow>.escalate` from `root`'s `package.json`.
+ * Never substitutes a fallback default; missing or invalid values return `{ ok: false, reason }`.
+ */
+export function readEscalateSetting(
+  root: string,
+  workflow: EscalateWorkflow,
+): EscalateSettingResult {
+  const key = `bkit.workflows.${workflow}.escalate`;
+  const read = readPackageJson(root);
+  if (!read.ok) {
+    return { ok: false, reason: `${key}: package.json is missing or unreadable` };
+  }
+  const bkit = record(read.pkg.bkit);
+  const workflows = record(bkit.workflows);
+  const wf = workflows[workflow];
+  if (wf === null || typeof wf !== "object" || Array.isArray(wf)) {
+    return { ok: false, reason: `${key}: missing from package.json` };
+  }
+  const raw = (wf as Record<string, unknown>).escalate;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: `${key}: missing or not an object` };
+  }
+  const block = raw as Record<string, unknown>;
+  if (typeof block.ask !== "boolean") {
+    return { ok: false, reason: `${key}.ask: must be a boolean` };
+  }
+  if (!validMaxEscalate(block.maxEscalate)) {
+    return { ok: false, reason: `${key}.maxEscalate: must be an integer >= 0` };
+  }
+  return { ok: true, ask: block.ask, maxEscalate: block.maxEscalate };
 }
 
 /** Every ask point read from `bkit.workflows`; a missing or invalid key takes its default. */

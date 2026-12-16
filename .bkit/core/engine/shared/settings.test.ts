@@ -14,8 +14,10 @@ import {
   invalidAskSettings,
   invalidAutoCompactWindow,
   invalidBuildPublish,
+  invalidEscalateSettings,
   invalidTaskCaps,
   readBkitConfig,
+  readEscalateSetting,
 } from "./settings";
 import {
   LOCKFILE_REGENERATE,
@@ -516,6 +518,99 @@ describe("readBkitConfig", () => {
           .autoCompactWindow,
       ).toBe(300000);
     }
+  });
+
+  it("readEscalateSetting returns ok with ask and maxEscalate when configured", () => {
+    const dir = root(
+      JSON.stringify({
+        bkit: {
+          workflows: {
+            design: { escalate: { ask: true, maxEscalate: 2 } },
+            plan: { escalate: { ask: false, maxEscalate: 3 } },
+            build: { escalate: { ask: true, maxEscalate: 1 } },
+            debug: { escalate: { ask: false, maxEscalate: 4 } },
+            ship: { escalate: { ask: true, maxEscalate: 2 } },
+          },
+        },
+      }),
+    );
+    expect(readEscalateSetting(dir, "design")).toEqual({ ok: true, ask: true, maxEscalate: 2 });
+    expect(readEscalateSetting(dir, "plan")).toEqual({ ok: true, ask: false, maxEscalate: 3 });
+    expect(readEscalateSetting(dir, "build")).toEqual({ ok: true, ask: true, maxEscalate: 1 });
+    expect(readEscalateSetting(dir, "debug")).toEqual({ ok: true, ask: false, maxEscalate: 4 });
+    expect(readEscalateSetting(dir, "ship")).toEqual({ ok: true, ask: true, maxEscalate: 2 });
+    expect(invalidEscalateSettings({ build: { escalate: { ask: true, maxEscalate: 2 } } })).toEqual(
+      [],
+    );
+  });
+
+  it("readEscalateSetting fails loudly with no fallback default when missing or invalid", () => {
+    for (const dir of [
+      root(),
+      root("{nope"),
+      root(JSON.stringify({ bkit: {} })),
+      root(JSON.stringify({ bkit: { workflows: { build: {} } } })),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: { ask: true } } } } })),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: { maxEscalate: 2 } } } } })),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: "yes", maxEscalate: 2 } } } },
+        }),
+      ),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: -1 } } } },
+        }),
+      ),
+      root(
+        JSON.stringify({
+          bkit: { workflows: { build: { escalate: { ask: true, maxEscalate: 1.5 } } } },
+        }),
+      ),
+      root(JSON.stringify({ bkit: { workflows: { build: { escalate: "bad" } } } })),
+    ]) {
+      const res = readEscalateSetting(dir, "build");
+      expect(res.ok).toBe(false);
+      expect(JSON.stringify(res)).toContain("bkit.workflows");
+    }
+    expect(
+      invalidEscalateSettings({
+        build: { escalate: { ask: "yes", maxEscalate: -1 } },
+        plan: { escalate: 3 },
+      }),
+    ).toEqual(["plan.escalate", "build.escalate.ask", "build.escalate.maxEscalate"]);
+  });
+
+  it("readEscalateSetting accepts maxEscalate 0 to disable episodes", () => {
+    const dir = root(
+      JSON.stringify({
+        bkit: { workflows: { build: { escalate: { ask: false, maxEscalate: 0 } } } },
+      }),
+    );
+    expect(readEscalateSetting(dir, "build")).toEqual({ ok: true, ask: false, maxEscalate: 0 });
+    expect(
+      invalidEscalateSettings({ build: { escalate: { ask: false, maxEscalate: 0 } } }),
+    ).toEqual([]);
+  });
+
+  it("invalidEscalateSettings flags partial escalate blocks missing ask or maxEscalate", () => {
+    expect(
+      invalidEscalateSettings({
+        build: { escalate: { maxEscalate: 2 } },
+        plan: { escalate: { ask: true } },
+        ship: { escalate: {} },
+      }),
+    ).toEqual([
+      "plan.escalate.maxEscalate",
+      "build.escalate.ask",
+      "ship.escalate.ask",
+      "ship.escalate.maxEscalate",
+    ]);
+    expect(
+      invalidEscalateSettings({
+        design: { escalate: { ask: true, maxEscalate: 2 } },
+      }),
+    ).toEqual([]);
   });
 });
 

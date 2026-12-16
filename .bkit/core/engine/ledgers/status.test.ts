@@ -12,6 +12,7 @@ import {
   actionHistory,
   actionKey,
   activeDoneSteps,
+  activeRunStatusRows,
   alreadyDone,
   appendLine,
   DIRECTED_ROW_TYPES,
@@ -20,6 +21,7 @@ import {
   ledgerEffect,
   ledgerOperation,
   ledgerOperationsFile,
+  managerUnstickEpisodes,
   recordLedgerIntent,
   recordAction,
   recordLedgerOperation,
@@ -1036,6 +1038,241 @@ describe("directed status rows", () => {
     const problems = directedRowProblems("owner-answer", { by: "headless" });
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join("\n")).toContain("by");
+  });
+
+  it("managerUnstickEpisodes groups multiple directed-fix commits by episode, ignores owner rows, and throws in strict mode on missing episode", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:00:00Z",
+        ...validOwnerFix,
+        episode: "owner-ep-1",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: "ep-1",
+        commit: "aaa1111",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        ...validManagerFix,
+        episode: "ep-1",
+        commit: "bbb2222",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        ...validManagerFix,
+        episode: "ep-2",
+        commit: "ccc3333",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows);
+    expect(episodes).toHaveLength(2);
+    expect(episodes.map((e) => e.episode)).toEqual(["ep-1", "ep-2"]);
+    expect(episodes[0]!.commits).toEqual(["aaa1111", "bbb2222"]);
+    expect(episodes[1]!.commits).toEqual(["ccc3333"]);
+
+    const missingEpisodeRow = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:04:00Z",
+      ...validManagerFix,
+      episode: "",
+    };
+    expect(() => managerUnstickEpisodes([missingEpisodeRow], { strict: true })).toThrow(/episode/i);
+    const { episode: _e, ...noEpisode } = validManagerFix;
+    expect(() =>
+      managerUnstickEpisodes(
+        [{ type: "directed-fix", workflow: "build", at: "2026-12-08T10:05:00Z", ...noEpisode }],
+        { strict: true },
+      ),
+    ).toThrow(/episode/i);
+  });
+
+  it("managerUnstickEpisodes captures first effortBefore/modelBefore, last effortAfter/modelAfter, and string or array files across commits", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: "ep-multi",
+        commit: "aaa1111",
+        files: "src/a.ts",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-sonnet-5-5",
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        ...validManagerFix,
+        episode: "ep-multi",
+        commit: "bbb2222",
+        files: ["src/a.ts", "src/b.ts"],
+        effortBefore: "high",
+        effortAfter: "xhigh",
+        modelBefore: "claude-sonnet-5-5",
+        modelAfter: "claude-opus-5-5",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "ep-multi",
+      commits: ["aaa1111", "bbb2222"],
+      files: ["src/a.ts", "src/b.ts"],
+      effortBefore: "medium",
+      effortAfter: "xhigh",
+      modelBefore: "claude-sonnet-5-5",
+      modelAfter: "claude-opus-5-5",
+    });
+  });
+
+  it("managerUnstickEpisodes preserves numeric episode and all-digit commit values written via status row and tracks row counts", () => {
+    const rows = [
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:01:00Z",
+        ...validManagerFix,
+        episode: 1,
+        commit: 1234567,
+      },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        ...validManagerFix,
+        episode: 1,
+        commit: "",
+      },
+    ];
+    const episodes = managerUnstickEpisodes(rows, { strict: true });
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "1",
+      commits: ["1234567"],
+      rows: 2,
+    });
+
+    // Non-finite numeric episode values must still be rejected in strict mode.
+    expect(() =>
+      managerUnstickEpisodes(
+        [
+          {
+            type: "directed-fix",
+            workflow: "build",
+            at: "2026-12-08T10:03:00Z",
+            ...validManagerFix,
+            episode: Number.NaN,
+          },
+        ],
+        { strict: true },
+      ),
+    ).toThrow(/episode/i);
+  });
+
+  it("activeRunStatusRows and managerUnstickEpisodes keep chronological order across rows lacking or carrying unparseable timestamps", () => {
+    const laterFix = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:02:00Z",
+      ...validManagerFix,
+      episode: "ep-order",
+      commit: "bbb2222",
+      effortBefore: "high",
+      effortAfter: "xhigh",
+    };
+    const noAtRow = {
+      type: "note",
+      workflow: "build",
+    };
+    const earlierFix = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "2026-12-08T10:01:00Z",
+      ...validManagerFix,
+      episode: "ep-order",
+      commit: "aaa1111",
+      effortBefore: "medium",
+      effortAfter: "high",
+    };
+
+    // managerUnstickEpisodes must sort timestamped rows chronologically even when a row without `at` sits between them.
+    const episodes = managerUnstickEpisodes([laterFix, noAtRow, earlierFix]);
+    expect(episodes).toHaveLength(1);
+    expect(episodes[0]).toMatchObject({
+      episode: "ep-order",
+      commits: ["aaa1111", "bbb2222"],
+      effortBefore: "medium",
+      effortAfter: "xhigh",
+    });
+
+    // activeRunStatusRows must exclude a prior-run row carrying an unparseable `at` string
+    // and sort active timestamped rows chronologically across a row lacking `at`.
+    const priorUnparseable = {
+      type: "directed-fix",
+      workflow: "build",
+      at: "not-a-timestamp",
+      ...validManagerFix,
+      episode: "ep-prior-bad-at",
+    };
+    const active = activeRunStatusRows(
+      [
+        priorUnparseable,
+        { type: "workflow-started", workflow: "build", at: "2026-12-08T10:00:00Z" },
+        laterFix,
+        noAtRow,
+        earlierFix,
+      ],
+      "build",
+    );
+    expect(active.some((r) => r.episode === "ep-prior-bad-at")).toBe(false);
+    const fixCommits = active.filter((r) => r.type === "directed-fix").map((r) => r.commit);
+    expect(fixCommits).toEqual(["aaa1111", "bbb2222"]);
+  });
+
+  it("activeRunStatusRows excludes prior-run rows that share the exact whole-second timestamp of a later workflow-started", () => {
+    const sameSecond = "2026-12-08T10:00:00Z";
+    const rows: StatusRow[] = [
+      { type: "workflow-started", workflow: "build", at: sameSecond },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: sameSecond,
+        ...validManagerFix,
+        episode: "ep-run1",
+        commit: "aaa1111",
+      },
+      { type: "workflow-failed", workflow: "build", at: sameSecond },
+      { type: "workflow-started", workflow: "build", at: sameSecond },
+      {
+        type: "directed-fix",
+        workflow: "build",
+        at: sameSecond,
+        ...validManagerFix,
+        episode: "ep-run2",
+        commit: "bbb2222",
+      },
+    ];
+
+    const active = activeRunStatusRows(rows, "build");
+    expect(active.some((r) => r.episode === "ep-run1")).toBe(false);
+    expect(active.some((r) => r.type === "workflow-failed")).toBe(false);
+    expect(active.filter((r) => r.type === "directed-fix").map((r) => r.episode)).toEqual([
+      "ep-run2",
+    ]);
   });
 });
 

@@ -21,6 +21,7 @@ import {
 } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
 import type { UnfilledProjectDoc } from "../../checks/after/tools.js";
+import { managerUnstickEpisodes, type StatusRow } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
 import {
   challengeResolution,
@@ -158,6 +159,8 @@ export interface SummaryInput {
   ref?: string;
   /** This run's status rows, in `at` order. */
   rows: Row[];
+  /** Active-run status rows for manager unstick extraction (including workflow-less rows). */
+  unstickRows?: Row[];
   /** The plan files the run worked from, repo-relative path and text. */
   plans: Array<{ path: string; text: string }>;
   /** Current deferrals whose keys this workflow touched since the run started, including closed ones. */
@@ -937,6 +940,33 @@ export function buildSummary(input: SummaryInput): Summary {
     ...legacy,
   ];
   out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
+
+  const statusRows = (input.unstickRows ?? input.rows).filter(
+    (r): r is StatusRow => typeof r.type === "string",
+  );
+  const unsticks = managerUnstickEpisodes(statusRows);
+  if (unsticks.length > 0) {
+    const commitRows = unsticks.reduce((sum, ep) => sum + ep.rows, 0);
+    const cell = (v: string) => oneLine(v).replace(/\|/g, "\\|") || "-";
+    const pair = (before: string, after: string) =>
+      before || after ? `${cell(before)} → ${cell(after)}` : "-";
+    out.push(
+      "",
+      "## Manager Unsticks",
+      "",
+      `Episodes: ${unsticks.length} (${commitRows} commit ${commitRows === 1 ? "row" : "rows"}).`,
+      "",
+      "| Episode | Step | Effort | Model | Commits | Files | Why |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const ep of unsticks) {
+      const commits = ep.commits.map((c) => `\`${cell(c)}\``).join(", ") || "-";
+      const files = ep.files.map((f) => `\`${cell(f)}\``).join(", ") || "-";
+      out.push(
+        `| \`${cell(ep.episode)}\` | ${cell(ep.step)} | ${pair(ep.effortBefore, ep.effortAfter)} | ${pair(ep.modelBefore, ep.modelAfter)} | ${commits} | ${files} | ${cell(ep.why)} |`,
+      );
+    }
+  }
 
   out.push(
     "",

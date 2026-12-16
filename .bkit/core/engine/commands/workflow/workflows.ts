@@ -25,15 +25,18 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import {
+  activeRunStatusRows,
   appendLine,
   DECISION_LEDGER_APPEND_ROW,
   fold,
   lastRun,
+  managerUnstickEpisodes,
   runNumber,
   runOrStepField,
   statusTimestamp,
   type StatusEvent,
   type StatusRow,
+  tsCompare,
   withTargetLock,
 } from "../../ledgers/status.js";
 import {
@@ -58,7 +61,13 @@ import {
   type StatusRow as HoleRow,
 } from "../../checks/status-holes.js";
 import { getWorkflowsRoot } from "../../shared/package-roots.js";
-import { ASK_POINTS, readBkitConfig } from "../../shared/settings.js";
+import {
+  ASK_POINTS,
+  ESCALATE_WORKFLOWS,
+  readBkitConfig,
+  readEscalateSetting,
+  type EscalateWorkflow,
+} from "../../shared/settings.js";
 import { gradeCompliance } from "../comply.js";
 import { minPushOutside, minPushPathspecs } from "../ci/ci.js";
 import { requiredPushGate, runPushGate } from "../ci/push-gate.js";
@@ -69,6 +78,7 @@ import {
   DEV,
   EXIT,
   git,
+  isManagedRun,
   isSharedBranch,
   parseJson,
   repoRoot,
@@ -186,6 +196,10 @@ import type { TipsContext } from "../../cli.js";
 import { tipsText } from "../tips.js";
 import { EXIT_NO_RECORD, requireRecordOnShared, writeStepRow } from "./steps.js";
 import {
+  checkEscalateCap,
+  EXIT_MISSING_ESCALATE_SETTING as EXIT_COUNTERS_MISSING_ESCALATE,
+} from "./counters.js";
+import {
   addAllButCopied,
   removeWorktree,
   resolveFeatureWorktree,
@@ -197,6 +211,8 @@ export const SENTINELS = [".rebase-failed", ".deferred-blocked"] as const;
 
 /** Exit code (start --lock-held): the lock is missing or belongs to another owner. */
 export const EXIT_LOCK_NOT_HELD = 6;
+/** Exit code (fail): managed run hand-off to manager or owner; nothing written or released. */
+export const EXIT_ESCALATE_HANDOFF = 8;
 /** Exit code (handover --push): the branch has an open PR, so nothing was pushed. */
 export const EXIT_OPEN_PR_KEPT = 9;
 /** Exit code (handover, close --flush): a push failed. */
@@ -211,6 +227,8 @@ export const EXIT_NO_INPUT = 13;
 export const EXIT_WRONG_BRANCH = 15;
 /** Exit code (summary): the status file has no run of the workflow. */
 export const EXIT_NO_RUN = 16;
+/** Exit code (fail): managed run missing or invalid bkit.workflows.<workflow>.escalate setting. */
+export const EXIT_MISSING_ESCALATE_SETTING = 17;
 
 // ---------------------------------------------------------------------------
 // Where things live
@@ -608,6 +626,9 @@ const EXIT_NEXT_STEP_REFUSED = 6;
  */
 const NEXT_STEP_SHAPE = /^\/bkit-[a-z0-9-]+(?: [#A-Za-z0-9._-]+)*$/;
 
+/** Path-safe FID slug allowlist: lowercase ASCII alphanumerics and hyphens, starting with an alphanumeric. */
+const FID_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
 const CREDENTIAL_NAME =
   /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL|WEBHOOK|SESSION|(?:KEY|PASS|AUTH|PAT)$|PWD$/i;
 const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@/i;
@@ -788,8 +809,8 @@ async function failVerb(ctx: RunContext): Promise<number> {
   const workflow = workflowName(String(ctx.flags.workflow));
   // An empty value is a placeholder not held yet (the failure came before it was set).
   const fid = str(ctx.flags.fid) || undefined;
-  if (fid !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(fid))
-    throw new CommandError(EXIT.USAGE, `--fid must match /^[a-z0-9][a-z0-9-]*$/ (got: ${fid})`);
+  if (fid !== undefined && !FID_SLUG.test(fid))
+    throw new CommandError(EXIT.USAGE, `--fid must match ${FID_SLUG}: ${fid}`);
   const token = str(ctx.flags.token) || undefined;
   if (token !== undefined && fid === undefined)
     throw new CommandError(EXIT.USAGE, "--token needs --fid");
@@ -806,7 +827,9 @@ async function failVerb(ctx: RunContext): Promise<number> {
   }
   const explicitCause = rawCause as FailureCause | undefined;
 
-  // A refused file is skipped, so the failure below is still recorded and the lock released.
+  // A refused file is skipped, so the failure below (or managed-run hand-off) still proceeds.
+  // Scrub error/stderr files in place before the managed-run hand-off gate (exit 8, 17, or 3)
+  // while keeping EXIT_NEXT_STEP_REFUSED above before any write.
   const { text, refused } = scrubFailureFiles(
     ctx.cwd,
     workflow,
@@ -815,6 +838,86 @@ async function failVerb(ctx: RunContext): Promise<number> {
   );
   for (const { file, reason } of refused)
     ctx.log(`${file}: ${reason}; skipped, not read or quoted`);
+
+  // Managed-run Failure Path hand-off gate: runs before failState, probePr, tracker writes,
+  // and session removal so exit 8 / 17 leave lock, session dir, and status.jsonl untouched.
+  if (
+    isManagedRun(ctx.cwd) &&
+    ctx.flags.escalateDeclined !== true &&
+    token !== undefined &&
+    fid !== undefined &&
+    (ESCALATE_WORKFLOWS as readonly string[]).includes(workflow)
+  ) {
+    const root = repoRoot(ctx.cwd);
+    const month = resolveMonth(root, fid, str(ctx.flags.month) || undefined);
+    const worktree = path.join(root, ".worktrees", fid);
+    const fileFlag = str(ctx.flags.file) || undefined;
+    const shipWorktreeStatus =
+      workflow === "ship" ? path.join(worktree, statusRelPath(month, fid)) : undefined;
+    const status = fileFlag
+      ? path.resolve(ctx.cwd, fileFlag)
+      : shipWorktreeStatus !== undefined && fs.existsSync(shipWorktreeStatus)
+        ? shipWorktreeStatus
+        : statusLocation({ cwd: ctx.cwd, workflow, fid, month }).path;
+    if (
+      fs.existsSync(status) &&
+      lastRun(fold(readStatusEvents(status)), workflow)?.status === "IN_PROGRESS"
+    ) {
+      const tree = fs.existsSync(worktree)
+        ? worktree
+        : (git(ctx.cwd, ["rev-parse", "--show-toplevel"]) ?? root);
+      let cap: ReturnType<typeof checkEscalateCap>;
+      try {
+        cap = checkEscalateCap({
+          cwd: tree,
+          displayCwd: ctx.cwd,
+          file: status,
+          workflow: workflow as EscalateWorkflow,
+        });
+      } catch (err) {
+        if (err instanceof CommandError && err.code === EXIT_COUNTERS_MISSING_ESCALATE) {
+          throw new CommandError(EXIT_MISSING_ESCALATE_SETTING, err.message);
+        }
+        throw err;
+      }
+      if (cap.allowed) {
+        const message = `Managed run hand-off: ${cap.remaining} of ${cap.max} manager unstick episodes remain for ${workflow}. Lock and session stay open; report the failing step and error to the manager (re-run with --escalate-declined if the manager declines).`;
+        ctx.log(message);
+        ctx.emit({
+          handoff: "manager",
+          route: "manager-handoff",
+          used: cap.used,
+          max: cap.max,
+          remaining: cap.remaining,
+          allowance: cap.allowance,
+          grants: cap.grants,
+          ask: cap.ask,
+          limitsFrom: cap.limitsFrom,
+          message,
+        });
+        return EXIT_ESCALATE_HANDOFF;
+      }
+      if (cap.ask) {
+        const message = `Managed run unstick cap reached for ${workflow} (${cap.used}/${cap.max}). Lock and session stay open; ask the owner the printed question verbatim, record owner-pause (reason=escalate) and owner-answer (by=owner), then run grantCommand or re-run with --escalate-declined.`;
+        ctx.log(message);
+        ctx.emit({
+          handoff: "owner",
+          route: "ask-owner",
+          used: cap.used,
+          max: cap.max,
+          remaining: 0,
+          allowance: cap.allowance,
+          grants: cap.grants,
+          ask: true,
+          limitsFrom: cap.limitsFrom,
+          question: cap.question,
+          grantCommand: cap.grantCommand,
+          message,
+        });
+        return EXIT_ESCALATE_HANDOFF;
+      }
+    }
+  }
 
   // State only for a run that took the lock: without the token the failure came
   // before Step 1 locked, and nothing here is this run's to change.
@@ -1610,11 +1713,11 @@ function coverage(tree: string): Record<string, CoverageStats> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Last row of `type` for `workflow`, in `at` order (a union merge may interleave lines). */
+/** Last row of `type` for `workflow`, in chronological `at` order (a union merge may interleave lines). */
 function lastOfType(events: StatusEvent[], type: string, workflow: string) {
   return events
     .filter((e) => e.type === type && e.workflow === workflow)
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .sort((a, b) => tsCompare(a.at, b.at))
     .at(-1) as (StatusEvent & Record<string, unknown>) | undefined;
 }
 
@@ -1870,8 +1973,12 @@ export function closeWorkflow(
   const startAt = started?.at;
   const startMs = startAt ? Date.parse(startAt) : NaN;
   const startKnown = Number.isFinite(startMs) ? startMs : undefined;
-  const runRowsOf =
-    startAt === undefined ? [] : runStatusRows(readStatusEvents(where.status), workflow, startAt);
+  const allCloseRows = readStatusEvents(where.status);
+  const runRowsOf = startAt === undefined ? [] : runStatusRows(allCloseRows, workflow, startAt);
+  const unstickCandidateRows =
+    startAt === undefined
+      ? []
+      : activeRunStatusRows(allCloseRows as StatusRow[], workflow, { startAt });
   const base = typeof started?.parentSha === "string" ? started.parentSha : "";
   const lines = o.squashSha
     ? runLines(where.tree, `${o.squashSha}^`, o.squashSha)
@@ -1944,6 +2051,31 @@ export function closeWorkflow(
           workflow,
           log,
         });
+  const unstickEpisodes = managerUnstickEpisodes(unstickCandidateRows);
+  const plainUnstickText = (value: string, fallback: string): string => {
+    const ascii = value
+      .replace(/[^\x20-\x7e]+/g, " ")
+      .trim()
+      .slice(0, 128)
+      .trim();
+    return ascii.length > 0 ? ascii : fallback;
+  };
+  const unsticksList = unstickEpisodes.map((ep) => ({
+    episode: plainUnstickText(ep.episode, "unknown"),
+    commits: Math.max(1, ep.rows),
+    effortBefore: plainUnstickText(ep.effortBefore, "unknown"),
+    effortAfter: plainUnstickText(ep.effortAfter, "unknown"),
+    modelBefore: plainUnstickText(ep.modelBefore, "unknown"),
+    modelAfter: plainUnstickText(ep.modelAfter, "unknown"),
+  }));
+  const unsticks =
+    unsticksList.length > 0
+      ? {
+          episodes: unsticksList.length,
+          rows: unstickEpisodes.reduce((sum, ep) => sum + ep.rows, 0),
+          list: unsticksList,
+        }
+      : undefined;
   const outcomeRow = {
     kind: "outcome",
     by,
@@ -1997,6 +2129,7 @@ export function closeWorkflow(
     testsLock: testsLockBlock(runRowsOf),
     ...(context === undefined ? {} : { context }),
     ...(models === undefined ? {} : { models }),
+    ...(unsticks === undefined ? {} : { unsticks }),
     ...(cov ? { ship: { coverage: cov } } : {}),
   };
   const stats = path.join(where.tree, ".bkit", "stats.jsonl");
@@ -2601,6 +2734,9 @@ function summaryVerb(ctx: RunContext): number {
   if (started === undefined)
     throw new CommandError(EXIT_NO_RUN, `${file} has no ${workflow} run (no workflow-started row)`);
   const rows = runStatusRows(events, workflow, started.at);
+  const unstickRows = activeRunStatusRows(events as StatusRow[], workflow, {
+    startAt: started.at,
+  });
   const startMs = Date.parse(started.at);
   const rel = (abs: string) => path.relative(tree, abs).split(path.sep).join("/");
   const given = list(ctx.flags.plan).map((p) => path.resolve(ctx.cwd, p));
@@ -2684,6 +2820,7 @@ function summaryVerb(ctx: RunContext): number {
     fid,
     ref: refOf(fid, readIssueTracker(tree)),
     rows,
+    unstickRows,
     plans: plans.map((p) => ({ path: rel(p), text: fs.readFileSync(p, "utf-8") })),
     deferrals,
     agentDecisions: agentDecisions as Array<Record<string, unknown>>,
@@ -3095,11 +3232,17 @@ export const workflowsCommand: CommandSpec = {
         if (holeyWarning !== null) ctx.log(holeyWarning);
         let row: Record<string, unknown> | null = null;
         if (!resumed) {
-          // The run's limits, frozen here: `counters route` reads them for the whole run.
+          // The run's limits, frozen here: `counters route` and `counters escalate` read them for the whole run.
           const asks = readBkitConfig(where.tree).asks;
-          const limits = Object.fromEntries(
+          const limits: Record<string, unknown> = Object.fromEntries(
             ASK_POINTS.filter((p) => p.startsWith(`${workflow}.`)).map((p) => [p, asks[p]]),
           );
+          if ((ESCALATE_WORKFLOWS as readonly string[]).includes(workflow)) {
+            const esc = readEscalateSetting(where.tree, workflow as EscalateWorkflow);
+            if (esc.ok) {
+              limits[`${workflow}.escalate`] = { ask: esc.ask, maxEscalate: esc.maxEscalate };
+            }
+          }
           let progress: string | undefined;
           try {
             progress = sessionPublication(ctx.cwd, str(ctx.flags.sessionDir), workflow)?.invocation;
@@ -3211,6 +3354,11 @@ export const workflowsCommand: CommandSpec = {
           help: "with --post: the issue id when there is no --fid yet",
         },
         {
+          name: "escalate-declined",
+          type: "boolean",
+          help: "managed run: manager declined unstick or owner chose Stop; bypass hand-off and run the Failure Path",
+        },
+        {
           name: "cause",
           type: "string",
           help: `closed-list failure cause (${FAILURE_CAUSES_LIST.join("|")}); derived from failure signals when omitted`,
@@ -3240,14 +3388,32 @@ export const workflowsCommand: CommandSpec = {
         labelsWrite:
           "with --post: the label and state write, read fresh from the issue: {done: true, action: labels} | {done: false, action, reason} (write `labels` / `trackerState` via the tracker MCP) | {skipped}",
         sessionRemoved: SESSION_REMOVED_OUTPUT,
+        handoff: "on exit 8: manager | owner",
+        route: "on exit 8: manager-handoff | ask-owner",
+        used: "on exit 8: distinct manager unstick episodes used in the active run",
+        max: "on exit 8: effective manager unstick cap",
+        remaining: "on exit 8: manager unstick episodes remaining",
+        allowance: "on exit 8: base maxEscalate allowance",
+        grants: "on exit 8: owner allowance-granted rows for <workflow>.escalate",
+        ask: "on exit 8: true when escalate.ask is true and the run is not headless",
+        limitsFrom: "on exit 8: run | package.json",
+        question: "on exit 8 (handoff=owner): owner question to ask verbatim",
+        grantCommand: "on exit 8 (handoff=owner): ready bkit counters grant command",
+        message: "on exit 8: self-contained hand-off guidance",
       },
       textOmit: ["row"],
       exitCodes: {
+        [EXIT_NO_STATUS]:
+          "managed run: status.jsonl is invalid or a manager directed-fix row lacks a non-empty episode; error/stderr files are scrubbed in place while lock, session dir, and status.jsonl stay untouched",
         [EXIT_NEXT_STEP_REFUSED]:
           "a refused --next-step (not one /bkit-* command line, or an unsubstituted placeholder): refused before any write, so the call can run again without it",
         [EXIT_SPLIT_BUCKET]: "no --month and the feature has logs in more than one month bucket",
         [EXIT_REMOVE_FAILED]:
           "the lock file is still there after removing it (everything else was done; the comment says so)",
+        [EXIT_ESCALATE_HANDOFF]:
+          "managed run hand-off: error/stderr files are scrubbed in place while lock, session dir, and status.jsonl stay untouched; follow handoff (manager or owner)",
+        [EXIT_MISSING_ESCALATE_SETTING]:
+          "managed run: bkit.workflows.<workflow>.escalate is missing or invalid in package.json; error/stderr files are scrubbed in place while lock, session dir, and status.jsonl stay untouched",
       },
       run: failVerb,
     },

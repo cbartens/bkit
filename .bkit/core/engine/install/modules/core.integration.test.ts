@@ -34,6 +34,7 @@ import { readInstallingVersion } from "../../shared/package-json";
 import { getBkitDocsRoot, getPkgRoot, getTemplatesRoot } from "../../shared/package-roots";
 import { BKIT_GATE_CHANGED_SCRIPT, BKIT_GATE_SCRIPTS } from "../manifest";
 import { readBkitConfig } from "../../shared/settings";
+import { runUninstall } from "../../commands/install/uninstall";
 import { hashFile, readBkitVersion, readManagedVersion, writeBkitVersion } from "../version-file";
 import { applyTokens } from "../placeholders";
 import {
@@ -1382,6 +1383,7 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
       challenge: { ask: false, maxAttempts: 2 },
       tests: { ask: false, maxAttempts: 2 },
       holistic: { ask: false, maxAttempts: 2 },
+      escalate: { ask: true, maxEscalate: 2 },
       publish: { remote: true, local: true },
     });
   });
@@ -1390,16 +1392,19 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     seed({});
     run();
     const workflows = JSON.parse(read()).bkit.workflows;
-    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 } });
+    const esc = { ask: true, maxEscalate: 2 };
+    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
+    expect(workflows.plan).toEqual({ escalate: esc });
     const off = { ask: false, maxAttempts: 2 };
     expect(workflows.build).toMatchObject({
       verify: off,
       holistic: off,
       challenge: off,
       tests: off,
+      escalate: esc,
     });
-    expect(workflows.debug).toEqual({ fix: off, soak: off });
-    expect(workflows.ship).toEqual({ merge: off });
+    expect(workflows.debug).toEqual({ fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toEqual({ merge: off, escalate: esc });
   });
 
   it("upgrade keeps an existing consumer ask true on non-grill points", () => {
@@ -1414,15 +1419,17 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     run();
     const workflows = JSON.parse(read()).bkit.workflows;
     const off = { ask: false, maxAttempts: 2 };
+    const esc = { ask: true, maxEscalate: 2 };
     expect(workflows.build).toMatchObject({
       verify: { ask: true, maxAttempts: 3 },
       holistic: off,
       challenge: off,
       tests: off,
+      escalate: esc,
     });
-    expect(workflows.debug).toEqual({ fix: off, soak: off });
-    expect(workflows.ship).toEqual({ merge: { ask: true, maxAttempts: 2 } });
-    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 } });
+    expect(workflows.debug).toEqual({ fix: off, soak: off, escalate: esc });
+    expect(workflows.ship).toEqual({ merge: { ask: true, maxAttempts: 2 }, escalate: esc });
+    expect(workflows.design).toEqual({ grill: { ask: true, maxTurns: 6 }, escalate: esc });
   });
 
   it("install seeds a build.holistic block and keeps an existing one", () => {
@@ -1446,6 +1453,41 @@ describe("seedBkitDefaults (via seedCorePackageJsonScripts)", () => {
     const build = JSON.parse(read()).bkit.workflows.build;
     expect(build.publish).toEqual({ remote: true, local: true });
     expect(build.verify).toEqual({ ask: false, maxAttempts: 2 });
+  });
+
+  it("seeds bkit.workflows.<workflow>.escalate for all five workflows while preserving existing values", async () => {
+    seed({});
+    run();
+    const seeded = JSON.parse(read()).bkit.workflows;
+    for (const wf of ["design", "plan", "build", "debug", "ship"] as const) {
+      expect(seeded[wf]?.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    }
+
+    seed({
+      bkit: {
+        workflows: {
+          plan: { escalate: { ask: false, maxEscalate: 0 } },
+          build: { escalate: { maxEscalate: 4 } },
+        },
+      },
+    });
+    run();
+    const preserved = JSON.parse(read()).bkit.workflows;
+    expect(preserved.plan.escalate).toEqual({ ask: false, maxEscalate: 0 });
+    expect(preserved.build.escalate).toEqual({ ask: true, maxEscalate: 4 });
+    expect(preserved.design.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    expect(preserved.debug.escalate).toEqual({ ask: true, maxEscalate: 2 });
+    expect(preserved.ship.escalate).toEqual({ ask: true, maxEscalate: 2 });
+
+    await runUninstall(["core"], {
+      cwd: process.cwd(),
+      dryRun: false,
+      force: false,
+      nuke: false,
+      yes: true,
+      logPrefix: "[bkit-test]",
+    });
+    expect(JSON.parse(read()).bkit).toBeUndefined();
   });
 
   it("leaves a non-object nested block alone", () => {
@@ -1725,7 +1767,10 @@ describe("migrateBkitLayout (via seedCorePackageJsonScripts)", () => {
     const bkit = bkitKey() as Record<string, Record<string, unknown>>;
     expect(bkit.tracker!.default).toBe("github");
     expect(bkit.workflows!.minFreeGb).toBe(12);
-    expect(bkit.workflows!.ship).toEqual({ merge: { ask: false, maxAttempts: 2 } });
+    expect(bkit.workflows!.ship).toEqual({
+      merge: { ask: false, maxAttempts: 2 },
+      escalate: { ask: true, maxEscalate: 2 },
+    });
     expect(bkit.testing!.ciSkipPaths).toEqual([]);
     expect(bkit).not.toHaveProperty("disk");
     expect(touched(run())).toBe(false);

@@ -104,6 +104,8 @@ A `bkit` command that fails before any write prints a structured error with `eff
 
 **Decision rows in the run summary.** Each decision revision a run appends is linked by a `decision-ledger-append` row in that run's `status.jsonl`, carrying the invocation, step, key and exact `ts`. `bkit workflows summary` matches the links to canonical winning rows, so the summary lists only its own run's agent-written rows, each with its key, step and deciding goal under `## Decisions Taken Without You`. If the ledger write succeeds and the link write fails, the call exits with the stage error `decision rows reached {ledger}, but linking them to the run's status.jsonl failed (...); repeat the identical call (operation {id}) to finish the link`. An in-run decision append with no `--operation` gets one the engine issues from the invocation and the rows, so repeating the identical call writes the missing link and no second ledger row. Agent-written rows since the run began that have no link (legacy rows, or another run's) are not attributed: the summary prints one line saying linkage is unavailable and how many rows it skipped.
 
+**Manager unsticks in the run summary and managed Failure Path hand-off.** When active-run `directed-fix` (`by: manager`) rows exist in `status.jsonl`, `bkit workflows summary` emits `## Manager Unsticks` with distinct episode count, commit row count, step, effort and model before and after, commits, files and why, omitting the section when zero episodes exist and excluding `by: owner` rows. In a managed run, `bkit workflows fail` exits 8 (`handoff: "manager"` or `"owner"`) before writing or releasing the lock while episodes remain or owner confirmation is needed, and exits 17 when `bkit.workflows.<workflow>.escalate` is missing or invalid.
+
 ## Log Format
 
 `.bkit/core/engine/shared/log-prefix.ts` supplies the install-side prefix. The noun/verb dispatcher in `.bkit/core/engine/commands/lib.ts` uses `logTag(noun)` and separate stdout and stderr writers. A diagnostic identifies the subsystem and the event. Keep credentials, personal identifiers and raw provider payloads out of diagnostics. Private harvest inputs and tracker attribution have separate handling in `docs/security.md` § PII.
@@ -138,7 +140,7 @@ Compliance grader stderr. Canonical grep patterns:
 
 ### `[bkit-telemetry]` prefix
 
-`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit workflows fail` also appends a best-effort `ending: "failed"` `outcome` row (with `cause`, `failedStep`, five-way time `split`, and `testsLock`) when the run holds its lock token and status log. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. Grep patterns:
+`bkit workflows close` writes the `counter` + `outcome` rows via `bkit ledgers append --ledger=stats`; a failed append is logged (`telemetryWritten` false), the close continues. `bkit workflows fail` also appends a best-effort `ending: "failed"` `outcome` row (with `cause`, `failedStep`, five-way time `split`, and `testsLock`) when the run holds its lock token and status log. `bkit runs dispatch` re-appends the outcome with its CI dispatch, fail-open too. When `outcome.unsticks` is present, the close markdown table from `workflowTelemetry` includes an `unsticks.episodes` row alongside the run's other metrics. Grep patterns:
 
 - `[bkit-telemetry] stats rows not written: {reason}` — close append failed (row refused or file write failed).
 - `[bkit-telemetry] stats.jsonl not found — no telemetry rows yet` — in the close `report` when the ledger is absent.
@@ -207,7 +209,7 @@ Run-completeness check (`checks/status-holes.ts`, `bkit completeness check`). Ad
 
 ### `[bkit-stats]` prefix
 
-`bkit stats` stderr; the report itself goes to stdout and `.bkit/stats.md`. Always exits 0.
+`bkit stats` stderr; the report itself goes to stdout and `.bkit/stats.md`. Always exits 0. When a source's outcomes record manager unsticks, the report emits `### Manager unsticks` with episode, run and commit row totals plus a before/after effort and model transition table, and omits the section when zero episodes are recorded.
 
 - `[bkit-stats] wrote .bkit/stats.md` — report written.
 - `[bkit-stats] stats error (fail-open): {message}` — unhandled error; nothing written.

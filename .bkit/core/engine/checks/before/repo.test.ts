@@ -11,6 +11,7 @@ import {
   detectBkitNotOnPath,
   detectBuildPublish,
   detectInvalidAutoCompactWindow,
+  detectInvalidEscalateSettings,
   detectInvalidTaskCaps,
   detectTaskCapFormStale,
   detectUnmarkedPlans,
@@ -202,6 +203,45 @@ describe("detectInvalidTaskCaps", () => {
     expect(finding!.detect).not.toContain("maxTestsPerGroup");
     expect(finding!.action).toContain("`bkit.workflows.tasks.maxPerGroup` (default 5)");
     expect(finding!.action).toContain("`bkit.workflows.tasks.maxTestsPerTask` (default 10)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// detectInvalidEscalateSettings
+// ---------------------------------------------------------------------------
+
+describe("detectInvalidEscalateSettings", () => {
+  const pkg = (bkit: unknown) =>
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify({ bkit }), "utf-8");
+
+  it("detectInvalidEscalateSettings flags invalid escalate ask or maxEscalate values", () => {
+    expect(detectInvalidEscalateSettings(tmpDir)).toBeNull();
+    pkg({
+      workflows: {
+        design: { escalate: { ask: true, maxEscalate: 2 } },
+        plan: { escalate: { ask: false, maxEscalate: 0 } },
+        build: { escalate: { ask: true, maxEscalate: 2 } },
+        debug: { escalate: { ask: true, maxEscalate: 2 } },
+        ship: { escalate: { ask: true, maxEscalate: 2 } },
+      },
+    });
+    expect(detectInvalidEscalateSettings(tmpDir)).toBeNull();
+
+    pkg({
+      workflows: {
+        build: { escalate: { ask: "yes", maxEscalate: -1 } },
+        plan: { escalate: "bad" },
+      },
+    });
+    const finding = detectInvalidEscalateSettings(tmpDir);
+    expect(finding).toMatchObject({
+      id: "bkit-escalate-settings-invalid",
+      severity: "advisory",
+    });
+    expect(finding!.detect).toContain("bkit.workflows.build.escalate.ask");
+    expect(finding!.detect).toContain("bkit.workflows.build.escalate.maxEscalate");
+    expect(finding!.detect).toContain("bkit.workflows.plan.escalate");
+    expect(finding!.action).toContain("package.json");
   });
 });
 

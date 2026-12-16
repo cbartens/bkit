@@ -6,6 +6,7 @@ import { coversList } from "./plans.js";
 import { issueIdOf } from "./fids.js";
 import { decisionFileHeader, decisionHeader, decisionItems, decisionRows, gateRerunAtCounts, hasOwnerPlanReview, isPlanReviewHeader, settledPause, suppressedPlanReviewFiles, unwrittenPause, } from "./open-decision.js";
 import { parsePlanBlocks } from "./plan-blocks.js";
+import { managerUnstickEpisodes } from "../../ledgers/status.js";
 import { oneLine } from "../../shared/text.js";
 import { challengeResolution, challengeRowVerdict, taskVerified, } from "./summary-findings.js";
 import { RED_STEP, redTestsOf, TAKEOVER_STEP } from "./tests.js";
@@ -736,6 +737,19 @@ export function buildSummary(input) {
         ...legacy,
     ];
     out.push("", "## Decisions Taken Without You", "", ...(taken.length > 0 ? taken : ["None"]));
+    const statusRows = (input.unstickRows ?? input.rows).filter((r) => typeof r.type === "string");
+    const unsticks = managerUnstickEpisodes(statusRows);
+    if (unsticks.length > 0) {
+        const commitRows = unsticks.reduce((sum, ep) => sum + ep.rows, 0);
+        const cell = (v) => oneLine(v).replace(/\|/g, "\\|") || "-";
+        const pair = (before, after) => before || after ? `${cell(before)} → ${cell(after)}` : "-";
+        out.push("", "## Manager Unsticks", "", `Episodes: ${unsticks.length} (${commitRows} commit ${commitRows === 1 ? "row" : "rows"}).`, "", "| Episode | Step | Effort | Model | Commits | Files | Why |", "| --- | --- | --- | --- | --- | --- | --- |");
+        for (const ep of unsticks) {
+            const commits = ep.commits.map((c) => `\`${cell(c)}\``).join(", ") || "-";
+            const files = ep.files.map((f) => `\`${cell(f)}\``).join(", ") || "-";
+            out.push(`| \`${cell(ep.episode)}\` | ${cell(ep.step)} | ${pair(ep.effortBefore, ep.effortAfter)} | ${pair(ep.modelBefore, ep.modelAfter)} | ${commits} | ${files} | ${cell(ep.why)} |`);
+        }
+    }
     out.push("", "## Steps", "", "| Step | Verdict | Failures | Attempts | Artifact |", "| --- | --- | --- | --- | --- |");
     for (const g of groups) {
         const { row } = lastOf(g);

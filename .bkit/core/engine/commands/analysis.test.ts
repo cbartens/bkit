@@ -20,6 +20,7 @@ import {
   computeRegression,
   computeRunFigures,
   computeTestsLockBusy,
+  computeUnstickStats,
   computeVersionCompliance,
   newFailuresThisRun,
   runAnalysis,
@@ -1751,5 +1752,294 @@ describe("computeCompactionAdvice and computeAgentContext empty-byAgent guard", 
     expect(report.byAgent).toEqual([
       { agent: "orchestrator", subagents: 1, runs: 1, peak: 120_000, overCap: 0 },
     ]);
+  });
+});
+
+describe("computeUnstickStats", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-analysis-unsticks-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("computeUnstickStats aggregates episodes, runs, rows, and effort/model transitions", () => {
+    const r1 = {
+      ...outcomeRow(1_700_000_010_000, 120, 3),
+      unsticks: {
+        episodes: 2,
+        rows: 3,
+        list: [
+          {
+            episode: "ep-1",
+            commits: 2,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          {
+            episode: "ep-2",
+            commits: 1,
+            effortBefore: "high",
+            effortAfter: "xhigh",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    } as OutcomeRow;
+    const r2 = {
+      ...outcomeRow(1_700_000_020_000, 80, 2),
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "ep-3",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    } as OutcomeRow;
+    const r3 = outcomeRow(1_700_000_030_000, 40, 1);
+
+    const stats = computeUnstickStats([r1, r2, r3]);
+    expect(stats.runs).toBe(2);
+    expect(stats.episodes).toBe(3);
+    expect(stats.rows).toBe(4);
+    expect(stats.transitions).toHaveLength(2);
+    expect(stats.transitions).toEqual(
+      expect.arrayContaining([
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 2,
+        },
+        {
+          effortBefore: "high",
+          effortAfter: "xhigh",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ]),
+    );
+
+    const figures = computeRunFigures([r1, r2, r3], [], []);
+    expect(figures.unsticks).toEqual(stats);
+  });
+
+  it("computeUnstickStats ignores outcomes without unsticks and keeps workflow and utility apart", () => {
+    const empty = computeUnstickStats([outcomeRow(1_700_000_000_001, 100, 2)]);
+    expect(empty).toEqual({ runs: 0, episodes: 0, rows: 0, transitions: [] });
+
+    const wfWithUnsticks = {
+      ...outcomeRow(1_700_000_040_000, 100, 2),
+      by: { workflow: "build", step: "build-close-workflow" },
+      unsticks: {
+        episodes: 2,
+        rows: 3,
+        list: [
+          {
+            episode: "wf-ep-1",
+            commits: 2,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          {
+            episode: "wf-ep-2",
+            commits: 1,
+            effortBefore: "high",
+            effortAfter: "xhigh",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+        ],
+      },
+    };
+    const wfWithoutUnsticks = {
+      ...outcomeRow(1_700_000_045_000, 50, 1),
+      by: { workflow: "ship", step: "ship-close-workflow" },
+    };
+    const utilWithUnsticks = {
+      ...outcomeRow(1_700_000_050_000, 60, 1),
+      by: { workflow: "utility", step: "utility-close" },
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "util-ep-1",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "gpt-5.4",
+            modelAfter: "gpt-5.4",
+          },
+        ],
+      },
+    };
+
+    const statsPath = path.join(tmpDir, "stats.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      [wfWithUnsticks, wfWithoutUnsticks, utilWithUnsticks]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks.runs).toBe(1);
+    expect(report.runs.workflow.unsticks.episodes).toBe(2);
+    expect(report.runs.workflow.unsticks.rows).toBe(3);
+    expect(report.runs.utility.unsticks.runs).toBe(1);
+    expect(report.runs.utility.unsticks.episodes).toBe(1);
+    expect(report.runs.utility.unsticks.rows).toBe(1);
+    expect(report.runs.utility.unsticks.transitions).toEqual([
+      {
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "gpt-5.4",
+        modelAfter: "gpt-5.4",
+        episodes: 1,
+      },
+    ]);
+  });
+
+  it("computeUnstickStats skips null, non-array list, missing string fields, and non-finite unsticks payloads without throwing or poisoning totals", () => {
+    const withUnsticks = (ts: number, unsticks: unknown): OutcomeRow => {
+      const row = outcomeRow(ts, 60, 1);
+      Object.defineProperty(row, "unsticks", { value: unsticks, enumerable: true });
+      return row;
+    };
+
+    const validWithMixedList = withUnsticks(1_700_000_060_000, {
+      episodes: 1,
+      rows: 2,
+      list: [
+        null,
+        { effortBefore: "medium" },
+        { effortBefore: 1, effortAfter: "high", modelBefore: "m", modelAfter: "m" },
+        {
+          episode: "ep-ok",
+          commits: 2,
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+        },
+      ],
+    });
+
+    const stats = computeUnstickStats([
+      withUnsticks(1_700_000_051_000, null),
+      withUnsticks(1_700_000_052_000, "malformed"),
+      withUnsticks(1_700_000_053_000, []),
+      withUnsticks(1_700_000_054_000, { episodes: 1, rows: 1 }),
+      withUnsticks(1_700_000_055_000, { episodes: 1, rows: 1, list: "not-an-array" }),
+      withUnsticks(1_700_000_056_000, { episodes: Number.NaN, rows: 1, list: [] }),
+      withUnsticks(1_700_000_057_000, { episodes: Number.POSITIVE_INFINITY, rows: 1, list: [] }),
+      withUnsticks(1_700_000_058_000, { episodes: 1, rows: Number.NaN, list: [] }),
+      withUnsticks(1_700_000_059_000, { episodes: 1.5, rows: 1, list: [] }),
+      withUnsticks(1_700_000_059_500, { episodes: 1, rows: -1, list: [] }),
+      validWithMixedList,
+    ]);
+
+    expect(stats).toEqual({
+      runs: 1,
+      episodes: 1,
+      rows: 2,
+      transitions: [
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ],
+    });
+
+    const statsPath = path.join(tmpDir, "malformed-unsticks.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      [
+        { ...outcomeRow(1_700_000_061_000, 50, 1), unsticks: null },
+        { ...outcomeRow(1_700_000_062_000, 50, 1), unsticks: { episodes: 1, rows: 1 } },
+        validWithMixedList,
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks).toEqual(stats);
+  });
+
+  it("computeUnstickStats skips malformed unsticks blocks without crashing runAnalysis", () => {
+    const statsPath = path.join(tmpDir, "malformed-unsticks-run-analysis.jsonl");
+    const validRow = {
+      ...outcomeRow(1_700_000_070_000, 90, 2),
+      unsticks: {
+        episodes: 1,
+        rows: 1,
+        list: [
+          {
+            episode: "ep-valid",
+            commits: 1,
+            effortBefore: "medium",
+            effortAfter: "high",
+            modelBefore: "claude-opus-4-7",
+            modelAfter: "claude-opus-4-7",
+          },
+          { effortBefore: "medium", effortAfter: 42, modelBefore: "m", modelAfter: "m" },
+        ],
+      },
+    };
+    fs.writeFileSync(
+      statsPath,
+      [
+        { ...outcomeRow(1_700_000_071_000, 50, 1), unsticks: null },
+        {
+          ...outcomeRow(1_700_000_072_000, 50, 1),
+          unsticks: { episodes: 1, rows: 1, list: "not-an-array" },
+        },
+        { ...outcomeRow(1_700_000_073_000, 50, 1), unsticks: { episodes: 0, rows: 0, list: [] } },
+        validRow,
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+      "utf-8",
+    );
+
+    expect(() => runAnalysis([statsPath])).not.toThrow();
+    const report = runAnalysis([statsPath]);
+    expect(report.runs.workflow.unsticks).toEqual({
+      runs: 1,
+      episodes: 1,
+      rows: 1,
+      transitions: [
+        {
+          effortBefore: "medium",
+          effortAfter: "high",
+          modelBefore: "claude-opus-4-7",
+          modelAfter: "claude-opus-4-7",
+          episodes: 1,
+        },
+      ],
+    });
   });
 });

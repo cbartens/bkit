@@ -700,6 +700,21 @@ export const MODEL_ENTRY_AGENT = /^[A-Za-z0-9._:-]{1,128}$/;
 /** A `ModelEntry` model or effort: printable ASCII, 1-128 characters. */
 export const MODEL_ENTRY_TEXT = /^[\x20-\x7e]{1,128}$/;
 
+export interface UnstickEpisodeStat {
+  episode: string;
+  commits: number;
+  effortBefore: string;
+  effortAfter: string;
+  modelBefore: string;
+  modelAfter: string;
+}
+
+export interface UnsticksBlock {
+  episodes: number;
+  rows: number;
+  list: UnstickEpisodeStat[];
+}
+
 export const OUTCOME_ENDINGS: Set<string> = new Set(["done", "close-failed", "held", "failed"]);
 
 export const FAILURE_CAUSES_LIST = [
@@ -760,6 +775,8 @@ export interface OutcomePayload {
   context?: ContextBlock;
   /** One entry for the main chat and one per subagent prompt; absent on older rows. */
   models?: ModelEntry[];
+  /** Manager unstick episodes recorded in `status.jsonl` during this run; omitted when 0. */
+  unsticks?: UnsticksBlock;
   ship?: { coverage?: { unit?: CoverageStats; integration?: CoverageStats; e2e?: CoverageStats } };
 }
 
@@ -2202,6 +2219,59 @@ export function validate(event: unknown): ValidationResult {
         }
       }
     }
+    const unsticks = e["unsticks"];
+    if (unsticks !== undefined) {
+      if (!isObj(unsticks) || !Array.isArray(unsticks["list"])) {
+        return {
+          ok: false,
+          reason: "outcome unsticks must be an object with episodes, rows, and a list array",
+        };
+      }
+      const episodes = unsticks["episodes"];
+      const rows = unsticks["rows"];
+      const list = unsticks["list"];
+      if (typeof episodes !== "number" || !Number.isInteger(episodes) || episodes < 0) {
+        return { ok: false, reason: "outcome unsticks.episodes must be a non-negative integer" };
+      }
+      if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 0) {
+        return { ok: false, reason: "outcome unsticks.rows must be a non-negative integer" };
+      }
+      if (episodes !== list.length) {
+        return {
+          ok: false,
+          reason: `outcome unsticks.episodes (${episodes}) must match list.length (${list.length})`,
+        };
+      }
+      let commitSum = 0;
+      for (const [i, item] of list.entries()) {
+        if (!isObj(item)) {
+          return { ok: false, reason: `outcome unsticks.list[${i}] must be an object` };
+        }
+        const commits = item["commits"];
+        if (typeof commits !== "number" || !Number.isInteger(commits) || commits < 1) {
+          return {
+            ok: false,
+            reason: `outcome unsticks.list[${i}].commits must be a positive integer`,
+          };
+        }
+        commitSum += commits;
+        for (const f of ["episode", "effortBefore", "effortAfter", "modelBefore", "modelAfter"]) {
+          const val = item[f];
+          if (typeof val !== "string" || !MODEL_ENTRY_TEXT.test(val)) {
+            return {
+              ok: false,
+              reason: `outcome unsticks.list[${i}].${f} must be printable ASCII of 1-128 characters`,
+            };
+          }
+        }
+      }
+      if (rows !== commitSum) {
+        return {
+          ok: false,
+          reason: `outcome unsticks.rows (${rows}) must match sum of list commits (${commitSum})`,
+        };
+      }
+    }
     const outcomeCompProblem = compactionBoundsProblem("outcome", e);
     if (outcomeCompProblem !== undefined) return { ok: false, reason: outcomeCompProblem };
     const isNonNegFinite = (v: unknown): v is number =>
@@ -2864,6 +2934,7 @@ export function workflowTelemetry(result: FoldFromResult, workflow?: string): Te
     show("ledgers.friction.added", (r) => r.ledgers?.friction?.added);
     show("ledgers.deferrals.added", (r) => r.ledgers?.deferrals?.added);
     show("ledgers.failures.added", (r) => r.ledgers?.failures?.added);
+    show("unsticks.episodes", (r) => r.unsticks?.episodes);
   }
 
   // Compliance — this run's rows: the run row's run.parentSha, else the newest

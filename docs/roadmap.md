@@ -24,6 +24,15 @@ Apply [#1080 — How to organise work in the tracker](https://github.com/cbarten
 ## bkit
 
 _(refreshed 2026-12-16T23:10:31Z)_
+_(refreshed 2026-12-16T21:38:20Z)_
+_(refreshed 2026-12-16T14:41:32Z)_
+_(refreshed 2026-12-16T13:15:58Z)_
+_(refreshed 2026-12-16T09:17:59Z)_
+_(refreshed 2026-12-16T08:06:23Z)_
+_(refreshed 2026-12-15T17:55:57Z)_
+_(refreshed 2026-12-15T18:36:37Z)_
+_(refreshed 2026-12-15T09:11:58Z)_
+_(refreshed 2026-12-15T09:40:05Z)_
 
 ### Design
 
@@ -109,6 +118,7 @@ _(refreshed 2026-12-16T23:10:31Z)_
 | 1177-build-challenge-judge | Feature 1177-build-challenge-judge reached BUILT after build close. | 1796625737126 |
 | 1178-plans-carry-issue | Feature 1178-plans-carry-issue reached BUILT after build close. | 1796617261731 |
 | 1180-rules-one-decision | Feature 1180-rules-one-decision reached BUILT after build close. | 1797051009666 |
+| 1188-engine-enforce-manager | Feature 1188-engine-enforce-manager reached BUILT after build close. | 1797457100307 |
 | 1214-build-recording-fix | Feature 1214-build-recording-fix reached BUILT after build close. | 1797235941507 |
 | 1215-verifiers-flag-owner | Feature 1215-verifiers-flag-owner reached BUILT after build close. | 1797247950633 |
 | 1216-holistic-fix-edits | Feature 1216-holistic-fix-edits reached BUILT after build close. | 1797258372098 |

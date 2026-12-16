@@ -4,7 +4,7 @@
     "reason": "1237: shared findings engine challenge prompts and build workflow validation"
   },
   "workflows": {
-    "ceiling": 56541,
-    "reason": "1237: shared findings engine challenge prompts and build workflow validation"
+    "ceiling": 57183,
+    "reason": "1188: Failure Path exit-8 manager/owner handoff and exit-17 clauses across 5 phase workflows"
   }
 }

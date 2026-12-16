@@ -26,6 +26,16 @@ export const ASK_POINTS = [
     "debug.soak",
     "ship.merge",
 ];
+/** Workflows that carry a `bkit.workflows.<workflow>.escalate` manager-unstick cap. */
+export const ESCALATE_WORKFLOWS = ["design", "plan", "build", "debug", "ship"];
+/** Seeded install/upgrade values for `bkit.workflows.<workflow>.escalate` (never a runtime fallback). */
+export const SEEDED_ESCALATE_DEFAULTS = {
+    design: { ask: true, maxEscalate: 2 },
+    plan: { ask: true, maxEscalate: 2 },
+    build: { ask: true, maxEscalate: 2 },
+    debug: { ask: true, maxEscalate: 2 },
+    ship: { ask: true, maxEscalate: 2 },
+};
 /** The limit key a point's block holds. */
 export const limitKey = (point) => point === "design.grill" ? "maxTurns" : "maxAttempts";
 /** Minimum accepted `bkit.autoCompactWindow` token count. */
@@ -101,6 +111,7 @@ function trackerStates(raw, defaults) {
 const parseDepUpdater = (v) => v === "none" || DEP_UPDATERS.includes(v) ? v : null;
 const TASK_CAP_KEYS = Object.keys(CONFIG_DEFAULTS.tasks);
 const validCap = (v) => Number.isInteger(v) && v >= 1;
+const validMaxEscalate = (v) => Number.isInteger(v) && v >= 0;
 const validAutoCompactWindow = (v) => Number.isInteger(v) &&
     v >= AUTO_COMPACT_WINDOW_MIN &&
     v <= AUTO_COMPACT_WINDOW_MAX;
@@ -188,6 +199,62 @@ export function invalidAskSettings(workflows) {
             bad.push(`${point}.${key}`);
     }
     return bad;
+}
+/**
+ * The dotted keys under `bkit.workflows` where a set `<workflow>.escalate` block is invalid:
+ * non-object block, non-boolean `ask`, or `maxEscalate` not an integer >= 0.
+ */
+export function invalidEscalateSettings(workflows) {
+    const set = record(workflows);
+    const bad = [];
+    for (const workflow of ESCALATE_WORKFLOWS) {
+        const wfBlock = set[workflow];
+        if (wfBlock === null || typeof wfBlock !== "object" || Array.isArray(wfBlock))
+            continue;
+        const raw = wfBlock.escalate;
+        if (raw === undefined)
+            continue;
+        const point = `${workflow}.escalate`;
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+            bad.push(point);
+            continue;
+        }
+        const block = raw;
+        if (typeof block.ask !== "boolean")
+            bad.push(`${point}.ask`);
+        if (!validMaxEscalate(block.maxEscalate))
+            bad.push(`${point}.maxEscalate`);
+    }
+    return bad;
+}
+/**
+ * Strict reader for `bkit.workflows.<workflow>.escalate` from `root`'s `package.json`.
+ * Never substitutes a fallback default; missing or invalid values return `{ ok: false, reason }`.
+ */
+export function readEscalateSetting(root, workflow) {
+    const key = `bkit.workflows.${workflow}.escalate`;
+    const read = readPackageJson(root);
+    if (!read.ok) {
+        return { ok: false, reason: `${key}: package.json is missing or unreadable` };
+    }
+    const bkit = record(read.pkg.bkit);
+    const workflows = record(bkit.workflows);
+    const wf = workflows[workflow];
+    if (wf === null || typeof wf !== "object" || Array.isArray(wf)) {
+        return { ok: false, reason: `${key}: missing from package.json` };
+    }
+    const raw = wf.escalate;
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, reason: `${key}: missing or not an object` };
+    }
+    const block = raw;
+    if (typeof block.ask !== "boolean") {
+        return { ok: false, reason: `${key}.ask: must be a boolean` };
+    }
+    if (!validMaxEscalate(block.maxEscalate)) {
+        return { ok: false, reason: `${key}.maxEscalate: must be an integer >= 0` };
+    }
+    return { ok: true, ask: block.ask, maxEscalate: block.maxEscalate };
 }
 /** Every ask point read from `bkit.workflows`; a missing or invalid key takes its default. */
 function askSettings(workflows) {

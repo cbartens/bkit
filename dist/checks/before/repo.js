@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parsePlanBlocks } from "../../commands/workflow/plan-blocks.js";
 import { parseJson, readJsonFile } from "../../shared/json.js";
-import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
+import { ASK_POINTS, AUTO_COMPACT_WINDOW_MAX, AUTO_COMPACT_WINDOW_MIN, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, invalidAskSettings, invalidAutoCompactWindow, invalidBuildPublish, invalidEscalateSettings, invalidTaskCaps, limitKey, readBkitConfig, } from "../../shared/settings.js";
 import { isCloudOrCi } from "./env.js";
 // ---------------------------------------------------------------------------
 // Blocker detectors
@@ -224,6 +224,30 @@ export function detectInvalidAskSettings(cwd) {
         severity: "advisory",
         detect: `package.json ${bad.map((k) => `\`bkit.workflows.${k}\``).join(", ")} is not valid (\`ask\` takes true or false, a limit a whole number of 1 or more), so the default is used instead.`,
         action: `Fix or delete each in package.json: ${[...new Set(defaults)].join(", ")}.`,
+    };
+}
+/**
+ * Advisory when a `bkit.workflows.<workflow>.escalate` block holds a non-object, a non-boolean
+ * `ask`, or a `maxEscalate` that is not a whole number of 0 or more. Managed runs fail loudly on
+ * invalid or missing escalate settings rather than falling back to a default.
+ */
+export function detectInvalidEscalateSettings(cwd) {
+    const workflows = bkitWorkflows(cwd);
+    if (workflows === null)
+        return null;
+    const bad = invalidEscalateSettings(workflows);
+    if (bad.length === 0)
+        return null;
+    const fixes = bad.map((k) => {
+        const wf = ESCALATE_WORKFLOWS.find((w) => k === `${w}.escalate` || k.startsWith(`${w}.escalate.`));
+        const d = SEEDED_ESCALATE_DEFAULTS[wf];
+        return `\`bkit.workflows.${wf}.escalate\` (e.g. \`{ "ask": ${d.ask}, "maxEscalate": ${d.maxEscalate} }\`)`;
+    });
+    return {
+        id: "bkit-escalate-settings-invalid",
+        severity: "advisory",
+        detect: `package.json ${bad.map((k) => `\`bkit.workflows.${k}\``).join(", ")} is not valid (\`ask\` takes true or false, \`maxEscalate\` a whole number of 0 or more), so managed runs will fail loudly.`,
+        action: `Fix each in package.json: ${[...new Set(fixes)].join(", ")}.`,
     };
 }
 const PLAN_FILE = /^(.+)-plan\.md$/;

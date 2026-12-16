@@ -16,7 +16,9 @@ import {
   classifyLockOutcome,
   commandHelp,
   ghUnavailable,
+  isManagedRun,
   lockStatusFile,
+  outboxRoot,
   parseFlags,
   readAncestry,
   readLockStatus,
@@ -1468,5 +1470,69 @@ describe("readAncestry", () => {
     // ps fails, or prints nothing it can read: empty, never a throw.
     expect(withPs(null, () => readAncestry())).toEqual([]);
     expect(withPs(["garbage"], () => readAncestry())).toEqual([]);
+  });
+});
+
+describe("isManagedRun", () => {
+  const dirs: string[] = [];
+  const chmodRestore: string[] = [];
+  afterEach(() => {
+    for (const p of chmodRestore.splice(0)) {
+      if (fs.existsSync(p)) fs.chmodSync(p, 0o755);
+    }
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const makeGitRepo = () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-managed-")));
+    dirs.push(root);
+    spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root });
+    return root;
+  };
+
+  it("isManagedRun fails closed on unreadable manage entries and detects active markers through symlinked run dirs", () => {
+    const root = makeGitRepo();
+    const outbox = outboxRoot(root);
+    expect(outbox).not.toBeNull();
+    const manageDir = path.join(outbox!, "manage");
+
+    // Absent manage dir returns false.
+    expect(isManagedRun(root)).toBe(false);
+
+    // Non-directory child under manage/ is ignored (ENOTDIR -> false).
+    fs.mkdirSync(manageDir, { recursive: true });
+    fs.writeFileSync(path.join(manageDir, "not-a-dir"), "x");
+    expect(isManagedRun(root)).toBe(false);
+
+    // Symlinked manage run directory containing an active marker returns true.
+    const externalRun = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "bkit-lib-managed-ext-")),
+    );
+    dirs.push(externalRun);
+    fs.writeFileSync(path.join(externalRun, "active"), "1\n");
+    const linkPath = path.join(manageDir, "symlink-run");
+    fs.symlinkSync(externalRun, linkPath);
+    expect(isManagedRun(root)).toBe(true);
+    fs.unlinkSync(linkPath);
+    expect(isManagedRun(root)).toBe(false);
+
+    // Unreadable manage run directory fails closed (true) without throwing EACCES.
+    const unreadable = path.join(manageDir, "unreadable-run");
+    fs.mkdirSync(unreadable, { recursive: true });
+    fs.chmodSync(unreadable, 0o000);
+    chmodRestore.push(unreadable);
+    expect(() => isManagedRun(root)).not.toThrow();
+    expect(isManagedRun(root)).toBe(true);
+    fs.chmodSync(unreadable, 0o755);
+    fs.rmSync(unreadable, { recursive: true, force: true });
+    expect(isManagedRun(root)).toBe(false);
+
+    // Symlink loop under manage/ fails closed (true) without throwing ELOOP.
+    const loopA = path.join(manageDir, "loop-a");
+    const loopB = path.join(manageDir, "loop-b");
+    fs.symlinkSync(loopB, loopA);
+    fs.symlinkSync(loopA, loopB);
+    expect(() => isManagedRun(root)).not.toThrow();
+    expect(isManagedRun(root)).toBe(true);
   });
 });

@@ -16,7 +16,16 @@ import { ASK_POINTS } from "../../shared/settings";
 
 const REPO_ROOT = path.resolve(__dirname, "../../../../..");
 const WORKFLOWS_DIR = path.join(REPO_ROOT, ".bkit/core/workflows");
-const REASONS = new Set(["decision", "grill", "draft", "loop", "foreign-path", "assumed", "merge"]);
+const REASONS = new Set([
+  "decision",
+  "grill",
+  "draft",
+  "loop",
+  "foreign-path",
+  "assumed",
+  "merge",
+  "escalate",
+]);
 
 const workflows = fs
   .readdirSync(WORKFLOWS_DIR)
@@ -39,6 +48,7 @@ describe("every owner wait writes owner-pause and owner-answer", () => {
       "bkit-build.md",
       "bkit-debug.md",
       "bkit-design.md",
+      "bkit-plan.md",
       "bkit-ship.md",
     ]);
   });
@@ -65,6 +75,25 @@ describe("every owner wait writes owner-pause and owner-answer", () => {
       );
     });
   }
+
+  it("recognizes escalate owner-pause reason across all five phase workflows", () => {
+    expect(REASONS.has("escalate")).toBe(true);
+    for (const wf of ["design", "plan", "build", "debug", "ship"] as const) {
+      const file = `bkit-${wf}.md`;
+      const content = workflows.find((w) => w.name === file)!.content;
+      const pauseToken = `--workflow=${wf} --type=owner-pause --field=reason=escalate`;
+      expect(content, `${file}: missing escalate owner-pause`).toContain(pauseToken);
+      const waitLines = waits(content).filter((l) => l.includes(pauseToken));
+      expect(waitLines.length, `${file}: escalate pause must end turn`).toBeGreaterThan(0);
+      expect(
+        waitLines.filter((l) => !/record the wait[^→]*→ end turn/i.test(l)),
+        `${file}: escalate wait must have no intervening arrow before end turn`,
+      ).toEqual([]);
+      expect(content, `${file}: missing owner-answer --field=by=owner`).toContain(
+        `"{BKIT}" status row --file="{STATUS}" --workflow=${wf} --type=owner-answer --field=by=owner`,
+      );
+    }
+  });
 });
 
 describe("the debug sensitive-file wait", () => {

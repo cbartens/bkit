@@ -532,6 +532,183 @@ export function fold(events: StatusEvent[]): WorkflowRun[] {
 // rows it skips (runtime-resolved, transport-fallback, close-transport, ...).
 export type StatusRow = { type: string } & Record<string, unknown>;
 
+/** One distinct manager unstick episode aggregated from `directed-fix` (`by: "manager"`) rows. */
+export interface UnstickEpisode {
+  episode: string;
+  rows: number;
+  commits: string[];
+  step: string;
+  why: string;
+  files: string[];
+  effortBefore: string;
+  effortAfter: string;
+  modelBefore: string;
+  modelAfter: string;
+  redTest: string;
+}
+
+const trimmedString = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+const stringOrFiniteNumber = (v: unknown): string => {
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return "";
+};
+
+const rowFiles = (v: unknown): string[] => {
+  if (Array.isArray(v)) {
+    return v.map(trimmedString).filter((s) => s !== "");
+  }
+  const single = trimmedString(v);
+  return single !== "" ? [single] : [];
+};
+
+/**
+ * Strict weak ordering for status timestamps: missing or unparseable values partition before
+ * finite `Date.parse` timestamps, with finite values ordered chronologically and unparseable
+ * strings ordered lexicographically by code unit.
+ */
+export function tsCompare(a: unknown, b: unknown): number {
+  const ma = typeof a === "string" ? Date.parse(a) : Number.NaN;
+  const mb = typeof b === "string" ? Date.parse(b) : Number.NaN;
+  const validA = Number.isFinite(ma);
+  const validB = Number.isFinite(mb);
+  if (validA && validB) return ma - mb;
+  if (validA !== validB) return validA ? 1 : -1;
+  const sa = typeof a === "string" ? a : "";
+  const sb = typeof b === "string" ? b : "";
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const rec = value as Record<string, unknown>;
+  const keys = Object.keys(rec).sort();
+  return `{${keys
+    .filter((k) => rec[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`)
+    .join(",")}}`;
+}
+
+/** Deduplicate identical status rows (e.g. git `merge=union` duplicate lines), keeping first-seen order. */
+export function dedupeStatusRows<T extends Record<string, unknown>>(rows: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const key = canonicalJson(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Active-run status rows for `workflow`, filtered via `Date.parse` (`tsCompare(row.at, startAt) >= 0`),
+ * sorted chronologically by `at` (preserving file order on ties), and deduplicated against `merge=union`
+ * duplicate lines. Includes `workflow`-less rows (such as `directed-fix` rows without `workflow`) by default.
+ */
+export function activeRunStatusRows(
+  rows: readonly StatusRow[],
+  workflow: string,
+  opts?: { startAt?: string; includeWorkflowless?: boolean },
+): StatusRow[] {
+  const includeWorkflowless = opts?.includeWorkflowless ?? true;
+  const startAt =
+    opts?.startAt !== undefined
+      ? opts.startAt
+      : rows
+          .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
+          .sort((a, b) => tsCompare(a.at, b.at))
+          .at(-1)?.at;
+  let startedIdx = -1;
+  if (typeof startAt === "string") {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const r = rows[i];
+      if (r && r.type === "workflow-started" && r.workflow === workflow && r.at === startAt) {
+        startedIdx = i;
+        break;
+      }
+    }
+  }
+  const matchesWorkflow = (r: StatusRow) =>
+    r.workflow === workflow || (includeWorkflowless && r.workflow === undefined);
+  const startMs = typeof startAt === "string" ? Date.parse(startAt) : Number.NaN;
+  const scoped =
+    typeof startAt !== "string"
+      ? rows.filter(matchesWorkflow)
+      : rows.filter((r, idx) => {
+          if (!matchesWorkflow(r)) return false;
+          const rowMs = typeof r.at === "string" ? Date.parse(r.at) : Number.NaN;
+          if (Number.isFinite(rowMs) && Number.isFinite(startMs)) {
+            if (rowMs > startMs) return true;
+            if (rowMs < startMs) return false;
+            return startedIdx < 0 || idx >= startedIdx;
+          }
+          return startedIdx >= 0 && idx > startedIdx;
+        });
+  return dedupeStatusRows(scoped.sort((a, b) => tsCompare(a.at, b.at)));
+}
+
+/**
+ * Extract distinct manager unstick episodes from `directed-fix` (`by: "manager"`) rows.
+ * Multi-commit episodes collapse by `episode` id in chronological (`at`) order, deduplicating
+ * identical `merge=union` rows and preserving the first `effortBefore`/`modelBefore`, the last
+ * `effortAfter`/`modelAfter`, all commits, and deduped `files`. Under `strict: true`, throws if
+ * a manager `directed-fix` row lacks a non-empty `episode`.
+ */
+export function managerUnstickEpisodes(
+  rows: readonly StatusRow[],
+  opts?: { strict?: boolean },
+): UnstickEpisode[] {
+  const ordered = dedupeStatusRows([...rows].sort((a, b) => tsCompare(a.at, b.at)));
+  const byEpisode = new Map<string, UnstickEpisode>();
+  for (const row of ordered) {
+    if (row.type !== "directed-fix" || row.by !== "manager") continue;
+    const episode = stringOrFiniteNumber(row.episode);
+    if (episode === "") {
+      if (opts?.strict) {
+        throw new Error('directed-fix row (by=manager) is missing required non-empty "episode"');
+      }
+      continue;
+    }
+    const commit = stringOrFiniteNumber(row.commit);
+    const files = rowFiles(row.files);
+    const effortBefore = trimmedString(row.effortBefore);
+    const effortAfter = trimmedString(row.effortAfter);
+    const modelBefore = trimmedString(row.modelBefore);
+    const modelAfter = trimmedString(row.modelAfter);
+    const redTest = trimmedString(row.redTest);
+    const existing = byEpisode.get(episode);
+    if (!existing) {
+      byEpisode.set(episode, {
+        episode,
+        rows: 1,
+        commits: commit !== "" ? [commit] : [],
+        step: trimmedString(row.step),
+        why: trimmedString(row.why),
+        files: [...new Set(files)],
+        effortBefore,
+        effortAfter,
+        modelBefore,
+        modelAfter,
+        redTest,
+      });
+    } else {
+      existing.rows += 1;
+      if (commit !== "") existing.commits.push(commit);
+      for (const f of files) {
+        if (!existing.files.includes(f)) existing.files.push(f);
+      }
+      if (effortAfter !== "") existing.effortAfter = effortAfter;
+      if (modelAfter !== "") existing.modelAfter = modelAfter;
+      if (redTest !== "") existing.redTest = redTest;
+    }
+  }
+  return [...byEpisode.values()];
+}
+
 /** Engine-only status row type recording once-per-chat compaction recommendations. */
 export const COMPACTION_ADVICE_ROW = "compaction-advice" as const;
 
@@ -571,8 +748,9 @@ export type CompactionAdviceRow =
       reason: "missing" | "unparseable" | "no-tokens" | "oversize-record";
     };
 
-/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, and `steps finish`; `status row` refuses them. */
+/** Row types only the engine appends: `decisions counts`, `decisions apply`, `decisions record`, `ledgers append --ledger=decisions`, `review check`, `counters grant`, `decisions route`, and `steps finish`; `status row` refuses them. */
 export const ENGINE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "allowance-granted",
   "decision-counts",
   "decision-answer",
   "decision-ledger-append",
@@ -624,6 +802,7 @@ type DirectedRowType = keyof typeof DIRECTED_ROW_TYPES.types;
 const isMissingField = (v: unknown): boolean =>
   v === undefined ||
   v === null ||
+  (typeof v === "number" && !Number.isFinite(v)) ||
   (typeof v === "string" && v.trim() === "") ||
   (Array.isArray(v) && v.length === 0);
 
@@ -661,6 +840,20 @@ export function directedRowProblems(type: string, fields: Record<string, unknown
       if (!isAllowedValue(via, DIRECTED_ROW_TYPES.via)) {
         problems.push(
           `invalid "via" value ${JSON.stringify(via)} (expected ${DIRECTED_ROW_TYPES.via.join(" | ")})`,
+        );
+      }
+    }
+    const episode = fields["episode"];
+    if (!isMissingField(episode) && stringOrFiniteNumber(episode) === "") {
+      problems.push(
+        `invalid "episode" value ${JSON.stringify(episode)} for ${type} (expected non-empty string or finite number)`,
+      );
+    }
+    if (type === "directed-fix") {
+      const commit = fields["commit"];
+      if (!isMissingField(commit) && stringOrFiniteNumber(commit) === "") {
+        problems.push(
+          `invalid "commit" value ${JSON.stringify(commit)} for ${type} (expected non-empty string or finite number)`,
         );
       }
     }

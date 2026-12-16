@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
-import { COMPACTION_ADVICE_ROW } from "../../ledgers/status.js";
+import { COMPACTION_ADVICE_ROW, tsCompare, } from "../../ledgers/status.js";
 import { foldFrom, MODEL_ENTRY_AGENT, MODEL_ENTRY_TEXT, } from "../../ledgers/telemetry.js";
 import { configuredModel } from "../../render/models.js";
 import { parseJson, readDirNames, statPath } from "../../shared/json.js";
@@ -182,8 +182,8 @@ export function runLines(cwd, first, last) {
 /** The run's status rows of `workflow` from its start row on, in `at` order. */
 export function runStatusRows(events, workflow, startAt) {
     return events
-        .filter((e) => e.workflow === workflow && typeof e.at === "string" && e.at >= startAt)
-        .sort((a, b) => msOf(a.at) - msOf(b.at));
+        .filter((e) => e.workflow === workflow && typeof e.at === "string" && tsCompare(e.at, startAt) >= 0)
+        .sort((a, b) => tsCompare(a.at, b.at));
 }
 /**
  * Per step: its step-done rows and the minutes since the row before each, `MARK_ROWS` skipped.

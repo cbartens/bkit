@@ -10,8 +10,8 @@
 //            0 is a legal answer (that step simply has not run).
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { activeDoneSteps, activeDoneStepsSinceClean, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, runNumber, statusTimestamp, } from "../../ledgers/status.js";
-import { ASK_POINTS, readBkitConfig, } from "../../shared/settings.js";
+import { activeDoneSteps, activeDoneStepsSinceClean, activeRunStatusRows, allRunsDoneSteps, appendLine, cleanRound, CORRECTION_CANDIDATE_ROW, managerUnstickEpisodes, runNumber, statusTimestamp, } from "../../ledgers/status.js";
+import { ASK_POINTS, ESCALATE_WORKFLOWS, readBkitConfig, readEscalateSetting, } from "../../shared/settings.js";
 import { oneLine } from "../../shared/text.js";
 import { LOOPS } from "./loops.js";
 import { checkoutOf, decisionHeader, parseDecisionItems, SOURCE_PATHS, supersededDecisionNumber, } from "./open-decision.js";
@@ -47,6 +47,23 @@ export function askSetting(cwd, point) {
 }
 /** Exit code: `--position=current` found no row — the step's own row is missing. */
 export const EXIT_NO_OWN_ROW = 4;
+/** Exit code: `bkit.workflows.<workflow>.escalate` is missing or invalid in package.json. */
+export const EXIT_MISSING_ESCALATE_SETTING = 5;
+const ESCALATE_POINTS = ESCALATE_WORKFLOWS.map((w) => `${w}.escalate`);
+const isEscalatePoint = (name) => ESCALATE_POINTS.includes(name);
+function escalateWorkflow(name) {
+    if (!ESCALATE_WORKFLOWS.includes(name)) {
+        throw new CommandError(EXIT.USAGE, `unknown workflow ${name}; known: ${ESCALATE_WORKFLOWS.join(", ")}`);
+    }
+    return name;
+}
+function grantPoint(name) {
+    if (isEscalatePoint(name))
+        return name;
+    if (ASK_POINTS.includes(name))
+        return name;
+    throw new CommandError(EXIT.USAGE, `unknown point ${name}; known: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(", ")}`);
+}
 const nonNegativeInt = (v, flag) => {
     const s = String(v ?? "");
     if (!/^[0-9]+$/.test(s)) {
@@ -82,6 +99,180 @@ const ALL_RUNS_FLAG = {
     type: "boolean",
     help: "count every run of the workflow in --file, not only the active one",
 };
+/** The workflow's `escalate` limit as frozen in its active `workflow-started` row's `limits`. */
+export function frozenEscalateSetting(file, workflow) {
+    const limits = activeRunStart(file, workflow)?.limits;
+    const point = `${workflow}.escalate`;
+    const frozen = limits !== null && typeof limits === "object"
+        ? limits[point]
+        : undefined;
+    if (frozen === null || typeof frozen !== "object")
+        return undefined;
+    const rec = frozen;
+    const cap = rec.maxEscalate ?? rec.max;
+    return typeof rec.ask === "boolean" && Number.isInteger(cap) && cap >= 0
+        ? { ask: rec.ask, maxEscalate: cap }
+        : undefined;
+}
+/** POSIX single-quote a shell argument, escaping embedded single quotes as `'\''`. */
+function posixSingleQuote(value) {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+}
+/** Format an inline Markdown code span safe against embedded backticks, newlines, and control chars. */
+function inlineCodeSpan(value) {
+    const flat = value.replace(/\r\n|\r|\n/g, " ");
+    let sanitized = "";
+    for (let i = 0; i < flat.length; i += 1) {
+        const code = flat.charCodeAt(i);
+        if (code >= 0x20 && code !== 0x7f)
+            sanitized += flat[i];
+    }
+    let maxRun = 0;
+    for (const match of sanitized.matchAll(/`+/g)) {
+        if (match[0].length > maxRun)
+            maxRun = match[0].length;
+    }
+    const fence = "`".repeat(maxRun + 1);
+    const pad = sanitized.startsWith("`") || sanitized.endsWith("`") ? " " : "";
+    return `${fence}${pad}${sanitized}${pad}${fence}`;
+}
+/** Format `--file` for `grantCommand` relative to `displayCwd` (POSIX) when inside the repo or active worktree, else `file`. */
+function grantCommandFilePath(file, cwd, displayCwd = cwd) {
+    const canonical = (p) => fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p);
+    const resolvedFile = canonical(path.resolve(displayCwd, file));
+    const isInside = (base) => {
+        const rel = path.relative(canonical(base), resolvedFile);
+        return (rel !== "" &&
+            rel !== ".." &&
+            !rel.startsWith("../") &&
+            !rel.startsWith("..\\") &&
+            !path.isAbsolute(rel));
+    };
+    const mainCheckout = (dir) => {
+        const common = git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        return common === null ? null : path.dirname(common);
+    };
+    const roots = [checkoutRoot(cwd), checkoutRoot(displayCwd)];
+    const mainDisplay = mainCheckout(displayCwd);
+    if (mainDisplay !== null)
+        roots.push(mainDisplay);
+    const mainCwd = mainCheckout(cwd);
+    if (mainCwd !== null)
+        roots.push(mainCwd);
+    if (roots.some(isInside)) {
+        const rel = path.relative(canonical(displayCwd), resolvedFile);
+        if (rel !== "" && !path.isAbsolute(rel)) {
+            return rel.split(path.sep).join("/");
+        }
+    }
+    return file;
+}
+/** Format the owner question when the manager unstick cap is reached and `ask` is true. */
+export function formatEscalateOwnerQuestion(o) {
+    return [
+        `**Q1 — Manager unstick cap:** The manager reached its unstick cap for ${o.workflow} (${o.used}/${o.max} distinct manager episodes used). Grant another unstick allowance?`,
+        `A) Grant another unstick allowance — run ${inlineCodeSpan(o.grantCommand)} and hand control back to the manager.`,
+        `B) Stop — enter the Failure Path and close this run as failed.`,
+        `Recommended: A) Grant another unstick allowance — step 6 (goal: Runs finish unattended): lets the manager unstick the worker once more without tearing down the run.`,
+        `Default if unanswered: the run waits for you`,
+        `Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.`,
+    ].join("\n");
+}
+/**
+ * Check a workflow run's distinct manager unstick episodes against `bkit.workflows.<workflow>.escalate`
+ * (preferring the frozen `workflow-started.limits` entry). Throws `EXIT_NO_STATUS` on missing/malformed
+ * status or missing `episode`, and `EXIT_MISSING_ESCALATE_SETTING` when the setting is absent/invalid.
+ */
+export function checkEscalateCap(o) {
+    if (!fs.existsSync(o.file)) {
+        throw new CommandError(EXIT_NO_STATUS, `${o.file} does not exist`);
+    }
+    const rows = readStatusRows(o.file);
+    const activeRows = activeRunStatusRows(rows, o.workflow);
+    const missingEpisode = activeRows.find((r) => r.type === "directed-fix" &&
+        r.by === "manager" &&
+        !((typeof r.episode === "string" && r.episode.trim() !== "") ||
+            (typeof r.episode === "number" && Number.isFinite(r.episode))));
+    if (missingEpisode !== undefined) {
+        throw new CommandError(EXIT_NO_STATUS, 'directed-fix row (by=manager) is missing required non-empty "episode"');
+    }
+    const used = managerUnstickEpisodes(activeRows, { strict: true }).length;
+    const frozen = frozenEscalateSetting(o.file, o.workflow);
+    let setting;
+    let limitsFrom;
+    if (frozen !== undefined) {
+        setting = frozen;
+        limitsFrom = "run";
+    }
+    else {
+        const read = readEscalateSetting(checkoutRoot(o.cwd), o.workflow);
+        if (!read.ok) {
+            throw new CommandError(EXIT_MISSING_ESCALATE_SETTING, read.reason);
+        }
+        setting = { ask: read.ask, maxEscalate: read.maxEscalate };
+        limitsFrom = "package.json";
+    }
+    const point = `${o.workflow}.escalate`;
+    const grants = activeRows.filter((r) => r.type === ALLOWANCE_ROW && r.workflow === o.workflow && r.point === point).length;
+    const allowance = setting.maxEscalate;
+    const max = allowance > 0 ? allowance * (1 + grants) : grants;
+    const remaining = Math.max(0, max - used);
+    const allowed = used < max;
+    const ask = setting.ask && !headlessRun(o.cwd);
+    const route = allowed
+        ? "escalate"
+        : ask
+            ? "ask-owner"
+            : "fail";
+    if (route === "ask-owner") {
+        const fileArg = grantCommandFilePath(o.file, o.cwd, o.displayCwd ?? o.cwd);
+        const grantCommand = `bkit counters grant --name=ESCALATE --file=${posixSingleQuote(fileArg)} --workflow=${o.workflow} --point=${point} --value=${used}`;
+        return {
+            allowed,
+            route,
+            used,
+            max,
+            remaining,
+            allowance,
+            grants,
+            ask,
+            limitsFrom,
+            question: formatEscalateOwnerQuestion({ workflow: o.workflow, used, max, grantCommand }),
+            grantCommand,
+        };
+    }
+    return {
+        allowed,
+        route,
+        used,
+        max,
+        remaining,
+        allowance,
+        grants,
+        ask,
+        limitsFrom,
+    };
+}
+/**
+ * Whether the owner (never `by: "manager"`) answered the latest `owner-pause` (`reason: "escalate"`)
+ * in an open active run, strictly after that pause and strictly after any prior `allowance-granted`
+ * row for `point`, with no subsequent `owner-pause` or terminal workflow row.
+ */
+function continuedByOwnerEscalate(file, workflow, point) {
+    const rows = readStatusRows(file);
+    const run = activeRunStatusRows(rows, workflow);
+    if (run.some((r) => (r.type === "workflow-failed" || r.type === "workflow-done") && r.workflow === workflow)) {
+        return false;
+    }
+    const lastGrant = lastIndex(run, (r) => r.type === ALLOWANCE_ROW && r.workflow === workflow && r.point === point);
+    const lastOwnerAnswer = lastIndex(run, (r) => r.type === "owner-answer" &&
+        r.workflow === workflow &&
+        (r.by === undefined || r.by === "owner"));
+    if (lastOwnerAnswer <= lastGrant)
+        return false;
+    const lastPause = lastIndex(run, (r) => r.type === "owner-pause" && r.workflow === workflow);
+    return (lastPause > lastGrant && run[lastPause]?.reason === "escalate" && lastOwnerAnswer > lastPause);
+}
 /** Rows of `type` in `workflow`'s active run (since its last workflow-started row). */
 function typedRowCount(file, workflow, type) {
     const rows = readStatusRows(file);
@@ -479,6 +670,45 @@ function limitOf(o) {
  * grants nothing, so a repeat call after a grant grants nothing again.
  */
 export function grantLoopAllowance(o) {
+    if (isEscalatePoint(o.point)) {
+        const wf = o.point.slice(0, -".escalate".length);
+        const frozen = frozenEscalateSetting(o.file, wf);
+        let setting;
+        if (frozen !== undefined) {
+            setting = frozen;
+        }
+        else {
+            const read = readEscalateSetting(checkoutRoot(o.cwd), wf);
+            if (!read.ok) {
+                throw new CommandError(EXIT_MISSING_ESCALATE_SETTING, read.reason);
+            }
+            setting = { ask: read.ask, maxEscalate: read.maxEscalate };
+        }
+        const rows = readStatusRows(o.file);
+        const scoped = o.allRuns === true ? rows : activeRunStatusRows(rows, o.workflow);
+        const grants = scoped.filter((r) => r.type === ALLOWANCE_ROW && r.workflow === o.workflow && r.point === o.point).length;
+        const allowance = setting.maxEscalate;
+        const max = allowance > 0 ? allowance * (1 + grants) : grants;
+        const owned = !headlessRun(o.cwd) && continuedByOwnerEscalate(o.file, o.workflow, o.point);
+        if (!owned)
+            return { granted: false, reason: "owner-answer-required", max, grants };
+        if (o.value < max)
+            return { granted: false, reason: "below-limit", max, grants };
+        fs.appendFileSync(o.file, appendLine({
+            type: ALLOWANCE_ROW,
+            workflow: o.workflow,
+            at: statusTimestamp(),
+            point: o.point,
+            value: o.value,
+        }));
+        const increment = allowance > 0 ? allowance : 1;
+        return {
+            granted: true,
+            reason: null,
+            max: max + increment,
+            grants: grants + 1,
+        };
+    }
     const limit = limitOf({
         cwd: o.cwd,
         point: o.point,
@@ -649,7 +879,7 @@ export const countersCommand = {
             },
         },
         grant: {
-            summary: "Give one loop one more full allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, or ask off or headless with no owner answer).",
+            summary: "Give one loop or manager unstick cap one more allowance after the owner chose to continue at its used-up limit: exit 0 granted, exit 1 not (below the limit, ask off or headless with no owner answer, or missing owner answer for escalate).",
             use: "workflow",
             flags: [
                 ...VALUE_FLAGS,
@@ -657,12 +887,12 @@ export const countersCommand = {
                     name: "point",
                     type: "string",
                     required: true,
-                    help: `the loop's ask point: ${ASK_POINTS.join(" | ")}`,
+                    help: `the loop's ask point or escalate point: ${[...ASK_POINTS, ...ESCALATE_POINTS].join(" | ")}`,
                 },
             ],
             output: {
                 granted: "true when an allowance-granted row was appended",
-                reason: "why nothing was granted: below-limit | ask-off (ask = false, or headless); null when granted",
+                reason: "why nothing was granted: below-limit | ask-off (ask = false, or headless) | owner-answer-required; null when granted",
                 value: "the counter compared",
                 max: "the limit after the grant",
                 grants: "allowance-granted rows for the point (and --group) after the grant",
@@ -670,6 +900,7 @@ export const countersCommand = {
             exitCodes: {
                 [EXIT_NO_STATUS]: "status.jsonl missing, unreadable, or not valid NDJSON",
                 [EXIT_NO_OWN_ROW]: "--of=<step>:current counted 0: the step's own row is missing",
+                [EXIT_MISSING_ESCALATE_SETTING]: "bkit.workflows.<workflow>.escalate is missing or invalid in package.json",
             },
             run: (ctx) => {
                 if (ctx.flags.file === undefined || ctx.flags.workflow === undefined)
@@ -683,7 +914,7 @@ export const countersCommand = {
                     cwd: ctx.cwd,
                     file,
                     workflow: String(ctx.flags.workflow),
-                    point: askPoint(String(ctx.flags.point)),
+                    point: grantPoint(String(ctx.flags.point)),
                     value,
                     group,
                     allRuns: ctx.flags.allRuns === true,
@@ -708,6 +939,38 @@ export const countersCommand = {
                     grants: result.grants,
                 });
                 return EXIT.OK;
+            },
+        },
+        escalate: {
+            summary: "Check distinct manager unstick episodes against bkit.workflows.<workflow>.escalate: exit 0 allowed, exit 1 cap reached (with owner question when ask is true), exit 3 bad status, exit 5 missing setting.",
+            use: "workflow",
+            flags: [FILE_FLAG, WORKFLOW_FLAG],
+            output: {
+                allowed: "true when another manager unstick episode is allowed",
+                route: "escalate | ask-owner | fail",
+                used: "distinct manager unstick episodes in the active workflow run",
+                max: "effective unstick cap including owner grants",
+                remaining: "episodes remaining before the cap",
+                allowance: "base maxEscalate from run limits or package.json",
+                grants: "owner allowance-granted rows for <workflow>.escalate in the active run",
+                ask: "true when escalate.ask is true and the run is not headless",
+                limitsFrom: "run (frozen in workflow-started.limits) | package.json",
+                question: "owner question when route is ask-owner",
+                grantCommand: "ready bkit counters grant command when route is ask-owner",
+            },
+            exitCodes: {
+                [EXIT_NO_STATUS]: "status.jsonl missing, unreadable, invalid NDJSON, or directed-fix row missing episode",
+                [EXIT_MISSING_ESCALATE_SETTING]: "bkit.workflows.<workflow>.escalate is missing or invalid in package.json",
+            },
+            run: (ctx) => {
+                const file = statusFile(ctx);
+                const workflow = escalateWorkflow(String(ctx.flags.workflow));
+                const res = checkEscalateCap({ cwd: ctx.cwd, file, workflow });
+                if (!res.allowed) {
+                    ctx.log(`escalate cap reached for ${workflow} (${res.used}/${res.max}); route=${res.route}`);
+                }
+                ctx.emit({ ...res });
+                return res.allowed ? EXIT.OK : EXIT.NO;
             },
         },
         correction: {

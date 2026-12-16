@@ -162,6 +162,17 @@ function runFigureSections(f, source) {
             h.source,
         ])));
     }
+    if (f.unsticks.episodes > 0) {
+        out.push("### Manager unsticks", "");
+        out.push(`${f.unsticks.episodes} ${f.unsticks.episodes === 1 ? "episode" : "episodes"} across ${f.unsticks.runs} ${f.unsticks.runs === 1 ? "run" : "runs"} (${f.unsticks.rows} commit ${f.unsticks.rows === 1 ? "row" : "rows"}).`, "");
+        out.push(...table(["Effort before", "Effort after", "Model before", "Model after", "Episodes"], f.unsticks.transitions.map((t) => [
+            t.effortBefore,
+            t.effortAfter,
+            t.modelBefore,
+            t.modelAfter,
+            t.episodes,
+        ])));
+    }
     const { compactionRereads, compactionAdvice } = f;
     if (compactionAdvice.runs > 0) {
         out.push("### Compaction recommendations", "");

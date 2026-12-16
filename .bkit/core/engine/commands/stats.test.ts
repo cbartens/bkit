@@ -550,4 +550,74 @@ describe("bkit stats", () => {
     expect(md).toContain("| 1 | 1 | 2 | 0 |");
     expect(md).toMatch(/mid-step/i);
   });
+
+  it("renderStatsMarkdown renders Manager unsticks table with effort and model before and after and omits it when zero episodes recorded", () => {
+    const emptyPath = path.join(root, ".bkit", "empty-stats.jsonl");
+    fs.writeFileSync(
+      emptyPath,
+      row(1_700_000_000_001, "outcome", {
+        run: { parentSha: "a".repeat(40) },
+      }) + "\n",
+    );
+    const emptyMd = renderStatsMarkdown(runAnalysis([emptyPath]), "bkit stats", "header");
+    expect(emptyMd).not.toContain("### Manager unsticks");
+
+    const statsPath = path.join(root, ".bkit", "stats.jsonl");
+    fs.writeFileSync(
+      statsPath,
+      [
+        row(1_700_000_000_010, "outcome", {
+          run: { parentSha: "b".repeat(40) },
+          unsticks: {
+            episodes: 2,
+            rows: 3,
+            list: [
+              {
+                episode: "ep-1",
+                commits: 2,
+                effortBefore: "medium",
+                effortAfter: "high",
+                modelBefore: "claude-opus-4-7",
+                modelAfter: "claude-opus-4-7",
+              },
+              {
+                episode: "ep-2",
+                commits: 1,
+                effortBefore: "high",
+                effortAfter: "xhigh",
+                modelBefore: "gpt-5.4",
+                modelAfter: "gpt-5.4",
+              },
+            ],
+          },
+        }),
+        row(1_700_000_000_020, "outcome", {
+          run: { parentSha: "c".repeat(40) },
+          unsticks: {
+            episodes: 1,
+            rows: 1,
+            list: [
+              {
+                episode: "ep-3",
+                commits: 1,
+                effortBefore: "medium",
+                effortAfter: "high",
+                modelBefore: "claude-opus-4-7",
+                modelAfter: "claude-opus-4-7",
+              },
+            ],
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+
+    const md = renderStatsMarkdown(runAnalysis([statsPath]), "bkit stats", "header");
+    expect(md).toContain("### Manager unsticks");
+    const section = md.split("### Manager unsticks")[1]!.split(/\n##/)[0]!;
+    expect(section).toContain(
+      "| Effort before | Effort after | Model before | Model after | Episodes |",
+    );
+    expect(section).toContain("| medium | high | claude-opus-4-7 | claude-opus-4-7 | 2 |");
+    expect(section).toContain("| high | xhigh | gpt-5.4 | gpt-5.4 | 1 |");
+  });
 });

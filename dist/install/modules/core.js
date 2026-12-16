@@ -17,7 +17,7 @@ import { parseJson, readJsonFile } from "../../shared/json.js";
 import { compareSemver } from "../../shared/bkit-latest.js";
 import { readInstallingVersion } from "../../shared/package-json.js";
 import { detectDepUpdater } from "../../shared/dep-updater.js";
-import { ASK_POINTS, CONFIG_DEFAULTS, ciWorkflowPath, limitKey } from "../../shared/settings.js";
+import { ASK_POINTS, CONFIG_DEFAULTS, ESCALATE_WORKFLOWS, SEEDED_ESCALATE_DEFAULTS, ciWorkflowPath, limitKey, } from "../../shared/settings.js";
 import { CI_SCRIPT_UNITS } from "../../checks/after/ci-yml.js";
 import { getCoreRoot, getSharedRoot, getBkitDocsRoot, getTemplatesRoot, TEMPLATE_COPIES_DIR, } from "../../shared/package-roots.js";
 import { getInstallManifest, BKIT_GATE_SCRIPTS, BKIT_OPTIONAL_GATES, BKIT_PUSH_GATES, BKIT_GATE_CHANGED_SCRIPT, BKIT_LINT_FILE_SCRIPT, BKIT_TEST_FILE_SCRIPT, } from "../manifest.js";
@@ -545,13 +545,17 @@ export const SEEDED_BKIT_DEFAULTS = {
     dependencies: { updater: "" },
     advisories: { ignore: [] },
 };
-/** `{design: {grill: {ask, maxTurns}}, build: {...}, ...}`, from `CONFIG_DEFAULTS.asks`. */
+/** `{design: {grill: ..., escalate: ...}, plan: {escalate: ...}, ...}`, from defaults. */
 function askBlocks() {
     const out = {};
     for (const point of ASK_POINTS) {
         const [workflow, name] = point.split(".");
         const d = CONFIG_DEFAULTS.asks[point];
         (out[workflow] ??= {})[name] = { ask: d.ask, [limitKey(point)]: d.max };
+    }
+    for (const workflow of ESCALATE_WORKFLOWS) {
+        const d = SEEDED_ESCALATE_DEFAULTS[workflow];
+        (out[workflow] ??= {}).escalate = { ask: d.ask, maxEscalate: d.maxEscalate };
     }
     return out;
 }

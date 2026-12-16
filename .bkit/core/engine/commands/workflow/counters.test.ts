@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCommand } from "../lib";
 import { COMMANDS } from "../registry";
 import type { Step } from "../../ledgers/status";
-import { continuedByOwner, loopProgress, loopTrend } from "./counters";
+import { continuedByOwner, formatEscalateOwnerQuestion, loopProgress, loopTrend } from "./counters";
 import { ASK_POINTS } from "../../shared/settings";
 
 const dirs: string[] = [];
@@ -2358,5 +2358,872 @@ describe("continuedByOwner — build.challenge UNSETTLED", () => {
         "build.challenge",
       ),
     ).toBe(true);
+  });
+});
+
+describe("bkit counters escalate and escalate grant", () => {
+  const managerFix = (
+    workflow: string,
+    at: string,
+    episode: string | undefined,
+    commit = "abc1234",
+  ): Record<string, unknown> => ({
+    type: "directed-fix",
+    workflow,
+    at,
+    by: "manager",
+    words: "unstick worker",
+    ...(episode === undefined ? {} : { episode }),
+    step: "build-plan-verify",
+    attempt: 2,
+    why: "test fix",
+    commit,
+    files: ["src/a.ts"],
+    fix: "fixed issue",
+    resume: "build-plan-verify attempt 3",
+    effortBefore: "medium",
+    effortAfter: "high",
+    modelBefore: "claude-sonnet-5-5",
+    modelAfter: "claude-sonnet-5-5",
+    redTest: "src/a.test.ts",
+  });
+
+  const ownerFix = (workflow: string, at: string, episode: string): Record<string, unknown> => ({
+    type: "directed-fix",
+    workflow,
+    at,
+    by: "owner",
+    via: "direct",
+    words: "owner fix",
+    episode,
+    step: "build-plan-verify",
+    attempt: 1,
+    why: "owner fix",
+    commit: "own1234",
+    files: ["src/a.ts"],
+    fix: "owner fixed",
+    resume: "build-plan-verify attempt 2",
+  });
+
+  const escalate = (file: string, workflow: string, cwd: string) =>
+    run(["counters", "escalate", `--file=${file}`, `--workflow=${workflow}`], cwd);
+
+  it("counters escalate exits 0 while distinct manager episodes remain under maxEscalate", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 2 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      ownerFix("build", "2026-12-08T10:01:00Z", "owner-ep-1"),
+      managerFix("build", "2026-12-08T10:02:00Z", "ep-1", "aaa1111"),
+      managerFix("build", "2026-12-08T10:03:00Z", "ep-1", "bbb2222"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 1,
+      max: 2,
+      remaining: 1,
+    });
+  });
+
+  it("counters escalate scopes episodes by active run, prefers frozen limits over later package.json edits, and exits 3 on missing episode", async () => {
+    // Later package.json edit sets maxEscalate: 1, but frozen limit in workflow-started is 3.
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: false, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T09:00:00Z"),
+      managerFix("build", "2026-12-08T09:01:00Z", "old-ep-1"),
+      managerFix("build", "2026-12-08T09:02:00Z", "old-ep-2"),
+      finished("build", "2026-12-08T09:05:00Z"),
+      {
+        type: "workflow-started",
+        workflow: "build",
+        at: "2026-12-08T10:00:00Z",
+        limits: { "build.escalate": { ask: true, maxEscalate: 3, max: 3 } },
+      },
+      managerFix("debug", "2026-12-08T10:01:00Z", "other-wf-ep"),
+      managerFix("build", "2026-12-08T10:02:00Z", "active-ep-1"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 1,
+      max: 3,
+      remaining: 2,
+      limitsFrom: "run",
+    });
+
+    const badFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", undefined),
+    ]);
+    const bad = await escalate(badFile, "build", cwd);
+    expect(bad.code).toBe(3);
+  });
+
+  it("counters escalate exits 1 at cap with ask-owner question and grantCommand when ask is true", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 2 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      managerFix("build", "2026-12-08T10:02:00Z", "ep-2"),
+    ]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({
+      allowed: false,
+      used: 2,
+      max: 2,
+      remaining: 0,
+      route: "ask-owner",
+    });
+    expect(typeof r.json.question).toBe("string");
+    expect(r.json.question.length).toBeGreaterThan(0);
+    expect(typeof r.json.grantCommand).toBe("string");
+    expect(r.json.grantCommand).toContain("counters grant");
+    expect(r.json.grantCommand).toContain("--point=build.escalate");
+  });
+
+  it("counters escalate exits 1 with route fail when ask is false or headless", async () => {
+    const offCwd = pkgDir({ workflows: { build: { escalate: { ask: false, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const off = await escalate(file, "build", offCwd);
+    expect(off.code).toBe(1);
+    expect(off.json).toMatchObject({ allowed: false, route: "fail", ask: false });
+
+    const onCwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    vi.stubEnv("BKIT_RUNTIME", "GITHUB_ACTION");
+    try {
+      const headless = await escalate(file, "build", onCwd);
+      expect(headless.code).toBe(1);
+      expect(headless.json).toMatchObject({ allowed: false, route: "fail", ask: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("counters escalate exits 5 loudly when maxEscalate setting is missing from package.json", async () => {
+    const cwd = pkgDir({ workflows: {} });
+    const file = log([started("build", "2026-12-08T10:00:00Z")]);
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(5);
+    expect(r.err).toContain("bkit.workflows.build.escalate");
+  });
+
+  it("counters grant for escalate enforces owner-only escalate pause order on build and non-build workflows and raises maxEscalate 0 by 1", async () => {
+    const cwd = pkgDir({
+      workflows: {
+        build: { escalate: { ask: false, maxEscalate: 0 } },
+        plan: { escalate: { ask: true, maxEscalate: 1 } },
+      },
+    });
+    const grantEscalate = (file: string, workflow: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          `--workflow=${workflow}`,
+          `--point=${workflow}.escalate`,
+        ],
+        cwd,
+      );
+
+    // Build workflow with maxEscalate: 0 and ask: false — refuses without owner pause/answer,
+    // refuses by: manager, refuses non-escalate pause, succeeds with owner-answer after escalate pause,
+    // raises cap from 0 to 1, and refuses replay without a fresh pause/answer.
+    const buildFile = log([started("build", "2026-12-08T10:00:00Z")]);
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Non-escalate pause + owner answer must be refused.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "other" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:02:00Z", by: "owner", answer: "Grant" })}\n`,
+    );
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Escalate pause + manager answer must be refused.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "escalate" })}\n` +
+        `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:04:00Z", by: "manager", answer: "Grant" })}\n`,
+    );
+    expect((await grantEscalate(buildFile, "build", 0)).code).toBe(1);
+
+    // Escalate pause + owner answer succeeds and raises maxEscalate: 0 by 1.
+    fs.appendFileSync(
+      buildFile,
+      `${JSON.stringify({ type: "owner-answer", workflow: "build", at: "2026-12-08T10:05:00Z", by: "owner", answer: "Grant" })}\n`,
+    );
+    const grantedBuild = await grantEscalate(buildFile, "build", 0);
+    expect(grantedBuild.code).toBe(0);
+    expect(grantedBuild.json).toMatchObject({ granted: true, max: 1, grants: 1 });
+
+    // Replaying grant after the allowance-granted row without a new owner-answer must be refused.
+    expect((await grantEscalate(buildFile, "build", 1)).code).toBe(1);
+
+    // Non-build workflow (plan.escalate) also enforces owner-only pause/answer order.
+    const planFile = log([
+      started("plan", "2026-12-08T10:00:00Z"),
+      managerFix("plan", "2026-12-08T10:01:00Z", "ep-1"),
+      { type: "owner-pause", workflow: "plan", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "plan",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const grantedPlan = await grantEscalate(planFile, "plan", 1);
+    expect(grantedPlan.code).toBe(0);
+    expect(grantedPlan.json).toMatchObject({ granted: true, max: 2, grants: 1 });
+  });
+
+  it("counters grant for escalate rejects non-escalate pause answers after a prior grant or intervening pause and honors timestamp order", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const grantEscalate = (file: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          "--workflow=build",
+          "--point=build.escalate",
+        ],
+        cwd,
+      );
+
+    // 1) A non-escalate decision pause + owner answer after an earlier escalate grant must be refused.
+    const postGrantFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        point: "build.escalate",
+        value: 1,
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        by: "owner",
+        answer: "A",
+      },
+    ]);
+    const postGrant = await grantEscalate(postGrantFile, 2);
+    expect(postGrant.code).toBe(1);
+    expect(postGrant.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // 2) An intervening non-escalate decision pause between an unanswered escalate pause and the owner answer must be refused.
+    const interveningFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "A",
+      },
+    ]);
+    const intervening = await grantEscalate(interveningFile, 1);
+    expect(intervening.code).toBe(1);
+    expect(intervening.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // 3) Under merge=union, an older owner-answer placed after a newer escalate owner-pause in file order must be refused.
+    const outOfOrderFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:05:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const outOfOrder = await grantEscalate(outOfOrderFile, 1);
+    expect(outOfOrder.code).toBe(1);
+    expect(outOfOrder.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters escalate counts manager directed-fix rows appended via bkit status row with numeric episode", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 3 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      {
+        ...managerFix("build", "2026-12-08T10:01:00Z", "placeholder"),
+        episode: 2,
+        commit: 1234567,
+      },
+    ]);
+    const added = await run(
+      [
+        "status",
+        "row",
+        `--file=${file}`,
+        "--workflow=build",
+        "--type=directed-fix",
+        "--field=by=manager",
+        "--field=words=unstick worker",
+        "--field=episode=1",
+        "--field=step=build-plan-verify",
+        "--field=attempt=2",
+        "--field=why=test fix",
+        "--field=commit=7654321",
+        '--field=files=["src/a.ts"]',
+        "--field=fix=fixed issue",
+        "--field=resume=build-plan-verify attempt 3",
+        "--field=effortBefore=medium",
+        "--field=effortAfter=high",
+        "--field=modelBefore=claude-sonnet-5-5",
+        "--field=modelAfter=claude-sonnet-5-5",
+        "--field=redTest=src/a.test.ts",
+      ],
+      cwd,
+    );
+    expect(added.code).toBe(0);
+
+    const r = await escalate(file, "build", cwd);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({
+      allowed: true,
+      used: 2,
+      max: 3,
+      remaining: 1,
+    });
+  });
+
+  it("counters grant for escalate refuses non-escalate owner-pause answers after a prior escalate pause or grant", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const grantEscalate = (file: string, value: number) =>
+      run(
+        [
+          "counters",
+          "grant",
+          "--name=ESCALATE",
+          `--value=${value}`,
+          `--file=${file}`,
+          "--workflow=build",
+          "--point=build.escalate",
+        ],
+        cwd,
+      );
+
+    // Every routine non-escalate pause reason after a prior escalate grant must be refused.
+    for (const reason of ["decision", "loop", "grill", "draft", "assumed", "merge"]) {
+      const postGrantFile = log([
+        started("build", "2026-12-08T10:00:00Z"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:02:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+        {
+          type: "allowance-granted",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          point: "build.escalate",
+          value: 1,
+        },
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason },
+        { type: "owner-answer", workflow: "build", at: "2026-12-08T10:05:00Z", answer: "A" },
+      ]);
+      const refused = await grantEscalate(postGrantFile, 2);
+      expect(refused.code, reason).toBe(1);
+      expect(refused.json, reason).toMatchObject({
+        granted: false,
+        reason: "owner-answer-required",
+      });
+    }
+
+    // An intervening non-escalate pause before any grant also invalidates an earlier escalate pause.
+    const preGrantFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "loop" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        by: "owner",
+        answer: "Continue",
+      },
+    ]);
+    const preGrant = await grantEscalate(preGrantFile, 1);
+    expect(preGrant.code).toBe(1);
+    expect(preGrant.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    // A fresh escalate pause strictly after a prior grant followed by an owner answer still succeeds.
+    const freshEscalateFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      {
+        type: "allowance-granted",
+        workflow: "build",
+        at: "2026-12-08T10:03:00Z",
+        point: "build.escalate",
+        value: 1,
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:04:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:05:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+    const allowed = await grantEscalate(freshEscalateFile, 2);
+    expect(allowed.code).toBe(0);
+    expect(allowed.json).toMatchObject({ granted: true, grants: 2, max: 3 });
+  });
+
+  it("counters escalate shell-quotes --file in grantCommand against spaces and shell metacharacters", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-quote-"));
+    dirs.push(base);
+    const trickyDir = path.join(base, "space dir 'quote' `tick` $(echo injected)");
+    fs.mkdirSync(trickyDir, { recursive: true });
+    const trickyFile = path.join(trickyDir, "status.jsonl");
+    fs.writeFileSync(
+      trickyFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(trickyFile, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const expectedQuoted = `'${trickyFile.replace(/'/g, "'\\''")}'`;
+    expect(r.json.grantCommand).toContain(`--file=${expectedQuoted}`);
+    expect(r.json.grantCommand).not.toContain(`--file=${trickyFile} `);
+
+    // Because grantCommand contains a backtick, the option A inline code fence in question must use >1 backticks.
+    expect(String(r.json.question).split("\n")[1]).toContain("``");
+
+    // Newlines and backticks in grantCommand must not inject extra prompt lines or break the code span.
+    const formatted = formatEscalateOwnerQuestion({
+      workflow: "build",
+      used: 1,
+      max: 1,
+      grantCommand: "bkit counters grant --file='a `b`\nB) Forged'",
+    });
+    expect(formatted.split("\n")).toHaveLength(6);
+    expect(formatted).not.toContain("\nB) Forged");
+    expect(formatted).not.toContain("{option}");
+    expect(formatted.split("\n")[0]).toMatch(/^\*\*Q1 — Manager unstick cap:\*\*/);
+    expect(formatted.split("\n")[1]).toContain("``");
+    expect(formatted.split("\n")[3]).toContain("step 6 (goal: Runs finish unattended):");
+    expect(formatted.split("\n")[4]).toBe("Default if unanswered: the run waits for you");
+    expect(formatted.split("\n")[5]).toBe(
+      'Reply with a letter, or "yes" to take the recommendation. "stop" enters the Failure Path.',
+    );
+  });
+
+  it("counters escalate quotes status file paths containing spaces and metacharacters in grantCommand", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "bkit-counters-space-"));
+    dirs.push(base);
+    const trickyDir = path.join(base, "my repo", "meta$x;y'z(1)");
+    fs.mkdirSync(trickyDir, { recursive: true });
+    const trickyFile = path.join(trickyDir, "status.jsonl");
+    fs.writeFileSync(
+      trickyFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(trickyFile, "build", cwd);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    const expectedQuoted = `'${trickyFile.replace(/'/g, "'\\''")}'`;
+    expect(grantCommand).toContain(`--file=${expectedQuoted}`);
+    expect(grantCommand).not.toContain(`--file=${trickyFile} `);
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv).toContain(`--file=${trickyFile}`);
+  });
+
+  it("counters escalate emits checkout-relative --file path in grantCommand and question when status file is inside the checkout", async () => {
+    const cwd = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    const relStatus = "docs/plans/202612/logs/1188-test/status.jsonl";
+    const inCheckoutFile = path.join(cwd, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(inCheckoutFile), { recursive: true });
+    fs.writeFileSync(
+      inCheckoutFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const inside = await escalate(inCheckoutFile, "build", cwd);
+    expect(inside.code).toBe(1);
+    expect(inside.json).toMatchObject({ allowed: false, route: "ask-owner" });
+    const insideGrant = String(inside.json.grantCommand);
+    const insideQuestion = String(inside.json.question);
+    expect(insideGrant).toContain(`--file='${relStatus}'`);
+    expect(insideGrant).not.toContain(cwd);
+    expect(insideQuestion).toContain(relStatus);
+    expect(insideQuestion).not.toContain(cwd);
+
+    // Status file outside the checkout falls back to the provided path (still single-quoted).
+    const outsideFile = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+    ]);
+    const outside = await escalate(outsideFile, "build", cwd);
+    expect(outside.code).toBe(1);
+    expect(String(outside.json.grantCommand)).toContain(
+      `--file='${outsideFile.replace(/'/g, "'\\''")}'`,
+    );
+  });
+
+  it("counters escalate emits a cwd-relative --file path in grantCommand that succeeds when run from a checkout subdirectory", async () => {
+    const root = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    expect(spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: root }).status).toBe(0);
+    const relStatus = "docs/plans/202612/logs/1188-subdir/status.jsonl";
+    const statusFile = path.join(root, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(statusFile), { recursive: true });
+    fs.writeFileSync(
+      statusFile,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const sub = path.join(root, "packages");
+    fs.mkdirSync(sub, { recursive: true });
+
+    const r = await escalate(statusFile, "build", sub);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    expect(grantCommand).toContain(`--file='../${relStatus}'`);
+    expect(grantCommand).not.toContain(root);
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await run(argv.slice(1), sub);
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+
+  it("counters grant for escalate rejects out-of-order owner-answer even when a row without at sits between pause and answer", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+    const file = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:05:00Z", reason: "escalate" },
+      { type: "note", workflow: "build" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+    ]);
+
+    const r = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${file}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters grant for escalate refuses a stale escalate owner-answer once a later non-escalate owner-pause has occurred", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+
+    const managerAnsweredLater = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:04:00Z",
+        by: "manager",
+        answer: "Proceed",
+      },
+    ]);
+    const r1 = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${managerAnsweredLater}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r1.code).toBe(1);
+    expect(r1.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const unansweredLater = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+    ]);
+    const r2 = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${unansweredLater}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(r2.code).toBe(1);
+    expect(r2.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+  });
+
+  it("counters escalate keeps --file relative without leaking checkout root across linked worktrees", async () => {
+    const mainRoot = fs.realpathSync(
+      pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } }),
+    );
+    expect(spawnSync("git", ["init", "-q", "-b", "dev"], { cwd: mainRoot }).status).toBe(0);
+    expect(
+      spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: mainRoot }).status,
+    ).toBe(0);
+    expect(spawnSync("git", ["config", "user.name", "Test"], { cwd: mainRoot }).status).toBe(0);
+    expect(spawnSync("git", ["add", "package.json"], { cwd: mainRoot }).status).toBe(0);
+    expect(spawnSync("git", ["commit", "-qm", "init"], { cwd: mainRoot }).status).toBe(0);
+
+    const wt = path.join(mainRoot, ".worktrees", "1188-wt");
+    expect(
+      spawnSync("git", ["worktree", "add", "-q", wt, "-b", "feat/1188-wt"], { cwd: mainRoot })
+        .status,
+    ).toBe(0);
+
+    const relStatus = "docs/plans/202612/logs/1188-wt/status.jsonl";
+    const mainStatus = path.join(mainRoot, ...relStatus.split("/"));
+    fs.mkdirSync(path.dirname(mainStatus), { recursive: true });
+    fs.writeFileSync(
+      mainStatus,
+      [
+        started("build", "2026-12-08T10:00:00Z"),
+        managerFix("build", "2026-12-08T10:01:00Z", "ep-1"),
+        { type: "owner-pause", workflow: "build", at: "2026-12-08T10:02:00Z", reason: "escalate" },
+        {
+          type: "owner-answer",
+          workflow: "build",
+          at: "2026-12-08T10:03:00Z",
+          by: "owner",
+          answer: "Grant",
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join("\n") + "\n",
+    );
+
+    const r = await escalate(mainStatus, "build", wt);
+    expect(r.code).toBe(1);
+    expect(r.json).toMatchObject({ allowed: false, route: "ask-owner" });
+
+    const grantCommand = String(r.json.grantCommand);
+    const question = String(r.json.question);
+    expect(grantCommand).toContain(`--file='../../${relStatus}'`);
+    expect(grantCommand).not.toContain(mainRoot);
+    expect(grantCommand).not.toContain(path.basename(mainRoot));
+    expect(question).not.toContain(mainRoot);
+    expect(question).not.toContain(path.basename(mainRoot));
+
+    const parsed = spawnSync("/bin/sh", ["-c", `printf '%s\\0' ${grantCommand}`], {
+      encoding: "utf-8",
+    });
+    expect(parsed.status).toBe(0);
+    const argv = parsed.stdout.split("\0").filter((t) => t !== "");
+    expect(argv[0]).toBe("bkit");
+    const granted = await run(argv.slice(1), wt);
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.json).toMatchObject({ granted: true, grants: 1, max: 2 });
+  });
+
+  it("counters grant for escalate rejects grants after workflow-failed or after a later non-escalate owner-pause", async () => {
+    const cwd = pkgDir({ workflows: { build: { escalate: { ask: true, maxEscalate: 1 } } } });
+
+    const afterFailed = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Stop",
+      },
+      { type: "workflow-failed", workflow: "build", at: "2026-12-08T10:03:00Z" },
+    ]);
+    const rFailed = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterFailed}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rFailed.code).toBe(1);
+    expect(rFailed.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const afterDone = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "workflow-done", workflow: "build", at: "2026-12-08T10:03:00Z" },
+    ]);
+    const rDone = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterDone}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rDone.code).toBe(1);
+    expect(rDone.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
+
+    const afterLaterPause = log([
+      started("build", "2026-12-08T10:00:00Z"),
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:01:00Z", reason: "escalate" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:02:00Z",
+        by: "owner",
+        answer: "Grant",
+      },
+      { type: "owner-pause", workflow: "build", at: "2026-12-08T10:03:00Z", reason: "decision" },
+      {
+        type: "owner-answer",
+        workflow: "build",
+        at: "2026-12-08T10:04:00Z",
+        by: "manager",
+        answer: "Proceed",
+      },
+    ]);
+    const rPause = await run(
+      [
+        "counters",
+        "grant",
+        "--name=ESCALATE",
+        "--value=1",
+        `--file=${afterLaterPause}`,
+        "--workflow=build",
+        "--point=build.escalate",
+      ],
+      cwd,
+    );
+    expect(rPause.code).toBe(1);
+    expect(rPause.json).toMatchObject({ granted: false, reason: "owner-answer-required" });
   });
 });

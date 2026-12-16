@@ -834,6 +834,61 @@ describe("Failure Path", () => {
     expect(failure).not.toContain("cat <<");
   });
 
+  it("every phase workflow Failure Path routes workflows fail exit 8 handoff, --escalate-declined, and exit 17", () => {
+    for (const name of PHASES) {
+      const failure = section(workflow(name), /Failure Path/);
+      expect(failure, `${name}: missing exit 8 handoff`).toMatch(/\bexit 8\b/);
+      expect(failure, `${name}: missing handoff manager`).toMatch(/handoff.*manager|manager/i);
+      expect(failure, `${name}: missing handoff owner`).toMatch(/handoff.*owner|owner/i);
+      expect(failure, `${name}: missing --escalate-declined`).toContain("--escalate-declined");
+      expect(failure, `${name}: missing exit 17 loud stop`).toMatch(/\bexit 17\b/);
+      expect(commandLines(failure, "workflows fail"), name).toHaveLength(1);
+    }
+    const shipFailure = section(workflow("ship"), /Failure Path/);
+    const exit8At = shipFailure.search(/\bexit 8\b/);
+    const exit17At = shipFailure.search(/\bexit 17\b/);
+    const lockFailedAt = shipFailure.indexOf("Lock removal failed");
+    expect(exit8At).toBeGreaterThanOrEqual(0);
+    expect(exit17At).toBeGreaterThanOrEqual(0);
+    expect(lockFailedAt).toBeGreaterThan(exit8At);
+    expect(lockFailedAt).toBeGreaterThan(exit17At);
+  });
+
+  it("Failure Path owner escalate allow stops and hands back to manager and workflows fail declares exit 3", () => {
+    for (const name of PHASES) {
+      const failure = section(workflow(name), /Failure Path/);
+      const lines = failure.split("\n");
+      const replyIdx = lines.findIndex((line) => line.includes("After the owner replies"));
+      expect(replyIdx, `${name}: missing After the owner replies line`).toBeGreaterThanOrEqual(0);
+      const replyBlock = lines.slice(replyIdx, replyIdx + 3).join("\n");
+      expect(replyBlock, `${name}: missing grantCommand`).toContain("grantCommand");
+      expect(
+        replyBlock,
+        `${name}: owner reply allow branch must STOP after grantCommand`,
+      ).toContain("**STOP**");
+      expect(
+        replyBlock,
+        `${name}: owner reply allow branch must hand back to the manager after grantCommand`,
+      ).toMatch(/\bmanager\b/i);
+      expect(
+        replyBlock,
+        `${name}: owner reply stop branch must re-run with --escalate-declined`,
+      ).toContain("--escalate-declined");
+    }
+
+    const workflowsCmd = COMMANDS.find((c) => c.noun === "workflows");
+    const failExitCodes = workflowsCmd?.verbs.fail?.exitCodes;
+    expect(failExitCodes?.[3], "workflows fail must declare EXIT_NO_STATUS (3)").toBeTruthy();
+
+    const shipFailure = section(workflow("ship"), /Failure Path/);
+    const exit3At = shipFailure.search(/\bexit 3\b/);
+    const lockFailedAt = shipFailure.indexOf("Lock removal failed");
+    expect(exit3At, "ship Failure Path must stop on exit 3").toBeGreaterThanOrEqual(0);
+    expect(lockFailedAt).toBeGreaterThan(exit3At);
+    const exit3Line = shipFailure.split("\n").find((line) => /\bexit 3\b/.test(line));
+    expect(exit3Line, "ship exit 3 route must STOP").toContain("**STOP**");
+  });
+
   it.each(["design", "plan", "build", "debug"])(
     "%s always keeps its record through one `workflows handover --push` in the run's worktree",
     (name) => {

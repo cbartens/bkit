@@ -2509,6 +2509,149 @@ describe("buildSummary", () => {
       expect(resolvedOf(fixed)).toContain("task 42 verified");
     });
   });
+
+  it("renders Manager Unsticks section with episode count, effort/model before and after, files, and why, and omits it when none exist", () => {
+    const empty = buildSummary(input({}));
+    expect(empty.markdown).not.toContain("## Manager Unsticks");
+
+    const rows = [
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 110,
+        episode: "ep-1",
+        step: "build-group-gate",
+        attempt: 2,
+        why: "fix stale barrel export",
+        commit: "abc1234",
+        files: ["src/a.ts", "src/b.ts"],
+        fix: "re-exported helper",
+        resume: "build-group-gate",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-opus-4-7",
+        modelAfter: "claude-opus-4-7",
+        redTest: "src/a.test.ts",
+      },
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 95,
+        episode: "ep-2",
+        step: "build-plan-verify",
+        attempt: 3,
+        why: "tighten schema boundary check",
+        commit: "def5678",
+        files: ["src/c.ts"],
+        fix: "added boundary guard",
+        resume: "build-plan-verify",
+        effortBefore: "high",
+        effortAfter: "xhigh",
+        modelBefore: "gpt-5.4",
+        modelAfter: "gpt-5.4",
+        redTest: "src/c.test.ts",
+      },
+    ];
+    const s = buildSummary(input({ rows }));
+    expect(s.verdict).toBe("PASS");
+    expect(s.markdown).toContain("## Manager Unsticks");
+    const section = s.markdown.split("## Manager Unsticks")[1]!.split("\n## ")[0]!;
+    expect(section).toMatch(/\b2\b/);
+    expect(section).toContain("build-group-gate");
+    expect(section).toContain("medium");
+    expect(section).toContain("high");
+    expect(section).toContain("claude-opus-4-7");
+    expect(section).toContain("abc1234");
+    expect(section).toContain("src/a.ts");
+    expect(section).toContain("src/b.ts");
+    expect(section).toContain("fix stale barrel export");
+    expect(section).toContain("build-plan-verify");
+    expect(section).toContain("xhigh");
+    expect(section).toContain("gpt-5.4");
+    expect(section).toContain("def5678");
+    expect(section).toContain("src/c.ts");
+    expect(section).toContain("tighten schema boundary check");
+  });
+
+  it("groups multi-commit episodes once and excludes owner-directed fixes from Manager Unsticks", () => {
+    const ownerRow = {
+      type: "directed-fix",
+      by: "owner",
+      via: "direct",
+      words: 40,
+      episode: "owner-ep-1",
+      step: "build-plan-tasks",
+      attempt: 1,
+      why: "owner manual tweak",
+      commit: "fff9999",
+      files: ["src/owner.ts"],
+      fix: "adjusted config",
+      resume: "build-plan-verify",
+    };
+
+    const ownerOnly = buildSummary(input({ rows: [ownerRow] }));
+    expect(ownerOnly.markdown).not.toContain("## Manager Unsticks");
+
+    const rows = [
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 80,
+        episode: "ep-multi",
+        step: "build-group-gate",
+        attempt: 2,
+        why: "stabilize parser edge case",
+        commit: "aaa1111",
+        files: ["src/parser.ts"],
+        fix: "handled empty input",
+        resume: "build-group-gate",
+        effortBefore: "medium",
+        effortAfter: "high",
+        modelBefore: "claude-opus-4-7",
+        modelAfter: "claude-opus-4-7",
+        redTest: "src/parser.test.ts",
+      },
+      {
+        type: "directed-fix",
+        by: "manager",
+        words: 60,
+        episode: "ep-multi",
+        step: "build-group-gate",
+        attempt: 2,
+        why: "stabilize parser edge case",
+        commit: "bbb2222",
+        files: ["src/parser.ts", "src/lexer.ts"],
+        fix: "updated token guard",
+        resume: "build-group-gate",
+        effortBefore: "high",
+        effortAfter: "xhigh",
+        modelBefore: "claude-opus-4-7",
+        modelAfter: "claude-opus-4-7",
+        redTest: "src/parser.test.ts",
+      },
+      ownerRow,
+    ];
+    const s = buildSummary(input({ rows }));
+    expect(s.verdict).toBe("PASS");
+    expect(s.markdown).toContain("## Manager Unsticks");
+    const section = s.markdown.split("## Manager Unsticks")[1]!.split("\n## ")[0]!;
+    const tableDataRows = section
+      .split("\n")
+      .filter((line) => /^\| (?!---)/.test(line))
+      .slice(1);
+    expect(tableDataRows).toHaveLength(1);
+    expect(tableDataRows[0]).toContain("medium");
+    expect(tableDataRows[0]).toContain("xhigh");
+    expect(tableDataRows[0]).toContain("aaa1111");
+    expect(tableDataRows[0]).toContain("bbb2222");
+    expect(tableDataRows[0]).toContain("src/parser.ts");
+    expect(tableDataRows[0]).toContain("src/lexer.ts");
+    expect(tableDataRows[0]).toContain("stabilize parser edge case");
+    expect(section).not.toContain("owner-ep-1");
+    expect(section).not.toContain("fff9999");
+    expect(section).not.toContain("src/owner.ts");
+    expect(section).not.toContain("owner manual tweak");
+  });
 });
 
 describe("buildSummary", () => {

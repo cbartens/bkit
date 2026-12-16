@@ -8,7 +8,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
 
-import { COMPACTION_ADVICE_ROW, type StatusEvent, type StatusRow } from "../../ledgers/status.js";
+import {
+  COMPACTION_ADVICE_ROW,
+  tsCompare,
+  type StatusEvent,
+  type StatusRow,
+} from "../../ledgers/status.js";
 import {
   foldFrom,
   type BuildBlock,
@@ -243,8 +248,10 @@ export function runStatusRows(
   startAt: string,
 ): Array<StatusEvent & Record<string, unknown>> {
   return (events as Array<StatusEvent & Record<string, unknown>>)
-    .filter((e) => e.workflow === workflow && typeof e.at === "string" && e.at >= startAt)
-    .sort((a, b) => msOf(a.at) - msOf(b.at));
+    .filter(
+      (e) => e.workflow === workflow && typeof e.at === "string" && tsCompare(e.at, startAt) >= 0,
+    )
+    .sort((a, b) => tsCompare(a.at, b.at));
 }
 
 /**

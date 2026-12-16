@@ -520,6 +520,62 @@ export function computeRunHosts(rows) {
     }
     return out;
 }
+/** Aggregate manager unstick episodes, commit rows, and before/after transitions. */
+export function computeUnstickStats(outcomeRows) {
+    let runs = 0;
+    let episodes = 0;
+    let rows = 0;
+    const byKey = new Map();
+    for (const r of outcomeRows) {
+        const raw = r.unsticks;
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+            continue;
+        const u = raw;
+        if (typeof u.episodes !== "number" ||
+            !Number.isInteger(u.episodes) ||
+            u.episodes <= 0 ||
+            typeof u.rows !== "number" ||
+            !Number.isInteger(u.rows) ||
+            u.rows < 0 ||
+            !Array.isArray(u.list)) {
+            continue;
+        }
+        runs += 1;
+        episodes += u.episodes;
+        rows += u.rows;
+        for (const item of u.list) {
+            if (item === null || typeof item !== "object" || Array.isArray(item))
+                continue;
+            const ep = item;
+            if (typeof ep.effortBefore !== "string" ||
+                typeof ep.effortAfter !== "string" ||
+                typeof ep.modelBefore !== "string" ||
+                typeof ep.modelAfter !== "string") {
+                continue;
+            }
+            const key = `${ep.effortBefore}\0${ep.effortAfter}\0${ep.modelBefore}\0${ep.modelAfter}`;
+            const cur = byKey.get(key);
+            if (cur) {
+                cur.episodes += 1;
+            }
+            else {
+                byKey.set(key, {
+                    effortBefore: ep.effortBefore,
+                    effortAfter: ep.effortAfter,
+                    modelBefore: ep.modelBefore,
+                    modelAfter: ep.modelAfter,
+                    episodes: 1,
+                });
+            }
+        }
+    }
+    const transitions = [...byKey.values()].sort((a, b) => b.episodes - a.episodes ||
+        a.effortBefore.localeCompare(b.effortBefore) ||
+        a.effortAfter.localeCompare(b.effortAfter) ||
+        a.modelBefore.localeCompare(b.modelBefore) ||
+        a.modelAfter.localeCompare(b.modelAfter));
+    return { runs, episodes, rows, transitions };
+}
 function percentiles(values) {
     if (values.length === 0)
         return { p50: null, p90: null };
@@ -663,6 +719,7 @@ export function computeRunFigures(outcomeRows, counterRows, complianceRows, chat
         compactionAdvice: computeCompactionAdvice(outcomeRows),
         compactionRereads: computeCompactionRereads(outcomeRows, chatRows),
         hosts: computeRunHosts(outcomeRows),
+        unsticks: computeUnstickStats(outcomeRows),
         buildTimeSplit: computeBuildTimeSplit(completedRows),
         testsLockBusy: computeTestsLockBusy(outcomeRows),
     };
@@ -700,6 +757,9 @@ function runFigureLines(label, f) {
         for (const v of versionCompliance) {
             lines.push(`  v${v.version}: ${(v.passRate * 100).toFixed(1)}% pass (${v.totalRuns} runs)`);
         }
+    }
+    if (f.unsticks.episodes > 0) {
+        lines.push(`${p} Manager unsticks: ${f.unsticks.episodes} episodes across ${f.unsticks.runs} runs (${f.unsticks.rows} commit rows)`);
     }
     const { compactions, rereads, rate } = f.compactionRereads;
     lines.push(`[bkit-analysis] (${label}) Post-compaction rules re-reads: ${rereads}/${compactions} (${rate !== null ? `${(rate * 100).toFixed(1)}%` : "n/a"})`);

@@ -1418,6 +1418,59 @@ export function validate(event) {
                 }
             }
         }
+        const unsticks = e["unsticks"];
+        if (unsticks !== undefined) {
+            if (!isObj(unsticks) || !Array.isArray(unsticks["list"])) {
+                return {
+                    ok: false,
+                    reason: "outcome unsticks must be an object with episodes, rows, and a list array",
+                };
+            }
+            const episodes = unsticks["episodes"];
+            const rows = unsticks["rows"];
+            const list = unsticks["list"];
+            if (typeof episodes !== "number" || !Number.isInteger(episodes) || episodes < 0) {
+                return { ok: false, reason: "outcome unsticks.episodes must be a non-negative integer" };
+            }
+            if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 0) {
+                return { ok: false, reason: "outcome unsticks.rows must be a non-negative integer" };
+            }
+            if (episodes !== list.length) {
+                return {
+                    ok: false,
+                    reason: `outcome unsticks.episodes (${episodes}) must match list.length (${list.length})`,
+                };
+            }
+            let commitSum = 0;
+            for (const [i, item] of list.entries()) {
+                if (!isObj(item)) {
+                    return { ok: false, reason: `outcome unsticks.list[${i}] must be an object` };
+                }
+                const commits = item["commits"];
+                if (typeof commits !== "number" || !Number.isInteger(commits) || commits < 1) {
+                    return {
+                        ok: false,
+                        reason: `outcome unsticks.list[${i}].commits must be a positive integer`,
+                    };
+                }
+                commitSum += commits;
+                for (const f of ["episode", "effortBefore", "effortAfter", "modelBefore", "modelAfter"]) {
+                    const val = item[f];
+                    if (typeof val !== "string" || !MODEL_ENTRY_TEXT.test(val)) {
+                        return {
+                            ok: false,
+                            reason: `outcome unsticks.list[${i}].${f} must be printable ASCII of 1-128 characters`,
+                        };
+                    }
+                }
+            }
+            if (rows !== commitSum) {
+                return {
+                    ok: false,
+                    reason: `outcome unsticks.rows (${rows}) must match sum of list commits (${commitSum})`,
+                };
+            }
+        }
         const outcomeCompProblem = compactionBoundsProblem("outcome", e);
         if (outcomeCompProblem !== undefined)
             return { ok: false, reason: outcomeCompProblem };
@@ -1956,6 +2009,7 @@ export function workflowTelemetry(result, workflow) {
         show("ledgers.friction.added", (r) => r.ledgers?.friction?.added);
         show("ledgers.deferrals.added", (r) => r.ledgers?.deferrals?.added);
         show("ledgers.failures.added", (r) => r.ledgers?.failures?.added);
+        show("unsticks.episodes", (r) => r.unsticks?.episodes);
     }
     // Compliance — this run's rows: the run row's run.parentSha, else the newest
     // same-workflow compliance group.

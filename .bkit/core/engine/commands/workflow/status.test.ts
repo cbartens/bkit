@@ -1768,6 +1768,23 @@ describe("bkit status row", () => {
     }
   });
 
+  it("refuses engine-only allowance-granted row type via status row", async () => {
+    const file = log([started("build", "2026-10-01T00:00:00Z")]);
+    const before = fs.readFileSync(file, "utf-8");
+    const r = await run([
+      "status",
+      "row",
+      `--file=${file}`,
+      "--workflow=build",
+      "--type=allowance-granted",
+      "--field=point=build.escalate",
+      "--field=value=2",
+    ]);
+    expect(r.code).toBe(2);
+    expect(`${JSON.stringify(r.json)}${r.err}`).toMatch(/counters grant|decisions route/i);
+    expect(fs.readFileSync(file, "utf-8")).toBe(before);
+  });
+
   it("status row refuses finding-check and points to review check", async () => {
     const file = log([started("build", "2026-10-01T00:00:00Z")]);
     const before = fs.readFileSync(file, "utf-8");

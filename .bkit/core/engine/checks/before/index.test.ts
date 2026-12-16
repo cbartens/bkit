@@ -169,6 +169,18 @@ describe("runPreflight", () => {
     expect(advisories.filter((f) => f.id === "bkit-auto-compact-window-invalid")).toHaveLength(1);
   });
 
+  it("runPreflight emits bkit-escalate-settings-invalid when escalate setting is invalid", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({
+        bkit: { workflows: { build: { escalate: { ask: "yes", maxEscalate: -1 } } } },
+      }),
+      "utf-8",
+    );
+    const { advisories } = runPreflight(makeModules("core"), tmpDir);
+    expect(advisories.filter((f) => f.id === "bkit-escalate-settings-invalid")).toHaveLength(1);
+  });
+
   it("not-git-repo does NOT fire when --core is not requested", () => {
     // No package.json, no .git, but no --core either — not-git-repo should not fire
     fs.writeFileSync(path.join(tmpDir, "package.json"), '{"name":"test"}', "utf-8");

@@ -25,6 +25,7 @@ import {
   runNumber,
   runOrStepField,
   statusTimestamp,
+  tsCompare,
   type StatusEvent,
   type StatusRow,
   type WorkflowRun,
@@ -155,6 +156,8 @@ export const readRunsAt = (file: string, ref: string): WorkflowRun[] =>
 /** `--file`, resolved against the command's working directory. */
 export const statusFile = (ctx: RunContext) => path.resolve(ctx.cwd, String(ctx.flags.file));
 
+const STRING_EXTRA_FIELDS = new Set(["episode", "commit"]);
+
 /** `--field key=value`: value parsed as JSON when it parses, else kept as a string. */
 export function extraField(spec: string): [string, unknown] {
   const eq = spec.indexOf("=");
@@ -163,6 +166,11 @@ export function extraField(spec: string): [string, unknown] {
   const raw = spec.slice(eq + 1);
   if (!/^[a-z][a-zA-Z0-9_]*$/.test(key))
     throw new CommandError(EXIT.USAGE, `--field key ${key} is not camelCase or snake_case`);
+  if (STRING_EXTRA_FIELDS.has(key)) {
+    const parsed = parseJson(raw);
+    if (parsed.ok && typeof parsed.value === "number") return [key, raw];
+    return [key, parsed.ok ? parsed.value : raw];
+  }
   return [key, parseJsonOrString(raw)];
 }
 
@@ -200,7 +208,7 @@ export function activeRunStart(
   if (!fs.existsSync(file)) return undefined;
   return readStatusRows(file)
     .filter((r) => r.type === "workflow-started" && r.workflow === workflow)
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .sort((a, b) => tsCompare(a.at, b.at))
     .at(-1);
 }
 
@@ -1253,6 +1261,7 @@ export const statusCommand: CommandSpec = {
           );
         if (ENGINE_ROW_TYPES.has(type)) {
           const owners: Readonly<Record<string, string>> = {
+            "allowance-granted": "`counters grant` or `decisions route`",
             "decision-counts": "`decisions counts`",
             "decision-ledger-append": "`ledgers append --ledger=decisions`",
             "decision-answer": "`decisions apply` or `decisions record`",
