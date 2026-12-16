@@ -5526,7 +5526,11 @@ describe("decisions route — UNSETTLED and CHECK_HARM", () => {
     answers: Array<{ q: number; by: "owner" | "headless"; answer: string }>;
   }) {
     const { root, logs } = checkout();
-    const sha = spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
+    const sha = spawnSync(
+      "git",
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"],
+      { cwd: root },
+    );
     expect(sha.status).toBe(0);
     const head = spawnSync("git", ["rev-parse", "HEAD"], {
       cwd: root,
