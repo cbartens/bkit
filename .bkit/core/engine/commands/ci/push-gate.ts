@@ -162,7 +162,7 @@ export function runPushGate(
   cwd: string,
   gate: string,
   log: (message: string) => void,
-  opts: { skipLoadCheck?: boolean } = {},
+  opts: { skipLoadCheck?: boolean; env?: Record<string, string> } = {},
 ): number {
   const pkg = readPackageJson(cwd);
   const script = pkg.ok ? scriptsOf(pkg.pkg)?.[gate] : null;
@@ -170,7 +170,11 @@ export function runPushGate(
     log(`package.json must declare a non-empty ${gate} script`);
     return EXIT.USAGE;
   }
-  const env = opts.skipLoadCheck ? { ...gitEnv(), [BKIT_LOAD_CHECKED]: "1" } : gitEnv();
+  const env: NodeJS.ProcessEnv = {
+    ...gitEnv(),
+    ...opts.env,
+    ...(opts.skipLoadCheck ? { [BKIT_LOAD_CHECKED]: "1" } : {}),
+  };
   const lock: { run?: LockedRun } = {};
   return runWithReceipt(
     cwd,

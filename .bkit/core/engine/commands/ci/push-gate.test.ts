@@ -1,11 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGateRunner } from "../../../../../vitest.gate-fixture";
 import { runCommand } from "../lib";
 import { ciCommand } from "./ci";
-import { runWithReceipt } from "./push-gate";
+import { runPushGate, runWithReceipt } from "./push-gate";
 import { tierTimeouts } from "../../../../../vitest.timeout-budget";
 import { requireTsx } from "../../../../../vitest.tsx-bin";
 
@@ -86,6 +86,7 @@ async function waitForFile(file: string) {
   expect(fs.existsSync(file)).toBe(true);
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -448,5 +449,29 @@ describe("verified incremental push gates", () => {
     expect((await min(cwd, ZERO, docs)).status).toBe(0);
     expect((await min(cwd, base, docs, `--base=${base}`)).status).toBe(2);
     expect((await min(cwd, base, docs, `--ref=${docs}`)).status).toBe(2);
+  });
+  it("passes opts.env only to the gate child process without mutating process.env", () => {
+    const { cwd } = fixture(
+      "node -e \"require('fs').writeFileSync('.gate-env', JSON.stringify({ journal: process.env.BKIT_ENGINE_JOURNAL ?? null, custom: process.env.BKIT_TEST_CUSTOM ?? null }))\"",
+    );
+    vi.stubEnv("BKIT_ENGINE_JOURNAL", "on");
+    vi.stubEnv("BKIT_TEST_CUSTOM", undefined);
+    expect(runPushGate(cwd, UNIT, () => undefined)).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(cwd, ".gate-env"), "utf8"))).toEqual({
+      journal: "on",
+      custom: null,
+    });
+
+    expect(
+      runPushGate(cwd, UNIT, () => undefined, {
+        env: { BKIT_ENGINE_JOURNAL: "off", BKIT_TEST_CUSTOM: "scoped" },
+      }),
+    ).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(cwd, ".gate-env"), "utf8"))).toEqual({
+      journal: "off",
+      custom: "scoped",
+    });
+    expect(process.env.BKIT_ENGINE_JOURNAL).toBe("on");
+    expect(process.env.BKIT_TEST_CUSTOM).toBeUndefined();
   });
 });

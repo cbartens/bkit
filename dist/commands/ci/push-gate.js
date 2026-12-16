@@ -147,7 +147,11 @@ export function runPushGate(cwd, gate, log, opts = {}) {
         log(`package.json must declare a non-empty ${gate} script`);
         return EXIT.USAGE;
     }
-    const env = opts.skipLoadCheck ? { ...gitEnv(), [BKIT_LOAD_CHECKED]: "1" } : gitEnv();
+    const env = {
+        ...gitEnv(),
+        ...opts.env,
+        ...(opts.skipLoadCheck ? { [BKIT_LOAD_CHECKED]: "1" } : {}),
+    };
     const lock = {};
     return runWithReceipt(cwd, gate, [], () => {
         log(`running ${scriptCommand(gate).join(" ")}`);
