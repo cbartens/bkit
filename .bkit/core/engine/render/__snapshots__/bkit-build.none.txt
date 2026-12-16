@@ -1048,7 +1048,7 @@ Code failure: `NEXT_STEP` = `/bkit-debug {FID}`.
    Route:
    - **If** `MERGE_ROUTE` = `validate`:
      - **If** `CHALLENGE_VALIDATED` = `CHALLENGE_ROUND` → **Failure Path**.
-     - **If** `CHALLENGE_ATTEMPT` is unset → derive via `counters derive --step=build-challenge --position=current`.
+     - **If** `CHALLENGE_ATTEMPT` is not held → run `counters derive --step=build-challenge --position=current`.
      - **If** a check risks harm → `PAUSE_STEP` = 11, `PAUSE_POINT` = `build.challenge`, `PAUSE_QUESTION` = `CHECK_HARM` → **Decision Pause**. `Skip check` records `unsettled`.
      - Check each `CHALLENGE_VALIDATE` item via `bkit:test:file` or a timed read-only command. Write no files.
      - **If** locked, timed out or refused → record `unsettled`.
