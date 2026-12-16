@@ -123,7 +123,7 @@ The input's additional generated-output alignment requirement is implemented in 
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like.
+- [x] **Acceptance Scenario confirmed:** I have reviewed the Narrative, Success Criteria, Process Sketch, Concrete Example, Edge Cases, and Derived Test Matrix above. They correctly describe what "done" looks like. _(Confirmed by owner on 2026-12-16)_
 
 ## 👤 ⚠️ Breaking Changes & Naming Review
 
@@ -142,7 +142,7 @@ No application schema, global layout, existing export name or CLI verb is remove
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above.
+- [x] **Breaking Changes confirmed:** I have reviewed every breaking change and naming decision above. _(Confirmed by owner on 2026-12-16)_
 
 ## 👤 ⚠️ Open Questions & Assumptions
 
@@ -154,7 +154,7 @@ No scope questions remain: the owner approved the no-fix verdicts and ordinary e
 
 ### 👤 ✅ Human Confirmation
 
-- [ ] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above.
+- [x] **Open Questions & Assumptions confirmed:** I have resolved or explicitly accepted every open question and assumption above. _(Confirmed by owner on 2026-12-16)_
 
 ## Alternative Approaches & Recommendations
 
